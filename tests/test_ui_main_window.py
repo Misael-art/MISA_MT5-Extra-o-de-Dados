@@ -559,6 +559,57 @@ def test_backtest_button_follows_the_checked_rows_and_runs_in_background(ui):
     assert panel.tree.set(iid, "Robô Lucrativo") != "⚪ N/A" and panel.checked == {iid}   # relido do banco
 
 
+def test_inventory_campaign_defaults_preview_and_retakes_saved_pending_jobs(ui):
+    from mt5_extracao.robots import store
+    from tests.market_data import trend
+
+    def wait_for(condition):
+        deadline = time.monotonic() + 15
+        while not condition() and time.monotonic() < deadline:
+            ui.pump(.08)
+        assert condition()
+
+    panel = ui.inventory_panel
+    db = ui.app.db_manager
+    assert db.save_ohlcv_data("QA", "5 minutos", trend(350, freq="5min"))
+    ui.refresh_inventory()
+    wait_for(lambda: len(panel.rows) == 2)
+    panel.uncheck_all()
+    ui.notebook.select(panel.frame)
+    panel.campaign_button.invoke()
+    dialog = panel.campaign_scope
+    assert dialog.all_assets.get() and dialog.all_timeframes.get() and all(var.get() for var in dialog.vars.values())
+    assert {item["symbol"] for item in dialog.scoped_series()} == {"WIN$N", "QA"}
+    assert any(item["timeframe"] == "M7" for item in dialog.scoped_series())
+    assert not panel.checked
+
+    dialog.all_timeframes_button.invoke()
+    dialog.set_all(False)
+    dialog.vars["python:ema_atr"].set(True)
+    dialog._update()
+    dialog.run_button.invoke()
+    wait_for(lambda: panel.campaign_preview is not None and len(panel.campaign_preview.rows) == 2)
+    preview = panel.campaign_preview
+    batch_id = preview.batch_id
+    assert not store.load_runs(db)
+    assert preview.run_button.cget("text") == "Executar elegíveis (2)"
+    ui.app.config.set("ROBOTS", "batch_max_jobs", "1")
+    preview.run_button.invoke()
+    wait_for(lambda: preview.run_button.cget("text") == "Retomar pendentes (1)")
+    before = store.load_runs(db)
+    assert len(before) == 1
+    preview.window.destroy()
+    ui.app.config.set("ROBOTS", "batch_max_jobs", "2")
+    panel.show_campaign()
+    wait_for(lambda: panel.campaign_preview.batch_id == batch_id and len(panel.campaign_preview.rows) == 2)
+    preview = panel.campaign_preview
+    preview.run_button.invoke()
+    wait_for(lambda: sum(row["state"] == "Concluído" for row in preview.rows) == 2)
+    results = store.load_runs(db)
+    assert len(results) == 2 and before[0]["run_id"] in {row["run_id"] for row in results}
+    assert preview.run_button.instate(["disabled"])
+
+
 def test_inventory_all_timeframes_builds_local_windows_and_runs_python(ui, monkeypatch):
     from mt5_extracao import timeframes
     from mt5_extracao.analytics import datasets

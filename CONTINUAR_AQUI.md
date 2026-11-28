@@ -1,5 +1,13 @@
 # Retomar MT5X em um host limpo
 
+## 28/11/2026 — Prévia e retomada de campanhas em Minha base
+
+O fluxo de [T11.2](docs/PLANO_DE_TRABALHO.md#t112--campanha-em-minha-base) passou em 109 regressões focadas
+no Linux com Xvfb. A reabertura do banco preservou o primeiro resultado e executou o pendente com a revisão de
+dados congelada, mesmo após alteração no histórico local. O caminho MQL5 usou uma sessão de Tester simulada.
+A suíte ampliada foi interrompida durante um teste da aba Robôs. A execução no MT5 real e a validação física
+no Windows seguem pendentes.
+
 ## 24/11/2026 — Contrato do Strategy Tester no Linux
 
 `robots ultra-test PACOTE --prepare-only --report PASTA` grava o recibo da verificação nativa do símbolo e da série M1 anterior ao intervalo. O mesmo comando sem a opção de preparação prossegue ao agente quando a conta DEMO está conectada. O [repasse Ultra](docs/repasse/ULTRA_PRESET_20261124.md#preparação-do-símbolo-para-o-strategy-tester) reúne os valores observados no MT5.

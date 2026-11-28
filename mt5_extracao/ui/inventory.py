@@ -8,9 +8,10 @@ from tkinter import messagebox, simpledialog, ttk
 
 from mt5_extracao import asset_table
 from mt5_extracao.asset_table import COL_FAVORITE, COL_SELECTED, COLUMNS
-from mt5_extracao.robots import budget, catalog, runner
+from mt5_extracao.robots import budget, campaign, catalog, runner
 from mt5_extracao.ui.components import configure_result_tags, FilterBar
 from mt5_extracao.ui.backtest_dialog import BacktestDialog
+from mt5_extracao.ui.campaign import CampaignPreview, RUNNABLE
 from mt5_extracao.ui.visual_tokens import SPACING, result_attention_role
 from mt5_extracao.ui.theme import Tooltip, card, fmt_int, scrolled_tree
 
@@ -27,6 +28,7 @@ class InventoryPanel:
         self.rows = {}        # iid da linha (nome da tabela) -> item do inventário
         self.checked = set()  # iids marcados para o backtest
         self.runner = None
+        self.campaign_scope = self.campaign_preview = None
         self._sort = (None, False)
         self._inventory = []
         self.frame = ttk.Frame(parent, padding=12)
@@ -48,6 +50,9 @@ class InventoryPanel:
             side=tk.LEFT, padx=(8, 0))
         self.count_label = ttk.Label(quick, text="", style="Muted.TLabel")
         self.count_label.pack(side=tk.LEFT, padx=(12, 0))
+        self.campaign_button = ttk.Button(quick, text="Preparar campanha", style="Accent.TButton",
+                                          command=self.open_campaign)
+        self.campaign_button.pack(side=tk.RIGHT)
 
         actions = FilterBar(body, padding=6)
         actions.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0))
@@ -206,7 +211,7 @@ class InventoryPanel:
         symbols = len({self.rows[iid]["symbol"] for iid in self.checked if iid in self.rows})
         self.count_label.config(text=f"{symbols} ativo(s) selecionado(s)" +
                                 (f" em {count} série(s)" if count != symbols else ""))
-        busy = self.runner is not None and self.runner.running
+        busy = self.backtests_running
         self.backtest_button.config(text=f"Iniciar Backtest ({count} selecionado{'s' if count != 1 else ''})"
                                     if count else "Iniciar Backtest")
         self.backtest_button.state(["!disabled"] if count and not busy else ["disabled"])
@@ -251,9 +256,92 @@ class InventoryPanel:
 
     # --- bateria de backtests ---------------------------------------------------------
 
+    @property
+    def backtests_running(self):
+        return self.runner is not None and self.runner.running
+
+    def tester_account(self):
+        if getattr(self.ui.app, "offline", False):
+            return None
+        connector = getattr(self.ui.app, "mt5_connector", None)
+        info = connector.account_summary() if connector is not None and connector.is_initialized else None
+        return info if info and info.get("demo") else None
+
+    def open_campaign(self):
+        ui = self.ui
+        db = ui.app.db_manager
+        if db is None or not db.is_connected():
+            messagebox.showerror("Campanha", "Abra a base de dados para preparar ou retomar uma campanha.",
+                                 parent=self.frame)
+            return
+        if self.backtests_running or not self._inventory:
+            self.show_campaign()
+            return
+        if self.campaign_scope is not None and self.campaign_scope.window.winfo_exists():
+            self.campaign_scope.window.lift()
+            return
+        inventory = [item for item in self._inventory if item["rows"]]
+        self.campaign_scope = BacktestDialog(ui, inventory, ui.robots_panel.robots, self.prepare_campaign,
+                                             inventory=inventory, checked=self.checked_items(),
+                                             on_history=self.show_campaign)
+
+    def prepare_campaign(self, robots, series, _expanded):
+        scope = self.campaign_scope
+        pairs = BacktestDialog.pairs(robots, series, include_incompatible=True)
+        db, config = self.ui.app.db_manager, self.ui.app.config
+        scope.set_preparing(True)
+
+        def done(batch_id, error):
+            if not scope.window.winfo_exists():
+                return
+            if error:
+                scope.set_preparing(False)
+                scope.note.configure(text=str(error))
+                return
+            scope.window.destroy()
+            self.show_campaign(batch_id)
+
+        self.ui.run_bg(lambda: campaign.prepare(db, config, pairs), done)
+
+    def show_campaign(self, batch_id=None):
+        preview = self.campaign_preview
+        if preview is None or not preview.window.winfo_exists():
+            self.campaign_preview = CampaignPreview(self, batch_id)
+        else:
+            preview.window.lift()
+            if batch_id:
+                preview.open(batch_id)
+            else:
+                preview.refresh()
+
+    def run_campaign(self, batch_id, entries):
+        if self.backtests_running:
+            messagebox.showinfo("Campanha", "Aguarde o backtest em andamento em Minha base.", parent=self.frame)
+            return False
+        ui = self.ui
+
+        def event(value):
+            ui.call_in_ui(self._campaign_event, batch_id, value)
+
+        try:
+            executor = campaign.executor(ui.app.db_manager, ui.app.config, batch_id, entries, ui.robots_panel.robots,
+                                         self.tester_account, offline=getattr(ui.app, "offline", False), on_event=event)
+        except ValueError as error:
+            messagebox.showerror("Campanha", str(error), parent=self.frame)
+            return False
+        self._start_runner(executor, sum(entry["state"] in RUNNABLE for entry in entries))
+        return True
+
+    def _campaign_event(self, batch_id, event):
+        self._batch_event(event)
+        preview = self.campaign_preview
+        if (event["kind"] == runner.FINISHED and preview is not None and preview.window.winfo_exists()
+                and preview.batch_id == batch_id):
+            preview.refresh(error=self.runner.error)
+
     def start_backtest(self):
         series = self.checked_items()
-        if not series or (self.runner is not None and self.runner.running):
+        if not series or self.backtests_running:
             return
         robots = self.ui.robots_panel.robots
         if getattr(self, "dialog", None) and self.dialog.window.winfo_exists():
@@ -265,6 +353,8 @@ class InventoryPanel:
 
     def run_backtests(self, series, robots, governor=None, *, expanded=False):
         """Monta as combinações (série x robô) e as roda em segundo plano. Devolve o executor (None se nada roda)."""
+        if self.backtests_running:
+            return None
         from mt5_extracao.robots import mt5_tools
         ui = self.ui
         db, config = ui.app.db_manager, getattr(ui.app, "config", None)
@@ -293,24 +383,23 @@ class InventoryPanel:
                 limits["max_workers"] = 1
                 governor = runner.ResourceGovernor(**limits)
 
-        def tester_account():
-            connector = getattr(ui.app, "mt5_connector", None)
-            info = connector.account_summary() if connector is not None and connector.is_initialized else None
-            return info if info and info.get("demo") else None
+        executor = runner.BatchRunner(db, config, jobs, governor=governor, mql5_setup=setup,
+                                      prepare_options=options,
+                                      native_account=self.tester_account if expanded and setup is None and
+                                      any(job.robot.kind == catalog.MQL5 for job in jobs) else None,
+                                      on_event=lambda event: ui.call_in_ui(self._batch_event, event))
+        return self._start_runner(executor, len(jobs), cli_resume=not expanded)
 
+    def _start_runner(self, executor, total, *, cli_resume=False):
+        ui = self.ui
         self.progress_var.set(0)
-        self.progress_label.config(text=f"Preparando {len(jobs)} backtest(s)...")
+        self.progress_label.config(text=f"Preparando {total} backtest(s)...")
         self.cancel_button.state(["!disabled"])
         self.progress_frame.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0), before=self.tree_frame)
-        ui.log(f"Bateria de backtests iniciada: {len(jobs)} combinação(ões) de série e robô.")
-        self.runner = runner.BatchRunner(db, config, jobs, governor=governor, mql5_setup=setup,
-                                         prepare_options=options,
-                                         native_account=tester_account if expanded and setup is None and
-                                         any(job.robot.kind == catalog.MQL5 for job in jobs) else None,
-                                         on_event=lambda event: ui.call_in_ui(self._batch_event, event))
+        ui.log(f"Bateria de backtests iniciada: {total} combinação(ões) a executar.")
+        self.runner = executor
         ui.log(f"Checkpoint do lote: {self.runner.batch_id}." +
-               ("" if expanded else " Retomada pela CLI com --batch-id."))
-        self._update_buttons()
+               (" Retomada pela CLI com --batch-id." if cli_resume else ""))
         self.runner.start()
         self._update_buttons()
         return self.runner
@@ -334,6 +423,8 @@ class InventoryPanel:
             text = f"{label}: {event['ok']} testado(s), {event['failed']} com falha"
             if event["canceled"]:
                 text += f", {event['canceled']} cancelado(s)"
+            if event.get("blocked"):
+                text += f", {event['blocked']} bloqueado(s)"
             if partial:
                 text += ": " + (self.runner.error or self.runner.budget.reason)
             ui.update_status(text + ".")

@@ -192,6 +192,7 @@ class Budget:
         self._admitted = 0
         self._jobs = {}
         self._plan = {"jobs": []}
+        self._entries = {}
 
     def cancel(self, reason="Cancelado pelo usuário; retome o lote para continuar o que falta."):
         # A UI não espera por I/O de publicação nem pela leitura de recursos.
@@ -236,7 +237,7 @@ class Budget:
 
     def prepare(self, jobs, *, start=None, end=None, preset=None, resume_latest=False,
                 execution=None, context=None, manifest_ids=None, claim=True, aggregate_sources=None,
-                private_native=False):
+                private_native=False, review_eligibility=False, require_checkpoint=False):
         """Fixa o plano uma vez; retomada relê os mesmos manifests, não a base atual."""
         if type(claim) is not bool:
             raise ValueError("A posse do plano exige booleano explícito.")
@@ -246,7 +247,8 @@ class Budget:
         from mt5_extracao.strategies import research
         from mt5_extracao.analytics import datasets
         from . import catalog, controls, mt5_tools, backtest as backtest_mod
-        entries, signatures = [], []
+        jobs = list(jobs)
+        entries, signatures, keys, fingerprints = [], [], set(), {}
         # Hashes do código, sem caminhos pessoais no checkpoint.
         root = Path(__file__).resolve().parents[1]
         code = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -256,8 +258,9 @@ class Budget:
             if tf is None:
                 raise ValueError(f"Timeframe inválido: {timeframe}")
             key = job_key(robot.key, symbol, tf)
-            if any(entry["key"] == key for entry in entries):
+            if key in keys:
                 raise ValueError("Combinação repetida no lote; remova a duplicata antes de executar.")
+            keys.add(key)
             entries.append(dict(key=key, robot=robot.key, symbol=symbol, timeframe=tf.name, kind=robot.kind))
             if execution is not None:
                 entries[-1]["execution"] = json.loads(_json(execution))
@@ -267,8 +270,10 @@ class Budget:
                                                 model=mt5_tools.tester_model(self.config))
             if key in (aggregate_sources or {}):
                 entries[-1]["aggregate_from"] = aggregate_sources[key]
-            signatures.append(dict(key=key, robot=robot.key, kind=robot.kind,
-                                   fingerprint=catalog.fingerprint(robot) if robot.kind == catalog.MQL5 and hasattr(robot, "files") else "",
+            if robot.key not in fingerprints:
+                fingerprints[robot.key] = (catalog.fingerprint(robot)
+                                           if robot.kind == catalog.MQL5 and hasattr(robot, "files") else "")
+            signatures.append(dict(key=key, robot=robot.key, kind=robot.kind, fingerprint=fingerprints[robot.key],
                                    preset={k: v for k, v in getattr(robot, "presets", {}).get(preset, {}).items() if k != "__file__"}))
         if manifest_ids is not None and set(manifest_ids) != {e["key"] for e in entries if e["kind"] == catalog.PYTHON}:
             raise ValueError("O plano precisa de uma revisão congelada para cada série Python.")
@@ -279,10 +284,14 @@ class Budget:
                                  runtime_code=backtest_mod._execution_code_digest())
         if context is not None:
             signature_data["context"] = context
+        if review_eligibility:
+            signature_data["review_eligibility"] = True
         if manifest_ids is not None:
             signature_data["manifest_ids"] = manifest_ids
         signature = hashlib.sha256(_json(signature_data).encode()).hexdigest()
         previous = checkpoint(self.db, self.batch_id) if self.db is not None else None
+        if require_checkpoint and previous is None:
+            raise ValueError("Checkpoint ausente. Reabra a campanha ou prepare uma nova prévia.")
         if previous is not None:
             if previous["plan"].get("version") != 1:
                 raise ValueError("Versão de checkpoint desconhecida; use uma versão compatível do aplicativo.")
@@ -295,11 +304,11 @@ class Budget:
         native_start = start or native_end - timedelta(days=365)
         # Um plano compartilha a primeira revisão capturada de cada fonte.
         # O memo vive só neste preparo; outro lote consulta a origem novamente.
-        manifests = {}
+        manifests, capture_errors, strategies, native_errors = {}, {}, {}, {}
         source_manifests = {}
         source_keys = {(entry["symbol"], entry["aggregate_from"]) for entry in entries if "aggregate_from" in entry}
         source_asset = None
-        for entry in entries:
+        for entry, (robot, _, _) in zip(entries, jobs):
             self.check()
             native = entry["kind"] == catalog.MQL5
             if private_native and native:
@@ -310,6 +319,21 @@ class Budget:
                 if timeframes.parse(entry["timeframe"]) is None:
                     entry["preparation_error"] = "Este timeframe local não possui período nativo no Strategy Tester."
                     continue
+                if review_eligibility:
+                    from mt5_extracao.composition.native import runtime_binding_required
+                    if robot.key not in native_errors:
+                        try:
+                            error = ""
+                            if runtime_binding_required(robot):
+                                error = "Este Expert exige um pacote de preset revisado na aba Robôs."
+                            elif not robot.has_source:
+                                error = "Fonte indisponível para conferir e observar a sessão privada."
+                        except ValueError as exc:
+                            error = str(exc)
+                        native_errors[robot.key] = error
+                    if native_errors[robot.key]:
+                        entry["preparation_error"] = native_errors[robot.key]
+                        continue
             if (entry["kind"] == catalog.PYTHON or private_native and native) and self.db is not None:
                 try:
                     symbol, timeframe, base = entry["symbol"], entry["timeframe"], entry.get("aggregate_from")
@@ -317,14 +341,29 @@ class Budget:
                         source_manifests.clear()
                         source_asset = symbol
                     source = (symbol, timeframe, base)
+                    if source in capture_errors:
+                        raise ValueError(capture_errors[source])
+                    parent_key = (symbol, base, None)
+                    if base and parent_key in capture_errors:
+                        raise ValueError(capture_errors[parent_key])
                     if source not in manifests:
+                        if manifest_ids is None and base and (symbol, base) not in source_manifests:
+                            try:
+                                source_manifests[symbol, base] = datasets.capture(
+                                    self.db, symbol, base, start, end, guard=self.check)
+                            except ValueError as error:
+                                if review_eligibility:
+                                    capture_errors[parent_key] = str(error)
+                                raise
                         if manifest_ids is None:
-                            if base and (symbol, base) not in source_manifests:
-                                source_manifests[symbol, base] = datasets.capture(self.db, symbol, base, start, end,
-                                                                                 guard=self.check)
                             parent = source_manifests.get((symbol, base))
                             extra = dict(aggregate_from=parent, guard=self.check) if base or private_native else {}
-                            snapshot = datasets.capture(self.db, symbol, timeframe, start, end, **extra)
+                            try:
+                                snapshot = datasets.capture(self.db, symbol, timeframe, start, end, **extra)
+                            except ValueError as error:
+                                if review_eligibility:
+                                    capture_errors[source] = str(error)
+                                raise
                             if base is None and (symbol, timeframe) in source_keys:
                                 source_manifests[symbol, timeframe] = snapshot
                         else:
@@ -335,7 +374,7 @@ class Budget:
                                         for name, value in (("start", start), ("end", end)))):
                                 raise ValueError("Revisão congelada não corresponde à série/período do plano.")
                         manifests[source] = (snapshot.manifest_id, snapshot.manifest["period"],
-                                             snapshot.quality if private_native else None)
+                                             snapshot.quality if private_native or review_eligibility else None)
                     manifest_id, period, quality = manifests[source]
                     if native:
                         from mt5_extracao.analytics import data_eligibility
@@ -348,6 +387,11 @@ class Budget:
                         entry.update(start=begin.isoformat(), end=finish.isoformat(),
                                      local_data_manifest_id=manifest_id)
                     else:
+                        if review_eligibility:
+                            from mt5_extracao.strategies import get_strategy
+                            if entry["robot"] not in strategies:
+                                strategies[entry["robot"]] = get_strategy(entry["robot"].split(":", 1)[1])
+                            backtest_mod.python_data_eligibility(strategies[entry["robot"]], period["rows"], quality)
                         entry["data_manifest_id"] = manifest_id
                 except (ValueError, OSError) as error:
                     if manifest_ids is not None:
@@ -432,6 +476,7 @@ class Budget:
                 raise ValueError("O checkpoint mudou. Consulte o estado antes de retomar.")
         self._previous_elapsed, self._jobs, self._admitted = elapsed, jobs, admitted
         self._plan = plan
+        self._entries = {entry["key"]: entry for entry in plan["jobs"]}
         self._claimed = True
 
     def admit(self, key):
@@ -460,7 +505,7 @@ class Budget:
         if records:
             from . import catalog
             record = records[0]
-            expected = next((entry for entry in self._plan["jobs"] if entry["key"] == key), None)
+            expected = self._entries.get(key)
             valid = expected is not None and all(record[field] == expected[name] for field, name in
                                                   (("robot_key", "robot"), ("symbol", "symbol"), ("timeframe", "timeframe")))
             if valid and expected["kind"] == catalog.PYTHON:

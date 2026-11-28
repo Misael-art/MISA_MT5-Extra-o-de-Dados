@@ -2868,6 +2868,18 @@ de saída 1.
   ativo não libera o início em outro.
 - **Verificação:** `pytest -q`; no host, um robô em dois ativos reais.
 
+#### T11.2 · Campanha em Minha base
+
+O botão **Preparar campanha** começa com todos os ativos que têm dados, todos os timeframes disponíveis e
+deriváveis e todos os robôs do catálogo. **Ver prévia de elegibilidade** congela as revisões locais no checkpoint
+existente e mostra o estado e o motivo por ativo, timeframe e robô. A confirmação explícita executa somente os
+itens admitidos, com um worker. Os testes MQL5 usam o histórico do Strategy Tester em perfil isolado com conta DEMO.
+
+Em **Campanhas salvas**, reabrir um plano atualiza a disponibilidade do ambiente. **Retomar pendentes** conserva o
+identificador do plano, reutiliza resultados concluídos no checkpoint e mantém o orçamento cumulativo do lote.
+Bloqueios de dados pedem uma nova prévia após a correção. Bloqueios temporários do Tester podem ser resolvidos
+reabrindo a mesma campanha após conectar a DEMO. O aceite deste recorte cobre a prévia e a retomada.
+
 ### T11.3 — MT5 oculto ✅
 
 **Registrado na entrega:** `[MT5] hidden = true` (padrão `false`) e `hidden_display = :99`; para uma execução só,
