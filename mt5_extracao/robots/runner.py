@@ -141,7 +141,8 @@ class BatchRunner:
     def __init__(self, db, config, jobs: List[Job], on_event: Optional[Callable] = None,
                  governor: Optional[ResourceGovernor] = None, run: Optional[Callable] = None,
                  mql5_setup: Optional[Callable] = None, budget=None, batch_id=None,
-                 prepare_options=None, validate_recovered=None, validate_job=None, native_account=None):
+                 prepare_options=None, validate_recovered=None, validate_job=None, native_account=None,
+                 block_reason=None):
         self.db, self.config, self.jobs = db, config, list(jobs)
         self.on_event = on_event or (lambda event: None)
         self.governor = governor or ResourceGovernor(**limits_from_config(config))
@@ -154,6 +155,7 @@ class BatchRunner:
         self._validate_recovered, self._validate_job = validate_recovered, validate_job
         self._mql5_setup = mql5_setup
         self._native_account = native_account
+        self._block_reason = block_reason
         self._cancel = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self.results: List[dict] = []
@@ -213,7 +215,8 @@ class BatchRunner:
 
     def _coordinate(self) -> None:
         total, pending, running = len(self.jobs), list(self.jobs), {}
-        started = failed = interrupted = 0
+        started = failed = interrupted = blocked = 0
+        deferred = False
         cleanup = None
         governor = self.governor
         try:
@@ -221,20 +224,32 @@ class BatchRunner:
                 self._native_account = self._native_account()
             plan = self.budget.prepare([(job.robot, job.symbol, job.timeframe) for job in self.jobs], **self._prepare_options)
             self._entries = {id(job): entry for job, entry in zip(self.jobs, plan)}
-            recovered = []
+            recovered, eligible = [], []
             for job in pending:
-                record = self.budget.recovered(self._entries[id(job)]["key"])
+                entry = self._entries[id(job)]
+                record = self.budget.recovered(entry["key"])
                 if record is not None:
                     if self._validate_recovered is not None:
                         self._validate_recovered(record, self._entries[id(job)])
-                    result = dict(job=job, run=record, error="")
-                    self.results.append(result)
-                    recovered.append(job)
-                    cpu, ram = governor.read()
-                    self._emit(kind=DONE, completed=len(self.results), total=total, cpu=cpu, ram=ram, **result)
-            pending = [job for job in pending if job not in recovered]
-            plain_jobs = [job for job in pending if not (self._entries[id(job)].get("execution") or {}).get("mode")]
-            native_errors = (backtest.batch_native_ineligibility(self.config, (job.robot for job in plain_jobs))
+                    recovered.append(dict(job=job, run=record, error=""))
+                elif self._block_reason is None:
+                    eligible.append(job)
+                elif entry.get("preparation_error"):
+                    blocked += 1
+                elif self._block_reason(job, self._native_account):
+                    blocked += 1
+                    deferred = True
+                else:
+                    eligible.append(job)
+            pending = eligible
+            total = len(eligible) + len(recovered)
+            for result in recovered:
+                self.results.append(result)
+                cpu, ram = governor.read()
+                self._emit(kind=DONE, completed=len(self.results), total=total, cpu=cpu, ram=ram, **result)
+            plain_jobs = {id(job): job.robot for job in pending
+                          if not (self._entries[id(job)].get("execution") or {}).get("mode")}
+            native_errors = (backtest.batch_native_ineligibility(self.config, plain_jobs.values())
                              if self._run is None else {})
             with ThreadPoolExecutor(max_workers=governor.max_workers, thread_name_prefix="mt5x-backtest") as pool:
                 while (pending and not self._cancel.is_set()) or running:
@@ -249,7 +264,7 @@ class BatchRunner:
                             self.error = str(exc)
                             self._cancel.set()
                             break
-                        error = native_errors.get(job.robot.key) if job in plain_jobs else None
+                        error = native_errors.get(job.robot.key) if id(job) in plain_jobs else None
                         if error:
                             control.result("failed", error)
                             failed += 1
@@ -264,7 +279,7 @@ class BatchRunner:
                             except Exception as e:      # sem o preparo, os robôs MQL5 falham cada um com o seu motivo
                                 log.warning(f"Preparo para os robôs MQL5 falhou: {e}")
                         started += 1
-                        self._emit(kind=STARTED, index=started, total=total, job=job, cpu=cpu, ram=ram,
+                        self._emit(kind=STARTED, index=started + len(recovered), total=total, job=job, cpu=cpu, ram=ram,
                                    workers=len(running) + 1)
                         running[pool.submit(self._execute, job, control)] = job
                     if not running:
@@ -289,6 +304,8 @@ class BatchRunner:
             self.budget.cancel("O lote falhou antes de terminar; consulte o checkpoint e retome.")
             log.exception("Não foi possível concluir o lote de backtests")
         finally:
+            if deferred and not self.budget.reason:
+                self.budget.cancel("Há testes pendentes devido ao ambiente do Strategy Tester. Confira a campanha.")
             if self._cancel.is_set() and not self.budget.reason:
                 self.budget.cancel()
             try:
@@ -302,4 +319,6 @@ class BatchRunner:
                 except Exception as e:
                     log.warning(f"Não foi possível desfazer o preparo dos robôs MQL5: {e}")
             done = len(self.results)
-            self._emit(kind=FINISHED, total=total, ok=done - failed - interrupted, failed=failed, canceled=total - done + interrupted)
+            extra = {"blocked": blocked} if blocked else {}
+            self._emit(kind=FINISHED, total=total, ok=done - failed - interrupted, failed=failed,
+                       canceled=total - done + interrupted, **extra)

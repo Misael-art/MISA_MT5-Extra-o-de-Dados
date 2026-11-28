@@ -111,6 +111,22 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
                 code_sha256=code, digest=hashlib.sha256(raw.encode()).hexdigest())
 
 
+def python_data_eligibility(strategy, bar_count, data_quality):
+    from mt5_extracao.analytics import data_eligibility
+    from mt5_extracao.strategies.base import REQUIRED_COLUMNS
+
+    if bar_count < strategy.min_bars:
+        raise ValueError(f"Poucas barras para {strategy.info.name}: {bar_count} no período (mínimo {strategy.min_bars}). "
+                         "Escolha um período maior ou extraia mais histórico.")
+    required = data_eligibility.requirements(
+        {"source_id": "bars", "required_columns": getattr(strategy, "required_columns", REQUIRED_COLUMNS)})
+    required = sorted(set(required) | {"ohlcv"})  # O motor usa OHLC para abertura/stop/alvo.
+    eligibility = data_eligibility.evaluate(data_quality, required)
+    if not eligibility["eligible"]:
+        raise ValueError("Dados incompatíveis com a estratégia: " + " ".join(eligibility["reasons"]))
+    return eligibility
+
+
 def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=None,
                params: Optional[dict] = None, strategy=None, source: str = "backtest", trade_from=None,
                real_spread: bool = True, cashflows=None, data_manifest_id=None, control=None,
@@ -160,19 +176,10 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
         raise ValueError(research.missing_message([symbol], tf))
     if strategy is None:
         strategy = get_strategy(robot.key.split(":", 1)[1], **(params or {}))
-    if len(df) < strategy.min_bars:
-        raise ValueError(f"Poucas barras para {strategy.info.name}: {len(df)} no período (mínimo {strategy.min_bars}). "
-                         "Escolha um período maior ou extraia mais histórico.")
     spec = snapshot.spec
-    from mt5_extracao.analytics import data_eligibility
-    from mt5_extracao.strategies.base import REQUIRED_COLUMNS
-    required = data_eligibility.requirements({"source_id": "bars", "required_columns": getattr(strategy, "required_columns", REQUIRED_COLUMNS)})
-    required = sorted(set(required) | {"ohlcv"})  # O motor também usa OHLC para abertura/stop/alvo.
     data_quality = snapshot.quality
-    data_quality["eligibility"] = data_eligibility.evaluate(data_quality, required)
+    data_quality["eligibility"] = python_data_eligibility(strategy, len(df), data_quality)
     data_quality["data_manifest_id"] = snapshot.manifest_id
-    if not data_quality["eligibility"]["eligible"]:
-        raise ValueError("Dados incompatíveis com a estratégia: " + " ".join(data_quality["eligibility"]["reasons"]))
     settings = research.backtest_config(config)
     account_currency=(config.get('STRATEGY','account_currency',fallback='') if config is not None else '').strip().upper()
     if account_currency and not re.fullmatch(r'[A-Z]{3,12}',account_currency):
