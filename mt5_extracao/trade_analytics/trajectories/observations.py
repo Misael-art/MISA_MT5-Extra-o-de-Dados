@@ -16,7 +16,7 @@ class Journal:
     """
 
     def __init__(self, times, timeframe, source):
-        tf = timeframes.parse(timeframe)
+        tf = timeframes.parse_local(timeframe)
         if tf is None:
             raise ValueError("Observações exigem timeframe conhecido, sem inferir gaps como duração da barra.")
         self.times = [pd.Timestamp(t) for t in times]

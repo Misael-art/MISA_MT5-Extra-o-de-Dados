@@ -23,8 +23,8 @@ class Interrupted(RuntimeError):
 
 
 def job_key(robot_key, symbol, timeframe):
-    from mt5_extracao.timeframes import parse
-    tf = parse(timeframe)
+    from mt5_extracao.timeframes import parse_local
+    tf = parse_local(timeframe)
     if tf is None:
         raise ValueError(f"Timeframe inválido: {timeframe}")
     return hashlib.sha256(_json([robot_key, symbol, tf.name]).encode()).hexdigest()
@@ -235,7 +235,8 @@ class Budget:
                 raise Interrupted(self.reason)
 
     def prepare(self, jobs, *, start=None, end=None, preset=None, resume_latest=False,
-                execution=None, context=None, manifest_ids=None, claim=True):
+                execution=None, context=None, manifest_ids=None, claim=True, aggregate_sources=None,
+                private_native=False):
         """Fixa o plano uma vez; retomada relê os mesmos manifests, não a base atual."""
         if type(claim) is not bool:
             raise ValueError("A posse do plano exige booleano explícito.")
@@ -244,14 +245,14 @@ class Budget:
         from mt5_extracao import timeframes
         from mt5_extracao.strategies import research
         from mt5_extracao.analytics import datasets
-        from . import catalog, mt5_tools, backtest as backtest_mod
+        from . import catalog, controls, mt5_tools, backtest as backtest_mod
         entries, signatures = [], []
         # Hashes do código, sem caminhos pessoais no checkpoint.
         root = Path(__file__).resolve().parents[1]
         code = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(root.rglob("*.py"))}
         for robot, symbol, timeframe in jobs:
-            tf = timeframes.parse(timeframe)
+            tf = timeframes.parse_local(timeframe)
             if tf is None:
                 raise ValueError(f"Timeframe inválido: {timeframe}")
             key = job_key(robot.key, symbol, tf)
@@ -260,6 +261,12 @@ class Budget:
             entries.append(dict(key=key, robot=robot.key, symbol=symbol, timeframe=tf.name, kind=robot.kind))
             if execution is not None:
                 entries[-1]["execution"] = json.loads(_json(execution))
+            elif private_native and robot.kind == catalog.MQL5:
+                entries[-1]["execution"] = dict(mode="native_private", preset=preset,
+                                                params=controls.native_values(robot, preset),
+                                                model=mt5_tools.tester_model(self.config))
+            if key in (aggregate_sources or {}):
+                entries[-1]["aggregate_from"] = aggregate_sources[key]
             signatures.append(dict(key=key, robot=robot.key, kind=robot.kind,
                                    fingerprint=catalog.fingerprint(robot) if robot.kind == catalog.MQL5 and hasattr(robot, "files") else "",
                                    preset={k: v for k, v in getattr(robot, "presets", {}).get(preset, {}).items() if k != "__file__"}))
@@ -289,14 +296,37 @@ class Budget:
         # Um plano compartilha a primeira revisão capturada de cada fonte.
         # O memo vive só neste preparo; outro lote consulta a origem novamente.
         manifests = {}
+        source_manifests = {}
+        source_keys = {(entry["symbol"], entry["aggregate_from"]) for entry in entries if "aggregate_from" in entry}
+        source_asset = None
         for entry in entries:
             self.check()
-            if entry["kind"] == catalog.PYTHON and self.db is not None:
+            native = entry["kind"] == catalog.MQL5
+            if private_native and native:
+                from ..presets import NATIVE_PRESET_KEYS
+                if entry["robot"] in NATIVE_PRESET_KEYS:
+                    entry["preparation_error"] = "Este Expert exige um pacote de preset revisado na aba Robôs."
+                    continue
+                if timeframes.parse(entry["timeframe"]) is None:
+                    entry["preparation_error"] = "Este timeframe local não possui período nativo no Strategy Tester."
+                    continue
+            if (entry["kind"] == catalog.PYTHON or private_native and native) and self.db is not None:
                 try:
-                    source = (entry["symbol"], entry["timeframe"])
+                    symbol, timeframe, base = entry["symbol"], entry["timeframe"], entry.get("aggregate_from")
+                    if symbol != source_asset:
+                        source_manifests.clear()
+                        source_asset = symbol
+                    source = (symbol, timeframe, base)
                     if source not in manifests:
                         if manifest_ids is None:
-                            snapshot = datasets.capture(self.db, *source, start, end)
+                            if base and (symbol, base) not in source_manifests:
+                                source_manifests[symbol, base] = datasets.capture(self.db, symbol, base, start, end,
+                                                                                 guard=self.check)
+                            parent = source_manifests.get((symbol, base))
+                            extra = dict(aggregate_from=parent, guard=self.check) if base or private_native else {}
+                            snapshot = datasets.capture(self.db, symbol, timeframe, start, end, **extra)
+                            if base is None and (symbol, timeframe) in source_keys:
+                                source_manifests[symbol, timeframe] = snapshot
                         else:
                             snapshot = datasets.load(self.db, manifest_ids[entry["key"]])
                             if (snapshot.manifest["symbol"] != entry["symbol"] or
@@ -304,14 +334,26 @@ class Budget:
                                     any(value is not None and datasets.selection_time(value) != snapshot.manifest["selection"][name]
                                         for name, value in (("start", start), ("end", end)))):
                                 raise ValueError("Revisão congelada não corresponde à série/período do plano.")
-                        manifests[source] = snapshot.manifest_id
-                    entry["data_manifest_id"] = manifests[source]
-                except (ValueError, OSError):
+                        manifests[source] = (snapshot.manifest_id, snapshot.manifest["period"],
+                                             snapshot.quality if private_native else None)
+                    manifest_id, period, quality = manifests[source]
+                    if native:
+                        from mt5_extracao.analytics import data_eligibility
+                        from mt5_extracao.trade_analytics.trajectories.clocks import bar_end_in_source
+                        eligibility = data_eligibility.evaluate(quality, ["ohlcv"])
+                        if not eligibility["eligible"]:
+                            raise ValueError(" ".join(eligibility["reasons"]))
+                        begin = datetime.fromisoformat(period["first"]).replace(hour=0, minute=0, second=0, microsecond=0)
+                        finish = bar_end_in_source(period["last"], timeframe).ceil("D")
+                        entry.update(start=begin.isoformat(), end=finish.isoformat(),
+                                     local_data_manifest_id=manifest_id)
+                    else:
+                        entry["data_manifest_id"] = manifest_id
+                except (ValueError, OSError) as error:
                     if manifest_ids is not None:
                         raise
-                    entry["preparation_error"] = ("Sem revisão utilizável de {} {}; ".format(entry["symbol"], entry["timeframe"]) +
-                                                  "confira o histórico e inicie outro lote após corrigir os dados.")
-            if entry["kind"] == catalog.MQL5:
+                    entry["preparation_error"] = f"Sem revisão utilizável de {entry['symbol']} {entry['timeframe']}. {error}"
+            if native and not private_native:
                 entry.update(start=native_start.isoformat(), end=native_end.isoformat())
         if resume_latest and not self.explicit_id and self.db is not None and inspect(self.db.engine).has_table("_robot_batch_queue"):
             with self.db.engine.connect() as conn:

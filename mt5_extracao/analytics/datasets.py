@@ -342,7 +342,7 @@ class Snapshot:
         recorded = self._manifest["derivation"].get("data_quality")
         if self._manifest["schema_version"] >= 3 and recorded is not None:
             return copy.deepcopy(recorded)
-        tf = timeframes.parse(self._manifest["timeframe"])
+        tf = timeframes.parse_local(self._manifest["timeframe"])
         report = data_eligibility.assess(self.bars, bar_minutes=tf.minutes or 1440)
         report["evidence_basis"] = ('feature_only_no_market_data' if self._manifest['schema_version']==FEATURE_ONLY_VERSION
                                     else 'legacy_snapshot_no_acquisition_proof')
@@ -398,7 +398,7 @@ class SnapshotView:
     def load_ohlcv(self, symbol, timeframe_name, start=None, end=None):
         if self.snapshot._manifest['schema_version']==FEATURE_ONLY_VERSION:
             raise ValueError('Snapshot contém somente séries UTC; não há barras de preço para estratégia/relação com mercado.')
-        tf = timeframes.parse(timeframe_name)
+        tf = timeframes.parse_local(timeframe_name)
         manifest = self.snapshot._manifest
         if symbol != manifest["symbol"] or tf is None or tf.name != manifest["timeframe"]:
             raise ValueError("Snapshot não contém esse ativo/timeframe; capture a origem correspondente.")
@@ -545,7 +545,7 @@ def _capture_features(db, connection, pairs, symbol, timeframe, start, end, *, g
 def _window_utc(bars, timeframe, offset):
     from mt5_extracao.analytics import instruments
 
-    tf = timeframes.parse(timeframe)
+    tf = timeframes.parse_local(timeframe)
     first = instruments.broker_utc(bars.time.iloc[0], offset)
     last = pd.Timestamp(bars.time.iloc[-1])
     close = last + (pd.offsets.MonthBegin(1) if tf.name == "MN1" else pd.Timedelta(minutes=tf.minutes or 1440))
@@ -553,15 +553,17 @@ def _window_utc(bars, timeframe, offset):
 
 
 def capture(db, symbol, timeframe, start=None, end=None, *, source=None, families=(), stored_features=(),
-            feature_only=False, guard=None):
+            feature_only=False, guard=None, aggregate_from=None):
     """Captura dados consistentes e grava blocos deduplicados após encerrar a leitura."""
-    tf = timeframes.parse(timeframe)
+    tf = timeframes.parse_local(timeframe)
     if tf is None:
         raise ValueError(f"Timeframe inválido: {timeframe}")
     if db is None or getattr(db, "engine", None) is None:
         raise ValueError("Banco indisponível; confira a conexão antes de capturar os dados.")
     feature_selection = _feature_selection(stored_features)
     if type(feature_only) is not bool:raise ValueError('feature_only precisa ser booleano.')
+    if aggregate_from is not None and (feature_only or feature_selection or families):
+        raise ValueError("A agregação local congela as barras, sem indicadores ou famílias adicionais.")
     _source(source, "validation")  # Rejeitar configuração pessoal antes de qualquer escrita.
     if isinstance(families, str) or set(families) - {"ticks", "book"}:
         raise ValueError("Famílias adicionais aceitas: ticks e book; informe uma lista explícita.")
@@ -578,15 +580,33 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
     from mt5_extracao.trade_analytics import calendar
     from mt5_extracao.analytics import instruments
     from mt5_extracao.analytics import data_eligibility
+    aggregation = None
+    if aggregate_from is not None:
+        from mt5_extracao.resample import resample_bars
+        parent = aggregate_from.manifest
+        if (parent["symbol"] != symbol or parent["source"]["namespace"] != origin or
+                parent["selection"] != {"start": selection_time(start), "end": selection_time(end)}):
+            raise ValueError("A origem da agregação precisa corresponder à base, ao ativo e ao período.")
+        base = timeframes.parse_local(parent["timeframe"])
+        bars = resample_bars(aggregate_from.bars, base, tf, complete_only=True)
+        if bars.empty:
+            raise ValueError(f"Sem janelas completas de {symbol} {tf.name} a partir de {base.name}.")
+        aggregation = {"source_timeframe": base.name, "source_manifest_id": aggregate_from.manifest_id,
+                       "rule": "complete_broker_day_v1"}
     with db.consistent_read() as conn:
-        bars = db.load_ohlcv(symbol, tf.label, start, end, connection=conn)
+        if aggregation is None:
+            bars = db.load_ohlcv(symbol, tf.label, start, end, connection=conn)
         if bars.empty:
             raise ValueError(f"Sem barras de {symbol} {tf.name}; extraia o período antes de capturar os dados.")
         first_utc, end_utc = _window_utc(bars, tf.name, db.broker_utc_offset)
         market = {family: db.load_market_frame(symbol, family, first_utc, end_utc, connection=conn)
                   for family in sorted(set(families))}
-        acquisition_evidence = _acquisition_evidence(db, symbol, (tf.label, *families), conn, first_utc, end_utc, bars)
-        derived = _derived_evidence(symbol, tf, conn)
+        if aggregation is None:
+            acquisition_evidence = _acquisition_evidence(db, symbol, (tf.label, *families), conn, first_utc, end_utc, bars)
+            derived = _derived_evidence(symbol, tf, conn)
+        else:
+            acquisition_evidence = pd.DataFrame(columns=_EVIDENCE_COLUMNS)
+            derived = pd.DataFrame(columns=_DERIVED_FIELDS)
         spec = db.get_symbol_spec(symbol, connection=conn)
         instrument_history = instruments.history(db, symbol, connection=conn)
         instruments.validate_history(instrument_history)
@@ -635,6 +655,8 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
         manifest["derivation"]["feature_history_basis"] = FEATURE_HISTORY_BASIS
         manifest["frames"].update(feature_definitions=_blocks(definitions, "registered_at_utc", blocks),
                                    feature_history=_blocks(history, "observation_time", blocks))
+    if aggregation is not None:
+        manifest["derivation"]["aggregation"] = aggregation
     payload = _json(manifest)
     bundle = {"format": f"mt5x.dataset.v{version}", "manifest_id": _hash(payload), "manifest": manifest, "blocks": blocks}
     if guard is not None:guard()
@@ -824,6 +846,16 @@ def _validated(bundle):
                 manifest["period"]["first"] != str(bars.time.iloc[0]) or
                 manifest["period"]["last"] != str(bars.time.iloc[-1])):
             raise ValueError("período divergente do conteúdo")
+        if "aggregation" in manifest["derivation"]:
+            from mt5_extracao.resample import check_pair
+            aggregation = manifest["derivation"]["aggregation"]
+            if (set(aggregation) != {"source_timeframe", "source_manifest_id", "rule"} or
+                    aggregation["rule"] != "complete_broker_day_v1" or
+                    not re.fullmatch(r"[a-f0-9]{64}", aggregation["source_manifest_id"])):
+                raise ValueError("origem da agregação inválida")
+            base = timeframes.parse_local(aggregation["source_timeframe"])
+            target = timeframes.parse_local(manifest["timeframe"])
+            check_pair(base, target)
         if version >= 2:
             from mt5_extracao.analytics import instruments
             instruments.validate_history(frames["instrument_history"])
@@ -847,7 +879,7 @@ def _validated(bundle):
             for role in ("ticks", "book", "derived_bars"):
                 if role in frames and ("symbol" not in frames[role] or any(frames[role].symbol != manifest["symbol"])):
                     raise ValueError("família de outro ativo")
-            tf = timeframes.parse(manifest["timeframe"])
+            tf = timeframes.parse_local(manifest["timeframe"])
             quality = data_eligibility.assess(bars, bar_minutes=tf.minutes or 1440, ticks=frames.get("ticks"),
                          version=manifest["derivation"].get("data_quality", {}).get("version"),
                          book=frames.get("book"), evidence=_evidence_items(frames["acquisition_evidence"]), derived=frames["derived_bars"], symbol=manifest["symbol"], timeframe=tf.name)

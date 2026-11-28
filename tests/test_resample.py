@@ -4,7 +4,7 @@ import pytest
 
 from mt5_extracao import cli, resample
 from mt5_extracao.database_manager import DatabaseManager
-from mt5_extracao.timeframes import Timeframe
+from mt5_extracao.timeframes import Timeframe, parse_local
 
 
 def m1_bars(n=30, start="2026-09-14 09:00:00"):
@@ -44,6 +44,45 @@ def test_gaps_and_partial_bars_are_kept_like_metatrader_does():
     daily = resample.resample_bars(m1_bars(150, "2026-09-14 22:30:00"), Timeframe.M1, Timeframe.D1)
     assert list(daily["time"].dt.strftime("%Y-%m-%d %H:%M")) == ["2026-09-14 00:00", "2026-09-15 00:00"]
     assert resample.resample_bars(m1_bars(0), Timeframe.M1, Timeframe.M5).empty
+
+
+@pytest.mark.parametrize(("base", "target"), [
+    ("M1", "M7"), ("M1", "M9"), ("M5", "M25"), ("M10", "M40"), ("M15", "M45"), ("H1", "H5"),
+])
+def test_complete_aggregation_matches_independent_ohlcv_over_a_full_broker_day(base, target):
+    source, period = parse_local(base), parse_local(target)
+    minute = m1_bars(1440, start="2026-09-14")
+    bars = minute if base == "M1" else resample.resample_bars(minute, Timeframe.M1, source)
+    built = resample.resample_bars(bars, source, period, complete_only=True)
+    expected = []
+    for offset in range(0, 1440 - period.minutes + 1, period.minutes):
+        group = minute.iloc[offset:offset + period.minutes]
+        expected.append([group.time.iloc[0], group.open.iloc[0], group.high.max(), group.low.min(),
+                         group.close.iloc[-1], group.tick_volume.sum(), group.spread.min(), group.real_volume.sum()])
+    pd.testing.assert_frame_equal(built, pd.DataFrame(expected, columns=resample.COLUMNS), check_dtype=False)
+
+
+def test_complete_aggregation_rejects_gaps_duplicates_bad_prices_and_day_tail():
+    source, target = Timeframe.M1, parse_local("M7")
+    bars = m1_bars(1448, start="2026-09-14")
+    bars.loc[21, "high"] = bars.loc[21, "low"] - 1
+    bars.loc[28, "real_volume"] = None
+    bars = pd.concat([bars.drop(index=7), bars.iloc[[14]]], ignore_index=True)
+    built = resample.resample_bars(bars, source, target, complete_only=True).set_index("time")
+    assert len(built) == 203  # 205 no primeiro dia, menos três recusadas, mais uma no segundo
+    assert built.index[-2:].tolist() == list(pd.to_datetime(["2026-09-14 23:48", "2026-09-15 00:00"]))
+    assert pd.isna(built.loc["2026-09-14 00:28", "real_volume"])
+
+
+def test_all_scope_uses_finest_divisor_and_retains_existing_series():
+    inventory = [{"symbol": "A", "timeframe": tf, "rows": 1440} for tf in ("M2", "M5", "M30")] + [
+        {"symbol": "B", "timeframe": "M1", "rows": 1440}]
+    series = resample.backtest_series(inventory[:1], inventory, [parse_local("M70")])
+    by_tf = {parse_local(item["timeframe"]).name: item for item in series}
+    assert all(item["symbol"] == "A" for item in series)
+    assert by_tf["M30"] == inventory[2]
+    assert by_tf["M10"]["aggregate_from"] == by_tf["M70"]["aggregate_from"] == "M2"
+    assert by_tf["M15"]["aggregate_from"] == "M5" and "M7" not in by_tf
 
 
 @pytest.mark.parametrize("source, target, text", [

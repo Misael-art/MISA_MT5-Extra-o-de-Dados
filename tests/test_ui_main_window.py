@@ -559,6 +559,58 @@ def test_backtest_button_follows_the_checked_rows_and_runs_in_background(ui):
     assert panel.tree.set(iid, "Robô Lucrativo") != "⚪ N/A" and panel.checked == {iid}   # relido do banco
 
 
+def test_inventory_all_timeframes_builds_local_windows_and_runs_python(ui, monkeypatch):
+    from mt5_extracao import timeframes
+    from mt5_extracao.analytics import datasets
+    from mt5_extracao.robots import budget, store
+    from tests.test_resample import m1_bars
+
+    db = ui.app.db_manager
+    db.save_ohlcv_data("QA", "1 minuto", m1_bars(3000, start="2026-09-14"))
+    ui.refresh_inventory()
+    panel = ui.inventory_panel
+    end = time.monotonic() + 10
+    while not any(item["symbol"] == "QA" for item in panel.rows.values()) and time.monotonic() < end:
+        ui.pump(.1)
+    iid = next(iid for iid, item in panel.rows.items() if item["symbol"] == "QA")
+    panel.toggle_checked([iid])
+    run_backtests = panel.run_backtests
+    captured = []
+
+    def run_scope(series, robots, *, expanded):
+        assert expanded
+        assert {"M1", "M2", "M3", "M7", "M9", "M10", "M15", "M20", "M30", "H1", "M70"} <= {
+            timeframes.parse_local(item["timeframe"]).name for item in series
+        }
+        expert = next(r for r in ui.robots_panel.robots if r.key == "mql5:demoguard")
+        native_pairs = panel.dialog.pairs([expert], series)
+        assert native_pairs and all(timeframes.parse(item["timeframe"]) is not None for _, item in native_pairs)
+        captured.append(run_backtests([item for item in series if item["timeframe"] == "M7"], robots, expanded=True))
+
+    monkeypatch.setattr(panel, "run_backtests", run_scope)
+    panel.start_backtest()
+    dialog = panel.dialog
+    dialog.all_timeframes.set(True)
+    dialog.extra_timeframes.set("qualquer")
+    assert dialog.run_button.instate(["disabled"]) and "timeframes válidos" in dialog.note.cget("text")
+    dialog.extra_timeframes.set("M70")
+    dialog.vars["python:ema_atr"].set(True)
+    dialog._update()
+    assert not dialog.run_button.instate(["disabled"])
+    dialog.run_button.invoke()
+    batch = captured[0]
+    end = time.monotonic() + 30
+    while (batch.running or panel.progress_frame.winfo_manager()) and time.monotonic() < end:
+        ui.pump(.1)
+    assert not batch.running, batch.error
+    run, = store.load_runs(db, "python:ema_atr")
+    assert run["timeframe"] == "M7" and run["bars"] == 427
+    saved = budget.checkpoint(db, batch.batch_id)["plan"]["jobs"][0]
+    derived = datasets.load(db, saved["data_manifest_id"])
+    assert derived.manifest["derivation"]["aggregation"]["source_timeframe"] == "M1"
+    assert db.find_table_for_symbol("QA", "M7") is None
+
+
 def test_benchmark_is_saved_and_shown(ui):
     from mt5_extracao import asset_table
     ui.set_benchmark("WIN$N", "IBOV")

@@ -98,7 +98,7 @@ def query(db, run_id, *, seq=None, as_of=None, unit="money", thresholds=(), ages
             resolution_reason = "legacy_current_data"
             if snapshot is not None:
                 manifest = snapshot.manifest
-                tf = timeframes.parse(trade.timeframe)
+                tf = timeframes.parse_local(trade.timeframe)
                 if trade.symbol == manifest["symbol"] and tf is not None and tf.name == manifest["timeframe"]:
                     ticks = None
                     if "ticks" in manifest["derivation"].get("market_families", []):
