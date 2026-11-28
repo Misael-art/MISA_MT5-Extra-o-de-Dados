@@ -2,6 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 
+from mt5_extracao import resample, timeframes
 from mt5_extracao.robots import catalog
 
 
@@ -11,12 +12,13 @@ class BacktestDialog:
     confirmar. `series` são os itens do inventário (ativo x timeframe) marcados em "Minha base".
     """
 
-    def __init__(self, ui, series, robots, on_run):
+    def __init__(self, ui, series, robots, on_run, *, inventory=None):
         self.ui, self.series, self.robots, self.on_run = ui, list(series), list(robots), on_run
+        self.inventory = inventory
         self.vars = {}           # chave do robô -> BooleanVar
         self.window = tk.Toplevel(ui.root)
         self.window.title("Iniciar backtest")
-        self.window.geometry("560x520")
+        self.window.geometry("580x570" if inventory is not None else "560x520")
         self.window.minsize(460, 380)
         self.window.transient(ui.root)
 
@@ -26,8 +28,20 @@ class BacktestDialog:
         ttk.Label(outer, text=f"{len(self.series)} série(s) marcada(s): " + ", ".join(symbols[:6]) +
                   ("..." if len(symbols) > 6 else ""), style="Page.Muted.TLabel", wraplength=520,
                   justify=tk.LEFT).pack(anchor="w")
-        ttk.Label(outer, text="Escolha os robôs e as estratégias. Cada um é testado em cada série marcada.",
+        ttk.Label(outer, text="Escolha os robôs e as estratégias.",
                   style="Page.Muted.TLabel", wraplength=520, justify=tk.LEFT).pack(anchor="w", pady=(2, 8))
+        self.all_timeframes = tk.BooleanVar(value=False)
+        self.extra_timeframes = tk.StringVar()
+        if inventory is not None:
+            self.all_timeframes_button = ttk.Checkbutton(outer, text="Todos os timeframes disponíveis e deriváveis",
+                                                        variable=self.all_timeframes, command=self._update)
+            self.all_timeframes_button.pack(anchor="w", pady=(0, 4))
+            extra = ttk.Frame(outer)
+            extra.pack(fill=tk.X, pady=(0, 8))
+            ttk.Label(extra, text="Timeframes adicionais (ex.: M70, M75)").pack(side=tk.LEFT)
+            self.extra_entry = ttk.Entry(extra, textvariable=self.extra_timeframes, width=22)
+            self.extra_entry.pack(side=tk.LEFT, padx=(8, 0))
+            self.extra_timeframes.trace_add("write", lambda *_: self._update())
 
         quick = ttk.Frame(outer)
         quick.pack(fill=tk.X, pady=(0, 6))
@@ -71,18 +85,53 @@ class BacktestDialog:
     def chosen(self):
         return [robot for robot in self.robots if self.vars[robot.key].get()]
 
+    @staticmethod
+    def pairs(robots, series):
+        return [(robot, item) for item in series for robot in robots
+                if robot.kind != catalog.MQL5 or timeframes.parse(item["timeframe"]) is not None]
+
+    def scoped_series(self):
+        if not self.all_timeframes.get():
+            return self.series
+        names = [name.strip() for name in self.extra_timeframes.get().split(",") if name.strip()]
+        extra = [timeframes.parse_local(name) for name in names]
+        if any(tf is None for tf in extra):
+            raise ValueError("Informe timeframes válidos, como M70 ou H5, separados por vírgula.")
+        series = resample.backtest_series(self.series, self.inventory, extra)
+        available = {timeframes.parse_local(item["timeframe"]) for item in series}
+        if any(tf not in available for tf in extra):
+            raise ValueError("Não há base compatível para " + ", ".join(tf.name for tf in extra if tf not in available) + ".")
+        return series
+
     def _update(self):
         robots = self.chosen()
-        total = len(robots) * len(self.series)
+        expanded = self.all_timeframes.get()
+        if self.inventory is not None:
+            self.extra_entry.state(["!disabled" if expanded else "disabled"])
+        try:
+            series = self.scoped_series()
+        except ValueError as error:
+            self.note.config(text=str(error))
+            self.run_button.state(["disabled"])
+            return
+        total = len(self.pairs(robots, series))
         self.run_button.config(text=f"Executar {total} Backtest(s)" if total else "Executar Backtests")
         self.run_button.state(["!disabled"] if total else ["disabled"])
         mql5 = sum(r.kind == catalog.MQL5 for r in robots)
-        self.note.config(text=f"{len(self.series)} série(s) × {len(robots)} robô(s). " +
-                         ("Robôs MQL5 rodam no Strategy Tester, um por vez, em um perfil privado."
-                          if mql5 else ""))
+        note = f"{len(series)} série(s) · {len(robots)} robô(s)."
+        if expanded:
+            note += " A grade vai de minuto em minuto até H1 e de hora em hora até D1. Timeframes sintéticos rodam em Python."
+        if mql5:
+            note += " Robôs MQL5 usam os períodos nativos e o histórico do Strategy Tester."
+        self.note.config(text=note)
 
     def confirm(self):
         robots = self.chosen()
-        if robots:
+        if robots and not self.run_button.instate(["disabled"]):
+            series = self.scoped_series()
+            expanded = self.all_timeframes.get()
             self.window.destroy()
-            self.on_run(robots)
+            if self.inventory is not None:
+                self.on_run(robots, series, expanded)
+            else:
+                self.on_run(robots)

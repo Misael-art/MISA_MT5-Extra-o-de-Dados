@@ -8,7 +8,7 @@ from tkinter import messagebox, simpledialog, ttk
 
 from mt5_extracao import asset_table
 from mt5_extracao.asset_table import COL_FAVORITE, COL_SELECTED, COLUMNS
-from mt5_extracao.robots import catalog, runner
+from mt5_extracao.robots import budget, catalog, runner
 from mt5_extracao.ui.components import configure_result_tags, FilterBar
 from mt5_extracao.ui.backtest_dialog import BacktestDialog
 from mt5_extracao.ui.visual_tokens import SPACING, result_attention_role
@@ -256,9 +256,14 @@ class InventoryPanel:
         if not series or (self.runner is not None and self.runner.running):
             return
         robots = self.ui.robots_panel.robots
-        self.dialog = BacktestDialog(self.ui, series, robots, lambda chosen: self.run_backtests(series, chosen))
+        if getattr(self, "dialog", None) and self.dialog.window.winfo_exists():
+            self.dialog.window.lift()
+            return
+        self.dialog = BacktestDialog(self.ui, series, robots,
+                                     lambda chosen, scope, expanded: self.run_backtests(scope, chosen, expanded=expanded),
+                                     inventory=self._inventory)
 
-    def run_backtests(self, series, robots, governor=None):
+    def run_backtests(self, series, robots, governor=None, *, expanded=False):
         """Monta as combinações (série x robô) e as roda em segundo plano. Devolve o executor (None se nada roda)."""
         from mt5_extracao.robots import mt5_tools
         ui = self.ui
@@ -268,19 +273,43 @@ class InventoryPanel:
                                  parent=self.frame)
             return None
         setup = None
+        if getattr(ui.app, "offline", False) and any(robot.kind == catalog.MQL5 for robot in robots):
+            ui.log("Robôs MQL5 precisam do Strategy Tester. Reabra sem --offline para incluí-los no lote.")
+            robots = [robot for robot in robots if robot.kind != catalog.MQL5]
         if any(r.kind == catalog.MQL5 for r in robots):
             setup, robots = self._mql5_setup(config, robots, mt5_tools)
-        jobs = [runner.Job(robot, item["symbol"], item["timeframe"]) for item in series for robot in robots]
+        pairs = BacktestDialog.pairs(robots, series)
+        jobs = [runner.Job(robot, item["symbol"], item["timeframe"]) for robot, item in pairs]
         if not jobs:
+            ui.update_status("Nenhum robô pode executar as séries selecionadas.")
             return None
+        options = None
+        if expanded:
+            derived = {budget.job_key(robot.key, item["symbol"], item["timeframe"]): item["aggregate_from"]
+                       for robot, item in pairs if "aggregate_from" in item}
+            options = dict(aggregate_sources=derived, private_native=True)
+            if governor is None:
+                limits = runner.limits_from_config(config)
+                limits["max_workers"] = 1
+                governor = runner.ResourceGovernor(**limits)
+
+        def tester_account():
+            connector = getattr(ui.app, "mt5_connector", None)
+            info = connector.account_summary() if connector is not None and connector.is_initialized else None
+            return info if info and info.get("demo") else None
+
         self.progress_var.set(0)
         self.progress_label.config(text=f"Preparando {len(jobs)} backtest(s)...")
         self.cancel_button.state(["!disabled"])
         self.progress_frame.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0), before=self.tree_frame)
-        ui.log(f"Bateria de backtests iniciada: {len(series)} série(s) × {len(robots)} robô(s) = {len(jobs)} teste(s).")
+        ui.log(f"Bateria de backtests iniciada: {len(jobs)} combinação(ões) de série e robô.")
         self.runner = runner.BatchRunner(db, config, jobs, governor=governor, mql5_setup=setup,
+                                         prepare_options=options,
+                                         native_account=tester_account if expanded and setup is None and
+                                         any(job.robot.kind == catalog.MQL5 for job in jobs) else None,
                                          on_event=lambda event: ui.call_in_ui(self._batch_event, event))
-        ui.log(f"Checkpoint do lote: {self.runner.batch_id}. Retomada pela CLI com --batch-id.")
+        ui.log(f"Checkpoint do lote: {self.runner.batch_id}." +
+               ("" if expanded else " Retomada pela CLI com --batch-id."))
         self._update_buttons()
         self.runner.start()
         self._update_buttons()

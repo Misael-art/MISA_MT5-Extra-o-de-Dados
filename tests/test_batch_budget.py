@@ -34,6 +34,22 @@ def run(local, control, symbols=("QA",)):
     return backtest.run_batch(db, None, [robot], symbols, [Timeframe.H1], budget=control, batch_id=control.batch_id)
 
 
+def test_expanded_inventory_prepares_native_periods_without_converting_local_timeframes(env):
+    from mt5_extracao.analytics import datasets
+
+    robot = env.robots("alfa")[0]
+    assert env.db.save_ohlcv_data("EURUSD", "1 minuto", trend(60, freq="min", start="2026-11-25"))
+    control = budget.Budget(env.db, env.config)
+    candidates = [(robot, "EURUSD", tf) for tf in ("M10", "M7")]
+    sources = {budget.job_key(item.key, symbol, timeframe): "M1" for item, symbol, timeframe in candidates}
+    native, local = control.prepare(candidates, private_native=True, aggregate_sources=sources, claim=False)
+    assert native["execution"]["mode"] == "native_private" and native["timeframe"] == "M10"
+    snapshot = datasets.load(env.db, native["local_data_manifest_id"])
+    assert len(snapshot.bars) == 6 and snapshot.manifest["derivation"]["aggregation"]["source_timeframe"] == "M1"
+    assert (native["start"], native["end"]) == ("2026-11-25T00:00:00", "2026-11-26T00:00:00")
+    assert "não possui período nativo" in local["preparation_error"]
+
+
 def test_defaults_and_config_validation():
     config = configparser.ConfigParser()
     assert budget.Limits.from_config(config) == budget.Limits()

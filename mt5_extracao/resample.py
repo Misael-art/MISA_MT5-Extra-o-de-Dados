@@ -17,9 +17,10 @@ import logging
 from datetime import datetime
 from typing import Iterable, List
 
+import numpy as np
 import pandas as pd
 
-from mt5_extracao.timeframes import Timeframe
+from mt5_extracao.timeframes import Timeframe, parse_local
 
 log = logging.getLogger(__name__)
 
@@ -51,23 +52,74 @@ def check_pair(source: Timeframe, target: Timeframe) -> None:
         raise ValueError(f"{target.name} ({target.minutes} min) não é múltiplo de {source.name} ({source.minutes} min).")
 
 
-def resample_bars(df: pd.DataFrame, source: Timeframe, target: Timeframe) -> pd.DataFrame:
+def resample_bars(df: pd.DataFrame, source: Timeframe, target: Timeframe, *, complete_only=False) -> pd.DataFrame:
     """Barras do timeframe `target` montadas das barras `source` (colunas time, open, high, low, close, ...)."""
     check_pair(source, target)
     if df is None or df.empty:
         return pd.DataFrame(columns=[c for c in COLUMNS if df is None or c in df.columns])
     data = df.copy()
     data["time"] = pd.to_datetime(data["time"])
-    data = data.sort_values("time").drop_duplicates("time", keep="last")
+    data = data.sort_values("time")
     rules = {"open": "first", "high": "max", "low": "min", "close": "last", "tick_volume": "sum",
              "spread": "min", "real_volume": "sum"}
     rules = {column: rule for column, rule in rules.items() if column in data.columns}
     missing = [c for c in ("open", "high", "low", "close") if c not in rules]
     if missing:
         raise ValueError("Faltam colunas para montar as barras: " + ", ".join(missing))
-    grouped = data.groupby(data["time"].dt.floor(f"{target.minutes}min"), sort=True)
-    built = grouped.agg(rules).reset_index()
+    if complete_only:
+        data = data.drop_duplicates("time", keep=False)
+        day = data["time"].dt.normalize()
+        elapsed = data["time"] - day
+        duration = pd.Timedelta(minutes=target.minutes)
+        starts = (elapsed // duration) * duration
+        aligned = elapsed % pd.Timedelta(minutes=source.minutes) == pd.Timedelta(0)
+        within_day = starts + duration <= pd.Timedelta(days=1)
+        prices = data[["open", "high", "low", "close"]]
+        valid = (np.isfinite(prices).all(axis=1)
+                 & prices["high"].ge(prices[["open", "close", "low"]].max(axis=1))
+                 & prices["low"].le(prices[["open", "close"]].min(axis=1)))
+        optional = [name for name in ("tick_volume", "real_volume", "spread") if name in rules]
+        if optional:
+            values = data[optional]
+            data[optional] = values.where(np.isfinite(values) & values.ge(0))
+        keep = aligned & within_day & valid
+        grouped = data.loc[keep].groupby((day + starts).loc[keep], sort=True)
+        expected = target.minutes // source.minutes
+        built = grouped.agg(rules).loc[grouped.size().eq(expected)]
+        if optional:
+            known = grouped[optional].count().loc[built.index].eq(expected)
+            built[optional] = built[optional].where(known)
+    else:
+        data = data.drop_duplicates("time", keep="last")
+        grouped = data.groupby(data["time"].dt.floor(f"{target.minutes}min"), sort=True)
+        built = grouped.agg(rules)
+    built = built.rename_axis("time").reset_index()
     return built[[c for c in COLUMNS if c in built.columns]]
+
+
+def backtest_series(selected, inventory, extra=()):
+    """Séries gravadas e alvos deriváveis para os ativos marcados em Minha base."""
+    symbols = {item["symbol"] for item in selected}
+    by_asset = {symbol: {} for symbol in symbols}
+    for item in inventory:
+        tf = parse_local(item["timeframe"])
+        if tf is not None and item["symbol"] in by_asset and item["rows"]:
+            by_asset[item["symbol"]][tf] = item
+    targets = {parse_local(minutes) for minutes in (*range(1, 61), *range(120, 1441, 60))}
+    targets.update(extra)
+    result = []
+    for symbol, originals in sorted(by_asset.items()):
+        sources = sorted(originals, key=lambda tf: tf.minutes)
+        for target in sorted(targets | originals.keys(), key=lambda tf: tf.minutes):
+            if target in originals:
+                result.append(originals[target])
+                continue
+            source = next((tf for tf in sources if tf.minutes < target.minutes <= MAX_MINUTES
+                           and target.minutes % tf.minutes == 0
+                           and originals[tf]["rows"] >= target.minutes // tf.minutes), None)
+            if source is not None:
+                result.append({"symbol": symbol, "timeframe": target.name, "aggregate_from": source.name})
+    return result
 
 
 def resample_symbol(db, symbol: str, source: Timeframe, targets: Iterable[Timeframe], start=None, end=None) -> List[dict]:

@@ -5,7 +5,9 @@ Permite usar os timeframes sem importar o pacote MetaTrader5 (que só existe no
 Windows). Os nomes legíveis ("1 minuto", "1 hora"...) compõem os nomes das
 tabelas no banco: NÃO os altere.
 """
+import re
 import unicodedata
+from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
@@ -108,6 +110,46 @@ def parse(value) -> Optional[Timeframe]:
     return None
 
 
+@dataclass(frozen=True)
+class LocalTimeframe:
+    """Duração para barras locais, sem constante correspondente no MT5."""
+
+    minutes: int
+
+    def __post_init__(self):
+        if type(self.minutes) is not int or not 1 <= self.minutes <= Timeframe.D1.minutes:
+            raise ValueError("O timeframe local precisa ter entre 1 e 1440 minutos inteiros.")
+
+    @property
+    def name(self):
+        return f"M{self.minutes}" if self.minutes % 60 else f"H{self.minutes // 60}"
+
+    @property
+    def label(self):
+        return self.name
+
+
+def parse_local(value):
+    """Aceita tempos nativos e durações locais de minutos inteiros até D1."""
+    if isinstance(value, LocalTimeframe):
+        return _BY_MINUTES.get(value.minutes, value)
+    native = parse(value)
+    if native is not None or isinstance(value, bool):
+        return native
+    if isinstance(value, int):
+        minutes = value
+    else:
+        key = _norm(str(value))
+        hour = re.fullmatch(r"h([0-9]{1,2})", key)
+        minute = re.fullmatch(r"m?([0-9]{1,4})(?:min(?:utos?)?)?", key)
+        if not hour and not minute:
+            return None
+        minutes = 60 * int(hour[1]) if hour else int(minute[1])
+    if 1 <= minutes <= Timeframe.D1.minutes:
+        return _BY_MINUTES.get(minutes) or LocalTimeframe(minutes)
+    return None
+
+
 def ordered_unique(values):
     """TFs por duração, sem aliases repetidos e preservando o primeiro rótulo.
 
@@ -116,7 +158,7 @@ def ordered_unique(values):
     """
     choices = {}
     for value in values:
-        tf = parse(value)
+        tf = parse_local(value)
         key = tf if tf is not None else ("unknown", str(value))
         if key not in choices:
             choices[key] = (tf.minutes if tf is not None else float("inf"), value)

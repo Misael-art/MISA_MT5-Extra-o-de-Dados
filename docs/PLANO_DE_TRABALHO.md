@@ -171,6 +171,14 @@ envia ao Strategy Tester o timeframe real de cada série.
 Se houver uma conta DEMO conectada, a sessão privada do lote usa sua identidade
 para selecionar a conta já salva pelo MT5.
 
+Em Minha base, a opção de todos os timeframes usa as séries gravadas ou compõe
+os alvos a partir da menor origem compatível disponível. A grade automática
+vai de minuto em minuto até H1 e de hora em hora até D1. O campo adicional
+aceita outros múltiplos. Cada janela começa na grade do dia da corretora e
+exige todas as barras de origem. O lote congela as barras e sua procedência
+nos snapshots. Estratégias Python aceitam períodos sintéticos. Experts MQL5
+usam os períodos nativos e o histórico do Strategy Tester.
+
 ## T20.11 — primeira divergência do Tester e Replay
 
 O comparador das sessões usa os instantes conhecidos do broker e confere

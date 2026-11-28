@@ -142,7 +142,7 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
         raise ValueError("O backtest de robôs MQL5 roda no Strategy Tester do MetaTrader 5: use run_mql5.")
     if control is not None:
         control.check()
-    tf = timeframes.parse(timeframe)
+    tf = timeframes.parse_local(timeframe)
     if tf is None:
         raise ValueError(f"Timeframe inválido: {timeframe}")
     if adapter is not None and composition.to_dict()["context"] != {"symbol": symbol, "timeframe": tf.name}:
@@ -211,6 +211,8 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
                    spec_known=bool(spec.known), real_spread=bool(settings.real_spread and spec.spread_by_hour),
                    initial_equity=float(settings.initial_equity),
                    risk_per_trade=float(settings.risk_per_trade))
+    if "aggregation" in snapshot.manifest["derivation"]:
+        metrics["aggregation"] = snapshot.manifest["derivation"]["aggregation"]
     if composition is not None:
         metrics.update(composition=composition.to_dict(), composition_hash=composition.config_hash,
                        composition_executor="composition_v1", compound=bool(settings.compound))

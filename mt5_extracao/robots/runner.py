@@ -217,6 +217,8 @@ class BatchRunner:
         cleanup = None
         governor = self.governor
         try:
+            if callable(self._native_account):
+                self._native_account = self._native_account()
             plan = self.budget.prepare([(job.robot, job.symbol, job.timeframe) for job in self.jobs], **self._prepare_options)
             self._entries = {id(job): entry for job, entry in zip(self.jobs, plan)}
             recovered = []

@@ -61,7 +61,7 @@ def elapsed_minutes(start, end, clock):
 
 def bar_end_in_source(start, timeframe):
     """Fim nominal no relógio da fonte, sem atribuir UTC a timestamps sem fuso."""
-    tf = timeframes.parse(timeframe)
+    tf = timeframes.parse_local(timeframe)
     if tf is None:
         raise ValueError("Timeframe sem intervalo conhecido; declare a resolução da fonte.")
     if start is None or isinstance(start, (bool, Real)):
@@ -74,7 +74,7 @@ def bar_end_in_source(start, timeframe):
 
 def bar_intervals(starts, timeframe, clock):
     """Intervalos [abertura, fechamento), com mês de calendário no relógio da fonte."""
-    tf = timeframes.parse(timeframe)
+    tf = timeframes.parse_local(timeframe)
     if tf is None:
         raise ValueError("Timeframe sem intervalo conhecido; declare a resolução da fonte.")
     rows = []
