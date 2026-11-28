@@ -5,13 +5,14 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+from mt5_extracao import timeframes
 from mt5_extracao.robots import backtest_scope, budget, runner
 from .components import ScrollableContent
 from .theme import fmt_int, fmt_num
 
 
 class BacktestScopeDialog:
-    def __init__(self, ui, robot, symbol, *, preset=None, start=None, end=None,
+    def __init__(self, ui, robot, symbol, *, timeframe=None, preset=None, start=None, end=None,
                  manifest_path=None, is_current=lambda: True, completed=lambda batch: None):
         from .robot_controls import _modal_when_mapped
         self.ui, self.robot, self.symbol, self.preset = ui, robot, symbol, preset
@@ -30,27 +31,46 @@ class BacktestScopeDialog:
         self.viewport = ScrollableContent(shell, ui.theme)
         self.viewport.pack(fill=tk.BOTH, expand=True)
         outer = self.viewport.content
-        self.heading = ttk.Label(outer, text=f"{robot.name} · Ativos × todos os tempos gráficos",
+        self.heading = ttk.Label(outer, text=f"{robot.name} · Escopo do backtest",
                                  style="Heading.TLabel", wraplength=850)
         self.heading.pack(fill=tk.X)
         self.heading.bind("<Configure>", lambda e: self.heading.configure(wraplength=max(80, e.width-4)))
         assets = ttk.LabelFrame(outer, text="Ativos da base · Ctrl/Shift para selecionar vários", padding=6)
         assets.pack(fill=tk.X, pady=(8, 0))
-        self.assets = ttk.Treeview(assets, columns=("symbol",), show="headings", selectmode="extended", height=4)
+        self.assets = ttk.Treeview(assets, columns=("symbol",), show="headings", selectmode="none", height=4)
         self.assets.heading("symbol", text="Ativo (elegibilidade verificada ao preparar)")
         self.assets.column("symbol", width=240)
         self.assets.grid(row=0, column=0, sticky="nsew")
         assets.columnconfigure(0, weight=1)
         scrollbar = ttk.Scrollbar(assets, command=self.assets.yview)
         scrollbar.grid(row=0, column=1, sticky="ns"); self.assets.configure(yscrollcommand=scrollbar.set)
-        for value in sorted(set(getattr(ui, "symbol_series", {})) | {symbol}):
+        local = getattr(ui, "symbol_series", {})
+        self.local_assets = tuple(sorted(local))
+        for value in self.local_assets:
             self.assets.insert("", tk.END, iid=value, values=(value,))
-        self.assets.selection_set(symbol)
-        self.all_assets_button = ttk.Button(assets, text="Selecionar todos da base", command=self.select_all_assets)
+        self.assets.selection_set(self.local_assets)
+        self.all_assets = tk.BooleanVar(value=True)
+        self.all_assets_button = ttk.Checkbutton(assets, text="Todos os ativos da base", variable=self.all_assets,
+                                                command=self.change_asset_scope)
         self.all_assets_button.grid(row=1, column=0, sticky="w", pady=(4, 0))
-        self.assets.bind("<<TreeviewSelect>>", lambda e: self.invalidate() if not self.active else None)
-        for sequence in ("<Button-1>", "<KeyPress>"):
-            self.assets.bind(sequence, lambda e: "break" if self.active else None)
+        self.assets.bind("<<TreeviewSelect>>", lambda e: self.invalidate() if not self.active and not self.all_assets.get() else None)
+        periods = ttk.Frame(outer)
+        periods.pack(fill=tk.X, pady=(6, 0))
+        self.all_timeframes = tk.BooleanVar(value=True)
+        self.all_timeframes_button = ttk.Checkbutton(periods, text="Todos os timeframes", variable=self.all_timeframes,
+                                                     command=self.change_timeframe_scope)
+        self.all_timeframes_button.pack(side=tk.LEFT)
+        available = {tf.name for series in local.values() for item in series
+                     if (tf := timeframes.parse(item["timeframe"])) is not None}
+        choices = timeframes.ordered_unique(available)
+        preferred = timeframes.parse(timeframe)
+        self.timeframe = tk.StringVar(value=preferred.name if preferred and preferred.name in choices else next(iter(choices), ""))
+        self.timeframe_combo = ttk.Combobox(periods, textvariable=self.timeframe, values=choices, state="disabled", width=8)
+        self.timeframe_combo.pack(side=tk.LEFT, padx=8)
+        self.timeframe.trace_add("write", lambda *_: self.invalidate())
+        if manifest_path:
+            ttk.Label(outer, text="O preset exportado só é elegível no ativo e timeframe registrados no pacote.",
+                      style="Muted.TLabel").pack(anchor="w", pady=(4, 0))
         fields = ttk.Frame(outer); fields.pack(fill=tk.X, pady=10)
         today = datetime.now()
         self.start = tk.StringVar(value=str(start or (today-timedelta(days=90)).date()))
@@ -112,11 +132,26 @@ class BacktestScopeDialog:
         self.compare_button.state(["disabled"])
         self.summary.configure(text="Seleção ou janela alterada; prepare outro plano antes de executar.")
 
-    def select_all_assets(self):
-        if not self.active:
-            local = set(getattr(self.ui, "symbol_series", {}))
-            self.assets.selection_set([value for value in self.assets.get_children() if value in local])
-            self.invalidate()
+    def change_asset_scope(self):
+        preferred = (self.symbol,) if self.symbol in self.local_assets else self.local_assets[:1]
+        self.assets.selection_set(self.local_assets if self.all_assets.get() else preferred)
+        self.assets.configure(selectmode="none" if self.all_assets.get() else "extended")
+        self.invalidate()
+
+    def change_timeframe_scope(self):
+        self.timeframe_combo.configure(state="disabled" if self.all_timeframes.get() else "readonly")
+        self.invalidate()
+
+    def _set_scope_enabled(self, enabled):
+        for button in (self.all_assets_button, self.all_timeframes_button):
+            button.state(["!disabled" if enabled else "disabled"])
+        self.assets.configure(selectmode="extended" if enabled and not self.all_assets.get() else "none")
+        self.timeframe_combo.configure(state="readonly" if enabled and not self.all_timeframes.get() else "disabled")
+
+    def _request(self):
+        symbols = None if self.all_assets.get() else self.assets.selection()
+        scope = backtest_scope.ALL if self.all_timeframes.get() else self.timeframe.get()
+        return self.start.get(), self.end.get(), symbols, scope
 
     def _row_id(self, row):
         return (row["timeframe"] if len(self.plan.get("symbols", [self.symbol])) == 1 else
@@ -136,8 +171,8 @@ class BacktestScopeDialog:
         self.prepare_button.state(["disabled"]); self.run_button.state(["disabled"])
         self.compare_button.state(["disabled"])
         self.cancel_button.configure(text="Cancelar"); self.status.configure(text="Preparando revisões e elegibilidade…")
-        requested = (self.start.get(), self.end.get(), tuple(self.assets.selection()))
-        self.all_assets_button.state(["disabled"])
+        requested = self._request()
+        self._set_scope_enabled(False)
 
         def done(plan, error):
             self.pending = False
@@ -145,15 +180,17 @@ class BacktestScopeDialog:
                 return
             if self.closing:
                 self.window.destroy(); return
-            self.prepare_button.state(["!disabled"]); self.all_assets_button.state(["!disabled"])
+            self.prepare_button.state(["!disabled"])
+            self._set_scope_enabled(True)
             self.cancel_button.configure(text="Fechar")
             if self.stop.is_set():
                 self.status.configure(text="Preparação cancelada."); return
             if error:
                 self.status.configure(text=str(error)); return
-            if requested != (self.start.get(), self.end.get(), tuple(self.assets.selection())) or not self.is_current():
+            if requested != self._request() or not self.is_current():
                 self.status.configure(text="Seleção mudou durante a preparação; prepare outro plano."); return
             self.plan = plan
+            self.reviewed_request = requested
             self.compare_button.state(["!disabled"])
             self.tree.delete(*self.tree.get_children())
             for row in plan["rows"]:
@@ -173,9 +210,10 @@ class BacktestScopeDialog:
             self.run_button.state(["!disabled"] if plan["eligible"] else ["disabled"])
             self.run_button.configure(text="Executar plano")
         def work():
+            begin, end, symbols, scope = requested
             try:
                 return backtest_scope.preview(self.ui.app.db_manager, self.ui.app.config, self.robot,
-                    symbols=requested[2], start=requested[0], end=requested[1], preset=self.preset,
+                    symbols=symbols, all_symbols=symbols is None, scope=scope, start=begin, end=end, preset=self.preset,
                     manifest_path=self.manifest_path, guard=self._guard)
             except ValueError:
                 if not self.stop.is_set():
@@ -196,7 +234,7 @@ class BacktestScopeDialog:
     def execute(self):
         if self.active or not self.plan:
             return
-        if tuple(self.assets.selection()) != tuple(self.plan["symbols"]):
+        if self._request() != self.reviewed_request:
             self.invalidate(); return
         if not self.is_current():
             self.status.configure(text="Seleção mudou; reabra o plano."); self.run_button.state(["disabled"]); return
@@ -206,14 +244,20 @@ class BacktestScopeDialog:
         self.stop.clear(); self.pending = True
         self.prepare_button.state(["disabled"]); self.run_button.state(["disabled"])
         self.compare_button.state(["disabled"])
-        self.all_assets_button.state(["disabled"])
+        self._set_scope_enabled(False)
         for entry in self.entries:
             entry.state(["disabled"])
         self.cancel_button.configure(text="Cancelar"); self.status.configure(text="Conferindo plano e iniciando fila…")
 
         def work():
+            account = None
+            if self.robot.kind == "mql5" and not self.manifest_path:
+                connector = self.ui.app.mt5_connector
+                current = connector.account_summary() if connector.is_initialized else None
+                if current and current.get("demo"):
+                    account = current
             batch = backtest_scope.create_runner(self.ui.app.db_manager, self.ui.app.config, self.robot,
-                                                 plan["batch_id"], on_event=self.events.put)
+                                                 plan["batch_id"], on_event=self.events.put, native_account=account)
             self.batch = batch
             if self.stop.is_set():
                 batch.cancel()
@@ -230,7 +274,7 @@ class BacktestScopeDialog:
             self.compare_button.state(["!disabled"])
             self.cancel_button.configure(text="Fechar")
             self.prepare_button.state(["!disabled"])
-            self.all_assets_button.state(["!disabled"])
+            self._set_scope_enabled(True)
             if not self.manifest_path:
                 for entry in self.entries:
                     entry.state(["!disabled"])

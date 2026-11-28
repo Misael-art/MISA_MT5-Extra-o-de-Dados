@@ -499,7 +499,8 @@ def run_mql5(db, config, robot, symbol: str, timeframe: str, start=None, end=Non
             raise ValueError("Já existe um CSV para esta sessão. Use uma sessão nova; o arquivo foi preservado.")
     ini = mt5_tools.tester_ini(mt5_tools.expert_name(compiled, data), symbol, tf.name, start, end, deposit, name,
                                model, parameters, **({"visual": visual} if visual is not None else {}),
-                               **({"port": tester_port} if tester_port is not None else {}))
+                               **({"port": tester_port} if tester_port is not None else {}),
+                               account=getattr(owner, "account", None))
     if control is not None:
         control.check(path=data, reserve_bytes=len(ini.encode("utf-16")))
     report = mt5_tools.run_tester(config, data, ini, name, run, is_running=is_running, run_id=artifact_id)

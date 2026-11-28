@@ -160,6 +160,17 @@ snapshots e fechamento nominal de cada janela. HTML com sobreposição
 selecionável, legenda e alternância de saldo e patrimônio. Serviço, CLI, Tk
 em Xvfb e controles do relatório foram verificados com dados próprios.
 
+Em Robôs, o seletor Ativo / TF lista primeiro os ativos da base. O BACKTEST
+abre a revisão com todos os ativos da base e todos os timeframes marcados.
+O plano mostra as exclusões e executa as combinações elegíveis no período
+informado. As caixas permitem revisar um recorte. Presets nativos exportados
+mantêm o ativo e o timeframe registrados no pacote.
+Para Experts MQL5 sem pacote vinculado, os timeframes declarados no catálogo
+orientam a pesquisa. O plano sinaliza as séries elegíveis fora dessa lista e
+envia ao Strategy Tester o timeframe real de cada série.
+Se houver uma conta DEMO conectada, a sessão privada do lote usa sua identidade
+para selecionar a conta já salva pelo MT5.
+
 ## T20.11 — primeira divergência do Tester e Replay
 
 O comparador das sessões usa os instantes conhecidos do broker e confere

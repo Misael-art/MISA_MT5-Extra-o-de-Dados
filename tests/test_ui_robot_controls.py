@@ -131,9 +131,12 @@ def test_searchable_selectors_limit_rows_and_apply_context_only_on_request(ui):
     panel, robot, preset = _tested(ui)
     original = panel.controls.chosen[robot.key]
     ui.app.symbols = [f"ASSET{i:05}" for i in range(12000)] + ["WIN$N"]
+    ui.symbol_series["LOCAL-ONLY"] = ui.symbol_series["WIN$N"]
     dialog = robot_controls.SelectionDialog(panel.controls, robot, "asset")
-    assert len(dialog.tree.get_children()) == 500
-    assert "12001" in dialog.count.cget("text")
+    shown = dialog.tree.get_children()
+    assert len(shown) == 500
+    assert [dialog.tree.item(iid, "values")[0] for iid in shown[:3]] == ["LOCAL-ONLY", "WIN$N", "ASSET00000"]
+    assert "12002" in dialog.count.cget("text")
     assert dialog.tree.item(dialog.tree.selection()[0], "values")[0] == "WIN$N"
     dialog.search.set("asset11999")
     assert len(dialog.tree.get_children()) == 1

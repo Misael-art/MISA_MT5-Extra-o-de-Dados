@@ -379,7 +379,8 @@ class RobotDetail:
         self.validations_box.pack_forget()
         if robot.kind == catalog.MQL5:
             slug = robot.key.split(":", 1)[1]
-            text = ("Use BACKTEST no card para testar o ativo e preset selecionados no Strategy Tester, em uma sessão própria do MT5. "
+            text = ("Use BACKTEST no card para revisar os ativos e timeframes da base com o preset selecionado. "
+                    "O plano roda no Strategy Tester, em uma sessão própria do MT5. "
                     "REPLAY usa o mesmo Tester com ticks reais e modo visual. O terminal já aberto é preservado.\n\n"
                     f"Também disponível pela CLI: mt5x robots backtest {slug} --symbol <ativo> --tf <timeframe>.")
             if robot.runs:
@@ -427,7 +428,9 @@ class RobotDetail:
         labels = timeframes.ordered_unique(available)
         from mt5_extracao.robots.backtest_scope import ALL
         self.timeframe_combo.configure(values=labels + [ALL] if labels else [])
-        if current_label == ALL and labels:
+        if not current_label and labels:
+            self.timeframe_var.set(ALL)
+        if self.timeframe_var.get() == ALL and labels:
             return
         if self.timeframe_var.get() not in labels:
             current = timeframes.parse(self.timeframe_var.get())
@@ -443,13 +446,15 @@ class RobotDetail:
             return
         from mt5_extracao.robots.backtest_scope import ALL
         if timeframe == ALL:
-            series = self.ui.symbol_series.get(symbol, [])
-            days = dict(study.PERIODS).get(self.period_var.get())
-            end = max((str(item["end"]) for item in series), default=str(datetime.now()))
-            start = study.period_start(end, days) if days else min((str(item["start"]) for item in series), default=None)
+            series = [item for items in self.ui.symbol_series.values() for item in items]
+            period = self.period_var.get()
+            days = dict(study.PERIODS).get(period)
+            end = max((str(item["end"]) for item in series if item.get("end")), default=str(datetime.now()))
+            start = (study.period_start(end, days) if days else
+                     min((str(item["start"]) for item in series if item.get("start")), default=None))
             return self.ui.robots_panel.controls.open_scope(robot, symbol=symbol, start=start, end=end,
                 is_current=lambda: bool(self.robot and self.robot.key == robot.key)
-                and self.symbol_var.get() == symbol and self.timeframe_var.get() == ALL)
+                and self.symbol_var.get() == symbol and self.timeframe_var.get() == ALL and self.period_var.get() == period)
         item = next((i for i in self.ui.symbol_series.get(symbol, []) if i["timeframe"] == timeframe), None)
         days = dict(study.PERIODS).get(self.period_var.get())
         start = study.period_start(item["end"], days) if item else None

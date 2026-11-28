@@ -101,7 +101,8 @@ class NameDialog:
 
 
 class PresetWorkflow:
-    def __init__(self,controller,robot):
+    def __init__(self,controller,robot,*,scope_backtest=False):
+        self.scope_backtest = scope_backtest
         self.controller,self.ui,self.robot=controller,controller.ui,robot
         self.db,self.config=self.ui.app.db_manager,self.ui.app.config
         self.symbol,self.timeframe,_=controller.chosen[robot.key]
@@ -506,7 +507,7 @@ class PresetWorkflow:
         disabled=busy or not loaded or self.dirty or not self.source_compatible or self.preview_error
         if loaded and self.current.manifest["native"].get("configuration_ready") is False:disabled=True
         offline=bool(getattr(self.ui.app,"offline",False));all_tfs=self.robot.key in getattr(self.controller,"all_timeframes",set())
-        self.backtest.state(["disabled" if disabled or (offline and not all_tfs) else "!disabled"])
+        self.backtest.state(["disabled" if disabled or (offline and not (self.scope_backtest or all_tfs)) else "!disabled"])
         self.replay.state(["disabled" if disabled or offline or all_tfs else "!disabled"])
         self.stop.state(["!disabled" if active else "disabled"])
         self.files.state(["!disabled" if self.artifacts.get("artifact_directory") else "disabled"])
@@ -777,23 +778,24 @@ class PresetWorkflow:
     def start_native(self,mode):
         if self.pending:return
         all_tfs = self.robot.key in getattr(self.controller, "all_timeframes", set())
+        scope_backtest = mode == "backtest" and (self.scope_backtest or all_tfs)
         if all_tfs and mode == "replay":
             self.status.set("Escolha um TF individual no card para REPLAY.");return
         if not self.source_compatible or self.preview_error:
             self.status.set("Confira a fonte e a prévia de lotes antes de iniciar o Tester.");return
-        if getattr(self.ui.app,"offline",False) and not all_tfs:self.status.set("Reabra sem --offline para executar o MT5; edição/exportação continuam locais.");return
+        if getattr(self.ui.app,"offline",False) and not scope_backtest:self.status.set("Reabra sem --offline para executar o MT5; edição/exportação continuam locais.");return
         if self.controller.chosen[self.robot.key][:2]!=(self.symbol,self.timeframe):self.status.set("Ativo/TF mudou no card; reabra o percurso no contexto selecionado.");return
         existing=self.controller.sessions.get(self.robot.key)
         if existing and existing.active:self.status.set("Já existe sessão própria em andamento; aguarde ou cancele-a.");return
         try:context=self.context();action=self.export_action(context)
         except ValueError as error:self.status.set(str(error));return
         def prepared(value):
-            if all_tfs:
+            if scope_backtest:
                 current = self.current
-                self.controller.open_scope(self.robot, symbol=self.symbol, start=context.start, end=context.end,
+                self.controller.open_scope(self.robot, symbol=self.symbol, timeframe=self.timeframe,
+                    start=context.start, end=context.end,
                     manifest_path=value["manifest_path"], is_current=lambda: not self.dirty and self.current == current
-                    and self.controller.chosen[self.robot.key][:2] == (self.symbol, self.timeframe)
-                    and self.robot.key in self.controller.all_timeframes)
+                    and self.controller.chosen[self.robot.key][:2] == (self.symbol, self.timeframe))
                 return
             try:job=execution.PresetExecution(self.db,self.config,self.robot,value["manifest_path"],mode=mode,actor="preset-ui")
             except ValueError as error:self.status.set(str(error));return

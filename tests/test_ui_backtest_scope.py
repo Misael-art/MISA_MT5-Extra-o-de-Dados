@@ -40,11 +40,30 @@ def open_python(ui):
     ui.app.db_manager.save_ohlcv_data('WIN$N','1 hora',trend(350,freq='h'))
     ui.refresh_inventory();wait(ui,lambda:len(ui.symbol_series.get('WIN$N',[]))==2)
     panel=ui.robots_panel;panel.select('python:ema_atr');detail=panel.detail
-    detail.timeframe_var.set(scope.ALL)
+    assert detail.timeframe_var.get() == scope.ALL
     dialog=detail.run_backtest()
     assert dialog is panel.controls.scope_windows['python:ema_atr']
-    dialog.start.set('2020-01-01');dialog.end.set('2025-01-01')
     return dialog
+
+
+def test_expert_backtest_button_defaults_to_all_local_series_without_changing_card(ui):
+    panel, robot, preset = _tested(ui)
+    robot.timeframes = ('M1', 'H1')
+    ui.app.db_manager.save_ohlcv_data('QA2', '1 hora', trend(350, freq='h'))
+    ui.refresh_inventory(); wait(ui, lambda: 'QA2' in ui.symbol_series)
+    panel.controls.widgets[robot.key]['buttons']['backtest'].invoke()
+    dialog = panel.controls.scope_windows[robot.key]
+    assert dialog.all_assets.get() and dialog.all_timeframes.get()
+    assert dialog.assets.selection() == ('QA2', 'WIN$N')
+    assert panel.controls.chosen[robot.key] == ('WIN$N', 'H1', preset)
+    assert robot.key not in panel.controls.all_timeframes
+    dialog.start.set('2020-01-01'); dialog.end.set('2025-01-01')
+    dialog.prepare(); wait(ui, lambda: not dialog.active)
+    assert {(row['symbol'], row['timeframe']) for row in dialog.plan['rows'] if row['eligible']} == {
+        ('QA2', 'H1'), ('WIN$N', 'M1'),
+    }
+    assert not store.load_runs(ui.app.db_manager)
+    dialog.close()
 
 
 def test_python_all_review_real_execution_progress_and_recorded_context(ui):
@@ -87,6 +106,7 @@ def test_stale_context_refuses_execution_and_preview_can_be_cancelled(ui,monkeyp
     ui.robots_panel.detail.timeframe_var.set('1 hora');dialog.execute()
     assert 'mudou' in dialog.status.cget('text') and not store.load_runs(ui.app.db_manager)
     dialog.close()
+    ui.robots_panel.detail.timeframe_var.set(scope.ALL)
     dialog=open_python(ui)
     def blocked(*args,guard,**kwargs):
         while True:
@@ -131,3 +151,13 @@ def test_default_manual_workflow_exports_bound_package_before_all_preview(view,m
     view.start_native('backtest')
     assert len(calls)==1 and calls[0]['manifest_path'].is_file()
     assert calls[0]['start']=='2026-10-14' and calls[0]['end']=='2026-10-15'
+
+
+def test_native_preset_opened_for_backtest_prepares_scope_by_default(view):
+    controller = view.controller
+    assert controller.launch(view.robot, 'backtest') is view
+    view.backtest.invoke()
+    dialog = controller.scope_windows[view.robot.key]
+    assert dialog.manifest_path.is_file()
+    assert dialog.all_assets.get() and dialog.all_timeframes.get()
+    dialog.close()

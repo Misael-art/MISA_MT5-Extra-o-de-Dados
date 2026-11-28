@@ -117,7 +117,7 @@ class CardControls:
             buttons["play"].state(["disabled"])
             buttons["play"].configure(image=self._icon("play", disabled=True))
         for mode in ("replay", "backtest"):
-            if busy or (offline and not (mode == "backtest" and all_tfs)) or (mode == "replay" and all_tfs):
+            if busy or (mode == "replay" and (offline or all_tfs)):
                 buttons[mode].state(["disabled"])
                 buttons[mode].configure(image=self._icon(mode, disabled=True))
         reason = ("Sessão em andamento · seleção bloqueada até encerrar." if busy else
@@ -145,7 +145,7 @@ class CardControls:
         Tooltip(buttons["replay"], ("Strategy Tester visual: modelo/cobertura conferidos no percurso do preset."
                                     if self._has_native_presets(robot) else
                                     "Strategy Tester visual: cada tick baseado em ticks reais. Simulação histórica."), self.theme)
-        Tooltip(buttons["backtest"], "Strategy Tester em sessão própria oculta/minimizada, sem fechar seu MT5.", self.theme)
+        Tooltip(buttons["backtest"], "Revisa os ativos e timeframes da base para execução no Strategy Tester.", self.theme)
         self._schedule()
 
     def _select(self, robot, label, value):
@@ -177,17 +177,19 @@ class CardControls:
         from mt5_extracao.presets import NATIVE_PRESET_KEYS
         return robot.key in NATIVE_PRESET_KEYS
 
-    def open_presets(self, robot):
+    def open_presets(self, robot, *, backtest=False):
         from .preset_workflow import PresetWorkflow
         symbol, timeframe, _ = self.chosen[robot.key]
         key = robot.key, symbol, timeframe
         previous = self.preset_windows.get(key)
         if previous and previous.exists():
+            previous.scope_backtest = backtest
+            previous.update_buttons()
             previous.window.deiconify()
             previous.window.lift()
             return previous
         try:
-            window = PresetWorkflow(self, robot)
+            window = PresetWorkflow(self, robot, scope_backtest=backtest)
         except ValueError as error:
             messagebox.showerror("Presets", str(error), parent=self.ui.root)
             return None
@@ -197,11 +199,14 @@ class CardControls:
     def launch(self, robot, mode):
         if self.sessions.get(robot.key) and self.sessions[robot.key].active:
             return
+        scope_window = self.scope_windows.get(robot.key)
+        if scope_window and scope_window.active:
+            return
         if robot.key in self.all_timeframes and mode in ("play", "replay"):
             messagebox.showinfo("Timeframe individual", "Escolha um TF individual para PLAY ou REPLAY.", parent=self.ui.root)
             return
-        if robot.key in self.all_timeframes and mode == "backtest" and not self._has_native_presets(robot):
-            return self.open_scope(robot)
+        if mode == "backtest":
+            return self.open_presets(robot, backtest=True) if self._has_native_presets(robot) else self.open_scope(robot)
         if self._has_native_presets(robot):
             if mode == "play":
                 messagebox.showinfo("Perfil nativo", "O piloto permite backtest e replay no Tester DEMO. Ao vivo indisponível.", parent=self.ui.root)
@@ -238,7 +243,8 @@ class CardControls:
         else:
             ExecutionDialog(self, robot, mode)
 
-    def open_scope(self, robot, *, symbol=None, preset=None, start=None, end=None, manifest_path=None, is_current=None):
+    def open_scope(self, robot, *, symbol=None, timeframe=None, preset=None, start=None, end=None,
+                   manifest_path=None, is_current=None):
         from .backtest_scope import BacktestScopeDialog
         previous = self.scope_windows.get(robot.key)
         if previous and previous.exists():
@@ -246,12 +252,17 @@ class CardControls:
             return previous
         chosen = self.chosen.get(robot.key)
         if symbol is None:
-            symbol, _, preset = chosen
+            symbol, timeframe, preset = chosen
         if is_current is None:
-            is_current = lambda: self.chosen.get(robot.key) == chosen and robot.key in self.all_timeframes
-        dialog = BacktestScopeDialog(self.ui, robot, symbol, preset=preset, start=start, end=end,
-                                    manifest_path=manifest_path, is_current=is_current,
-                                    completed=lambda batch: self.panel.reload())
+            is_current = lambda: self.chosen.get(robot.key) == chosen
+
+        def completed(batch):
+            self.panel.reload()
+            if any(result["run"] is not None for result in batch.results):
+                self.ui.refresh_inventory()
+
+        dialog = BacktestScopeDialog(self.ui, robot, symbol, timeframe=timeframe, preset=preset, start=start, end=end,
+                                    manifest_path=manifest_path, is_current=is_current, completed=completed)
         self.scope_windows[robot.key] = dialog
         return dialog
 
@@ -404,9 +415,13 @@ class SelectionDialog:
         self.tree.configure(yscrollcommand=bar.set)
         bar.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.pack(fill=tk.BOTH, expand=True)
-        self.values = (sorted(set(getattr(controller.ui.app, "symbols", []) or []) |
-                              {r["symbol"] for r in robot.runs if r.get("symbol")}) if kind == "asset" else
-                       [controls.DEFAULT_PRESET] + list(robot.presets))
+        self.local_assets = set(getattr(controller.ui, "symbol_series", {}))
+        if kind == "asset":
+            catalog_assets = (set(getattr(controller.ui.app, "symbols", []) or []) |
+                              {r["symbol"] for r in robot.runs if r.get("symbol")})
+            self.values = sorted(self.local_assets) + sorted(catalog_assets - self.local_assets)
+        else:
+            self.values = [controls.DEFAULT_PRESET] + list(robot.presets)
         self.search.trace_add("write", lambda *_: self.filter())
         self.tree.bind("<Double-Button-1>", lambda e: self.apply())
         self.tree.bind("<Return>", lambda e: self.apply())
@@ -419,14 +434,19 @@ class SelectionDialog:
         found = [value for value in self.values if query in value.casefold()]
         shown = found[:500]
         current = self.symbol if self.kind == "asset" else self.preset or controls.DEFAULT_PRESET
+        prioritize_local = self.kind == "asset" and bool(shown and shown[0] in self.local_assets)
         if current in found and current not in shown:
-            shown = [current] + shown[:499]
+            if not prioritize_local:
+                shown = [current] + shown[:499]
+            elif current in self.local_assets or shown[-1] not in self.local_assets:
+                shown = shown[:499] + [current]
         self.tree.delete(*self.tree.get_children())
         for index, value in enumerate(shown):
             self.tree.insert("", tk.END, iid=str(index), values=(value,))
             if value == current:
                 self.tree.selection_set(str(index))
-                self.tree.see(str(index))
+                if not prioritize_local or value in self.local_assets:
+                    self.tree.see(str(index))
         self.count.configure(text=f"{len(found)} encontrado(s)" + (" · mostrando 500; refine a busca" if len(found) > 500 else ""))
 
     def apply(self):

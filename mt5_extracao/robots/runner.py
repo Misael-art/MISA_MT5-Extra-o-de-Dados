@@ -88,7 +88,7 @@ class ResourceGovernor:
             self.limit = min(self.max_workers, self.limit + 1)
 
 
-def run_job(db, config, job: Job, *, control=None, entry=None) -> dict:
+def run_job(db, config, job: Job, *, control=None, entry=None, native_account=None) -> dict:
     execution = (entry or {}).get("execution") or {}
     if execution.get("mode") == "preset_package":
         from ..presets.execution import PresetExecution
@@ -108,7 +108,7 @@ def run_job(db, config, job: Job, *, control=None, entry=None) -> dict:
         native = sessions.Session(db, config, job.robot, job.symbol, job.timeframe,
                                   preset=execution.get("preset"),
                                   start=datetime.fromisoformat(entry["start"]), end=datetime.fromisoformat(entry["end"]),
-                                  native_options=options)
+                                  native_options=options, account=native_account)
         common = mt5_tools.common_files_dir(config)
         if common is None:
             raise ValueError("Pasta comum indisponível; confira o ambiente antes do backtest isolado.")
@@ -141,7 +141,7 @@ class BatchRunner:
     def __init__(self, db, config, jobs: List[Job], on_event: Optional[Callable] = None,
                  governor: Optional[ResourceGovernor] = None, run: Optional[Callable] = None,
                  mql5_setup: Optional[Callable] = None, budget=None, batch_id=None,
-                 prepare_options=None, validate_recovered=None, validate_job=None):
+                 prepare_options=None, validate_recovered=None, validate_job=None, native_account=None):
         self.db, self.config, self.jobs = db, config, list(jobs)
         self.on_event = on_event or (lambda event: None)
         self.governor = governor or ResourceGovernor(**limits_from_config(config))
@@ -153,6 +153,7 @@ class BatchRunner:
         self._prepare_options = dict(prepare_options or {})
         self._validate_recovered, self._validate_job = validate_recovered, validate_job
         self._mql5_setup = mql5_setup
+        self._native_account = native_account
         self._cancel = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self.results: List[dict] = []
@@ -193,7 +194,7 @@ class BatchRunner:
             if self._validate_job is not None:
                 self._validate_job(job, entry)
             record = self._run(self.db, self.config, job) if self._run is not None else run_job(
-                self.db, self.config, job, control=control, entry=entry)
+                self.db, self.config, job, control=control, entry=entry, native_account=self._native_account)
             return {"job": job, "run": record, "error": ""}
         except budget_mod.Interrupted as exc:
             control.result("interrupted", str(exc))
