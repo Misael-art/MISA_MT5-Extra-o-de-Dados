@@ -89,7 +89,8 @@ def _valid(frame, minutes):
 
 
 def _match(left, right):
-    return (left["time"].reset_index(drop=True).equals(right["time"].reset_index(drop=True))
+    return (np.array_equal(left["time"].to_numpy(dtype="datetime64[ns]"),
+                           right["time"].to_numpy(dtype="datetime64[ns]"))
             and np.array_equal(left["tick_volume"].to_numpy(), right["tick_volume"].to_numpy())
             and np.allclose(left[list(OHLC)], right[list(OHLC)], rtol=0, atol=1e-10))
 

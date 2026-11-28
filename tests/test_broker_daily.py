@@ -46,12 +46,13 @@ def test_calendar_requests_closed_days_on_the_servers_time_axis():
     def rows(symbol, tf, start, end):
         calls.append((symbol, tf, start, end))
         data = daily if tf == Timeframe.D1.mt5 else source
-        return data.loc[data["time"].between(start.replace(tzinfo=None), end.replace(tzinfo=None))]
+        selected = data.loc[data["time"].between(start.replace(tzinfo=None), end.replace(tzinfo=None))]
+        return selected.assign(time=selected["time"].astype("datetime64[s]"))
 
     read = broker_daily.from_connector(SimpleNamespace(is_initialized=True, get_rates_range=rows,
                                                         server_name=lambda: "MetaQuotes-Demo"))
     observed = read("EURUSD", Timeframe.M1, source.time.iloc[0], source.time.iloc[-1], lambda: None)
-    actual, _ = broker_daily.build(source, Timeframe.M1, observed)
+    actual, _ = broker_daily.build(source.assign(time=source["time"].astype("datetime64[ns]")), Timeframe.M1, observed)
     assert len(actual) == 3
     assert calls == [
         ("EURUSD", Timeframe.D1.mt5, datetime(2026, 9, 14, tzinfo=timezone.utc),
