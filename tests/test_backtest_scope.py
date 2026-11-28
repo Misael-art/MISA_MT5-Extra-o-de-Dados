@@ -178,13 +178,15 @@ def test_native_batches_reuse_private_session_and_preserve_model_and_checkpoint(
             store.save_run(db,self.record,control=control);self.state='completed'
     monkeypatch.setattr(sessions,'Session',Session)
     plan=preview(native_source)
-    assert plan['eligible']==2 and plan['native_history_revision']=='unavailable'
+    assert plan['eligible']==3 and plan['native_history_revision']=='unavailable'
+    m1=next(row for row in plan['rows'] if row['timeframe']=='M1')
+    assert m1['eligible'] and any('catálogo do Expert' in note for note in m1['limitations'])
     assert plan['model']=='4' and plan['native_download_notice']
     batch=scope.create_runner(db,config,robot,plan['batch_id']).start()
     assert batch.join(30) and not batch.error
-    assert calls==[('M5','4'),('H1','4')] and len(store.load_runs(db))==2
+    assert calls==[('M1','4'),('M5','4'),('H1','4')] and len(store.load_runs(db))==3
     again=scope.create_runner(db,config,robot,plan['batch_id']).start()
-    assert again.join(30) and not again.error and len(calls)==2
+    assert again.join(30) and not again.error and len(calls)==3
 
 
 def test_cli_review_signature_and_actual_execution_share_sdk_plan(source,tmp_path,capsys,monkeypatch):

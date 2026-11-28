@@ -143,7 +143,7 @@ def preview(db, config, robot, symbol=None, *, symbols=None, all_symbols=False, 
     checked()
     descriptor_hash = _hash(_descriptor(robot, preset))
     rows, jobs, snapshots, series_owners = [], [], {}, {}
-    supported = {timeframes.parse(value) for value in robot.timeframes}
+    declared_timeframes = {tf for value in robot.timeframes if (tf := timeframes.parse(value)) is not None}
     for symbol in selected:
         for tf in _selection(scope):
             checked()
@@ -155,9 +155,6 @@ def preview(db, config, robot, symbol=None, *, symbols=None, all_symbols=False, 
                 continue
             if package is not None and package.manifest["composition"]["context"]["timeframe"] != tf.name:
                 row["reason"] = "Preset congelado em outro TF; os parâmetros internos não foram alterados."
-                continue
-            if robot.kind == catalog.MQL5 and package is None and tf not in supported:
-                row["reason"] = "TF não declarado pelo perfil nativo."
                 continue
             if robot.kind == catalog.MQL5 and not robot.has_source:
                 row["reason"] = "Fonte indisponível para conferir e observar a sessão privada."
@@ -185,6 +182,8 @@ def preview(db, config, robot, symbol=None, *, symbols=None, all_symbols=False, 
                     continue
                 if robot.kind == catalog.MQL5:
                     row["limitations"].append("Série local é referência; revisão/cobertura do histórico nativo e aquecimento dependem do perfil/Tester.")
+                    if package is None and declared_timeframes and tf not in declared_timeframes:
+                        row["limitations"].append("Timeframe fora dos declarados no catálogo do Expert.")
                 row["eligible"] = True
                 jobs.append((robot, symbol, tf.name))
                 snapshots[budget.job_key(robot.key, symbol, tf)] = snapshot.manifest_id

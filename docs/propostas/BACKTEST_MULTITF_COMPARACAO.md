@@ -33,8 +33,9 @@ físico continuam gates próprios. [API e CLI](../sdk/api.md#plano-revisável-de
 3. Antes de iniciar, mostrar ativo(s), TFs efetivos, quantidade de combinações,
    janela, estratégia e identidade/revisão/hash do preset congelado. Preservar
    Default e Manual e suas restrições de TF interno.
-4. No Python, expandir apenas séries elegíveis disponíveis na base. No MQL5,
-   considerar TFs nativos suportados pelo perfil e dados/modelo necessários.
+4. Expandir as séries elegíveis da base. No MQL5 sem pacote vinculado, indicar
+   os TFs fora da lista declarada pelo Expert e deixar o Tester verificar a
+   execução no TF real. Pacotes vinculados mantêm seu contexto interno.
    Explicitar TFs excluídos por ausência de base, warmup, capacidade ou preset;
    não baixar/resamplear dados silenciosamente nem alterar parâmetros internos.
 5. PLAY/REPLAY continuam exigindo um ativo e um TF. Ao selecionar Todos, indicar
