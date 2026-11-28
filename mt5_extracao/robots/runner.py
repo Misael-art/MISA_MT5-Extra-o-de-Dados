@@ -319,5 +319,6 @@ class BatchRunner:
                 except Exception as e:
                     log.warning(f"Não foi possível desfazer o preparo dos robôs MQL5: {e}")
             done = len(self.results)
+            extra = {"blocked": blocked} if blocked else {}
             self._emit(kind=FINISHED, total=total, ok=done - failed - interrupted, failed=failed,
-                       canceled=total - done + interrupted, blocked=blocked)
+                       canceled=total - done + interrupted, **extra)
