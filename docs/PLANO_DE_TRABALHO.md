@@ -2880,6 +2880,18 @@ identificador do plano, reutiliza resultados concluídos no checkpoint e mantém
 Bloqueios de dados pedem uma nova prévia após a correção. Bloqueios temporários do Tester podem ser resolvidos
 reabrindo a mesma campanha após conectar a DEMO. O aceite deste recorte cobre a prévia e a retomada.
 
+#### T11.1/T11.2 · D1 conciliado e janela nativa comum
+
+A formação do D1 na campanha consulta o histórico da corretora quando o MT5 está conectado. Cada dia exige os
+mesmos horários, OHLC e volumes de ticks das barras de origem do servidor, e o agregado precisa coincidir com
+o D1 nativo. O manifesto registra o servidor, o intervalo conferido, os dias recusados e o hash da referência.
+A data da última barra de origem demarca o limite de dias encerrados. Sem referência do MT5, a derivação
+continua aplicando a regra conservadora de todas as barras do dia.
+
+Com **Mesma janela para os testes nativos** marcada em **Preparar campanha**, a prévia congela a interseção
+dos intervalos elegíveis para os Experts MQL5. Um pregão recusado dentro dessa interseção impede a execução
+do lote comparável e aparece na prévia. A retomada usa as mesmas datas e o servidor da referência.
+
 ### T11.3 — MT5 oculto ✅
 
 **Registrado na entrega:** `[MT5] hidden = true` (padrão `false`) e `hidden_display = :99`; para uma execução só,
