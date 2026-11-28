@@ -168,6 +168,8 @@ mantêm o ativo e o timeframe registrados no pacote.
 Para Experts MQL5 sem pacote vinculado, os timeframes declarados no catálogo
 orientam a pesquisa. O plano sinaliza as séries elegíveis fora dessa lista e
 envia ao Strategy Tester o timeframe real de cada série.
+Se houver uma conta DEMO conectada, a sessão privada do lote usa sua identidade
+para selecionar a conta já salva pelo MT5.
 
 ## T20.11 — primeira divergência do Tester e Replay
 

@@ -145,6 +145,17 @@ def test_tester_ini_and_set_files(home):
         mt5_tools.tester_model(home.config)
 
 
+def test_tester_ini_selects_confirmed_demo_without_a_password():
+    args = ("DemoGuard", "EURUSD", "M1", dt.date(2026, 11, 25), dt.date(2026, 11, 28), 5000, "report")
+    account = {"login": 123, "server": "Broker-Demo", "demo": True}
+    ini = configparser.ConfigParser()
+    ini.read_string(mt5_tools.tester_ini(*args, account=account))
+    assert dict(ini["Common"]) == {"login": "123", "server": "Broker-Demo", "keepprivate": "1"}
+    assert ini["Tester"]["Period"] == "M1"
+    with pytest.raises(ValueError, match="conta DEMO"):
+        mt5_tools.tester_ini(*args, account=dict(account, demo=False))
+
+
 def test_run_tester_command_line_and_failures(home):
     calls = []
     report = mt5_tools.run_tester(home.config, home.mt5, "[Tester]\r\nReport=r1\r\n", "r1",

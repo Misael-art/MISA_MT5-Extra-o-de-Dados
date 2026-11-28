@@ -235,7 +235,7 @@ def inspect_plan(db, batch_id):
                 **checkpoint["plan"]["context"]["review"])
 
 
-def create_runner(db, config, robot, batch_id, *, on_event=None):
+def create_runner(db, config, robot, batch_id, *, on_event=None, native_account=None):
     """Confere o plano e devolve o executor existente; o chamador decide quando iniciar."""
     review = inspect_plan(db, batch_id)
     if review["robot"] != robot.key or _hash(_descriptor(robot, review["preset"])) != review["descriptor_hash"]:
@@ -297,4 +297,4 @@ def create_runner(db, config, robot, batch_id, *, on_event=None):
     return runner.BatchRunner(db, child, [runner.Job(actor, entry["symbol"], entry["timeframe"]) for entry in entries],
                               budget=budget.Budget(db, child, batch_id=batch_id, validate_run=validate_run), on_event=on_event,
                               governor=_governor(child), prepare_options=options,
-                              validate_job=validate_job, validate_recovered=validate_recovered)
+                              validate_job=validate_job, validate_recovered=validate_recovered, native_account=native_account)

@@ -250,8 +250,14 @@ class BacktestScopeDialog:
         self.cancel_button.configure(text="Cancelar"); self.status.configure(text="Conferindo plano e iniciando fila…")
 
         def work():
+            account = None
+            if self.robot.kind == "mql5" and not self.manifest_path:
+                connector = self.ui.app.mt5_connector
+                current = connector.account_summary() if connector.is_initialized else None
+                if current and current.get("demo"):
+                    account = current
             batch = backtest_scope.create_runner(self.ui.app.db_manager, self.ui.app.config, self.robot,
-                                                 plan["batch_id"], on_event=self.events.put)
+                                                 plan["batch_id"], on_event=self.events.put, native_account=account)
             self.batch = batch
             if self.stop.is_set():
                 batch.cancel()

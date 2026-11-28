@@ -162,11 +162,13 @@ def test_native_batches_reuse_private_session_and_preserve_model_and_checkpoint(
     robot=catalog.robot_from_file(path);robot.timeframes=('H1','M5')
     native_source=(db,robot,config)
     from mt5_extracao.robots import sessions,mt5_tools
+    account = {'login': 123, 'server': 'Demo', 'demo': True}
     calls=[]
     monkeypatch.setattr(mt5_tools,'common_files_dir',lambda config:tmp_path/'owned-common')
     monkeypatch.setattr(backtest,'run_mql5',lambda *a,**k:pytest.fail('usou terminal compartilhado'))
     class Session:
         def __init__(self,db,config,robot,symbol,timeframe,**kwargs):
+            assert kwargs['account'] == account
             self.args=(db,robot,symbol,timeframe);self.options=kwargs['native_options'];self.kwargs=kwargs
             self.trades_file='own.csv';self.exception=None;self.state='created';self.error='';self.record=None
         def run(self):
@@ -182,10 +184,10 @@ def test_native_batches_reuse_private_session_and_preserve_model_and_checkpoint(
     m1=next(row for row in plan['rows'] if row['timeframe']=='M1')
     assert m1['eligible'] and any('catálogo do Expert' in note for note in m1['limitations'])
     assert plan['model']=='4' and plan['native_download_notice']
-    batch=scope.create_runner(db,config,robot,plan['batch_id']).start()
+    batch=scope.create_runner(db,config,robot,plan['batch_id'],native_account=account).start()
     assert batch.join(30) and not batch.error
     assert calls==[('M1','4'),('M5','4'),('H1','4')] and len(store.load_runs(db))==3
-    again=scope.create_runner(db,config,robot,plan['batch_id']).start()
+    again=scope.create_runner(db,config,robot,plan['batch_id'],native_account=account).start()
     assert again.join(30) and not again.error and len(calls)==3
 
 

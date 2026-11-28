@@ -559,9 +559,16 @@ def tester_model(config) -> str:
 
 def tester_ini(expert: str, symbol: str, period: str, date_from, date_to, deposit: float, report: str,
                model: str = "1", parameters: str = "", visual: Optional[bool] = None,
-               port: Optional[int] = None, currency: Optional[str] = None) -> str:
+               port: Optional[int] = None, currency: Optional[str] = None, *, account=None) -> str:
     """Texto do .ini de um teste único (sem otimização) que fecha o terminal ao terminar."""
-    lines = ["[Tester]", f"Expert={expert}"]
+    lines = []
+    if account is not None:
+        login, server = str(account.get("login", "")), account.get("server")
+        if (account.get("demo") is not True or not re.fullmatch(r"[1-9][0-9]{0,18}", login)
+                or not isinstance(server, str) or not server.strip() or "\r" in server or "\n" in server):
+            raise ValueError("A identidade da conta DEMO do Tester é inválida.")
+        lines.extend(("[Common]", f"Login={login}", f"Server={server}", "KeepPrivate=1"))
+    lines.extend(("[Tester]", f"Expert={expert}"))
     if parameters:
         lines.append(f"ExpertParameters={parameters}")
     lines += [f"Symbol={symbol}", f"Period={period}", "Optimization=0", f"Model={model}",
