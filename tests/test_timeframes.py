@@ -52,6 +52,6 @@ def test_ordering_uses_duration_and_preserves_labels_without_duplicate_aliases()
     assert values == before
 
 
-def test_ordering_keeps_unknowns_visible_without_reinterpreting_them():
-    assert timeframes.ordered_unique(["M7", "D1", "custom", "M7", "H1"]) == ["H1", "D1", "M7", "custom"]
+def test_ordering_sorts_local_periods_and_keeps_unknowns_visible():
+    assert timeframes.ordered_unique(["M7", "D1", "custom", "7 Minutos", "H1"]) == ["M7", "H1", "D1", "custom"]
     assert timeframes.ordered_unique([]) == []
