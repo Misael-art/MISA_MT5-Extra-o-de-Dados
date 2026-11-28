@@ -56,15 +56,13 @@ class CampaignPreview:
         self.state_filter.bind("<<ComboboxSelected>>", lambda event: self._render(reset=True))
 
         frame, self.tree = scrolled_tree(body, ("Ativo", "Timeframe", "Expert / estratégia", "Motor", "Estado", "Motivo"),
-                                         (100, 70, 185, 65, 100, 330), height=11, xscroll=True)
-        frame.pack(fill=tk.BOTH, expand=True)
+                                         (100, 90, 185, 65, 100, 310), height=11, xscroll=True)
         self.tree.bind("<<TreeviewSelect>>", lambda event: self._detail())
         self.detail = ttk.Label(body, style="Muted.TLabel", wraplength=580, justify=tk.LEFT)
-        self.detail.pack(fill=tk.X, pady=(6, 0))
         self.detail.bind("<Configure>", lambda event: self.detail.configure(wraplength=max(200, event.width)))
 
         bottom = ttk.Frame(body)
-        bottom.pack(fill=tk.X, pady=(8, 0))
+        bottom.pack(side=tk.BOTTOM, fill=tk.X, pady=(8, 0))
         self.previous = ttk.Button(bottom, text="Anterior", command=lambda: self._page(-1))
         self.previous.pack(side=tk.LEFT)
         self.following = ttk.Button(bottom, text="Próxima", command=lambda: self._page(1))
@@ -73,6 +71,8 @@ class CampaignPreview:
         self.page.pack(side=tk.LEFT)
         self.run_button = ttk.Button(bottom, style="Accent.TButton", text="Executar elegíveis", command=self._run)
         self.run_button.pack(side=tk.RIGHT)
+        self.detail.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 0))
+        frame.pack(fill=tk.BOTH, expand=True)
         self._render(reset=True)
         self._load(batch_id, list_recent=True)
 

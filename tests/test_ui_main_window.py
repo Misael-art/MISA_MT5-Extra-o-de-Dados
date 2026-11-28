@@ -591,6 +591,9 @@ def test_inventory_campaign_defaults_preview_and_retakes_saved_pending_jobs(ui):
     wait_for(lambda: panel.campaign_preview is not None and len(panel.campaign_preview.rows) == 2)
     preview = panel.campaign_preview
     batch_id = preview.batch_id
+    preview.window.geometry("620x480")
+    ui.pump(.1)
+    assert preview.run_button.winfo_ismapped() and preview.run_button.winfo_height() > 20
     assert not store.load_runs(db)
     assert preview.run_button.cget("text") == "Executar elegíveis (2)"
     ui.app.config.set("ROBOTS", "batch_max_jobs", "1")
