@@ -160,6 +160,12 @@ snapshots e fechamento nominal de cada janela. HTML com sobreposição
 selecionável, legenda e alternância de saldo e patrimônio. Serviço, CLI, Tk
 em Xvfb e controles do relatório foram verificados com dados próprios.
 
+Em Robôs, o seletor Ativo / TF lista primeiro os ativos da base. O BACKTEST
+abre a revisão com todos os ativos da base e todos os timeframes marcados.
+O plano mostra as exclusões e executa as combinações elegíveis no período
+informado. As caixas permitem revisar um recorte. Presets nativos exportados
+mantêm o ativo e o timeframe registrados no pacote.
+
 ## T20.11 — primeira divergência do Tester e Replay
 
 O comparador das sessões usa os instantes conhecidos do broker e confere

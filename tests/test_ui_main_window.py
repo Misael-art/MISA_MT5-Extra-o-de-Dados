@@ -377,7 +377,8 @@ def test_backtest_from_the_robot_card(ui):
     panel = ui.robots_panel
     panel.select("python:donchian")
     detail = panel.detail
-    assert detail.symbol_var.get() == "WIN$N" and detail.timeframe_var.get() == "1 minuto"
+    assert detail.symbol_var.get() == "WIN$N" and detail.timeframe_var.get() == "Todos"
+    detail.timeframe_var.set("1 minuto")
     assert detail.run_tiles["trades"].cget("text") == "—" and "Rodar backtest" in detail.run_status.cget("text")
     detail.run_backtest()
     # o backtest roda em segundo plano (e grava no livro do Laboratório): no runner do Windows 2,5 s não bastam
@@ -1179,6 +1180,7 @@ def test_robot_backtest_keeps_result_context_and_pending_request(ui, monkeypatch
     panel = ui.robots_panel
     panel.select("python:donchian")
     detail = panel.detail
+    detail.timeframe_var.set("1 minuto")
     run = {"run_id": "context-test", "robot_key": "python:donchian", "symbol": "WIN$N", "timeframe": "M1",
            "bars": 600, "data_start": "2024-01-02 09:00", "data_end": "2024-01-02 18:59",
            "created_at": "2024-02-01 12:00", "metrics": {"trades": 2, "return_pct": -0.1},
