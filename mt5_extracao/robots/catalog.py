@@ -23,6 +23,13 @@ log = logging.getLogger(__name__)
 PYTHON, MQL5 = "python", "mql5"
 LIBRARY = "library"      # registro de uma pasta de robôs adicionada pela interface (não é um robô)
 KIND_LABELS = {PYTHON: "Python", MQL5: "MQL5"}
+MANUAL_PANEL = "mql5:hdk_hadouken_painel"
+MANUAL_BATCH_REASON = "Painel de operação manual, indisponível para backtests em lote."
+
+
+def batch_eligible(key: str) -> bool:
+    """O painel manual não toma decisões de entrada em um backtest em lote."""
+    return key != MANUAL_PANEL
 
 # Ciclo de vida. Cada estágio só é alcançado pela tarefa que o implementa (veja docs/robos.md).
 IMPORTED, COMPILED, TESTED, APPROVED, DEMO, LIVE = ("importado", "compilado", "testado", "bateria", "demo", "real")

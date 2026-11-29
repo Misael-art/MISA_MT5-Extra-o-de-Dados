@@ -4,10 +4,12 @@ import json
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from mt5_extracao.laboratory import campaign_presets
+from mt5_extracao import timeframes
+from mt5_extracao.laboratory import campaign_heatmap, campaign_presets
 from mt5_extracao.robots import campaign
 from mt5_extracao.trade_analytics.aggregate import DAY_NAMES
 from mt5_extracao.ui.theme import fmt_num, scrolled_tree
+from mt5_extracao.ui.campaign_heatmap import CampaignHeatmap
 
 
 STATUSES = {
@@ -20,7 +22,7 @@ STATUSES = {
 
 
 class CampaignPresets:
-    def __init__(self, panel, batch_id=None):
+    def __init__(self, panel, batch_id=None, *, symbol=None, heatmap=False):
         self.ui = panel.ui
         self.report, self.request = None, None
         robots = getattr(getattr(self.ui, "robots_panel", None), "robots", ())
@@ -54,8 +56,12 @@ class CampaignPresets:
                   ("Robô", "TF", "Preset", "Histórico", "Procura", "Validação", "Reserva", "Estado"),
                   (144, 55, 123, 91, 92, 92, 92, 198))
         self._tab("ultra", "Ultra Preset",
-                  ("Dia", "Hora da entrada", "Direção", "Padrão", "Robô", "TF", "Prioridade", "Validação"),
-                  (57, 115, 83, 125, 155, 58, 77, 115))
+                  ("Dia", "Hora da entrada", "Direção", "Padrão", "Robô", "TF", "Configuração",
+                   "Prioridade", "Validação", "Reserva"),
+                  (57, 115, 83, 125, 140, 55, 134, 77, 115, 105))
+        map_frame = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(map_frame, text="Mapa de calor")
+        self.heatmap = CampaignHeatmap(map_frame, self.ui, self.names, self._detail_text)
         detail = ttk.Frame(body)
         detail.pack(fill=tk.X, pady=(8, 0))
         self.details = tk.Text(detail, height=5, wrap="word", state="disabled", relief="flat", font="TkDefaultFont")
@@ -63,7 +69,7 @@ class CampaignPresets:
         self.details.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self.details.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.open(batch_id)
+        self.open(batch_id, symbol=symbol, heatmap=heatmap)
 
     def _selector(self, parent, label, on_change):
         box = ttk.Combobox(parent, state="readonly", width=18 if label == "Ativo" else 49)
@@ -86,8 +92,11 @@ class CampaignPresets:
     def alive(self):
         return bool(self.window.winfo_exists())
 
-    def open(self, batch_id=None):
+    def open(self, batch_id=None, *, symbol=None, heatmap=False):
         self.window.lift()
+        self.window.title(f"Dashboard do ativo · {symbol}" if symbol and heatmap else "Presets da campanha")
+        self.preferred_asset = symbol
+        self.tabs.select(3 if heatmap else 0)
         self._clear("Lendo campanhas salvas…")
 
         def done(rows, error):
@@ -103,7 +112,7 @@ class CampaignPresets:
             self.campaign.set(label)
             self._load_assets()
 
-        self._run(lambda: campaign.recent(self.ui.app.db_manager), done)
+        self._run(lambda: campaign.recent(self.ui.app.db_manager, symbol=symbol), done)
 
     def _run(self, work, done):
         token = self.request = object()
@@ -121,6 +130,7 @@ class CampaignPresets:
         self.scope.configure(values=[])
         self.note.configure(text=note)
         self._clear_tables()
+        self.heatmap.set_group(None)
 
     def _clear_tables(self):
         self.row_candidates = {}
@@ -130,11 +140,13 @@ class CampaignPresets:
         self._detail_text("")
 
     def _load_assets(self):
-        previous = self.asset.get()
+        previous = self.preferred_asset or self.asset.get()
         self.asset.set("")
         self.asset.configure(values=[])
         batch_id = self.campaigns.get(self.campaign.get())
-        self._clear("Lendo ativos da campanha…" if batch_id else "Prepare uma campanha em Minha base para ver os presets.")
+        empty = (f"Não há campanha salva para {self.preferred_asset}." if self.preferred_asset else
+                 "Prepare uma campanha em Minha base para ver os presets.")
+        self._clear("Lendo ativos da campanha…" if batch_id else empty)
         if not batch_id:
             return
 
@@ -186,9 +198,10 @@ class CampaignPresets:
                                      "Nenhuma tentativa com janela, parâmetros e livro conciliados.")
             return
         group = report["groups"][index]
+        self.heatmap.set_group(group)
         options = {item["run_id"]: item for item in group["candidates"]}
         first, second = (datetime.fromisoformat(value) for value in group["cut_points"])
-        self.note.configure(text=(f"{report['asset']} · {finished}/{report['planned']} testes concluídos na campanha · "
+        self.note.configure(text=(f"{report['asset']} · {finished}/{report['eligible']} testes elegíveis concluídos · "
                                   f"{len(group['by_robot'])}/{len(report['planned_robots'])} robôs e {len(options)} testes "
                                   f"neste grupo · {len(report['excluded'])} tentativas sem evidência válida.\n"
                                   f"Validação desde {first:%d/%m/%Y} e reserva desde {second:%d/%m/%Y}. "
@@ -201,9 +214,12 @@ class CampaignPresets:
         ultra = group["ultra"]
         result = ultra["measures"]["holdout"]
         patterns = ultra["pattern_coverage"]
+        baseline = options.get(ultra["static_baseline"])
+        comparison = (f"Referência estática · {self._name(baseline)} {baseline['timeframe']} · "
+                      f"{baseline['configuration']}.") if baseline else "Sem referência estática validada."
         self.summaries["ultra"].configure(text="\n".join((
             f"{STATUSES[ultra['status']]} · Reserva com {result['n']} operações e resultado líquido {fmt_num(result['net'])}.",
-            *ultra["reasons"], f"Simulação do livro com posição única. Padrão registrado em {patterns['tagged']} de "
+            comparison, *ultra["reasons"], f"Simulação do livro com posição única. Padrão registrado em {patterns['tagged']} de "
                                f"{patterns['total']} operações.")))
         for rule in ultra["rules"]:
             for priority, option in enumerate(rule["options"], start=1):
@@ -211,15 +227,18 @@ class CampaignPresets:
                 hour = rule["hour_start"]
                 values = (DAY_NAMES[rule["weekday"]], f"{hour:02d}h–{hour + ultra['period_hours']:02d}h",
                           "Compra" if rule["direction"] == 1 else "Venda", rule["entry_pattern"] or "Sem registro",
-                          self._name(item), item["timeframe"],
-                          priority, fmt_num(option["validation"]["net"]))
+                          self._name(item), item["timeframe"], item["configuration"], priority,
+                          fmt_num(option["validation"]["net"]), fmt_num(option["holdout"]["net"]))
                 self._row("ultra", item, values)
 
     def _name(self, item):
         return self.names.get(item["robot"], item["robot"].split(":", 1)[-1])
 
     def _rank_rows(self, table, view, options):
-        for ident in view["ranking"]:
+        identifiers = view["ranking"]
+        if table == "robot":
+            identifiers = sorted(identifiers, key=lambda ident: timeframes.parse_local(options[ident]["timeframe"]).minutes)
+        for ident in identifiers:
             item = options[ident]
             measures = [f"{fmt_num(measure['net'])} ({measure['n']})"
                         for measure in (item["full"], *(item["metrics"][name] for name in campaign_presets.PERIODS))]
@@ -229,9 +248,11 @@ class CampaignPresets:
                 status = STATUSES[view["status"]]
             elif ident == timing.get("leader"):
                 status = "TF confirmado" if timing["status"] == "confirmado_na_reserva" else "TF reprovado na reserva"
+            elif ident == timing.get("historical_leader"):
+                status = "Líder histórico do TF"
             elif ident == view["historical_leader"]:
                 status = "Líder histórico"
-            self._row(table, item, (self._name(item), item["timeframe"], item["preset"], *measures, status))
+            self._row(table, item, (self._name(item), item["timeframe"], item["configuration"], *measures, status))
 
     def _row(self, table, item, values):
         tree = self.tables[table]
@@ -243,8 +264,14 @@ class CampaignPresets:
         item = self.row_candidates.get((tree, selected[0])) if selected else None
         if item:
             dd = fmt_num(item["full"]["max_drawdown_pct"] * 100, suffix="%")
+            route = item["route"]
+            labels = [f"{campaign_heatmap.AXES[key]} " + ("ativado" if route[key] else "desativado")
+                      for key in ("gradient", "trailing", "target") if route[key] is not None]
+            if route["order"]:
+                labels.append(f"Tipo de ordem {route['order']}")
+            evidence = ("\nConfiguração operacional · " + " · ".join(labels)) if labels else ""
             self._detail_text(f"{self._name(item)} · {item['timeframe']} · {item['input_source']} · "
-                              f"Queda histórica {dd}\n"
+                              f"Queda histórica {dd}{evidence}\n"
                               + json.dumps(item["parameters"], indent=2, ensure_ascii=False))
 
     def _detail_text(self, value):

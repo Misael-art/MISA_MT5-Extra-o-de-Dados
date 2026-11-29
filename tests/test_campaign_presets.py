@@ -5,8 +5,8 @@ import json
 import pytest
 
 from mt5_extracao.experiments.schema import digest
-from mt5_extracao.laboratory import campaign_presets
-from mt5_extracao.robots import backtest, budget, campaign, store
+from mt5_extracao.laboratory import campaign_heatmap, campaign_presets
+from mt5_extracao.robots import backtest, budget, campaign, catalog, store
 from mt5_extracao.trade_analytics import importers, ledger
 from tests.test_robots_batch import env
 
@@ -109,3 +109,58 @@ def test_reads_pattern_only_from_the_entry_column(tmp_path):
                    "2026.08.03 12:20;50;2026.08.03 12:00;buy;stop;rompimento\n"
                    "2026.08.03 14:30;-20;2026.08.03 14:00;sell;alvo;\n", encoding="utf-8")
     assert [row["entry_pattern"] for row in importers.read_hdk_trades_full(csv)] == ["rompimento", None]
+
+
+def test_heatmap_freezes_cell_choice_and_exposes_every_operational_axis(env):
+    days = ("2026-08-10", "2026-09-14", "2026-09-21")
+    a = _trades(days, 8, (25, 25), "rompimento")
+    a[0].update(exit_reason="trailing", target_price=1.25)
+    for row in a[-2:]:
+        row["pnl"] = -200
+    b = _trades(days, 8, (10, 10), "rompimento")
+    for row in b[-2:]:
+        row["pnl"] = 500
+    panel = _trades(days, 8, (5000, 5000), "rompimento")
+    batch, (first, _, _) = _publish(env, [("mql5:alfa", "M1", a, {}), ("mql5:beta", "H1", b, {}),
+                                        (catalog.MANUAL_PANEL, "M1", panel, {})])
+    report = campaign_presets.build(env.db, env.config, batch, "EURUSD")
+    group, = report["groups"]
+    assert report["planned"] == 2 and report["excluded_manual"] == 1
+    assert set(group["heatmaps"]) == set(campaign_heatmap.AXES)
+    hour = next(cell for cell in group["heatmaps"]["period"]["cells"]
+                if (cell["day"], cell["value"]) == (0, "08h–12h"))
+    assert hour["run_id"] == first
+    assert hour["measures"]["holdout"] == {"n": 2, "net": -400, "wins": 0}
+    assert {cell["value"] for cell in group["heatmaps"]["gradient"]["cells"]} == {"Sem registro"}
+    assert "Stop-limit" in group["heatmaps"]["stop_limit"]["values"]
+    assert "Aplicado" in group["heatmaps"]["trailing"]["values"]
+    assert "Alvo na entrada" in group["heatmaps"]["target"]["values"]
+    rule, = group["ultra"]["rules"]
+    assert rule["options"][0]["run_id"] == first and rule["options"][0]["holdout"]["net"] == -400
+
+
+def test_operational_evidence_uses_the_matched_report_order_and_keeps_ambiguity(tmp_path):
+    import pandas as pd
+
+    def line(*cells):
+        return "<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>"
+
+    entry, end = "2026.08.03 08:00:00", "2026.08.03 08:10:00"
+    report = line(entry, 8, "EURUSD", "buy stop limit", 1, 1, 1, 1, end, "filled", "")
+    report += line(entry, 11, "EURUSD", "buy", "in", 1, 1.1, 8, 0, 0, 0, 1000, "")
+    report_path = tmp_path / "report.htm"
+    report_path.write_text(report)
+    csv_path = tmp_path / "trades.csv"
+    headers = "time;symbol;result;entry_time;direction;entry_order;entry_deal;linear_gradient_applied;trailing_stop_applied\n"
+    csv_path.write_text(headers + f"{end};EURUSD;20;{entry};buy;8;11;true;false\n")
+    trades = pd.DataFrame([dict(seq=1, entry_time=pd.Timestamp("2026-08-03 08:00"),
+                                exit_time=pd.Timestamp("2026-08-03 08:10"), direction=1, pnl=20,
+                                exit_reason="tp")])
+    run = dict(symbol="EURUSD", metrics=dict(report=str(report_path), trades_csv=str(csv_path),
+               data_quality=dict(report_sha256=hashlib.sha256(report.encode()).hexdigest())))
+    route = campaign_heatmap.configuration({"InpUseTrailing": "true"}, native=True)
+    observed = campaign_heatmap.describe(run, trades, route, native=True)
+    assert observed == {"gradient": ["Aplicado"], "trailing": ["Sem aplicação registrada"], "direct": ["Pendente"],
+                        "target": ["Saída no alvo"], "stop_limit": ["Stop-limit"], "exit": ["tp"]}
+    report_path.write_text(report.replace("buy stop limit", "buy"))
+    assert campaign_heatmap.describe(run, trades, route, native=True)["stop_limit"] == ["Sem registro"]

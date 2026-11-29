@@ -1,32 +1,36 @@
 """
-Aba "Minha base": o que já foi extraído (uma linha por ativo x timeframe), com favorito, volume, resultado dos
-robôs, situação da base e benchmark; marcação em lote e a bateria de backtests em segundo plano.
+Aba "Minha base": séries e backtests gravados, organizados por ativo.
 """
 import logging
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-from mt5_extracao import asset_table
+from mt5_extracao import asset_table, timeframes
 from mt5_extracao.asset_table import COL_FAVORITE, COL_SELECTED, COLUMNS
 from mt5_extracao.robots import budget, campaign, catalog, runner
 from mt5_extracao.ui.components import configure_result_tags, FilterBar
 from mt5_extracao.ui.backtest_dialog import BacktestDialog
 from mt5_extracao.ui.campaign import CampaignPreview, RUNNABLE
 from mt5_extracao.ui.visual_tokens import SPACING, result_attention_role
-from mt5_extracao.ui.theme import Tooltip, card, fmt_int, scrolled_tree
+from mt5_extracao.ui.theme import Tooltip, card, fmt_int, fmt_num, scrolled_tree
 
 log = logging.getLogger(__name__)
 
 EXPORT_FORMATS = (("CSV", "csv"), ("Excel", "excel"), ("Parquet", "parquet"), ("DuckDB", "duckdb"))
-WIDTHS = (34, 110, 90, 120, 180, 90, 170, 70)
-ANCHORS = ("center", "w", "e", "w", "w", "w", "w", "center")
+TICKS = "Ticks gravados"
+BASE_COLUMNS = (*COLUMNS[:2], TICKS, *COLUMNS[2:])
+WIDTHS = (34, 95, 104, 88, 115, 170, 78, 165, 70)
+ANCHORS = ("center", "w", "e", "e", "e", "w", "w", "w", "center")
 
 
 class InventoryPanel:
     def __init__(self, parent, ui):
         self.ui = ui
-        self.rows = {}        # iid da linha (nome da tabela) -> item do inventário
-        self.checked = set()  # iids marcados para o backtest
+        self.rows = {}        # ativo -> série de referência
+        self.series_by_symbol = {}
+        self.checked = set()
+        self.expanded_experts = set()
+        self.expert_columns = {}
         self.runner = None
         self.campaign_scope = self.campaign_preview = None
         self._sort = (None, False)
@@ -37,7 +41,8 @@ class InventoryPanel:
         body.master.pack(fill=tk.BOTH, expand=True)
         self.summary = ttk.Label(body, text="Lendo a base...", style="Muted.TLabel")
         self.summary.pack(anchor="w", pady=(0, 8))
-        Tooltip(self.summary, "Volume: média diária dos últimos 30 dias de dados da base (volume real quando a "
+        Tooltip(self.summary, "Ticks gravados: registros da extração de ticks. "
+                              "Volume: média diária dos últimos 30 dias de dados da base (volume real quando a "
                               "corretora informa, senão o de ticks). Robô Lucrativo: maior retorno entre os robôs "
                               "cujo backtest mais recente nesta série deu lucro; lucro em um teste não é aprovação. "
                               "Status da Base: pela data da última barra gravada; não certifica integridade ou cobertura. "
@@ -53,17 +58,27 @@ class InventoryPanel:
         self.campaign_button = ttk.Button(quick, text="Preparar campanha", style="Accent.TButton",
                                           command=self.open_campaign)
         self.campaign_button.pack(side=tk.RIGHT)
+        experts = ttk.Menubutton(quick, text="Ir ao robô ▾")
+        self.expert_menu = tk.Menu(experts, tearoff=0)
+        ui.theme.style_menu(self.expert_menu)
+        experts["menu"] = self.expert_menu
+        experts.pack(side=tk.RIGHT, padx=(0, 8))
 
         actions = FilterBar(body, padding=6)
         actions.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0))
         self.backtest_button = ttk.Button(actions, text="Iniciar Backtest", style="Accent.TButton",
                                           command=self.start_backtest)
         self.backtest_button.pack(side=tk.LEFT)
-        Tooltip(self.backtest_button, "Marque as séries na coluna Seleção e escolha os robôs: cada robô é testado em "
-                                      "cada série, em segundo plano. Um backtest isolado não aprova a estratégia.",
+        Tooltip(self.backtest_button, "Marque os ativos na coluna Seleção e escolha os robôs. "
+                                      "O diálogo usa as séries gravadas dos ativos marcados.",
                 ui.theme)
         self.analyze_button = ttk.Button(actions, text="Analisar", command=self.analyze)
         self.analyze_button.pack(side=tk.LEFT, padx=(8, 0))
+        self.dashboard_button = ttk.Button(actions, text="Dashboard do ativo", command=self.open_dashboard)
+        self.dashboard_button.pack(side=tk.LEFT, padx=(8, 0))
+        self.series_choice = ttk.Combobox(actions, width=8, state="readonly")
+        self.series_choice.pack(side=tk.LEFT, padx=(8, 0))
+        Tooltip(self.series_choice, "Timeframe usado por Analisar e Exportar.", ui.theme)
         self.select_button = ttk.Button(actions, text="Adicionar à seleção", command=self.add_to_selection)
         self.select_button.pack(side=tk.LEFT, padx=(8, 0))
         Tooltip(self.select_button, "Coloca o ativo na seleção da aba Ativos, para atualizar ou extrair mais dados.",
@@ -96,19 +111,19 @@ class InventoryPanel:
             style="Muted.TLabel", wraplength=1000)
         self.result_legend.pack(fill=tk.X, pady=(0, 8))
         self.result_legend.bind("<Configure>", lambda event: self.result_legend.configure(wraplength=max(180, event.width)))
-        self.tree_frame, self.tree = scrolled_tree(body, COLUMNS, WIDTHS, ANCHORS, height=14, xscroll=True)
+        self.tree_frame, self.tree = scrolled_tree(body, BASE_COLUMNS, WIDTHS, ANCHORS, height=14, xscroll=True)
         self.tree.column(COL_FAVORITE, stretch=False)
         self.tree.column(asset_table.COL_PROFIT, anchor="e")
         self._apply_attention_theme()
         ui.theme.on_change(self._apply_attention_theme)
         self.tree.heading(COL_FAVORITE, text=ui.theme.glyphs(COL_FAVORITE))
         self.tree_frame.pack(fill=tk.BOTH, expand=True)
-        for col in COLUMNS:
+        for col in BASE_COLUMNS:
             self.tree.heading(col, command=lambda c=col: self.sort_by(c))
         self.tree.bind("<Button-1>", self._clicked)
         self.tree.bind("<Double-Button-1>", self._double_clicked)
         self.tree.bind("<space>", lambda e: self.toggle_checked(self.tree.selection()))
-        self.tree.bind("<<TreeviewSelect>>", lambda e: self._update_buttons())
+        self.tree.bind("<<TreeviewSelect>>", self._choose_series)
         self._update_buttons()
 
     # --- tabela -----------------------------------------------------------------------
@@ -127,29 +142,124 @@ class InventoryPanel:
     def show(self, inventory):
         self._inventory = list(inventory)
         ui = self.ui
-        by_table = {item["table"]: item for item in self._inventory}
-        self.checked &= set(by_table)
+        self.series_by_symbol = {}
+        for item in self._inventory:
+            self.series_by_symbol.setdefault(item["symbol"], []).append(item)
+        for series in self.series_by_symbol.values():
+            series.sort(key=lambda item: getattr(timeframes.parse_local(item["timeframe"]), "minutes", float("inf")))
+        self.checked &= self.series_by_symbol.keys()
         frame = asset_table.sort_rows(asset_table.build_rows(
-            ((item["table"], item["symbol"], [item]) for item in self._inventory), ui.favorite_symbols, ui.volumes,
-            ui.profit_cells, ui.benchmarks, self.checked, per_series=True), *self._sort)
+            ((symbol, symbol, series) for symbol, series in self.series_by_symbol.items()),
+            ui.favorite_symbols, ui.volumes, ui.profit_cells, ui.benchmarks, self.checked), *self._sort)
+        ticks = ui.inventory_ticks
+        if self._sort[0] == TICKS:
+            frame = frame.assign(ticks=frame["symbol"].map(ticks)).sort_values(
+                ["favorite", "ticks"], ascending=[False, self._sort[1]], na_position="last", kind="stable")
         selection = self.tree.selection()
+        horizontal, vertical = self.tree.xview()[0], self.tree.yview()[0]
         self.tree.delete(*self.tree.get_children())
+        self._configure_experts()
         self.rows = {}
         for row in frame.itertuples():
-            self.tree.insert("", tk.END, iid=row.key, values=ui.cell_texts(row),
+            base = dict(zip(COLUMNS, ui.cell_texts(row), strict=True))
+            base[TICKS] = fmt_int(ticks[row.symbol]) if row.symbol in ticks else "—"
+            self.tree.insert("", tk.END, iid=row.key, values=[base[col] for col in BASE_COLUMNS],
                              tags=(f"result.{result_attention_role(row.profit)}",))
-            self.rows[row.key] = by_table[row.key]
+            self.rows[row.key] = self.series_by_symbol[row.key][0]
+            self._update_expert_cells(row.symbol)
         if selection and selection[0] in self.rows:
             self.tree.selection_set(selection[0])
+        self.tree.xview_moveto(horizontal)
+        self.tree.yview_moveto(vertical)
         if inventory:
             symbols = len({item["symbol"] for item in inventory})
             self.summary.config(text=f"{symbols} ativo(s) · {len(inventory)} série(s) · "
                                      f"{fmt_int(sum(item['rows'] for item in inventory))} barras. Clique no "
-                                     "cabeçalho para ordenar, na estrela para favoritar e na caixa para marcar.")
+                                     "cabeçalho do robô (+) para ver seus timeframes e resultados mais recentes.")
         else:
             self.summary.config(text="A base ainda está vazia. Na aba Ativos, escolha um ativo e clique em "
                                      "\"Extrair histórico\".")
+        self._choose_series()
+
+    @staticmethod
+    def _timeframe(item):
+        value = timeframes.parse_local(item["timeframe"])
+        return value.name if value else item["timeframe"]
+
+    def _choose_series(self, _event=None):
+        symbol = next(iter(self.tree.selection()), None)
+        periods = [self._timeframe(item) for item in self.series_by_symbol.get(symbol, ())]
+        current = self.series_choice.get()
+        self.series_choice.configure(values=periods, state="readonly" if periods else "disabled")
+        self.series_choice.set(current if current in periods else next(iter(periods), ""))
         self._update_buttons()
+
+    def _configure_experts(self):
+        names = {robot.key: robot.name for robot in self.ui.robots_panel.robots}
+        periods = {}
+        for robot_runs in self.ui.inventory_runs.values():
+            for key, runs in robot_runs.items():
+                names.setdefault(key, key.split(":", 1)[-1])
+                periods.setdefault(key, set()).update(runs)
+        self.expert_columns = {
+            key: sorted(periods.get(key, ()), key=lambda tf: timeframes.parse_local(tf).minutes)
+            for key in sorted(names, key=lambda key: (names[key].casefold(), key))}
+        columns = [*BASE_COLUMNS]
+        visible = columns.copy()
+        for key, periods in self.expert_columns.items():
+            columns.extend([key, *(f"{key}/{tf}" for tf in periods)])
+            visible.append(key)
+            if key in self.expanded_experts:
+                visible.extend(f"{key}/{tf}" for tf in periods)
+        self.tree.configure(displaycolumns="#all", columns=columns)
+        self.expert_menu.delete(0, tk.END)
+        for col, width, anchor in zip(BASE_COLUMNS, WIDTHS, ANCHORS, strict=True):
+            self.tree.column(col, width=width, anchor=anchor, stretch=False)
+            self.tree.heading(col, text=self.ui.theme.glyphs(col), anchor=anchor, command=lambda c=col: self.sort_by(c))
+        self._apply_attention_theme()
+        for key, periods in self.expert_columns.items():
+            self.expert_menu.add_command(label=names[key], command=lambda robot=key: self._go_to_expert(robot))
+            mark = "−" if key in self.expanded_experts else "+"
+            label = f"{mark} {names[key]}" if periods else names[key]
+            self.tree.column(key, width=max(126, self.ui.theme.font.measure(label) + 23), stretch=False)
+            self.tree.heading(key, text=label, command=lambda robot=key: self._toggle_expert(robot))
+            for tf in periods:
+                width = self.ui.theme.font.measure("-100,00% · 99.999 op.") + 14
+                self.tree.column(f"{key}/{tf}", width=width, anchor="e", stretch=False)
+                self.tree.heading(f"{key}/{tf}", text=tf)
+        self.tree.configure(displaycolumns=visible)
+
+    def _go_to_expert(self, key):
+        columns = self.tree["displaycolumns"]
+        widths = [self.tree.column(col, "width") for col in columns]
+        self.tree.xview_moveto(sum(widths[:columns.index(key)]) / sum(widths))
+
+    def _toggle_expert(self, key):
+        if self.expert_columns[key]:
+            self.expanded_experts.symmetric_difference_update({key})
+            self.show(self._inventory)
+
+    def refresh_experts(self):
+        if self._inventory:
+            self.show(self._inventory)
+
+    def _update_expert_cells(self, symbol):
+        results = self.ui.inventory_runs.get(symbol, {})
+        for key, periods in self.expert_columns.items():
+            runs = results.get(key, {})
+            label = f"{len(runs)} TF testado(s)" if runs else "Sem teste"
+            if not catalog.batch_eligible(key):
+                label = "Operação manual"
+            self.tree.set(symbol, key, label)
+            for tf in periods:
+                run = runs.get(tf)
+                metrics = run["metrics"] if run else {}
+                percent = asset_table._metric_number(metrics.get("return_pct"))
+                value = fmt_num(100 * percent, 2, "%") if percent is not None else "—"
+                count = asset_table._metric_number(metrics.get("trades"))
+                if count is not None and percent is not None:
+                    value += f" · {fmt_int(count)} op."
+                self.tree.set(symbol, f"{key}/{tf}", value)
 
     def _clicked(self, event):
         if self.tree.identify_region(event.x, event.y) != "cell":
@@ -167,7 +277,8 @@ class InventoryPanel:
 
     def _column_at(self, x):
         index = int(self.tree.identify_column(x).lstrip("#") or 0) - 1
-        return COLUMNS[index] if 0 <= index < len(COLUMNS) else None
+        columns = self.tree["displaycolumns"]
+        return columns[index] if 0 <= index < len(columns) else None
 
     def _double_clicked(self, event):
         if self._column_at(event.x) in (COL_FAVORITE, COL_SELECTED):
@@ -191,7 +302,8 @@ class InventoryPanel:
         self._refresh_checks()
 
     def checked_items(self):
-        return [self.rows[iid] for iid in self.tree.get_children() if iid in self.checked]
+        return [item for symbol in self.tree.get_children() if symbol in self.checked
+                for item in self.series_by_symbol[symbol] if item["rows"]]
 
     def _refresh_checks(self):
         for iid in self.tree.get_children():
@@ -201,30 +313,32 @@ class InventoryPanel:
 
     def selected(self):
         selection = self.tree.selection()
-        return self.rows.get(selection[0]) if selection else None
+        if not selection:
+            return None
+        symbol = selection[0]
+        return next((item for item in self.series_by_symbol.get(symbol, ())
+                     if self._timeframe(item) == self.series_choice.get()), self.rows.get(symbol))
 
     def _update_buttons(self):
-        state = ["!disabled"] if self.selected() else ["disabled"]
-        for button in (self.analyze_button, self.select_button, self.export_button, self.benchmark_button):
+        selected = self.selected()
+        state = ["!disabled"] if selected else ["disabled"]
+        self.dashboard_button.configure(text=f"Dashboard · {selected['symbol']}" if selected else "Dashboard do ativo")
+        for button in (self.analyze_button, self.select_button, self.export_button, self.benchmark_button,
+                       self.dashboard_button):
             button.state(state)
-        count = len(self.checked)
-        symbols = len({self.rows[iid]["symbol"] for iid in self.checked if iid in self.rows})
+        count = len(self.checked_items())
+        symbols = len(self.checked)
         self.count_label.config(text=f"{symbols} ativo(s) selecionado(s)" +
                                 (f" em {count} série(s)" if count != symbols else ""))
         busy = self.backtests_running
-        self.backtest_button.config(text=f"Iniciar Backtest ({count} selecionado{'s' if count != 1 else ''})"
+        self.backtest_button.config(text=f"Iniciar Backtest ({symbols} ativo{'s' if symbols != 1 else ''})"
                                     if count else "Iniciar Backtest")
         self.backtest_button.state(["!disabled"] if count and not busy else ["disabled"])
 
     def profit_changed(self, symbol):
-        """Um backtest do ativo terminou: atualiza só a coluna Robô Lucrativo das linhas dele."""
-        from mt5_extracao import timeframes
-        for iid, item in self.rows.items():
-            if item["symbol"] == symbol:
-                tf = timeframes.parse(item["timeframe"])
-                value = asset_table.profit_of(self.ui.profit_cells, symbol, tf.name if tf else None)
-                self.tree.set(iid, asset_table.COL_PROFIT, self.ui.theme.glyphs(asset_table.fmt_profit(value)))
-                self.tree.item(iid, tags=(f"result.{result_attention_role(value)}",))
+        """Reflete o resultado publicado, inclusive quando surge um novo timeframe."""
+        if symbol in self.rows:
+            self.show(self._inventory)
 
     # --- ações da linha em destaque ---------------------------------------------------
 
@@ -232,6 +346,11 @@ class InventoryPanel:
         item = self.selected()
         if item:
             self.ui.open_analysis(item["symbol"], item["timeframe"])
+
+    def open_dashboard(self):
+        item = self.selected()
+        if item:
+            self.ui.laboratory_panel.open_campaign_presets(symbol=item["symbol"], heatmap=True)
 
     def add_to_selection(self):
         item = self.selected()
@@ -360,6 +479,7 @@ class InventoryPanel:
         """Monta as combinações (série x robô) e as roda em segundo plano. Devolve o executor (None se nada roda)."""
         if self.backtests_running:
             return None
+        robots = [robot for robot in robots if catalog.batch_eligible(robot.key)]
         from mt5_extracao.robots import mt5_tools
         ui = self.ui
         db, config = ui.app.db_manager, getattr(ui.app, "config", None)

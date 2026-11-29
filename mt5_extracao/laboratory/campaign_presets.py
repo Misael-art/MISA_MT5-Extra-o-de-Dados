@@ -12,7 +12,7 @@ from ..presets import conditional_policy
 from ..robots import backtest, budget, campaign, catalog, mql, store
 from ..trade_analytics import aggregate, ledger
 from ..trade_analytics.trajectories.clocks import bar_end_in_source
-from . import ultra_market_preset
+from . import campaign_heatmap, ultra_market_preset
 
 
 SCHEMA = "mt5x-campaign-presets/1"
@@ -28,7 +28,8 @@ def _plan(db, batch_id):
 
 
 def assets(db, batch_id):
-    return sorted({entry["symbol"] for entry in _plan(db, batch_id)["plan"]["jobs"]})
+    return sorted({entry["symbol"] for entry in _plan(db, batch_id)["plan"]["jobs"]
+                   if catalog.batch_eligible(entry["robot"])})
 
 
 def _native_configuration(run):
@@ -106,15 +107,22 @@ def _candidate(entry, run, trades):
     trades["segment"] = conditional_policy._label(trades, *cut)
     source = metrics.get("source_fingerprint") or (metrics.get("execution_identity") or {}).get("code_sha256")
     preset = run["params"].get("preset") or execution.get("preset") or "Padrão testado"
+    configuration = digest({"preset": preset, "parameters": parameters})
+    route = campaign_heatmap.configuration(parameters, native=native)
+    features = campaign_heatmap.describe(run, trades, route, native=native)
+    trades = trades.assign(**features)
     candidate = dict(run_id=identifier, robot=entry["robot"], timeframe=entry["timeframe"], preset=preset,
-                     parameters=parameters, input_source=origin, code_sha256=source, manifest_id=manifest,
+                     parameters=parameters, configuration_id=configuration,
+                     configuration=f"{preset} · {configuration[:8]}", route=route,
+                     input_source=origin, code_sha256=source, manifest_id=manifest,
                      job_key=entry["key"], report_sha256=(metrics.get("data_quality") or {}).get("report_sha256"),
                      trades=int(len(trades)), embargoed=int(trades["segment"].eq("embargo").sum()),
                      full=conditional_policy._metrics(trades, capital),
                      metrics={name: conditional_policy._metrics(trades[trades["segment"].eq(name)], capital)
                               for name in PERIODS})
     key = (engine, model, start, end, currency, capital, economic)
-    return key, candidate, trades[["run_id", "seq", "direction", "entry_time", "exit_time", "entry_pattern", "pnl", "segment"]]
+    return key, candidate, trades[["run_id", "seq", "direction", "entry_time", "exit_time", "entry_pattern",
+                                    "pnl", "segment", *features]]
 
 
 def _rank(metrics):
@@ -170,13 +178,15 @@ def _ultra(candidates, trades, baseline, minimum, capital):
         if _positive(result, minimum):
             by_context[key[:-1]].append((key[-1], fit[key], result))
     rules, priorities = [], {}
+    setups = {item["run_id"]: item for item in candidates}
     for context, items in sorted(by_context.items()):
         selected = sorted(items, key=lambda item: (_rank(item[1]), item[0]))[:conditional_policy.TOP_SETUPS]
         priorities[context] = {run_id: index for index, (run_id, _, _) in enumerate(selected)}
         weekday, hour, direction, pattern = context
         rules.append(dict(weekday=int(weekday), hour_start=int(hour), direction=int(direction),
                           entry_pattern=pattern or None, options=[
-            dict(run_id=run_id, search=search, validation=validation) for run_id, search, validation in selected]))
+            dict(run_id=run_id, search=search, validation=validation, route=setups[run_id]["route"])
+            for run_id, search, validation in selected]))
     # A chave de ordenação passa a identificar a combinação completa, inclusive o timeframe e o preset.
     frame["robot_key"] = frame["run_id"]
     results = {}
@@ -188,6 +198,14 @@ def _ultra(candidates, trades, baseline, minimum, capital):
         results[name] = dict(**conditional_policy._metrics(replay, capital),
                              blocked_by_context=int(len(part) - n_allowed),
                              blocked_by_overlap=int(n_allowed - len(replay)))
+        if name == "holdout":
+            evidence = {key: conditional_policy._metrics(rows, capital)
+                        for key, rows in replay.groupby(["context", "run_id"], sort=False)}
+            for rule in rules:
+                context = (rule["weekday"], rule["hour_start"], rule["direction"], rule["entry_pattern"] or "")
+                for option in rule["options"]:
+                    option["holdout"] = evidence.get((context, option["run_id"])) or conditional_policy._metrics(
+                        replay.iloc[:0], capital)
     holdout = results["holdout"]
     reference = next((item["metrics"]["holdout"] for item in candidates if item["run_id"] == baseline), None)
     reasons = []
@@ -210,9 +228,11 @@ def _ultra(candidates, trades, baseline, minimum, capital):
 
 def build(db, config, batch_id, symbol):
     saved = _plan(db, batch_id)
-    entries = [entry for entry in saved["plan"]["jobs"] if entry["symbol"] == symbol]
+    asset_entries = [entry for entry in saved["plan"]["jobs"] if entry["symbol"] == symbol]
+    entries = [entry for entry in asset_entries if catalog.batch_eligible(entry["robot"])]
     if not entries:
         raise ValueError("Este ativo não consta na campanha selecionada.")
+    eligible = sum(not entry.get("preparation_error") for entry in entries)
     heads = {row["job_key"]: row for row in saved["jobs"]}
     coverage, populated, groups = Counter(), {}, defaultdict(list)
     excluded = []
@@ -248,18 +268,21 @@ def build(db, config, batch_id, symbol):
             robots[candidate["robot"]].append(candidate)
         asset = _static(candidates, minimum)
         ultra = _ultra(candidates, trades, asset["leader"], minimum, capital)
-        if currency == "Moeda não declarada" or saved["status"] != "completed" or len(candidates) < coverage["concluído"]:
+        if (currency == "Moeda não declarada" or coverage["concluído"] != eligible
+                or len(candidates) < coverage["concluído"]):
             ultra["status"] = "sem_ultra_confirmado"
             ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
         views.append(dict(engine=engine, model=model, start=start.isoformat(), end=end.isoformat(),
                           cut_points=[point.isoformat() for point in _cuts(start, end)], currency=currency,
                           initial_equity=capital, leverage=economic[0] if engine == "Strategy Tester" else None,
                           candidates=list(candidates),
+                          heatmaps=campaign_heatmap.build(candidates, trades, minimum),
                           by_robot=_robot_views(robots, minimum),
                           by_asset=asset, ultra=ultra))
     report = dict(schema=SCHEMA, batch_id=batch_id, plan_signature=saved["plan"]["signature"], asset=symbol,
                   coverage=dict(coverage), planned=len(entries), planned_robots=sorted({row["robot"] for row in entries}),
                   min_trades_per_segment=minimum, selection_basis="resultado líquido e queda na procura",
+                  eligible=eligible, excluded_manual=len(asset_entries) - len(entries),
                   excluded=excluded, groups=views, activation_authorized=False)
     return dict(report, sha256=digest(report))
 

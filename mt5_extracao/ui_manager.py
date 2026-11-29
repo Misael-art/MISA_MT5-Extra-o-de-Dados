@@ -73,6 +73,7 @@ class UIManager:
         self.detail_symbol = None
         self.volumes = {}                # símbolo -> volume médio diário (asset_table.volumes)
         self.profit_cells = {}           # (símbolo, timeframe) -> último backtest de cada robô
+        self.inventory_runs, self.inventory_ticks = {}, {}
         self.benchmarks = {}             # símbolo -> índice de referência vinculado
         self._symbol_sort = (None, False)
 
@@ -824,11 +825,19 @@ class UIManager:
             inventory = db.data_inventory()
             extra = {}
             try:        # as colunas de volume e de robôs são um complemento: sem elas a base ainda aparece
+                runs = store.load_runs(db, summary=True)
+                latest = {}
+                for run in runs:
+                    asset_table.add_inventory_run(latest, run, latest_first=True)
                 extra = {"volumes": asset_table.volumes(db, inventory),
-                         "cells": asset_table.profit_cells(store.load_runs(db)),
+                         "cells": asset_table.profit_cells(runs), "runs": latest,
                          "prefs": asset_table.load_prefs(db)}
             except Exception as e:
                 log.error(f"Não foi possível ler volume, backtests ou benchmark da base: {e}")
+            try:
+                extra["ticks"] = asset_table.tick_counts(db, (item["symbol"] for item in inventory))
+            except Exception as e:
+                log.error("Não foi possível contar os ticks gravados: %s", e)
             return {"inventory": inventory, **extra}
         self.run_bg(work, self._inventory_loaded)
 
@@ -842,8 +851,10 @@ class UIManager:
         inventory = loaded["inventory"]
         if "cells" in loaded:
             self.volumes, self.profit_cells = loaded["volumes"], loaded["cells"]
+            self.inventory_runs = loaded["runs"]
             if loaded["prefs"] is not None:
                 self.benchmarks = loaded["prefs"]["benchmarks"]
+        self.inventory_ticks = loaded.get("ticks", {})
         self.inventory = inventory
         self.symbol_series = {}
         for item in inventory:
@@ -1161,6 +1172,7 @@ class UIManager:
     def backtest_recorded(self, run):
         """Um backtest acabou de ser gravado: a coluna Robô Lucrativo do ativo muda na hora, nas duas abas."""
         asset_table.add_run(self.profit_cells, run)
+        asset_table.add_inventory_run(self.inventory_runs, run)
         symbol = run["symbol"]
         if self.symbols_tree.exists(symbol):
             self.symbols_tree.set(symbol, asset_table.COL_PROFIT, self.theme.glyphs(

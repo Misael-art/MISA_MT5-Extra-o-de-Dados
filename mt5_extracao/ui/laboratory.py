@@ -152,13 +152,13 @@ class LaboratoryPanel:
         from .ultra_portfolio import open_receipts
         open_receipts(self)
 
-    def open_campaign_presets(self, batch_id=None):
+    def open_campaign_presets(self, batch_id=None, *, symbol=None, heatmap=False):
         current = getattr(self, "campaign_presets", None)
         if current is not None and current.alive():
-            current.open(batch_id)
+            current.open(batch_id, symbol=symbol, heatmap=heatmap)
         else:
             from .campaign_presets import CampaignPresets
-            self.campaign_presets = CampaignPresets(self, batch_id)
+            self.campaign_presets = CampaignPresets(self, batch_id, symbol=symbol, heatmap=heatmap)
 
     def open_financial_comparison(self):
         if getattr(self,'financial_comparison',None) is not None and self.financial_comparison.alive():

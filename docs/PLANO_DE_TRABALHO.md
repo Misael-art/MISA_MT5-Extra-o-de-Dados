@@ -4147,16 +4147,31 @@ martingale só aparece para robô que o suporta, com as travas de segurança del
 Abra **Presets no Laboratório** na prévia de **Minha base**, ou use **Presets da campanha** no Laboratório.
 Escolha o ativo e o grupo comparável. Cada grupo usa uma janela, motor, capital e moeda comuns. O relatório
 guarda os vínculos com os testes concluídos, as revisões dos dados e os parâmetros efetivamente usados.
+O HDK_HADOUKEN_Painel é de operação manual e fica indisponível na seleção e na execução em lote.
+
+**Minha base** mostra uma linha por ativo, com ticks extraídos, volume médio, status, seleção e as colunas dos
+Experts. O botão **+** no cabeçalho do Expert revela o retorno do backtest mais recente por timeframe.
+**Dashboard do ativo** abre as campanhas salvas do ativo selecionado diretamente no mapa de calor.
 
 - **Melhor preset por robô** mostra a escolha para cada robô e a seleção de configuração por timeframe.
 - **Melhor preset por ativo** compara os robôs, timeframes e configurações disponíveis no mesmo grupo.
 - **Ultra Preset** aprende regras de dia da semana, faixa de quatro horas, direção e padrão gravado em
-  `entry_pattern`. A simulação mantém uma posição por vez e mede os vetos por sobreposição ou falta de regra.
+  `entry_pattern`. Cada regra indica Expert, timeframe, configuração e suas evidências na validação e na reserva.
+  A simulação mantém uma posição por vez e mede os vetos por sobreposição ou falta de regra.
+- **Mapa de calor** cruza os dias da semana com horário, Expert, timeframe, configuração, direção, padrão,
+  gradiente linear, trailing stop, ordem direta, alvo, stop-limit e motivo de saída. Cada célula identifica o
+  backtest escolhido antes da reserva, com prioridade para amostra e lucro na procura e na validação.
+  O seletor mostra histórico, procura, validação e reserva para a mesma escolha. Resultado líquido,
+  resultado por operação, operações lucrativas e tamanho da amostra são consultáveis na célula.
 
 As escolhas usam resultado líquido e queda máxima na procura, com 60% do intervalo para procura e dois
 trechos cronológicos de 20% para validação e reserva. Operações que atravessam um corte não entram na seleção.
 A reserva registra a confirmação sem trocar o candidato. No Ultra, ela também compara lucro e queda máxima com
 a referência estática. Horários usam o relógio gravado no livro. Rótulos de padrão ausentes aparecem na cobertura.
+O registro de ordem nativa cruza o negócio de entrada do CSV com a ordem do relatório conferido por hash. O
+mapa distingue observação por operação, parâmetro configurado e ausência de registro. Motivos de saída e ações
+observadas depois da entrada servem à análise descritiva. O Ultra seleciona configurações e condições conhecíveis
+na entrada, com as regras congeladas antes da reserva. A comparação cobre as configurações efetivamente testadas.
 **Exportar as três visões** produz um JSON de pesquisa com hash. A ativação operacional depende de validação do
 executor com a carteira e o risco em conjunto.
 

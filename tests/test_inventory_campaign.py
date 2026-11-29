@@ -1,7 +1,12 @@
 import configparser
+from types import SimpleNamespace
 
+import pandas as pd
+import pytest
+
+from mt5_extracao import asset_table
 from mt5_extracao.analytics import datasets
-from mt5_extracao.robots import budget, campaign, catalog, runner, store
+from mt5_extracao.robots import backtest, backtest_scope, budget, campaign, catalog, runner, store
 from tests.market_data import trend
 from tests.test_batch_budget import local
 from tests.test_robots_batch import env
@@ -112,3 +117,89 @@ def test_offline_defers_expert_until_native_environment_is_available(env, monkey
                                offline=False, on_event=None).start()
     assert second.join(20) and not second.error and second.results[0]["run"]["timeframe"] == "M10"
     assert budget.checkpoint(env.db, batch_id)["status"] == "completed"
+
+
+def test_campaign_omits_manual_panel_from_new_plans_and_blocks_it_in_saved_plans(env):
+    expert = env.robots("alfa")[0]
+    panel = catalog.Robot(catalog.MANUAL_PANEL, catalog.MQL5, "HDK_HADOUKEN_Painel")
+    item = {"symbol": "EURUSD", "timeframe": "M1"}
+    batch_id = campaign.prepare(env.db, env.config, [(panel, item), (expert, item)])
+    saved = budget.checkpoint(env.db, batch_id)
+    assert [entry["robot"] for entry in saved["plan"]["jobs"]] == [expert.key]
+    assert campaign.recent(env.db, symbol="GBPUSD") == []
+    assert [row["batch_id"] for row in campaign.recent(env.db, symbol="EURUSD")] == [batch_id]
+    manual = dict(saved["plan"]["jobs"][0], robot=panel.key, key=budget.job_key(panel.key, "EURUSD", "M1"))
+    old = budget.Budget(env.db, env.config)
+    old.begin(dict(saved["plan"], jobs=[manual]), claim=False)
+    row, = campaign.review(env.db, env.config, old.batch_id, [panel], None)["rows"]
+    assert row["state"] == "Bloqueado" and row["reason"] == catalog.MANUAL_BATCH_REASON
+    with pytest.raises(ValueError, match="operação manual"):
+        backtest_scope.preview(env.db, env.config, panel, "EURUSD", start="2026-08-01", end="2026-09-01")
+    with pytest.raises(ValueError, match="operação manual"):
+        backtest.run_many(env.db, env.config, panel, ["EURUSD"], "M1")
+    executor = runner.BatchRunner(env.db, env.config, [runner.Job(panel, "EURUSD", "M1")],
+                                  run=lambda *_: pytest.fail("Painel chegou ao executor")).start()
+    assert executor.join(10) and not executor.error and not executor.results
+
+
+def test_inventory_counts_extracted_ticks_and_uses_only_the_latest_visible_result(env):
+    table = env.db.get_table_name_for_symbol("EURUSD", "ticks")
+    env.db.save_ticks(table, pd.DataFrame({"time_msc": [1787568005000, 1787568005000]}))
+    assert asset_table.tick_counts(env.db, ["EURUSD", "GBPUSD", "EURUSD"]) == {"EURUSD": 2}
+    current = dict(robot_key="mql5:alfa", symbol="EURUSD", timeframe="M12", source="strategy tester",
+                   metrics={"return_pct": 0.05})
+    older = dict(current, metrics={"return_pct": .99})
+    hidden = dict(current, source="strategy tester (bateria)")
+    results = {}
+    for run in (hidden, current, older):
+        asset_table.add_inventory_run(results, run, latest_first=True)
+    assert results == {"EURUSD": {"mql5:alfa": {"M12": current}}}
+
+
+def test_inventory_expands_only_the_chosen_expert_and_selects_all_asset_series():
+    import tkinter as tk
+    from mt5_extracao.ui.inventory import InventoryPanel, TICKS
+    from mt5_extracao.ui.theme import Theme
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(str(error))
+    try:
+        expert = catalog.Robot("mql5:alfa", catalog.MQL5, "Alfa")
+        panel = catalog.Robot(catalog.MANUAL_PANEL, catalog.MQL5, "Painel")
+        results = {"EURUSD": {expert.key: {"M12": {"metrics": {"return_pct": .05}}}}}
+        dashboard = []
+        ui = SimpleNamespace(root=root, theme=Theme(root), refresh_inventory=lambda: None,
+                             robots_panel=SimpleNamespace(robots=[expert, panel]), favorite_symbols=set(),
+                             volumes={}, profit_cells={}, benchmarks={}, inventory_runs=results,
+                             inventory_ticks={"EURUSD": 12000},
+                             laboratory_panel=SimpleNamespace(open_campaign_presets=lambda **x: dashboard.append(x)))
+        ui.cell_texts = lambda row: tuple(ui.theme.glyphs(value) for value in asset_table.display(row))
+        inventory = InventoryPanel(root, ui)
+        series = [dict(table=tf, timeframe=tf, symbol="EURUSD", rows=20, end=pd.Timestamp("2026-11-26"))
+                  for tf in ("M1", "H1")]
+        inventory.show(series)
+        assert inventory.tree.get_children() == ("EURUSD",)
+        assert inventory.tree.set("EURUSD", TICKS) == "12.000"
+        assert inventory.tree.set("EURUSD", panel.key) == "Operação manual"
+        assert expert.key + "/M12" not in inventory.tree["displaycolumns"]
+        inventory._toggle_expert(expert.key)
+        assert expert.key + "/M12" in inventory.tree["displaycolumns"]
+        assert inventory.tree.set("EURUSD", expert.key + "/M12") == "5,00%"
+        inventory.toggle_checked(["EURUSD"])
+        assert inventory.checked_items() == series
+        inventory.tree.selection_set("EURUSD")
+        inventory._choose_series()
+        inventory.open_dashboard()
+        assert dashboard == [{"symbol": "EURUSD", "heatmap": True}]
+
+        from mt5_extracao.ui.backtest_dialog import BacktestDialog
+        dialog = BacktestDialog(ui, series, [expert, panel], lambda *args: None, inventory=series, checked=series)
+        assert dialog.chosen() == [expert]
+        dialog.set_all(True)
+        assert dialog.chosen() == [expert]
+        dialog.vars[panel.key].set(True)
+        assert dialog.chosen() == [expert]
+    finally:
+        root.destroy()

@@ -246,6 +246,9 @@ class CardControls:
     def open_scope(self, robot, *, symbol=None, timeframe=None, preset=None, start=None, end=None,
                    manifest_path=None, is_current=None):
         from .backtest_scope import BacktestScopeDialog
+        if not catalog.batch_eligible(robot.key):
+            messagebox.showinfo("Backtests em lote", catalog.MANUAL_BATCH_REASON, parent=self.ui.root)
+            return None
         previous = self.scope_windows.get(robot.key)
         if previous and previous.exists():
             previous.window.lift()

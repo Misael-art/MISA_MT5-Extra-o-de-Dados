@@ -124,6 +124,33 @@ def volumes(db, inventory: List[dict]) -> Dict[str, float]:
     return result
 
 
+def tick_counts(db, symbols) -> dict:
+    """Quantidade de linhas nas tabelas de ticks extraídos de cada ativo."""
+    from sqlalchemy import text
+    from mt5_extracao.tick_extractor import TICKS_TIMEFRAME
+
+    tables = db.symbols_with_data(sorted(set(symbols)), TICKS_TIMEFRAME)
+    with db.engine.connect() as connection:
+        quote = connection.dialect.identifier_preparer.quote
+        return {symbol: int(connection.execute(text(f"SELECT COUNT(*) FROM {quote(table)}")).scalar_one())
+                for symbol, table in tables.items()}
+
+
+def add_inventory_run(results, run, *, latest_first=False):
+    """Resumo do último backtest publicado por ativo, robô e período."""
+    if run["source"] not in {"backtest", "strategy tester"}:
+        return
+    tf = timeframes.parse_local(run["timeframe"])
+    if tf is None:
+        return
+    periods = results.setdefault(run["symbol"], {}).setdefault(run["robot_key"], {})
+    previous = periods.get(tf.name)
+    if previous and (latest_first or (run.get("created_at") and previous.get("created_at") and
+                                      (run["created_at"], run["run_id"]) < (previous["created_at"], previous["run_id"]))):
+        return
+    periods[tf.name] = run
+
+
 def fmt_volume(value) -> str:
     if value is None or pd.isna(value):
         return "—"

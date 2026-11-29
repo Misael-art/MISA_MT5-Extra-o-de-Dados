@@ -1,5 +1,17 @@
 # Retomar MT5X em um host limpo
 
+## 29/11/2026 — Minha base e mapa de calor de campanhas
+
+**Minha base** agrupa o inventário por ativo e expande os timeframes do Expert no
+cabeçalho da sua coluna. O **Dashboard do ativo** abre o mapa da campanha salva
+no Laboratório. O Painel manual fica fora das campanhas e dos backtests em lote.
+
+O recorte do EURUSD foi conferido com os 133 resultados gravados do Strategy Tester.
+O HDK_Squeeze M12 segue como melhor configuração do ativo entre as testadas. Os
+registros históricos sustentam ordem a mercado e alvo, com trailing disponível
+como configuração. As células sem evidência de gradiente linear, stop-limit ou
+padrão mostram a ausência de registro. A reserva não confirmou um Ultra Preset.
+
 ## 28/11/2026 — Três visões de presets da campanha
 
 O [PR #418](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/418) usa no

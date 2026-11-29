@@ -227,6 +227,9 @@ class BatchRunner:
             recovered, eligible = [], []
             for job in pending:
                 entry = self._entries[id(job)]
+                if not catalog.batch_eligible(job.robot.key):
+                    blocked += 1
+                    continue
                 record = self.budget.recovered(entry["key"])
                 if record is not None:
                     if self._validate_recovered is not None:

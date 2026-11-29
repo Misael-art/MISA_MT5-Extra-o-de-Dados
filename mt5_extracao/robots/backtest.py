@@ -615,6 +615,8 @@ def run_many(db, config, robot, symbols, timeframe: str, start=None, end=None, p
     carteira"). Um ativo que falha não interrompe os outros. Devolve, na ordem pedida,
     [{"symbol", "run" (ou None), "error" (ou "")}].
     """
+    if not catalog.batch_eligible(robot.key):
+        raise ValueError(catalog.MANUAL_BATCH_REASON)
     results = []
     for symbol in symbols:
         try:

@@ -924,6 +924,8 @@ def _robot_dict(robot, full=False):
 def _robots_backtest_many(args, ctx, robot, tf, start, end):
     """O mesmo backtest em vários ativos, com um quadro comparativo. Cada ativo é um teste independente."""
     from mt5_extracao.robots import backtest, catalog, mt5_tools
+    if not catalog.batch_eligible(robot.key):
+        raise ValueError(catalog.MANUAL_BATCH_REASON)
     symbols = _parse_symbols(args.symbols)
     mql5 = robot.kind == catalog.MQL5
     params = {}
