@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## 28/11/2026 — D1 conciliado e janela comum no Strategy Tester
+
+O [PR #417](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/417) congela
+uma janela comum em **Minha base → Preparar campanha**. No SHA
+`6045adcd3e10e3bba5a2c879beda7c4f1d0934bf`, o atalho de desenvolvimento abriu
+com a opção marcada. Passaram nove regressões focadas, incluindo a prévia e a
+retomada pela interface, e o diagnóstico offline.
+
+Pelo atalho no Linux com Wine, o HDK_BbRsi concluiu os 19 períodos nativos de
+EURUSD no Strategy Tester da MetaQuotes-Demo, com 100% de ticks reais e a
+mesma janela nos 19 relatórios, de 25/08 a 26/11 inclusive. D1 conciliou as
+68 barras derivadas de M1 com as 68 do Tester. A origem de 24/08 começou
+durante o pregão. A data final de 27/11 foi reservada como limite exclusivo.
+
+A remoção controlada de um minuto em 30/10 recusou o D1 da data e, na prova
+com cache, bloqueou o lote comparável. A campanha real levou 22 min 49 s com
+um worker sob o Fôlego, mínimo de 5.705 MiB em `MemAvailable` e pico de 84 °C.
+Os recibos locais estão em `state/linux/bbrsi-janela-comum.2FzIHx` na raiz da
+composição. A execução nativa em Windows físico permanece pendente.
+
 ## 28/11/2026 — Prévia e retomada de campanhas em Minha base
 
 O fluxo de [T11.2](docs/PLANO_DE_TRABALHO.md#t112--campanha-em-minha-base) passou em 109 regressões focadas

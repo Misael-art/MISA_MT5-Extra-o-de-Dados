@@ -21,7 +21,7 @@ class BacktestDialog:
         self.vars = {}           # chave do robô -> BooleanVar
         self.window = tk.Toplevel(ui.root)
         self.window.title("Preparar campanha" if self.campaign else "Iniciar backtest")
-        self.window.geometry("620x630" if self.campaign else "580x570" if inventory is not None else "560x520")
+        self.window.geometry("620x660" if self.campaign else "580x570" if inventory is not None else "560x520")
         self.window.minsize(460, 380)
         self.window.transient(ui.root)
 
@@ -35,6 +35,10 @@ class BacktestDialog:
         if self.campaign:
             ttk.Checkbutton(outer, text="Todos os ativos da base", variable=self.all_assets,
                             command=self._update).pack(anchor="w", pady=(0, 4))
+        self.same_native_window = tk.BooleanVar(value=self.campaign)
+        if self.campaign:
+            ttk.Checkbutton(outer, text="Mesma janela para os testes nativos", variable=self.same_native_window
+                            ).pack(anchor="w", pady=(0, 4))
         self.all_timeframes = tk.BooleanVar(value=self.campaign)
         self.extra_timeframes = tk.StringVar()
         if inventory is not None:

@@ -1,6 +1,6 @@
 """Prévia consultável e retomada de uma campanha salva em Minha base."""
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 import tkinter as tk
 from tkinter import ttk
 
@@ -129,6 +129,10 @@ class CampaignPreview:
             counts = Counter(row["state"] for row in self.rows)
             summary = " · ".join(f"{fmt_int(counts[state])} {state.lower() if counts[state] == 1 else PLURAL[state]}"
                                  for state in STATES if counts[state])
+            if review["window"] is not None:
+                first, end = (datetime.fromisoformat(value) for value in review["window"])
+                last = end - timedelta(days=1)
+                summary += f"\nJanela nativa comum de {first:%d/%m/%Y} a {last:%d/%m/%Y}."
             if review["active"]:
                 summary += "\nA campanha tem um executor ativo. Atualize para consultar o andamento."
             elif execution_error or review["reason"]:

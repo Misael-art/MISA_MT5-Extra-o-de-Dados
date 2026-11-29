@@ -9,11 +9,13 @@ from . import budget, catalog, mt5_tools, runner
 CONTEXT = {"workflow": "inventory_campaign"}
 
 
-def _options(sources):
-    return dict(context=CONTEXT, private_native=True, review_eligibility=True, aggregate_sources=sources)
+def _options(sources, same_native_window):
+    context = dict(CONTEXT, same_native_window=True) if same_native_window else CONTEXT
+    return dict(context=context, private_native=True, review_eligibility=True, aggregate_sources=sources,
+                same_native_window=same_native_window)
 
 
-def prepare(db, config, pairs):
+def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=False):
     """Congela os dados para que a confirmação execute a grade que foi conferida."""
     jobs, sources = [], {}
     for robot, series in pairs:
@@ -24,7 +26,8 @@ def prepare(db, config, pairs):
     if not jobs:
         raise ValueError("Escolha ao menos um ativo com dados e um robô.")
     control = budget.Budget(db, config)
-    control.prepare(jobs, claim=False, **_options(sources))
+    control.prepare(jobs, claim=False, read_broker_calendar=read_broker_calendar,
+                    **_options(sources, same_native_window))
     return control.batch_id
 
 
@@ -40,7 +43,7 @@ def recent(db):
 
 def _checkpoint(db, batch_id):
     saved = budget.checkpoint(db, batch_id)
-    if saved is None or saved["plan"].get("context") != CONTEXT:
+    if saved is None or saved["plan"].get("context") not in (CONTEXT, dict(CONTEXT, same_native_window=True)):
         raise ValueError("Campanha não encontrada nesta base.")
     return saved
 
@@ -60,10 +63,23 @@ def _native_environment(config, account, offline):
     return ""
 
 
+def _broker_servers(entries):
+    return {entry["symbol"]: entry["broker_calendar"]["server"] for entry in entries if "broker_calendar" in entry}
+
+
+def _broker_mismatch(servers, symbol, account):
+    server = servers.get(symbol)
+    if server and account is not None and account.get("server") != server:
+        return f"A cobertura foi conferida em {server}. Conecte a mesma corretora para retomar."
+    return ""
+
+
 def review(db, config, batch_id, robots, account, *, offline=False):
     saved = _checkpoint(db, batch_id)
     history = {row["job_key"]: row for row in saved["jobs"]}
     jobs = saved["plan"]["jobs"]
+    common_window = saved["plan"]["context"].get("same_native_window", False)
+    servers = _broker_servers(jobs)
     keys = {entry["robot"] for entry in jobs}
     by_key = {robot.key: robot for robot in robots if robot.key in keys}
     missing = keys - by_key.keys()
@@ -77,7 +93,9 @@ def review(db, config, batch_id, robots, account, *, offline=False):
         last_status = prior.get("status")
         last_reason = prior["history"][-1]["reason"] if prior else ""
         name = by_key[entry["robot"]].name if entry["robot"] in by_key else entry["robot"]
-        reason = entry.get("preparation_error") or (native_reason if entry["kind"] == catalog.MQL5 else "")
+        reason = entry.get("preparation_error")
+        if not reason and entry["kind"] == catalog.MQL5:
+            reason = native_reason or _broker_mismatch(servers, entry["symbol"], account)
         if last_status == "completed":
             state, reason = "Concluído", ""
         elif last_status == "running" and active:
@@ -91,8 +109,10 @@ def review(db, config, batch_id, robots, account, *, offline=False):
         else:
             state = "Pendente" if last_status or saved["status"] != "pending" else "Elegível"
             reason = last_reason
-        rows.append(dict(entry, name=name, state=state, reason=reason))
-    return dict(rows=rows, active=active, reason=saved["reason"])
+        rows.append(dict(entry, name=name, state=state, reason=reason, same_native_window=common_window))
+    window = next(((entry["start"], entry["end"]) for entry in jobs if entry["kind"] == catalog.MQL5
+                   and not entry.get("preparation_error")), None) if common_window else None
+    return dict(rows=rows, active=active, reason=saved["reason"], window=window)
 
 
 def executor(db, config, batch_id, entries, robots, read_account, *, offline, on_event):
@@ -106,6 +126,8 @@ def executor(db, config, batch_id, entries, robots, read_account, *, offline, on
         if "aggregate_from" in entry:
             sources[entry["key"]] = entry["aggregate_from"]
     native_blocked = None
+    servers = _broker_servers(entries)
+    same_native_window = any(entry.get("same_native_window") for entry in entries)
 
     def blocker(job, account):
         nonlocal native_blocked
@@ -113,10 +135,10 @@ def executor(db, config, batch_id, entries, robots, read_account, *, offline, on
             return ""
         if native_blocked is None:
             native_blocked = _native_environment(config, account, offline)
-        return native_blocked
+        return native_blocked or _broker_mismatch(servers, job.symbol, account)
 
     limits = runner.limits_from_config(config)
     limits["max_workers"] = 1
     return runner.BatchRunner(db, config, jobs, batch_id=batch_id, native_account=read_account,
                               governor=runner.ResourceGovernor(**limits), block_reason=blocker, on_event=on_event,
-                              prepare_options=dict(_options(sources), require_checkpoint=True))
+                              prepare_options=dict(_options(sources, same_native_window), require_checkpoint=True))

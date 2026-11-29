@@ -286,9 +286,13 @@ class InventoryPanel:
                                              on_history=self.show_campaign)
 
     def prepare_campaign(self, robots, series, _expanded):
+        from mt5_extracao.broker_daily import from_connector
+
         scope = self.campaign_scope
         pairs = BacktestDialog.pairs(robots, series, include_incompatible=True)
         db, config = self.ui.app.db_manager, self.ui.app.config
+        read_calendar = from_connector(getattr(self.ui.app, "mt5_connector", None))
+        common_window = scope.same_native_window.get()
         scope.set_preparing(True)
 
         def done(batch_id, error):
@@ -301,7 +305,8 @@ class InventoryPanel:
             scope.window.destroy()
             self.show_campaign(batch_id)
 
-        self.ui.run_bg(lambda: campaign.prepare(db, config, pairs), done)
+        self.ui.run_bg(lambda: campaign.prepare(db, config, pairs, read_broker_calendar=read_calendar,
+                                                 same_native_window=common_window), done)
 
     def show_campaign(self, batch_id=None):
         preview = self.campaign_preview
@@ -375,9 +380,12 @@ class InventoryPanel:
             return None
         options = None
         if expanded:
+            from mt5_extracao.broker_daily import from_connector
+
             derived = {budget.job_key(robot.key, item["symbol"], item["timeframe"]): item["aggregate_from"]
                        for robot, item in pairs if "aggregate_from" in item}
-            options = dict(aggregate_sources=derived, private_native=True)
+            options = dict(aggregate_sources=derived, private_native=True,
+                           read_broker_calendar=from_connector(getattr(ui.app, "mt5_connector", None)))
             if governor is None:
                 limits = runner.limits_from_config(config)
                 limits["max_workers"] = 1

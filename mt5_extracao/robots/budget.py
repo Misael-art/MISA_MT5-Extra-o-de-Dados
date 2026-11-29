@@ -237,7 +237,8 @@ class Budget:
 
     def prepare(self, jobs, *, start=None, end=None, preset=None, resume_latest=False,
                 execution=None, context=None, manifest_ids=None, claim=True, aggregate_sources=None,
-                private_native=False, review_eligibility=False, require_checkpoint=False):
+                private_native=False, review_eligibility=False, require_checkpoint=False,
+                read_broker_calendar=None, same_native_window=False):
         """Fixa o plano uma vez; retomada relê os mesmos manifests, não a base atual."""
         if type(claim) is not bool:
             raise ValueError("A posse do plano exige booleano explícito.")
@@ -286,6 +287,8 @@ class Budget:
             signature_data["context"] = context
         if review_eligibility:
             signature_data["review_eligibility"] = True
+        if same_native_window:
+            signature_data["same_native_window"] = True
         if manifest_ids is not None:
             signature_data["manifest_ids"] = manifest_ids
         signature = hashlib.sha256(_json(signature_data).encode()).hexdigest()
@@ -358,6 +361,8 @@ class Budget:
                         if manifest_ids is None:
                             parent = source_manifests.get((symbol, base))
                             extra = dict(aggregate_from=parent, guard=self.check) if base or private_native else {}
+                            if parent is not None and read_broker_calendar is not None:
+                                extra["read_broker_calendar"] = read_broker_calendar
                             try:
                                 snapshot = datasets.capture(self.db, symbol, timeframe, start, end, **extra)
                             except ValueError as error:
@@ -373,12 +378,16 @@ class Budget:
                                     any(value is not None and datasets.selection_time(value) != snapshot.manifest["selection"][name]
                                         for name, value in (("start", start), ("end", end)))):
                                 raise ValueError("Revisão congelada não corresponde à série/período do plano.")
-                        manifests[source] = (snapshot.manifest_id, snapshot.manifest["period"],
-                                             snapshot.quality if private_native or review_eligibility else None)
-                    manifest_id, period, quality = manifests[source]
+                        manifest = snapshot.manifest
+                        proof = manifest["derivation"].get("aggregation", {}).get("calendar")
+                        manifests[source] = (snapshot.manifest_id, manifest["period"],
+                                             snapshot.quality if private_native or review_eligibility else None, proof)
+                    manifest_id, period, quality, proof = manifests[source]
                     if native:
                         from mt5_extracao.analytics import data_eligibility
                         from mt5_extracao.trade_analytics.trajectories.clocks import bar_end_in_source
+                        if same_native_window and timeframe == "D1" and base is not None and proof is None:
+                            raise ValueError("Conecte o MT5 e prepare outra prévia para verificar o calendário do D1.")
                         eligibility = data_eligibility.evaluate(quality, ["ohlcv"])
                         if not eligibility["eligible"]:
                             raise ValueError(" ".join(eligibility["reasons"]))
@@ -386,6 +395,8 @@ class Budget:
                         finish = bar_end_in_source(period["last"], timeframe).ceil("D")
                         entry.update(start=begin.isoformat(), end=finish.isoformat(),
                                      local_data_manifest_id=manifest_id)
+                        if proof is not None:
+                            entry["broker_calendar"] = proof
                     else:
                         if review_eligibility:
                             from mt5_extracao.strategies import get_strategy
@@ -399,6 +410,8 @@ class Budget:
                     entry["preparation_error"] = f"Sem revisão utilizável de {entry['symbol']} {entry['timeframe']}. {error}"
             if native and not private_native:
                 entry.update(start=native_start.isoformat(), end=native_end.isoformat())
+        if same_native_window:
+            self._align_native_windows(entries)
         if resume_latest and not self.explicit_id and self.db is not None and inspect(self.db.engine).has_table("_robot_batch_queue"):
             with self.db.engine.connect() as conn:
                 candidates = conn.execute(text("SELECT batch_id,plan_json FROM _robot_batch_queue "
@@ -423,6 +436,29 @@ class Budget:
             plan["context"] = json.loads(_json(context))
         self.begin(plan, claim=claim)
         return entries
+
+    @staticmethod
+    def _align_native_windows(entries):
+        from .catalog import MQL5
+
+        native = [entry for entry in entries if entry["kind"] == MQL5 and not entry.get("preparation_error")]
+        if not native:
+            return
+        first = max(entry["start"] for entry in native)
+        end = min(entry["end"] for entry in native)
+        holes = sorted({day for entry in native for day in entry.get("broker_calendar", {}).get("rejected_days", [])
+                        if first[:10] <= day < end[:10]})
+        error = ""
+        if first >= end:
+            error = "As séries elegíveis não têm um intervalo comum no Strategy Tester."
+        elif holes:
+            dates = ", ".join(holes[:5]) + ("…" if len(holes) > 5 else "")
+            error = f"Janela comum contém pregões sem cobertura local conciliada: {dates}."
+        for entry in native:
+            if error:
+                entry["preparation_error"] = error
+            else:
+                entry.update(start=first, end=end)
 
     def begin(self, plan, *, claim=True):
         """Plano fechado; a identidade inclui as revisões escolhidas pelo chamador."""

@@ -553,7 +553,7 @@ def _window_utc(bars, timeframe, offset):
 
 
 def capture(db, symbol, timeframe, start=None, end=None, *, source=None, families=(), stored_features=(),
-            feature_only=False, guard=None, aggregate_from=None):
+            feature_only=False, guard=None, aggregate_from=None, read_broker_calendar=None):
     """Captura dados consistentes e grava blocos deduplicados após encerrar a leitura."""
     tf = timeframes.parse_local(timeframe)
     if tf is None:
@@ -588,11 +588,21 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
                 parent["selection"] != {"start": selection_time(start), "end": selection_time(end)}):
             raise ValueError("A origem da agregação precisa corresponder à base, ao ativo e ao período.")
         base = timeframes.parse_local(parent["timeframe"])
-        bars = resample_bars(aggregate_from.bars, base, tf, complete_only=True)
+        source_bars = aggregate_from.bars
+        proof = None
+        if tf == timeframes.Timeframe.D1 and read_broker_calendar is not None and timeframes.parse(base) is not None:
+            from mt5_extracao.broker_daily import build
+            reference = read_broker_calendar(symbol, base, source_bars.time.iloc[0], source_bars.time.iloc[-1],
+                                             guard or (lambda: None))
+            bars, proof = build(source_bars, base, reference)
+        else:
+            bars = resample_bars(source_bars, base, tf, complete_only=True)
         if bars.empty:
             raise ValueError(f"Sem janelas completas de {symbol} {tf.name} a partir de {base.name}.")
         aggregation = {"source_timeframe": base.name, "source_manifest_id": aggregate_from.manifest_id,
                        "rule": "complete_broker_day_v1"}
+        if proof is not None:
+            aggregation.update(rule="verified_broker_daily_v1", calendar=proof)
     with db.consistent_read() as conn:
         if aggregation is None:
             bars = db.load_ohlcv(symbol, tf.label, start, end, connection=conn)
@@ -849,13 +859,33 @@ def _validated(bundle):
         if "aggregation" in manifest["derivation"]:
             from mt5_extracao.resample import check_pair
             aggregation = manifest["derivation"]["aggregation"]
-            if (set(aggregation) != {"source_timeframe", "source_manifest_id", "rule"} or
-                    aggregation["rule"] != "complete_broker_day_v1" or
+            fields = {"source_timeframe", "source_manifest_id", "rule"}
+            calendar_verified = aggregation["rule"] == "verified_broker_daily_v1"
+            if calendar_verified:
+                fields.add("calendar")
+            if (set(aggregation) != fields or
+                    aggregation["rule"] not in ("complete_broker_day_v1", "verified_broker_daily_v1") or
                     not re.fullmatch(r"[a-f0-9]{64}", aggregation["source_manifest_id"])):
                 raise ValueError("origem da agregação inválida")
             base = timeframes.parse_local(aggregation["source_timeframe"])
             target = timeframes.parse_local(manifest["timeframe"])
             check_pair(base, target)
+            if calendar_verified:
+                proof = aggregation["calendar"]
+                first, end = pd.Timestamp(proof["start"]), pd.Timestamp(proof["end"])
+                rejected = proof["rejected_days"]
+                if (set(proof) != {"server", "start", "end", "confirmed_days", "rejected_days", "sha256"}
+                        or target != timeframes.Timeframe.D1 or not isinstance(proof["server"], str)
+                        or not proof["server"] or not re.fullmatch(r"[a-f0-9]{64}", proof["sha256"])
+                        or type(proof["confirmed_days"]) is not int or proof["confirmed_days"] != len(bars)
+                        or first >= end or not isinstance(rejected, list) or rejected != sorted(set(rejected))
+                        or any(not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)
+                               or not first <= pd.Timestamp(day) < end for day in rejected)
+                        or first.tzinfo is not None or end.tzinfo is not None
+                        or first != first.normalize() or end != end.normalize()
+                        or not bars["time"].ge(first).all() or not bars["time"].lt(end).all()
+                        or set(rejected).intersection(bars["time"].dt.strftime("%Y-%m-%d"))):
+                    raise ValueError("Evidência inválida de sessões da corretora.")
         if version >= 2:
             from mt5_extracao.analytics import instruments
             instruments.validate_history(frames["instrument_history"])
