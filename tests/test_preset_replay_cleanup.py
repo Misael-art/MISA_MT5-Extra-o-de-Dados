@@ -13,12 +13,16 @@ def test_completed_report_closes_own_children_before_release_but_keeps_result(ro
     job=sessions.Session(None,cfg,robot,"EURUSD","M5",mode=mode,root=tmp_path/"wine"/"drive_c"/"sessions",native_options=native_options)
     events=[];record={"run_id":"preserved","metrics":{"trades":2},"trades":[["native",1,1]]}
     alive=[]
+    demo = {"login": 17, "server": "Demo", "demo": True}
     def prepare(**kwargs):
         job.directory.mkdir(parents=True)
         job.child_config=sessions._private_config(cfg,job.directory)
+        job.child_config._mt5x_session = job
         mt5_tools.register_native_context(job)
         return job.directory/"wrapper.mq5"
     def native(*args,**kwargs):
+        options = kwargs.get("config") if not args else args[1]
+        assert options._mt5x_session.account == demo
         alive.append(object());events.append("imported");return record
     def close():
         assert job.record is record
@@ -32,7 +36,7 @@ def test_completed_report_closes_own_children_before_release_but_keeps_result(ro
     monkeypatch.setattr(mt5_tools,"common_files_dir",lambda cfg:tmp_path/"common")
     monkeypatch.setattr(mt5_tools,"_native_context_processes",lambda context:list(alive))
     monkeypatch.setattr(mt5_tools,"release_native_context",release)
-    job.run()
+    job.run(read_account=lambda: demo)
     assert job.state=="completed" and job.record is record
     assert events==["imported","close-own","released"]
     report=json.loads(job.report.read_text(encoding="utf-8"))

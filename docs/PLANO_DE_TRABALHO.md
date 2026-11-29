@@ -4175,6 +4175,22 @@ na entrada, com as regras congeladas antes da reserva. A comparação cobre as c
 **Exportar as três visões** produz um JSON de pesquisa com hash. A ativação operacional depende de validação do
 executor com a carteira e o risco em conjunto.
 
+**Presets do robô e Replay.** Em **Robôs → Preset → Criar preset**, um Expert com fonte pode salvar os
+inputs que expõe, agrupados conforme o código, sem reescrever o padrão. Nos perfis com pacote nativo, use
+**Salvar como Manual** e edite as regras do perfil. Os dois editores permitem faixas de horário, dias da
+semana e dias do mês no relógio da corretora. Uma janela que cruza meia-noite usa a data de sua abertura.
+O calendário controla novas solicitações de entrada enviadas pelo Expert. A gestão das posições e das
+ordens já colocadas segue o próprio Expert. O calendário adicional acompanha o pacote e o executor do App.
+O Replay consulta uma conta DEMO conectada e inclui a identidade no INI privado do Tester.
+
+**Evidência por operação.** O livro recebe `linear_gradient_applied` e `trailing_stop_applied` com três
+estados. O motor de re-simulação grava o nível realmente preenchido e o stop efetivamente movido. No
+Tester, o wrapper observa o trailing confirmado pelo caminho do HADOUKEN. Um produtor de gradiente pode
+chamar `MT5X_RecordLinearGradientFill(deal)` sob `MT5X_OPERATION_OBSERVER` em fills de entrada pertencentes
+ao gradiente. O exportador reconcilia o negócio com símbolo, magic e posição. O indicador de cobertura
+`MT5X_OPERATION_LINEAR_GRADIENT_COMPLETE` cabe ao produtor que observa todos os próprios níveis.
+O mapa separa aplicação, configuração sem aplicação e falta de registro em livros antigos ou sem cobertura.
+
 ## Fase 17 — Modernização visual do mt5x
 
 **Pedida pelo dono do projeto em 2026-10-14.** Tornar a interface desktop mais legível, consistente e adaptável, preservando Tkinter/ttk, matplotlib, navegação, callbacks, cálculos, contratos e avisos de qualidade. A frente inclui tokens e temas, componentes de apresentação, Laboratório e gráficos, aplicação progressiva às outras abas e validação documentada. O plano detalhado, arquivos, critérios e limites está em [propostas/INTERFACE_VISUAL.md](propostas/INTERFACE_VISUAL.md). Cada tarefa é uma entrega separada; nenhuma altera motores analíticos ou regras operacionais.

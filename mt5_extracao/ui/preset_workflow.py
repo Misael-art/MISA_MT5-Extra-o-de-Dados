@@ -268,6 +268,10 @@ class PresetWorkflow:
             self.time_on.trace_add("write",lambda *_:self.mark_dirty())
         if self.session_available:
             self.build_session_fields(body)
+        from .input_preset import EntryCalendarFields
+        calendar_box = ttk.LabelFrame(body, text="Calendário adicional", padding=12)
+        calendar_box.pack(fill=tk.X, padx=12, pady=4)
+        self.calendar = EntryCalendarFields(calendar_box, self.mark_dirty)
         self.protection=ttk.Label(body,text="",style="Muted.TLabel",wraplength=850);self.protection.pack(fill=tk.X,padx=12,pady=4)
         ctx=ttk.LabelFrame(body,text="Contexto do ensaio histórico",padding=12);ctx.pack(fill=tk.X,padx=12,pady=6)
         now=datetime.now();self.start=tk.StringVar(value=(now-timedelta(days=1)).date().isoformat());self.end=tk.StringVar(value=now.date().isoformat())
@@ -455,6 +459,7 @@ class PresetWorkflow:
         self.clone.state(["disabled" if busy or not loaded or self.dirty else "!disabled"])
         self.export.state(["disabled" if busy or not loaded or self.dirty else "!disabled"])
         editable=is_manual and not busy and self.source_compatible
+        self.calendar.enable(editable)
         for entry in self.entries:entry.configure(state="normal" if editable else "disabled")
         if self.common_protection_available:
             self.orientation_combo.configure(state="readonly" if editable else "disabled")
@@ -548,6 +553,9 @@ class PresetWorkflow:
         self.combo.configure(values=list(self.options));self.set_current(selected)
     def set_current(self,item):
         self.current=item;self.setting=True
+        from mt5_extracao.robots.input_presets import EntryCalendar
+        calendar = item.composition.to_dict().get("entry_calendar")
+        self.calendar.set(EntryCalendar.from_dict(calendar) if calendar else None)
         source=item.manifest["native"]["robot"]
         self.source_compatible=source["version"]==self.robot.version and source["fingerprint"]==(native_adapter_profile(self.robot))[0]
         for key,_ in self.strategy_fields:
@@ -642,6 +650,10 @@ class PresetWorkflow:
         self.clear_result();self.refresh_preview();self.update_buttons()
     def composition_from_fields(self):
         data=self.current.composition.to_dict()
+        calendar = self.calendar.get()
+        data.pop("entry_calendar", None)
+        if calendar is not None:
+            data["entry_calendar"] = calendar.to_dict()
         if getattr(self,"triplo",False):
             from mt5_extracao.composition.super_atr_triple_native import coerce_parameters
             data["strategy"]["params"]=coerce_parameters({key:self.fields[key].get() for key,_ in self.strategy_fields},strategy_key=data["strategy"]["key"])
@@ -801,7 +813,7 @@ class PresetWorkflow:
             except ValueError as error:self.status.set(str(error));return
             self.execution=job;self.controller.sessions[self.robot.key]=job.session
             job.session.state="preparing";self.controller.panel.render();self.status.set("Preparando "+("replay Visual" if mode=="replay" else "backtest nativo")+" · sessão própria…")
-            self.work(job.run,self.completed)
+            self.work(lambda: job.run(read_tester_account=self.controller._tester_account),self.completed)
         self.work(action,prepared)
     def completed(self,job):
         if job.evidence:self.show_evidence(job.evidence,job.session.record["metrics"])

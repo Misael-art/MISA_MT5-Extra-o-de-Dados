@@ -187,7 +187,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         pos = {"stop": stop, "kind": "stop", "remaining": volume, "pnl": -cfg.commission_per_lot * volume,
                "partial": False, "be": False, "lots": [[entry, volume, i0]], "next_level": 1,
                "adds": 0, "added": 0.0, "signal_bar": None, "pending_signal": None, "be_level": None,
-               "intervention": None, "intervention_bar": None, "target_kind": "target"}
+               "intervention": None, "intervention_bar": None, "target_kind": "target",
+               "linear_applied": False, "trailing_applied": False}
         exc = {"mae": 0.0, "mfe": 0.0, "mae_bar": None, "mfe_bar": None, "rebound": 0.0, "rebound_ref": None,
                "float_min": pos["pnl"], "float_max": pos["pnl"]}
 
@@ -271,6 +272,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 pos["pnl"] -= cfg.commission_per_lot * lot
                 pos["next_level"] = k + 1
                 adds += 1
+                if sign < 0 and policy.grid_spacing_points is not None:
+                    pos["linear_applied"] = True
                 if journal is not None:
                     journal.record(len(out), i, "add", "open" if gapped or op == level else "intrabar",
                                    pos["remaining"], pos["pnl"], source_seq=getattr(t, "seq", None),
@@ -278,6 +281,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 if sign > 0 and policy.grid_trail_stop:
                     if (previous > pos["stop"]) if d > 0 else (previous < pos["stop"]):
                         pos["stop"], pos["kind"] = previous, "trailing"
+                        pos["trailing_applied"] = True
             stats_volume[0] = max(stats_volume[0], pos["remaining"])
             stats_volume_trade[0] = max(stats_volume_trade[0], pos["remaining"])
 
@@ -290,7 +294,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                              exit_price=float(price), volume=float(pos["peak_volume"]), pnl=float(pos["pnl"]),
                              r_multiple=float(pos["pnl"] / (risk_px * ppu * volume)), bars=i - i0 + 1,
                              exit_reason=EXIT_REASONS[reason], equity_before=float("nan"), stop_price=stop,
-                             target_price=initial_target))
+                             target_price=initial_target, linear_gradient_applied=pos["linear_applied"],
+                             trailing_stop_applied=pos["trailing_applied"]))
             source_seqs.append(getattr(t, "seq", None))
             cases.append({
                 "seq": getattr(t, "seq", None), "mae_price": float(exc["mae"]), "mfe_price": float(exc["mfe"]),
@@ -423,6 +428,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 new = candidate if new is None else (max(new, candidate) if d > 0 else min(new, candidate))
             if new is not None and ((new > pos["stop"]) if d > 0 else (new < pos["stop"])):
                 pos["stop"], pos["kind"] = new, "trailing"
+                pos["trailing_applied"] = True
             if policy.max_bars and i - i0 + 1 >= policy.max_bars:
                 close_all(i, fill_exit(c[i], spr_close[i]), "time")
                 closed = True

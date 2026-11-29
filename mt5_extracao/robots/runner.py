@@ -96,7 +96,10 @@ def run_job(db, config, job: Job, *, control=None, entry=None, native_account=No
                                  mode=execution.get("session_mode","backtest"),control=control,actor="budget-runner")
         if native.package.package_hash != execution["package_hash"]:
             raise ValueError("Pacote mudou desde a revisão; execução recusada.")
-        native.run()
+        if native_account is None:
+            native.run()
+        else:
+            native.run(read_tester_account=lambda: native_account)
         if native.evidence is None or native.status == "native_divergence":
             raise ValueError(native.error or "Preset nativo sem conferência válida; preserve a sessão e reconcilie antes de retomar.")
         return native.session.record

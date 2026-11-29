@@ -407,7 +407,7 @@ def tester_values(robot, preset: Optional[str] = None, params: Optional[dict] = 
     if preset:
         if preset not in robot.presets:
             raise ValueError(f"Preset desconhecido: '{preset}'. Disponíveis: " + (", ".join(robot.presets) or "nenhum") + ".")
-        values.update(robot.presets[preset])
+        values.update({name: value for name, value in robot.presets[preset].items() if not name.startswith("__")})
     known = {i.name for i in robot.inputs}
     for name, value in (params or {}).items():
         if known and name not in known:
@@ -578,6 +578,10 @@ def run_mql5(db, config, robot, symbol: str, timeframe: str, start=None, end=Non
     metrics["execution_identity"] = dict(version=1, cache_eligible=False, status="unqualified",
                                          reason="native_history_revision_unavailable")
     if owner is not None:
+        from .input_presets import calendar_for
+        calendar = calendar_for(robot, preset)
+        if calendar is not None:
+            metrics["entry_calendar"] = calendar.to_dict()
         metrics.update(artifact_directory=str(owner.directory), artifact_report=str(owner.report),
                        native_profile_isolated=True,
                        native_detail_capture="observer" if owner.instrumented and trades_source == CSV_SOURCE else "report_or_explicit_csv")

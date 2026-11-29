@@ -366,7 +366,12 @@ def load_catalog(config=None, db=None) -> List[Robot]:
             robot.stage = record["stage"]
             robot.notes = [n for n in robot.notes if not n.startswith(NOT_COMPILED)]
     if db is not None and getattr(db, "engine", None) is not None:
+        from . import input_presets
         from mt5_extracao.strategies.validation import load_validations
+        for key, presets in input_presets.load(db).items():
+            if key in robots:
+                robots[key].presets.update({name: values for name, values in presets.items()
+                                            if name not in robots[key].presets})
         attach_validations(list(robots.values()), load_validations(db))
         runs = store.load_runs(db)
         attach_runs(list(robots.values()), runs)

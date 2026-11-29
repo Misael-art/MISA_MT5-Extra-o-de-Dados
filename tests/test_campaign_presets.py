@@ -160,7 +160,22 @@ def test_operational_evidence_uses_the_matched_report_order_and_keeps_ambiguity(
                data_quality=dict(report_sha256=hashlib.sha256(report.encode()).hexdigest())))
     route = campaign_heatmap.configuration({"InpUseTrailing": "true"}, native=True)
     observed = campaign_heatmap.describe(run, trades, route, native=True)
-    assert observed == {"gradient": ["Aplicado"], "trailing": ["Sem aplicação registrada"], "direct": ["Pendente"],
+    assert observed == {"gradient": ["Aplicado"], "trailing": ["Configurado sem aplicação"], "direct": ["Pendente"],
                         "target": ["Saída no alvo"], "stop_limit": ["Stop-limit"], "exit": ["tp"]}
     report_path.write_text(report.replace("buy stop limit", "buy"))
     assert campaign_heatmap.describe(run, trades, route, native=True)["stop_limit"] == ["Sem registro"]
+
+
+def test_persisted_flags_distinguish_configured_applied_false_and_unknown(env, tmp_path):
+    path = tmp_path / "operations.csv"
+    path.write_text(
+        "time;result;entry_time;direction;linear_gradient_applied;trailing_stop_applied\n"
+        "2026.08.03 09:00;20;2026.08.03 08:00;buy;1;0\n"
+        "2026.08.03 11:00;40;2026.08.03 10:00;buy;;1\n")
+    rows = importers.read_hdk_trades_full(path)
+    ledger.save_trades(env.db, "observed", rows, symbol="EURUSD")
+    stored = ledger.load(env.db, run_id="observed")
+    route = campaign_heatmap.configuration({"InpGradientLevels": "2", "InpTrailAtrMult": "1"}, native=True)
+    actual = campaign_heatmap.describe({"metrics": {}}, stored, route, native=True)
+    assert actual["gradient"] == ["Aplicado", "Configurado"]
+    assert actual["trailing"] == ["Configurado sem aplicação", "Aplicado"]

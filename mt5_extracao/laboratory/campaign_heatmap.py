@@ -26,7 +26,7 @@ AXES = {
     "target": "Alvo de gain", "stop_limit": "Ordem stop-limit", "exit": "Motivo da saída",
 }
 OPERATIONAL = ("gradient", "trailing", "direct", "target", "stop_limit")
-_SETTINGS = ("Aplicado", "Sem aplicação registrada", "Configurado", "Desativado no preset", UNKNOWN)
+_SETTINGS = ("Aplicado", "Configurado sem aplicação", "Não aplicado", "Configurado", "Desativado no preset", UNKNOWN)
 _ROWS = {
     "hour": tuple(f"{hour:02d}h–{hour + 1:02d}h" for hour in range(24)),
     "period": tuple(f"{hour:02d}h–{hour + HOURS:02d}h" for hour in range(0, 24, HOURS)),
@@ -56,8 +56,8 @@ def _flag(params, *names):
 
 def configuration(parameters, *, native):
     """Somente evidência pré-entrada que pode identificar uma rota executável."""
-    trailing = _flag(parameters, "InpUseTrailing", "InpTrailAtrMult", "trailing_atr")
-    gradient = _flag(parameters, "InpUseLinearGradient", "InpLinearGradient", "linear_gradient")
+    trailing = _flag(parameters, "InpUseTrailing", "InpTrailingMode", "InpTrailAtrMult", "trailing_atr")
+    gradient = _flag(parameters, "InpUseLinearGradient", "InpLinearGradient", "InpGradientLevels", "linear_gradient")
     target = _flag(parameters, "InpTakeProfitR", "InpTargetMult", "target_r", "fixed_target")
     order = _order(parameters.get("entry_order_type"))
     if not native:
@@ -151,8 +151,10 @@ def _native_observations(run, trades):
 
 
 def _setting(observed, configured):
-    if observed is not None:
-        return "Aplicado" if observed else "Sem aplicação registrada"
+    if observed is True:
+        return "Aplicado"
+    if observed is False:
+        return "Configurado sem aplicação" if configured else "Não aplicado"
     if configured is not None:
         return "Configurado" if configured else "Desativado no preset"
     return UNKNOWN
@@ -167,8 +169,12 @@ def describe(run, trades, route, *, native):
         reason = str(getattr(trade, "exit_reason", None) or "").strip().casefold()
         profit_target = reason in {"tp", "target", "alvo"}
         target = getattr(trade, "target_price", None)
-        trail = True if reason in {"trailing", "trailing_stop", "trail"} else entry.get("trailing")
-        features["gradient"].append(_setting(entry.get("gradient"), route["gradient"]))
+        trail_flag = getattr(trade, "trailing_stop_applied", None)
+        gradient_flag = getattr(trade, "linear_gradient_applied", None)
+        trail = (bool(trail_flag) if pd.notna(trail_flag) else
+                 True if reason in {"trailing", "trailing_stop", "trail"} else entry.get("trailing"))
+        gradient = bool(gradient_flag) if pd.notna(gradient_flag) else entry.get("gradient")
+        features["gradient"].append(_setting(gradient, route["gradient"]))
         features["trailing"].append(_setting(trail, route["trailing"]))
         features["direct"].append(UNKNOWN if not order else
                                   "A mercado" if order in {"market", "buy", "sell"} else "Pendente")

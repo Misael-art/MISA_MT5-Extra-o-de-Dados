@@ -172,6 +172,13 @@ class CardControls:
         from mt5_extracao.mt5_backend import get_mt5
         return controls.account_identity(get_mt5())
 
+    def _tester_account(self):
+        from mt5_extracao.mt5_backend import get_mt5
+        connector = self.ui.app.mt5_connector
+        if connector is None or not connector.is_initialized:
+            raise ValueError("Verifique a conexão do MT5 com uma conta DEMO antes de abrir o Tester.")
+        return controls.tester_identity(get_mt5(connector.config_path))
+
     @staticmethod
     def _has_native_presets(robot):
         from mt5_extracao.presets import NATIVE_PRESET_KEYS
@@ -283,7 +290,8 @@ class CardControls:
             self.panel.reload()
             if self.ui.root.winfo_exists():
                 ReportDialog(self.ui, session)
-        self.ui.run_bg(lambda: session.run(read_account=self._account if mode == "play" else None), done)
+        account_reader = self._account if mode == "play" else self._tester_account
+        self.ui.run_bg(lambda: session.run(read_account=account_reader), done)
 
     def stop(self, key):
         session = self.sessions.get(key)
@@ -408,6 +416,8 @@ class SelectionDialog:
             choices = timeframes.ordered_unique(current + robot.timeframes + ("M1", "M5", "M15", "H1", "H4", "D1"))
             self.tf_combo = ttk.Combobox(footer, textvariable=self.tf, state="readonly", width=10, values=choices + [ALL])
             self.tf_combo.pack(side=tk.LEFT, padx=6)
+        elif robot.kind == catalog.MQL5 and robot.has_source and robot.inputs:
+            ttk.Button(footer, text="Criar preset…", command=self.create_preset).pack(side=tk.LEFT)
         ttk.Button(footer, text="Aplicar", style="Accent.TButton", command=self.apply).pack(side=tk.RIGHT)
         table = ttk.Frame(body)
         table.pack(fill=tk.BOTH, expand=True)
@@ -474,6 +484,14 @@ class SelectionDialog:
         self.controller.panel.selected_key = self.robot.key
         self.window.destroy()
         self.controller.panel.render()
+
+    def create_preset(self):
+        from .input_preset import InputPresetEditor
+        selected = self.tree.selection()
+        preset = self.tree.item(selected[0], "values")[0] if selected else self.preset
+        self.window.destroy()
+        InputPresetEditor(self.controller.ui.root, self.controller, self.robot,
+                          None if preset == controls.DEFAULT_PRESET else preset)
 
 
 class ExecutionDialog:

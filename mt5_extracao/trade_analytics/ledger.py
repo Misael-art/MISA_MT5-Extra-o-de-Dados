@@ -45,12 +45,15 @@ COLUMNS = {
     "bars": "INTEGER",
     "exit_reason": "TEXT",
     "entry_pattern": "TEXT",
+    "linear_gradient_applied": "INTEGER",
+    "trailing_stop_applied": "INTEGER",
     "mae": "REAL",
     "mfe": "REAL",
     "params_hash": "TEXT",
     "completeness": "TEXT NOT NULL",
 }
 _TIMES = ("entry_time", "exit_time")
+OPERATION_FLAGS = ("linear_gradient_applied", "trailing_stop_applied")
 _SCHEMA_LOCK = threading.Lock()
 
 
@@ -93,6 +96,11 @@ def _row(trade, seq: int, base: dict) -> dict:
             row[name] = None if pd.isna(value) else value
     pattern = row["entry_pattern"]
     row["entry_pattern"] = (pattern.strip() or None) if isinstance(pattern, str) else None
+    for name in OPERATION_FLAGS:
+        value = row[name]
+        if isinstance(value, str):
+            value = {"1": 1, "true": 1, "0": 0, "false": 0}.get(value.strip().lower())
+        row[name] = int(value) if pd.notna(value) and value in (0, 1) else None
     row["completeness"] = COMPLETE if row["entry_time"] is not None and row["direction"] in (1, -1) else PARTIAL
     return row
 
@@ -155,6 +163,9 @@ def load(db, robot_key: Optional[str] = None, symbol: Optional[str] = None, time
         frame = pd.read_sql(query, conn, params=params)
     for name in _TIMES:
         frame[name] = pd.to_datetime(frame[name], format="ISO8601", errors="coerce")
+    for name in OPERATION_FLAGS:
+        if name not in frame:
+            frame[name] = None
     return frame
 
 

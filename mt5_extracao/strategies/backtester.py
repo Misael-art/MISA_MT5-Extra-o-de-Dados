@@ -140,6 +140,8 @@ class Trade:
     equity_before: float
     stop_price: Optional[float] = None     # stop inicial (o Laboratório re-simula a partir dele; T16.6)
     target_price: Optional[float] = None   # alvo inicial, quando houve
+    linear_gradient_applied: Optional[bool] = None
+    trailing_stop_applied: Optional[bool] = None
 
     @property
     def return_pct(self) -> float:
@@ -427,7 +429,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                             pnl=float(pos["pnl"]), r_multiple=float(pos["pnl"] / pos["risk_money"]),
                             bars=i - pos["i"] + 1, exit_reason=EXIT_REASONS[reason],
                             equity_before=pos["equity_before"], stop_price=float(pos["initial_stop"]),
-                            target_price=None if pos["target"] is None else float(pos["target"])))
+                            target_price=None if pos["target"] is None else float(pos["target"]),
+                            linear_gradient_applied=False, trailing_stop_applied=pos["trailing_applied"]))
         pos = None
 
     for i in range(n):
@@ -513,7 +516,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                            "target": target if np.isfinite(target) else None, "volume": volume,
                            "remaining": volume, "risk_px": risk_px, "risk_money": risk_px * ppu * volume,
                            "pnl": -cfg.commission_per_lot * volume, "i": i, "partial_done": False,
-                           "equity_before": equity + cash_total}
+                           "equity_before": equity + cash_total, "trailing_applied": False}
                     if entry_policy is not None:
                         session = session_decision["session_start"]
                         session_counts[session] = session_counts.get(session, 0) + 1
@@ -563,6 +566,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                 new = c[i] - d * rules.trailing_atr * atr[i]
                 if (new > pos["stop"]) if d > 0 else (new < pos["stop"]):
                     pos["stop"], pos["stop_kind"] = new, "trailing"
+                    pos["trailing_applied"] = True
             if stepped is not None:
                 mark = c[i] + (spr_close[i] if d < 0 else 0)
                 favorable = (mark - pos["entry"]) * d / spec.tick
@@ -573,6 +577,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                     old = pos["stop"]
                     if (new - old) * d > 0 and (mark - new) * d > 0:
                         pos["stop"], pos["stop_kind"] = new, "trailing"
+                        pos["trailing_applied"] = True
                         if journal is not None:
                             trailing_changes.append({"cycle_seq": len(trades), "available_at": journal.ends[i].isoformat(),
                                                      "previous_stop": float(old), "stop": new})

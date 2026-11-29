@@ -86,6 +86,8 @@ def _candidate(entry, run, trades):
         economic = tuple(context.get(key) for key in ("external_cashflows", "risk_per_trade", "price_model"))
     if not manifest:
         raise ValueError("Falta a revisão local vinculada à tentativa.")
+    if "entry_calendar" in metrics:
+        parameters = dict(parameters, entry_calendar=metrics["entry_calendar"])
     capital = float(metrics["initial_equity"])
     if not math.isfinite(capital) or capital <= 0 or len(trades) != metrics.get("trades"):
         raise ValueError("Capital inicial ou quantidade de operações não conciliados.")

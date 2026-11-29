@@ -1,5 +1,22 @@
 # Retomar MT5X em um host limpo
 
+## 29/11/2026 — Presets do robô, eventos do Tester e Replay
+
+Em **Robôs → Preset → Criar preset**, os Experts com fonte permitem editar os
+inputs declarados e salvar um novo preset. O calendário de entradas combina faixas
+de horário, dias da semana e dias do mês. Nos perfis especializados, o calendário
+fica na revisão Manual. O Replay agora fornece a identidade DEMO ao Tester isolado.
+
+O livro e o mapa de calor distinguem trailing e preenchimento de gradiente
+observados de opções configuradas. Livros sem cobertura preservam a ausência de
+registro. A comparação de gradiente do Laboratório usa o motor Python. Um Expert
+nativo com gradiente deve publicar o negócio efetivo pelo observador do Tester.
+
+As regressões no Linux conferiram o editor Tk, a identidade DEMO, a migração
+aditiva do livro e o mapa. A prova nativa fica na raiz da composição em
+`state/linux/presets-replay-operacoes.PD8Jl7`. O contador de cobertura nativa
+depende da execução desse recibo, sujeita à margem de recursos do Fôlego.
+
 ## 29/11/2026 — Minha base e mapa de calor de campanhas
 
 **Minha base** agrupa o inventário por ativo e expande os timeframes do Expert no

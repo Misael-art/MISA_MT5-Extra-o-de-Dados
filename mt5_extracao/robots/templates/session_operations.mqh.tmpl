@@ -1,0 +1,51 @@
+// Prova por identidade de posição. A observação jamais cria ou modifica ordens.
+long MT5X_TrailPositions[];
+ulong MT5X_GradientDeals[];
+
+void MT5X_RecordTrailing(const ulong ticket,const string method)
+{
+   if(!MQLInfoInteger(MQL_TESTER) || method!="Trailing" || !PositionSelectByTicket(ticket) ||
+      PositionGetString(POSITION_SYMBOL)!=_Symbol || PositionGetInteger(POSITION_MAGIC)!=$magic) return;
+   const long id=PositionGetInteger(POSITION_IDENTIFIER);
+   if(id<=0) return;
+   int size=ArraySize(MT5X_TrailPositions);
+   if(size && MT5X_TrailPositions[size-1]==id) return;
+   for(int i=0;i<ArraySize(MT5X_TrailPositions);i++) if(MT5X_TrailPositions[i]==id) return;
+   if(ArrayResize(MT5X_TrailPositions,size+1,64)==size+1) MT5X_TrailPositions[size]=id;
+}
+
+// O executor de gradiente chama no preenchimento, com o deal devolvido pelo Tester.
+// Solicitação aceita, ordem pendente e configuração de degraus não provam uso.
+void MT5X_RecordLinearGradientFill(const ulong deal)
+{
+   if(!MQLInfoInteger(MQL_TESTER) || !deal) return;
+   if(MT5X_IsGradientDeal(deal)) return;
+   int size=ArraySize(MT5X_GradientDeals);
+   if(ArrayResize(MT5X_GradientDeals,size+1,64)==size+1) MT5X_GradientDeals[size]=deal;
+}
+
+bool MT5X_IsGradientDeal(const ulong deal)
+{
+   for(int i=0;i<ArraySize(MT5X_GradientDeals);i++) if(MT5X_GradientDeals[i]==deal) return true;
+   return false;
+}
+
+string MT5X_ObservedTrailing(const long id)
+{
+   for(int i=0;i<ArraySize(MT5X_TrailPositions);i++) if(MT5X_TrailPositions[i]==id) return "1";
+#ifdef MT5X_OPERATION_TRAILING_COMPLETE
+   return "0";
+#else
+   return "";
+#endif
+}
+
+string MT5X_ObservedGradient(const bool filled)
+{
+   if(filled) return "1";
+#ifdef MT5X_OPERATION_LINEAR_GRADIENT_COMPLETE
+   return "0";
+#else
+   return "";
+#endif
+}

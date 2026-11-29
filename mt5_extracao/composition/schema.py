@@ -98,8 +98,17 @@ class Composition:
 
     def __init__(self, value):
         value = _decode(value)
+        extra = ("entry_calendar",) if isinstance(value, dict) and "entry_calendar" in value else ()
         _object(value, ("composition_schema_version", "strategy", "context", *MODULE_PARAMETERS,
-                        "filters", "execution_order", "bar_policy"), "composition")
+                        "filters", "execution_order", "bar_policy", *extra), "composition")
+        if extra:
+            from ..robots.input_presets import EntryCalendar
+            try:
+                selection = EntryCalendar.from_dict(value["entry_calendar"])
+            except ValueError as error:
+                _fail("entry_calendar", str(error))
+            if value["entry_calendar"] != selection.to_dict():
+                _fail("entry_calendar", "use o calendário normalizado com faixas e dias únicos.")
         _version(value["composition_schema_version"], "composition_schema_version")
         _object(value["strategy"], ("key", "params"), "strategy")
         key = value["strategy"]["key"]
