@@ -176,16 +176,19 @@ def run_index(db,*,limit=50,offset=0,robot_key=None):
         return [dict(r) for r in conn.execute(text('SELECT run_id,robot_key,symbol,timeframe,source,data_start,data_end,created_at FROM _robot_runs'+where+' ORDER BY created_at DESC,run_id DESC LIMIT :n OFFSET :o'),params).mappings()]
 
 
-def load_runs(db, robot_key: str = None, *, run_id: str = None) -> list:
+def load_runs(db, robot_key: str = None, *, run_id: str = None, run_ids=None, summary=False) -> list:
     """Execuções gravadas, a mais recente primeiro (lista vazia se a tabela ainda não existir)."""
-    from sqlalchemy import inspect, text
+    from sqlalchemy import bindparam, inspect, text
     if db is None or getattr(db, "engine", None) is None or not inspect(db.engine).has_table("_robot_runs"):
         return []
     params = {}
     with db.engine.connect() as conn:
-        existing = {c["name"] for c in inspect(conn).get_columns("_robot_runs")}
-        columns = (_RUN_COLUMNS + (("trades_json",) if _has_trades_column(conn) else ()) +
-                   tuple(c for c in _VALUATION_COLUMNS if c in existing))
+        if summary:
+            columns = tuple(c for c in _RUN_COLUMNS if c != "equity_json")
+        else:
+            existing = {c["name"] for c in inspect(conn).get_columns("_robot_runs")}
+            columns = (_RUN_COLUMNS + (("trades_json",) if _has_trades_column(conn) else ()) +
+                       tuple(c for c in _VALUATION_COLUMNS if c in existing))
         sql = f"SELECT {', '.join(columns)} FROM _robot_runs"
         where = []
         if robot_key:
@@ -194,11 +197,16 @@ def load_runs(db, robot_key: str = None, *, run_id: str = None) -> list:
         if run_id is not None:
             where.append("run_id = :r")
             params["r"] = run_id
+        if run_ids is not None:
+            where.append("run_id IN :run_ids")
+            params["run_ids"] = list(run_ids)
         if where:
             sql += " WHERE " + " AND ".join(where)
-        rows = [dict(r) for r in conn.execute(text(sql + " ORDER BY created_at DESC, run_id DESC"), params).mappings()]
+        query = text(sql + " ORDER BY created_at DESC, run_id DESC")
+        if run_ids is not None:
+            query = query.bindparams(bindparam("run_ids", expanding=True))
+        rows = [dict(r) for r in conn.execute(query, params).mappings()]
         if rows and inspect(conn).has_table("_native_input_receipts"):
-            from sqlalchemy import bindparam
             query = text("SELECT run_id,receipt_json FROM _native_input_receipts WHERE run_id IN :ids").bindparams(
                 bindparam("ids", expanding=True))
             receipts = {r[0]: json.loads(r[1]) for r in conn.execute(query, {"ids": [r["run_id"] for r in rows]})}
@@ -206,11 +214,13 @@ def load_runs(db, robot_key: str = None, *, run_id: str = None) -> list:
                 if row["run_id"] in receipts:
                     row["native_inputs"] = receipts[row["run_id"]]
     for row in rows:
-        row["trades"] = json.loads(row.pop("trades_json", None) or "[]")      # [[horário, resultado, volume], ...]
         row["params"] = json.loads(row.pop("params_json") or "{}")
         row["metrics"] = json.loads(row.pop("metrics_json") or "{}")
         row["data_manifest_id"] = row["metrics"].get("data_manifest_id")
         row["data_provenance_status"] = "frozen_reference" if row["data_manifest_id"] else "legacy_current_data"
+        if summary:
+            continue
+        row["trades"] = json.loads(row.pop("trades_json", None) or "[]")      # [[horário, resultado, volume], ...]
         from mt5_extracao import profit_factor
         try:
             pnl = [t[1] for t in row["trades"]]

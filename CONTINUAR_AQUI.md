@@ -1,5 +1,15 @@
 # Retomar MT5X em um host limpo
 
+## 28/11/2026 — Três visões de presets da campanha
+
+O [Laboratório](docs/PLANO_DE_TRABALHO.md#t1616--presets-da-campanha) usa os resultados
+publicados no checkpoint de **Minha base**, lê os parâmetros efetivos e exporta a seleção
+por robô e timeframe, por ativo e o Ultra Preset de pesquisa. A campanha real do EURUSD
+reabriu os 19 testes do HDK_BbRsi em um grupo comparável. M1 liderou o resultado histórico,
+com USD 5.637,94 em 328 operações, sem operações nos trechos de validação e reserva.
+O lote tem um robô e nenhuma operação com rótulo de padrão. A cobertura e o parecer
+ficam no recibo em `state/linux/presets-campanha.LdK6Yr/eurusd-presets.json`.
+
 ## 28/11/2026 — D1 conciliado e janela comum no Strategy Tester
 
 O [PR #417](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/417) congela

@@ -88,6 +88,16 @@ def test_empty_book_explains_how_to_start(panel):
     assert panel._note_kind == "empty"
 
 
+def test_campaign_presets_opens_three_views_before_any_campaign_exists(panel):
+    panel.presets_button.invoke()
+    view = panel.campaign_presets
+    panel.pump(lambda: "Prepare uma campanha" in view.note.cget("text"))
+    assert tuple(view.tabs.tab(tab)["text"] for tab in view.tabs.tabs()) == (
+        "Melhor preset por robô", "Melhor preset por ativo", "Ultra Preset")
+    assert view.save.instate(["disabled"])
+    view.window.destroy()
+
+
 @pytest.mark.parametrize("values,shown,reason", [([1, 5], "—", "Sem perdas"),
                                                 ([2000, -1], "2.000,00", "")])
 def test_pf_card_keeps_undefined_reason_or_full_finite_ratio(panel, values, shown, reason):

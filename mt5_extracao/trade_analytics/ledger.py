@@ -17,7 +17,7 @@ from dataclasses import asdict, is_dataclass
 from typing import Iterable, List, Optional
 
 import pandas as pd
-from sqlalchemy import inspect, text
+from sqlalchemy import bindparam, inspect, text
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ COLUMNS = {
     "r_multiple": "REAL",
     "bars": "INTEGER",
     "exit_reason": "TEXT",
+    "entry_pattern": "TEXT",
     "mae": "REAL",
     "mfe": "REAL",
     "params_hash": "TEXT",
@@ -90,6 +91,8 @@ def _row(trade, seq: int, base: dict) -> dict:
         if row.get(name) is not None:
             value = float(row[name])
             row[name] = None if pd.isna(value) else value
+    pattern = row["entry_pattern"]
+    row["entry_pattern"] = (pattern.strip() or None) if isinstance(pattern, str) else None
     row["completeness"] = COMPLETE if row["entry_time"] is not None and row["direction"] in (1, -1) else PARTIAL
     return row
 
@@ -118,7 +121,7 @@ def save_trades(db, run_id: str, trades: Iterable, robot_key: Optional[str] = No
 
 def load(db, robot_key: Optional[str] = None, symbol: Optional[str] = None, timeframe: Optional[str] = None,
          source: Optional[str] = None, run_id: Optional[str] = None, start=None, end=None,
-         completeness: Optional[str] = None, include_resim: bool = False, *, connection=None) -> pd.DataFrame:
+         completeness: Optional[str] = None, include_resim: bool = False, *, connection=None, run_ids=None) -> pd.DataFrame:
     """
     Operações filtradas (entrada em [start, end)), ordenadas por entrada; DataFrame vazio com as colunas se não houver.
     Re-simulações (source "resim:...") ficam de fora, salvo `include_resim` ou um `source`/`run_id` pedido.
@@ -134,6 +137,9 @@ def load(db, robot_key: Optional[str] = None, symbol: Optional[str] = None, time
             params[name] = value
     if not include_resim and source is None and run_id is None:
         where.append("source NOT LIKE 'resim:%'")
+    if run_ids is not None:
+        where.append("run_id IN :run_ids")
+        params["run_ids"] = list(run_ids)
     if start is not None:
         where.append("COALESCE(entry_time, exit_time) >= :start")
         params["start"] = pd.Timestamp(start).to_pydatetime()
@@ -142,8 +148,11 @@ def load(db, robot_key: Optional[str] = None, symbol: Optional[str] = None, time
         params["end"] = pd.Timestamp(end).to_pydatetime()
     sql = f"SELECT * FROM {TABLE}" + (" WHERE " + " AND ".join(where) if where else "") + \
         " ORDER BY COALESCE(entry_time, exit_time), run_id, seq"
+    query = text(sql)
+    if run_ids is not None:
+        query = query.bindparams(bindparam("run_ids", expanding=True))
     with (nullcontext(connection) if connection is not None else db.engine.connect()) as conn:
-        frame = pd.read_sql(text(sql), conn, params=params)
+        frame = pd.read_sql(query, conn, params=params)
     for name in _TIMES:
         frame[name] = pd.to_datetime(frame[name], format="ISO8601", errors="coerce")
     return frame

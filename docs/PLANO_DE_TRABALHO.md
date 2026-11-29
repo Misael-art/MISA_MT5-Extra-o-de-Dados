@@ -677,6 +677,7 @@ outros itens do plano. O WIP e os dados/backups do proprietário foram preservad
 | T16.13 | Laboratório: auditoria de código/base e especificação das quatro frentes (exposição, fidelidade de ticks, recuperação condicional, coesão com o Ultra) em `docs/propostas/ANALYTICS_OPERACOES.md` §11.9–11.13 | T16.12 | ✅ documental (10/11/2026); auditoria do vídeo e confronto com o Tester pendentes |
 | T16.14 | Laboratório: classe de fidelidade A–E e auditoria da sequência de ticks (`analytics/tick_fidelity.py`, `mt5x trades fidelity`) | T20.6 | Auditoria v2 em revisão na PR304, com diagnóstico de flags/seq/point inválidos e certificação intrabarra condicionada à auditoria. Regressões Linux aprovadas. CI da ponta e QA CLI/GUI específicos pendentes |
 | T16.15 | Laboratório: recuperação condicional H1–H4/H6 no motor, sinais causais de reversão, excursões e exposição por caso, estudo pareado com parecer (`mt5x trades recovery`) | T16.8, T16.14 | ✅ concluída no Linux (só estudo; launcher em base de QA); no host: amostra insuficiente ou reprovada, nenhum modo aprovado; H7 e margem não modeladas |
+| T16.16 | Laboratório: melhor preset por robô e timeframe, melhor preset por ativo e Ultra Preset a partir da campanha | T11.2, T16.4, T19.52a | [Contrato das três visões](#t1616--presets-da-campanha) |
 | T19.52a | Ultra, primeiro recorte de estudo: política condicional sobre o livro com posição única e piso de fator de lucro 2 na validação e na reserva (`presets/conditional_policy.py`, `mt5x trades router`) | T16.4; contrato de T19.52 | ✅ recorte de estudo no Linux; no host: sem candidato elegível; não gera `.set` nem substitui T19.52–54 |
 | T17.1 | Sistema visual: tokens, tipografia, temas e contraste mensurável | F7 | ✅ concluída no Linux; Windows pendente |
 | T17.2 | Componentes de apresentação reutilizáveis, extraídos de usos reais | T17.1 | ✅ concluída no Linux; Windows pendente |
@@ -4140,6 +4141,24 @@ Convivência: o pacote é `mt5_extracao/trade_analytics/` e o comando `mt5x trad
 `mt5x analytics` já estão reservados para a Fase 13 (contexto do mercado, sem PnL). O livro de operações
 `_trade_ledger` é o mesmo da T12.6A. Martingale e grid seguem proibidos em robô real pela bateria; no Laboratório o
 martingale só aparece para robô que o suporta, com as travas de segurança dele.
+
+### T16.16 — Presets da campanha
+
+Abra **Presets no Laboratório** na prévia de **Minha base**, ou use **Presets da campanha** no Laboratório.
+Escolha o ativo e o grupo comparável. Cada grupo usa uma janela, motor, capital e moeda comuns. O relatório
+guarda os vínculos com os testes concluídos, as revisões dos dados e os parâmetros efetivamente usados.
+
+- **Melhor preset por robô** mostra a escolha para cada robô e a seleção de configuração por timeframe.
+- **Melhor preset por ativo** compara os robôs, timeframes e configurações disponíveis no mesmo grupo.
+- **Ultra Preset** aprende regras de dia da semana, faixa de quatro horas, direção e padrão gravado em
+  `entry_pattern`. A simulação mantém uma posição por vez e mede os vetos por sobreposição ou falta de regra.
+
+As escolhas usam resultado líquido e queda máxima na procura, com 60% do intervalo para procura e dois
+trechos cronológicos de 20% para validação e reserva. Operações que atravessam um corte não entram na seleção.
+A reserva registra a confirmação sem trocar o candidato. No Ultra, ela também compara lucro e queda máxima com
+a referência estática. Horários usam o relógio gravado no livro. Rótulos de padrão ausentes aparecem na cobertura.
+**Exportar as três visões** produz um JSON de pesquisa com hash. A ativação operacional depende de validação do
+executor com a carteira e o risco em conjunto.
 
 ## Fase 17 — Modernização visual do mt5x
 
