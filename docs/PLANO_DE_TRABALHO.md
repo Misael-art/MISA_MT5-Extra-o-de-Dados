@@ -2892,6 +2892,11 @@ Com **Mesma janela para os testes nativos** marcada em **Preparar campanha**, a 
 dos intervalos elegíveis para os Experts MQL5. Um pregão recusado dentro dessa interseção impede a execução
 do lote comparável e aparece na prévia. A retomada usa as mesmas datas e o servidor da referência.
 
+**Aceite no Linux com Wine em 28/11/2026.** Pelo atalho, o HDK_BbRsi concluiu os 19 períodos nativos de EURUSD
+com a mesma janela de 25/08 a 26/11 e 100% de ticks reais na MetaQuotes-Demo. Os 19 relatórios confirmaram
+as datas do plano. O D1 teve 68 barras na derivação e no Strategy Tester. A janela excluiu o primeiro pregão
+parcial e usou 27/11 como limite superior exclusivo.
+
 ### T11.3 — MT5 oculto ✅
 
 **Registrado na entrega:** `[MT5] hidden = true` (padrão `false`) e `hidden_display = :99`; para uma execução só,
