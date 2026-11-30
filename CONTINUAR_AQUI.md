@@ -14,13 +14,16 @@ nativo com gradiente deve publicar o negócio efetivo pelo observador do Tester.
 
 A revisão `6823872` do [PR #418](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/418)
 passou 138 regressões focadas no Linux com Xvfb. Uma rodada posterior passou 58
-testes dos controles e sessões. O seletor e o editor do HDK_Squeeze abriram com
-13 inputs e o diagnóstico offline da prévia passou. A MetaQuotes-Demo estava conectada.
-O Fôlego adiou o lançamento do Tester por falta de RAM após o pico estimado,
-com paginação ativa em parte das medições. A prévia foi preparada e o atalho
-ainda aponta para `82f83cb`. Quando houver margem, rodar a prova do Tester e a
-conferência do launcher antes de ativar. O roteiro e o registro de capacidade
-ficam em `state/linux/presets-replay-operacoes.PD8Jl7` na raiz da composição.
+testes dos controles e sessões. Pelo launcher, o seletor e o editor do
+HDK_Squeeze abriram com 13 inputs em uma base controlada. O diagnóstico offline
+passou e o atalho e o menu passaram à prévia `7597f0e`, com 446 arquivos
+conferidos e retorno preservado em `82f83cb`.
+
+A MetaQuotes-Demo estava conectada. O Fôlego adiou o Strategy Tester por falta
+de RAM após o pico estimado, com paginação ativa em parte das medições. A prova
+nativa do Replay e dos eventos por operação está pendente. O roteiro e o
+registro de capacidade ficam em `state/linux/presets-replay-operacoes.PD8Jl7`
+na raiz da composição.
 
 ## 29/11/2026 — Minha base e mapa de calor de campanhas
 
