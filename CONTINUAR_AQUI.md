@@ -32,6 +32,18 @@ terminal pede confirmação de login a cada arranque frio; o roteiro de QA confi
 salva, como autorizado pelo proprietário. O host reiniciou duas vezes sem pressão de RAM ou
 temperatura registrada; nenhum progresso concluído se perdeu.
 
+**Checkpoint de 30/11 17:50 (campanha pausada para liberar o Fôlego).** Dos 1.330 testes
+previstos: 108 concluídos (todos do HDK_BbRsi), 114 reaproveitados, 68 falhos e 1.040 pendentes.
+Foram 222 inputs conferidos no relatório do Tester, sem divergência. As falhas são recuperáveis:
+63 vieram do terminal sem sincronia com a corretora (queda de rede em lotes inteiros) e 5 de
+downloads de ticks interrompidos. Um teste ficou como `running` com dono morto e é reconciliado
+ao retomar. O recibo está em `state/linux/f19-matriz-campanha.wcTTxS/checkpoint-20261130-1750.json`.
+O host caiu às 13:38 sem pressão registrada (terceiro corte do dia). Para retomar: relance
+`state/linux/f19-metodos-demo.ixfrhE/queue.sh` (modo campanha, release `0d0885b` com a correção
+`29ac9b6` aplicada em memória pelo roteiro). Na passada final, rode com repetição das falhas
+(`campaign-matrix-run --retry-failed`, ou o mesmo roteiro com `retry_failed=True`). No ritmo
+medido de 80 a 100 s por teste, faltam cerca de 26 a 30 h com um worker.
+
 ## 29/11/2026 — Presets do robô, eventos do Tester e Replay
 
 Em **Robôs → Preset → Criar preset**, os Experts com fonte permitem editar os
