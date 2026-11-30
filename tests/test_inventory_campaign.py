@@ -225,3 +225,29 @@ def test_campaign_batch_freezes_preset_and_resume_keeps_the_same_signature(env):
     again.prepare([(expert, "EURUSD", "M10")], claim=False, **executor._prepare_options)
     other = campaign.prepare(env.db, env.config, [pair], same_native_window=True)
     assert other != batch_id
+
+
+def test_matrix_run_resumes_partially_completed_batch_with_the_same_signature(local):
+    from mt5_extracao.robots import campaign_matrix
+    db, robot = local
+    config = configparser.ConfigParser()
+    assert db.save_ohlcv_data("QB", "1 hora", trend(350, freq="h"))
+    pairs = [(robot, {"symbol": symbol, "timeframe": "H1"}) for symbol in ("QA", "QB")]
+    batch_id = campaign.prepare(db, config, pairs)
+    rows = campaign.review(db, config, batch_id, [robot], None)["rows"]
+
+    def stop_after_first_result(event):
+        if event["kind"] == runner.DONE:
+            first.cancel()
+
+    first = campaign.executor(db, config, batch_id, rows, [robot], lambda: None,
+                              offline=True, on_event=stop_after_first_result)
+    first.start()
+    assert first.join(20) and len(store.load_runs(db)) == 1
+    manifest = dict(signature="d" * 64, combinations=[dict(id="c", robot=robot.key, batch_id=batch_id, reused={})])
+    matrix_id = campaign_matrix.save_preview(db, manifest)
+    assert campaign_matrix.run(db, config, matrix_id, [robot], lambda: None, offline=True) == {"lotes": 1}
+    assert [row["state"] for row in campaign.review(db, config, batch_id, [robot], None)["rows"]] == [
+        "Concluído", "Concluído"]
+    assert len(store.load_runs(db)) == 2
+    assert campaign_matrix.run(db, config, matrix_id, [robot], lambda: None, offline=True) == {}

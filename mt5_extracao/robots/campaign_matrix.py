@@ -384,14 +384,15 @@ def run(db, config, matrix_id, robots, read_account, *, offline=False, retry_fai
         if not offline and not (account and account.get("demo")):
             raise ValueError("Conecte o MT5 a uma conta DEMO para executar a matriz no Strategy Tester.")
         review = campaign.review(db, config, combo["batch_id"], robots, account, offline=offline)
-        entries = [row for row in review["rows"] if row["state"] in runnable
+        pending = [row for row in review["rows"] if row["state"] in runnable
                    and row["timeframe"] not in combo.get("reused", {})]
-        if not entries:
+        if not pending:
             continue
         if max_batches is not None and batches >= max_batches:
             break
         batches += 1
-        executor = campaign.executor(db, config, combo["batch_id"], entries, robots, read_account,
+        # O lote inteiro mantém a assinatura do checkpoint; o executor pula as séries já concluídas.
+        executor = campaign.executor(db, config, combo["batch_id"], review["rows"], robots, read_account,
                                      offline=offline, on_event=on_event or (lambda event: None))
         executor.start()
         while not executor.join(5):
