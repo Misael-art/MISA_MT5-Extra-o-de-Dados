@@ -1,5 +1,37 @@
 # Retomar MT5X em um host limpo
 
+## 30/11/2026 — Métodos operacionais no preset e matriz completa da campanha
+
+Em **Robôs → Preset → Criar preset**, a aba **Métodos de entrada e saída** mostra o perfil
+operacional lido do fonte do Expert. Limite, stop, stop-limit e gradiente aparecem indisponíveis,
+com o motivo. As saídas configuráveis, as regras fixas e o calendário são combinados e gravados
+como revisão do preset ([F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)).
+Commits locais `d2a284b` e `0d0885b` na branch `tarefa/f19-metodos-operacionais-preset`. O push
+foi recusado pelo hook porque a branch não está no registro de continuidade, e o registro não
+foi alterado. A prévia do atalho aponta para a release `development-0d0885b87b42`.
+
+**DEMO ponta a ponta (aprovado).** Pelo launcher, em Xvfb na MetaQuotes-Demo, o preset
+`E2E EmaAtr trailing 2,5 ATR` foi criado pelo editor e reaberto com a combinação e a revisão.
+Depois rodou no Strategy Tester em EURUSD M1, com cada tick baseado em ticks reais, de 01/09 a
+30/11. O Tester recebeu `InpTrailAtrMult=2.5`, e o hash do relatório confere. Os 281 trades
+conciliam USD 927,26. O livro marca 193 trailing confirmados e 88 sem alteração do stop. O mapa de
+calor mostrou Aplicado, Configurado sem aplicação e, no gradiente, Sem registro. Não há Expert
+nativo com gradiente; o gradiente fica como capacidade de pesquisa. Recibos em
+`state/linux/f19-metodos-demo.ixfrhE` (`tentativa-m1-2/conciliacao.json`).
+
+**Matriz `a647ffeb107d9e67`.** São 1.330 testes: EURUSD × 19 timeframes nativos × 6 Experts
+(BbRsi, Donchian, EmaAtr, Orb, Pullback, Squeeze) × 70 combinações. A grade é ±20% da bateria,
+um parâmetro por vez. Todos usam a mesma janela, de 25/08 a 27/11, e o Painel manual fica fora.
+Do total, 114 resultados foram reaproveitados por identidade, com os inputs conferidos. Ficaram
+66 exclusões registradas e 6 pendências de definição (grade do calendário de entradas). Sete
+Experts são inelegíveis: os pacotes nativos e o AccountGuardian. A execução usa a janela da
+matriz no app, com um worker, sob o Fôlego. Para retomar após um corte, relance
+`state/linux/f19-metodos-demo.ixfrhE/queue.sh` com `RAM_MIB=2000`: o checkpoint roda só as
+pendentes. O estado sai de `mt5x robots campaign-matrix-status --matrix a647ffeb107d9e67`. O
+terminal pede confirmação de login a cada arranque frio; o roteiro de QA confirma com a senha
+salva, como autorizado pelo proprietário. O host reiniciou duas vezes sem pressão de RAM ou
+temperatura registrada; nenhum progresso concluído se perdeu.
+
 ## 29/11/2026 — Presets do robô, eventos do Tester e Replay
 
 Em **Robôs → Preset → Criar preset**, os Experts com fonte permitem editar os
