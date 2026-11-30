@@ -46,6 +46,14 @@ def add_parser(sub):
     market.add_argument("--restore-at-msc", type=int, help="reidrata o executor e confere o livro no mesmo passe")
     market.add_argument("--timeout", type=int, default=300)
     market.set_defaults(func=run)
+    market = actions.add_parser("ultra-market-ultra7", help="compara o Ultra Preset do EURUSD com e sem horário na mesma reserva")
+    market.add_argument("--snapshot", type=Path, required=True, help="fita selada de ticks reais da reserva")
+    market.add_argument("--profile", type=Path, required=True, help="JSON do Ultra Preset exportado pelo painel")
+    market.add_argument("--hours", type=int, nargs="+", required=True, help="horas de abertura no relógio do servidor")
+    market.add_argument("--max-spread-points", type=int, required=True, help="limite de spread comum aos dois passes")
+    market.add_argument("--out", type=Path, required=True, help="diretório novo para política, dois recibos e comparativo")
+    market.add_argument("--timeout", type=int, default=300)
+    market.set_defaults(func=run)
     market = actions.add_parser("ultra-market-tester-resume", help="concilia um relatório posterior do mesmo passe")
     market.add_argument("--snapshot", type=Path, required=True)
     market.add_argument("--receipt", type=Path, required=True)
@@ -286,6 +294,11 @@ def run(args, ctx):
             elif action == "ultra-market-tester-resume":
                 from ..robots.ultra_market_resume import recover
                 result = recover(ctx.config, args.snapshot, args.receipt)
+            elif action == "ultra-market-ultra7":
+                from .ultra_market_ultra7 import run as run_ultra7
+                candidate = json.loads(args.profile.read_text(encoding="utf-8-sig"))
+                result = run_ultra7(ctx.config, ctx.db, args.snapshot, candidate, args.out, hours=args.hours,
+                                   max_spread_points=args.max_spread_points, timeout=args.timeout)
             elif action == "ultra-market-install":
                 from ..robots.ultra_market_delivery import install
                 result = install(ctx.config, args.receipt, successor=args.successor, selection=args.selection,
@@ -565,5 +578,8 @@ def run(args, ctx):
             except OSError as error:
                 raise ValueError("Escolha um arquivo novo em diretório gravável: " + str(error)) from error
     cli._OUT["data"].update(result)
+    if args.laboratory_action == "ultra-market-ultra7" and result["status"] != "compared":
+        cli._print("A comparação do Ultra Preset ficou incompleta. Consulte " + result["comparison_path"])
+        return cli.EXIT_FAIL
     cli._print("Laboratório: " + args.laboratory_action + " concluído.")
     return cli.EXIT_OK

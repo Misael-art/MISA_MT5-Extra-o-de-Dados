@@ -414,6 +414,9 @@ class UIManager:
         self.mt5_view_button = ttk.Button(self._header_actions, text="Abrir visão MT5", image=self._view_icon, compound=tk.LEFT,
                                           style="Accent.TButton", command=self.open_mt5_view)
         self.mt5_view_button.pack(side=tk.RIGHT, padx=(0, 8))
+        self.results_panel_button = ttk.Button(self._header_actions, text="Painel de resultados",
+                                               command=self.open_results_panel)
+        self.results_panel_button.pack(side=tk.RIGHT, padx=(0, 8))
         view_hint = ("Conexão desativada nesta sessão. Reabra o aplicativo sem --offline para conectar ao MT5."
                      if self._offline_mode() else
                      "Abre o MetaTrader 5 com a janela organizada como você escolheu em Arquivo > "
@@ -438,7 +441,7 @@ class UIManager:
                                       text="monte, mantenha e estude a sua base de dados do MetaTrader 5",
                                       style="Page.Muted.TLabel")
         self.header_action_buttons = ([self.mt5_admin_button] if os.name == "nt" else []) + [
-            self.mt5_view_button, self.check_button]
+            self.results_panel_button, self.mt5_view_button, self.check_button]
         for button in self.header_action_buttons:
             button.pack_forget()
         header.columnconfigure(0, weight=1)

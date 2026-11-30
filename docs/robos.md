@@ -97,9 +97,10 @@ Conta real vem **desligada** de fábrica.
 
 ## Painel: tudo de uma vez
 
-Na janela do programa, o botão **Painel de resultados** (aba Robôs, ou menu Exibir) gera e abre no navegador uma
-página com a visão de conjunto; pela linha de comando é `mt5x panel --open`. Ela mostra os ativos com base, os timeframes e, para o
-robô ou a estratégia escolhida, o resultado de cada combinação. Para preencher o painel de uma vez:
+Na janela do programa, o botão **Painel de resultados**, ao lado de **Abrir visão MT5**, abre no navegador a
+[visão macro dos backtests e dos perfis Ultra](ultra-preset-painel.md). O botão também fica na aba Robôs e no menu Exibir.
+Pela linha de comando, use `mt5x panel --open`. As visões detalhadas mostram os ativos com base, os timeframes e o resultado
+de cada combinação para o robô ou a estratégia escolhida. Os comandos abaixo preenchem e abrem o painel.
 
 ```bash
 mt5x robots backtest robo1,robo2 --symbols EURUSD,GBPUSD --tfs M15,H1 --resume --close-terminal

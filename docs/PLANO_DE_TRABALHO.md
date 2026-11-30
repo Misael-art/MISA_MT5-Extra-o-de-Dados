@@ -4172,6 +4172,11 @@ O registro de ordem nativa cruza o negócio de entrada do CSV com a ordem do rel
 mapa distingue observação por operação, parâmetro configurado e ausência de registro. Motivos de saída e ações
 observadas depois da entrada servem à análise descritiva. O Ultra seleciona configurações e condições conhecíveis
 na entrada, com as regras congeladas antes da reserva. A comparação cobre as configurações efetivamente testadas.
+
+O [Ultra Preset do EURUSD no Tester](ultra-preset-painel.md#backtest-conjunto-do-ultra-preset-no-eurusd)
+tem um executor conjunto para os 14 gatilhos em hedge, com o mesmo Expert em dois passes na mesma fita de reserva.
+A geração usa os parâmetros dos backtests nativos e a comparação registra o efeito do filtro horário.
+A geração foi conferida com os 14 testes gravados. Falta a prova nativa em uma fita posterior ao fim da seleção.
 **Exportar as três visões** produz um JSON de pesquisa com hash. A ativação operacional depende de validação do
 executor com a carteira e o risco em conjunto.
 

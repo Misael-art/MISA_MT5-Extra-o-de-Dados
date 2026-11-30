@@ -28,12 +28,17 @@ def _headers(config, expert, terminal):
 
 
 def run(config, snapshot, output, *, mode="ticks", timeout=300, strategies=None, pattern=None, preset=None,
-        successor=None, switch_at=None, restore_at=None, policy_inbox=False, progress=None):
+        successor=None, switch_at=None, restore_at=None, policy_inbox=False, progress=None,
+        ultra7=None, filter_hours=False, control=None):
     if mode not in ("ticks", "s09_cycle", "portfolio") or type(timeout) is not int or not 10 <= timeout <= 1800:
         raise ValueError("Use ticks, s09_cycle ou portfolio no Tester e um prazo de 10 a 1800 segundos.")
     state = ultra_market.verify(snapshot)
     dates = [datetime.fromisoformat(state["time"][k]) for k in ("start_inclusive", "end_exclusive")]
     portfolio = mode == "portfolio"
+    if type(filter_hours) is not bool or (ultra7 is not None and not portfolio) or (filter_hours and ultra7 is None):
+        raise ValueError("O filtro horário pareado exige o plano Ultra 7 no modo portfolio.")
+    if control is not None and not filter_hours:
+        raise ValueError("O binário de controle pertence ao passe com filtro do Ultra 7.")
     if not portfolio and any(arg is not None for arg in (strategies, pattern, preset, successor, switch_at, restore_at)):
         raise ValueError("Seleção, hipótese, preset e troca de versão exigem o modo portfolio.")
     if policy_inbox and not portfolio:
@@ -66,6 +71,8 @@ def run(config, snapshot, output, *, mode="ticks", timeout=300, strategies=None,
             successor=successor, switch_at=switch_at, restore_at=restore_at)
         if policy_inbox:
             rotation["policy_inbox"] = True
+        if ultra7 is not None:
+            rotation.update(ultra7=ultra7, filter_hours=filter_hours)
         bundle = (ultra_market_portfolio.export(config, snapshot, source, attempt=attempt, strategies=strategies,
                                                 pattern=pattern, preset=preset, manifest=state, **rotation) if portfolio
                   else export(snapshot, source, attempt=attempt))
@@ -87,22 +94,35 @@ def run(config, snapshot, output, *, mode="ticks", timeout=300, strategies=None,
                 for relative in bundle["source_files"]:
                     ultra_runner._install(folder / relative, expert.parent / relative, data)
                 save("compiling")
-            result = mt5.compile_source(expert, mt5.find_metaeditor(config), mt5.wine_prefix(config), timeout=timeout)
-            if result.log_path and Path(result.log_path).is_file():
-                shutil.copyfile(result.log_path, folder / "compile.log")
-            if not result.ok or result.warnings:
-                return save("compile_failed", reason=result.summary)
             binary = folder / f"{name}.ex5"
-            shutil.copyfile(result.compiled, binary)
+            if control is None:
+                result = mt5.compile_source(expert, mt5.find_metaeditor(config), mt5.wine_prefix(config), timeout=timeout)
+                if result.log_path and Path(result.log_path).is_file():
+                    shutil.copyfile(result.log_path, folder / "compile.log")
+                if not result.ok or result.warnings:
+                    return save("compile_failed", reason=result.summary)
+                installed = Path(result.compiled)
+                shutil.copyfile(installed, binary)
+            else:
+                baseline = Path(control["receipt_path"]).parent / binary.name
+                fields = ("manifest_hash", "preset_sha256", "source_sha256", "source_closure_sha256")
+                if (any(bundle[field] != control.get(field) for field in fields)
+                        or ultra_runner._sha(baseline) != control["binary_sha256"]):
+                    return save("binary_diverged", reason="O binário ou as fontes divergem do passe sem filtro.")
+                installed = ultra_runner._install(baseline, expert.with_suffix(".ex5"), data)
+                shutil.copyfile(installed, binary)
             binary_sha = ultra_runner._sha(binary)
             parameters, port = "", None
             if portfolio:
-                parameters = mt5.write_tester_set(data, key, {"UltraBinarySha": binary_sha})
+                inputs = {"UltraBinarySha": binary_sha}
+                if ultra7 is not None:
+                    inputs.update(Ultra7FilterHours=str(filter_hours).lower(), UltraBinding=bundle["binding"])
+                parameters = mt5.write_tester_set(data, key, inputs)
                 shutil.copyfile(data / "MQL5" / "Profiles" / "Tester" / parameters, folder / "portfolio.set")
                 with socket.socket() as listener:
                     listener.bind(("127.0.0.1", 0))
                     port = listener.getsockname()[1]
-            ini = mt5.tester_ini(mt5.expert_name(Path(result.compiled), data), bundle["symbol"], "M1",
+            ini = mt5.tester_ini(mt5.expert_name(installed, data), bundle["symbol"], "M1",
                 dates[0], dates[1] + timedelta(days=1), 1000, key, model="4", visual=False,
                 currency=state["account"]["currency"], parameters=parameters, port=port)
             leverage = state["account"]["leverage"]

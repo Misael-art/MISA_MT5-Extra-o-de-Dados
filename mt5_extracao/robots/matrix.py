@@ -111,6 +111,11 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
         origin = PYTHON_ORIGIN if robot.kind == catalog.PYTHON else \
             "Strategy Tester, " + str(m.get("tester_model") or "modelo não registrado")
         cells.append({
+            "run_id": run["run_id"], "currency": m.get("currency") or
+            (m.get("tester_configuration") or {}).get("currency") or "",
+            "data_start": run["data_start"], "data_end": run["data_end"],
+            "clock": ("Relógio da corretora (UTC não identificado)" if robot.kind == catalog.MQL5 else
+                      "Relógio gravado pelo backtester Python (UTC não identificado)"),
             "robot": run["robot_key"], "symbol": run["symbol"], "timeframe": run["timeframe"],
             "status": _status(net, trades, verdict["approved"] if verdict else None,
                               reliable=robot.kind != catalog.PYTHON or bool(m.get("spec_known", True))),
@@ -125,12 +130,13 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
 
     symbols = sorted(set(inventory) | {c["symbol"] for c in cells})
     used = {tf for per in inventory.values() for tf in per} | {c["timeframe"] for c in cells}
-    return {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+    from . import panel_macro
+    return panel_macro.attach({"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "timeframes": sorted(used, key=lambda name: order.get(name, 10 ** 9)), "symbols": symbols,
             "inventory": inventory, "min_trades": MIN_TRADES, "statuses": STATUS_LABELS,
             "robots": [{"key": r.key, "name": r.name, "kind": r.kind, "kind_label": r.kind_label, "stage": r.stage_label,
                         "tested": sum(1 for c in cells if c["robot"] == r.key)} for r in robots],
-            "cells": cells}
+            "cells": cells}, db)
 
 
 def cell_status(matrix: dict, robot_key: str, symbol: str, timeframe: str) -> str:

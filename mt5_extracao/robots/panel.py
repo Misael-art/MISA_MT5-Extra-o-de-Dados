@@ -17,6 +17,9 @@ _TEMPLATE = r"""<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Painel de resultados</title>
 <style>
+.macro-cell { width: 100%; min-height: 2.4rem; text-align: left; white-space: nowrap; }
+.macro-bar { display: grid; grid-template-columns: minmax(4rem, 1fr) 5rem; align-items: center; gap: .6rem; }
+.macro-bar span { height: .65rem; border-radius: .2rem; }
 :root {
   --bg: #f4f6f9; --surface: #ffffff; --line: #dfe4ec; --text: #17202e; --muted: #5d6b7e; --accent: #1f5fd6;
   --ok: #0f7b4b; --ok-bg: #d9f2e5; --prom: #1b6f8f; --prom-bg: #dcf0f7; --bad: #b3261e; --bad-bg: #fbe1df;
@@ -137,7 +140,8 @@ tr.sel td { background: var(--none-bg); }
     <div class="field" style="min-width:auto">
       <label id="lview">Visão</label>
       <div class="tabs" role="tablist" aria-labelledby="lview">
-        <button type="button" role="tab" id="tab-asset" aria-selected="true">Por ativo</button>
+        <button type="button" role="tab" id="tab-macro" aria-selected="true">Visão macro</button>
+        <button type="button" role="tab" id="tab-asset" aria-selected="false">Por ativo</button>
         <button type="button" role="tab" id="tab-robot" aria-selected="false">Por robô</button>
       </div>
     </div>
@@ -173,7 +177,7 @@ tr.sel td { background: var(--none-bg); }
   var ICON = {"aprovado": "✓", "promissor": "↗", "reprovado": "×", "negativo": "▼", "poucas operações": "…", "não confiável": "⚠", "sem teste": "○", "sem base": "–"};
   var CLS = {"aprovado": "st-aprovado", "promissor": "st-promissor", "reprovado": "st-reprovado", "negativo": "st-negativo", "poucas operações": "st-poucas", "não confiável": "st-poucas"};
   var ORDER = ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável", "sem teste", "sem base"];
-  var state = {view: "asset", robot: "", metric: "return_pct", search: ""};
+  var state = {view: "macro", robot: "", metric: "return_pct", search: "", macroSymbol: ""};
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
@@ -210,6 +214,8 @@ tr.sel td { background: var(--none-bg); }
     return (M.inventory[symbol] || {})[tf] ? "sem teste" : "sem base";
   }
   function pill(status) { return el("span", {"class": "pill " + (CLS[status] || "")}, [ICON[status] + " " + status]); }
+
+  __MACRO_JS__
 
   function showDetail(cell) {
     var box = $("detail");
@@ -336,10 +342,12 @@ tr.sel td { background: var(--none-bg); }
     var root = $("view");
     root.textContent = "";
     $("detail").hidden = true;
+    $("tab-macro").setAttribute("aria-selected", String(state.view === "macro"));
     $("tab-asset").setAttribute("aria-selected", String(state.view === "asset"));
     $("tab-robot").setAttribute("aria-selected", String(state.view === "robot"));
+    $("robot").parentElement.hidden = $("metric").parentElement.hidden = state.view === "macro";
     if (!M.robots.length) { root.appendChild(el("div", {"class": "card blank", text: "Nenhum robô no catálogo."})); return; }
-    (state.view === "asset" ? renderAsset : renderRobot)(root);
+    ({macro: renderMacro, asset: renderAsset, robot: renderRobot}[state.view])(root);
     try { history.replaceState(null, "", "#" + state.view + "/" + encodeURIComponent(state.robot) + "/" + state.metric); } catch (e) { /* arquivo local */ }
   }
 
@@ -469,7 +477,7 @@ tr.sel td { background: var(--none-bg); }
   var best = M.robots.slice().sort(function (a, b) { return b.tested - a.tested; })[0];
   state.robot = best ? best.key : "";
   var hash = decodeURIComponent(location.hash.replace(/^#/, "")).split("/");
-  if (hash[0] === "robot" || hash[0] === "asset") state.view = hash[0];
+  if (["macro", "robot", "asset"].includes(hash[0])) state.view = hash[0];
   if (hash[1] && M.robots.some(function (r) { return r.key === hash[1]; })) state.robot = hash[1];
   if (hash[2] && $("metric").querySelector('option[value="' + hash[2] + '"]')) state.metric = hash[2];
   $("robot").value = state.robot; $("metric").value = state.metric;
@@ -477,6 +485,7 @@ tr.sel td { background: var(--none-bg); }
   $("metric").addEventListener("change", function (e) { state.metric = e.target.value; render(); });
   $("search").addEventListener("input", function (e) { state.search = e.target.value; render(); });
   $("tab-asset").addEventListener("click", function () { state.view = "asset"; render(); });
+  $("tab-macro").addEventListener("click", function () { state.view = "macro"; render(); });
   $("tab-robot").addEventListener("click", function () { state.view = "robot"; render(); });
   $("theme").addEventListener("click", function () {
     var root = document.documentElement, dark = root.getAttribute("data-theme") === "dark" ||
@@ -506,7 +515,8 @@ def render(matrix: dict, live: bool = False) -> str:
     # o JSON vai dentro de uma tag <script>: nenhum "<" pode aparecer literalmente (fecharia a tag ou abriria um
     # comentário). \u003c é um escape válido de JSON, então o texto chega inteiro ao JSON.parse.
     data = data.replace("<", "\\u003c")
-    return _TEMPLATE.replace("__LIVE__", "true" if live else "false").replace("__DATA__", data)
+    macro = (Path(__file__).with_name("templates") / "panel_macro.js.tmpl").read_text(encoding="utf-8")
+    return _TEMPLATE.replace("__MACRO_JS__", macro).replace("__LIVE__", "true" if live else "false").replace("__DATA__", data)
 
 
 def write(matrix: dict, path) -> Path:
