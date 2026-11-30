@@ -313,6 +313,10 @@ class PresetExecution:
         # Preservar a ordem/bytes do .set exportado; não substituir o arquivo por parâmetros presumidos.
         values=mql.parse_set(self.package.set_bytes.decode("utf-16"))
         selected_robot=copy.copy(robot);selected_robot.presets={identity["id"]:dict(values)}
+        calendar=self.package.manifest["composition"].get("entry_calendar")
+        if calendar is not None:
+            from ..robots.input_presets import CALENDAR
+            selected_robot.presets[identity["id"]][CALENDAR]=calendar
         options=dict(db=db,robot=selected_robot,symbol=scope["symbol"],preset=identity["id"],params=dict(values),
                      model=context["model"],visual=mode=="replay",read_csv=True,run_uses_session_launcher=True)
         if control is not None:options["control"]=control
@@ -392,7 +396,7 @@ class PresetExecution:
         self.session.cancel()
         if self._owned_budget is not None:self._owned_budget.cancel("Execução de preset cancelada pelo usuário.")
 
-    def run(self):
+    def run(self, *, read_tester_account=None):
         if self.started:raise ValueError("Esta sessão já foi iniciada; reabra uma sessão própria para novo ensaio.")
         self.started=True;self.status="running";called_session=False
         try:
@@ -402,7 +406,10 @@ class PresetExecution:
             app_source=app_source_identity()
             self._admit_budget()
             called_session=True
-            self.session.run()
+            if read_tester_account is None:
+                self.session.run()
+            else:
+                self.session.run(read_account=read_tester_account)
             if self.session.state!="completed":
                 self.status=self.session.state;self.error=self.session.error;return self
             self.session._check_cancel()
@@ -433,6 +440,8 @@ class PresetExecution:
 
     def _proof(self):
         job=self.session;m=job.record["metrics"];package=self.package.manifest;native=package["native"]
+        if m.get("entry_calendar") != package["composition"].get("entry_calendar"):
+            raise ValueError("O calendário aplicado no Tester difere da revisão do preset.")
         reopened=robot_store.load_runs(self.db,run_id=job.record["run_id"])
         receipt=job.native_input_receipt
         if (len(reopened)!=1 or not receipt or reopened[0].get("native_inputs")!=receipt or

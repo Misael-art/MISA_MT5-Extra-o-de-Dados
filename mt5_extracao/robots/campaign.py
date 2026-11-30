@@ -1,4 +1,6 @@
 """Prévia e reabertura dos checkpoints de pesquisa de Minha base."""
+import json
+
 from sqlalchemy import inspect, text
 
 from mt5_extracao.bootstrap.paths import MT5_TERMINAL_EXE
@@ -19,6 +21,8 @@ def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=
     """Congela os dados para que a confirmação execute a grade que foi conferida."""
     jobs, sources = [], {}
     for robot, series in pairs:
+        if not catalog.batch_eligible(robot.key):
+            continue
         symbol, timeframe = series["symbol"], series["timeframe"]
         jobs.append((robot, symbol, timeframe))
         if "aggregate_from" in series:
@@ -31,14 +35,23 @@ def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=
     return control.batch_id
 
 
-def recent(db):
+def recent(db, *, symbol=None):
     if not inspect(db.engine).has_table("_robot_batch_queue"):
         return []
+    selection = "batch_id, updated_at"
+    order = "FROM _robot_batch_queue WHERE plan_json LIKE :marker ORDER BY updated_at DESC, batch_id DESC"
+    marker = {"marker": '%"workflow":"inventory_campaign"%'}
     with db.engine.connect() as conn:
-        return [dict(row) for row in conn.execute(text(
-            "SELECT batch_id, updated_at FROM _robot_batch_queue WHERE plan_json LIKE :marker "
-            "ORDER BY updated_at DESC, batch_id DESC LIMIT 25"),
-            {"marker": '%"workflow":"inventory_campaign"%'}).mappings()]
+        if symbol is None:
+            return [dict(row) for row in conn.execute(text(f"SELECT {selection} {order} LIMIT 25"), marker).mappings()]
+        rows = []
+        for row in conn.execute(text(f"SELECT {selection}, plan_json {order}"), marker).mappings():
+            entries = json.loads(row["plan_json"])["jobs"]
+            if any(entry["symbol"] == symbol and catalog.batch_eligible(entry["robot"]) for entry in entries):
+                rows.append({name: row[name] for name in ("batch_id", "updated_at")})
+            if len(rows) == 25:
+                break
+        return rows
 
 
 def _checkpoint(db, batch_id):
@@ -96,7 +109,9 @@ def review(db, config, batch_id, robots, account, *, offline=False):
         reason = entry.get("preparation_error")
         if not reason and entry["kind"] == catalog.MQL5:
             reason = native_reason or _broker_mismatch(servers, entry["symbol"], account)
-        if last_status == "completed":
+        if not catalog.batch_eligible(entry["robot"]):
+            state, reason = "Bloqueado", catalog.MANUAL_BATCH_REASON
+        elif last_status == "completed":
             state, reason = "Concluído", ""
         elif last_status == "running" and active:
             state, reason = "Em execução", ""

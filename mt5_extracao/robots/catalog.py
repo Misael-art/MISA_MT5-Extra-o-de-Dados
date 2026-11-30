@@ -23,6 +23,13 @@ log = logging.getLogger(__name__)
 PYTHON, MQL5 = "python", "mql5"
 LIBRARY = "library"      # registro de uma pasta de robôs adicionada pela interface (não é um robô)
 KIND_LABELS = {PYTHON: "Python", MQL5: "MQL5"}
+MANUAL_PANEL = "mql5:hdk_hadouken_painel"
+MANUAL_BATCH_REASON = "Painel de operação manual, indisponível para backtests em lote."
+
+
+def batch_eligible(key: str) -> bool:
+    """O painel manual não toma decisões de entrada em um backtest em lote."""
+    return key != MANUAL_PANEL
 
 # Ciclo de vida. Cada estágio só é alcançado pela tarefa que o implementa (veja docs/robos.md).
 IMPORTED, COMPILED, TESTED, APPROVED, DEMO, LIVE = ("importado", "compilado", "testado", "bateria", "demo", "real")
@@ -359,7 +366,12 @@ def load_catalog(config=None, db=None) -> List[Robot]:
             robot.stage = record["stage"]
             robot.notes = [n for n in robot.notes if not n.startswith(NOT_COMPILED)]
     if db is not None and getattr(db, "engine", None) is not None:
+        from . import input_presets
         from mt5_extracao.strategies.validation import load_validations
+        for key, presets in input_presets.load(db).items():
+            if key in robots:
+                robots[key].presets.update({name: values for name, values in presets.items()
+                                            if name not in robots[key].presets})
         attach_validations(list(robots.values()), load_validations(db))
         runs = store.load_runs(db)
         attach_runs(list(robots.values()), runs)

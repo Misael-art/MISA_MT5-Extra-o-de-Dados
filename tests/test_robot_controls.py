@@ -124,6 +124,24 @@ def test_telemetry_wraps_existing_events_without_changing_timer_or_orders(robot)
     assert "POSITION_SYMBOL)==_Symbol" in source
 
 
+def test_trailing_observer_requires_confirmed_stop_change_for_full_coverage(robot, tmp_path):
+    context = tmp_path / "HDK_VisualContext.mqh"
+    context.write_text('#ifndef HDK_VISUAL_CONTEXT_MQH\n#define HDK_VISUAL_CONTEXT_MQH\n'
+                       'void HDKVisualStop(const ulong ticket, const string method)\n{\n}\n#endif\n')
+    engine = tmp_path / "HDK_StrategyRobot.mqh"
+    engine.write_text('if(g_exec.ModifySL(ticket, moved))\n               HDKVisualStop(ticket, "Trailing");')
+    robot.files.extend(map(str, (context, engine)))
+    source = sessions.telemetry_source(robot, "status.txt", trades_filename="trades.csv")
+    assert "#define MT5X_OPERATION_TRAILING_COMPLETE 1" in source
+    assert "MT5X_RecordTrailing(ticket,method);" in source
+    assert "#define MT5X_OPERATION_LINEAR_GRADIENT_COMPLETE" not in source
+
+    engine.write_text('HDKVisualStop(ticket, "Trailing");')
+    partial = sessions.telemetry_source(robot, "status.txt", trades_filename="trades.csv")
+    assert "#define MT5X_OPERATION_TRAILING_COMPLETE" not in partial
+    assert "MT5X_RecordTrailing(ticket,method);" not in partial
+
+
 def test_observer_never_replaces_strategy_timer_cadence(robot):
     with open(robot.path, "a") as handle:
         handle.write("\nvoid MyTimer(){EventSetTimer(15);}\nvoid OnTimer(){}")

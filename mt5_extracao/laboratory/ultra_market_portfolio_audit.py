@@ -18,7 +18,8 @@ from .ultra_platform import compare_report
 _WIDTHS = {"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK": 3,
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
-           "PRESET": 5, "INPUTS": 3, "RAW": 14, "RATE": 7, "LOCAL": 8, "ROTATE": 6, "RECOVER": 4, "DELIVERY": 5}
+           "PRESET": 5, "INPUTS": 3, "RAW": 14, "RATE": 7, "LOCAL": 8, "ROTATE": 6, "RECOVER": 4, "DELIVERY": 5,
+           "ULTRA7_POLICY": 4, "ULTRA7_MARGIN": 3}
 
 
 def _records(journal, *, management_order=None):
@@ -534,6 +535,11 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, snapsho
                           exits=dict(openings[magic]), partials=partials[magic], refused=dict(refusals[magic]),
                           protections=dict(protects[magic]), managed_closes=dict(closes[magic]), management=management[magic])
                      for magic, key in expected.items()]
+    extra = {}
+    if "ultra7" in bundle:
+        from . import ultra_market_ultra7
+        extra["ultra7"], errors = ultra_market_ultra7.audit(bundle, rows, deals)
+        issues.extend(errors)
     status = ("portfolio_diverged" if issues else "portfolio_matches" if int(peak) >= 2 else
               "single_owner_matches" if len(expected) == 1 and deals else "portfolio_without_overlap")
     return dict(status=status, issues=issues,
@@ -545,4 +551,4 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, snapsho
                 observations=dict(delivery=delivery, delivery_packet=packet, plans=len(plans), responses=len(rows["RESPONSE"]), deal_events=len(deal_events),
                                   preset=rows["PRESET"], raw_decisions=len(rows["RAW"]), decision_rates=len(rows["RATE"]),
                                   boundary=rows["BOUNDARY"]),
-                units=dict(tick_size=str(tick), volume_step=str(step), cash_unit="0.01 USD"))
+                units=dict(tick_size=str(tick), volume_step=str(step), cash_unit="0.01 USD"), **extra)

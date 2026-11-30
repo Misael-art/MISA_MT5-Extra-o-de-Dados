@@ -6,7 +6,7 @@ struct MT5X_TradeRow
    datetime opened, closed;
    double in_volume, out_volume, in_value, out_value, result, commission, swap, fee, sl, tp;
    int direction;
-   bool ambiguous;
+   bool ambiguous, gradient;
    string reason;
 };
 
@@ -61,7 +61,10 @@ bool MT5X_Export(const string filename, const long magic)
       {
          long order=HistoryDealGetInteger(deal,DEAL_ORDER);
          int direction=kind==DEAL_TYPE_BUY ? 1 : kind==DEAL_TYPE_SELL ? -1 : 0;
-         if(rows[at].in_volume>0 && (rows[at].entry_order!=order || rows[at].direction!=direction)) rows[at].ambiguous=true;
+         bool gradient=volume>0 && HistoryDealGetInteger(deal,DEAL_MAGIC)==magic &&
+                       HistoryDealGetString(deal,DEAL_SYMBOL)==_Symbol && MT5X_IsGradientDeal(deal);
+         if(rows[at].in_volume>0 && ((rows[at].entry_order!=order && !gradient) || rows[at].direction!=direction)) rows[at].ambiguous=true;
+         rows[at].gradient=rows[at].gradient || gradient;
          if(rows[at].opened==0 || stamp<rows[at].opened)
          {
             rows[at].opened=stamp; rows[at].entry_order=order; rows[at].entry_deal=(long)deal; rows[at].direction=direction;
@@ -90,7 +93,7 @@ bool MT5X_Export(const string filename, const long magic)
    int handle=FileOpen(filename,FILE_WRITE|FILE_CSV|FILE_ANSI|FILE_COMMON,';');
    if(handle==INVALID_HANDLE) return false;
    FileWrite(handle,"time","symbol","type","volume","result","entry_time","entry_price","exit_price","sl","tp","direction","exit_reason","position_id","commission","swap","fee","currency",
-             "entry_order","entry_deal","exit_deal");
+             "entry_order","entry_deal","exit_deal","linear_gradient_applied","trailing_stop_applied");
    for(int i=0;i<ArraySize(rows);i++)
    {
       MT5X_TradeRow r=rows[i];
@@ -102,7 +105,8 @@ bool MT5X_Export(const string filename, const long magic)
                 complete ? DoubleToString(r.sl,_Digits) : "",complete ? DoubleToString(r.tp,_Digits) : "",
                 complete ? (r.direction>0 ? "buy" : "sell") : "",r.reason,r.id,
                 DoubleToString(r.commission,8),DoubleToString(r.swap,8),DoubleToString(r.fee,8),AccountInfoString(ACCOUNT_CURRENCY),
-                complete ? IntegerToString(r.entry_order) : "",complete ? IntegerToString(r.entry_deal) : "",IntegerToString(r.exit_deal));
+                complete ? IntegerToString(r.entry_order) : "",complete ? IntegerToString(r.entry_deal) : "",IntegerToString(r.exit_deal),
+                complete ? MT5X_ObservedGradient(r.gradient) : "",complete ? MT5X_ObservedTrailing(r.id) : "");
    }
    FileClose(handle); return true;
 }

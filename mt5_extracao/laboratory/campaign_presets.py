@@ -1,0 +1,293 @@
+"""Presets de pesquisa vinculados às tentativas concluídas de Minha base."""
+from collections import Counter, defaultdict
+import hashlib
+import math
+from pathlib import Path
+
+import pandas as pd
+
+from .. import profit_factor
+from ..experiments.schema import digest
+from ..presets import conditional_policy
+from ..robots import backtest, budget, campaign, catalog, mql, store
+from ..trade_analytics import aggregate, ledger
+from ..trade_analytics.trajectories.clocks import bar_end_in_source
+from . import campaign_heatmap, ultra_market_preset
+
+
+SCHEMA = "mt5x-campaign-presets/1"
+CHUNK_SIZE = 250
+PERIODS = ("search", "validation", "holdout")
+
+
+def _plan(db, batch_id):
+    saved = budget.checkpoint(db, batch_id)
+    if not saved or saved["plan"].get("context", {}).get("workflow") != campaign.CONTEXT["workflow"]:
+        raise ValueError("Escolha uma campanha salva de Minha base.")
+    return saved
+
+
+def assets(db, batch_id):
+    return sorted({entry["symbol"] for entry in _plan(db, batch_id)["plan"]["jobs"]
+                   if catalog.batch_eligible(entry["robot"])})
+
+
+def _native_configuration(run):
+    metrics = run["metrics"]
+    if metrics.get("tester_configuration"):
+        return metrics["tester_configuration"]
+    raw = mql.read_text(Path(metrics["report"]))
+    report_hash = metrics.get("data_quality", {}).get("report_sha256")
+    if hashlib.sha256(raw.encode("utf-8")).hexdigest() != report_hash:
+        raise ValueError("O relatório diverge do hash gravado.")
+    return backtest.report_configuration(raw)
+
+
+def _cuts(start, end):
+    span = end - start
+    first, second = ((start + span * fraction).ceil("D") for fraction in (0.6, 0.8))
+    if not start < first < second < end:
+        raise ValueError("A janela precisa comportar procura, validação e reserva em datas distintas.")
+    return first, second
+
+
+def _candidate(entry, run, trades):
+    native = entry["kind"] == catalog.MQL5
+    metrics = run["metrics"]
+    identifier = run["run_id"]
+    if (run["robot_key"], run["symbol"], run["timeframe"]) != (entry["robot"], entry["symbol"], entry["timeframe"]):
+        raise ValueError("A execução gravada diverge do plano da campanha.")
+    start, end = pd.Timestamp(run["data_start"]), pd.Timestamp(run["data_end"])
+    execution = entry.get("execution", {})
+    currency = metrics.get("currency")
+    context = metrics.get("comparison_context") or {}
+    if native:
+        if (run["source"] != "strategy tester" or not metrics.get("cash_reconciled")
+                or (start, end) != (pd.Timestamp(entry["start"]), pd.Timestamp(entry["end"]))
+                or metrics.get("tester_model_code") != execution.get("model")):
+            raise ValueError("O Tester, a janela ou a conciliação de saldo divergem do plano.")
+        setup = _native_configuration(run)
+        received = (run.get("native_inputs") or {}).get("values")
+        parameters = received or setup.get("inputs")
+        if not parameters or (currency and setup.get("currency") and currency != setup["currency"]):
+            raise ValueError("Os parâmetros efetivos ou a moeda não conciliam com o relatório do Tester.")
+        origin = "recibo de parâmetros nativos" if received else "parâmetros do relatório MT5"
+        engine, model = "Strategy Tester", metrics["tester_model_code"]
+        manifest = entry.get("local_data_manifest_id")
+        currency = currency or setup.get("currency")
+        economic = (setup.get("leverage"),)
+    else:
+        if run["source"] != "backtest" or not run["data_manifest_id"] or run["data_manifest_id"] != entry.get("data_manifest_id"):
+            raise ValueError("A revisão dos dados Python diverge do plano.")
+        end = bar_end_in_source(end, run["timeframe"])
+        parameters, origin = run["params"], "configuração efetiva do backtest Python"
+        engine, model = "Python", "OHLCV"
+        manifest = run["data_manifest_id"]
+        economic = tuple(context.get(key) for key in ("external_cashflows", "risk_per_trade", "price_model"))
+    if not manifest:
+        raise ValueError("Falta a revisão local vinculada à tentativa.")
+    if "entry_calendar" in metrics:
+        parameters = dict(parameters, entry_calendar=metrics["entry_calendar"])
+    capital = float(metrics["initial_equity"])
+    if not math.isfinite(capital) or capital <= 0 or len(trades) != metrics.get("trades"):
+        raise ValueError("Capital inicial ou quantidade de operações não conciliados.")
+    currency = currency or "Moeda não declarada"
+    cut = _cuts(start, end)
+    trades = trades.copy()
+    if "entry_pattern" not in trades:
+        trades["entry_pattern"] = None
+    if trades.empty:
+        trades = trades.astype({"entry_time": "datetime64[ns]", "exit_time": "datetime64[ns]"})
+    if not trades.empty and (
+        trades[["entry_time", "exit_time", "pnl", "direction"]].isna().any().any()
+        or not trades["direction"].isin((1, -1)).all() or not trades["pnl"].map(math.isfinite).all()
+        or not trades["entry_time"].between(start, end, inclusive="left").all()
+        or not trades["exit_time"].between(start, end).all() or (trades["exit_time"] < trades["entry_time"]).any()
+        or not math.isclose(float(trades["pnl"].sum()), float(metrics["net_profit"]), abs_tol=.01)
+    ):
+        raise ValueError("O livro precisa conciliar horários de entrada, saída e resultado líquido.")
+    trades["segment"] = conditional_policy._label(trades, *cut)
+    source = metrics.get("source_fingerprint") or (metrics.get("execution_identity") or {}).get("code_sha256")
+    preset = run["params"].get("preset") or execution.get("preset") or "Padrão testado"
+    configuration = digest({"preset": preset, "parameters": parameters})
+    route = campaign_heatmap.configuration(parameters, native=native)
+    features = campaign_heatmap.describe(run, trades, route, native=native)
+    trades = trades.assign(**features)
+    candidate = dict(run_id=identifier, robot=entry["robot"], timeframe=entry["timeframe"], preset=preset,
+                     parameters=parameters, configuration_id=configuration,
+                     configuration=f"{preset} · {configuration[:8]}", route=route,
+                     input_source=origin, code_sha256=source, manifest_id=manifest,
+                     job_key=entry["key"], report_sha256=(metrics.get("data_quality") or {}).get("report_sha256"),
+                     trades=int(len(trades)), embargoed=int(trades["segment"].eq("embargo").sum()),
+                     full=conditional_policy._metrics(trades, capital),
+                     metrics={name: conditional_policy._metrics(trades[trades["segment"].eq(name)], capital)
+                              for name in PERIODS})
+    key = (engine, model, start, end, currency, capital, economic)
+    return key, candidate, trades[["run_id", "seq", "direction", "entry_time", "exit_time", "entry_pattern",
+                                    "pnl", "segment", *features]]
+
+
+def _rank(metrics):
+    return -metrics["net"], metrics["max_drawdown_pct"], -metrics["n"]
+
+
+def _positive(metrics, minimum):
+    return metrics["n"] >= minimum and metrics["net"] > 0
+
+
+def _static(candidates, minimum):
+    ranked = sorted(candidates, key=lambda item: (_rank(item["metrics"]["search"]), item["run_id"]))
+    leader = next((item for item in ranked if all(_positive(item["metrics"][name], minimum)
+                                                 for name in PERIODS[:2])), None)
+    observed = min((item for item in candidates if item["full"]["n"]),
+                   key=lambda item: (_rank(item["full"]), item["run_id"]), default=None)
+    return dict(ranking=[item["run_id"] for item in ranked], leader=leader and leader["run_id"],
+                historical_leader=observed and observed["run_id"],
+                status=("sem_candidato" if leader is None else
+                        "confirmado_na_reserva" if _positive(leader["metrics"]["holdout"], minimum) else
+                        "reprovado_na_reserva"))
+
+
+def _robot_views(robots, minimum):
+    result = {}
+    for robot, items in sorted(robots.items()):
+        timeframes = defaultdict(list)
+        for item in items:
+            timeframes[item["timeframe"]].append(item)
+        result[robot] = dict(**_static(items, minimum), by_timeframe={
+            timeframe: _static(trials, minimum) for timeframe, trials in timeframes.items()})
+    return result
+
+
+def _ultra(candidates, trades, baseline, minimum, capital):
+    """Seleção por contexto antes da reserva e replay único sobre o livro conciliado."""
+    frame = pd.concat(trades, ignore_index=True)
+    frame["weekday"] = frame["entry_time"].dt.dayofweek
+    frame["hour_start"] = frame["entry_time"].dt.hour // conditional_policy.PERIOD_HOURS * conditional_policy.PERIOD_HOURS
+    tagged = int(frame["entry_pattern"].notna().sum())
+    frame["entry_pattern"] = frame["entry_pattern"].fillna("")
+    dimensions = ["weekday", "hour_start", "direction", "entry_pattern"]
+    frame["context"] = list(zip(*(frame[key] for key in dimensions), strict=True))
+    segments = {name: frame[frame["segment"].eq(name)] for name in PERIODS}
+    columns = [*dimensions, "run_id"]
+    fit = {key: conditional_policy._metrics(part, capital)
+           for key, part in segments["search"].groupby(columns, sort=True) if len(part) >= minimum}
+    check = {key: conditional_policy._metrics(part, capital)
+             for key, part in segments["validation"].groupby(columns, sort=True)
+             if key in fit and _positive(fit[key], minimum) and len(part) >= minimum}
+    by_context = defaultdict(list)
+    for key, result in check.items():
+        if _positive(result, minimum):
+            by_context[key[:-1]].append((key[-1], fit[key], result))
+    rules, priorities = [], {}
+    setups = {item["run_id"]: item for item in candidates}
+    for context, items in sorted(by_context.items()):
+        selected = sorted(items, key=lambda item: (_rank(item[1]), item[0]))[:conditional_policy.TOP_SETUPS]
+        priorities[context] = {run_id: index for index, (run_id, _, _) in enumerate(selected)}
+        weekday, hour, direction, pattern = context
+        rules.append(dict(weekday=int(weekday), hour_start=int(hour), direction=int(direction),
+                          entry_pattern=pattern or None, options=[
+            dict(run_id=run_id, search=search, validation=validation, route=setups[run_id]["route"])
+            for run_id, search, validation in selected]))
+    # A chave de ordenação passa a identificar a combinação completa, inclusive o timeframe e o preset.
+    frame["robot_key"] = frame["run_id"]
+    results = {}
+    for name in PERIODS:
+        part = frame[frame["segment"].eq(name)]
+        allowed = [priorities.get(row.context, {}).get(row.run_id) for row in part.itertuples(index=False)]
+        replay = conditional_policy._walk(part, lambda row: priorities.get(row.context, {}).get(row.run_id))
+        n_allowed = sum(value is not None for value in allowed)
+        results[name] = dict(**conditional_policy._metrics(replay, capital),
+                             blocked_by_context=int(len(part) - n_allowed),
+                             blocked_by_overlap=int(n_allowed - len(replay)))
+        if name == "holdout":
+            evidence = {key: conditional_policy._metrics(rows, capital)
+                        for key, rows in replay.groupby(["context", "run_id"], sort=False)}
+            for rule in rules:
+                context = (rule["weekday"], rule["hour_start"], rule["direction"], rule["entry_pattern"] or "")
+                for option in rule["options"]:
+                    option["holdout"] = evidence.get((context, option["run_id"])) or conditional_policy._metrics(
+                        replay.iloc[:0], capital)
+    holdout = results["holdout"]
+    reference = next((item["metrics"]["holdout"] for item in candidates if item["run_id"] == baseline), None)
+    reasons = []
+    if len({item["robot"] for item in candidates}) < 2:
+        reasons.append("O Ultra exige dados comparáveis de pelo menos dois robôs.")
+    if not rules:
+        reasons.append("Nenhum contexto teve amostra e resultado positivo na procura e na validação.")
+    if any(not _positive(results[name], minimum) or
+           not profit_factor.passes(results[name]["profit_factor"], conditional_policy.MIN_PROFIT_FACTOR)
+           for name in PERIODS[1:]):
+        reasons.append("A carteira não atingiu a amostra, o lucro e o piso de fator de lucro na validação e na reserva.")
+    if reference is None or holdout["net"] <= reference["net"] or holdout["max_drawdown_pct"] > reference["max_drawdown_pct"]:
+        reasons.append("Na reserva a carteira precisa superar a referência estática sem elevar sua queda máxima.")
+    return dict(status="pesquisa_confirmada" if not reasons else "sem_ultra_confirmado", reasons=reasons,
+                rules=rules, measures=results, static_baseline=baseline, period_hours=conditional_policy.PERIOD_HOURS,
+                fallback="bloquear_novas_entradas", pattern_coverage=dict(tagged=tagged, total=int(len(frame))),
+                basis="operações isoladas com custos gravados e uma posição por vez no replay",
+                max_open_positions=1, activation_authorized=False)
+
+
+def build(db, config, batch_id, symbol):
+    saved = _plan(db, batch_id)
+    asset_entries = [entry for entry in saved["plan"]["jobs"] if entry["symbol"] == symbol]
+    entries = [entry for entry in asset_entries if catalog.batch_eligible(entry["robot"])]
+    if not entries:
+        raise ValueError("Este ativo não consta na campanha selecionada.")
+    eligible = sum(not entry.get("preparation_error") for entry in entries)
+    heads = {row["job_key"]: row for row in saved["jobs"]}
+    coverage, populated, groups = Counter(), {}, defaultdict(list)
+    excluded = []
+    for entry in entries:
+        head = heads.get(entry["key"], {})
+        if entry.get("preparation_error") or head.get("status") != "completed":
+            state = "bloqueado" if entry.get("preparation_error") else head.get("status", "pendente")
+            coverage[state] += 1
+            continue
+        coverage["concluído"] += 1
+        populated[head["run_id"]] = entry
+    minimum = max(1, aggregate.min_trades(config))
+    ids = list(populated)
+    for offset in range(0, len(ids), CHUNK_SIZE):
+        chunk = ids[offset:offset + CHUNK_SIZE]
+        runs = {run["run_id"]: run for run in store.load_runs(db, run_ids=chunk, summary=True)}
+        book = ledger.load(db, run_ids=chunk)
+        parts = dict(tuple(book.groupby("run_id"))) if not book.empty else {}
+        for ident in chunk:
+            entry = populated[ident]
+            try:
+                scope, candidate, trades = _candidate(entry, runs[ident], parts.get(ident, book.iloc[:0]))
+            except (KeyError, OSError, TypeError, ValueError, OverflowError) as error:
+                excluded.append(dict(run_id=ident, robot=entry["robot"], timeframe=entry["timeframe"], reason=str(error)))
+                continue
+            groups[scope].append((candidate, trades))
+    views = []
+    for scope, pairs in sorted(groups.items(), key=lambda item: (-len(item[1]), str(item[0]))):
+        engine, model, start, end, currency, capital, economic = scope
+        candidates, trades = zip(*pairs, strict=True)
+        robots = defaultdict(list)
+        for candidate in candidates:
+            robots[candidate["robot"]].append(candidate)
+        asset = _static(candidates, minimum)
+        ultra = _ultra(candidates, trades, asset["leader"], minimum, capital)
+        if (currency == "Moeda não declarada" or coverage["concluído"] != eligible
+                or len(candidates) < coverage["concluído"]):
+            ultra["status"] = "sem_ultra_confirmado"
+            ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
+        views.append(dict(engine=engine, model=model, start=start.isoformat(), end=end.isoformat(),
+                          cut_points=[point.isoformat() for point in _cuts(start, end)], currency=currency,
+                          initial_equity=capital, leverage=economic[0] if engine == "Strategy Tester" else None,
+                          candidates=list(candidates),
+                          heatmaps=campaign_heatmap.build(candidates, trades, minimum),
+                          by_robot=_robot_views(robots, minimum),
+                          by_asset=asset, ultra=ultra))
+    report = dict(schema=SCHEMA, batch_id=batch_id, plan_signature=saved["plan"]["signature"], asset=symbol,
+                  coverage=dict(coverage), planned=len(entries), planned_robots=sorted({row["robot"] for row in entries}),
+                  min_trades_per_segment=minimum, selection_basis="resultado líquido e queda na procura",
+                  eligible=eligible, excluded_manual=len(asset_entries) - len(entries),
+                  excluded=excluded, groups=views, activation_authorized=False)
+    return dict(report, sha256=digest(report))
+
+
+def write(output, report):
+    ultra_market_preset.write(output, report)

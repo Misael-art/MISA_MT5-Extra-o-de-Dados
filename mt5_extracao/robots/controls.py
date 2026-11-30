@@ -11,6 +11,16 @@ from . import catalog, contract
 DEFAULT_PRESET = "Padrão do código"
 
 
+def tester_identity(mt5):
+    """Conta do Tester, sem autorização de PLAY nem leitura da carteira."""
+    terminal, account = (mt5.terminal_info(), mt5.account_info()) if mt5 is not None else (None, None)
+    if not terminal or not terminal.connected or not account:
+        raise ValueError("Conecte o MT5 a uma conta DEMO antes de abrir o Strategy Tester.")
+    if getattr(account, "trade_mode", None) != 0 or not account.login or not account.server:
+        raise ValueError("O Strategy Tester do aplicativo exige uma conta DEMO identificada.")
+    return {"login": int(account.login), "server": str(account.server), "demo": True}
+
+
 def account_identity(mt5):
     """Leitura fresca; modo desconhecido/contest e carteiras ilegíveis não viram conta REAL."""
     terminal, account = mt5.terminal_info(), mt5.account_info()
@@ -88,6 +98,8 @@ def _canonical(value):
 def matching_runs(robot, symbol, timeframe, preset=None):
     """Mesmo código e parâmetros efetivos; nunca aprovar outro preset ou teste parcial/cancelado."""
     expected = effective_values(robot, preset)
+    from .input_presets import calendar_for
+    calendar = calendar_for(robot, preset)
     fingerprint = catalog.fingerprint(robot)
     export = contract.input_name(robot, "export_trades") or "InpExportTrades"
     result = []
@@ -106,6 +118,8 @@ def matching_runs(robot, symbol, timeframe, preset=None):
         used = run.get("params") or {}
         # Nome mais valores: presets distintos não herdam elegibilidade um do outro.
         if (used.get("preset") or "") != (preset or ""):
+            continue
+        if m.get("entry_calendar") != (calendar.to_dict() if calendar is not None else None):
             continue
         if any(k not in expected and k not in ("preset", export) and not k.startswith("__") for k in used):
             continue
@@ -168,12 +182,16 @@ def risk_budget(robot, preset=None, account=None):
 
 
 def context_digest(robot, symbol, timeframe, preset, account, run):
+    from .input_presets import calendar_for
+    calendar = calendar_for(robot, preset)
     values = {"robot": robot.key, "source": catalog.fingerprint(robot), "values": effective_values(robot, preset),
               "preset": preset or "", "symbol": symbol, "timeframe": timeframe,
               "login": (account or {}).get("login"), "server": (account or {}).get("server"),
               "demo": (account or {}).get("demo"), "currency": (account or {}).get("currency"),
               "balance": (account or {}).get("balance"), "portfolio": (account or {}).get("portfolio_signature"),
               "run": (run or {}).get("run_id")}
+    if calendar is not None:
+        values["entry_calendar"] = calendar.to_dict()
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 

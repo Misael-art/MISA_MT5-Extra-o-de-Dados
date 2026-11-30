@@ -88,6 +88,8 @@ def preview(db, config, robot, symbol=None, *, symbols=None, all_symbols=False, 
     O histórico do Tester é distinto dos snapshots locais e não ganha revisão
     congelada por esta prévia. Seu modelo e eventual download ficam explícitos.
     """
+    if not catalog.batch_eligible(robot.key):
+        raise ValueError(catalog.MANUAL_BATCH_REASON)
     if db is None or getattr(db, "engine", None) is None:
         raise ValueError("Base indisponível; conecte a base antes de preparar o plano.")
     selected = _symbols(db, symbol, symbols, all_symbols)

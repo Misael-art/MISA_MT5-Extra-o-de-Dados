@@ -245,6 +245,9 @@ class RobotsPanel:
         regimes = sorted({r.regime for r in items if r.regime})
         self.filters["regime"][1].configure(values=(ALL,) + tuple(regimes))
         self.render()
+        inventory = getattr(self.ui, "inventory_panel", None)
+        if inventory is not None:
+            inventory.refresh_experts()
 
     def _matches(self, robot):
         text = self.search_var.get().strip().lower()

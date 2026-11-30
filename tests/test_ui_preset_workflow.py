@@ -102,6 +102,7 @@ def test_execution_registered_for_existing_stop_and_zero_activity_is_not_accepta
     view.backtest.invoke()
     assert view.execution is not None,view.status.get()
     assert view.controller.sessions[view.robot.key] is view.execution.session
+    assert view.execution.session.read_account == view.controller._tester_account
     assert view.execution.status=="contract_only",view.execution.error
     assert "nenhum negócio" in view.result.get() and not view.last_evidence["functional_cycle"]
     assert len(view.inputs.get_children())==10

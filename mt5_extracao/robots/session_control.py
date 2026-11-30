@@ -80,9 +80,9 @@ def closure(rows):
                 preserved_foreign=dict(positions=last["foreign_positions"], orders=last["foreign_orders"]))
 
 
-def prelude():
+def prelude(calendar=None):
     """MQL antes do include do Expert: estado e portão de abertura que redefine OrderSend."""
-    return '''
+    code = '''
 int MT5X_CtlState=0;            // 0 livre, 1 pausado, 2 liquidando
 long MT5X_CtlSeq=0, MT5X_CtlFlattenSeq=0;
 int MT5X_CtlAttempts=0;
@@ -136,6 +136,12 @@ bool MT5X_OrderSendAsync(const MqlTradeRequest &request,MqlTradeResult &result) 
 #define OrderSendAsync MT5X_OrderSendAsync
 #define OrderCheck MT5X_OrderCheck
 '''
+    if calendar is not None:
+        code = calendar.mql_gate() + code.replace(
+            "MT5X_CtlState!=0 && MT5X_CtlIsOpening(request)",
+            "MT5X_CtlIsOpening(request) && (MT5X_CtlState!=0 || !MT5X_CalendarAllows())").replace(
+            '"MT5X sessao pausada"', 'MT5X_CtlState!=0 ? "MT5X sessao pausada" : "MT5X fora do calendario de entradas"')
+    return code
 
 
 def source(session_id, magic_expr, *, tester_queue=False):

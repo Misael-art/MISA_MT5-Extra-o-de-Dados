@@ -47,6 +47,8 @@ def compatibility(composition, *, backend="python"):
         supported["protection"].add("stepped_points_v1")
     problems = [Problem(slot, f"modo {data[slot]['mode']} sem adaptador Python; use {mode} ou aguarde a capacidade.")
                 for slot, mode in BASE_MODES.items() if data[slot]["mode"] not in supported[slot]]
+    if "entry_calendar" in data:
+        problems.append(Problem("entry_calendar", "O calendário adicional requer execução do pacote no Strategy Tester."))
     if data["strategy"]["key"] == "pullback":
         problems.append(Problem("partial_exit_plan", "Pullback legado usa parcial ainda não qualificada (T19.57); "
                                                     "o novo adaptador não libera esse modo até corrigir confirmação/BE."))

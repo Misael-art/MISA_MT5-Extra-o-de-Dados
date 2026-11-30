@@ -41,6 +41,32 @@ def cell(m, robot, symbol, tf):
     return next(c for c in m["cells"] if (c["robot"], c["symbol"], c["timeframe"]) == (robot.key, symbol, tf))
 
 
+def test_macro_uses_latest_backtest_and_calendar_opening_with_distinct_weights(env):
+    from mt5_extracao.trade_analytics import ledger
+
+    db, (first, second, third) = env
+    run(db, first, "EURUSD", "H1", 900, when="2025-12-31 10:00:00")
+    latest = run(db, first, "EURUSD", "H1", 100, currency="USD")
+    run(db, second, "EURUSD", "H1", 300)
+    run(db, first, "EURUSD", "M15", 800)
+    run(db, third, "EURUSD", "M15", 500, trades=4)
+    ledger.save_trades(db, latest["run_id"], [
+        dict(entry_time="2025-06-05 00:30", exit_time="2025-06-05 12:00", direction=1, pnl=20),
+        dict(entry_time="2025-06-05 00:40", exit_time="2025-06-05 13:00", direction=1, pnl=-20),
+        dict(exit_time="2025-06-05 13:00", pnl=100),
+    ])
+    macro = matrix.build(db, None, [first, second, third])["macro"]["EURUSD"]
+    assert macro["tested"] == 4 and len(macro["exploratory"]) == 1
+    ultra = macro["ultra"]
+    assert ultra["name"] == "Ultra Preset 2"
+    assert ultra["triggers"] == 3 and ultra["activation_authorized"] is False
+    assert ultra["equal_timeframe"] == pytest.approx(.05)
+    assert ultra["equal_trigger"] == pytest.approx(.04)
+    assert macro["calendar"] == [[latest["run_id"], "2025-06-05", 0, 3, 0., 2]]
+    overlap, = ultra["observed_overlap"]
+    assert overlap["peak_open"] == 2 and overlap["entries_with_overlap"] == 1
+
+
 def test_inventory_timeframes_and_what_is_missing(env):
     db, robots = env
     m = matrix.build(db, None, robots)

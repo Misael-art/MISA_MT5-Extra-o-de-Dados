@@ -82,24 +82,27 @@ class BacktestDialog:
             ttk.Label(inner, text="Nenhum robô no catálogo. Importe um na aba Robôs.", style="Muted.TLabel").pack(
                 anchor="w", padx=4, pady=8)
         for robot in self.robots:
-            var = tk.BooleanVar(value=self.campaign)
+            eligible = catalog.batch_eligible(robot.key)
+            var = tk.BooleanVar(value=self.campaign and eligible)
             self.vars[robot.key] = var
-            ttk.Checkbutton(inner, text=f"{robot.name}  ({robot.kind_label})", variable=var, style="Surface.TCheckbutton",
-                            command=self._update).pack(anchor="w", padx=4, pady=1)
+            label = f"{robot.name}  ({robot.kind_label})" + ("" if eligible else " · Operação manual")
+            ttk.Checkbutton(inner, text=label, variable=var, style="Surface.TCheckbutton", command=self._update,
+                            state="normal" if eligible else "disabled").pack(anchor="w", padx=4, pady=1)
         self._update()
 
     def set_all(self, value):
-        for var in self.vars.values():
-            var.set(value)
+        for key, var in self.vars.items():
+            var.set(value and catalog.batch_eligible(key))
         self._update()
 
     def chosen(self):
-        return [robot for robot in self.robots if self.vars[robot.key].get()]
+        return [robot for robot in self.robots if catalog.batch_eligible(robot.key) and self.vars[robot.key].get()]
 
     @staticmethod
     def pairs(robots, series, *, include_incompatible=False):
         return [(robot, item) for item in series for robot in robots
-                if include_incompatible or robot.kind != catalog.MQL5 or timeframes.parse(item["timeframe"]) is not None]
+                if catalog.batch_eligible(robot.key) and
+                (include_incompatible or robot.kind != catalog.MQL5 or timeframes.parse(item["timeframe"]) is not None)]
 
     def scoped_series(self):
         selected = self.series

@@ -47,12 +47,17 @@ def _replace(source, old, new):
     return source.replace(old, new)
 
 
-def _engine(source, index, local_risk=False):
+def _engine(source, index, local_risk=False, timeframe=None):
+    admission = "   if(reason==\"\") reason=Ultra7Admission(tick);\n" if timeframe else ""
+    if timeframe:
+        if source.count("PERIOD_CURRENT") != 3:
+            raise ValueError("O motor nativo mudou a leitura do timeframe do gatilho.")
+        source = source.replace("PERIOD_CURRENT", f"PERIOD_{timeframe}")
     patches = (
         ('#include "HDK_StrategyObservation.mqh"', f'#include "portfolio_observation_{index}.mqh"'),
         ("double sl_dist = buy", "UltraEntryLevels(InpMagicNumber, buy, price, stop, target);\n   double sl_dist = buy"),
         ('   if(reason != "")\n   {\n#ifdef HDK_STRATEGY_OBSERVE_ENTRIES',
-         '   if(reason=="" && UltraReconcile(reason))\n'
+         admission + '   if(reason=="" && UltraReconcile(reason))\n'
          '      g_exec.EntryIntent(g_episode>0 ? "consensus:"+IntegerToString(g_episode) : '
          'IntegerToString(g_last_bar)+":"+side,g_last_bar,reason);\n'
          '   if(reason != "")\n   {\n#ifdef HDK_STRATEGY_OBSERVE_ENTRIES'),
@@ -163,7 +168,7 @@ class _Sources:
             self.write(installed, self.includes(source, relative, installed))
         return installed
 
-    def owner(self, index, key, pattern, edits, frozen, *, portable=False, rule=None):
+    def owner(self, index, key, pattern, edits, frozen, *, portable=False, rule=None, route=None):
         origin = PurePosixPath(f"Experts/HADOUKEN/Estrategias/HDK_{MARKET_NATIVE.get(key, 'Pattern')}.mq5")
         if key == "s09_reference":
             origin = PurePosixPath("Experts/HADOUKEN/Estrategias/HDK_S09_Referencia.mq5")
@@ -188,11 +193,19 @@ class _Sources:
             name = MARKET_NATIVE[key]
             origin = PurePosixPath(f"Experts/HADOUKEN/Estrategias/HDK_{name}/HDK_{name}.mq5")
             source = self.read(origin)
-        if key == "bb_rsi":
+        if key == "bb_rsi" and route is None:
             source = _bollinger_boundaries(source)
-        if key == "squeeze":
+        if key == "squeeze" and route is None:
             source = _squeeze_momentum(source)
         overrides = {"InpRiskPct": RISK_PCT}
+        timeframe = None
+        if route is not None:
+            timeframe = route["timeframe"]
+            declared = {match[2] for match in _INPUT.finditer(source)}
+            if declared != route["inputs"].keys() or re.search(r"\b(_Period|PERIOD_CURRENT)\b", source):
+                raise ValueError(f"{key}/{timeframe}: contrato nativo divergente dos inputs do Tester.")
+            overrides = dict(route["inputs"], InpMagicNumber=str(route["magic"]), InpRiskPct=route["risk_pct"],
+                             InpExportTrades="false")
         if key == "vwap_bands":
             overrides.update(InpEntryBandPct="0.04", InpTargetBandPct="0.02", InpVolumeSource="1")
         overrides.update(edits)
@@ -233,7 +246,7 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
 }
 """
         self.write(observation, _qualified(obs, index))
-        engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index, bool(rule and rule.get("risk")))
+        engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index, bool(rule and rule.get("risk")), timeframe)
         self.write(engine, _qualified(self.includes(engine_text, _ENGINE, engine), index))
         slot = PurePosixPath(f"owner_{index}.mqh")
         if key == "vwap_bands":
@@ -249,7 +262,11 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
             policy["pattern"] = pattern
         if rule:
             policy["owner_rules"] = rule
-        return dict(key=key, magic=magic, priority=index, **policy, preset_sha256=digest([key, policy]),
+        identity = key
+        if route is not None:
+            identity = f"{key}:{timeframe}"
+            policy.update(timeframe=timeframe, run_id=route["run_id"])
+        return dict(key=identity, magic=magic, priority=index, **policy, preset_sha256=digest([identity, policy]),
                     inputs_sha256=digest(policy), reference=("analytics.pattern_engine" if pattern else str(origin)),
                     include=str(slot))
 
@@ -318,7 +335,8 @@ def _local_source(slots, sources):
     sources.write(PurePosixPath("owner_risk.mqh"), template.substitute(cases="\n".join(cases)))
 
 
-def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, frozen=None, portable=False, owner_rules=None):
+def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, frozen=None, portable=False,
+            owner_rules=None, ultra7=None):
     market = market_contract(manifest)
     roots = [path for path in library_dirs(config) if (path / "Include" / _ENGINE).is_file()]
     if len(roots) != 1:
@@ -335,7 +353,8 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
         pattern = dict(pattern, definition=body)
     available = (*MARKET_NATIVE, *((MARKET_PATTERN,) if pattern is not None else ()))
     keys = available if strategies is None else tuple(strategies)
-    if not keys or len(keys) != len(set(keys)) or set(keys) - set(available) or (pattern and MARKET_PATTERN not in keys):
+    if ultra7 is None and (not keys or len(keys) != len(set(keys)) or set(keys) - set(available)
+                          or (pattern and MARKET_PATTERN not in keys)):
         raise ValueError("Selecione estratégias de carteira distintas e disponíveis no catálogo.")
     if set(edits) - set(keys):
         raise ValueError("parameters: há edição para um módulo fora da seleção.")
@@ -355,6 +374,9 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
     slots = [sources.owner(i, key, pattern if key == MARKET_PATTERN else None, edits.get(key, {}),
                            frozen[i]["inputs"] if frozen is not None else None, portable=portable,
                            rule=owner_rules.get(key)) for i, key in enumerate(keys)]
+    if ultra7 is not None:
+        slots = [sources.owner(i, route["strategy"], None, {}, None, route=route)
+                 for i, route in enumerate(ultra7["routes"])]
     if len({row["magic"] for row in slots}) != len(slots):
         raise ValueError("Há proprietários duplicados na carteira.")
     template_path = _TEMPLATES / "UltraMarketPortfolio.mq5.tmpl"
@@ -363,18 +385,23 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
         market = compatibility(market)
     closure = digest({"reference": sources.originals, "generated": sources.files, "host_template": _sha(template_path)})
     profile = dict(market=market, modules=slots, source_closure_sha256=closure,
-                   canonical_files=sources.originals, portfolio_cap_pct=CAP_PCT)
+                   canonical_files=sources.originals, portfolio_cap_pct=CAP_PCT if ultra7 is None else ultra7["cap_pct"])
     return profile, sources, safety
 
 
 def export(config, snapshot, destination, *, attempt, strategies=None, pattern=None, preset=None, manifest=None,
-           successor=None, switch_at=None, restore_at=None, policy_inbox=False):
+           successor=None, switch_at=None, restore_at=None, policy_inbox=False, ultra7=None, filter_hours=False):
     from ..laboratory import ultra_market_preset
     from . import ultra_market_revision
 
     manifest = ultra_market.verify(snapshot) if manifest is None else manifest
     if not re.fullmatch(r"[a-f0-9]{32}", attempt):
         raise ValueError("attempt: identificador inválido para a carteira.")
+    if ultra7 is not None:
+        from ..laboratory import ultra_market_ultra7
+        if any(arg is not None for arg in (strategies, pattern, preset, successor, switch_at, restore_at)) or policy_inbox:
+            raise ValueError("Ultra 7 usa somente sua política congelada para os dois passes.")
+        ultra_market_ultra7.check_reserve(ultra7, manifest)
     if preset is not None and (strategies is not None or pattern is not None):
         raise ValueError("preset: não combine preset congelado com seleção de módulos ou hipótese.")
     if ((successor is None) != (switch_at is None)) or (successor is not None and preset is None) or (
@@ -382,7 +409,12 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
         raise ValueError("successor/switch_at_msc: informe a política inicial, o sucessor e o tick da troca.")
     destination = Path(destination)
     portable = False
-    if preset is None:
+    if ultra7 is not None:
+        profile, sources, safety = resolve(config, manifest, strategies=[], pattern=None, edits={},
+                                           workspace=destination.parent, ultra7=ultra7)
+        preset = dict(schema=ultra7["schema"], version=1, profile=profile, policy=ultra7)
+        preset["preset_sha256"] = digest(preset)
+    elif preset is None:
         profile, sources, safety = resolve(config, manifest, strategies=strategies, pattern=pattern, edits={},
                                            workspace=destination.parent)
         preset = ultra_market_preset.seal(profile, parameters={}, previous=None)
@@ -463,6 +495,22 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
                                f'      stop=price-(buy?1:-1)*{inputs["InpStopPoints"]}*_Point;\n'
                                f'      target=price+(buy?1:-1)*{inputs["InpTargetPoints"]}*_Point;\n   }}')
     host = (_TEMPLATES / "UltraMarketPortfolio.mq5.tmpl").read_text(encoding="utf-8")
+    if ultra7 is not None:
+        policy = ultra_market_ultra7.native_policy(ultra7)
+        path = PurePosixPath("ultra7_policy.mqh")
+        sources.write(path, policy)
+        closure = digest([closure, sources.files[str(path)]])
+        host = _replace(host, 'const string UltraManifest="$manifest", UltraBinding="$binding", UltraClosure="$closure";',
+                        'input string UltraBinding="";\nconst string UltraManifest="$manifest", UltraClosure="$closure";')
+        host = _replace(host, "bool UltraReconcile", '#include "ultra7_policy.mqh"\n\nbool UltraReconcile')
+        host = _replace(host, "$init", '   if(StringLen(UltraBinding)!=64) return INIT_PARAMETERS_INCORRECT;\n'
+                        '   Ultra7PrintPolicy();\n$init')
+        host = _replace(host, "$ticks", "$ticks\n   Ultra7SampleMargin();")
+        host = _replace(host, '   PrintFormat("%sENTRY|', '   Ultra7SampleMargin();\n   PrintFormat("%sENTRY|')
+        host = _replace(host, '   PrintFormat("%sFINAL|', '   Ultra7PrintMargin();\n   PrintFormat("%sFINAL|')
+        execution.update(ultra7=dict(filter_hours=filter_hours, hours=ultra7["hours"],
+                                    max_spread_points=ultra7["max_spread_points"], plan_sha256=digest(ultra7),
+                                    deposit_cents=100000, leverage=manifest["account"]["leverage"]))
     if delivery:
         helpers, declarations, ticks = delivery
         includes = [helpers, *includes, *declarations]
@@ -493,7 +541,8 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
                 preset=preset, preset_sha256=preset["preset_sha256"], preset_version=preset["version"],
                 source_sha256=sources.files[destination.name], source_closure_sha256=closure,
                 source_files=sources.files, canonical_files=sources.originals, slots=slots, orders=True,
-                slot_risk_pct=float(RISK_PCT), portfolio_cap_pct=float(CAP_PCT),
+                slot_risk_pct=float(RISK_PCT if ultra7 is None else ultra7["risk_pct"]),
+                portfolio_cap_pct=float(profile["portfolio_cap_pct"]),
                 window=window,
                 tape=f"MT5XUltraMarket_{binding}.bin", **execution)
 

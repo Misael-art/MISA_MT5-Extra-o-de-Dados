@@ -677,6 +677,7 @@ outros itens do plano. O WIP e os dados/backups do proprietário foram preservad
 | T16.13 | Laboratório: auditoria de código/base e especificação das quatro frentes (exposição, fidelidade de ticks, recuperação condicional, coesão com o Ultra) em `docs/propostas/ANALYTICS_OPERACOES.md` §11.9–11.13 | T16.12 | ✅ documental (10/11/2026); auditoria do vídeo e confronto com o Tester pendentes |
 | T16.14 | Laboratório: classe de fidelidade A–E e auditoria da sequência de ticks (`analytics/tick_fidelity.py`, `mt5x trades fidelity`) | T20.6 | Auditoria v2 em revisão na PR304, com diagnóstico de flags/seq/point inválidos e certificação intrabarra condicionada à auditoria. Regressões Linux aprovadas. CI da ponta e QA CLI/GUI específicos pendentes |
 | T16.15 | Laboratório: recuperação condicional H1–H4/H6 no motor, sinais causais de reversão, excursões e exposição por caso, estudo pareado com parecer (`mt5x trades recovery`) | T16.8, T16.14 | ✅ concluída no Linux (só estudo; launcher em base de QA); no host: amostra insuficiente ou reprovada, nenhum modo aprovado; H7 e margem não modeladas |
+| T16.16 | Laboratório: melhor preset por robô e timeframe, melhor preset por ativo e Ultra Preset a partir da campanha | T11.2, T16.4, T19.52a | [Contrato das três visões](#t1616--presets-da-campanha) |
 | T19.52a | Ultra, primeiro recorte de estudo: política condicional sobre o livro com posição única e piso de fator de lucro 2 na validação e na reserva (`presets/conditional_policy.py`, `mt5x trades router`) | T16.4; contrato de T19.52 | ✅ recorte de estudo no Linux; no host: sem candidato elegível; não gera `.set` nem substitui T19.52–54 |
 | T17.1 | Sistema visual: tokens, tipografia, temas e contraste mensurável | F7 | ✅ concluída no Linux; Windows pendente |
 | T17.2 | Componentes de apresentação reutilizáveis, extraídos de usos reais | T17.1 | ✅ concluída no Linux; Windows pendente |
@@ -4140,6 +4141,60 @@ Convivência: o pacote é `mt5_extracao/trade_analytics/` e o comando `mt5x trad
 `mt5x analytics` já estão reservados para a Fase 13 (contexto do mercado, sem PnL). O livro de operações
 `_trade_ledger` é o mesmo da T12.6A. Martingale e grid seguem proibidos em robô real pela bateria; no Laboratório o
 martingale só aparece para robô que o suporta, com as travas de segurança dele.
+
+### T16.16 — Presets da campanha
+
+Abra **Presets no Laboratório** na prévia de **Minha base**, ou use **Presets da campanha** no Laboratório.
+Escolha o ativo e o grupo comparável. Cada grupo usa uma janela, motor, capital e moeda comuns. O relatório
+guarda os vínculos com os testes concluídos, as revisões dos dados e os parâmetros efetivamente usados.
+O HDK_HADOUKEN_Painel é de operação manual e fica indisponível na seleção e na execução em lote.
+
+**Minha base** mostra uma linha por ativo, com ticks extraídos, volume médio, status, seleção e as colunas dos
+Experts. O botão **+** no cabeçalho do Expert revela o retorno do backtest mais recente por timeframe.
+**Dashboard do ativo** abre as campanhas salvas do ativo selecionado diretamente no mapa de calor.
+
+- **Melhor preset por robô** mostra a escolha para cada robô e a seleção de configuração por timeframe.
+- **Melhor preset por ativo** compara os robôs, timeframes e configurações disponíveis no mesmo grupo.
+- **Ultra Preset** aprende regras de dia da semana, faixa de quatro horas, direção e padrão gravado em
+  `entry_pattern`. Cada regra indica Expert, timeframe, configuração e suas evidências na validação e na reserva.
+  A simulação mantém uma posição por vez e mede os vetos por sobreposição ou falta de regra.
+- **Mapa de calor** cruza os dias da semana com horário, Expert, timeframe, configuração, direção, padrão,
+  gradiente linear, trailing stop, ordem direta, alvo, stop-limit e motivo de saída. Cada célula identifica o
+  backtest escolhido antes da reserva, com prioridade para amostra e lucro na procura e na validação.
+  O seletor mostra histórico, procura, validação e reserva para a mesma escolha. Resultado líquido,
+  resultado por operação, operações lucrativas e tamanho da amostra são consultáveis na célula.
+
+As escolhas usam resultado líquido e queda máxima na procura, com 60% do intervalo para procura e dois
+trechos cronológicos de 20% para validação e reserva. Operações que atravessam um corte não entram na seleção.
+A reserva registra a confirmação sem trocar o candidato. No Ultra, ela também compara lucro e queda máxima com
+a referência estática. Horários usam o relógio gravado no livro. Rótulos de padrão ausentes aparecem na cobertura.
+O registro de ordem nativa cruza o negócio de entrada do CSV com a ordem do relatório conferido por hash. O
+mapa distingue observação por operação, parâmetro configurado e ausência de registro. Motivos de saída e ações
+observadas depois da entrada servem à análise descritiva. O Ultra seleciona configurações e condições conhecíveis
+na entrada, com as regras congeladas antes da reserva. A comparação cobre as configurações efetivamente testadas.
+
+O [Ultra Preset do EURUSD no Tester](ultra-preset-painel.md#backtest-conjunto-do-ultra-preset-no-eurusd)
+tem um executor conjunto para os 14 gatilhos em hedge, com o mesmo Expert em dois passes na mesma fita de reserva.
+A geração usa os parâmetros dos backtests nativos e a comparação registra o efeito do filtro horário.
+A geração foi conferida com os 14 testes gravados. Falta a prova nativa em uma fita posterior ao fim da seleção.
+**Exportar as três visões** produz um JSON de pesquisa com hash. A ativação operacional depende de validação do
+executor com a carteira e o risco em conjunto.
+
+**Presets do robô e Replay.** Em **Robôs → Preset → Criar preset**, um Expert com fonte pode salvar os
+inputs que expõe, agrupados conforme o código, sem reescrever o padrão. Nos perfis com pacote nativo, use
+**Salvar como Manual** e edite as regras do perfil. Os dois editores permitem faixas de horário, dias da
+semana e dias do mês no relógio da corretora. Uma janela que cruza meia-noite usa a data de sua abertura.
+O calendário controla novas solicitações de entrada enviadas pelo Expert. A gestão das posições e das
+ordens já colocadas segue o próprio Expert. O calendário adicional acompanha o pacote e o executor do App.
+O Replay consulta uma conta DEMO conectada e inclui a identidade no INI privado do Tester.
+
+**Evidência por operação.** O livro recebe `linear_gradient_applied` e `trailing_stop_applied` com três
+estados. O motor de re-simulação grava o nível realmente preenchido e o stop efetivamente movido. No
+Tester, o wrapper observa o trailing confirmado pelo caminho do HADOUKEN. Um produtor de gradiente pode
+chamar `MT5X_RecordLinearGradientFill(deal)` sob `MT5X_OPERATION_OBSERVER` em fills de entrada pertencentes
+ao gradiente. O exportador reconcilia o negócio com símbolo, magic e posição. O indicador de cobertura
+`MT5X_OPERATION_LINEAR_GRADIENT_COMPLETE` cabe ao produtor que observa todos os próprios níveis.
+O mapa separa aplicação, configuração sem aplicação e falta de registro em livros antigos ou sem cobertura.
 
 ## Fase 17 — Modernização visual do mt5x
 

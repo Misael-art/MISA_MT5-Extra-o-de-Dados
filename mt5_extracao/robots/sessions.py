@@ -254,14 +254,15 @@ def prepare(config, robot, directory, symbol, *, require_source=True, check=None
 
 def telemetry_source(robot, filename, account=None, trades_filename=None, lease_filename=None, common_namespace=None,
                      input_receipt=None, chart_control=None, runtime_binding=None, session_control=None,
-                     control_queue_once=False):
+                     control_queue_once=False, entry_calendar=None):
     """Preserva timers da estratégia; em conta, cria heartbeat próprio quando ela não usa timer.
 
     `session_control` (id da sessão) acrescenta o canal de pausa/liquidação por arquivo de `session_control`.
     """
     import re
-    source_graph = "\n".join(mql.read_text(Path(p)) for p in dict.fromkeys([robot.path] + robot.files)
-                             if Path(p).suffix.lower() in (".mq5", ".mqh"))
+    sources = {Path(p): mql.read_text(Path(p)) for p in dict.fromkeys([robot.path] + robot.files)
+               if Path(p).suffix.lower() in (".mq5", ".mqh")}
+    source_graph = "\n".join(sources.values())
     magic = battery.magic_number(robot, controls.effective_values(robot))
     magic_input = contract.input_name(robot, "magic")
     if not magic_input:
@@ -352,10 +353,10 @@ long MT5X_CommonFind(const string filter,string &name,const int flags=0) {{
     poll = "MT5X_CtlPoll(); " if session_control else ""
     wrappers = "\n".join(f"void {name}({args}) {{ if(!({guard})) {{ ExpertRemove(); return; }} "
                            f"{poll}MT5X_{name}({call}); MT5X_Publish(); }}" for name, args, call in events)
-    if session_control:
+    if session_control or entry_calendar is not None:
         from . import session_control as control
-        common_code += control.prelude()
-        control_code = control.source(session_control, magic_expr, tester_queue=control_queue_once)
+        common_code += control.prelude(entry_calendar)
+        control_code = control.source(session_control, magic_expr, tester_queue=control_queue_once) if session_control else ""
         undefs += "\n#undef OrderSend\n#undef OrderSendAsync\n#undef OrderCheck"
     else:
         control_code = ""
@@ -390,14 +391,24 @@ long MT5X_CommonFind(const string filter,string &name,const int flags=0) {{
         wrappers += f"\nvoid OnTimer() {{ if(!({guard})) {{ ExpertRemove(); return; }} {poll}MT5X_Publish(); }}"
     if deinit or own_timer:
         wrappers += f"\nvoid OnDeinit(const int reason) {{ " + ("EventKillTimer(); " if own_timer else "") + (f"if({guard}) MT5X_OnDeinit(reason); " if deinit else "") + "}"
-    observer = ""
+    observer = operation_hook = ""
     if trades_filename:
-        observer = (Path(__file__).parent / "templates" / "session_export.mqh.tmpl").read_text(encoding="utf-8")
+        templates = Path(__file__).parent / "templates"
+        operation_hook, complete = _trailing_observer(sources)
+        definitions += ("\n#define MT5X_OPERATION_OBSERVER 1"
+                        "\nvoid MT5X_RecordTrailing(const ulong ticket,const string method);"
+                        "\nvoid MT5X_RecordLinearGradientFill(const ulong deal);"
+                        "\nbool MT5X_IsGradientDeal(const ulong deal);")
+        if complete and not re.search(r"^\s*#define\s+MT5X_OPERATION_TRAILING_COMPLETE\b", source_graph, re.M):
+            definitions += "\n#define MT5X_OPERATION_TRAILING_COMPLETE 1"
+        observer = ((templates / "session_operations.mqh.tmpl").read_text(encoding="utf-8").replace("$magic", magic_expr)
+                    + "\n" + (templates / "session_export.mqh.tmpl").read_text(encoding="utf-8"))
         wrappers += f'\ndouble OnTester() {{ double result={"MT5X_OnTester()" if tester else "0"}; MT5X_Export("{trades_filename}",{magic_expr}); return result; }}'
     lease_code += receipt_source + control_code
     # Atualização de estado limitada a ~4Hz de parede, sem importar o relógio histórico.
     source = f'''{common_code}
 {definitions}
+{operation_hook}
 #include "{Path(robot.path).name}"
 {undefs}
 {observer}
@@ -439,6 +450,21 @@ void MT5X_Publish() {{
         source = source.replace("ulong MT5X_Last=0;", native + "\nulong MT5X_Last=0;")
         source = source.replace("MT5X_Last=now;", "MT5X_Last=now; MT5X_AgentPoll();")
     return source
+
+
+def _trailing_observer(sources):
+    """Sobrepõe só a chamada de observação no wrapper; os fontes originais ficam intactos."""
+    signature = "void HDKVisualStop(const ulong ticket, const string method)\n{"
+    engine = "if(g_exec.ModifySL(ticket, moved))\n               HDKVisualStop(ticket, \"Trailing\");"
+    headers = [source.replace("\r\n", "\n") for path, source in sources.items()
+               if path.name == "HDK_VisualContext.mqh"]
+    if len(headers) != 1 or headers[0].count(signature) != 1 or "#define HDK_VISUAL_CONTEXT_MQH" not in headers[0]:
+        return "", False
+    standard = any(path.name == "HDK_StrategyRobot.mqh" and engine in source.replace("\r\n", "\n")
+                   for path, source in sources.items())
+    if not standard:
+        return "", False
+    return headers[0].replace(signature, signature + "\n   MT5X_RecordTrailing(ticket,method);", 1), True
 
 
 COMPILE_CACHE = ".compile-cache"   # binários de indicadores por chave de fontes; regenerável, fora das sessões
@@ -740,6 +766,10 @@ class Session:
 
     def _prepare_expert(self, *, allow_binary=False, compiled_override=None):
         """Preparação única dos executores existentes; o binário legado não ganha observador fictício."""
+        from .input_presets import calendar_for
+        entry_calendar = calendar_for(self.robot, self.preset)
+        if entry_calendar is not None and (not self.robot.has_source or compiled_override is not None):
+            raise ValueError("O calendário de entradas exige o fonte do Expert compilado na sessão.")
         self._check_cancel()
         if not allow_binary and not self.robot.has_source:
             raise ValueError("Estes comandos precisam do fonte para conferir segurança e acompanhar o Expert.")
@@ -799,7 +829,7 @@ class Session:
                                           runtime_binding=runtime,
                                           session_control=(self.id if self.mode == "play" or
                                                            (self.native_options or {}).get("session_control") else None),
-                                          control_queue_once=self.mode != "play"), encoding="utf-8")
+                                          control_queue_once=self.mode != "play", entry_calendar=entry_calendar), encoding="utf-8")
         result = mt5_tools.compile_source(wrapper, mt5_tools.find_metaeditor(self.child_config),
                                           mt5_tools.wine_prefix(self.child_config),
                                           run=(self.native_options.get("run") if self.native_options is not None and self.native_options.get("run") is not None else
@@ -901,6 +931,10 @@ class Session:
                 native_lease = lease
                 self._check_cancel()
                 self.state = "preparing"
+                if read_account is not None:
+                    self.account = read_account()
+                    if not self.account or self.account.get("demo") is not True:
+                        raise ValueError("Conecte o MT5 a uma conta DEMO para usar o Strategy Tester.")
             if self.mode == "play":
                 if read_account is None:
                     raise ValueError("PLAY exige revalidação da conta conectada.")

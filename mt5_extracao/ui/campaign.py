@@ -54,6 +54,8 @@ class CampaignPreview:
         self.state_filter.set(ALL)
         self.state_filter.pack(side=tk.LEFT, padx=(8, 0))
         self.state_filter.bind("<<ComboboxSelected>>", lambda event: self._render(reset=True))
+        self.presets_button = ttk.Button(filters, text="Presets no Laboratório…", command=self._presets)
+        self.presets_button.pack(side=tk.RIGHT)
 
         frame, self.tree = scrolled_tree(body, ("Ativo", "Timeframe", "Expert / estratégia", "Motor", "Estado", "Motivo"),
                                          (100, 90, 185, 65, 100, 310), height=11, xscroll=True)
@@ -95,7 +97,7 @@ class CampaignPreview:
         self.rows = []
         self._render(reset=True)
         self.summary.configure(text="Lendo a campanha salva…")
-        for button in (self.open_button, self.refresh_button, self.run_button):
+        for button in (self.open_button, self.refresh_button, self.run_button, self.presets_button):
             button.state(["disabled"])
         self.selection.state(["disabled"])
 
@@ -144,12 +146,17 @@ class CampaignPreview:
             self.run_button.configure(text=f"{label} ({fmt_int(runnable)})")
             if runnable and not review["active"] and not self.panel.backtests_running:
                 self.run_button.state(["!disabled"])
+            if counts["Concluído"]:
+                self.presets_button.state(["!disabled"])
 
         self.ui.run_bg(work, done)
 
     def _page(self, direction):
         self.offset += direction * PAGE_SIZE
         self._render()
+
+    def _presets(self):
+        self.ui.laboratory_panel.open_campaign_presets(self.batch_id)
 
     def _render(self, *, reset=False):
         if reset:

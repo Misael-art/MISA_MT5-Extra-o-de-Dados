@@ -1,0 +1,54 @@
+# Ultra Preset no painel de resultados
+
+Abra **Painel de resultados** ao lado de **Abrir visão MT5**. O navegador abre em **Visão macro**. O seletor de ativo troca a análise inteira. **Por ativo** e **Por robô** mantêm os recortes detalhados.
+
+## Evidência e seleção
+
+O painel usa o último backtest gravado de cada combinação de ativo, tempo gráfico e estratégia. Registra período, origem, retorno, número de operações, fator de lucro e queda máxima. O grupo promissor exige lucro, pelo menos 30 operações e o status promissor da matriz. O grupo positivo de amostra pequena fica separado dos gatilhos candidatos. A aprovação vem da validação ou bateria usada pela matriz.
+
+**Ultra Preset** descreve o perfil candidato do ativo. O número ao lado do nome dá a quantidade de tempos gráficos com pelo menos um gatilho promissor. Cada gatilho aparece com o identificador do backtest e a configuração conhecida. O JSON exportado descreve o perfil e preserva o vínculo com os resultados individuais. A ativação fica desabilitada.
+
+## Calendário
+
+Os mapas usam o instante de abertura gravado no livro de operações e o P&L líquido. A fotografia agrega por teste, data e hora. A célula abre seus robôs, tempos gráficos, contagem, resultado e datas com atividade. Há recortes por mês e ano, dia do mês, dia da semana e hora. O recorte por dia do mês informa a recorrência em meses distintos.
+
+Moeda e relógio são filtros. O painel identifica o relógio do relatório e indica quando o deslocamento UTC não foi confirmado. Valores monetários sem moeda registrada ficam indisponíveis. Uma célula vazia tem traço. Uma célula com operações e saldo zero preserva contagem e valor zero. A ausência de entrada aparece na cobertura. As imagens de calendário do pedido demonstram a apresentação com dados simulados.
+
+## Projeções e validação conjunta
+
+- **Capital igual por tempo gráfico.** Cada tempo recebe 1/N do capital e divide essa parcela igualmente entre seus gatilhos. A contribuição é a média dos seus retornos dividida por N.
+- **Capital igual por gatilho.** Cada gatilho recebe 1/G, em que G é a quantidade de combinações promissoras. A contribuição de um tempo é a soma dos seus retornos dividida por G.
+
+Os saldos são calculados com pesos fixos e os valores completos dos backtests. A soma das operações conta os testes individuais e pode incluir operações simultâneas. As janelas dos testes ficam explícitas quando diferem. Os números do EURUSD fornecidos como referência foram arredondados para o cálculo ilustrativo.
+
+O painel também cruza intervalos de posições encerradas dos testes individuais. Para o mesmo relógio registrado, mostra entradas sobrepostas e o pico de posições abertas simultaneamente. Uma posição que fecha no mesmo instante de uma nova abertura libera sua vaga nessa leitura.
+
+## Backtest conjunto do Ultra Preset no EURUSD
+
+O Laboratório recebe o JSON do painel e busca na base os 14 testes nativos que sustentam o perfil. Cada gatilho tem uma identidade por **ativo × tempo gráfico × estratégia**. A tabela fixa também dá a prioridade dentro de cada tempo gráfico. Os tempos são avaliados na ordem da tabela quando vários gatilhos disputam o mesmo saldo no mesmo tick.
+
+| Tempo gráfico | Gatilhos avaliados em ordem |
+| --- | --- |
+| M1 | BbRsi |
+| M12 | Squeeze, Pullback |
+| M15 | Donchian, EMA ATR, Pullback, Squeeze |
+| M20 | Squeeze, EMA ATR, Pullback |
+| M30 | Donchian, Squeeze |
+| H2 | ORB |
+| H6 | ORB |
+
+Um único Expert recebe os ticks reais no gráfico M1. Cada gatilho lê as barras fechadas do próprio timeframe nativo e usa os parâmetros de sinal e gestão registrados no relatório individual. Cada combinação recebe um Magic Number próprio para que seus stops, parciais, trailing e saídas sejam aplicados às posições correspondentes. A conta virtual hedge do Tester usa saldo inicial de USD 1.000 e a alavancagem registrada na fita. A carteira usa **0,20% de risco planejado por entrada** e **0,80% de risco aberto agregado**. O executor compartilhado reserva risco e margem antes da ordem, bloqueia duplicidade e aguarda conciliação de resultados incertos. O spread máximo declarado vale nos dois passes. O risco planejado é calculado pelo stop e pelo volume no envio, enquanto gaps e deslizamentos podem alterar a perda realizada.
+
+O mesmo `.ex5` executa dois passes independentes, cada um partindo do mesmo saldo. As ordens dos 14 gatilhos de um passe disputam a mesma margem e o mesmo orçamento. O passe com filtro limita **novas entradas** às horas de abertura declaradas. Exits, stops e demais rotinas de gestão continuam ativos fora dessas horas. As horas inteiras seguem o relógio bruto da MetaQuotes-Demo, com faixas semiabertas de uma hora. O deslocamento para UTC depende da evidência da corretora.
+
+Exporte pelo painel o JSON do Ultra Preset 7, o perfil de sete tempos gráficos do EURUSD. Declare as horas e o teto de spread com base em informação disponível antes da reserva e mantenha a mesma política durante o comparativo. A fita deve ter ticks reais, dias completos e início igual ou posterior ao fim exclusivo do último dos 14 testes usados para selecionar os gatilhos. Este comando usa horários e teto de spread apenas como exemplo de preenchimento.
+
+```bash
+mt5x laboratory ultra-market-ultra7 \
+  --profile ultra7-eurusd.json --snapshot caminho/para/fita-da-reserva \
+  --hours 8 9 10 --max-spread-points 20 --out caminho/para/comparacao-ultra7
+```
+
+Use o perfil portátil autorizado da MetaQuotes-Demo e a mesma base que contém os testes exportados. A consulta de ticks para preparar uma reserva usa `mt5x laboratory ultra-market-capture`. O comando pareado tem acesso exclusivo ao Tester durante cada passe. O Expert exige que o ambiente esteja em modo Tester com conta hedge DEMO da MetaQuotes.
+
+O diretório novo guarda `ultra7-policy.json`, os recibos e relatórios originais do Strategy Tester e `comparativo.json`. O comparativo verifica a fita, a política, o binário, o saldo, a alavancagem e a janela. Mostra o retorno líquido por passe, a queda relativa máxima de patrimônio, o pico de posições simultâneas, o pico de margem usada, a menor margem livre observada, e as entradas executadas e recusadas por motivo e gatilho. A diferença é sempre **com filtro menos sem filtro**. O relatório confirma a comparação do período, e a decisão de aprovação econômica continua sendo uma etapa separada. A projeção de pesos fixos e a execução com uma conta comum têm resultados próprios.

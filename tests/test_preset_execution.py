@@ -37,7 +37,8 @@ class FakeSession:
     def _check_cancel(self):
         if self.cancelled:raise execution.sessions.Cancelled("interrompido")
     def cancel(self):self.cancelled=True
-    def run(self):
+    def run(self, read_account=None):
+        self.read_account = read_account
         self.ran=True
         if self.cancelled:self.state="cancelled";self.error="interrompido";return self
         self.directory.mkdir(parents=True)

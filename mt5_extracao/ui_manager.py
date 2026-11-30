@@ -73,6 +73,7 @@ class UIManager:
         self.detail_symbol = None
         self.volumes = {}                # símbolo -> volume médio diário (asset_table.volumes)
         self.profit_cells = {}           # (símbolo, timeframe) -> último backtest de cada robô
+        self.inventory_runs, self.inventory_ticks = {}, {}
         self.benchmarks = {}             # símbolo -> índice de referência vinculado
         self._symbol_sort = (None, False)
 
@@ -413,6 +414,9 @@ class UIManager:
         self.mt5_view_button = ttk.Button(self._header_actions, text="Abrir visão MT5", image=self._view_icon, compound=tk.LEFT,
                                           style="Accent.TButton", command=self.open_mt5_view)
         self.mt5_view_button.pack(side=tk.RIGHT, padx=(0, 8))
+        self.results_panel_button = ttk.Button(self._header_actions, text="Painel de resultados",
+                                               command=self.open_results_panel)
+        self.results_panel_button.pack(side=tk.RIGHT, padx=(0, 8))
         view_hint = ("Conexão desativada nesta sessão. Reabra o aplicativo sem --offline para conectar ao MT5."
                      if self._offline_mode() else
                      "Abre o MetaTrader 5 com a janela organizada como você escolheu em Arquivo > "
@@ -437,7 +441,7 @@ class UIManager:
                                       text="monte, mantenha e estude a sua base de dados do MetaTrader 5",
                                       style="Page.Muted.TLabel")
         self.header_action_buttons = ([self.mt5_admin_button] if os.name == "nt" else []) + [
-            self.mt5_view_button, self.check_button]
+            self.results_panel_button, self.mt5_view_button, self.check_button]
         for button in self.header_action_buttons:
             button.pack_forget()
         header.columnconfigure(0, weight=1)
@@ -824,11 +828,19 @@ class UIManager:
             inventory = db.data_inventory()
             extra = {}
             try:        # as colunas de volume e de robôs são um complemento: sem elas a base ainda aparece
+                runs = store.load_runs(db, summary=True)
+                latest = {}
+                for run in runs:
+                    asset_table.add_inventory_run(latest, run, latest_first=True)
                 extra = {"volumes": asset_table.volumes(db, inventory),
-                         "cells": asset_table.profit_cells(store.load_runs(db)),
+                         "cells": asset_table.profit_cells(runs), "runs": latest,
                          "prefs": asset_table.load_prefs(db)}
             except Exception as e:
                 log.error(f"Não foi possível ler volume, backtests ou benchmark da base: {e}")
+            try:
+                extra["ticks"] = asset_table.tick_counts(db, (item["symbol"] for item in inventory))
+            except Exception as e:
+                log.error("Não foi possível contar os ticks gravados: %s", e)
             return {"inventory": inventory, **extra}
         self.run_bg(work, self._inventory_loaded)
 
@@ -842,8 +854,10 @@ class UIManager:
         inventory = loaded["inventory"]
         if "cells" in loaded:
             self.volumes, self.profit_cells = loaded["volumes"], loaded["cells"]
+            self.inventory_runs = loaded["runs"]
             if loaded["prefs"] is not None:
                 self.benchmarks = loaded["prefs"]["benchmarks"]
+        self.inventory_ticks = loaded.get("ticks", {})
         self.inventory = inventory
         self.symbol_series = {}
         for item in inventory:
@@ -1161,6 +1175,7 @@ class UIManager:
     def backtest_recorded(self, run):
         """Um backtest acabou de ser gravado: a coluna Robô Lucrativo do ativo muda na hora, nas duas abas."""
         asset_table.add_run(self.profit_cells, run)
+        asset_table.add_inventory_run(self.inventory_runs, run)
         symbol = run["symbol"]
         if self.symbols_tree.exists(symbol):
             self.symbols_tree.set(symbol, asset_table.COL_PROFIT, self.theme.glyphs(

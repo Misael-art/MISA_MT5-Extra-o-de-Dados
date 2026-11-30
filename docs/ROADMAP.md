@@ -350,6 +350,26 @@ dimensionamento e parcial simples existentes; validar parciais múltiplas/gradie
 de declarar suporte. Implementação inclui UI/preset/Expert e reconciliação de custos/PnL,
 sem inflar contagem de operações a partir das parcelas. Detalhe na especificação §6.3.
 
+### Métodos de entrada e saída no preset do Expert
+
+**Status: planejado.** Em **Robôs → Preset**, oferecer a escolha dos métodos de
+entrada e saída do Pilar Operacional que o Expert selecionado suporta. Mostrar
+os parâmetros de cada método e explicar combinações incompatíveis antes de salvar.
+Reutilizar o [catálogo do pilar operacional](propostas/PILARES_DADOS_OPERACAO_PRESETS.md#6-composição-operacional)
+e os contratos de capacidade e presets existentes.
+
+- Exibir as entradas disponíveis, como mercado, limite, stop, stop-limit ou
+  gradiente, conforme as capacidades do Expert e do executor nativo.
+- Exibir as saídas e proteções disponíveis, como alvo, stop, trailing,
+  break-even, parciais e saídas por sinal, tempo ou sessão. Permitir combinar
+  regras compatíveis e conservar os parâmetros no preset salvo.
+- Executar a combinação salva no **Strategy Tester** para o ativo, timeframe e
+  janela escolhidos. Vincular o resultado à versão do Expert, à revisão do preset
+  e aos parâmetros efetivamente recebidos pelo Tester.
+- Aceitar a entrega quando o fluxo completo for conferido no Strategy Tester em
+  DEMO, da escolha e reabertura do preset até o resultado. Conferir no livro de
+  operações quais métodos foram aplicados quando houver evidência por operação.
+
 <a id="roteiro-f19-pesquisa"></a>
 
 ### Pesquisa de sinais de abertura, padrões e gestão de ciclos — 20/11/2026

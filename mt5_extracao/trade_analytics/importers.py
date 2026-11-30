@@ -91,6 +91,11 @@ def read_hdk_trades_full(path) -> List[dict]:
                "volume": _number(cell("volume")) if "volume" in at else None,
                "entry_time": cell("entry_time") or None, "direction": direction,
                "exit_reason": cell("exit_reason") or None}
+        if "entry_pattern" in at:
+            row["entry_pattern"] = cell("entry_pattern") or None
+        for name in ledger.OPERATION_FLAGS:
+            if name in at:
+                row[name] = cell(name) or None
         for src, dst in (("entry_price", "entry_price"), ("exit_price", "exit_price"), ("sl", "stop_price"),
                          ("tp", "target_price")):
             if src in at and cell(src):

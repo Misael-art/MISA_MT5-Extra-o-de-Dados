@@ -11,6 +11,7 @@ import math
 import re
 import uuid
 from datetime import datetime, timedelta
+from html import unescape
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
@@ -293,6 +294,34 @@ def entries_without_stop(text: str) -> Tuple[int, int]:
     return len(entries), sum(1 for order in entries if not _number(orders.get(order, "") or "0"))
 
 
+def report_configuration(text: str) -> dict:
+    """Configuração declarada pelo Tester, inclusive os padrões do Expert."""
+    report = {"inputs": {}}
+    reading = False
+    for row in _ROW.finditer(text):
+        cells = [unescape(_TAG.sub("", c)).strip() for c in _CELL.findall(row[0])]
+        if len(cells) != 2:
+            continue
+        label, value = cells
+        field = label.rstrip(":").casefold()
+        if field in {"inputs", "entradas", "parâmetros de entrada"}:
+            reading = True
+        elif reading and label:
+            reading = False
+        if field in {"currency", "moeda"}:
+            report["currency"] = value
+        if field in {"leverage", "alavancagem"}:
+            report["leverage"] = value
+            break
+        if reading:
+            name, separator, literal = value.partition("=")
+            if separator and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name):
+                if name in report["inputs"]:
+                    return {}
+                report["inputs"][name] = literal
+    return report
+
+
 def parse_report(text: str) -> Tuple[Optional[float], List[list]]:
     """
     Lê a tabela de negócios (deals) do relatório .htm do Strategy Tester. Devolve (depósito inicial, operações
@@ -378,7 +407,7 @@ def tester_values(robot, preset: Optional[str] = None, params: Optional[dict] = 
     if preset:
         if preset not in robot.presets:
             raise ValueError(f"Preset desconhecido: '{preset}'. Disponíveis: " + (", ".join(robot.presets) or "nenhum") + ".")
-        values.update(robot.presets[preset])
+        values.update({name: value for name, value in robot.presets[preset].items() if not name.startswith("__")})
     known = {i.name for i in robot.inputs}
     for name, value in (params or {}).items():
         if known and name not in known:
@@ -545,9 +574,14 @@ def run_mql5(db, config, robot, symbol: str, timeframe: str, start=None, end=Non
     tester_log = mt5_tools.tester_run_log(data, artifact_id)
     from mt5_extracao.analytics import data_eligibility
     metrics["data_quality"] = data_eligibility.tester_report(report_text, model)
+    metrics["tester_configuration"] = report_configuration(report_text)
     metrics["execution_identity"] = dict(version=1, cache_eligible=False, status="unqualified",
                                          reason="native_history_revision_unavailable")
     if owner is not None:
+        from .input_presets import calendar_for
+        calendar = calendar_for(robot, preset)
+        if calendar is not None:
+            metrics["entry_calendar"] = calendar.to_dict()
         metrics.update(artifact_directory=str(owner.directory), artifact_report=str(owner.report),
                        native_profile_isolated=True,
                        native_detail_capture="observer" if owner.instrumented and trades_source == CSV_SOURCE else "report_or_explicit_csv")
@@ -585,6 +619,8 @@ def run_many(db, config, robot, symbols, timeframe: str, start=None, end=None, p
     carteira"). Um ativo que falha não interrompe os outros. Devolve, na ordem pedida,
     [{"symbol", "run" (ou None), "error" (ou "")}].
     """
+    if not catalog.batch_eligible(robot.key):
+        raise ValueError(catalog.MANUAL_BATCH_REASON)
     results = []
     for symbol in symbols:
         try:

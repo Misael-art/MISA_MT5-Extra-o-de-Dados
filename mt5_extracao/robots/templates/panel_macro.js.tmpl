@@ -1,0 +1,227 @@
+  function macroTable(headers, rows) {
+    var head = el("thead", {}, [el("tr", {}, headers.map(function (label) { return el("th", {scope: "col", text: label}); }))]);
+    return el("div", {"class": "scroll"}, [el("table", {}, [head, el("tbody", {}, rows.map(function (row) {
+      return el("tr", {}, row.map(function (value, index) {
+        return el(index === 0 ? "th" : "td", index === 0 ? {scope: "row"} : {}, [value]);
+      }));
+    }))])]);
+  }
+
+  function macroSelect(label, options, value, change) {
+    var select = el("select", {"aria-label": label}, options.map(function (option) {
+      return el("option", {value: option[0], text: option[1]});
+    }));
+    select.value = value;
+    select.addEventListener("change", function () { change(select.value); });
+    return el("label", {"class": "field"}, [label, select]);
+  }
+
+  function macroButton(label, action, color, level) {
+    var button = el("button", {type: "button", "class": "btn macro-cell", text: label});
+    if (color && level) button.style.background = "color-mix(in srgb, " + color + " " + level + "%, var(--surface))";
+    button.addEventListener("click", action);
+    return button;
+  }
+
+  function macroPercent(value) { return (value > 0 ? "+" : "") + num(value * 100, 2) + "%"; }
+
+  function macroProfiles(title, profiles, showAllocation) {
+    var section = el("section", {"class": "card"}, [el("h2", {text: title})]);
+    if (!profiles.length) {
+      section.appendChild(el("p", {"class": "hint", text: "Nenhum resultado neste grupo."}));
+      return section;
+    }
+    var keys = [...new Set(profiles.flatMap(function (row) { return row.cells.map(function (cell) { return cell.robot; }); }))];
+    keys.sort(function (a, b) { return robotName(a).localeCompare(robotName(b), "pt-BR"); });
+    var max = Math.max(...profiles.flatMap(function (row) { return row.cells.map(function (c) { return c.return_pct; }); }));
+    var ordered = profiles.slice().sort(function (a, b) { return M.timeframes.indexOf(a.timeframe) - M.timeframes.indexOf(b.timeframe); });
+    var columns = ["Tempo gráfico"].concat(keys.map(robotName), ["Gatilhos", "Operações somadas", "Soma individual", "Capital igual no TF"]);
+    if (showAllocation) columns.push("Contribuição por TF (p.p.)", "Contribuição por gatilho (p.p.)");
+    section.appendChild(macroTable(columns, ordered.map(function (row) {
+      var values = [row.timeframe].concat(keys.map(function (key) {
+        var cell = row.cells.find(function (candidate) { return candidate.robot === key; });
+        return cell ? macroButton(pct(cell.return_pct) + " · " + cell.trades + " ops", function () { showDetail(cell); },
+          showAllocation ? "var(--prom)" : "var(--ok)", 13 + Math.round(27 * cell.return_pct / max)) : "—";
+      }), [String(row.triggers), String(row.trades), macroPercent(row.sum_return), macroPercent(row.equal_within_timeframe)]);
+      if (showAllocation) values.push(num(100 * row.equal_timeframe_contribution, 2), num(100 * row.equal_trigger_contribution, 2));
+      return values;
+    })));
+    return section;
+  }
+
+  function macroRanking(name, cells) {
+    var detail = el("details", {"class": "card"}, [el("summary", {text: name + " · " + cells.length})]);
+    detail.appendChild(macroTable(["Robô", "TF", "Retorno", "Operações", "PF", "Queda máxima", "Período", "Status"], cells.map(function (cell) {
+      return [macroButton(robotName(cell.robot), function () { showDetail(cell); }), cell.timeframe, pct(cell.return_pct),
+        String(cell.trades), num(cell.profit_factor, 2), metric(cell, "max_drawdown_pct"), cell.period, pill(cell.status)];
+    })));
+    return detail;
+  }
+
+  function macroCalendar(data) {
+    var section = el("section", {"class": "card"}, [el("h2", {text: "Calendário de abertura"})]);
+    var content = el("div"), detail = el("div", {role: "status"}), bar = el("div", {"class": "bar"});
+    var cells = data.promising.concat(data.exploratory), byId = new Map(cells.map(function (cell) { return [cell.run_id, cell]; }));
+    var cohorts = [["promissor", "Promissores"], ["poucas operações", "Poucas operações"]];
+    var scopes = [...new Set(cells.map(function (c) { return JSON.stringify([c.clock, c.currency]); }))];
+    scopes.sort(function (a, b) { return Number(Boolean(JSON.parse(b)[1])) - Number(Boolean(JSON.parse(a)[1])); });
+    var config = {group: "promissor", robot: "", tf: "", scope: scopes[0]};
+    var days = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+    var hours = Array.from({length: 24}, function (_x, i) { return String(i).padStart(2, "0") + "h"; });
+    function draw() {
+      content.textContent = ""; detail.textContent = "";
+      var scope = JSON.parse(config.scope || '["Relógio não identificado",""]');
+      var currency = scope[1];
+      var rows = data.calendar.filter(function (row) {
+        var cell = byId.get(row[0]);
+        return cell && cell.status === config.group && cell.clock === scope[0] && cell.currency === currency &&
+          (!config.robot || cell.robot === config.robot) && (!config.tf || cell.timeframe === config.tf);
+      });
+      content.appendChild(el("p", {"class": "hint", text: scope[0] + " · " + (currency || "Moeda sem registro") +
+        " · " + count(rows) + " operações no recorte · " + data.missing_entry + " sem detalhe de abertura no ativo."}));
+      if (!rows.length) return;
+      function net(sample) { return sample.reduce(function (sum, row) { return sum + row[4]; }, 0); }
+      function count(sample) { return sample.reduce(function (sum, row) { return sum + row[5]; }, 0); }
+      function cost(sample) { return sample.length && currency ? num(net(sample), 2) : "—"; }
+      function buckets(key) {
+        var out = new Map();
+        rows.forEach(function (row) {
+          var value = key(row);
+          if (!out.has(value)) out.set(value, []);
+          out.get(value).push(row);
+        });
+        return out;
+      }
+      var groups = buckets(function (row) { return row[3] + ":" + row[2]; });
+      var limit = Math.max(1, ...Array.from(groups.values(), function (sample) { return Math.abs(net(sample)); }));
+      function showBucket(title, sample) {
+        var contributors = new Map(), dates = new Map();
+        sample.forEach(function (row) {
+          if (!contributors.has(row[0])) contributors.set(row[0], []);
+          contributors.get(row[0]).push(row);
+          if (!dates.has(row[1])) dates.set(row[1], []);
+          dates.get(row[1]).push(row);
+        });
+        var profitable = Array.from(dates.values()).filter(function (rows) { return net(rows) > 0; }).length;
+        detail.replaceChildren(el("h3", {text: title}), el("p", {text: currency ? profitable + " de " + dates.size + " datas com saldo positivo" :
+          dates.size + " datas com operações"}), macroTable(["Robô", "TF", "Líquido", "Operações", "Datas com operações"], Array.from(contributors, function (item) {
+          var cell = byId.get(item[0]), trades = item[1];
+          return [macroButton(robotName(cell.robot), function () { showDetail(cell); }), cell.timeframe, cost(trades), String(count(trades)),
+            [...new Set(trades.map(function (row) { return row[1]; }))].sort().join(", ")];
+        })), macroTable(["Data de abertura", "Resultado líquido", "Operações"], [...dates.keys()].sort().map(function (date) {
+          var trades = dates.get(date);
+          return [date, cost(trades), String(count(trades))];
+        })));
+      }
+      content.appendChild(macroTable(["Dia × hora"].concat(hours), days.map(function (day, index) {
+        return [day].concat(hours.map(function (hour, h) {
+          var sample = groups.get(index + ":" + h);
+          if (!sample) return "—";
+          var value = net(sample);
+          return macroButton(cost(sample) + " · " + count(sample) + " ops" + (count(sample) < M.min_trades ? " *" : ""),
+            function () { showBucket(day + " " + hour, sample); },
+            currency && (value > 0 ? "var(--accent)" : value < 0 ? "var(--bad)" : ""),
+            12 + Math.round(24 * Math.abs(value) / limit));
+        }));
+      })));
+      content.appendChild(el("p", {"class": "hint", text: "* Faixa com menos de " + M.min_trades + " operações. — indica célula vazia ou valor monetário indisponível."}));
+      [["Mês e ano", function (r) { return r[1].slice(0, 7); }, null],
+       ["Dia do mês", function (r) { return Number(r[1].slice(8)); }, Array.from({length: 31}, function (_x, i) { return i + 1; })],
+       ["Dia da semana", function (r) { return r[3]; }, days.map(function (_x, i) { return i; })],
+       ["Hora de abertura", function (r) { return r[2]; }, hours.map(function (_x, i) { return i; })]].forEach(function (view) {
+        var bucket = buckets(view[1]);
+        var disclosure = el("details", {}, [el("summary", {text: view[0]})]);
+        disclosure.appendChild(macroTable([view[0], "Resultado líquido", "Média por operação", "Operações", "Meses com operações"],
+          (view[2] || [...bucket.keys()].sort()).map(function (key) {
+            var sample = bucket.get(key) || [], label = (view[0] === "Dia da semana" ? days[key] :
+              view[0] === "Hora de abertura" ? hours[key] : String(key));
+            return [sample.length ? macroButton(label, function () { showBucket(label, sample); }) : label, cost(sample),
+              sample.length && currency ? num(net(sample) / count(sample), 2) : "—", String(count(sample)),
+              String(new Set(sample.map(function (row) { return row[1].slice(0, 7); })).size)];
+          })));
+        content.appendChild(disclosure);
+      });
+    }
+    [["grupo", cohorts, "group"], ["robô", [["", "Todos"]].concat([...new Set(cells.map(function (c) { return c.robot; }))].map(function (key) {
+      return [key, robotName(key)];
+    })), "robot"], ["tempo gráfico", [["", "Todos"]].concat(M.timeframes.map(function (tf) { return [tf, tf]; })), "tf"],
+    ["relógio e moeda", scopes.map(function (value) { return [value, JSON.parse(value).map(function (item) { return item || "Moeda sem registro"; }).join(" · ")]; }), "scope"]
+    ].forEach(function (entry) {
+      bar.appendChild(macroSelect(entry[0], entry[1], config[entry[2]], function (value) { config[entry[2]] = value; draw(); }));
+    });
+    section.append(bar, detail, content);
+    draw();
+    return section;
+  }
+
+  function renderMacro(root) {
+    var choices = symbols().filter(function (name) { return M.macro && M.macro[name]; });
+    if (!choices.includes(state.macroSymbol)) {
+      state.macroSymbol = choices.includes("EURUSD") ? "EURUSD" : choices[0];
+    }
+    var symbol = state.macroSymbol, data = symbol && M.macro[symbol];
+    if (!data) { root.appendChild(el("p", {"class": "card", text: "Nenhum ativo no recorte."})); return; }
+    var summary = el("section", {"class": "card"}, [el("h2", {text: symbol + " · visão macro"}),
+      macroSelect("Ativo", choices.map(function (name) { return [name, name]; }), symbol, function (name) { state.macroSymbol = name; render(); })]);
+    var chips = el("div", {"class": "chips"});
+    [[data.tested, "combinações testadas"], [data.promising.length, "promissoras"], [data.exploratory.length, "positivas com poucas operações"],
+     [data.approved, "aprovadas"], [data.untested + " / " + M.robots.length, "robôs sem teste neste ativo"]].forEach(function (item) {
+      chips.appendChild(el("div", {"class": "chip"}, [el("b", {text: String(item[0])}), el("span", {text: item[1]})]));
+    });
+    summary.appendChild(chips);
+    var top = data.promising[0], bestPF = data.promising.filter(function (cell) { return cell.profit_factor != null; })
+      .sort(function (a, b) { return b.profit_factor - a.profit_factor; })[0];
+    if (top) summary.appendChild(el("p", {text: "Maior retorno promissor · " + robotName(top.robot) + " " + top.timeframe + " · " + pct(top.return_pct)}));
+    if (bestPF) summary.appendChild(el("p", {text: "Maior PF promissor · " + robotName(bestPF.robot) + " " + bestPF.timeframe + " · " + num(bestPF.profit_factor, 2)}));
+    root.append(summary, macroProfiles("Promissores · " + M.min_trades + " operações ou mais", data.ultra.profiles, true),
+      macroProfiles("Positivos com poucas operações", data.exploratory_profiles, false),
+      macroRanking("Detalhes dos promissores", data.promising), macroRanking("Detalhes das amostras pequenas", data.exploratory));
+    var calendar = el("details", {"class": "card"}, [el("summary", {text: "Abrir calendário e mapa de calor"})]);
+    calendar.addEventListener("toggle", function () {
+      if (calendar.open && calendar.children.length === 1) calendar.appendChild(macroCalendar(data));
+    });
+    root.appendChild(calendar);
+    var ultra = data.ultra;
+    if (!ultra.triggers) return;
+    var section = el("section", {"class": "card"}, [el("h2", {text: ultra.name + " · " + symbol}),
+      el("p", {text: ultra.triggers + " gatilhos candidatos · " + ultra.trades + " operações somadas nos testes individuais."}),
+      el("p", {"class": "hint", text: "Projeções de alocação fixa a partir dos retornos individuais. Teste em conta hedge compartilhada pendente."})]);
+    if (ultra.evidence_periods.length > 1) section.appendChild(el("p", {"class": "hint",
+      text: "Os testes individuais cobrem " + ultra.evidence_periods.length + " janelas distintas."}));
+    ultra.observed_overlap.forEach(function (overlap) {
+      section.appendChild(el("p", {"class": "hint", text: "Sobreposição nos testes individuais · pico de " +
+        overlap.peak_open + " posições · " + overlap.entries_with_overlap + " de " + overlap.trades +
+        " entradas com sobreposição · " + overlap.clock}));
+    });
+    var limit = Math.max(...ultra.profiles.flatMap(function (row) {
+      return [row.equal_timeframe_contribution, row.equal_trigger_contribution];
+    }));
+    function bar(value, color) {
+      return el("div", {"class": "macro-bar"}, [
+        el("span", {style: "width:" + (100 * value / limit) + "%;background:" + color, "aria-hidden": "true"}),
+        num(value * 100, 2) + " p.p.",
+      ]);
+    }
+    section.appendChild(macroTable(["Tempo gráfico", "Capital igual por tempo gráfico", "Capital igual por gatilho"],
+      ultra.profiles.slice().sort(function (a, b) { return M.timeframes.indexOf(a.timeframe) - M.timeframes.indexOf(b.timeframe); })
+        .map(function (row) { return [row.timeframe, bar(row.equal_timeframe_contribution, "var(--accent)"),
+          bar(row.equal_trigger_contribution, "var(--ok)")]; })));
+    var capital = el("input", {type: "number", min: "0.01", step: "any", value: "10000", "aria-label": "Capital hipotético"});
+    var projection = el("div");
+    function update() {
+      var amount = Number(capital.value);
+      projection.replaceChildren(macroTable(["Alocação", "Retorno teórico", "Saldo simulado"], [
+        ["Capital igual por tempo gráfico", macroPercent(ultra.equal_timeframe), amount > 0 ? num(amount * (1 + ultra.equal_timeframe), 2) : "—"],
+        ["Capital igual por gatilho", macroPercent(ultra.equal_trigger), amount > 0 ? num(amount * (1 + ultra.equal_trigger), 2) : "—"],
+      ]));
+    }
+    capital.addEventListener("input", update);
+    section.append(el("label", {"class": "field"}, ["Capital hipotético (unidades monetárias)", capital]), projection,
+      macroButton("Exportar perfil candidato JSON", function () {
+        var url = URL.createObjectURL(new Blob([JSON.stringify(ultra, null, 2)], {type: "application/json"}));
+        var link = el("a", {href: url, download: ultra.name.replace(/\s+/g, "-") + "-" + symbol + ".json"});
+        link.click(); setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      }));
+    update();
+    root.appendChild(section);
+  }

@@ -81,6 +81,7 @@ class LaboratoryPanel:
             tooltip="Traz para o Laboratório os backtests gravados antes dele existir. Os de robôs MQL5 entram sem o "
                     "horário de entrada (análise só por horário de saída).", theme=self.theme)
         self.refresh_button = head.add_action("Atualizar", self.reload, style="Accent.TButton")
+        self.presets_button = head.add_action("Presets da campanha…", self.open_campaign_presets)
         self.indicators_button = head.add_action(
             "Indicadores (CSV)", self.export_indicator_context,
             tooltip="Exporta o contexto anterior às entradas, com versão, disponibilidade e motivos de ausência.",
@@ -150,6 +151,14 @@ class LaboratoryPanel:
     def open_ultra(self):
         from .ultra_portfolio import open_receipts
         open_receipts(self)
+
+    def open_campaign_presets(self, batch_id=None, *, symbol=None, heatmap=False):
+        current = getattr(self, "campaign_presets", None)
+        if current is not None and current.alive():
+            current.open(batch_id, symbol=symbol, heatmap=heatmap)
+        else:
+            from .campaign_presets import CampaignPresets
+            self.campaign_presets = CampaignPresets(self, batch_id, symbol=symbol, heatmap=heatmap)
 
     def open_financial_comparison(self):
         if getattr(self,'financial_comparison',None) is not None and self.financial_comparison.alive():

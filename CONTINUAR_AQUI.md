@@ -1,5 +1,59 @@
 # Retomar MT5X em um host limpo
 
+## 29/11/2026 — Presets do robô, eventos do Tester e Replay
+
+Em **Robôs → Preset → Criar preset**, os Experts com fonte permitem editar os
+inputs declarados e salvar um novo preset. O calendário de entradas combina faixas
+de horário, dias da semana e dias do mês. Nos perfis especializados, o calendário
+fica na revisão Manual. O Replay agora fornece a identidade DEMO ao Tester isolado.
+
+O livro e o mapa de calor distinguem trailing e preenchimento de gradiente
+observados de opções configuradas. Livros sem cobertura preservam a ausência de
+registro. A comparação de gradiente do Laboratório usa o motor Python. Um Expert
+nativo com gradiente deve publicar o negócio efetivo pelo observador do Tester.
+
+A revisão `6823872` do [PR #418](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/418)
+passou 138 regressões focadas no Linux com Xvfb. Uma rodada posterior passou 58
+testes dos controles e sessões. Pelo launcher, o seletor e o editor do
+HDK_Squeeze abriram com 13 inputs em uma base controlada. O diagnóstico offline
+passou e o atalho e o menu passaram à prévia `7597f0e`, com 446 arquivos
+conferidos e retorno preservado em `82f83cb`.
+
+A MetaQuotes-Demo estava conectada. O Fôlego adiou o Strategy Tester por falta
+de RAM após o pico estimado, com paginação ativa em parte das medições. A prova
+nativa do Replay e dos eventos por operação está pendente. O roteiro e o
+registro de capacidade ficam em `state/linux/presets-replay-operacoes.PD8Jl7`
+na raiz da composição.
+
+## 29/11/2026 — Minha base e mapa de calor de campanhas
+
+**Minha base** agrupa o inventário por ativo e expande os timeframes do Expert no
+cabeçalho da sua coluna. O **Dashboard do ativo** abre o mapa da campanha salva
+no Laboratório. O Painel manual fica fora das campanhas e dos backtests em lote.
+
+O recorte do EURUSD foi conferido com os 133 resultados gravados do Strategy Tester.
+O HDK_Squeeze M12 segue como melhor configuração do ativo entre as testadas. Os
+registros históricos sustentam ordem a mercado e alvo, com trailing disponível
+como configuração. As células sem evidência de gradiente linear, stop-limit ou
+padrão mostram a ausência de registro. A reserva não confirmou um Ultra Preset.
+
+## 28/11/2026 — Três visões de presets da campanha
+
+O [PR #418](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/418) usa no
+[Laboratório](docs/PLANO_DE_TRABALHO.md#t1616--presets-da-campanha) os resultados
+publicados no checkpoint de **Minha base**, lê os parâmetros efetivos e exporta a seleção
+por robô e timeframe, por ativo e o Ultra Preset de pesquisa. A campanha real do EURUSD
+reabriu os 19 testes do HDK_BbRsi em um grupo comparável. M1 liderou o resultado histórico,
+com USD 5.637,94 em 328 operações, sem operações nos trechos de validação e reserva.
+O lote tem um robô e nenhuma operação com rótulo de padrão. A cobertura e o parecer
+ficam no recibo em `state/linux/presets-campanha.LdK6Yr/eurusd-presets.json`.
+
+A prévia `1740a6379e54` passou o diagnóstico offline e abriu as três visões pelo
+atalho em Linux com a base em somente leitura. O mesmo hash foi conferido na
+interface e na exportação. Passaram 15 regressões focadas. O Fôlego adiou a
+suíte ampliada enquanto outra validação usava o host. O Windows físico e a
+execução de uma carteira aprovada no Tester continuam pendentes.
+
 ## 28/11/2026 — D1 conciliado e janela comum no Strategy Tester
 
 O [PR #417](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/417) congela
