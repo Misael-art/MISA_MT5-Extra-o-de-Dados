@@ -381,6 +381,8 @@ def run(db, config, matrix_id, robots, read_account, *, offline=False, retry_fai
         if not combo.get("batch_id"):
             raise ValueError("Prepare a matriz antes de executar.")
         account = read_account()
+        if not offline and not (account and account.get("demo")):
+            raise ValueError("Conecte o MT5 a uma conta DEMO para executar a matriz no Strategy Tester.")
         review = campaign.review(db, config, combo["batch_id"], robots, account, offline=offline)
         entries = [row for row in review["rows"] if row["state"] in runnable
                    and row["timeframe"] not in combo.get("reused", {})]

@@ -181,3 +181,12 @@ def test_matrix_window_shows_preview_exclusions_and_pending_definitions(env, rob
         assert f"{len(combos)} teste(s) previstos" in window.summary.cget("text")
     finally:
         root.destroy()
+
+
+def test_matrix_run_refuses_without_demo_account(env):
+    from mt5_extracao.robots import campaign_matrix
+    manifest = dict(signature="e" * 64, combinations=[dict(id="a", robot="mql5:x", batch_id="lote")])
+    matrix_id = campaign_matrix.save_preview(env.db, manifest)
+    with pytest.raises(ValueError, match="DEMO"):
+        campaign_matrix.run(env.db, env.config, matrix_id, [], lambda: None)
+    assert campaign_matrix.recent(env.db)[0]["matrix_id"] == matrix_id
