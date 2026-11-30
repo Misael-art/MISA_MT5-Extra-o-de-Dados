@@ -203,3 +203,25 @@ def test_inventory_expands_only_the_chosen_expert_and_selects_all_asset_series()
         assert dialog.chosen() == [expert]
     finally:
         root.destroy()
+
+
+def test_campaign_batch_freezes_preset_and_resume_keeps_the_same_signature(env):
+    from mt5_extracao.robots import controls, input_presets
+    expert = env.robots("alfa")[0]
+    name = next(item.name for item in expert.inputs if item.type in ("double", "int"))
+    value = "7" if next(i for i in expert.inputs if i.name == name).type == "int" else "0.7"
+    preset, _ = input_presets.save(env.db, expert, "Matriz teste", {name: value}, None)
+    expert.presets.update(input_presets.load(env.db)[expert.key])
+    assert env.db.save_ohlcv_data("EURUSD", "1 minuto", trend(60, freq="min", start="2026-11-25"))
+    pair = (expert, {"symbol": "EURUSD", "timeframe": "M10", "aggregate_from": "M1"})
+    batch_id = campaign.prepare(env.db, env.config, [pair], same_native_window=True, preset=preset)
+    entry = budget.checkpoint(env.db, batch_id)["plan"]["jobs"][0]
+    assert entry["execution"]["preset"] == preset and entry["execution"]["params"] == controls.native_values(expert, preset)
+    rows = campaign.review(env.db, env.config, batch_id, [expert], None, offline=True)["rows"]
+    executor = campaign.executor(env.db, env.config, batch_id, rows, [expert], lambda: None,
+                                 offline=True, on_event=lambda event: None)
+    assert executor._prepare_options["preset"] == preset
+    again = budget.Budget(env.db, env.config, batch_id=batch_id)
+    again.prepare([(expert, "EURUSD", "M10")], claim=False, **executor._prepare_options)
+    other = campaign.prepare(env.db, env.config, [pair], same_native_window=True)
+    assert other != batch_id

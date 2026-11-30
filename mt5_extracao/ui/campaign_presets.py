@@ -21,6 +21,9 @@ STATUSES = {
 }
 
 
+MATRIX = "matrix:"
+
+
 class CampaignPresets:
     def __init__(self, panel, batch_id=None, *, symbol=None, heatmap=False):
         self.ui = panel.ui
@@ -103,7 +106,9 @@ class CampaignPresets:
             if error:
                 self.note.configure(text=str(error))
                 return
-            self.campaigns = {f"{datetime.fromisoformat(row['updated_at']).astimezone():%d/%m/%Y %H:%M} · {row['batch_id']}":
+            self.campaigns = {(f"Matriz completa · {datetime.fromisoformat(row['updated_at']).astimezone():%d/%m/%Y %H:%M}"
+                               f" · {row['batch_id'][len(MATRIX):]}" if row["batch_id"].startswith(MATRIX) else
+                               f"{datetime.fromisoformat(row['updated_at']).astimezone():%d/%m/%Y %H:%M} · {row['batch_id']}"):
                               row["batch_id"] for row in rows}
             if batch_id and batch_id not in self.campaigns.values():
                 self.campaigns[batch_id] = batch_id
@@ -112,7 +117,14 @@ class CampaignPresets:
             self.campaign.set(label)
             self._load_assets()
 
-        self._run(lambda: campaign.recent(self.ui.app.db_manager, symbol=symbol), done)
+        def recent():
+            from mt5_extracao.robots import campaign_matrix
+            db = self.ui.app.db_manager
+            matrices = [dict(batch_id=f"{MATRIX}{row['matrix_id']}", updated_at=row["updated_at"])
+                        for row in campaign_matrix.recent(db)]
+            return matrices + campaign.recent(db, symbol=symbol)
+
+        self._run(recent, done)
 
     def _run(self, work, done):
         token = self.request = object()
@@ -158,7 +170,13 @@ class CampaignPresets:
             self.asset.set(previous if previous in values else values[0])
             self._build()
 
-        self._run(lambda: campaign_presets.assets(self.ui.app.db_manager, batch_id), done)
+        def assets():
+            if batch_id.startswith(MATRIX):
+                from mt5_extracao.robots import campaign_matrix
+                return campaign_matrix.load(self.ui.app.db_manager, batch_id[len(MATRIX):])["symbols"]
+            return campaign_presets.assets(self.ui.app.db_manager, batch_id)
+
+        self._run(assets, done)
 
     def _build(self):
         batch_id, symbol = self.campaigns.get(self.campaign.get()), self.asset.get()
@@ -178,7 +196,13 @@ class CampaignPresets:
                 self.scope.current(0)
             self._render()
 
-        self._run(lambda: campaign_presets.build(self.ui.app.db_manager, self.ui.app.config, batch_id, symbol), done)
+        def build():
+            db, config = self.ui.app.db_manager, self.ui.app.config
+            if batch_id.startswith(MATRIX):
+                return campaign_presets.build_matrix(db, config, batch_id[len(MATRIX):], symbol)
+            return campaign_presets.build(db, config, batch_id, symbol)
+
+        self._run(build, done)
 
     @staticmethod
     def _group_label(group, index):

@@ -39,6 +39,10 @@ class BacktestDialog:
         if self.campaign:
             ttk.Checkbutton(outer, text="Mesma janela para os testes nativos", variable=self.same_native_window
                             ).pack(anchor="w", pady=(0, 4))
+        self.operational_matrix = tk.BooleanVar(value=False)
+        if self.campaign:
+            ttk.Checkbutton(outer, text="Matriz completa: métodos de entrada e saída e grade de parâmetros",
+                            variable=self.operational_matrix, command=self._update).pack(anchor="w", pady=(0, 4))
         self.all_timeframes = tk.BooleanVar(value=self.campaign)
         self.extra_timeframes = tk.StringVar()
         if inventory is not None:
@@ -146,6 +150,9 @@ class BacktestDialog:
         note = f"{len(series)} série(s) · {len(robots)} robô(s)."
         if self.campaign and not symbols:
             note = "Marque ativos em Minha base e reabra a campanha ou selecione Todos os ativos da base."
+        elif self.campaign and self.operational_matrix.get():
+            note += (" A matriz combina os métodos que cada Expert executa com a grade ±20% da bateria; "
+                     "a prévia mostra o total e as exclusões antes de preparar os lotes.")
         elif self.campaign:
             note += " A campanha usa os parâmetros padrão do código."
         if expanded:

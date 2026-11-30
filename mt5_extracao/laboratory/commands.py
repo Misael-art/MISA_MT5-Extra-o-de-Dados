@@ -159,6 +159,12 @@ def add_parser(sub):
     inventory.add_argument("--cursor")
     inventory.set_defaults(func=run)
     actions.add_parser("sources", help="tabelas OHLCV em TFs nativos; somente leitura").set_defaults(func=run)
+    presets = actions.add_parser("campaign-presets", help="três visões de presets de uma matriz ou campanha de Minha base")
+    presets.add_argument("--matrix", help="identificador da matriz completa")
+    presets.add_argument("--batch-id", help="campanha avulsa de Minha base")
+    presets.add_argument("--symbol", required=True)
+    presets.add_argument("--out", type=Path, help="JSON novo com o relatório (não sobrescreve)")
+    presets.set_defaults(func=run)
     actions.add_parser("pattern-sources", help="fontes locais para T13.4 com namespace da base").set_defaults(func=run)
     evaluations = actions.add_parser("pattern-evaluations", help="avaliações T13.4 persistidas, sem executar pesquisa")
     evaluations.add_argument("--protocol")
@@ -488,6 +494,14 @@ def run(args, ctx):
     elif args.laboratory_action == "preset-assets":
         from . import preset_assets
         result = preset_assets.compare(ctx.db, args.robot)
+    elif args.laboratory_action == "campaign-presets":
+        from . import campaign_presets
+        if bool(args.matrix) == bool(args.batch_id):
+            raise ValueError("Informe --matrix ou --batch-id.")
+        result = (campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
+                  campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
+        if args.out:
+            campaign_presets.write(args.out, result)
     elif args.laboratory_action == "sources":
         result = dict(sources=service.sources(ctx.db),
             source_scope="OHLCV tables supported by datasets.capture and timeframes.Timeframe; derived facts use Analytics")

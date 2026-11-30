@@ -228,18 +228,39 @@ def _ultra(candidates, trades, baseline, minimum, capital):
                 max_open_positions=1, activation_authorized=False)
 
 
-def build(db, config, batch_id, symbol):
-    saved = _plan(db, batch_id)
-    asset_entries = [entry for entry in saved["plan"]["jobs"] if entry["symbol"] == symbol]
-    entries = [entry for entry in asset_entries if catalog.batch_eligible(entry["robot"])]
+def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None):
+    """Visões de uma campanha ou de todos os lotes de uma matriz (`batch_ids`).
+
+    `reused` mapeia (lote, chave da série) ao par (lote original, run_id) comprovado por identidade.
+    """
+    ids = list(batch_ids or [batch_id])
+    plans = {ident: _plan(db, ident) for ident in ids}
+    saved = plans[ids[0]]
+    asset_entries = [(ident, entry) for ident in ids for entry in plans[ident]["plan"]["jobs"]
+                     if entry["symbol"] == symbol]
+    entries = [(ident, entry) for ident, entry in asset_entries if catalog.batch_eligible(entry["robot"])]
     if not entries:
         raise ValueError("Este ativo não consta na campanha selecionada.")
-    eligible = sum(not entry.get("preparation_error") for entry in entries)
-    heads = {row["job_key"]: row for row in saved["jobs"]}
+    eligible = sum(not entry.get("preparation_error") for _, entry in entries)
+    heads = {(ident, row["job_key"]): row for ident in ids for row in plans[ident]["jobs"]}
+    reused = reused or {}
+    origin = {}
     coverage, populated, groups = Counter(), {}, defaultdict(list)
     excluded = []
-    for entry in entries:
-        head = heads.get(entry["key"], {})
+    for ident, entry in entries:
+        head = heads.get((ident, entry["key"]), {})
+        if not entry.get("preparation_error") and head.get("status") != "completed" and (ident, entry["key"]) in reused:
+            source, run_id = reused[ident, entry["key"]]
+            if source not in origin:
+                prior = _plan(db, source)
+                by_key = {item["key"]: item for item in prior["plan"]["jobs"]}
+                origin[source] = {row["run_id"]: by_key[row["job_key"]] for row in prior["jobs"]
+                                  if row["status"] == "completed" and row["job_key"] in by_key}
+            if run_id in origin[source]:
+                coverage["concluído"] += 1
+                coverage["reaproveitado"] += 1
+                populated[run_id] = dict(origin[source][run_id], execution=entry.get("execution", {}))
+                continue
         if entry.get("preparation_error") or head.get("status") != "completed":
             state = "bloqueado" if entry.get("preparation_error") else head.get("status", "pendente")
             coverage[state] += 1
@@ -282,10 +303,29 @@ def build(db, config, batch_id, symbol):
                           by_robot=_robot_views(robots, minimum),
                           by_asset=asset, ultra=ultra))
     report = dict(schema=SCHEMA, batch_id=batch_id, plan_signature=saved["plan"]["signature"], asset=symbol,
-                  coverage=dict(coverage), planned=len(entries), planned_robots=sorted({row["robot"] for row in entries}),
+                  coverage=dict(coverage), planned=len(entries), planned_robots=sorted({row["robot"] for _, row in entries}),
                   min_trades_per_segment=minimum, selection_basis="resultado líquido e queda na procura",
                   eligible=eligible, excluded_manual=len(asset_entries) - len(entries),
+                  **({"matrix_id": matrix_id, "batch_ids": ids,
+                      "plan_signatures": {ident: plans[ident]["plan"]["signature"] for ident in ids}}
+                     if matrix_id else {}),
                   excluded=excluded, groups=views, activation_authorized=False)
+    return dict(report, sha256=digest(report))
+
+
+def build_matrix(db, config, matrix_id, symbol):
+    """As três visões sobre todos os lotes da matriz, com os resultados reaproveitados por identidade."""
+    from ..robots import campaign_matrix
+    manifest = campaign_matrix.load(db, matrix_id)
+    ids = campaign_matrix.batch_ids(manifest)
+    if not ids:
+        raise ValueError("A matriz ainda não tem lotes preparados.")
+    report = build(db, config, ids[0], symbol, batch_ids=ids, reused=campaign_matrix.reused_map(manifest),
+                   matrix_id=matrix_id)
+    report.pop("sha256")
+    report.update(grid=manifest["grid"], windows=manifest.get("windows"), common_window=manifest.get("common_window"),
+                  matrix_planned=manifest["planned"], matrix_excluded=len(manifest["excluded"]),
+                  pending_definitions=manifest["pending"])
     return dict(report, sha256=digest(report))
 
 

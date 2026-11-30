@@ -408,6 +408,26 @@ class InventoryPanel:
         from mt5_extracao.broker_daily import from_connector
 
         scope = self.campaign_scope
+        if scope.operational_matrix.get():
+            from mt5_extracao.robots import campaign_matrix
+            from .campaign_matrix import CampaignMatrixWindow
+            db, config = self.ui.app.db_manager, self.ui.app.config
+            symbols = {item["symbol"] for item in series}
+            scope.set_preparing(True)
+
+            def shown(matrix_id, error):
+                if not scope.window.winfo_exists():
+                    return
+                scope.set_preparing(False)
+                if error:
+                    scope.note.configure(text=str(error))
+                    return
+                scope.window.destroy()
+                CampaignMatrixWindow(self, matrix_id)
+
+            self.ui.run_bg(lambda: campaign_matrix.save_preview(
+                db, campaign_matrix.preview(db, config, robots, symbols=symbols)), shown)
+            return
         pairs = BacktestDialog.pairs(robots, series, include_incompatible=True)
         db, config = self.ui.app.db_manager, self.ui.app.config
         read_calendar = from_connector(getattr(self.ui.app, "mt5_connector", None))

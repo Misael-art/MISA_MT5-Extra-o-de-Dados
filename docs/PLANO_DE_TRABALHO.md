@@ -678,6 +678,7 @@ outros itens do plano. O WIP e os dados/backups do proprietário foram preservad
 | T16.14 | Laboratório: classe de fidelidade A–E e auditoria da sequência de ticks (`analytics/tick_fidelity.py`, `mt5x trades fidelity`) | T20.6 | Auditoria v2 em revisão na PR304, com diagnóstico de flags/seq/point inválidos e certificação intrabarra condicionada à auditoria. Regressões Linux aprovadas. CI da ponta e QA CLI/GUI específicos pendentes |
 | T16.15 | Laboratório: recuperação condicional H1–H4/H6 no motor, sinais causais de reversão, excursões e exposição por caso, estudo pareado com parecer (`mt5x trades recovery`) | T16.8, T16.14 | ✅ concluída no Linux (só estudo; launcher em base de QA); no host: amostra insuficiente ou reprovada, nenhum modo aprovado; H7 e margem não modeladas |
 | T16.16 | Laboratório: melhor preset por robô e timeframe, melhor preset por ativo e Ultra Preset a partir da campanha | T11.2, T16.4, T19.52a | [Contrato das três visões](#t1616--presets-da-campanha) |
+| F19-MET | Robôs → Preset: métodos de entrada e saída do Expert e matriz completa da campanha | T16.16, T11.2 | [Métodos e matriz](#f19-met--métodos-de-entrada-e-saída-no-preset) · em validação nativa |
 | T19.52a | Ultra, primeiro recorte de estudo: política condicional sobre o livro com posição única e piso de fator de lucro 2 na validação e na reserva (`presets/conditional_policy.py`, `mt5x trades router`) | T16.4; contrato de T19.52 | ✅ recorte de estudo no Linux; no host: sem candidato elegível; não gera `.set` nem substitui T19.52–54 |
 | T17.1 | Sistema visual: tokens, tipografia, temas e contraste mensurável | F7 | ✅ concluída no Linux; Windows pendente |
 | T17.2 | Componentes de apresentação reutilizáveis, extraídos de usos reais | T17.1 | ✅ concluída no Linux; Windows pendente |
@@ -4195,6 +4196,34 @@ chamar `MT5X_RecordLinearGradientFill(deal)` sob `MT5X_OPERATION_OBSERVER` em fi
 ao gradiente. O exportador reconcilia o negócio com símbolo, magic e posição. O indicador de cobertura
 `MT5X_OPERATION_LINEAR_GRADIENT_COMPLETE` cabe ao produtor que observa todos os próprios níveis.
 O mapa separa aplicação, configuração sem aplicação e falta de registro em livros antigos ou sem cobertura.
+
+### F19-MET — Métodos de entrada e saída no preset
+
+Em **Robôs → Preset → Criar preset**, a aba **Métodos de entrada e saída** mostra o que o Expert
+selecionado executa no MT5. O perfil é lido do fonte instalado: o motor `HDK_StrategyRobot` envia
+ordem a mercado na abertura seguinte, então limite, stop e stop-limit aparecem indisponíveis com o
+motivo. O gradiente linear aparece como capacidade de pesquisa, porque só a re-simulação do
+Laboratório o executa. As saídas e proteções vêm de `StrategyRules` e `StrategySignal`:
+
+- **Configuráveis**: alvo em R ou em pontos, trailing por ATR e saída por tempo, quando o Expert
+  expõe o input. Desligar um método grava o valor neutro do Expert, como `0` em `InpTrailAtrMult`.
+- **Regras do Expert**: stop inicial obrigatório, parcial, break-even após a parcial, stop guiado
+  pelo sinal, saída por sinal e saída no fim da sessão. Aparecem com os parâmetros e não podem ser removidas.
+- **Filtro**: o calendário de entradas do aplicativo, configurado na aba própria.
+
+A validação explica combinações recusadas, como alvo abaixo da parcial fixa do HDK_Pullback. Salvar
+grava a revisão em `__operational_methods`, com hash. Reabrir o preset recupera a combinação. Os
+Experts com pacote nativo usam a revisão Manual. O Painel manual e o AccountGuardian não têm métodos.
+
+**Matriz completa.** Em **Minha base → Preparar campanha**, a opção **Matriz completa** grava a prévia
+ativo × timeframe × Expert × entrada × saída/proteção × parâmetros × filtros. As opções categóricas
+compatíveis entram ligadas e desligadas. A grade numérica é a oficial da bateria: ±20% em cada
+parâmetro de `tunable`, um por vez, sobre cada combinação categórica. O calendário ligado fica
+pendente até haver uma grade aprovada de faixas e dias. Cada combinação gera um preset e um lote da
+campanha existente, com janela comum, checkpoint por série e reaproveitamento comprovado por
+identidade (fonte, janela, modelo, depósito e inputs recebidos). A CLI equivalente é
+`mt5x robots campaign-matrix`, `campaign-matrix-prepare --confirm-plan`, `campaign-matrix-run --matrix`
+e `campaign-matrix-status --matrix`. `mt5x laboratory campaign-presets --matrix` exporta as três visões.
 
 ## Fase 17 — Modernização visual do mt5x
 

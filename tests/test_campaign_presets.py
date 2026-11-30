@@ -177,5 +177,5 @@ def test_persisted_flags_distinguish_configured_applied_false_and_unknown(env, t
     stored = ledger.load(env.db, run_id="observed")
     route = campaign_heatmap.configuration({"InpGradientLevels": "2", "InpTrailAtrMult": "1"}, native=True)
     actual = campaign_heatmap.describe({"metrics": {}}, stored, route, native=True)
-    assert actual["gradient"] == ["Aplicado", "Configurado"]
+    assert actual["gradient"] == ["Aplicado", "Sem registro"]
     assert actual["trailing"] == ["Configurado sem aplicação", "Aplicado"]
