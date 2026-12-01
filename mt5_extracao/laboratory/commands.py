@@ -172,7 +172,10 @@ def add_parser(sub):
     champions.add_argument("--symbol", required=True)
     champions.add_argument("--snapshot", type=Path, help="fita DEMO congelada da janela comum; sem ela, só congela o plano")
     champions.add_argument("--out", type=Path, required=True, help="diretório novo para plano, recibo e resultado")
-    champions.add_argument("--timeout", type=int, default=1800)
+    champions.add_argument("--timeout", type=int, default=1800,
+                           help="segundos de espera pelo Tester (passes de carteira aceitam até 6 h)")
+    champions.add_argument("--variant", choices=("campeoes", "experimental"), default="campeoes",
+                           help="carteira de campeões ou Ultra experimental (inclui presets sem amostra mínima)")
     champions.set_defaults(func=run)
     actions.add_parser("pattern-sources", help="fontes locais para T13.4 com namespace da base").set_defaults(func=run)
     evaluations = actions.add_parser("pattern-evaluations", help="avaliações T13.4 persistidas, sem executar pesquisa")
@@ -518,11 +521,12 @@ def run(args, ctx):
         report = (campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
                   campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
         if args.snapshot is None:
-            result = champion_portfolio.freeze(report)
+            result = champion_portfolio.freeze(report, args.variant)
             args.out.mkdir(parents=True, exist_ok=False, mode=0o700)
             campaign_presets.write(args.out / "carteira-plano.json", result)
         else:
-            result = champion_portfolio.run(ctx.config, ctx.db, args.snapshot, report, args.out, timeout=args.timeout)
+            result = champion_portfolio.run(ctx.config, ctx.db, args.snapshot, report, args.out, timeout=args.timeout,
+                                            variant=args.variant)
     elif args.laboratory_action == "sources":
         result = dict(sources=service.sources(ctx.db),
             source_scope="OHLCV tables supported by datasets.capture and timeframes.Timeframe; derived facts use Analytics")

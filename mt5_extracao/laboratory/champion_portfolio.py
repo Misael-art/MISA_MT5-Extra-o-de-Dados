@@ -9,6 +9,12 @@ fita de ticks DEMO congelada dessa janela, com depósito e alavancagem do grupo 
     plan = champion_portfolio.freeze(report)                    # rotas e identidade, sem efeitos
     result = champion_portfolio.run(config, db, snapshot, report, output)   # Tester, recibo e registro
 
+O Ultra experimental (`variant="experimental"`) usa o mesmo caminho com os membros de `group["experimental"]`:
+a carteira de campeões mais os presets ainda sem amostra mínima, com a mesma conta e o mesmo teto de risco.
+
+Para um Expert novo entrar no passe nativo, ele precisa de um motor em `ultra_catalog.MARKET_NATIVE` (e da rota
+no Expert de carteira); sem isso o congelamento recusa a carteira e nomeia os Experts que faltam.
+
 O resultado fica em `_champion_portfolio_passes`, ligado à identidade da carteira. As visões só o usam quando a
 identidade dos membros, da janela e do capital continua a mesma; se a matriz trocar um membro, o passe antigo
 deixa de valer e a confirmação volta a pendente.
@@ -29,6 +35,8 @@ RESULT_SCHEMA = "mt5x-carteira-campeoes-nativa/1"
 TABLE = "_champion_portfolio_passes"
 MAGIC_BASE = 9701901
 PENDING = "pendente: passe nativo de carteira no Strategy Tester"
+# Variante -> chave da carteira no grupo comparável das visões de presets.
+VARIANTS = {"campeoes": "portfolio", "experimental": "experimental"}
 APPROVED, REPROVED, INCOMPLETE = "aprovado", "reprovado", "incompleto"
 
 
@@ -36,7 +44,7 @@ def _strategy(robot):
     for key, name in MARKET_NATIVE.items():
         if robot == f"mql5:hdk_{name.lower()}":
             return key
-    raise ValueError(f"{robot}: o Expert não tem motor nativo na carteira.")
+    return None
 
 
 def _group(report):
@@ -46,10 +54,11 @@ def _group(report):
     return groups[0]
 
 
-def identity(source, symbol, group, members, risk, cap):
+def identity(source, symbol, group, members, risk, cap, variant="campeoes"):
     """Identidade da carteira: membros (teste, configuração e relatório), riscos, teto, janela e capital."""
     options = {item["run_id"]: item for item in group["candidates"]}
-    return digest(dict(source=source, symbol=symbol, start=group["start"], end=group["end"],
+    extra = {} if variant == "campeoes" else dict(variant=variant)
+    return digest(dict(**extra, source=source, symbol=symbol, start=group["start"], end=group["end"],
                        initial_equity=group["initial_equity"], leverage=group.get("leverage"),
                        currency=group["currency"], cap_pct=str(cap),
                        members=[dict(run_id=ident, configuration_id=options[ident]["configuration_id"],
@@ -72,16 +81,22 @@ def _leverage(value):
     return number
 
 
-def freeze(report):
+def freeze(report, variant="campeoes"):
     """Rotas da carteira atual: Expert, timeframe e inputs efetivos de cada membro, na janela comum."""
+    if variant not in VARIANTS:
+        raise ValueError("Escolha a carteira de campeões ou o Ultra experimental.")
     group = _group(report)
-    portfolio = group["portfolio"]
+    portfolio = group[VARIANTS[variant]]
     members = portfolio["members"]
     if portfolio["status"] == "sem_carteira" or len(members) < 2:
-        raise ValueError("A carteira precisa de pelo menos dois líderes validados para o passe nativo.")
+        raise ValueError("A carteira precisa de pelo menos dois membros com preset para o passe nativo.")
     if group["currency"] != "USD":
         raise ValueError("A carteira nativa exige conta em USD, como a fita DEMO congelada.")
     options = {item["run_id"]: item for item in group["candidates"]}
+    missing = sorted({options[run_id]["robot"] for run_id in members if _strategy(options[run_id]["robot"]) is None})
+    if missing:
+        raise ValueError("Sem motor nativo na carteira para " + ", ".join(missing) + ". Registre o Expert em "
+                         "ultra_catalog.MARKET_NATIVE e no Expert de carteira antes do passe.")
     routes = []
     for index, run_id in enumerate(members):
         item = options[run_id]
@@ -102,8 +117,11 @@ def freeze(report):
                 end_msc=ultra_market._axis(end.isoformat()) * 1000,
                 deposit_cents=int(round(float(group["initial_equity"]) * 100)),
                 leverage=_leverage(group.get("leverage")),
-                identity=identity(source_of(report), report["asset"], group, members, portfolio["risk_pct"], cap),
-                study=dict(status=portfolio["status"], full=portfolio["full"], measures=portfolio["measures"]))
+                variant=variant,
+                identity=identity(source_of(report), report["asset"], group, members, portfolio["risk_pct"], cap,
+                                  variant),
+                study=dict(status=portfolio["status"], full=portfolio["full"], measures=portfolio["measures"],
+                           undersampled=portfolio.get("undersampled", [])))
     if portfolio.get("identity") not in (None, plan["identity"]):
         raise ValueError("A identidade da carteira diverge do relatório das visões; refaça o relatório.")
     return dict(plan, plan_sha256=digest(plan))
@@ -154,8 +172,8 @@ def lookup(db, source, symbol, ident):
 
 def confirmation(result):
     """Resumo gravado no relatório no lugar do aviso de pendência."""
-    keys = ("status", "pass_id", "reasons", "net", "return_pct", "equity_drawdown_pct", "filled_entries",
-            "blocked_entries", "peak_simultaneous_positions", "study_net", "receipt_path", "report_path",
+    keys = ("status", "pass_id", "variant", "reasons", "net", "return_pct", "equity_drawdown_pct", "filled_entries",
+            "blocked_entries", "peak_simultaneous_positions", "study_net", "study_gap", "receipt_path", "report_path",
             "report_sha256", "result_path", "finished_at")
     return {key: result.get(key) for key in keys}
 
@@ -177,11 +195,11 @@ def _verdict(receipt, measures, plan):
     return (APPROVED if not reasons else REPROVED), reasons
 
 
-def run(config, db, snapshot, report, output, *, timeout=1800):
+def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes"):
     """Roda o passe nativo na fita DEMO da janela comum e grava o resultado conciliado."""
     from ..robots.ultra_market_runner import run as run_native
 
-    plan = freeze(report)
+    plan = freeze(report, variant)
     manifest = ultra_market.verify(snapshot)
     check_window(plan, manifest)
     output = Path(output).resolve()
@@ -190,7 +208,7 @@ def run(config, db, snapshot, report, output, *, timeout=1800):
     receipt = run_native(config, snapshot, output / "tester", mode="portfolio", timeout=timeout, ultra7=plan,
                          filter_hours=False, control=None)
     result = dict(schema=RESULT_SCHEMA, pass_id=receipt.get("attempt") or digest([plan["plan_sha256"], str(output)]),
-                  source=plan["source"], symbol=plan["symbol"], identity=plan["identity"],
+                  source=plan["source"], symbol=plan["symbol"], identity=plan["identity"], variant=variant,
                   plan_sha256=plan["plan_sha256"], snapshot_sha256=manifest["manifest_hash"],
                   receipt_status=receipt["status"], receipt_path=receipt["receipt_path"],
                   study_net=plan["study"]["full"]["net"], result_path=str(output / "carteira-nativa.json"))
@@ -212,7 +230,9 @@ def run(config, db, snapshot, report, output, *, timeout=1800):
                       peak_simultaneous_positions=measures["peak_simultaneous_positions"], owners=measures["owners"],
                       report_path=str(Path(receipt["receipt_path"]).with_name("report.htm")),
                       report_sha256=receipt["report_sha256"], binary_sha256=receipt.get("binary_sha256"),
-                      source_sha256=receipt.get("source_sha256"))
+                      source_sha256=receipt.get("source_sha256"),
+                      # Projeção do estudo (livros somados) × passe nativo no MT5, na mesma janela e conta.
+                      study_gap=round(measures["net_cents"] / 100 - float(plan["study"]["full"]["net"]), 2))
     result.update(status=status, reasons=reasons, finished_at=datetime.now(timezone.utc).isoformat())
     ultra_market_preset.write(output / "carteira-nativa.json", result)
     if db is not None:

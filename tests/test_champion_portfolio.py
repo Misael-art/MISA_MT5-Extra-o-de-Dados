@@ -144,3 +144,40 @@ def test_journey_button_opens_the_champion_execution_flow(env):
         assert opened == [("matrix:m", "EURUSD")]
     finally:
         root.destroy()
+
+
+def test_experimental_ultra_runs_every_optimized_preset_in_the_native_portfolio(env, tmp_path, monkeypatch):
+    from mt5_extracao.laboratory import campaign_comparison
+
+    batch_id, (squeeze, bbrsi, pullback) = _publish(env, [
+        ("mql5:hdk_squeeze", "M12", _trades(DAYS, 8, (20, -2, 15)), {}),
+        ("mql5:hdk_bbrsi", "M10", _trades(DAYS, 12, (12, -1, 9)), {}),
+        ("mql5:hdk_pullback", "M15", _trades(DAYS, 16, (7,)), {})])
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    group = report["groups"][0]
+    assert group["experimental"]["undersampled"] == [pullback]
+    assert group["experimental"]["tester_confirmation"] == champions.PENDING
+    plan = champions.freeze(report, "experimental")
+    assert {route["run_id"] for route in plan["routes"]} == {squeeze, bbrsi, pullback}
+    assert plan["variant"] == "experimental" and plan["study"]["undersampled"] == [pullback]
+    assert plan["identity"] == group["experimental"]["identity"] != champions.freeze(report)["identity"]
+    manifest = _manifest(plan)
+    champions.check_window(plan, manifest)
+    monkeypatch.setattr(champions.ultra_market, "verify", lambda snapshot: manifest)
+    monkeypatch.setattr(ultra_market_runner, "run", _fake_native(plan, manifest, cash=100000 + 6100))
+    result = champions.run(env.config, env.db, "fita", report, tmp_path / "experimental", variant="experimental")
+    assert result["status"] == champions.APPROVED and result["variant"] == "experimental"
+    assert result["study_gap"] == round(61.0 - plan["study"]["full"]["net"], 2)
+    group = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")["groups"][0]
+    assert group["experimental"]["tester_confirmation"]["status"] == champions.APPROVED
+    assert group["portfolio"]["tester_confirmation"] == champions.PENDING   # cada carteira tem o seu passe
+    data = group["comparison"]
+    card = campaign_comparison.card("experimental", data, None, [{"pnl": 1.0, "segment": "search"}], 1000)
+    assert any(note.startswith("Tester nativo aprovado: +61,00") for note in card["notes"])
+
+
+def test_long_portfolio_passes_accept_hours_but_other_modes_stay_short():
+    with pytest.raises(ValueError, match="1800"):
+        ultra_market_runner.run(None, "fita", "saida", mode="ticks", timeout=3600)
+    with pytest.raises(ValueError, match=str(ultra_market_runner.PORTFOLIO_TIMEOUT)):
+        ultra_market_runner.run(None, "fita", "saida", mode="portfolio", timeout=ultra_market_runner.PORTFOLIO_TIMEOUT + 1)

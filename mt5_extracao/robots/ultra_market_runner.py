@@ -27,11 +27,16 @@ def _headers(config, expert, terminal):
     return {name: ultra_runner._sha(path) for name, path in deps.items()}
 
 
+PORTFOLIO_TIMEOUT = 6 * 3600
+
+
 def run(config, snapshot, output, *, mode="ticks", timeout=300, strategies=None, pattern=None, preset=None,
         successor=None, switch_at=None, restore_at=None, policy_inbox=False, progress=None,
         ultra7=None, filter_hours=False, control=None):
-    if mode not in ("ticks", "s09_cycle", "portfolio") or type(timeout) is not int or not 10 <= timeout <= 1800:
-        raise ValueError("Use ticks, s09_cycle ou portfolio no Tester e um prazo de 10 a 1800 segundos.")
+    # Um passe de carteira cobre a janela inteira da matriz (meses de ticks); os demais modos seguem curtos.
+    limit = PORTFOLIO_TIMEOUT if mode == "portfolio" else 1800
+    if mode not in ("ticks", "s09_cycle", "portfolio") or type(timeout) is not int or not 10 <= timeout <= limit:
+        raise ValueError(f"Use ticks, s09_cycle ou portfolio no Tester e um prazo de 10 a {limit} segundos.")
     state = ultra_market.verify(snapshot)
     dates = [datetime.fromisoformat(state["time"][k]) for k in ("start_inclusive", "end_exclusive")]
     portfolio = mode == "portfolio"

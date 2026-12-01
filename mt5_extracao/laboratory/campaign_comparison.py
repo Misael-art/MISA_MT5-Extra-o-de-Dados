@@ -169,7 +169,7 @@ def build(candidates, trades, by_robot, asset, portfolio, ultra, experimental=No
                                                  tester=portfolio.get("tester_confirmation"))),
                 experimental=_portfolio(experimental, dict(
                     undersampled=[options[ident]["robot"] for ident in undersampled if ident in options],
-                    minimum=experimental.get("minimum"))))
+                    minimum=experimental.get("minimum"), tester=experimental.get("tester_confirmation"))))
 
 
 def rows(comparison, series, robot):
@@ -288,6 +288,22 @@ PORTFOLIO_STATES = {"carteira_parcial": "Parcial", "carteira_confirmada_no_estud
 _TONES = {"Confirmada no estudo": "Success", "Reprovada no estudo": "Error", "Parcial": "Info"}
 
 
+def _signed(value):
+    """+1.234,56 no padrão brasileiro."""
+    return f"{value:+,.2f}".translate(str.maketrans(",.", ".,"))
+
+
+def _tester(confirmation):
+    """Linha do passe nativo no MetaTrader 5: pendente ou o resultado conciliado com a projeção."""
+    if not isinstance(confirmation, dict):
+        return "Tester nativo pendente."
+    if confirmation.get("net") is None:
+        return f"Tester nativo {confirmation.get('status')}."
+    gap = confirmation.get("study_gap")
+    return (f"Tester nativo {confirmation['status']}: {_signed(confirmation['net'])}"
+            + ("" if gap is None else f" (diferença da projeção {_signed(gap)})"))
+
+
 def series_rows(data, robot, name=lambda key: key):
     """As quatro séries do Expert escolhido; na carteira o método leva o nome do Expert (o mesmo método pode vir
     de Experts diferentes)."""
@@ -316,11 +332,11 @@ def card(key, data, robot, trades, capital, name=lambda key: key):
         tag, tone = ("Maior risco", "Warning") if book.get("status") == "experimental" else ("Igual ao Ultra", "Neutral")
         names = [name(item) for item in book.get("undersampled", [])]
         notes.append(f"Sem amostra: {', '.join(names)}." if names else "Todos os Experts com preset têm amostra mínima.")
+        notes.append(_tester(book.get("tester")))
     else:
         tag = PORTFOLIO_STATES.get(book.get("status"), "Sem carteira")
         tone = _TONES.get(tag, "Neutral")
-        tester = str(book.get("tester") or "pendente")
-        notes.append("Tester nativo pendente." if tester.startswith("pendente") else f"Tester: {tester}")
+        notes.append(_tester(book.get("tester")))
     empty = None if trades else ((choice.get("reason") if key == "optimized" else None) or "Sem operações conciliadas.")
     return dict(key=key, label=LABELS[key], concept=CONCEPTS[key], tag=tag, tone=tone, notes=notes, empty=empty,
                 stats=summary(trades, capital) if trades else None)

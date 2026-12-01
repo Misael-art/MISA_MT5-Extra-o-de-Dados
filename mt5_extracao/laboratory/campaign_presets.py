@@ -405,6 +405,16 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
             native = champion_portfolio.lookup(db, source, symbol, portfolio["identity"])
             if native is not None:
                 portfolio["tester_confirmation"] = champion_portfolio.confirmation(native)
+        if engine == "Strategy Tester" and len(experimental["members"]) >= 2:
+            # O Ultra experimental tem passe nativo próprio, com a identidade dos seus membros.
+            source = f"matrix:{matrix_id}" if matrix_id else batch_id
+            experimental["identity"] = champion_portfolio.identity(
+                source, symbol, dict(candidates=candidates, start=start.isoformat(), end=end.isoformat(),
+                                     initial_equity=capital, leverage=economic[0], currency=currency),
+                experimental["members"], experimental["risk_pct"], experimental["cap_pct"], "experimental")
+            native = champion_portfolio.lookup(db, source, symbol, experimental["identity"])
+            experimental["tester_confirmation"] = (champion_portfolio.confirmation(native) if native is not None
+                                                   else champion_portfolio.PENDING)
         views.append(dict(engine=engine, model=model, start=start.isoformat(), end=end.isoformat(),
                           cut_points=[point.isoformat() for point in _cuts(start, end)], currency=currency,
                           initial_equity=capital, leverage=economic[0] if engine == "Strategy Tester" else None,
