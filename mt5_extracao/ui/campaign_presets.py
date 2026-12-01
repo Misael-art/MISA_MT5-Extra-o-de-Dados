@@ -1,4 +1,4 @@
-"""As três visões de presets do Laboratório, a partir de uma campanha salva."""
+"""Visões de presets do Laboratório (robô, ativo, Ultra e carteira parcial), a partir de uma campanha salva."""
 from datetime import datetime, timedelta
 import json
 import tkinter as tk
@@ -18,6 +18,10 @@ STATUSES = {
     "sem_candidato": "Sem candidato com amostra e lucro",
     "pesquisa_confirmada": "Carteira confirmada no estudo",
     "sem_ultra_confirmado": "Sem Ultra Preset confirmado",
+    "carteira_parcial": "Carteira parcial em construção",
+    "carteira_confirmada_no_estudo": "Carteira confirmada no estudo",
+    "carteira_reprovada": "Carteira reprovada",
+    "sem_carteira": "Sem carteira: faltam dois robôs validados",
 }
 
 
@@ -41,7 +45,7 @@ class CampaignPresets:
         selection.pack(fill=tk.X)
         self.campaign = self._selector(selection, "Campanha", self._load_assets)
         self.asset = self._selector(selection, "Ativo", self._build)
-        self.save = ttk.Button(selection, text="Exportar as três visões", command=self._save, state="disabled")
+        self.save = ttk.Button(selection, text="Exportar as visões", command=self._save, state="disabled")
         self.save.pack(side=tk.RIGHT, padx=(8, 0))
         comparison = ttk.Frame(body)
         comparison.pack(fill=tk.X, pady=(8, 0))
@@ -62,7 +66,10 @@ class CampaignPresets:
                   ("Dia", "Hora da entrada", "Direção", "Padrão", "Robô", "TF", "Configuração",
                    "Prioridade", "Validação", "Reserva"),
                   (57, 115, 83, 125, 140, 55, 134, 77, 115, 105))
-        map_frame = ttk.Frame(self.tabs, padding=8)
+        self._tab("portfolio", "Carteira parcial",
+                  ("Robô", "TF", "Configuração", "Risco", "Procura", "Validação", "Reserva", "Isolado na reserva"),
+                  (144, 55, 160, 60, 92, 92, 92, 130))
+        map_frame = self.map_frame = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(map_frame, text="Mapa de calor")
         self.heatmap = CampaignHeatmap(map_frame, self.ui, self.names, self._detail_text)
         detail = ttk.Frame(body)
@@ -99,7 +106,7 @@ class CampaignPresets:
         self.window.lift()
         self.window.title(f"Dashboard do ativo · {symbol}" if symbol and heatmap else "Presets da campanha")
         self.preferred_asset = symbol
-        self.tabs.select(3 if heatmap else 0)
+        self.tabs.select(self.map_frame if heatmap else 0)
         self._clear("Lendo campanhas salvas…")
 
         def done(rows, error):
@@ -182,7 +189,7 @@ class CampaignPresets:
         batch_id, symbol = self.campaigns.get(self.campaign.get()), self.asset.get()
         if not batch_id or not symbol:
             return
-        self._clear("Conferindo as tentativas e calculando as três visões…")
+        self._clear("Conferindo as tentativas e calculando as visões…")
 
         def done(report, error):
             if error:
@@ -255,6 +262,33 @@ class CampaignPresets:
                           fmt_num(option["validation"]["net"]), fmt_num(option["holdout"]["net"]))
                 self._row("ultra", item, values)
 
+        portfolio = group.get("portfolio")
+        if portfolio:
+            self._render_portfolio(portfolio, options)
+
+    def _render_portfolio(self, portfolio, options):
+        measure = lambda m: f"{fmt_num(m['net'])} ({m['n']})"
+        periods = " · ".join(f"{label} {measure(portfolio['measures'][name])}" for label, name in
+                             zip(("Procura", "Validação", "Reserva"), campaign_presets.PERIODS))
+        dd = fmt_num(portfolio["full"]["max_drawdown_pct"] * 100, suffix="%")
+        self.summaries["portfolio"].configure(text="\n".join((
+            f"{STATUSES[portfolio['status']]} · {len(portfolio['members'])} robô(s) na mesma conta · "
+            f"total {measure(portfolio['full'])} · queda máxima {dd}.",
+            periods,
+            f"Teto de risco aberto {fmt_num(portfolio['cap_pct'])}% · {portfolio['opened_together']} entradas com outra "
+            f"posição aberta · {portfolio['blocked_by_cap']} bloqueadas pelo teto · até "
+            f"{portfolio['max_open_positions']} posições juntas.",
+            *portfolio["reasons"],
+            f"Membros escolhidos pela procura e validação; a reserva só mede. Confirmação no Tester: "
+            f"{portfolio['tester_confirmation']}.")))
+        for ident in portfolio["members"]:
+            item = options[ident]
+            share = portfolio["contribution"][ident]
+            self._row("portfolio", item, (self._name(item), item["timeframe"], item["configuration"],
+                                          fmt_num(portfolio["risk_pct"][ident], suffix="%"),
+                                          *(fmt_num(share[name]) for name in campaign_presets.PERIODS),
+                                          measure(item["metrics"]["holdout"])))
+
     def _name(self, item):
         return self.names.get(item["robot"], item["robot"].split(":", 1)[-1])
 
@@ -314,4 +348,4 @@ class CampaignPresets:
             except OSError as error:
                 self.note.configure(text=f"A exportação não foi gravada. Escolha um novo arquivo. {error}")
             else:
-                self.note.configure(text=f"As três visões foram exportadas em {path}.")
+                self.note.configure(text=f"As visões foram exportadas em {path}.")

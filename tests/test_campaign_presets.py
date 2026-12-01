@@ -191,3 +191,38 @@ def test_matrix_report_keeps_batch_signatures_when_runs_are_populated(env):
     assert report["batch_ids"] == [first, second]
     assert set(report["plan_signatures"]) == {first, second}
     assert report["coverage"] == {"concluído": 2}
+
+
+def test_partial_portfolio_runs_validated_leaders_together_under_the_risk_cap(env):
+    days = ("2026-08-10", "2026-09-14", "2026-09-21")
+    batch_id, (alfa, beta, gamma) = _publish(env, [
+        ("mql5:alfa", "M1", _trades(days, 8, (20, -2, 15)), {}),
+        ("mql5:beta", "H1", _trades(days, 8, (12, -1, 9)), {}),
+        ("mql5:gamma", "M5", _trades(days, 8, (5, -1, 4)), {}),
+    ])
+    group, = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")["groups"]
+    portfolio = group["portfolio"]
+    # Dois membros a 0,5% cabem no teto de 1%; o terceiro, de menor resultado na procura, fica bloqueado.
+    assert portfolio["members"] == [alfa, beta, gamma]
+    assert portfolio["accepted"] == 18 and portfolio["blocked_by_cap"] == 9 and portfolio["max_open_positions"] == 2
+    assert portfolio["measures"]["holdout"]["net"] == 33 + 20
+    assert portfolio["contribution"][gamma] == {"search": 0, "validation": 0, "holdout": 0}
+    assert portfolio["status"] == "carteira_confirmada_no_estudo" and not portfolio["activation_authorized"]
+
+
+def test_partial_portfolio_stays_partial_while_the_matrix_is_incomplete(env):
+    days = ("2026-08-10", "2026-09-14", "2026-09-21")
+    first, _ = _publish(env, [("mql5:alfa", "M1", _trades(days, 8, (20, -2, 15)), {})])
+    second, _ = _publish(env, [("mql5:beta", "H1", _trades(days, 12, (12, -1, 9)), {})])
+    report = campaign_presets.build(env.db, env.config, first, "EURUSD", batch_ids=[first, second], matrix_id="m")
+    assert report["groups"][0]["portfolio"]["status"] == "carteira_confirmada_no_estudo"
+    control = budget.Budget(env.db, env.config)
+    pending = dict(robot="mql5:gamma", key=budget.job_key("mql5:gamma", "EURUSD", "M5"), symbol="EURUSD",
+                   timeframe="M5", kind="mql5", start=START, end=END, local_data_manifest_id="local-M5",
+                   execution=dict(mode="native_private", model="4"))
+    control.begin(dict(context=campaign.CONTEXT, signature="pendente", jobs=[pending]))
+    third = control.batch_id
+    partial = campaign_presets.build(env.db, env.config, first, "EURUSD", batch_ids=[first, second, third],
+                                     matrix_id="m")["groups"][0]["portfolio"]
+    assert partial["status"] == "carteira_parcial" and partial["measures"]["holdout"]["net"] == 33 + 20
+    assert any("parcial" in reason for reason in partial["reasons"])

@@ -228,6 +228,69 @@ def _ultra(candidates, trades, baseline, minimum, capital):
                 max_open_positions=1, activation_authorized=False)
 
 
+def _risk_pct(candidate, default):
+    try:
+        value = float(candidate["parameters"].get("InpRiskPct", default))
+    except (TypeError, ValueError):
+        value = float(default)
+    return value if math.isfinite(value) and value > 0 else float(default)
+
+
+def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
+    """Carteira parcial: os líderes por robô operando juntos na mesma conta, com teto de risco aberto.
+
+    Os membros vêm da seleção por robô (procura e validação); a reserva só mede. A carteira é recalculada a cada
+    leitura, então cresce à medida que a campanha conclui testes, e fica parcial até a cobertura fechar.
+    """
+    from ..robots import ultra_market_portfolio
+
+    cap = float(ultra_market_portfolio.CAP_PCT)
+    options = {item["run_id"]: item for item in candidates}
+    members = [options[view["leader"]] for view in by_robot.values() if view["leader"] in options]
+    members.sort(key=lambda item: (_rank(item["metrics"]["search"]), item["run_id"]))
+    order = {item["run_id"]: index for index, item in enumerate(members)}
+    risk = {item["run_id"]: _risk_pct(item, ultra_market_portfolio.RISK_PCT) for item in members}
+    books = [book for book in trades if not book.empty and book["run_id"].iloc[0] in order]
+    frame = pd.concat(books, ignore_index=True) if books else pd.DataFrame(
+        columns=["run_id", "seq", "entry_time", "exit_time", "pnl", "segment"])
+    frame = frame.assign(_order=frame["run_id"].map(order)).sort_values(["entry_time", "_order", "seq"], kind="stable")
+    taken, opened, blocked, together, peak = [], [], 0, 0, 0
+    for row in frame.itertuples():
+        opened = [(end, used) for end, used in opened if end > row.entry_time]
+        need = risk[row.run_id]
+        if sum(used for _, used in opened) + need > cap + 1e-9:
+            blocked += 1
+            continue
+        together += bool(opened)
+        opened.append((row.exit_time, need))
+        peak = max(peak, len(opened))
+        taken.append(row.Index)
+    book = frame.loc[taken]
+    measures = {name: conditional_policy._metrics(book[book["segment"].eq(name)], capital) for name in PERIODS}
+    contribution = {item["run_id"]: {name: round(float(book[book["run_id"].eq(item["run_id"]) &
+                                                          book["segment"].eq(name)]["pnl"].sum()), 2)
+                                     for name in PERIODS} for item in members}
+    best = max((item["metrics"]["holdout"]["net"] for item in members), default=None)
+    reasons = []
+    if len(members) < 2:
+        reasons.append("A carteira precisa de pelo menos dois robôs com líder positivo na procura e na validação.")
+    if not complete:
+        reasons.append("Carteira parcial: a cobertura da campanha ainda não fechou; os membros podem mudar.")
+    if not all(_positive(measures[name], minimum) for name in PERIODS[1:]):
+        reasons.append("A carteira precisa de amostra e lucro na validação e na reserva.")
+    if best is not None and measures["holdout"]["net"] <= best:
+        reasons.append("Na reserva a carteira precisa superar o melhor membro isolado.")
+    status = ("sem_carteira" if len(members) < 2 else "carteira_parcial" if not complete else
+              "carteira_confirmada_no_estudo" if not reasons else "carteira_reprovada")
+    return dict(status=status, reasons=reasons, members=[item["run_id"] for item in members],
+                risk_pct=risk, cap_pct=cap, full=conditional_policy._metrics(book, capital), measures=measures,
+                contribution=contribution, accepted=int(len(book)), blocked_by_cap=int(blocked),
+                opened_together=int(together), max_open_positions=int(peak),
+                basis="livros conciliados somados na mesma conta, em ordem de entrada, com teto de risco aberto",
+                tester_confirmation="pendente: passe nativo de carteira no Strategy Tester",
+                activation_authorized=False)
+
+
 def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None):
     """Visões de uma campanha ou de todos os lotes de uma matriz (`batch_ids`).
 
@@ -290,18 +353,20 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
         for candidate in candidates:
             robots[candidate["robot"]].append(candidate)
         asset = _static(candidates, minimum)
+        by_robot = _robot_views(robots, minimum)
         ultra = _ultra(candidates, trades, asset["leader"], minimum, capital)
-        if (currency == "Moeda não declarada" or coverage["concluído"] != eligible
-                or len(candidates) < coverage["concluído"]):
+        complete = not (currency == "Moeda não declarada" or coverage["concluído"] != eligible
+                        or len(candidates) < coverage["concluído"])
+        if not complete:
             ultra["status"] = "sem_ultra_confirmado"
             ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
+        portfolio = _portfolio(candidates, trades, by_robot, minimum, capital, complete)
         views.append(dict(engine=engine, model=model, start=start.isoformat(), end=end.isoformat(),
                           cut_points=[point.isoformat() for point in _cuts(start, end)], currency=currency,
                           initial_equity=capital, leverage=economic[0] if engine == "Strategy Tester" else None,
                           candidates=list(candidates),
                           heatmaps=campaign_heatmap.build(candidates, trades, minimum),
-                          by_robot=_robot_views(robots, minimum),
-                          by_asset=asset, ultra=ultra))
+                          by_robot=by_robot, by_asset=asset, ultra=ultra, portfolio=portfolio))
     report = dict(schema=SCHEMA, batch_id=batch_id, plan_signature=saved["plan"]["signature"], asset=symbol,
                   coverage=dict(coverage), planned=len(entries), planned_robots=sorted({row["robot"] for _, row in entries}),
                   min_trades_per_segment=minimum, selection_basis="resultado líquido e queda na procura",

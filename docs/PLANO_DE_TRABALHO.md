@@ -4223,7 +4223,18 @@ pendente até haver uma grade aprovada de faixas e dias. Cada combinação gera 
 campanha existente, com janela comum, checkpoint por série e reaproveitamento comprovado por
 identidade (fonte, janela, modelo, depósito e inputs recebidos). A CLI equivalente é
 `mt5x robots campaign-matrix`, `campaign-matrix-prepare --confirm-plan`, `campaign-matrix-run --matrix`
-e `campaign-matrix-status --matrix`. `mt5x laboratory campaign-presets --matrix` exporta as três visões.
+e `campaign-matrix-status --matrix`. `mt5x laboratory campaign-presets --matrix` exporta as visões.
+
+**Carteira parcial.** Em **Laboratório → Presets da campanha**, a aba **Carteira parcial** junta na mesma
+conta o líder de cada robô, ou seja, o preset escolhido pela procura e positivo na validação. A reserva
+só mede o resultado. Os livros conciliados são percorridos em ordem de entrada. Cada membro usa seu
+`InpRiskPct`, e o risco aberto somado respeita o teto da carteira nativa (`ultra_market_portfolio.CAP_PCT`,
+1%). A visão mostra o resultado por etapa, a queda máxima, a contribuição de cada membro, as entradas
+com outra posição aberta e as bloqueadas pelo teto. Ela é recalculada a cada leitura, então cresce à
+medida que a campanha conclui testes, e fica **parcial** enquanto a cobertura não fecha. Com a cobertura
+completa, ela é confirmada no estudo se tiver amostra e lucro na validação e na reserva e superar o
+melhor membro isolado na reserva. A confirmação oficial continua pendente: um passe nativo de carteira
+no Strategy Tester. Nada é ativado.
 
 ## Fase 17 — Modernização visual do mt5x
 

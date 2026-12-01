@@ -1,5 +1,17 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Carteira parcial nas visões da campanha
+
+**Laboratório → Presets da campanha → Carteira parcial** soma, na mesma conta, os líderes por robô
+validados, com teto de 1% de risco aberto. Ela se refaz a cada leitura, à medida que a matriz avança
+([F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)). Com 222 dos 1.330
+testes, a carteira EURUSD é Squeeze M12 padrão + BbRsi M10 (`InpBbDeviation=1.6`, saída por tempo
+ligada). Ela dá USD 23.724 em 489 trades, reserva +6.545 em 89 trades e queda máxima de 7,1%, com até
+duas posições juntas. O estado é parcial. Na mesma data foi corrigido o `KeyError` que impedia abrir as
+visões da matriz com lotes executados (`95c8e39`). A campanha em andamento roda da release
+`development-0d0885b87b42`, que não tem essas mudanças; a nova release sai ao fim da campanha para não
+invalidar os checkpoints.
+
 ## 30/11/2026 — Métodos operacionais no preset e matriz completa da campanha
 
 Em **Robôs → Preset → Criar preset**, a aba **Métodos de entrada e saída** mostra o perfil

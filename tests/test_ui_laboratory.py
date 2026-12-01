@@ -93,8 +93,22 @@ def test_campaign_presets_opens_three_views_before_any_campaign_exists(panel):
     view = panel.campaign_presets
     panel.pump(lambda: "Prepare uma campanha" in view.note.cget("text"))
     assert tuple(view.tabs.tab(tab)["text"] for tab in view.tabs.tabs()) == (
-        "Melhor preset por robô", "Melhor preset por ativo", "Ultra Preset")
+        "Melhor preset por robô", "Melhor preset por ativo", "Ultra Preset", "Carteira parcial", "Mapa de calor")
     assert view.save.instate(["disabled"])
+    member = dict(run_id="a", robot="mql5:alfa", timeframe="M12", configuration="Padrão testado · 1234abcd",
+                  metrics={"holdout": {"n": 35, "net": 6437.0}})
+    measure = lambda n, net: {"n": n, "net": net, "max_drawdown_pct": 0.071}
+    view._render_portfolio(dict(status="carteira_parcial", members=["a"], risk_pct={"a": 0.5}, cap_pct=1.0,
+                                full=measure(489, 23724.0), measures={"search": measure(300, 12520.0),
+                                "validation": measure(100, 4659.0), "holdout": measure(89, 6545.0)},
+                                contribution={"a": {"search": 7540.0, "validation": 4404.0, "holdout": 6437.0}},
+                                opened_together=128, blocked_by_cap=0, max_open_positions=2,
+                                reasons=["Carteira parcial: a cobertura da campanha ainda não fechou."],
+                                tester_confirmation="pendente"), {"a": member})
+    summary = view.summaries["portfolio"].cget("text")
+    assert "Carteira parcial em construção" in summary and "Reserva 6.545,00 (89)" in summary
+    row, = view.tables["portfolio"].get_children()
+    assert view.tables["portfolio"].item(row)["values"][3] == "0,50%"
     view.window.destroy()
 
 
