@@ -4302,6 +4302,25 @@ completa, ela é confirmada no estudo se tiver amostra e lucro na validação e 
 melhor membro isolado na reserva. A confirmação oficial vem do passe nativo de carteira no Strategy
 Tester. Nada é ativado.
 
+**Ultra experimental no MetaTrader 5.** `champion_portfolio` congela e roda também a variante experimental
+(`laboratory champion-portfolio --variant experimental`, ou a escolha "Ultra experimental" na janela da carteira
+no Laboratório): cada preset otimizado de cada Expert vira uma rota do Expert único de carteira, com o risco do
+preset e o teto de 1%. Com `--private-root`, o Tester roda numa cópia privada do terminal, como as sessões da
+campanha, sem exigir o terminal configurado fechado; `--conclude` refaz as medidas de um passe já executado. Um
+Expert novo entra no passe registrando o motor nativo em `ultra_catalog.MARKET_NATIVE` e no Expert de carteira; sem
+isso, o congelamento recusa a carteira e nomeia o Expert. O Expert de carteira define
+`HDK_PORTFOLIO_COMPACT_JOURNAL`: o guarda do HADOUKEN compacta no diário de reservas as entradas encerradas junto com
+suas ações de gestão (mais de um dia, `_SEQ` preservado). Sem isso, um passe de meses relia e regravava o diário a
+cada ajuste de trailing e chegaria ao limite de 65536 linhas.
+
+Primeiro passe no EURUSD (matriz a647ffeb107d9e67, 25/08 a 27/11, fita DEMO de 17.991.872 ticks conciliada tick a
+tick): aprovado, +23.320,40 USD (+23,3%), queda de patrimônio de 9,34%, 386 entradas e até 3 posições juntas. A
+projeção do estudo era +32.122,46 em 568 operações (diferença de −8.802,06). Das 1.181 barras com sinal, o guarda
+bloqueou 458: 261 pelo orçamento de 0,5% por Expert (o lote arredondado passa do limite por cerca de 1%), 85 pelos
+limites diário e semanal de perda, agora somados na conta da carteira, 65 pelo teto global de 1%, 25 por margem e 19
+por lote acima do risco do preset. O próximo ajuste é dimensionar o lote dentro do orçamento em vez de recusar a
+entrada.
+
 **Passe nativo da carteira de campeões.** `laboratory/champion_portfolio.py` congela as rotas da carteira:
 cada membro vira uma rota do Expert único de `ultra_market_portfolio`, com Expert HADOUKEN, timeframe
 (`PERIOD_<tf>` no motor) e os inputs efetivos lidos do relatório do Tester que o elegeu. Cada rota usa o

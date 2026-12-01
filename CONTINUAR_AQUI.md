@@ -1,5 +1,13 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Ultra experimental rodado no MetaTrader 5
+
+Passe nativo aprovado no EURUSD: +23.320,40 USD (+23,3%), queda de 9,34%, 386 entradas, contra +32.122,46 da
+projeção. A diferença vem dos bloqueios do guarda HADOUKEN (orçamento por Expert com lote arredondado, limites de
+perda somados, teto global e margem). Evidências em `state/linux/ultra-experimental-eurusd/passe-3`. O guarda ganhou a
+compactação opcional do diário (HADOUKEN `d768b000`), ligada pelo Expert de carteira. Próximo: dimensionar o lote
+dentro do orçamento em vez de recusar.
+
 ## 01/12/2026 — Estratégias no painel de resultados, backtest a partir de Minha base
 
 O painel vivo tem a visão **Estratégias** (`/api/strategies`, `laboratory/strategy_board.py`), com os quatro
