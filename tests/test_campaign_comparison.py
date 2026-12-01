@@ -1,4 +1,4 @@
-"""Comparativo do dashboard: Expert padrão × preset otimizado × Ultra, patrimônio e abertura qualitativa."""
+"""Comparativo do dashboard: Expert padrão × preset otimizado × Ultra × Ultra experimental."""
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +51,27 @@ def test_report_carries_default_optimized_and_ultra_series(env):
     assert round(sum(row["pnl"] for row in ultra), 2) == round(group["portfolio"]["full"]["net"], 2)
     assert {row["robot"] for row in ultra} == {"mql5:alfa", "mql5:beta"}
     assert len(comparison.rows(data, "default", "mql5:beta")) == 9
+    # Sem Expert abaixo da amostra mínima, o Ultra experimental é a própria carteira.
+    assert group["experimental"]["status"] == "igual_a_carteira"
+    assert comparison.rows(data, "experimental", None) == ultra
+
+
+def test_experimental_ultra_adds_the_expert_without_minimum_sample(env):
+    batch_id, (alfa, beta, gama) = _publish(env, [("mql5:alfa", "M1", _trades(DAYS, 8, (20, -2, 15)), {}),
+                                                  ("mql5:beta", "H1", _trades(DAYS, 12, (12, -1, 9)), {}),
+                                                  ("mql5:gama", "M5", _trades(DAYS, 16, (7,)), {})])
+    group, = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")["groups"]
+    assert group["by_robot"]["mql5:gama"]["leader"] is None and gama not in group["portfolio"]["members"]
+    experimental = group["experimental"]
+    assert experimental["status"] == "experimental" and experimental["undersampled"] == [gama]
+    assert set(experimental["members"]) == {alfa, beta, gama} and experimental["reasons"]
+    data = group["comparison"]
+    assert data["experimental"]["undersampled"] == ["mql5:gama"]
+    rows = comparison.rows(data, "experimental", None)
+    assert {row["robot"] for row in rows} == {"mql5:alfa", "mql5:beta", "mql5:gama"}
+    assert round(sum(row["pnl"] for row in rows), 2) == round(experimental["full"]["net"], 2)
+    # A carteira segura não muda por causa do Expert sem amostra.
+    assert {row["robot"] for row in comparison.rows(data, "ultra", None)} == {"mql5:alfa", "mql5:beta"}
 
 
 def test_comparison_tab_renders_cards_participation_and_breakdown(env):
@@ -72,7 +93,10 @@ def test_comparison_tab_renders_cards_participation_and_breakdown(env):
         view.set_group(group)
         assert view.robot.get() == "Alfa"
         assert view.cards["ultra"]["value"].cget("text").startswith("+")
-        assert "próprio padrão" in view.cards["optimized"]["detail"].cget("text")
+        assert "Igual ao padrão" in view.cards["optimized"]["detail"].cget("text")
+        assert view.cards["optimized"]["tag"].cget("text") == "Com amostra"
+        assert view.cards["experimental"]["tag"].cget("text") == "Igual ao Ultra"
+        assert len(view.chart.figure.axes[0].get_lines()) == 5  # quatro séries e a linha do capital
         view.select("ultra")
         view.mode.set("robot")
         view._render()

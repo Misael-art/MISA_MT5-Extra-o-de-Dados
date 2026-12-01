@@ -1,4 +1,10 @@
-"""Comparativo do dashboard: Expert padrão × preset otimizado × Ultra (carteira de campeões).
+"""Comparativo do dashboard: Expert padrão × preset otimizado × Ultra × Ultra experimental.
+
+- Expert padrão: a mecânica de gatilhos original do Expert, sem otimização do preset.
+- Preset otimizado: o preset escolhido pela bateria da campanha (métodos de entrada e saída e parâmetros), com
+  amostra mínima e lucro na procura e na validação.
+- Ultra: o Expert Ultra operando ao mesmo tempo os presets otimizados de todos os Experts, numa só carteira.
+- Ultra experimental: o Ultra mais o melhor preset dos Experts que ainda não têm a amostra mínima. Maior risco.
 
 Cada série guarda o livro conciliado de suas operações, já classificado por robô, método operacional (a combinação
 do preset), tipo de entrada e tipo de saída. A curva de patrimônio e a participação de cada categoria são calculadas
@@ -11,9 +17,16 @@ from .. import profit_factor
 from . import campaign_heatmap
 
 DEFAULT_PRESET = "Padrão testado"
-SERIES = ("default", "optimized", "ultra")
-LABELS = {"default": "Expert padrão", "optimized": "Expert com preset otimizado",
-          "ultra": "Ultra · carteira de campeões"}
+SERIES = ("default", "optimized", "ultra", "experimental")
+PORTFOLIOS = ("ultra", "experimental")
+LABELS = {"default": "Expert padrão", "optimized": "Preset otimizado", "ultra": "Ultra Preset",
+          "experimental": "Ultra experimental"}
+CONCEPTS = {
+    "default": "Gatilhos originais, sem otimização.",
+    "optimized": "Melhor preset da bateria, com amostra.",
+    "ultra": "Otimizados de todos os Experts juntos.",
+    "experimental": "Ultra + presets sem amostra mínima.",
+}
 DIMENSIONS = {"robot": "Robôs", "method": "Método operacional", "entry": "Tipo de entrada", "exit": "Tipo de saída"}
 # Colunas de cada operação no relatório: chave, hora de saída, resultado, etapa e as quatro classificações.
 COLUMNS = ("seq", "exit_time", "pnl", "segment", "robot", "method", "entry", "exit")
@@ -55,8 +68,13 @@ def _rank(candidate):
     return -search["net"], search["max_drawdown_pct"], candidate["run_id"]
 
 
-def build(candidates, trades, by_robot, asset, portfolio, ultra):
-    """Séries por Expert (padrão e otimizado) e a série Ultra (livro aceito da carteira de campeões)."""
+def _portfolio(data, extra=None):
+    return dict(members=data.get("members", []), keys=data.get("book_keys", []), status=data.get("status"),
+                reasons=data.get("reasons", []), **(extra or {}))
+
+
+def build(candidates, trades, by_robot, asset, portfolio, ultra, experimental=None):
+    """Séries por Expert (padrão e otimizado) e as carteiras do ativo (Ultra e Ultra experimental)."""
     options = {item["run_id"]: item for item in candidates}
     books_by_run = {item["run_id"]: book for item, book in zip(candidates, trades, strict=True)}
     needed, robots = set(), {}
@@ -70,22 +88,27 @@ def build(candidates, trades, by_robot, asset, portfolio, ultra):
         robots[robot] = dict(default=default and default["run_id"], optimized=optimized and optimized["run_id"],
                              reason=None if optimized else "Sem preset com amostra e lucro na procura e na validação.")
         needed.update(ident for ident in (robots[robot]["default"], robots[robot]["optimized"]) if ident)
-    members = portfolio.get("members", [])
-    needed.update(members)
+    experimental = experimental or {}
+    needed.update(portfolio.get("members", []), experimental.get("members", []))
+    undersampled = experimental.get("undersampled", [])
     books = {ident: _book(options[ident], books_by_run[ident], options[ident]["robot"]) for ident in needed}
     leader = options.get(asset["leader"]) or options.get(asset.get("historical_leader"))
     return dict(columns=list(COLUMNS), robots=robots, books=books,
                 default_robot=leader["robot"] if leader else next(iter(robots), None),
-                ultra=dict(members=members, keys=portfolio.get("book_keys", []), status=portfolio.get("status"),
-                           ultra_status=ultra["status"], tester=portfolio.get("tester_confirmation")))
+                ultra=_portfolio(portfolio, dict(ultra_status=ultra["status"],
+                                                 tester=portfolio.get("tester_confirmation"))),
+                experimental=_portfolio(experimental, dict(
+                    undersampled=[options[ident]["robot"] for ident in undersampled if ident in options],
+                    minimum=experimental.get("minimum"))))
 
 
 def rows(comparison, series, robot):
     """Operações da série escolhida, em ordem de saída, como dicionários."""
     columns = comparison["columns"]
-    if series == "ultra":
-        keys = {(run_id, int(seq)) for run_id, seq in comparison["ultra"]["keys"]}
-        picked = [dict(zip(columns, row), run_id=run_id) for run_id in comparison["ultra"]["members"]
+    if series in PORTFOLIOS:
+        book = comparison.get(series) or {"keys": [], "members": []}
+        keys = {(run_id, int(seq)) for run_id, seq in book["keys"]}
+        picked = [dict(zip(columns, row), run_id=run_id) for run_id in book["members"]
                   for row in comparison["books"].get(run_id, ()) if (run_id, row[0]) in keys]
     else:
         run_id = comparison["robots"].get(robot, {}).get(series)
@@ -107,7 +130,7 @@ def equity(trades, capital, by=None):
 
 
 def summary(trades, capital):
-    """Resultado, fator de lucro, queda máxima e reserva de uma série."""
+    """Resultado, fator de lucro, acerto, queda máxima e reserva de uma série."""
     pnl = [row["pnl"] for row in trades]
     peak = equity_now = capital
     drawdown = 0.0

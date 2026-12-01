@@ -4226,15 +4226,34 @@ identidade (fonte, janela, modelo, depósito e inputs recebidos). A CLI equivale
 e `campaign-matrix-status --matrix`. `mt5x laboratory campaign-presets --matrix` exporta as visões.
 
 **Comparativo do dashboard.** No dashboard do ativo (Laboratório → Presets da campanha), a aba
-**Comparativo** soma-se às visões existentes. Para o Expert escolhido, três cartões comparam o Expert padrão
-(preset "Padrão testado" no timeframe do líder), o Expert com preset otimizado (o líder por robô) e o Ultra
-(carteira de campeões). Cada cartão traz resultado, fator de lucro, queda e reserva. Clicar num cartão mostra
-a curva de patrimônio daquela série. A opção **Participação no crescimento** abre o resultado acumulado
-por robô, método operacional (a combinação do preset), tipo de entrada (ordem e direção) ou tipo de saída
-(stop, trailing stop, alvo, saída do Expert). A tabela de abertura qualitativa mostra trades, acerto,
-resultado, fator de lucro, peso no resultado e reserva, e destaca a entrada que mais contribuiu e a saída de
-maior impacto. Os números vêm dos livros conciliados (`laboratory/campaign_comparison.py`); nada é
-re-simulado.
+**Comparativo** soma-se às visões existentes e compara quatro estratégias:
+
+- **Expert padrão**: o resultado do Expert com sua mecânica de gatilhos original, sem otimizar o preset.
+  É o preset "Padrão testado" no timeframe do preset otimizado.
+- **Preset otimizado**: o preset do Expert depois da bateria de testes da campanha. Cobre todas as
+  combinações de métodos de entrada e saída e a grade de ±20% dos parâmetros, em todos os timeframes.
+  Vence o melhor na procura que tenha a amostra mínima (30 operações por etapa) e lucro na procura e na
+  validação. O filtro de calendário (dias e horários) entra quando houver grade aprovada.
+- **Ultra Preset**: o Expert Ultra executando ao mesmo tempo as entradas e saídas dos presets otimizados de
+  todos os Experts, com a mesma gestão de carteira: uma conta, o `InpRiskPct` de cada preset e o teto de
+  risco aberto de 1%. É a carteira de campeões descrita abaixo.
+- **Ultra experimental**: o Ultra Preset mais o melhor preset dos Experts que ainda não têm a amostra
+  mínima. Esse preset é o que a procura escolheria, positivo na procura e na validação com qualquer
+  quantidade de operações. A gestão da carteira é a mesma. É o de maior risco: mostra o potencial sem
+  amostra suficiente para ser considerado seguro, serve só para estudo e nunca é liberado para
+  execução (`laboratory/campaign_presets.py::_experimental`).
+
+Os cartões se dividem em **Por Expert** (padrão e otimizado do Expert escolhido) e **Carteira do ativo**
+(Ultra e Ultra experimental). Cada cartão traz o conceito, uma etiqueta de risco ("Referência", "Com
+amostra", estado da carteira ou "Maior risco"), o resultado, o acerto, o fator de lucro, a queda e a reserva.
+O cartão experimental nomeia os Experts que entraram sem a amostra mínima. Clicar num cartão mostra a curva
+de patrimônio daquela série; em "Só o patrimônio" as quatro curvas aparecem juntas, com a experimental
+tracejada. Na carteira, o método operacional leva o nome do Expert. Uma divisória arrastável separa o gráfico
+da tabela. A opção **Participação no crescimento** abre o resultado acumulado por robô, método operacional
+(a combinação do preset), tipo de entrada (ordem e direção) ou tipo de saída (stop, trailing stop, alvo,
+saída do Expert). A tabela de abertura qualitativa mostra trades, acerto, resultado, fator de lucro, peso no
+resultado e reserva, e destaca a entrada que mais contribuiu e a saída de maior impacto. Os números vêm dos
+livros conciliados (`laboratory/campaign_comparison.py`); nada é re-simulado.
 
 **Carteira parcial.** Em **Laboratório → Presets da campanha**, a aba **Carteira parcial** junta na mesma
 conta o líder de cada robô, ou seja, o preset escolhido pela procura e positivo na validação. A reserva

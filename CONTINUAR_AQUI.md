@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Quatro estratégias no Comparativo (Ultra experimental)
+
+O Comparativo passa a comparar o Expert padrão, o preset otimizado, o Ultra Preset e o **Ultra
+experimental**. Os cartões se dividem em "Por Expert" e "Carteira do ativo", cada um com o conceito e a etiqueta de
+risco. O Ultra experimental soma à carteira de campeões o melhor preset dos Experts sem a amostra mínima, com a
+mesma conta e o mesmo teto de risco; é só estudo. Conceitos em
+[F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset). O filtro de calendário
+(dias e horários) segue pendente de grade aprovada na matriz.
+
 ## 01/12/2026 — Comparativo no dashboard do ativo
 
 Nova aba **Comparativo** no dashboard: Expert padrão × preset otimizado × Ultra (carteira de campeões), com a

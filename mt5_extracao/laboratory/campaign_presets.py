@@ -236,17 +236,12 @@ def _risk_pct(candidate, default):
     return value if math.isfinite(value) and value > 0 else float(default)
 
 
-def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
-    """Carteira parcial: os líderes por robô operando juntos na mesma conta, com teto de risco aberto.
-
-    Os membros vêm da seleção por robô (procura e validação); a reserva só mede. A carteira é recalculada a cada
-    leitura, então cresce à medida que a campanha conclui testes, e fica parcial até a cobertura fechar.
-    """
+def _combine(members, trades, capital):
+    """Os livros dos membros somados na mesma conta, em ordem de entrada, com o teto de risco aberto da carteira."""
     from ..robots import ultra_market_portfolio
 
     cap = float(ultra_market_portfolio.CAP_PCT)
-    options = {item["run_id"]: item for item in candidates}
-    members = [options[view["leader"]] for view in by_robot.values() if view["leader"] in options]
+    members = list(members)
     members.sort(key=lambda item: (_rank(item["metrics"]["search"]), item["run_id"]))
     order = {item["run_id"]: index for index, item in enumerate(members)}
     risk = {item["run_id"]: _risk_pct(item, ultra_market_portfolio.RISK_PCT) for item in members}
@@ -270,6 +265,25 @@ def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
     contribution = {item["run_id"]: {name: round(float(book[book["run_id"].eq(item["run_id"]) &
                                                           book["segment"].eq(name)]["pnl"].sum()), 2)
                                      for name in PERIODS} for item in members}
+    return dict(members=[item["run_id"] for item in members], risk_pct=risk, cap_pct=cap,
+                full=conditional_policy._metrics(book, capital), measures=measures, contribution=contribution,
+                accepted=int(len(book)), blocked_by_cap=int(blocked),
+                book_keys=[[run_id, int(seq)] for run_id, seq in zip(book["run_id"], book["seq"], strict=True)],
+                opened_together=int(together), max_open_positions=int(peak),
+                basis="livros conciliados somados na mesma conta, em ordem de entrada, com teto de risco aberto")
+
+
+def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
+    """Carteira parcial: os líderes por robô operando juntos na mesma conta, com teto de risco aberto.
+
+    Os membros vêm da seleção por robô (procura e validação); a reserva só mede. A carteira é recalculada a cada
+    leitura, então cresce à medida que a campanha conclui testes, e fica parcial até a cobertura fechar.
+    """
+    options = {item["run_id"]: item for item in candidates}
+    members = [options[view["leader"]] for view in by_robot.values() if view["leader"] in options]
+    combined = _combine(members, trades, capital)
+    measures = combined["measures"]
+    members = [options[ident] for ident in combined["members"]]
     best = max((item["metrics"]["holdout"]["net"] for item in members), default=None)
     reasons = []
     if len(members) < 2:
@@ -282,14 +296,32 @@ def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
         reasons.append("Na reserva a carteira precisa superar o melhor membro isolado.")
     status = ("sem_carteira" if len(members) < 2 else "carteira_parcial" if not complete else
               "carteira_confirmada_no_estudo" if not reasons else "carteira_reprovada")
-    return dict(status=status, reasons=reasons, members=[item["run_id"] for item in members],
-                risk_pct=risk, cap_pct=cap, full=conditional_policy._metrics(book, capital), measures=measures,
-                contribution=contribution, accepted=int(len(book)), blocked_by_cap=int(blocked),
-                book_keys=[[run_id, int(seq)] for run_id, seq in zip(book["run_id"], book["seq"], strict=True)],
-                opened_together=int(together), max_open_positions=int(peak),
-                basis="livros conciliados somados na mesma conta, em ordem de entrada, com teto de risco aberto",
-                tester_confirmation=champion_portfolio.PENDING,
+    return dict(combined, status=status, reasons=reasons, tester_confirmation=champion_portfolio.PENDING,
                 activation_authorized=False)
+
+
+def _experimental(candidates, trades, robots, by_robot, minimum, capital):
+    """Ultra experimental: a carteira de campeões mais o melhor preset otimizado de cada Expert sem líder seguro.
+
+    O Expert sem amostra mínima entra com o preset que a procura escolheria e que também foi positivo na validação,
+    com qualquer quantidade de operações. Mesma conta e mesmo teto de risco da carteira; maior risco, só estudo.
+    """
+    options = {item["run_id"]: item for item in candidates}
+    members, undersampled = [], []
+    for robot, items in sorted(robots.items()):
+        leader = by_robot.get(robot, {}).get("leader")
+        if leader in options:
+            members.append(options[leader])
+            continue
+        loose = _static(items, 1)["leader"]
+        if loose in options:
+            members.append(options[loose])
+            undersampled.append(loose)
+    combined = _combine(members, trades, capital)
+    reasons = ["Inclui presets sem a amostra mínima de operações por etapa; o resultado ainda não é seguro."] \
+        if undersampled else []
+    return dict(combined, status="experimental" if undersampled else "igual_a_carteira", reasons=reasons,
+                undersampled=undersampled, minimum=minimum, activation_authorized=False)
 
 
 def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None):
@@ -362,6 +394,7 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
             ultra["status"] = "sem_ultra_confirmado"
             ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
         portfolio = _portfolio(candidates, trades, by_robot, minimum, capital, complete)
+        experimental = _experimental(candidates, trades, robots, by_robot, minimum, capital)
         if engine == "Strategy Tester" and len(portfolio["members"]) >= 2:
             # O passe nativo só vale para a mesma carteira: membros, riscos, teto, janela e capital.
             source = f"matrix:{matrix_id}" if matrix_id else batch_id
@@ -378,7 +411,9 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
                           candidates=list(candidates),
                           heatmaps=campaign_heatmap.build(candidates, trades, minimum),
                           by_robot=by_robot, by_asset=asset, ultra=ultra, portfolio=portfolio,
-                          comparison=campaign_comparison.build(candidates, trades, by_robot, asset, portfolio, ultra)))
+                          experimental=experimental,
+                          comparison=campaign_comparison.build(candidates, trades, by_robot, asset, portfolio, ultra,
+                                                               experimental)))
     report = dict(schema=SCHEMA, batch_id=batch_id, plan_signature=saved["plan"]["signature"], asset=symbol,
                   coverage=dict(coverage), planned=len(entries), planned_robots=sorted({row["robot"] for _, row in entries}),
                   min_trades_per_segment=minimum, selection_basis="resultado líquido e queda na procura",
