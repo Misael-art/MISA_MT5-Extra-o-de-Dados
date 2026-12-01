@@ -131,6 +131,31 @@ void UltraCloseOwned(CHDKSafeExecutor &exec,const long magic,const string cause)
    }
 }
 
+// Dimensiona o lote dentro da folga do orçamento da carteira (risco proporcional ao volume), descendo passos de
+// volume até caber com 0,2% de margem. Se nem o lote mínimo cabe, mantém o pedido e o guarda recusa como antes.
+void UltraFitLot(CHDKPortfolioRiskGuard &guard,const long magic,const ENUM_ORDER_TYPE type,const double price,
+                 const double stop,double &lot,double &risk_money)
+{
+   double room=0;string reason;
+   if(lot<=0 || risk_money<=0 || !guard.BudgetRoom(magic,_Symbol,room,reason)) return;
+   room*=0.998;
+   if(risk_money<=room || room<=0) return;
+   double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP),vmin=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),profit=0;
+   if(step<=0) return;
+   double candidate=NormalizeDouble(MathFloor(lot*room/risk_money/step+1e-7)*step,8);
+   while(candidate>=vmin-1e-9)
+   {
+      if(!OrderCalcProfit(type,_Symbol,candidate,price,stop,profit) || profit>=0) return;
+      if(-profit<=room)
+      {
+         PrintFormat("%sFIT|%I64d|%I64d|%.8f|%.8f|%.2f|%.2f|%.2f",UltraPrefix,magic,ultra_msc,lot,candidate,
+                     risk_money,-profit,room);
+         lot=candidate;risk_money=-profit;return;
+      }
+      candidate=NormalizeDouble(candidate-step,8);
+   }
+}
+
 $includes
 
 int OnInit()

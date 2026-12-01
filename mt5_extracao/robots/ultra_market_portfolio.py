@@ -61,6 +61,11 @@ def _engine(source, index, local_risk=False, timeframe=None):
          '      g_exec.EntryIntent(g_episode>0 ? "consensus:"+IntegerToString(g_episode) : '
          'IntegerToString(g_last_bar)+":"+side,g_last_bar,reason);\n'
          '   if(reason != "")\n   {\n#ifdef HDK_STRATEGY_OBSERVE_ENTRIES'),
+        ("      if(g_risk.CalcLot(_Symbol, type, price, stop, lot, risk_money, reason))\n"
+         "         g_risk.CheckEntry(_Symbol, type, risk_money, reason);",
+         "      if(g_risk.CalcLot(_Symbol, type, price, stop, lot, risk_money, reason))\n      {\n"
+         f"         UltraFitLot(owner_{index}, InpMagicNumber, type, price, stop, lot, risk_money);\n"
+         "         g_risk.CheckEntry(_Symbol, type, risk_money, reason);\n      }"),
         ("   HDKExecutionResultV1 observed;", "   UltraPlan(InpMagicNumber,type,lot,price,stop,tp_dist,risk_money);\n"
          "   HDKExecutionResultV1 observed;"),
         ("   StrategySignal(g_bars, s);", "   StrategySignal(g_bars, s);\n"
@@ -168,12 +173,63 @@ _COMPACT_JOURNAL = """   // Compactação aplicada pelo gerador do Expert de car
 """
 
 
+_BUDGET_ROOM = """   // Folga do orçamento da carteira (global e do robô) para dimensionar o lote antes do envio. Mesma exposição,
+   // reservas e percentuais que WithinBudgets usa na reserva; a reserva continua sendo a decisão final.
+   static bool BudgetRoom(const long magic,const string symbol,double &room,string &reason)
+   {
+      room=0;reason="";double lease=0;
+      if(!AcquireLock(lease)){reason="journal/trava indisponível para medir a folga";return false;}
+      double balance=0,current_global=0,current_robot=0,reserved_global=0,reserved_robot=0;
+      bool complete=false,hedging=false,occupied=false,conflict=false,reservations=true;int count=0;
+      bool ok=ReadLiveExposure(magic,symbol,current_global,current_robot,balance,complete,hedging,occupied,conflict);
+      if(ok && complete)CollectReservations(magic,reserved_global,reserved_robot,reservations,count);
+      ReleaseLock(lease);
+      if(!ok || !complete || !reservations || !Number(balance) || balance<=0)
+      {reason="exposição ou reservas indisponíveis";return false;}
+      double global_pct=GlobalVariableCheck(GlobalCapKey()) ? GlobalVariableGet(GlobalCapKey()) : 0,robot_pct=0;
+      bool has_robot=false;if(!ReadBudget(magic,robot_pct,has_robot,reason))return false;
+      bool bounded=false;room=0;
+      if(global_pct>0){room=balance*global_pct/100.0-current_global-reserved_global;bounded=true;}
+      if(has_robot)
+      {
+         double robot_room=balance*robot_pct/100.0-current_robot-reserved_robot;
+         room=bounded ? MathMin(room,robot_room) : robot_room;bounded=true;
+      }
+      if(!bounded){reason="sem orçamento configurado";return false;}
+      return Number(room);
+   }
+
+"""
+
+
 def _compact_guard(source):
-    """Liga a compactação do diário no guarda copiado para o pacote; falha se o contrato do HADOUKEN mudar."""
+    """Liga, no guarda copiado para o pacote, a compactação do diário e a leitura da folga do orçamento; falha se o
+    contrato do HADOUKEN mudar."""
+    source = _replace(source, "   bool ReserveRequest(const MqlTradeRequest &request,", _BUDGET_ROOM +
+                      "   bool ReserveRequest(const MqlTradeRequest &request,")
     source = _replace(source, "   static bool PersistJournal()\n   {", _COMPACT_JOURNAL + "\n   static bool PersistJournal()\n   {")
     return _replace(source, '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;',
                     '      if(!CompactJournal())return false;\n'
                     '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;')
+
+
+_RISK = _NATIVE / "Safety/HDK_RiskGuard.mqh"
+
+
+def _step_down_lot(source):
+    """CalcLot do pacote desce passos de volume quando o lote arredondado passa do risco do preset, em vez de recusar."""
+    old = ('      double final_risk=-profit,budget=m_cfg.lot_mode==HDK_LOT_FIXED ? ceiling : MathMin(money,ceiling);\n'
+           '      if(final_risk>budget+MathMax(1e-10,budget*1e-10))\n')
+    return _replace(source, old,
+                    '      double final_risk=-profit,budget=m_cfg.lot_mode==HDK_LOT_FIXED ? ceiling : MathMin(money,ceiling);\n'
+                    '      while(final_risk>budget+MathMax(1e-10,budget*1e-10) && candidate-step>=vmin-1e-9)\n'
+                    '      {\n'
+                    '         candidate=NormalizeDouble(candidate-step,8);\n'
+                    '         if(!OrderCalcProfit(type,symbol,candidate,price,sl,profit) || !Number(profit) || profit>=0)\n'
+                    '         {reason="risco do lote final indisponível";return false;}\n'
+                    '         final_risk=-profit;\n'
+                    '      }\n'
+                    '      if(final_risk>budget+MathMax(1e-10,budget*1e-10))\n')
 
 
 class _Sources:
@@ -222,6 +278,8 @@ class _Sources:
             source = self.read(PurePosixPath("Include") / relative)
             if relative == _GUARD:
                 source = _compact_guard(source)
+            elif relative == _RISK:
+                source = _step_down_lot(source)
             self.write(installed, self.includes(source, relative, installed))
         return installed
 
@@ -537,7 +595,7 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
     budgets = ";".join(f"{row['magic']}={row['inputs']['InpRiskPct']}" for row in slots)
     includes, init, ticks, settlement = [], [], [], []
     for i, row in enumerate(slots):
-        includes.append(f'#include "{row["include"]}"\nCHDKPortfolioRiskGuard owner_{i};')
+        includes.append(f'CHDKPortfolioRiskGuard owner_{i};\n#include "{row["include"]}"')
         management = row.get("owner_rules", {}).get("management", {})
         rules = ultra_market_revision.management_code(i, management)
         init.append(f'''   if(U{i}_OnInit()!=INIT_SUCCEEDED ||

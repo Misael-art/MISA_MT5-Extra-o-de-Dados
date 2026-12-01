@@ -230,10 +230,37 @@ def test_portuguese_report_is_measured_and_a_finished_pass_can_be_concluded_agai
 def test_portfolio_bundle_compacts_the_guard_journal_without_touching_hadouken():
     from mt5_extracao.robots import ultra_market_portfolio as portfolio
 
-    source = ("   static bool PersistJournal()\n   {\n"
+    source = ("   bool ReserveRequest(const MqlTradeRequest &request,\n"
+              "   static bool PersistJournal()\n   {\n"
               '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;\n   }\n')
     patched = portfolio._compact_guard(source)
     assert patched.count("static bool CompactJournal()") == 1 and patched.count("if(!CompactJournal())return false;") == 1
     assert patched.index("CompactJournal()") < patched.index("static bool PersistJournal()")
     with pytest.raises(ValueError, match="Contrato MQL5"):
         portfolio._compact_guard(source.replace("SerializeJournal()", "Serialize()"))
+
+
+def test_portfolio_bundle_sizes_the_lot_inside_the_budget_instead_of_refusing():
+    from pathlib import Path
+    from mt5_extracao.robots import catalog, ultra_market_portfolio as portfolio
+    from mt5_extracao.laboratory import ultra_market_portfolio_audit as audit
+
+    from mt5_extracao import services
+    try:
+        config = services.load_config(services.resolve_config_path("config/config.ini"))
+    except (OSError, ValueError):
+        config = None
+    roots = [root for root in catalog.library_dirs(config) if (root / "Include" / portfolio._ENGINE).is_file()]
+    if not roots:
+        pytest.skip("referência HADOUKEN ausente")
+    include = roots[0] / "Include"
+    guard = portfolio._compact_guard((include / portfolio._GUARD).read_text(encoding="utf-8-sig"))
+    assert guard.count("static bool BudgetRoom(") == 1 and guard.index("BudgetRoom(") < guard.index("bool ReserveRequest(")
+    risk = portfolio._step_down_lot((include / portfolio._RISK).read_text(encoding="utf-8-sig"))
+    assert "while(final_risk>budget" in risk and risk.count('reason="lote final excede o risco autorizado pelo preset"') == 1
+    engine = portfolio._engine((include / portfolio._ENGINE).read_text(encoding="utf-8-sig"), 3)
+    assert engine.count("UltraFitLot(owner_3, InpMagicNumber, type, price, stop, lot, risk_money);") == 1
+    host = (Path(portfolio.__file__).with_name("templates") / "UltraMarketPortfolio.mq5.tmpl").read_text(encoding="utf-8")
+    assert host.index("void UltraFitLot(") < host.index("$includes")
+    rows = audit._records("x MT5X_ULTRA_PORTFOLIO|FIT|9701901|1|0.66000000|0.65000000|502.71|495.10|496.40\n")
+    assert rows["FIT"] == [["9701901", "1", "0.66000000", "0.65000000", "502.71", "495.10", "496.40"]]
