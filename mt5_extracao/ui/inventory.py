@@ -283,7 +283,54 @@ class InventoryPanel:
         if column == COL_SELECTED:
             self.toggle_checked([iid])
             return "break"
+        robot, timeframe = self._expert_at(column)
+        if column == asset_table.COL_SYMBOL or robot:
+            # A seleção da linha acontece primeiro; o menu abre logo depois, no ponto do clique.
+            self.tree.after_idle(lambda: self._cell_menu(iid, robot, timeframe, event.x_root, event.y_root))
         return None
+
+    def _expert_at(self, column):
+        if column in self.expert_columns:
+            return column, None
+        key, _, timeframe = str(column or "").rpartition("/")
+        return (key, timeframe) if key in self.expert_columns else (None, None)
+
+    def _cell_menu(self, symbol, robot=None, timeframe=None, x=0, y=0):
+        """Menu do clique no ativo ou no Expert: backtest dali, com o Expert e o timeframe já escolhidos."""
+        names = {item.key: item.name for item in self.ui.robots_panel.robots}
+        menu = self.cell_menu = tk.Menu(self.tree, tearoff=0)
+        self.ui.theme.style_menu(menu)
+        where = f"{symbol} {timeframe}" if timeframe else symbol
+        if robot:
+            name = names.get(robot, robot.split(":", 1)[-1])
+            eligible = catalog.batch_eligible(robot) and robot in names
+            menu.add_command(label=f"Backtest de {name} em {where}…" if eligible else f"{name}: operação manual",
+                             state="normal" if eligible else "disabled",
+                             command=lambda: self.backtest_from(symbol, robot, timeframe))
+        menu.add_command(label=f"Backtest de {symbol}…", command=lambda: self.backtest_from(symbol))
+        menu.add_separator()
+        menu.add_command(label="Analisar", command=self.analyze)
+        menu.add_command(label="Dashboard do ativo", command=self.open_dashboard)
+        menu.tk_popup(x, y)
+        return menu
+
+    def backtest_from(self, symbol, robot=None, timeframe=None):
+        """Abre o diálogo de backtest só com as séries do ativo, o Expert marcado e os timeframes para escolher."""
+        series = [item for item in self.series_by_symbol.get(symbol, ()) if item["rows"]]
+        if self.backtests_running:
+            self.ui.update_status("Já há uma bateria de backtests rodando; aguarde ou cancele antes de iniciar outra.")
+            return None
+        if not series:
+            self.ui.update_status(f"{symbol} não tem série gravada para o backtest.")
+            return None
+        dialog = getattr(self, "dialog", None)
+        if dialog and dialog.window.winfo_exists():
+            dialog.window.destroy()
+        self.dialog = BacktestDialog(self.ui, series, self.ui.robots_panel.robots,
+                                     lambda chosen, scope, expanded: self.run_backtests(scope, chosen, expanded=expanded),
+                                     inventory=self._inventory, robot_keys=(robot,) if robot else (),
+                                     timeframe=timeframe)
+        return self.dialog
 
     def _column_at(self, x):
         index = int(self.tree.identify_column(x).lstrip("#") or 0) - 1

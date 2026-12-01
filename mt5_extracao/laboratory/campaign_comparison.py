@@ -279,3 +279,78 @@ def evidence(trades):
     known = lambda field: sum(row[field] not in (UNKNOWN, None) for row in trades) / total
     return dict(order=known("order"), gradient=known("gradient"), trailing=known("trailing"),
                 reason=known("reason"), n=len(trades))
+
+
+# --- montagem comum das visões (dashboard Tk e painel de resultados) -------------------------------------------------
+
+PORTFOLIO_STATES = {"carteira_parcial": "Parcial", "carteira_confirmada_no_estudo": "Confirmada no estudo",
+                    "carteira_reprovada": "Reprovada no estudo", "sem_carteira": "Sem carteira"}
+_TONES = {"Confirmada no estudo": "Success", "Reprovada no estudo": "Error", "Parcial": "Info"}
+
+
+def series_rows(data, robot, name=lambda key: key):
+    """As quatro séries do Expert escolhido; na carteira o método leva o nome do Expert (o mesmo método pode vir
+    de Experts diferentes)."""
+    result = {}
+    for key in SERIES:
+        trades = rows(data, key, robot)
+        if key in PORTFOLIOS:
+            for row in trades:
+                row["method"] = f"{name(row['robot'])} · {row['method']}"
+        result[key] = trades
+    return result
+
+
+def card(key, data, robot, trades, capital, name=lambda key: key):
+    """Etiqueta de risco, tom, notas e medidas do cartão de uma série."""
+    choice = data["robots"].get(robot, {})
+    book = data.get(key) or {}
+    notes = []
+    if key == "default":
+        tag, tone = "Referência", "Neutral"
+    elif key == "optimized":
+        tag, tone = ("Com amostra", "Success") if choice.get("optimized") else ("Sem preset", "Neutral")
+        if choice.get("optimized") and choice.get("optimized") == choice.get("default"):
+            notes.append("Igual ao padrão neste Expert.")
+    elif key == "experimental":
+        tag, tone = ("Maior risco", "Warning") if book.get("status") == "experimental" else ("Igual ao Ultra", "Neutral")
+        names = [name(item) for item in book.get("undersampled", [])]
+        notes.append(f"Sem amostra: {', '.join(names)}." if names else "Todos os Experts com preset têm amostra mínima.")
+    else:
+        tag = PORTFOLIO_STATES.get(book.get("status"), "Sem carteira")
+        tone = _TONES.get(tag, "Neutral")
+        tester = str(book.get("tester") or "pendente")
+        notes.append("Tester nativo pendente." if tester.startswith("pendente") else f"Tester: {tester}")
+    empty = None if trades else ((choice.get("reason") if key == "optimized" else None) or "Sem operações conciliadas.")
+    return dict(key=key, label=LABELS[key], concept=CONCEPTS[key], tag=tag, tone=tone, notes=notes, empty=empty,
+                stats=summary(trades, capital) if trades else None)
+
+
+def setups(candidates, trades, profile_of):
+    """Situação do pilar em cada teste da série; `profile_of(robô)` devolve o perfil do Expert ou None."""
+    options = {item["run_id"]: item for item in candidates}
+    result = {}
+    for run_id in {row["run_id"] for row in trades}:
+        item = options.get(run_id)
+        profile = profile_of(item["robot"]) if item else None
+        if profile is not None:
+            result[run_id] = setup(profile, item["parameters"])
+    return result
+
+
+def table(trades, dimension, series, data, setups_by_run=None):
+    """Abertura qualitativa de uma série: linhas com situação e peso no resultado, e a evidência por operação."""
+    found = None
+    if dimension in PILLAR:
+        items = pillar(trades, dimension, setups_by_run or {})
+        found = evidence(trades)
+    else:
+        items = breakdown(trades, dimension)
+    loose = set((data.get("experimental") or {}).get("undersampled", []))
+    gross = sum(abs(item["net"]) for item in items) or 1.0
+    for item in items:
+        item.setdefault("state", APPLIED if dimension != "robot" else "")
+        if dimension == "robot" and series in PORTFOLIOS:
+            item["state"] = "Sem amostra mínima" if item["label"] in loose else "Com amostra mínima"
+        item["weight"] = None if item.get("empty") else item["net"] / gross
+    return dict(rows=items, evidence=found)

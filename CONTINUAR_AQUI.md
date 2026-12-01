@@ -1,5 +1,12 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Estratégias no painel de resultados, backtest a partir de Minha base
+
+O painel vivo tem a visão **Estratégias** (`/api/strategies`, `laboratory/strategy_board.py`), com os quatro
+cartões, as participações, o pilar operacional e o melhor preset, atualizados enquanto a campanha avança. Em
+Minha base, o clique no ativo ou no Expert abre o backtest daquele ativo, com o Expert marcado e os timeframes
+para escolher. Na aba Robôs, o Expert do painel vem primeiro, em card amarelo.
+
 ## 01/12/2026 — Pilar operacional no Comparativo e ordem do melhor preset
 
 Entrada e saída do Comparativo abrem o pilar operacional inteiro, com a situação de cada método e a parcela de

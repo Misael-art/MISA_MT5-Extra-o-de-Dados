@@ -12,7 +12,7 @@ MATRIX = "matrix:"
 DONE, CURRENT, BLOCKED = "feito", "agora", "aguardando"
 
 
-def _source(db, symbol):
+def source(db, symbol):
     """A matriz mais recente com o ativo; sem matriz, a campanha mais recente dele."""
     for row in campaign_matrix.recent(db):
         manifest = campaign_matrix.load(db, row["matrix_id"])
@@ -51,17 +51,17 @@ def summary(db, config, symbol, series, robots=()):
                   decision=dict(state=BLOCKED))
     if not rows:
         return result
-    source = _source(db, symbol)
-    if source is None:
+    origin = source(db, symbol)
+    if origin is None:
         result["test"] = dict(state=CURRENT, source=None)
         return result
-    coverage = _coverage(db, config, source, robots)
-    reference = f"{MATRIX}{source['id']}" if source["kind"] == "matrix" else source["id"]
+    coverage = _coverage(db, config, origin, robots)
+    reference = f"{MATRIX}{origin['id']}" if origin["kind"] == "matrix" else origin["id"]
     try:
-        report = (campaign_presets.build_matrix(db, config, source["id"], symbol) if source["kind"] == "matrix"
-                  else campaign_presets.build(db, config, source["id"], symbol))
+        report = (campaign_presets.build_matrix(db, config, origin["id"], symbol) if origin["kind"] == "matrix"
+                  else campaign_presets.build(db, config, origin["id"], symbol))
     except ValueError as error:
-        result["test"] = dict(state=CURRENT, source=reference, kind=source["kind"], coverage=coverage, note=str(error))
+        result["test"] = dict(state=CURRENT, source=reference, kind=origin["kind"], coverage=coverage, note=str(error))
         return result
     if coverage is None:
         counts = Counter(report["coverage"])
@@ -69,7 +69,7 @@ def summary(db, config, symbol, series, robots=()):
                         failed=counts["failed"], ineligible=counts["bloqueado"],
                         pending=report["planned"] - counts["concluído"] - counts["bloqueado"], prepared=True)
     complete = coverage["done"] + coverage["ineligible"] >= coverage["planned"]
-    result["test"] = dict(state=DONE if complete else CURRENT, source=reference, kind=source["kind"], coverage=coverage)
+    result["test"] = dict(state=DONE if complete else CURRENT, source=reference, kind=origin["kind"], coverage=coverage)
     group = report["groups"][0] if report["groups"] else None
     if group is None:
         result["results"] = dict(state=BLOCKED, source=reference, note="Ainda não há teste concluído e conciliado.")

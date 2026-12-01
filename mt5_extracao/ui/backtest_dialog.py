@@ -12,7 +12,10 @@ class BacktestDialog:
     confirmar. `series` são os itens do inventário (ativo x timeframe) marcados em "Minha base".
     """
 
-    def __init__(self, ui, series, robots, on_run, *, inventory=None, checked=None, on_history=None):
+    def __init__(self, ui, series, robots, on_run, *, inventory=None, checked=None, on_history=None,
+                 robot_keys=(), timeframe=None):
+        """`robot_keys` já vêm marcados; com as séries de um só ativo, cada timeframe gravado vira uma caixa
+        (todas marcadas, ou só `timeframe` quando o backtest parte de uma coluna de timeframe)."""
         self.ui, self.series, self.robots, self.on_run = ui, list(series), list(robots), on_run
         self.inventory = inventory
         self.campaign = checked is not None
@@ -55,6 +58,30 @@ class BacktestDialog:
             self.extra_entry = ttk.Entry(extra, textvariable=self.extra_timeframes, width=22)
             self.extra_entry.pack(side=tk.LEFT, padx=(8, 0))
             self.extra_timeframes.trace_add("write", lambda *_: self._update())
+        self.timeframe_vars = {}
+        symbols = {item["symbol"] for item in self.series}
+        if not self.campaign and len(symbols) == 1 and self.series:
+            # Backtest a partir de um ativo: escolha direta dos timeframes gravados dele.
+            grid = ttk.Frame(outer)
+            grid.pack(fill=tk.X, pady=(0, 8))
+            ttk.Label(grid, text=f"Timeframes de {next(iter(symbols))}").grid(row=0, column=0, columnspan=8, sticky="w")
+            ordered = sorted(self.series, key=lambda item: (timeframes.parse_local(item["timeframe"]) or
+                                                            timeframes.parse_local("D1")).minutes)
+            for index, item in enumerate(ordered):
+                name = item["timeframe"]
+                parsed = timeframes.parse_local(name)
+                label = parsed.name if parsed else name
+                var = tk.BooleanVar(value=timeframe in (None, name, label))
+                self.timeframe_vars[name] = var
+                ttk.Checkbutton(grid, text=label, variable=var, command=self._update).grid(
+                    row=1 + index // 8, column=index % 8, sticky="w", padx=(0, 10))
+            recorded = {timeframes.parse_local(item["timeframe"]) for item in self.series}
+            wanted = timeframes.parse_local(timeframe) if timeframe else None
+            if wanted is not None and wanted not in recorded:
+                # O timeframe clicado não está gravado (ex.: M12 montado de M1): entra como adicional.
+                self.preparing = True          # a janela ainda está sendo montada: sem _update agora
+                self.extra_timeframes.set(wanted.name)
+                self.preparing = False
 
         quick = ttk.Frame(outer)
         quick.pack(fill=tk.X, pady=(0, 6))
@@ -87,7 +114,7 @@ class BacktestDialog:
                 anchor="w", padx=4, pady=8)
         for robot in self.robots:
             eligible = catalog.batch_eligible(robot.key)
-            var = tk.BooleanVar(value=self.campaign and eligible)
+            var = tk.BooleanVar(value=(self.campaign or robot.key in robot_keys) and eligible)
             self.vars[robot.key] = var
             label = f"{robot.name}  ({robot.kind_label})" + ("" if eligible else " · Operação manual")
             ttk.Checkbutton(inner, text=label, variable=var, style="Surface.TCheckbutton", command=self._update,
@@ -109,16 +136,27 @@ class BacktestDialog:
                 (include_incompatible or robot.kind != catalog.MQL5 or timeframes.parse(item["timeframe"]) is not None)]
 
     def scoped_series(self):
-        selected = self.series
+        selected = [item for item in self.series
+                    if item["timeframe"] not in self.timeframe_vars or self.timeframe_vars[item["timeframe"]].get()]
         if not self.all_assets.get():
             symbols = {item["symbol"] for item in self.checked}
             selected = [item for item in self.series if item["symbol"] in symbols]
-        if not self.all_timeframes.get():
+        if not self.all_timeframes.get() and not self.timeframe_vars:
             return selected
         names = [name.strip() for name in self.extra_timeframes.get().split(",") if name.strip()]
         extra = [timeframes.parse_local(name) for name in names]
         if any(tf is None for tf in extra):
             raise ValueError("Informe timeframes válidos, como M70 ou H5, separados por vírgula.")
+        if not self.all_timeframes.get():
+            # Backtest a partir de um ativo: os timeframes marcados mais os adicionais, montados das séries gravadas.
+            chosen = {timeframes.parse_local(item["timeframe"]) for item in selected}
+            series = [item for item in resample.backtest_series(self.series, self.inventory, extra)
+                      if timeframes.parse_local(item["timeframe"]) in set(extra) - chosen]
+            missing = [tf.name for tf in extra if tf not in chosen and
+                       tf not in {timeframes.parse_local(item["timeframe"]) for item in series}]
+            if missing:
+                raise ValueError("Não há base compatível para " + ", ".join(missing) + ".")
+            return selected + series
         series = resample.backtest_series(selected, self.inventory, extra)
         available = {timeframes.parse_local(item["timeframe"]) for item in series}
         if any(tf not in available for tf in extra):
@@ -135,7 +173,7 @@ class BacktestDialog:
         robots = self.chosen()
         expanded = self.all_timeframes.get()
         if self.inventory is not None:
-            self.extra_entry.state(["!disabled" if expanded else "disabled"])
+            self.extra_entry.state(["!disabled" if expanded or self.timeframe_vars else "disabled"])
         try:
             series = self.scoped_series()
         except ValueError as error:

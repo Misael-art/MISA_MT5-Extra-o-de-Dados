@@ -4263,6 +4263,25 @@ tempo ou fim da sessão), a linha diz "Aplicado · junta …". Nesses modos a di
 de ordem, gradiente, trailing e motivo. A leitura é progressiva: cada teste concluído preenche o que tiver de
 evidência, sem inventar o resto.
 
+**Visão Estratégias no painel de resultados.** O painel vivo (Robôs → Painel de resultados) ganhou a
+visão **Estratégias**, com as mesmas leituras do Comparativo: os quatro cartões (padrão, otimizado, Ultra e Ultra
+experimental), a curva de patrimônio, a participação por robô, método, entrada e saída, a abertura qualitativa
+com o pilar operacional e o melhor preset por robô e do ativo. A página lê `/api/strategies`, protegido pela
+chave da sessão como as demais rotas. O cálculo vem de `laboratory/strategy_board.py`, que usa as mesmas funções
+de `campaign_comparison` e `campaign_presets` do dashboard. Ele roda em segundo plano e é refeito a cada 90 s.
+A página volta a ler a cada minuto, então os números crescem com a campanha sem recarregar. As curvas são
+amostradas em até 90 pontos; tabelas e cartões usam os livros inteiros. O arquivo estático do painel não traz
+essa visão, porque ela depende do programa aberto.
+
+**Backtest a partir de Minha base.** Um clique no ativo ou numa coluna de Expert abre um menu com "Backtest de
+<Expert> em <ativo> <timeframe>…" e "Backtest de <ativo>…". O diálogo de backtest abre só com as séries do
+ativo: cada timeframe gravado vira uma caixa, o Expert clicado já vem marcado e o campo "Timeframes adicionais"
+aceita outros períodos montados das séries gravadas. O timeframe clicado que não está gravado (ex.: M12 montado
+do M1) entra nesse campo. Continuam valendo "Todos os timeframes disponíveis e deriváveis" e as regras do
+diálogo de sempre.
+
+**Expert do painel na aba Robôs.** O card do HDK_HADOUKEN_Painel vem primeiro e tem fundo amarelo.
+
 **Melhor preset por robô e por ativo.** As linhas vão do melhor para o pior. Os robôs com preset confirmado vêm
 primeiro, pelo resultado na procura. Dentro de cada robô aparecem o preset escolhido, os líderes por timeframe
 e o restante pela procura, que é o critério de seleção. Verde marca o preset escolhido, ★ o melhor do ativo,

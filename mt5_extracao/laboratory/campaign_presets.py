@@ -441,5 +441,69 @@ def build_matrix(db, config, matrix_id, symbol):
     return dict(report, sha256=digest(report))
 
 
+STATUSES = {
+    "confirmado_na_reserva": "Confirmado na reserva",
+    "reprovado_na_reserva": "Reprovado na reserva",
+    "sem_candidato": "Sem candidato com amostra e lucro",
+    "pesquisa_confirmada": "Carteira confirmada no estudo",
+    "sem_ultra_confirmado": "Sem Ultra Preset confirmado",
+    "carteira_parcial": "Carteira parcial em construção",
+    "carteira_confirmada_no_estudo": "Carteira confirmada no estudo",
+    "carteira_reprovada": "Carteira reprovada",
+    "sem_carteira": "Sem carteira: faltam dois robôs validados",
+}
+
+
+# Ordem do melhor para o pior nas visões de melhor preset (dashboard e painel de resultados).
+TIERS = {"confirmado_na_reserva": 0, "reprovado_na_reserva": 1, "sem_candidato": 2}
+
+
+def ordered(view, options, chosen=()):
+    """O escolhido, os escolhidos dos robôs e líderes confirmados por timeframe, os demais líderes e o resto pela
+    procura (o critério de seleção)."""
+    ranking = {ident: index for index, ident in enumerate(view["ranking"])}
+    leaders = {item["leader"]: item["status"] for item in view.get("by_timeframe", {}).values() if item.get("leader")}
+
+    def order(ident):
+        tier = (0 if ident == view["leader"] else 1 if ident in chosen or
+                leaders.get(ident) == "confirmado_na_reserva" else
+                2 if ident in leaders else 3 if options[ident]["trades"] else 4)
+        return tier, ranking[ident]
+    return sorted(view["ranking"], key=order)
+
+
+def row_status(ident, view, options, best=None, chosen=()):
+    """Estado e destaque de uma linha de melhor preset: best (melhor do ativo), leader (escolhido do robô),
+    timeframe (melhor do timeframe), empty (sem operações) ou "" (demais)."""
+    item = options[ident]
+    frame = view.get("by_timeframe", {}).get(item["timeframe"], {})
+    status, tag = ("Avaliado", "") if item["trades"] else ("Sem operações", "empty")
+    if ident == view["leader"]:
+        status, tag = STATUSES[view["status"]], "leader"
+    elif ident == frame.get("leader"):
+        status = "TF confirmado" if frame["status"] == "confirmado_na_reserva" else "TF reprovado na reserva"
+        tag = "timeframe"
+    elif ident == frame.get("historical_leader"):
+        status = "Líder histórico do TF"
+    elif ident == view["historical_leader"]:
+        status = "Líder histórico"
+    if ident in chosen and ident != view["leader"]:
+        status, tag = "Escolhido do robô", "leader"
+    if ident == best:
+        status, tag = f"Melhor do ativo · {status[0].lower()}{status[1:]}", "best"
+    return status, tag
+
+
+def robot_order(group):
+    """Robôs do melhor para o pior: estado da seleção e, depois, a procura da linha que resume cada robô."""
+    options = {item["run_id"]: item for item in group["candidates"]}
+
+    def strength(item):
+        _, view = item
+        top = options[ordered(view, options)[0]] if view["ranking"] else None
+        return TIERS.get(view["status"], 3), -(top["metrics"]["search"]["net"] if top else float("-inf"))
+    return [robot for robot, _ in sorted(group["by_robot"].items(), key=strength)]
+
+
 def write(output, report):
     ultra_market_preset.write(output, report)

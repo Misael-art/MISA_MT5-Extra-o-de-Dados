@@ -145,3 +145,37 @@ def test_comparison_tab_renders_cards_participation_and_breakdown(env):
         assert view.cards["default"]["value"].cget("text") == "—"
     finally:
         root.destroy()
+
+
+def test_strategy_board_serves_the_four_series_pillar_and_best_preset(env):
+    import json
+
+    from mt5_extracao.laboratory import strategy_board
+    from mt5_extracao.robots import panel, panel_server
+
+    batch_id, (alfa, beta, gama) = _publish(env, [("mql5:alfa", "M1", _trades(DAYS, 8, (20, -2, 15)), {}),
+                                                  ("mql5:beta", "H1", _trades(DAYS, 12, (12, -1, 9)), {}),
+                                                  ("mql5:gama", "M5", _trades(DAYS, 16, (7,)), {})])
+    entry = strategy_board.compute(env.db, env.config, "EURUSD")
+    assert entry["state"] == "pronto" and entry["source"] == batch_id
+    data = strategy_board.board(entry, "mql5:beta", names={"mql5:alfa": "Alfa", "mql5:beta": "Beta"})
+    json.dumps(data, allow_nan=False)           # o navegador recebe JSON válido
+    assert [card["key"] for card in data["series"]] == ["default", "optimized", "ultra", "experimental"]
+    assert data["robot"] == "mql5:beta" and data["series"][3]["tag"] == "Maior risco"
+    assert set(data["views"]["ultra"]["modes"]) == {"robot", "method", "entry", "exit"}
+    entry_rows = data["views"]["ultra"]["modes"]["entry"]["table"]["rows"]
+    assert {row["label"] for row in entry_rows} >= {"Gradiente linear", "Ordem stop-limit"}
+    assert all(len(card["curve"]) <= strategy_board.POINTS for card in data["series"])
+    robots = data["best"]["robots"]
+    assert robots[0]["head"]["tag"] == "best" and [item["name"] for item in robots][:2] == ["Alfa", "Beta"]
+    # o painel vivo: endpoint protegido pela chave, cálculo em segundo plano e a aba na página
+    app = panel_server.PanelApp(env.db, env.config)
+    app.strategy_symbols = lambda: ["EURUSD"]
+    app.catalog = lambda: []
+    assert app.strategies("EURUSD")["state"] in ("calculando", "pronto")
+    app._compute_board("EURUSD")
+    served = app.strategies("EURUSD", "mql5:alfa")
+    assert served["state"] == "pronto" and served["robot"] == "mql5:alfa" and served["symbols"] == ["EURUSD"]
+    page = panel.render(dict(robots=[], symbols=[], cells=[], timeframes=[], inventory={}, statuses={},
+                             generated_at="agora"), live=True)
+    assert 'id="tab-strategies"' in page and "function renderStrategies" in page

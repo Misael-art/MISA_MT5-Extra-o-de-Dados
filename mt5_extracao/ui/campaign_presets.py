@@ -13,24 +13,12 @@ from mt5_extracao.ui.campaign_comparison import ComparisonView
 from mt5_extracao.ui.campaign_heatmap import CampaignHeatmap
 
 
-STATUSES = {
-    "confirmado_na_reserva": "Confirmado na reserva",
-    "reprovado_na_reserva": "Reprovado na reserva",
-    "sem_candidato": "Sem candidato com amostra e lucro",
-    "pesquisa_confirmada": "Carteira confirmada no estudo",
-    "sem_ultra_confirmado": "Sem Ultra Preset confirmado",
-    "carteira_parcial": "Carteira parcial em construção",
-    "carteira_confirmada_no_estudo": "Carteira confirmada no estudo",
-    "carteira_reprovada": "Carteira reprovada",
-    "sem_carteira": "Sem carteira: faltam dois robôs validados",
-}
+STATUSES = campaign_presets.STATUSES
 
 
 MATRIX = "matrix:"
 LEGEND = ("Do melhor para o pior. Verde forte: melhor do ativo · verde: preset escolhido do robô · "
           "azul: melhor do timeframe · cinza: sem operações.")
-# Ordem das linhas: o preset escolhido, os líderes por timeframe e, depois, o critério de seleção (procura).
-TIERS = {"confirmado_na_reserva": 0, "reprovado_na_reserva": 1, "sem_candidato": 2}
 
 
 def _tint(color, base, share):
@@ -265,11 +253,8 @@ class CampaignPresets:
                                                "linha do robô para ver todos os testes dele. " + LEGEND)
         best = group["by_asset"]["leader"]
 
-        def strength(view):
-            top = options[self._ordered(view, options)[0]] if view["ranking"] else None
-            return TIERS.get(view["status"], 3), -(top["metrics"]["search"]["net"] if top else float("-inf"))
-        for view in sorted(group["by_robot"].values(), key=strength):
-            self._rank_rows("robot", view, options, best)
+        for robot in campaign_presets.robot_order(group):
+            self._rank_rows("robot", group["by_robot"][robot], options, best)
         self.summaries["asset"].configure(text=f"{STATUSES[group['by_asset']['status']]}. {LEGEND}")
         chosen = {view["leader"] for view in group["by_robot"].values() if view["leader"]}
         self._rank_rows("asset", group["by_asset"], options, best, chosen)
@@ -323,46 +308,18 @@ class CampaignPresets:
     def _name(self, item):
         return self.names.get(item["robot"], item["robot"].split(":", 1)[-1])
 
-    @staticmethod
-    def _ordered(view, options, chosen=()):
-        """O escolhido, os escolhidos dos robôs e líderes confirmados, os demais líderes e o resto pela procura."""
-        ranking = {ident: index for index, ident in enumerate(view["ranking"])}
-        leaders = {item["leader"]: item["status"] for item in view.get("by_timeframe", {}).values() if item.get("leader")}
-
-        def order(ident):
-            tier = (0 if ident == view["leader"] else 1 if ident in chosen or
-                    leaders.get(ident) == "confirmado_na_reserva" else
-                    2 if ident in leaders else 3 if options[ident]["trades"] else 4)
-            return tier, ranking[ident]
-        return sorted(view["ranking"], key=order)
-
     def _rank_rows(self, table, view, options, best=None, chosen=()):
         """Linhas do melhor para o pior: o preset escolhido, os líderes por timeframe e o restante pela procura.
 
         Na aba por robô a primeira linha resume o robô e abre os demais testes dele; `chosen` destaca, na aba por
         ativo, o preset escolhido de cada robô.
         """
-        timing = view.get("by_timeframe", {})
         parent = ""
-        for ident in self._ordered(view, options, chosen):
+        for ident in campaign_presets.ordered(view, options, chosen):
             item = options[ident]
             measures = [f"{fmt_num(measure['net'])} ({measure['n']})"
                         for measure in (item["full"], *(item["metrics"][name] for name in campaign_presets.PERIODS))]
-            frame = timing.get(item["timeframe"], {})
-            status, tag = ("Avaliado", "") if item["trades"] else ("Sem operações", "empty")
-            if ident == view["leader"]:
-                status, tag = STATUSES[view["status"]], "leader"
-            elif ident == frame.get("leader"):
-                status = "TF confirmado" if frame["status"] == "confirmado_na_reserva" else "TF reprovado na reserva"
-                tag = "timeframe"
-            elif ident == frame.get("historical_leader"):
-                status = "Líder histórico do TF"
-            elif ident == view["historical_leader"]:
-                status = "Líder histórico"
-            if ident in chosen and ident != view["leader"]:
-                status, tag = "Escolhido do robô", "leader"
-            if ident == best:
-                status, tag = f"Melhor do ativo · {status[0].lower()}{status[1:]}", "best"
+            status, tag = campaign_presets.row_status(ident, view, options, best, chosen)
             values = (self._name(item), item["timeframe"], item["configuration"], *measures, status)
             row = self._row(table, item, values, tag, parent)
             if table == "robot" and not parent:

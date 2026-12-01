@@ -24,8 +24,6 @@ def _signed(value):
 
 GROUPS = (("Por Expert", "Escolha o Expert", ("default", "optimized")),
           ("Carteira do ativo", "Todos os Experts na mesma conta", comparison.PORTFOLIOS))
-PORTFOLIO_STATES = {"carteira_parcial": "Parcial", "carteira_confirmada_no_estudo": "Confirmada no estudo",
-                    "carteira_reprovada": "Reprovada no estudo", "sem_carteira": "Sem carteira"}
 # Estilo da curva de cada série no gráfico de patrimônio: a experimental fica tracejada.
 DASHES = {"experimental": (0, (5, 3))}
 
@@ -153,70 +151,31 @@ class ComparisonView:
     def _name(self, key):
         return self.names.get(key, key.split(":", 1)[-1])
 
-    def _rows(self, series):
-        data = self.group["comparison"]
-        rows = comparison.rows(data, series, self.robot_keys.get(self.robot.get()))
-        if series in comparison.PORTFOLIOS:
-            # Na carteira o mesmo método pode vir de Experts diferentes: o nome do Expert separa as linhas.
-            for row in rows:
-                row["method"] = f"{self._name(row['robot'])} · {row['method']}"
-        return rows
-
     def select(self, series):
         self.selected = series
         self._render()
 
     # --- desenho ----------------------------------------------------------------------------------------------------
 
-    def _tag(self, key, data, choice, trades):
-        if key == "default":
-            return "Referência", "Neutral"
-        if key == "optimized":
-            return ("Com amostra", "Success") if choice.get("optimized") else ("Sem preset", "Neutral")
-        book = data.get(key) or {}
-        if key == "experimental":
-            return ("Maior risco", "Warning") if book.get("status") == "experimental" else ("Igual ao Ultra", "Neutral")
-        state = PORTFOLIO_STATES.get(book.get("status"), "Sem carteira")
-        return state, {"Confirmada no estudo": "Success", "Reprovada no estudo": "Error", "Parcial": "Info"}.get(
-            state, "Neutral")
-
-    def _notes(self, key, data, choice):
-        if key == "optimized" and choice.get("optimized") and choice.get("optimized") == choice.get("default"):
-            return ["Igual ao padrão neste Expert."]
-        if key == "ultra":
-            tester = str(data["ultra"].get("tester") or "pendente")
-            return ["Tester nativo pendente." if tester.startswith("pendente") else f"Tester: {tester}"]
-        if key == "experimental":
-            book = data.get("experimental") or {}
-            names = [self._name(robot) for robot in book.get("undersampled", [])]
-            if not names:
-                return ["Todos os Experts com preset têm amostra mínima."]
-            return [f"Sem amostra: {', '.join(names)}."]
-        return []
-
     def _render(self):
         if not self.group or not self.group.get("comparison"):
             return
         data, capital = self.group["comparison"], self.group["initial_equity"]
         robot = self.robot_keys.get(self.robot.get())
-        choice = data["robots"].get(robot, {})
-        series = {key: self._rows(key) for key in comparison.SERIES}
+        series = comparison.series_rows(data, robot, self._name)
         for key, trades in series.items():
-            card = self.cards[key]
+            card, info = self.cards[key], comparison.card(key, data, robot, trades, capital, self._name)
             card["box"].configure(style="Selected.Card.TFrame" if key == self.selected else "Card.TFrame")
-            text, tone = self._tag(key, data, choice, trades)
-            card["tag"].configure(text=text, style=f"{tone}.Status.TLabel")
-            if not trades:
+            card["tag"].configure(text=info["tag"], style=f"{info['tone']}.Status.TLabel")
+            stats = info["stats"]
+            if stats is None:
                 card["value"].configure(text="—")
-                card["detail"].configure(text=(choice.get("reason") if key == "optimized" else None)
-                                         or "Sem operações conciliadas.")
+                card["detail"].configure(text=info["empty"])
                 continue
-            stats = comparison.summary(trades, capital)
             pf = "—" if stats["profit_factor"] is None else fmt_num(stats["profit_factor"])
             lines = [f"{fmt_int(stats['n'])} trades · acerto {_pct(stats['win_rate'])} · FL {pf}",
                      f"Queda {_pct(stats['max_drawdown_pct'])} · reserva {_signed(stats['holdout_net'])} "
-                     f"({stats['holdout_n']})",
-                     *self._notes(key, data, choice)]
+                     f"({stats['holdout_n']})", *info["notes"]]
             card["value"].configure(text=_signed(stats["net"]))
             card["detail"].configure(text="\n".join(lines))
         mode = self.mode.get()
@@ -281,51 +240,42 @@ class ComparisonView:
         if not self.dragged and height > 40 and abs(self.panes.sashpos(0) - target) > 4:
             self.panes.sashpos(0, target)
 
-    def _setups(self, trades):
-        """Situação do pilar operacional em cada preset da série, lida do perfil do Expert e dos parâmetros."""
+    def _profile(self, key):
+        """Perfil do pilar operacional do Expert instalado (None sem o Expert no catálogo)."""
         from mt5_extracao.robots import operational_methods
 
-        robots = {getattr(item, "key", None): item for item in
-                  getattr(getattr(self.ui, "robots_panel", None), "robots", None) or ()}
-        options = {item["run_id"]: item for item in self.group.get("candidates", ())}
-        result = {}
-        for run_id in {row["run_id"] for row in trades}:
-            item, robot = options.get(run_id), robots.get(options.get(run_id, {}).get("robot"))
-            if item is None or not hasattr(robot, "inputs"):
-                continue  # sem o Expert instalado, a situação fica "Sem registro"
-            if robot.key not in self.profiles:
-                self.profiles[robot.key] = operational_methods.profile(robot)
-            result[run_id] = comparison.setup(self.profiles[robot.key], item["parameters"])
-        return result
+        if key not in self.profiles:
+            robots = {getattr(item, "key", None): item for item in
+                      getattr(getattr(self.ui, "robots_panel", None), "robots", None) or ()}
+            robot = robots.get(key)
+            self.profiles[key] = operational_methods.profile(robot) if hasattr(robot, "inputs") else None
+        return self.profiles[key]
 
     def _fill_table(self, trades, mode):
         dimension = "entry" if mode == NONE else mode
         self.table.delete(*self.table.get_children())
+        data = self.group["comparison"]
+        found = comparison.setups(self.group.get("candidates", ()), trades, self._profile) \
+            if dimension in comparison.PILLAR else None
+        result = comparison.table(trades, dimension, self.selected, data, found)
         title = f"Abertura qualitativa por {comparison.DIMENSIONS[dimension].lower()} · {comparison.LABELS[self.selected]}"
-        if dimension in comparison.PILLAR:
-            rows = comparison.pillar(trades, dimension, self._setups(trades))
-            seen = comparison.evidence(trades)
+        if result["evidence"]:
+            seen = result["evidence"]
             fields = (("order", "ordem"), ("gradient", "gradiente"), ("trailing", "trailing")) if dimension == "entry" \
                 else (("reason", "motivo"), ("trailing", "trailing"))
             title += " · registro por operação: " + ", ".join(f"{name} {_pct(seen[key])}" for key, name in fields)
-        else:
-            rows = comparison.breakdown(trades, dimension)
         self.table_title.configure(text=title)
-        gross = sum(abs(item["net"]) for item in rows) or 1.0
-        loose = set((self.group["comparison"].get("experimental") or {}).get("undersampled", []))
-        for item in rows:
+        for item in result["rows"]:
             label = self._name(item["label"]) if dimension == "robot" else item["label"]
-            state = item.get("state", "")
-            if dimension == "robot" and self.selected in comparison.PORTFOLIOS:
-                state = "Sem amostra mínima" if item["label"] in loose else "Com amostra mínima"
             if item.get("empty"):
-                self.table.insert("", tk.END, tags=("empty",), values=(label, "0", "—", "—", "—", "—", "—", state))
+                self.table.insert("", tk.END, tags=("empty",),
+                                  values=(label, "0", "—", "—", "—", "—", "—", item["state"]))
                 continue
             pf = "—" if item["profit_factor"] is None else fmt_num(item["profit_factor"])
+            weight = ("+" if item["weight"] >= 0 else "−") + _pct(abs(item["weight"]))
             self.table.insert("", tk.END, values=(label, fmt_int(item["n"]), _pct(item["win_rate"]),
-                                                  _signed(item["net"]), pf,
-                                                  ("+" if item["net"] >= 0 else "−") + _pct(abs(item["net"]) / gross),
-                                                  _signed(item["holdout"]), state))
+                                                  _signed(item["net"]), pf, weight, _signed(item["holdout"]),
+                                                  item["state"]))
         best = comparison.highlights(trades)
         parts = []
         if best["entry"]:
