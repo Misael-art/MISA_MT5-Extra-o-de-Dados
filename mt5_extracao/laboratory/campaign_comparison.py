@@ -14,6 +14,7 @@ from collections import defaultdict
 import math
 
 from .. import profit_factor
+from ..robots import operational_methods as methods
 from . import campaign_heatmap
 
 DEFAULT_PRESET = "Padrão testado"
@@ -28,10 +29,33 @@ CONCEPTS = {
     "experimental": "Ultra + presets sem amostra mínima.",
 }
 DIMENSIONS = {"robot": "Robôs", "method": "Método operacional", "entry": "Tipo de entrada", "exit": "Tipo de saída"}
-# Colunas de cada operação no relatório: chave, hora de saída, resultado, etapa e as quatro classificações.
-COLUMNS = ("seq", "exit_time", "pnl", "segment", "robot", "method", "entry", "exit")
-_EXITS = {"sl": "Stop", "tp": "Alvo", "target": "Alvo", "alvo": "Alvo", "expert": "Saída do Expert (sinal ou tempo)",
-          "manual": "Manual", "so": "Stop out da conta", "trailing": "Trailing stop", "trailing_stop": "Trailing stop"}
+# Colunas de cada operação no relatório: chave, hora de saída, resultado, etapa, as quatro classificações e a
+# evidência por operação do pilar operacional (ordem, gradiente, stop-limit, trailing e motivo da saída).
+COLUMNS = ("seq", "exit_time", "pnl", "segment", "robot", "method", "entry", "exit",
+           "order", "gradient", "stop_limit", "trailing", "reason")
+UNKNOWN = campaign_heatmap.UNKNOWN
+STOP = "Stop (inicial ou guiado)"
+SIGNAL_OR_TIME = "Saída por sinal ou tempo"
+TRAILING = methods.LABELS["trailing_atr"]
+PENDING = "Ordem pendente (limite ou stop)"
+_EXITS = {"sl": STOP, "tp": "Alvo", "target": "Alvo", "alvo": "Alvo", "expert": SIGNAL_OR_TIME,
+          "manual": "Manual", "so": "Stop out da conta", "trailing": TRAILING, "trailing_stop": TRAILING}
+# Categorias de saída que somam mais de um método do pilar: o motivo gravado não separa esses métodos.
+COVERS = {STOP: ("initial_stop", "signal_guard", "breakeven"), SIGNAL_OR_TIME: ("signal_exit", "time_exit", "session_exit"),
+          TRAILING: ("trailing_atr",), "Alvo": ("target",)}
+# Campo do livro que registra, por operação, se o método aconteceu. Sem campo, não há como dizer "sem aplicação".
+EVIDENCE = {"market_next_open": "order", "limit": "order", "stop": "order", "stop_limit": "order",
+            "linear_gradient": "gradient", "trailing_atr": "trailing", "target": "reason", "signal_exit": "reason",
+            "time_exit": "reason", "session_exit": "reason", "initial_stop": "reason"}
+# Nomes curtos dos métodos que o motivo gravado junta numa só categoria de saída.
+SHORT = {"initial_stop": "stop inicial", "signal_guard": "guiado", "breakeven": "break-even", "signal_exit": "sinal",
+         "time_exit": "tempo", "session_exit": "fim da sessão"}
+PILLAR = {"entry": tuple(key for key, _ in methods.ENTRIES), "exit": tuple(key for key, _ in methods.EXITS)}
+APPLIED = "Aplicado"
+STATES = dict(configured="Configurado sem aplicação", silent="Ativo no preset · sem registro por operação",
+              off="Desativado no preset",
+              research="Só na re-simulação do Laboratório", unavailable="Indisponível no Expert",
+              unknown=UNKNOWN)
 
 
 def method(candidate):
@@ -43,24 +67,70 @@ def method(candidate):
     return rest if head.startswith("Matriz ") and rest else preset
 
 
+def _entry_key(row):
+    if getattr(row, "gradient", None) == APPLIED:
+        return "linear_gradient"
+    if getattr(row, "stop_limit", None) == "Stop-limit":
+        return "stop_limit"
+    order = getattr(row, "direct", UNKNOWN)
+    return "market_next_open" if order == "A mercado" else "pending" if order == "Pendente" else None
+
+
 def entry_kind(row):
+    """O método do pilar de entrada com evidência na operação, seguido da direção."""
     side = "Compra" if row.direction == 1 else "Venda"
-    order = getattr(row, "direct", campaign_heatmap.UNKNOWN)
-    return side if order == campaign_heatmap.UNKNOWN else f"{order} · {side}"
+    key = _entry_key(row)
+    label = PENDING if key == "pending" else methods.LABELS.get(key, f"Ordem {UNKNOWN.lower()}")
+    return f"{label} · {side}"
 
 
 def exit_kind(row):
     reason = str(getattr(row, "exit", "") or "").strip().casefold()
-    if reason == "sl" and getattr(row, "trailing", None) == "Aplicado":
-        return "Trailing stop"
-    return _EXITS.get(reason, reason or campaign_heatmap.UNKNOWN)
+    if reason == "sl" and getattr(row, "trailing", None) == APPLIED:
+        return TRAILING
+    return _EXITS.get(reason, reason or UNKNOWN)
+
+
+def setup(profile, parameters):
+    """Situação de cada método do pilar num preset: (status no Expert, ligado no preset)."""
+    research = {item.key for item in profile.research}
+    result = {}
+    for item in profile.methods:
+        status = methods.RESEARCH if item.key in research else item.status
+        on = status == methods.FIXED or (status == methods.AVAILABLE and not item.toggle)
+        if status == methods.AVAILABLE and item.toggle:
+            value = str(parameters.get(item.toggle, "")).strip()
+            try:
+                on = None if not value else float(value.replace(",", ".")) != float(item.off)
+            except ValueError:
+                on = value.casefold() not in {str(item.off).casefold(), "false"}
+        result[item.key] = (status, on)
+    return result
+
+
+def _state(found, recorded=True):
+    """Situação de um método sem operação registrada, somada sobre os presets da série.
+
+    `recorded` diz se o livro registra o método por operação; sem registro, ligado não vira "sem aplicação".
+    """
+    if any(status in (methods.AVAILABLE, methods.FIXED) and on for status, on in found):
+        return STATES["configured"] if recorded else STATES["silent"]
+    if any(status == methods.AVAILABLE and on is False for status, on in found):
+        return STATES["off"]
+    if any(status == methods.RESEARCH for status, _ in found):
+        return STATES["research"]
+    if found and all(status == methods.UNAVAILABLE for status, _ in found):
+        return STATES["unavailable"]
+    return STATES["unknown"]
 
 
 def _book(candidate, trades, robot_name):
     ordered = trades.sort_values(["exit_time", "seq"], kind="stable")
     label = method(candidate)
     return [[int(row.seq), row.exit_time.isoformat(), round(float(row.pnl), 2), row.segment, robot_name, label,
-             entry_kind(row), exit_kind(row)] for row in ordered.itertuples(index=False)]
+             entry_kind(row), exit_kind(row), getattr(row, "direct", UNKNOWN), getattr(row, "gradient", UNKNOWN),
+             getattr(row, "stop_limit", UNKNOWN), getattr(row, "trailing", UNKNOWN),
+             str(getattr(row, "exit", "") or UNKNOWN)] for row in ordered.itertuples(index=False)]
 
 
 def _rank(candidate):
@@ -170,3 +240,42 @@ def highlights(trades):
     entries = breakdown(trades, "entry")
     exits = sorted(breakdown(trades, "exit"), key=lambda item: (-item["impact"], item["label"]))
     return dict(entry=entries[0] if entries else None, exit=exits[0] if exits else None)
+
+
+def pillar(trades, slot, setups):
+    """Abertura pelo pilar operacional: os métodos com operações e, depois, os demais métodos do pilar com a
+    situação deles nos presets da série. Preenche o que há de evidência; o resto fica marcado, não inventado.
+
+    `setups` mapeia o teste à situação de cada método (`setup`). Sem perfil do Expert, a situação é "Sem registro".
+    """
+    by = "entry" if slot == "entry" else "exit"
+    table = breakdown(trades, by)
+    present = set()
+    for item in table:
+        head = item["label"].rsplit(" · ", 1)[0] if by == "entry" else item["label"]
+        unknown = UNKNOWN.lower() in head.lower()
+        item["state"] = UNKNOWN if unknown else APPLIED
+        key = next((key for key, label in methods.ENTRIES if label == head), None) if by == "entry" else None
+        present.update((key,) if key else COVERS.get(head, ()))
+        if by == "exit" and head in COVERS and len(COVERS[head]) > 1:
+            names = [SHORT[key] for key in COVERS[head]]
+            item["state"] = f"Aplicado · junta {', '.join(names[:-1])} e {names[-1]}"
+    runs = {row["run_id"] for row in trades}
+    for key in PILLAR[by]:
+        if key in present:
+            continue
+        active = {run for run in runs if (setups.get(run, {}).get(key) or (None, None))[1]}
+        field = EVIDENCE.get(key)
+        recorded = bool(field) and any(row[field] not in (UNKNOWN, None) for row in trades if row["run_id"] in active)
+        found = [setups[run][key] for run in runs if key in setups.get(run, {})]
+        table.append(dict(label=methods.LABELS[key], n=0, win_rate=None, net=0.0, profit_factor=None, share=None,
+                          impact=0.0, holdout=0.0, state=_state(found, recorded), empty=True))
+    return table
+
+
+def evidence(trades):
+    """Parcela das operações com registro próprio de cada item do pilar (a leitura é progressiva)."""
+    total = len(trades) or 1
+    known = lambda field: sum(row[field] not in (UNKNOWN, None) for row in trades) / total
+    return dict(order=known("order"), gradient=known("gradient"), trailing=known("trailing"),
+                reason=known("reason"), n=len(trades))

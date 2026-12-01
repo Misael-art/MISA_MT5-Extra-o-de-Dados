@@ -32,7 +32,7 @@ DASHES = {"experimental": (0, (5, 3))}
 
 class ComparisonView:
     def __init__(self, parent, ui, names):
-        self.ui, self.names = ui, names
+        self.ui, self.names, self.profiles = ui, names, {}
         self.group, self.selected, self.robot_keys = None, "optimized", {}
         self.frame = ttk.Frame(parent, padding=8)
         groups = ttk.Frame(self.frame)
@@ -72,22 +72,21 @@ class ComparisonView:
         bottom = ttk.Frame(panes)
         panes.add(holder, weight=3)
         panes.add(bottom, weight=2)
-        # A divisória começa em 55% para o gráfico; depois que a pessoa a arrasta, a posição dela é mantida.
-        dragged = [False]
-        panes.bind("<ButtonRelease-1>", lambda event: dragged.__setitem__(0, True), add="+")
-
-        def split(event):
-            if not dragged[0] and event.height > 40 and abs(panes.sashpos(0) - int(event.height * .55)) > 4:
-                panes.sashpos(0, int(event.height * .55))
-        panes.bind("<Configure>", split, add="+")
+        # A divisória dá 55% ao gráfico; nos modos de entrada e saída a tabela do pilar ganha espaço (45%).
+        # Depois que a pessoa arrasta a divisória, a posição dela é mantida.
+        self.panes, self.dragged = panes, False
+        panes.bind("<ButtonRelease-1>", lambda event: setattr(self, "dragged", True), add="+")
+        panes.bind("<Configure>", lambda event: self._split(), add="+")
         self.highlight = ttk.Label(bottom, justify=tk.LEFT)
         self.highlight.pack(fill=tk.X, pady=(2, 4))
         self.frame.bind("<Configure>", lambda event: self.highlight.configure(wraplength=max(300, event.width - 20)))
         self.table_title = ttk.Label(bottom, style="Page.Muted.TLabel")
         self.table_title.pack(anchor="w")
         frame, self.table = scrolled_tree(bottom, ("Categoria", "Trades", "Acerto", "Resultado", "Fator de lucro",
-                                                   "Peso no resultado", "Reserva"),
-                                          (300, 70, 70, 110, 100, 130, 100), height=3)
+                                                   "Peso no resultado", "Reserva", "Situação"),
+                                          (275, 55, 60, 100, 95, 125, 95, 280), height=3)
+        # Item do pilar sem operação registrada: aparece, mas em tom apagado.
+        self.table.tag_configure("empty", foreground=ui.theme.colors["muted"])
         frame.pack(fill=tk.BOTH, expand=True)
         self.chart = Chart(holder, ui.theme, height=1.8)
         self.chart.widget.pack(fill=tk.BOTH, expand=True)
@@ -225,6 +224,7 @@ class ComparisonView:
         self.note.configure(text="Clique num cartão para ver a curva")
         self._draw(series, trades, capital, mode)
         self._fill_table(trades, mode)
+        self._split()
 
     def _draw(self, series, trades, capital, mode):
         chart, c = self.chart, self.ui.theme.colors
@@ -275,23 +275,57 @@ class ComparisonView:
             zero_formats=["", "%Y", "%m/%Y", "%d/%m", "%H:%M", "%H:%M"], offset_formats=[""] * 6))
         chart.draw()
 
+    def _split(self):
+        height = self.panes.winfo_height()
+        target = int(height * (.45 if self.mode.get() in comparison.PILLAR else .55))
+        if not self.dragged and height > 40 and abs(self.panes.sashpos(0) - target) > 4:
+            self.panes.sashpos(0, target)
+
+    def _setups(self, trades):
+        """Situação do pilar operacional em cada preset da série, lida do perfil do Expert e dos parâmetros."""
+        from mt5_extracao.robots import operational_methods
+
+        robots = {getattr(item, "key", None): item for item in
+                  getattr(getattr(self.ui, "robots_panel", None), "robots", None) or ()}
+        options = {item["run_id"]: item for item in self.group.get("candidates", ())}
+        result = {}
+        for run_id in {row["run_id"] for row in trades}:
+            item, robot = options.get(run_id), robots.get(options.get(run_id, {}).get("robot"))
+            if item is None or not hasattr(robot, "inputs"):
+                continue  # sem o Expert instalado, a situação fica "Sem registro"
+            if robot.key not in self.profiles:
+                self.profiles[robot.key] = operational_methods.profile(robot)
+            result[run_id] = comparison.setup(self.profiles[robot.key], item["parameters"])
+        return result
+
     def _fill_table(self, trades, mode):
         dimension = "entry" if mode == NONE else mode
         self.table.delete(*self.table.get_children())
-        self.table_title.configure(text=f"Abertura qualitativa por {comparison.DIMENSIONS[dimension].lower()} · "
-                                        f"{comparison.LABELS[self.selected]}")
-        rows = comparison.breakdown(trades, dimension)
+        title = f"Abertura qualitativa por {comparison.DIMENSIONS[dimension].lower()} · {comparison.LABELS[self.selected]}"
+        if dimension in comparison.PILLAR:
+            rows = comparison.pillar(trades, dimension, self._setups(trades))
+            seen = comparison.evidence(trades)
+            fields = (("order", "ordem"), ("gradient", "gradiente"), ("trailing", "trailing")) if dimension == "entry" \
+                else (("reason", "motivo"), ("trailing", "trailing"))
+            title += " · registro por operação: " + ", ".join(f"{name} {_pct(seen[key])}" for key, name in fields)
+        else:
+            rows = comparison.breakdown(trades, dimension)
+        self.table_title.configure(text=title)
         gross = sum(abs(item["net"]) for item in rows) or 1.0
         loose = set((self.group["comparison"].get("experimental") or {}).get("undersampled", []))
         for item in rows:
-            pf = "—" if item["profit_factor"] is None else fmt_num(item["profit_factor"])
             label = self._name(item["label"]) if dimension == "robot" else item["label"]
-            if dimension == "robot" and self.selected == "experimental" and item["label"] in loose:
-                label += " · sem amostra mínima"
+            state = item.get("state", "")
+            if dimension == "robot" and self.selected in comparison.PORTFOLIOS:
+                state = "Sem amostra mínima" if item["label"] in loose else "Com amostra mínima"
+            if item.get("empty"):
+                self.table.insert("", tk.END, tags=("empty",), values=(label, "0", "—", "—", "—", "—", "—", state))
+                continue
+            pf = "—" if item["profit_factor"] is None else fmt_num(item["profit_factor"])
             self.table.insert("", tk.END, values=(label, fmt_int(item["n"]), _pct(item["win_rate"]),
                                                   _signed(item["net"]), pf,
                                                   ("+" if item["net"] >= 0 else "−") + _pct(abs(item["net"]) / gross),
-                                                  _signed(item["holdout"])))
+                                                  _signed(item["holdout"]), state))
         best = comparison.highlights(trades)
         parts = []
         if best["entry"]:

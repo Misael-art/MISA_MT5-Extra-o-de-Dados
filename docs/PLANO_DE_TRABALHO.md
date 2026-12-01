@@ -4249,7 +4249,24 @@ amostra", estado da carteira ou "Maior risco"), o resultado, o acerto, o fator d
 O cartão experimental nomeia os Experts que entraram sem a amostra mínima. Clicar num cartão mostra a curva
 de patrimônio daquela série; em "Só o patrimônio" as quatro curvas aparecem juntas, com a experimental
 tracejada. Na carteira, o método operacional leva o nome do Expert. Uma divisória arrastável separa o gráfico
-da tabela. A opção **Participação no crescimento** abre o resultado acumulado por robô, método operacional
+da tabela.
+
+Os modos **Tipo de entrada** e **Tipo de saída** abrem o pilar operacional inteiro, não só a direção.
+Na entrada aparecem a mercado na abertura seguinte, ordem limite, ordem stop, ordem stop-limit e gradiente
+linear. Na saída aparecem stop inicial, stop guiado, break-even, alvo, trailing stop, parcial e as saídas por
+sinal, tempo e fim da sessão. Os métodos com operações trazem números e a situação "Aplicado". Os demais
+aparecem em tom apagado, com a situação lida do perfil do Expert e dos parâmetros do preset: "Configurado sem
+aplicação", "Desativado no preset", "Só na re-simulação do Laboratório", "Indisponível no Expert" ou "Sem
+registro". Um método ligado sem registro próprio por operação aparece como "Ativo no preset · sem registro
+por operação". Quando o motivo gravado não separa métodos (stop inicial, guiado ou break-even; saída por sinal,
+tempo ou fim da sessão), a linha diz "Aplicado · junta …". Nesses modos a divisória dá mais espaço à tabela. O título da tabela mostra quanto das operações tem registro próprio
+de ordem, gradiente, trailing e motivo. A leitura é progressiva: cada teste concluído preenche o que tiver de
+evidência, sem inventar o resto.
+
+**Melhor preset por robô e por ativo.** As linhas vão do melhor para o pior. Os robôs com preset confirmado vêm
+primeiro, pelo resultado na procura. Dentro de cada robô aparecem o preset escolhido, os líderes por timeframe
+e o restante pela procura, que é o critério de seleção. Verde marca o preset escolhido, ★ o melhor do ativo,
+azul o melhor do timeframe e cinza os testes sem operações. A opção **Participação no crescimento** abre o resultado acumulado por robô, método operacional
 (a combinação do preset), tipo de entrada (ordem e direção) ou tipo de saída (stop, trailing stop, alvo,
 saída do Expert). A tabela de abertura qualitativa mostra trades, acerto, resultado, fator de lucro, peso no
 resultado e reserva, e destaca a entrada que mais contribuiu e a saída de maior impacto. Os números vêm dos

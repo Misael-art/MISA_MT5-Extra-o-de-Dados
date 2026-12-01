@@ -1,5 +1,12 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Pilar operacional no Comparativo e ordem do melhor preset
+
+Entrada e saída do Comparativo abrem o pilar operacional inteiro, com a situação de cada método e a parcela de
+operações com registro próprio. No EURUSD só a ordem a mercado tem operação: o gradiente linear não tem registro
+por operação e as ordens pendentes são indisponíveis no motor HDK. As abas de melhor preset vão do melhor para o
+pior, com o escolhido em destaque.
+
 ## 01/12/2026 — Quatro estratégias no Comparativo (Ultra experimental)
 
 O Comparativo passa a comparar o Expert padrão, o preset otimizado, o Ultra Preset e o **Ultra

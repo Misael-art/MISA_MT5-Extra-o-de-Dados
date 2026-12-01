@@ -15,11 +15,47 @@ def test_classifies_method_entry_and_exit():
     assert comparison.method({"preset": "Matriz 1234abcd · trailing stop off · InpRsiLow=8"}) == \
         "trailing stop off · InpRsiLow=8"
     row = SimpleNamespace(direction=-1, direct="A mercado", exit="sl", trailing="Aplicado")
-    assert comparison.entry_kind(row) == "A mercado · Venda"
-    assert comparison.exit_kind(row) == "Trailing stop"
-    assert comparison.exit_kind(SimpleNamespace(exit="sl", trailing="Não aplicado")) == "Stop"
+    assert comparison.entry_kind(row) == "A mercado na abertura seguinte · Venda"
+    assert comparison.exit_kind(row) == "Trailing stop (ATR)"
+    assert comparison.exit_kind(SimpleNamespace(exit="sl", trailing="Não aplicado")) == "Stop (inicial ou guiado)"
     assert comparison.exit_kind(SimpleNamespace(exit="tp")) == "Alvo"
-    assert comparison.entry_kind(SimpleNamespace(direction=1, direct="Sem registro")) == "Compra"
+    assert comparison.entry_kind(SimpleNamespace(direction=1, direct="Sem registro")) == "Ordem sem registro · Compra"
+    gradient = SimpleNamespace(direction=1, direct="A mercado", gradient="Aplicado")
+    assert comparison.entry_kind(gradient) == "Gradiente linear · Compra"
+
+
+def test_pillar_lists_every_method_with_its_state_when_evidence_is_partial():
+    from mt5_extracao.robots import operational_methods as methods
+
+    Method = methods.Method
+    profile = methods.Profile("mql5:alfa", "HDK_StrategyRobot", (
+        Method("market_next_open", methods.ENTRY, methods.AVAILABLE),
+        Method("limit", methods.ENTRY, methods.UNAVAILABLE, methods.MARKET_ONLY),
+        Method("linear_gradient", methods.ENTRY, methods.UNAVAILABLE, methods.GRADIENT_RESEARCH),
+        Method("trailing_atr", methods.EXIT, methods.AVAILABLE, toggle="InpTrailAtrMult"),
+        Method("time_exit", methods.EXIT, methods.AVAILABLE, toggle="InpMaxBars"),
+        Method("signal_exit", methods.EXIT, methods.FIXED)),
+        research=(Method("linear_gradient", methods.ENTRY, methods.RESEARCH),))
+    setups = {"r": comparison.setup(profile, {"InpTrailAtrMult": "2.5", "InpMaxBars": "0"})}
+    assert setups["r"]["trailing_atr"] == (methods.AVAILABLE, True) and setups["r"]["time_exit"][1] is False
+    trades = [dict(run_id="r", pnl=pnl, segment="search", entry=entry, exit=exit_, order="A mercado",
+                   gradient="Sem registro", trailing="Não aplicado", reason="sl")
+              for pnl, entry, exit_ in ((10, "A mercado na abertura seguinte · Venda", "Saída por sinal ou tempo"),
+                                        (-4, "A mercado na abertura seguinte · Compra", "Stop (inicial ou guiado)"))]
+    entries = {item["label"]: item["state"] for item in comparison.pillar(trades, "entry", setups)}
+    assert entries["A mercado na abertura seguinte · Venda"] == "Aplicado"
+    assert entries["Ordem limite"] == "Indisponível no Expert"
+    assert entries["Gradiente linear"] == "Só na re-simulação do Laboratório"
+    assert entries["Ordem stop"] == "Sem registro" and "A mercado na abertura seguinte" not in entries
+    exits = {item["label"]: item for item in comparison.pillar(trades, "exit", setups)}
+    assert exits["Trailing stop (ATR)"]["state"] == "Configurado sem aplicação" and exits["Trailing stop (ATR)"]["empty"]
+    # Sem registro de trailing por operação, o método ligado não pode ser dado como "sem aplicação".
+    silent = [dict(row, trailing="Sem registro") for row in trades]
+    assert {item["label"]: item["state"] for item in comparison.pillar(silent, "exit", setups)}[
+        "Trailing stop (ATR)"] == "Ativo no preset · sem registro por operação"
+    assert exits["Saída por sinal ou tempo"]["state"] == "Aplicado · junta sinal, tempo e fim da sessão"
+    assert "Saída por tempo" not in exits and "Saída por sinal" not in exits
+    assert comparison.evidence(trades)["gradient"] == 0 and comparison.evidence(trades)["order"] == 1
 
 
 def test_equity_participation_and_breakdown_reconcile_with_the_book():
