@@ -181,3 +181,26 @@ def test_long_portfolio_passes_accept_hours_but_other_modes_stay_short():
         ultra_market_runner.run(None, "fita", "saida", mode="ticks", timeout=3600)
     with pytest.raises(ValueError, match=str(ultra_market_runner.PORTFOLIO_TIMEOUT)):
         ultra_market_runner.run(None, "fita", "saida", mode="portfolio", timeout=ultra_market_runner.PORTFOLIO_TIMEOUT + 1)
+
+
+def test_native_pass_can_run_in_a_private_copy_of_the_terminal(env, tmp_path, monkeypatch):
+    from mt5_extracao.robots import sessions
+
+    batch_id, _ = _champions(env)
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    plan = champions.freeze(report)
+    manifest = _manifest(plan)
+    copies, private = [], object()
+    monkeypatch.setattr(sessions, "private_terminal",
+                        lambda config, directory, symbol: copies.append((directory, symbol)) or private)
+    fake = _fake_native(plan, manifest, cash=100000 + 100)
+
+    def run(config, *args, **kwargs):
+        assert config is private          # o Tester usa a cópia, não o terminal configurado
+        return fake(config, *args, **kwargs)
+    monkeypatch.setattr(champions.ultra_market, "verify", lambda snapshot: manifest)
+    monkeypatch.setattr(ultra_market_runner, "run", run)
+    result = champions.run(env.config, env.db, "fita", report, tmp_path / "passe", private_root=tmp_path / "copias")
+    (directory, symbol), = copies
+    assert symbol == "EURUSD" and directory.parent == tmp_path / "copias"
+    assert result["private_terminal"] == str(directory) and result["status"] == champions.APPROVED

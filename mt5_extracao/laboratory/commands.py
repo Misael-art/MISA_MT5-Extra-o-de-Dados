@@ -174,6 +174,8 @@ def add_parser(sub):
     champions.add_argument("--out", type=Path, required=True, help="diretório novo para plano, recibo e resultado")
     champions.add_argument("--timeout", type=int, default=1800,
                            help="segundos de espera pelo Tester (passes de carteira aceitam até 6 h)")
+    champions.add_argument("--private-root", type=Path,
+                           help="roda o Tester numa cópia privada do terminal criada nesta pasta")
     champions.add_argument("--variant", choices=("campeoes", "experimental"), default="campeoes",
                            help="carteira de campeões ou Ultra experimental (inclui presets sem amostra mínima)")
     champions.set_defaults(func=run)
@@ -526,7 +528,7 @@ def run(args, ctx):
             campaign_presets.write(args.out / "carteira-plano.json", result)
         else:
             result = champion_portfolio.run(ctx.config, ctx.db, args.snapshot, report, args.out, timeout=args.timeout,
-                                            variant=args.variant)
+                                            variant=args.variant, private_root=args.private_root)
     elif args.laboratory_action == "sources":
         result = dict(sources=service.sources(ctx.db),
             source_scope="OHLCV tables supported by datasets.capture and timeframes.Timeframe; derived facts use Analytics")

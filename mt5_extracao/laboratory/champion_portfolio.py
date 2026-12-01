@@ -195,8 +195,12 @@ def _verdict(receipt, measures, plan):
     return (APPROVED if not reasons else REPROVED), reasons
 
 
-def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes"):
-    """Roda o passe nativo na fita DEMO da janela comum e grava o resultado conciliado."""
+def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes", private_root=None):
+    """Roda o passe nativo na fita DEMO da janela comum e grava o resultado conciliado.
+
+    Com `private_root`, o Tester roda numa cópia privada do terminal (como as sessões da campanha), sem depender
+    do terminal configurado estar fechado.
+    """
     from ..robots.ultra_market_runner import run as run_native
 
     plan = freeze(report, variant)
@@ -205,13 +209,20 @@ def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     ultra_market_preset.write(output / "carteira-plano.json", plan)
+    terminal = None
+    if private_root is not None:
+        from uuid import uuid4
+        from ..robots import sessions
+        terminal = Path(private_root) / f"carteira-{uuid4().hex[:16]}"
+        config = sessions.private_terminal(config, terminal, plan["symbol"])
     receipt = run_native(config, snapshot, output / "tester", mode="portfolio", timeout=timeout, ultra7=plan,
                          filter_hours=False, control=None)
     result = dict(schema=RESULT_SCHEMA, pass_id=receipt.get("attempt") or digest([plan["plan_sha256"], str(output)]),
                   source=plan["source"], symbol=plan["symbol"], identity=plan["identity"], variant=variant,
                   plan_sha256=plan["plan_sha256"], snapshot_sha256=manifest["manifest_hash"],
                   receipt_status=receipt["status"], receipt_path=receipt["receipt_path"],
-                  study_net=plan["study"]["full"]["net"], result_path=str(output / "carteira-nativa.json"))
+                  study_net=plan["study"]["full"]["net"], result_path=str(output / "carteira-nativa.json"),
+                  private_terminal=str(terminal) if terminal else None)
     measures = None
     if receipt["status"] in ultra_market_ultra7.ACCEPTED:
         if (receipt["manifest_hash"] != manifest["manifest_hash"]
