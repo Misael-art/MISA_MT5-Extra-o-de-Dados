@@ -4225,6 +4225,17 @@ identidade (fonte, janela, modelo, depósito e inputs recebidos). A CLI equivale
 `mt5x robots campaign-matrix`, `campaign-matrix-prepare --confirm-plan`, `campaign-matrix-run --matrix`
 e `campaign-matrix-status --matrix`. `mt5x laboratory campaign-presets --matrix` exporta as visões.
 
+**Comparativo do dashboard.** No dashboard do ativo (Laboratório → Presets da campanha), a aba
+**Comparativo** soma-se às visões existentes. Para o Expert escolhido, três cartões comparam o Expert padrão
+(preset "Padrão testado" no timeframe do líder), o Expert com preset otimizado (o líder por robô) e o Ultra
+(carteira de campeões). Cada cartão traz resultado, fator de lucro, queda e reserva. Clicar num cartão mostra
+a curva de patrimônio daquela série. A opção **Participação no crescimento** abre o resultado acumulado
+por robô, método operacional (a combinação do preset), tipo de entrada (ordem e direção) ou tipo de saída
+(stop, trailing stop, alvo, saída do Expert). A tabela de abertura qualitativa mostra trades, acerto,
+resultado, fator de lucro, peso no resultado e reserva, e destaca a entrada que mais contribuiu e a saída de
+maior impacto. Os números vêm dos livros conciliados (`laboratory/campaign_comparison.py`); nada é
+re-simulado.
+
 **Carteira parcial.** Em **Laboratório → Presets da campanha**, a aba **Carteira parcial** junta na mesma
 conta o líder de cada robô, ou seja, o preset escolhido pela procura e positivo na validação. A reserva
 só mede o resultado. Os livros conciliados são percorridos em ordem de entrada. Cada membro usa seu

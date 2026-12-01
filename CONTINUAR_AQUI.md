@@ -1,5 +1,15 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Comparativo no dashboard do ativo
+
+Nova aba **Comparativo** no dashboard: Expert padrão × preset otimizado × Ultra (carteira de campeões), com a
+curva de patrimônio, a participação por robô, método, entrada ou saída e a abertura qualitativa
+([F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)). No EURUSD, com 249 dos
+1.330 testes, o Ultra parcial soma USD 23.724 (reserva +6.545), contra 18.381 do Squeeze M12. A venda a
+mercado responde por 92% do resultado, e a saída do Expert (sinal ou tempo) é a de maior impacto: 56,5% do
+movimento bruto, enquanto os stops somam −79.575. A campanha da matriz voltou a rodar às 07:58 de 01/12, com
+memória liberada pelo Fôlego.
+
 ## 01/12/2026 — Passe nativo da carteira de campeões (implementado; execução pendente)
 
 A carteira de campeões agora tem passe nativo no Strategy Tester (`laboratory/champion_portfolio.py`,

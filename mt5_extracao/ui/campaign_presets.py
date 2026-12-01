@@ -9,6 +9,7 @@ from mt5_extracao.laboratory import campaign_heatmap, campaign_presets
 from mt5_extracao.robots import campaign
 from mt5_extracao.trade_analytics.aggregate import DAY_NAMES
 from mt5_extracao.ui.theme import fmt_num, scrolled_tree
+from mt5_extracao.ui.campaign_comparison import ComparisonView
 from mt5_extracao.ui.campaign_heatmap import CampaignHeatmap
 
 
@@ -69,6 +70,8 @@ class CampaignPresets:
         self._tab("portfolio", "Carteira parcial",
                   ("Robô", "TF", "Configuração", "Risco", "Procura", "Validação", "Reserva", "Isolado na reserva"),
                   (144, 55, 160, 60, 92, 92, 92, 130))
+        self.comparison = ComparisonView(self.tabs, self.ui, self.names)
+        self.tabs.add(self.comparison.frame, text="Comparativo")
         map_frame = self.map_frame = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(map_frame, text="Mapa de calor")
         self.heatmap = CampaignHeatmap(map_frame, self.ui, self.names, self._detail_text)
@@ -150,6 +153,7 @@ class CampaignPresets:
         self.note.configure(text=note)
         self._clear_tables()
         self.heatmap.set_group(None)
+        self.comparison.set_group(None)
 
     def _clear_tables(self):
         self.row_candidates = {}
@@ -230,6 +234,7 @@ class CampaignPresets:
             return
         group = report["groups"][index]
         self.heatmap.set_group(group)
+        self.comparison.set_group(group)
         options = {item["run_id"]: item for item in group["candidates"]}
         first, second = (datetime.fromisoformat(value) for value in group["cut_points"])
         self.note.configure(text=(f"{report['asset']} · {finished}/{report['eligible']} testes elegíveis concluídos · "
