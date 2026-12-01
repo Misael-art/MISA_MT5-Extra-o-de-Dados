@@ -268,9 +268,9 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
         coverage["concluído"] += 1
         populated[head["run_id"]] = entry
     minimum = max(1, aggregate.min_trades(config))
-    ids = list(populated)
-    for offset in range(0, len(ids), CHUNK_SIZE):
-        chunk = ids[offset:offset + CHUNK_SIZE]
+    run_ids = list(populated)
+    for offset in range(0, len(run_ids), CHUNK_SIZE):
+        chunk = run_ids[offset:offset + CHUNK_SIZE]
         runs = {run["run_id"]: run for run in store.load_runs(db, run_ids=chunk, summary=True)}
         book = ledger.load(db, run_ids=chunk)
         parts = dict(tuple(book.groupby("run_id"))) if not book.empty else {}

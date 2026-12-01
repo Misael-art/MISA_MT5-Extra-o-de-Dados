@@ -179,3 +179,15 @@ def test_persisted_flags_distinguish_configured_applied_false_and_unknown(env, t
     actual = campaign_heatmap.describe({"metrics": {}}, stored, route, native=True)
     assert actual["gradient"] == ["Aplicado", "Sem registro"]
     assert actual["trailing"] == ["Configurado sem aplicação", "Aplicado"]
+
+
+def test_matrix_report_keeps_batch_signatures_when_runs_are_populated(env):
+    alfa = _trades(("2026-08-10", "2026-09-14", "2026-09-21"), 8, (20, -2, 15))
+    beta = _trades(("2026-08-12", "2026-09-16", "2026-09-23"), 12, (12, -1, 9))
+    first, _ = _publish(env, [("mql5:alfa", "M1", alfa, {})])
+    second, _ = _publish(env, [("mql5:beta", "H1", beta, {})])
+    report = campaign_presets.build(env.db, env.config, first, "EURUSD", batch_ids=[first, second],
+                                    matrix_id="matriz")
+    assert report["batch_ids"] == [first, second]
+    assert set(report["plan_signatures"]) == {first, second}
+    assert report["coverage"] == {"concluído": 2}
