@@ -174,6 +174,8 @@ def add_parser(sub):
     champions.add_argument("--out", type=Path, required=True, help="diretório novo para plano, recibo e resultado")
     champions.add_argument("--timeout", type=int, default=1800,
                            help="segundos de espera pelo Tester (passes de carteira aceitam até 6 h)")
+    champions.add_argument("--conclude", action="store_true",
+                           help="refaz as medidas do passe já executado em --out, sem rodar o Tester")
     champions.add_argument("--private-root", type=Path,
                            help="roda o Tester numa cópia privada do terminal criada nesta pasta")
     champions.add_argument("--variant", choices=("campeoes", "experimental"), default="campeoes",
@@ -522,7 +524,9 @@ def run(args, ctx):
             raise ValueError("Informe --matrix ou --batch-id.")
         report = (campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
                   campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
-        if args.snapshot is None:
+        if args.conclude:
+            result = champion_portfolio.conclude(ctx.db, args.out)
+        elif args.snapshot is None:
             result = champion_portfolio.freeze(report, args.variant)
             args.out.mkdir(parents=True, exist_ok=False, mode=0o700)
             campaign_presets.write(args.out / "carteira-plano.json", result)

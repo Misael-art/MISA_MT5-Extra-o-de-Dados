@@ -217,15 +217,38 @@ def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes
         config = sessions.private_terminal(config, terminal, plan["symbol"])
     receipt = run_native(config, snapshot, output / "tester", mode="portfolio", timeout=timeout, ultra7=plan,
                          filter_hours=False, control=None)
-    result = dict(schema=RESULT_SCHEMA, pass_id=receipt.get("attempt") or digest([plan["plan_sha256"], str(output)]),
+    return _settle(db, plan, manifest["manifest_hash"], receipt, output, variant, terminal)
+
+
+def conclude(db, output):
+    """Refaz as medidas de um passe já executado a partir do plano e do recibo gravados (sem rodar o Tester)."""
+    output = Path(output).resolve()
+    plan = json.loads((output / "carteira-plano.json").read_text(encoding="utf-8"))
+    previous = json.loads((output / "carteira-nativa.json").read_text(encoding="utf-8"))
+    path = Path(previous["receipt_path"]).resolve()
+    if not path.is_relative_to(output / "tester"):
+        raise ValueError("O recibo do Tester precisa estar dentro do passe.")
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    if previous.get("plan_sha256") != plan["plan_sha256"]:
+        raise ValueError("O resultado gravado não pertence a este plano.")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    # O resultado anterior fica como evidência; a conclusão vira outro arquivo e outro registro.
+    return _settle(db, plan, previous["snapshot_sha256"], receipt, output, plan.get("variant", "campeoes"),
+                   previous.get("private_terminal"), name=f"carteira-nativa-conclusao-{stamp}.json",
+                   suffix=f"-conclusao-{stamp}")
+
+
+def _settle(db, plan, manifest_hash, receipt, output, variant, terminal, name="carteira-nativa.json", suffix=""):
+    result = dict(schema=RESULT_SCHEMA,
+                  pass_id=(receipt.get("attempt") or digest([plan["plan_sha256"], str(output)])) + suffix,
                   source=plan["source"], symbol=plan["symbol"], identity=plan["identity"], variant=variant,
-                  plan_sha256=plan["plan_sha256"], snapshot_sha256=manifest["manifest_hash"],
+                  plan_sha256=plan["plan_sha256"], snapshot_sha256=manifest_hash,
                   receipt_status=receipt["status"], receipt_path=receipt["receipt_path"],
-                  study_net=plan["study"]["full"]["net"], result_path=str(output / "carteira-nativa.json"),
+                  study_net=plan["study"]["full"]["net"], result_path=str(output / name),
                   private_terminal=str(terminal) if terminal else None)
     measures = None
     if receipt["status"] in ultra_market_ultra7.ACCEPTED:
-        if (receipt["manifest_hash"] != manifest["manifest_hash"]
+        if (receipt["manifest_hash"] != manifest_hash
                 or receipt["ultra7"]["plan_sha256"] != digest(plan) or receipt["ultra7"]["filter_hours"]):
             receipt = dict(receipt, status="diverged", reason="O recibo não corresponde ao plano ou à fita.")
         else:
@@ -245,7 +268,7 @@ def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes
                       # Projeção do estudo (livros somados) × passe nativo no MT5, na mesma janela e conta.
                       study_gap=round(measures["net_cents"] / 100 - float(plan["study"]["full"]["net"]), 2))
     result.update(status=status, reasons=reasons, finished_at=datetime.now(timezone.utc).isoformat())
-    ultra_market_preset.write(output / "carteira-nativa.json", result)
+    ultra_market_preset.write(output / name, result)
     if db is not None:
         record(db, result)
     return result

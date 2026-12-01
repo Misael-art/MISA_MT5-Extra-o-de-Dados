@@ -1,4 +1,5 @@
 """Carteira de campeões: rotas nativas dos líderes, passe no Tester e liberação na jornada do ativo."""
+import json
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -70,13 +71,15 @@ def _fake_native(plan, manifest, cash, status="portfolio_matches"):
         output.mkdir(parents=True)
         report = output / "report.htm"
         report.write_text("<tr><td>Equity Drawdown Relative:</td><td>1.50% (15.00)</td></tr>", encoding="utf-8")
-        return dict(attempt=uuid4().hex, status=status, receipt_path=str(output / "receipt.json"),
+        receipt = dict(attempt=uuid4().hex, status=status, receipt_path=str(output / "receipt.json"),
                     manifest_hash=manifest["manifest_hash"], report_sha256=champions.ultra_market._sha(report),
                     ultra7=dict(plan_sha256=digest(plan), filter_hours=False, deposit_cents=plan["deposit_cents"]),
                     comparison=dict(owners=[dict(key="squeeze:M12", magic=champions.MAGIC_BASE, evaluated_bars=9,
                                                  signal_bars=3, entries=3, refused={})],
                                     final=dict(cash=cash), peak=dict(chronological=2),
                                     ultra7=dict(peak_margin_cents=1, lowest_free_margin_cents=1, vetoes={})))
+        (output / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+        return receipt
     return run
 
 
@@ -204,3 +207,21 @@ def test_native_pass_can_run_in_a_private_copy_of_the_terminal(env, tmp_path, mo
     (directory, symbol), = copies
     assert symbol == "EURUSD" and directory.parent == tmp_path / "copias"
     assert result["private_terminal"] == str(directory) and result["status"] == champions.APPROVED
+
+
+def test_portuguese_report_is_measured_and_a_finished_pass_can_be_concluded_again(env, tmp_path, monkeypatch):
+    from mt5_extracao.laboratory import ultra_market_paired
+
+    html = ("<tr><td>Rebaixamento Relativo do Saldo :</td><td>7.46% (8 611.73)</td>"
+            "<td>Rebaixamento Relativo do Capital Líquido:</td><td>9.34% (10 943.14)</td></tr>")
+    assert ultra_market_paired.drawdown(html) == 9.34
+    batch_id, _ = _champions(env)
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    plan = champions.freeze(report)
+    manifest = _manifest(plan)
+    monkeypatch.setattr(champions.ultra_market, "verify", lambda snapshot: manifest)
+    monkeypatch.setattr(ultra_market_runner, "run", _fake_native(plan, manifest, cash=100000 + 4250))
+    first = champions.run(env.config, env.db, "fita", report, tmp_path / "passe")
+    again = champions.conclude(env.db, tmp_path / "passe")
+    assert again["status"] == first["status"] == champions.APPROVED and again["net"] == first["net"] == 42.5
+    assert again["snapshot_sha256"] == first["snapshot_sha256"] and again["plan_sha256"] == plan["plan_sha256"]
