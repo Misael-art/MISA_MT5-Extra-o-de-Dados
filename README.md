@@ -124,6 +124,19 @@ run.bat        # Windows
 Linha de comando (servidores, agendamento): `./run.sh --cli extract --symbols 'WIN$N' --tf M1 --from 2024-01-01`,
 `./run.sh --cli update ...`, `./run.sh --cli schedule --every 15m ...` — veja [docs/instalacao.md](docs/instalacao.md#linha-de-comando-sem-interface-gráfica).
 
+### Jornada do ativo
+
+O aplicativo abre em **Minha base**, no cartão **Jornada do ativo**. Ele mostra o ativo selecionado em quatro
+passos, sempre com o próximo destacado:
+
+1. **Dados**: extrair ou atualizar o histórico (aba Ativos → Extrair histórico).
+2. **Teste amplo**: a matriz completa da campanha, com todos os timeframes, métodos de entrada e saída e a
+   grade de parâmetros. A execução retoma do checkpoint.
+3. **Resultados**: o preset do ativo e a carteira de campeões, mesmo parciais, com atalhos para o mapa de
+   calor e para os resultados e presets no Laboratório.
+4. **Decidir**: rodar um Expert pelo preset do ativo, que abre o robô já configurado com as confirmações de
+   sempre, ou a carteira de campeões, liberada só depois do passe nativo de carteira no Strategy Tester.
+
 ### Extração de Dados
 
 1. Selecione os símbolos desejados

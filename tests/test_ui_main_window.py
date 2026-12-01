@@ -225,6 +225,7 @@ def test_theme_toggle_redraws_without_errors(ui):
 
 
 def test_dense_tabs_reflow_and_assets_remain_reachable_in_a_small_window(ui):
+    ui.notebook.select(0)   # o aplicativo abre em Minha base, onde começa a jornada do ativo
     ui.root.geometry("900x620")
     ui.pump(0.4)
     assert ui._symbols_stacked is True

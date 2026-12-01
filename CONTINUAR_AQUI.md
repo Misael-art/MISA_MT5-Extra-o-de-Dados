@@ -1,5 +1,21 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Jornada do ativo em Minha base
+
+O aplicativo abre em **Minha base**, com o cartão **Jornada do ativo**: dados → teste amplo → resultados →
+decisão. Cada passo lê o estado das fontes existentes (`laboratory/asset_journey.py`) e navega para o fluxo
+próprio (`ui/journey.py`). "Usar o preset do ativo" abre o Expert em Robôs com ativo, timeframe e preset
+escolhidos; a execução continua com as confirmações do robô. "Usar a carteira de campeões" fica desativado
+até o passe nativo de carteira no Strategy Tester e a cobertura completa. Validado no app real offline,
+em Xvfb, com a matriz `a647ffeb107d9e67`.
+
+Defeito já existente, encontrado na validação: com a janela em exatamente 1340×880 (Xvfb sem gerenciador
+de janelas), abrir a aba Robôs prende o Tk no cálculo de geometria dentro de
+`ScrollableContent._sync_content`. Com 1335×880 e 1280×800, a aba abre normalmente. Uma histerese da barra
+de rolagem não resolveu e foi descartada. O teste
+`test_backtest_button_follows_the_checked_rows_and_runs_in_background` já falhava antes, pelo rótulo
+"Iniciar Backtest (1 ativo)".
+
 ## 01/12/2026 — Carteira parcial nas visões da campanha
 
 **Laboratório → Presets da campanha → Carteira parcial** soma, na mesma conta, os líderes por robô

@@ -11,6 +11,7 @@ from mt5_extracao.robots import budget, campaign, catalog, runner
 from mt5_extracao.ui.components import configure_result_tags, FilterBar
 from mt5_extracao.ui.backtest_dialog import BacktestDialog
 from mt5_extracao.ui.campaign import CampaignPreview, RUNNABLE
+from mt5_extracao.ui.journey import AssetJourney
 from mt5_extracao.ui.visual_tokens import SPACING, result_attention_role
 from mt5_extracao.ui.theme import Tooltip, card, fmt_int, fmt_num, scrolled_tree
 
@@ -39,6 +40,8 @@ class InventoryPanel:
 
         body = card(self.frame, "Minha base de dados", "séries gravadas · confira qualidade e cobertura antes do estudo")
         body.master.pack(fill=tk.BOTH, expand=True)
+        self.journey = AssetJourney(body, self)
+        self.journey.frame.pack(fill=tk.X, pady=(0, 10))
         self.summary = ttk.Label(body, text="Lendo a base...", style="Muted.TLabel")
         self.summary.pack(anchor="w", pady=(0, 8))
         Tooltip(self.summary, "Ticks gravados: registros da extração de ticks. "
@@ -140,6 +143,7 @@ class InventoryPanel:
         self.show(self._inventory)
 
     def show(self, inventory):
+        fresh = inventory is not self._inventory   # ordenar ou expandir colunas reaproveita a mesma lista
         self._inventory = list(inventory)
         ui = self.ui
         self.series_by_symbol = {}
@@ -169,6 +173,7 @@ class InventoryPanel:
             self._update_expert_cells(row.symbol)
         if selection and selection[0] in self.rows:
             self.tree.selection_set(selection[0])
+        self.journey.show(self.journey_symbol(), reload=fresh)
         self.tree.xview_moveto(horizontal)
         self.tree.yview_moveto(vertical)
         if inventory:
@@ -186,8 +191,13 @@ class InventoryPanel:
         value = timeframes.parse_local(item["timeframe"])
         return value.name if value else item["timeframe"]
 
+    def journey_symbol(self):
+        """Ativo da jornada: o selecionado na tabela ou, sem seleção, o primeiro da lista."""
+        return next(iter(self.tree.selection()), None) or next(iter(self.tree.get_children()), None)
+
     def _choose_series(self, _event=None):
         symbol = next(iter(self.tree.selection()), None)
+        self.journey.show(self.journey_symbol())
         periods = [self._timeframe(item) for item in self.series_by_symbol.get(symbol, ())]
         current = self.series_choice.get()
         self.series_choice.configure(values=periods, state="readonly" if periods else "disabled")
