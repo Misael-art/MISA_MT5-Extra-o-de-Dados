@@ -225,3 +225,15 @@ def test_portuguese_report_is_measured_and_a_finished_pass_can_be_concluded_agai
     again = champions.conclude(env.db, tmp_path / "passe")
     assert again["status"] == first["status"] == champions.APPROVED and again["net"] == first["net"] == 42.5
     assert again["snapshot_sha256"] == first["snapshot_sha256"] and again["plan_sha256"] == plan["plan_sha256"]
+
+
+def test_portfolio_bundle_compacts_the_guard_journal_without_touching_hadouken():
+    from mt5_extracao.robots import ultra_market_portfolio as portfolio
+
+    source = ("   static bool PersistJournal()\n   {\n"
+              '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;\n   }\n')
+    patched = portfolio._compact_guard(source)
+    assert patched.count("static bool CompactJournal()") == 1 and patched.count("if(!CompactJournal())return false;") == 1
+    assert patched.index("CompactJournal()") < patched.index("static bool PersistJournal()")
+    with pytest.raises(ValueError, match="Contrato MQL5"):
+        portfolio._compact_guard(source.replace("SerializeJournal()", "Serialize()"))

@@ -121,6 +121,61 @@ def _squeeze_momentum(source):
                     "   if(MathAbs(before)<=MathAbs(mid[i-1])*InpMomentumRelTolerance) before=0;")
 
 
+_GUARD = _NATIVE / "Safety/HDK_PortfolioRiskGuard.mqh"
+# Compactação do diário de reservas, aplicada só na cópia do guarda dentro do pacote da carteira. O arquivo do
+# HADOUKEN fica intacto: as impressões digitais dos Experts da campanha (e seus checkpoints) não mudam.
+_COMPACT_JOURNAL = """   // Compactação aplicada pelo gerador do Expert de carteira Ultra (passes de meses no Tester). Sem ela, cada entrada encerrada e cada ação de gestão (todo ajuste de
+   // trailing) viram tombstones permanentes: o diário é relido e regravado inteiro a cada ação e esbarra nos
+   // limites de 65536 linhas e 8 MB, o que bloquearia novas entradas.
+   // Remove apenas o grupo de uma entrada em estado terminal (SETTLED/REJECTED) junto com TODAS as suas ações de
+   // gestão, também terminais, quando a entrada e as ações têm mais de um dia. O contador _SEQ é preservado:
+   // números de intenção continuam sem reutilização. Entrada com posição aberta (REFLECTED), envio pendente ou
+   // ação ainda não conciliada nunca é tocada. Ação com pai ilegível suspende a compactação inteira.
+   static bool CompactJournal()
+   {
+      double horizon=(double)TimeCurrent()-86400.0;
+      ulong done[],keep[],parents[];string actions[];int nd=0,nk=0,na=0;
+      for(int i=0;i<GlobalVariablesTotal();i++)
+      {
+         string name=GlobalVariableName(i);if(!SuffixIs(name,".S"))continue;
+         bool management=HasPrefix(name,ManagementPrefix());
+         if(!management && !HasPrefix(name,ReservePrefix()))continue;
+         string base=StringSubstr(name,0,StringLen(name)-2);double state=GlobalVariableGet(name);
+         bool terminal=(state==HDK_RESERVATION_SETTLED || state==HDK_RESERVATION_REJECTED) &&
+            GlobalVariableCheck(base+".C") && GlobalVariableGet(base+".C")<horizon;
+         if(management)
+         {
+            ulong parent=0;if(!GetId(base+".E",parent) || parent==0)return true;
+            if(!terminal){if(ArrayResize(keep,nk+1)!=nk+1)return false;keep[nk++]=parent;continue;}
+            if(ArrayResize(actions,na+1)!=na+1 || ArrayResize(parents,na+1)!=na+1)return false;
+            actions[na]=base;parents[na++]=parent;continue;
+         }
+         if(!terminal)continue;
+         long id=StringToInteger(StringSubstr(base,StringLen(ReservePrefix())));
+         if(id<=0)continue;
+         if(ArrayResize(done,nd+1)!=nd+1)return false;done[nd++]=(ulong)id;
+      }
+      for(int i=0;i<nd;i++)
+      {
+         bool held=false;
+         for(int k=0;k<nk && !held;k++)held=keep[k]==done[i];
+         if(held)continue;
+         for(int j=0;j<na;j++)if(parents[j]==done[i])DeleteReservation(actions[j]);
+         DeleteReservation(ReserveBase(done[i]));
+      }
+      return true;
+   }
+"""
+
+
+def _compact_guard(source):
+    """Liga a compactação do diário no guarda copiado para o pacote; falha se o contrato do HADOUKEN mudar."""
+    source = _replace(source, "   static bool PersistJournal()\n   {", _COMPACT_JOURNAL + "\n   static bool PersistJournal()\n   {")
+    return _replace(source, '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;',
+                    '      if(!CompactJournal())return false;\n'
+                    '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;')
+
+
 class _Sources:
     def __init__(self, root, workspace, seed, tick):
         self.root = root
@@ -165,6 +220,8 @@ class _Sources:
         installed = PurePosixPath("refs") / relative
         if str(installed) not in self.files:
             source = self.read(PurePosixPath("Include") / relative)
+            if relative == _GUARD:
+                source = _compact_guard(source)
             self.write(installed, self.includes(source, relative, installed))
         return installed
 
