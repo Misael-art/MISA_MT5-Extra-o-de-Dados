@@ -1,5 +1,22 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Passe nativo da carteira de campeões (implementado; execução pendente)
+
+A carteira de campeões agora tem passe nativo no Strategy Tester (`laboratory/champion_portfolio.py`,
+[F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)). Os membros da
+carteira viram rotas do Expert único de `ultra_market_portfolio`, com Expert, timeframe, inputs do
+relatório e risco de cada preset, na janela comum da matriz. O resultado aprovado substitui
+`tester_confirmation` e libera **Usar a carteira de campeões**. Essa liberação exige o teste amplo
+completo e a carteira confirmada no estudo, e abre a janela de execução da carteira.
+
+Validado: o plano real foi congelado pela CLI na base da campanha (Squeeze M12 + BbRsi M10, 13 e 14
+inputs, depósito USD 100.000, 1:100, identidade `68e5c082…`). O Expert de carteira foi gerado com o
+HADOUKEN fixado, sem compilar. Os testes de regressão estão em `tests/test_champion_portfolio.py`.
+**Pendente:** capturar a fita DEMO de 25/08 a 27/11 (`laboratory ultra-market-capture`, perfil portátil)
+e rodar `mt5x laboratory champion-portfolio --matrix a647ffeb107d9e67 --symbol EURUSD --snapshot FITA
+--out DIR` sob o Fôlego, com um worker. Isso só depois da matriz, que é a única carga de Tester e
+ainda pode trocar os membros. Recompile antes: o Expert ainda não passou pelo MetaEditor.
+
 ## 01/12/2026 — Jornada do ativo em Minha base
 
 O aplicativo abre em **Minha base**, com o cartão **Jornada do ativo**: dados → teste amplo → resultados →

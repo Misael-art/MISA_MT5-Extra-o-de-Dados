@@ -398,10 +398,13 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
     if not re.fullmatch(r"[a-f0-9]{32}", attempt):
         raise ValueError("attempt: identificador inválido para a carteira.")
     if ultra7 is not None:
-        from ..laboratory import ultra_market_ultra7
+        from ..laboratory import champion_portfolio, ultra_market_ultra7
         if any(arg is not None for arg in (strategies, pattern, preset, successor, switch_at, restore_at)) or policy_inbox:
             raise ValueError("Ultra 7 usa somente sua política congelada para os dois passes.")
-        ultra_market_ultra7.check_reserve(ultra7, manifest)
+        if ultra7.get("schema") == champion_portfolio.SCHEMA:
+            champion_portfolio.check_window(ultra7, manifest)
+        else:
+            ultra_market_ultra7.check_reserve(ultra7, manifest)
     if preset is not None and (strategies is not None or pattern is not None):
         raise ValueError("preset: não combine preset congelado com seleção de módulos ou hipótese.")
     if ((successor is None) != (switch_at is None)) or (successor is not None and preset is None) or (
@@ -510,7 +513,8 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
         host = _replace(host, '   PrintFormat("%sFINAL|', '   Ultra7PrintMargin();\n   PrintFormat("%sFINAL|')
         execution.update(ultra7=dict(filter_hours=filter_hours, hours=ultra7["hours"],
                                     max_spread_points=ultra7["max_spread_points"], plan_sha256=digest(ultra7),
-                                    deposit_cents=100000, leverage=manifest["account"]["leverage"]))
+                                    deposit_cents=ultra7.get("deposit_cents", 100000),
+                                    leverage=manifest["account"]["leverage"]))
     if delivery:
         helpers, declarations, ticks = delivery
         includes = [helpers, *includes, *declarations]

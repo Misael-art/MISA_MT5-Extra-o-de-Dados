@@ -165,6 +165,15 @@ def add_parser(sub):
     presets.add_argument("--symbol", required=True)
     presets.add_argument("--out", type=Path, help="JSON novo com o relatório (não sobrescreve)")
     presets.set_defaults(func=run)
+    champions = actions.add_parser("champion-portfolio",
+                                   help="passe nativo da carteira de campeões no Strategy Tester (DEMO, fita da janela comum)")
+    champions.add_argument("--matrix", help="identificador da matriz completa")
+    champions.add_argument("--batch-id", help="campanha avulsa de Minha base")
+    champions.add_argument("--symbol", required=True)
+    champions.add_argument("--snapshot", type=Path, help="fita DEMO congelada da janela comum; sem ela, só congela o plano")
+    champions.add_argument("--out", type=Path, required=True, help="diretório novo para plano, recibo e resultado")
+    champions.add_argument("--timeout", type=int, default=1800)
+    champions.set_defaults(func=run)
     actions.add_parser("pattern-sources", help="fontes locais para T13.4 com namespace da base").set_defaults(func=run)
     evaluations = actions.add_parser("pattern-evaluations", help="avaliações T13.4 persistidas, sem executar pesquisa")
     evaluations.add_argument("--protocol")
@@ -502,6 +511,18 @@ def run(args, ctx):
                   campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
         if args.out:
             campaign_presets.write(args.out, result)
+    elif args.laboratory_action == "champion-portfolio":
+        from . import campaign_presets, champion_portfolio
+        if bool(args.matrix) == bool(args.batch_id):
+            raise ValueError("Informe --matrix ou --batch-id.")
+        report = (campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
+                  campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
+        if args.snapshot is None:
+            result = champion_portfolio.freeze(report)
+            args.out.mkdir(parents=True, exist_ok=False, mode=0o700)
+            campaign_presets.write(args.out / "carteira-plano.json", result)
+        else:
+            result = champion_portfolio.run(ctx.config, ctx.db, args.snapshot, report, args.out, timeout=args.timeout)
     elif args.laboratory_action == "sources":
         result = dict(sources=service.sources(ctx.db),
             source_scope="OHLCV tables supported by datasets.capture and timeframes.Timeframe; derived facts use Analytics")
@@ -592,6 +613,10 @@ def run(args, ctx):
             except OSError as error:
                 raise ValueError("Escolha um arquivo novo em diretório gravável: " + str(error)) from error
     cli._OUT["data"].update(result)
+    if (args.laboratory_action == "champion-portfolio" and args.snapshot is not None
+            and result["status"] != "aprovado"):
+        cli._print("O passe nativo da carteira não foi aprovado. Consulte " + result["result_path"])
+        return cli.EXIT_FAIL
     if args.laboratory_action == "ultra-market-ultra7" and result["status"] != "compared":
         cli._print("A comparação do Ultra Preset ficou incompleta. Consulte " + result["comparison_path"])
         return cli.EXIT_FAIL

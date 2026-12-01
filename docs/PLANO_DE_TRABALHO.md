@@ -4233,8 +4233,31 @@ só mede o resultado. Os livros conciliados são percorridos em ordem de entrada
 com outra posição aberta e as bloqueadas pelo teto. Ela é recalculada a cada leitura, então cresce à
 medida que a campanha conclui testes, e fica **parcial** enquanto a cobertura não fecha. Com a cobertura
 completa, ela é confirmada no estudo se tiver amostra e lucro na validação e na reserva e superar o
-melhor membro isolado na reserva. A confirmação oficial continua pendente: um passe nativo de carteira
-no Strategy Tester. Nada é ativado.
+melhor membro isolado na reserva. A confirmação oficial vem do passe nativo de carteira no Strategy
+Tester. Nada é ativado.
+
+**Passe nativo da carteira de campeões.** `laboratory/champion_portfolio.py` congela as rotas da carteira:
+cada membro vira uma rota do Expert único de `ultra_market_portfolio`, com Expert HADOUKEN, timeframe
+(`PERIOD_<tf>` no motor) e os inputs efetivos lidos do relatório do Tester que o elegeu. Cada rota usa o
+`InpRiskPct` do próprio preset, e a carteira respeita o teto de 1%. A janela é a comum da matriz, e o
+depósito e a alavancagem são os do grupo comparável. A identidade da carteira cobre os membros
+(teste, configuração e hash do relatório), os riscos, o teto, a janela e o capital. O passe roda pelo
+`ultra_market_runner`, só sobre uma fita DEMO congelada da MetaQuotes-Demo que cubra exatamente a janela
+comum, com um passe e auditoria de inputs, saldo e posições. A admissão confere só a cotação: sem teto
+de spread e sem filtro de horário. O resultado vai para `_champion_portfolio_passes`, tabela aditiva.
+É **aprovado** quando o Tester concilia, o líquido é positivo e há entradas. As visões trocam
+`tester_confirmation` pelo resultado nativo e pelos caminhos do recibo e do relatório, mas só enquanto
+a identidade não mudar; se a matriz trocar um membro, a confirmação volta a pendente. Na **Jornada do
+ativo**, `portfolio_ready` exige o teste amplo completo, a carteira confirmada no estudo e o passe
+aprovado. Então **Usar a carteira de campeões** abre a janela da carteira, com o passe gravado, o
+relatório e uma nova execução no Tester, que pede a fita e o destino.
+
+CLI: `mt5x laboratory champion-portfolio --matrix ID --symbol EURUSD --out DIR` congela só o plano. Para
+rodar o passe, use `--snapshot FITA` com a fita de `laboratory ultra-market-capture --symbol EURUSD
+--server MetaQuotes-Demo --start 2026-08-25T00:00:00 --end 2026-11-27T00:00:00`, no perfil portátil
+DEMO, sob o Fôlego e um worker. Estado em 01/12/2026: o plano real congela Squeeze M12 + BbRsi M10
+(identidade `68e5c082…`, estudo USD 23.724). O passe não rodou. Há uma única carga de Tester por
+vez, a matriz `a647ffeb107d9e67` está em andamento, e os membros ainda podem mudar até a cobertura fechar.
 
 ## Fase 17 — Modernização visual do mt5x
 

@@ -12,7 +12,7 @@ from ..presets import conditional_policy
 from ..robots import backtest, budget, campaign, catalog, mql, store
 from ..trade_analytics import aggregate, ledger
 from ..trade_analytics.trajectories.clocks import bar_end_in_source
-from . import campaign_heatmap, ultra_market_preset
+from . import campaign_heatmap, champion_portfolio, ultra_market_preset
 
 
 SCHEMA = "mt5x-campaign-presets/1"
@@ -287,7 +287,7 @@ def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
                 contribution=contribution, accepted=int(len(book)), blocked_by_cap=int(blocked),
                 opened_together=int(together), max_open_positions=int(peak),
                 basis="livros conciliados somados na mesma conta, em ordem de entrada, com teto de risco aberto",
-                tester_confirmation="pendente: passe nativo de carteira no Strategy Tester",
+                tester_confirmation=champion_portfolio.PENDING,
                 activation_authorized=False)
 
 
@@ -361,6 +361,16 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
             ultra["status"] = "sem_ultra_confirmado"
             ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
         portfolio = _portfolio(candidates, trades, by_robot, minimum, capital, complete)
+        if engine == "Strategy Tester" and len(portfolio["members"]) >= 2:
+            # O passe nativo só vale para a mesma carteira: membros, riscos, teto, janela e capital.
+            source = f"matrix:{matrix_id}" if matrix_id else batch_id
+            portfolio["identity"] = champion_portfolio.identity(
+                source, symbol, dict(candidates=candidates, start=start.isoformat(), end=end.isoformat(),
+                                     initial_equity=capital, leverage=economic[0], currency=currency),
+                portfolio["members"], portfolio["risk_pct"], portfolio["cap_pct"])
+            native = champion_portfolio.lookup(db, source, symbol, portfolio["identity"])
+            if native is not None:
+                portfolio["tester_confirmation"] = champion_portfolio.confirmation(native)
         views.append(dict(engine=engine, model=model, start=start.isoformat(), end=end.isoformat(),
                           cut_points=[point.isoformat() for point in _cuts(start, end)], currency=currency,
                           initial_equity=capital, leverage=economic[0] if engine == "Strategy Tester" else None,

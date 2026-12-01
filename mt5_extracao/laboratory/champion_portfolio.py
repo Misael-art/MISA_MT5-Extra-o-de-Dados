@@ -1,0 +1,220 @@
+"""Passe nativo da carteira de campeões no Strategy Tester.
+
+A carteira das visões de presets (`campaign_presets._portfolio`) soma os livros dos líderes por robô.
+Aqui os mesmos membros viram rotas do Expert único de carteira (`ultra_market_portfolio`): cada rota leva o
+Expert HADOUKEN, o timeframe e os inputs efetivos lidos do relatório do Tester do teste que a elegeu, com o
+risco do próprio preset e o teto de risco aberto da carteira. O passe roda na janela comum da matriz, sobre a
+fita de ticks DEMO congelada dessa janela, com depósito e alavancagem do grupo comparável.
+
+    plan = champion_portfolio.freeze(report)                    # rotas e identidade, sem efeitos
+    result = champion_portfolio.run(config, db, snapshot, report, output)   # Tester, recibo e registro
+
+O resultado fica em `_champion_portfolio_passes`, ligado à identidade da carteira. As visões só o usam quando a
+identidade dos membros, da janela e do capital continua a mesma; se a matriz trocar um membro, o passe antigo
+deixa de valer e a confirmação volta a pendente.
+"""
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+import pandas as pd
+from sqlalchemy import inspect, text
+
+from ..experiments.schema import digest
+from . import ultra_market, ultra_market_preset, ultra_market_ultra7
+from .ultra_catalog import MARKET_NATIVE
+
+SCHEMA = "mt5x-carteira-campeoes/1"
+RESULT_SCHEMA = "mt5x-carteira-campeoes-nativa/1"
+TABLE = "_champion_portfolio_passes"
+MAGIC_BASE = 9701901
+PENDING = "pendente: passe nativo de carteira no Strategy Tester"
+APPROVED, REPROVED, INCOMPLETE = "aprovado", "reprovado", "incompleto"
+
+
+def _strategy(robot):
+    for key, name in MARKET_NATIVE.items():
+        if robot == f"mql5:hdk_{name.lower()}":
+            return key
+    raise ValueError(f"{robot}: o Expert não tem motor nativo na carteira.")
+
+
+def _group(report):
+    groups = [group for group in report.get("groups", ()) if group.get("engine") == "Strategy Tester"]
+    if not groups:
+        raise ValueError("A carteira nativa exige um grupo comparável do Strategy Tester.")
+    return groups[0]
+
+
+def identity(source, symbol, group, members, risk, cap):
+    """Identidade da carteira: membros (teste, configuração e relatório), riscos, teto, janela e capital."""
+    options = {item["run_id"]: item for item in group["candidates"]}
+    return digest(dict(source=source, symbol=symbol, start=group["start"], end=group["end"],
+                       initial_equity=group["initial_equity"], leverage=group.get("leverage"),
+                       currency=group["currency"], cap_pct=str(cap),
+                       members=[dict(run_id=ident, configuration_id=options[ident]["configuration_id"],
+                                     report_sha256=options[ident].get("report_sha256"), risk_pct=str(risk[ident]))
+                                for ident in members]))
+
+
+def source_of(report):
+    return f"matrix:{report['matrix_id']}" if report.get("matrix_id") else report["batch_id"]
+
+
+def _leverage(value):
+    try:
+        prefix, ratio = str(value).split(":")
+        number = int(ratio)
+    except ValueError:
+        number, prefix = 0, ""
+    if prefix != "1" or number < 1:
+        raise ValueError("A alavancagem do grupo comparável não foi registrada no relatório do Tester.")
+    return number
+
+
+def freeze(report):
+    """Rotas da carteira atual: Expert, timeframe e inputs efetivos de cada membro, na janela comum."""
+    group = _group(report)
+    portfolio = group["portfolio"]
+    members = portfolio["members"]
+    if portfolio["status"] == "sem_carteira" or len(members) < 2:
+        raise ValueError("A carteira precisa de pelo menos dois líderes validados para o passe nativo.")
+    if group["currency"] != "USD":
+        raise ValueError("A carteira nativa exige conta em USD, como a fita DEMO congelada.")
+    options = {item["run_id"]: item for item in group["candidates"]}
+    routes = []
+    for index, run_id in enumerate(members):
+        item = options[run_id]
+        inputs = dict(item["parameters"])
+        if "entry_calendar" in inputs:
+            raise ValueError(f"{item['robot']}/{item['timeframe']}: o calendário de entradas ainda não tem rota nativa.")
+        if not inputs or any(not isinstance(value, str) for value in inputs.values()):
+            raise ValueError(f"{item['robot']}/{item['timeframe']}: faltam os inputs efetivos do relatório do Tester.")
+        routes.append(dict(strategy=_strategy(item["robot"]), timeframe=item["timeframe"], run_id=run_id,
+                           magic=MAGIC_BASE + index, risk_pct=str(portfolio["risk_pct"][run_id]), inputs=inputs,
+                           configuration=item["configuration"], report_sha256=item.get("report_sha256")))
+    start, end = (pd.Timestamp(group[name]) for name in ("start", "end"))
+    cap = str(portfolio["cap_pct"])
+    plan = dict(schema=SCHEMA, symbol=report["asset"], clock="mt5_raw_clock", source=source_of(report),
+                routes=routes, hours=[], max_spread_points=0, cap_pct=cap,
+                risk_pct=max((route["risk_pct"] for route in routes), key=float),
+                start_msc=ultra_market._axis(start.isoformat()) * 1000,
+                end_msc=ultra_market._axis(end.isoformat()) * 1000,
+                deposit_cents=int(round(float(group["initial_equity"]) * 100)),
+                leverage=_leverage(group.get("leverage")),
+                identity=identity(source_of(report), report["asset"], group, members, portfolio["risk_pct"], cap),
+                study=dict(status=portfolio["status"], full=portfolio["full"], measures=portfolio["measures"]))
+    if portfolio.get("identity") not in (None, plan["identity"]):
+        raise ValueError("A identidade da carteira diverge do relatório das visões; refaça o relatório.")
+    return dict(plan, plan_sha256=digest(plan))
+
+
+def check_window(plan, manifest):
+    """A fita precisa ser a janela comum da matriz, no mesmo ativo, relógio, conta e alavancagem."""
+    if plan["schema"] != SCHEMA or plan["symbol"] != manifest["symbol"] or plan["clock"] != manifest["time"]["basis"]:
+        raise ValueError("A fita deve ser do mesmo ativo e do relógio bruto do servidor MT5.")
+    if (manifest["time"]["start_msc"], manifest["time"]["end_msc"]) != (plan["start_msc"], plan["end_msc"]):
+        raise ValueError("A fita precisa cobrir exatamente a janela comum da matriz.")
+    if manifest["account"]["leverage"] != plan["leverage"] or manifest["account"]["currency"] != "USD":
+        raise ValueError("A conta DEMO da fita tem moeda ou alavancagem diferente da matriz.")
+    if manifest["coverage"]["off_grid"]:
+        raise ValueError("A fita contém preços fora da grade congelada do símbolo.")
+    routes = plan["routes"]
+    if (len(routes) < 2 or [route["magic"] for route in routes] != list(range(MAGIC_BASE, MAGIC_BASE + len(routes)))
+            or any(float(route["risk_pct"]) > float(plan["cap_pct"]) for route in routes)):
+        raise ValueError("Rotas, prioridades ou risco da carteira mudaram depois de congeladas.")
+
+
+def _schema(db):
+    with db.engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE IF NOT EXISTS {TABLE} (pass_id TEXT PRIMARY KEY, source TEXT NOT NULL, "
+                          "symbol TEXT NOT NULL, identity TEXT NOT NULL, status TEXT NOT NULL, "
+                          "result_json TEXT NOT NULL, created_at TEXT NOT NULL)"))
+
+
+def record(db, result):
+    _schema(db)
+    with db.engine.begin() as conn:
+        conn.execute(text(f"INSERT INTO {TABLE} (pass_id, source, symbol, identity, status, result_json, created_at) "
+                          "VALUES (:p,:s,:y,:i,:t,:j,:c)"),
+                     dict(p=result["pass_id"], s=result["source"], y=result["symbol"], i=result["identity"],
+                          t=result["status"], j=json.dumps(result, sort_keys=True, ensure_ascii=False),
+                          c=result["finished_at"]))
+
+
+def lookup(db, source, symbol, ident):
+    """Passe nativo mais recente para a mesma carteira; None quando a identidade mudou ou nunca rodou."""
+    if db is None or not inspect(db.engine).has_table(TABLE):
+        return None
+    with db.engine.connect() as conn:
+        row = conn.execute(text(f"SELECT result_json FROM {TABLE} WHERE source=:s AND symbol=:y AND identity=:i "
+                                "ORDER BY created_at DESC LIMIT 1"), dict(s=source, y=symbol, i=ident)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def confirmation(result):
+    """Resumo gravado no relatório no lugar do aviso de pendência."""
+    keys = ("status", "pass_id", "reasons", "net", "return_pct", "equity_drawdown_pct", "filled_entries",
+            "blocked_entries", "peak_simultaneous_positions", "study_net", "receipt_path", "report_path",
+            "report_sha256", "result_path", "finished_at")
+    return {key: result.get(key) for key in keys}
+
+
+def approved(value):
+    return isinstance(value, dict) and value.get("status") == APPROVED
+
+
+def _verdict(receipt, measures, plan):
+    reasons = []
+    if receipt["status"] not in ultra_market_ultra7.ACCEPTED:
+        reasons.append("O Tester não conciliou o passe: " + str(receipt.get("reason") or
+                                                                 receipt.get("comparison", {}).get("issues")))
+        return INCOMPLETE, reasons
+    if measures["net_cents"] <= 0:
+        reasons.append("O passe nativo da carteira não teve resultado líquido positivo.")
+    if plan["study"]["full"]["n"] and not measures["filled_entries"]:
+        reasons.append("O passe nativo não abriu posições, embora o estudo tenha operado.")
+    return (APPROVED if not reasons else REPROVED), reasons
+
+
+def run(config, db, snapshot, report, output, *, timeout=1800):
+    """Roda o passe nativo na fita DEMO da janela comum e grava o resultado conciliado."""
+    from ..robots.ultra_market_runner import run as run_native
+
+    plan = freeze(report)
+    manifest = ultra_market.verify(snapshot)
+    check_window(plan, manifest)
+    output = Path(output).resolve()
+    output.mkdir(parents=True, exist_ok=False, mode=0o700)
+    ultra_market_preset.write(output / "carteira-plano.json", plan)
+    receipt = run_native(config, snapshot, output / "tester", mode="portfolio", timeout=timeout, ultra7=plan,
+                         filter_hours=False, control=None)
+    result = dict(schema=RESULT_SCHEMA, pass_id=receipt.get("attempt") or digest([plan["plan_sha256"], str(output)]),
+                  source=plan["source"], symbol=plan["symbol"], identity=plan["identity"],
+                  plan_sha256=plan["plan_sha256"], snapshot_sha256=manifest["manifest_hash"],
+                  receipt_status=receipt["status"], receipt_path=receipt["receipt_path"],
+                  study_net=plan["study"]["full"]["net"], result_path=str(output / "carteira-nativa.json"))
+    measures = None
+    if receipt["status"] in ultra_market_ultra7.ACCEPTED:
+        if (receipt["manifest_hash"] != manifest["manifest_hash"]
+                or receipt["ultra7"]["plan_sha256"] != digest(plan) or receipt["ultra7"]["filter_hours"]):
+            receipt = dict(receipt, status="diverged", reason="O recibo não corresponde ao plano ou à fita.")
+        else:
+            try:
+                measures = ultra_market_ultra7.measurements(receipt)
+            except (OSError, ValueError) as error:
+                receipt = dict(receipt, status="incomplete", reason=str(error))
+    status, reasons = _verdict(receipt, measures or {}, plan)
+    if measures:
+        result.update(net=measures["net_cents"] / 100, return_pct=measures["return_pct"],
+                      equity_drawdown_pct=measures["equity_drawdown_pct"],
+                      filled_entries=measures["filled_entries"], blocked_entries=measures["blocked_entries"],
+                      peak_simultaneous_positions=measures["peak_simultaneous_positions"], owners=measures["owners"],
+                      report_path=str(Path(receipt["receipt_path"]).with_name("report.htm")),
+                      report_sha256=receipt["report_sha256"], binary_sha256=receipt.get("binary_sha256"),
+                      source_sha256=receipt.get("source_sha256"))
+    result.update(status=status, reasons=reasons, finished_at=datetime.now(timezone.utc).isoformat())
+    ultra_market_preset.write(output / "carteira-nativa.json", result)
+    if db is not None:
+        record(db, result)
+    return result

@@ -183,6 +183,10 @@ class AssetJourney:
             label = "parcial" if portfolio["status"] == "carteira_parcial" else portfolio["status"].replace("_", " ")
             lines.append(f"Carteira de campeões ({label}): {names} — reserva {_money(holdout['net'])} em "
                          f"{holdout['n']} trades.")
+            tester = portfolio.get("tester")
+            if isinstance(tester, dict):
+                lines.append(f"Passe nativo no Strategy Tester: {tester['status']}" +
+                             (f", {_money(tester['net'])} na janela comum." if tester.get("net") is not None else "."))
         else:
             lines.append("Carteira de campeões: precisa de dois robôs validados.")
         if step["partial"]:
@@ -255,4 +259,7 @@ class AssetJourney:
         panel.select(robot.key)
 
     def open_portfolio(self):
-        self.open_results(heatmap=False)
+        decision = (self.state or {}).get("decision", {})
+        if not decision.get("portfolio_ready"):
+            return
+        self.ui.laboratory_panel.open_champion_portfolio(decision["portfolio_source"], self.symbol)

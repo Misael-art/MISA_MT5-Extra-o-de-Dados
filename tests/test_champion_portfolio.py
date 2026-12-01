@@ -1,0 +1,146 @@
+"""Carteira de campeões: rotas nativas dos líderes, passe no Tester e liberação na jornada do ativo."""
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from mt5_extracao.experiments.schema import digest
+from mt5_extracao.laboratory import asset_journey, campaign_presets, champion_portfolio as champions
+from mt5_extracao.laboratory import ultra_market_ultra7
+from mt5_extracao.robots import ultra_market_runner
+from tests.test_campaign_presets import _publish, _trades
+from tests.test_robots_batch import env  # noqa: F401  (fixture)
+
+DAYS = ("2026-08-10", "2026-09-14", "2026-09-21")
+SERIES = [dict(timeframe="M1", rows=500)]
+
+
+def _champions(env):
+    return _publish(env, [("mql5:hdk_squeeze", "M12", _trades(DAYS, 8, (20, -2, 15)), {}),
+                          ("mql5:hdk_bbrsi", "M10", _trades(DAYS, 12, (12, -1, 9)), {})])
+
+
+def _manifest(plan):
+    return dict(symbol="EURUSD", manifest_hash="f" * 64, coverage={"off_grid": 0},
+                account=dict(leverage=plan["leverage"], currency="USD"),
+                time=dict(basis="mt5_raw_clock", start_msc=plan["start_msc"], end_msc=plan["end_msc"]))
+
+
+def test_freeze_binds_each_leader_to_its_native_route(env):
+    batch_id, (squeeze, bbrsi) = _champions(env)
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    portfolio = report["groups"][0]["portfolio"]
+    assert portfolio["tester_confirmation"] == champions.PENDING
+    plan = champions.freeze(report)
+    assert [(r["strategy"], r["timeframe"], r["run_id"]) for r in plan["routes"]] == [
+        ("squeeze", "M12", squeeze), ("bb_rsi", "M10", bbrsi)]
+    assert [r["magic"] for r in plan["routes"]] == [champions.MAGIC_BASE, champions.MAGIC_BASE + 1]
+    assert all(r["inputs"] == {"Risk": "0.5"} and r["risk_pct"] == "0.5" for r in plan["routes"])
+    assert (plan["cap_pct"], plan["deposit_cents"], plan["leverage"]) == ("1.0", 100000, 100)
+    assert plan["identity"] == portfolio["identity"] and plan["hours"] == [] and plan["max_spread_points"] == 0
+    champions.check_window(plan, _manifest(plan))
+    for change, message in ((dict(start_msc=plan["start_msc"] + 86400000), "janela comum"),
+                            (dict(leverage=500), "alavancagem")):
+        manifest = _manifest(plan)
+        (manifest["account"] if "leverage" in change else manifest["time"]).update(change)
+        with pytest.raises(ValueError, match=message):
+            champions.check_window(plan, manifest)
+    report["groups"][0]["candidates"][0]["parameters"]["entry_calendar"] = {"hours": [8]}
+    with pytest.raises(ValueError, match="calendário"):
+        champions.freeze(report)
+
+
+def test_python_or_unknown_experts_have_no_native_route(env):
+    batch_id, _ = _publish(env, [("mql5:alfa", "M1", _trades(DAYS, 8, (20, -2, 15)), {}),
+                                 ("mql5:beta", "H1", _trades(DAYS, 12, (12, -1, 9)), {})])
+    with pytest.raises(ValueError, match="motor nativo"):
+        champions.freeze(campaign_presets.build(env.db, env.config, batch_id, "EURUSD"))
+
+
+def test_native_policy_without_spread_cap_checks_only_the_quote():
+    plan = dict(hours=[], max_spread_points=0)
+    policy = ultra_market_ultra7.native_policy(plan)
+    assert "ultra7:spread" not in policy and "ultra7:cotacao" in policy and "Ultra7HourMask=0;" in policy
+    assert "ultra7:spread" in ultra_market_ultra7.native_policy(dict(hours=[7], max_spread_points=21))
+
+
+def _fake_native(plan, manifest, cash, status="portfolio_matches"):
+    def run(config, snapshot, output, *, mode, timeout, ultra7, filter_hours, control):
+        assert mode == "portfolio" and ultra7 == plan and filter_hours is False and control is None
+        output.mkdir(parents=True)
+        report = output / "report.htm"
+        report.write_text("<tr><td>Equity Drawdown Relative:</td><td>1.50% (15.00)</td></tr>", encoding="utf-8")
+        return dict(attempt=uuid4().hex, status=status, receipt_path=str(output / "receipt.json"),
+                    manifest_hash=manifest["manifest_hash"], report_sha256=champions.ultra_market._sha(report),
+                    ultra7=dict(plan_sha256=digest(plan), filter_hours=False, deposit_cents=plan["deposit_cents"]),
+                    comparison=dict(owners=[dict(key="squeeze:M12", magic=champions.MAGIC_BASE, evaluated_bars=9,
+                                                 signal_bars=3, entries=3, refused={})],
+                                    final=dict(cash=cash), peak=dict(chronological=2),
+                                    ultra7=dict(peak_margin_cents=1, lowest_free_margin_cents=1, vetoes={})))
+    return run
+
+
+def test_approved_native_pass_is_recorded_and_unlocks_the_portfolio(env, tmp_path, monkeypatch):
+    batch_id, _ = _champions(env)
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    assert report["groups"][0]["portfolio"]["status"] == "carteira_confirmada_no_estudo"
+    assert asset_journey.summary(env.db, env.config, "EURUSD", SERIES)["decision"]["portfolio_ready"] is False
+    plan = champions.freeze(report)
+    manifest = _manifest(plan)
+    monkeypatch.setattr(champions.ultra_market, "verify", lambda snapshot: manifest)
+    monkeypatch.setattr(ultra_market_runner, "run", _fake_native(plan, manifest, cash=100000 + 4250))
+    result = champions.run(env.config, env.db, "fita", report, tmp_path / "passe")
+    assert result["status"] == champions.APPROVED and result["net"] == 42.5 and result["filled_entries"] == 3
+    assert (tmp_path / "passe" / "carteira-nativa.json").is_file()
+    assert (tmp_path / "passe" / "carteira-plano.json").is_file()
+    confirmation = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")["groups"][0]["portfolio"][
+        "tester_confirmation"]
+    assert confirmation["status"] == champions.APPROVED and confirmation["receipt_path"] == result["receipt_path"]
+    decision = asset_journey.summary(env.db, env.config, "EURUSD", SERIES)["decision"]
+    assert decision["portfolio_ready"] is True and decision["portfolio_source"] == batch_id
+
+
+def test_native_pass_of_other_members_or_a_loss_keeps_the_portfolio_gated(env, tmp_path, monkeypatch):
+    batch_id, _ = _champions(env)
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    plan = champions.freeze(report)
+    manifest = _manifest(plan)
+    monkeypatch.setattr(champions.ultra_market, "verify", lambda snapshot: manifest)
+    monkeypatch.setattr(ultra_market_runner, "run", _fake_native(plan, manifest, cash=100000 - 500))
+    result = champions.run(env.config, env.db, "fita", report, tmp_path / "perda")
+    assert result["status"] == champions.REPROVED and result["reasons"]
+    assert asset_journey.summary(env.db, env.config, "EURUSD", SERIES)["decision"]["portfolio_ready"] is False
+    champions.record(env.db, dict(result, pass_id="outro", identity="outra-carteira", status=champions.APPROVED,
+                                  finished_at="2999-01-01T00:00:00+00:00"))
+    assert asset_journey.summary(env.db, env.config, "EURUSD", SERIES)["decision"]["portfolio_ready"] is False
+    monkeypatch.setattr(ultra_market_runner, "run", _fake_native(plan, manifest, cash=0, status="portfolio_mismatch"))
+    assert champions.run(env.config, env.db, "fita", report, tmp_path / "falha")["status"] == champions.INCOMPLETE
+
+
+def test_journey_button_opens_the_champion_execution_flow(env):
+    import tkinter as tk
+    from mt5_extracao.ui.journey import AssetJourney
+    from mt5_extracao.ui.theme import Theme
+    from tests.test_asset_journey import _state
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(str(error))
+    opened = []
+    laboratory = SimpleNamespace(open_champion_portfolio=lambda source, symbol: opened.append((source, symbol)))
+    ui = SimpleNamespace(root=root, theme=Theme(root), app=SimpleNamespace(db_manager=env.db, config=env.config),
+                         robots_panel=SimpleNamespace(robots=[]), laboratory_panel=laboratory,
+                         run_bg=lambda work, done: done(work(), None))
+    try:
+        view = AssetJourney(root, SimpleNamespace(ui=ui, series_by_symbol={}))
+        view.symbol = "EURUSD"
+        view.state = _state()
+        view.state["decision"].update(portfolio_ready=True, portfolio_source="matrix:m")
+        view._render(view.state)
+        _, portfolio = view.steps["decision"]["buttons"]
+        assert not portfolio.instate(["disabled"])
+        portfolio.invoke()
+        assert opened == [("matrix:m", "EURUSD")]
+    finally:
+        root.destroy()

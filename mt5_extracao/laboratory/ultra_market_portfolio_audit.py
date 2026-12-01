@@ -374,7 +374,7 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, snapsho
     state_file = _journal(common, output, journal, checksum) if final["audit_confirmed"] else None
     check(state_file and state_file["matches"], "portfolio_journal")
     check(tape["quotes_exact"] and tape["account_margin_mode"] == 2, "real_tick_stream")
-    check(symbol == bundle["symbol"] and _atoms(deposit, cent) == 100000 and tick > 0 and step > 0, "account_contract")
+    check(symbol == bundle["symbol"] and _atoms(deposit, cent) == bundle.get("ultra7", {}).get("deposit_cents", 100000) and tick > 0 and step > 0, "account_contract")
     expected = {str(row["magic"]): row["key"] for row in bundle["slots"]}
     if "preset_sha256" in bundle:
         check(rows["PRESET"] == [[bundle["preset_sha256"], str(bundle["preset_version"]), bundle["manifest_hash"],

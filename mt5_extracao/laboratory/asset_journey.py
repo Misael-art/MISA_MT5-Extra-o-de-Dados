@@ -6,7 +6,7 @@ Nada aqui calcula resultado novo: o estado vem da base (séries), da matriz ou c
 from collections import Counter
 
 from ..robots import campaign, campaign_matrix
-from . import campaign_presets
+from . import campaign_presets, champion_portfolio
 
 MATRIX = "matrix:"
 DONE, CURRENT, BLOCKED = "feito", "agora", "aguardando"
@@ -88,7 +88,10 @@ def summary(db, config, symbol, series, robots=()):
                                             reasons=portfolio.get("reasons", []),
                                             tester=portfolio.get("tester_confirmation")),
                              ultra=dict(status=group["ultra"]["status"]))
+    # A carteira só é liberada com o teste amplo completo, a carteira confirmada no estudo e o passe nativo
+    # aprovado para os mesmos membros (a identidade é conferida em `campaign_presets`).
     result["decision"] = dict(state=CURRENT if validated else BLOCKED, preset=_member(leader) if validated else None,
-                              portfolio_ready=portfolio.get("status") == "carteira_confirmada_no_estudo"
-                              and not str(portfolio.get("tester_confirmation", "")).startswith("pendente"))
+                              portfolio_ready=complete and portfolio.get("status") == "carteira_confirmada_no_estudo"
+                              and champion_portfolio.approved(portfolio.get("tester_confirmation")),
+                              portfolio_source=reference)
     return result
