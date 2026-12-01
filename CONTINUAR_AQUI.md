@@ -1,5 +1,13 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Atalho atualizado para a prévia 134a6c3
+
+`app-development` (atalhos da área de trabalho e do menu) aponta para a release
+`development-134a6c384a01`, montada do commit local `134a6c3` (manifesto com `published: false`: o push da branch
+segue bloqueado pelo registro do workspace). Doctor offline: 16 OK, 2 avisos conhecidos, 0 falha. Retorno: a release
+anterior `development-0d0885b87b42` continua instalada. A campanha da matriz a647ffeb107d9e67 roda fixada nessa release
+anterior (`state/linux/f19-metodos-demo.ixfrhE/desktop.sh`), porque a assinatura do checkpoint depende do código.
+
 ## 01/12/2026 — Ultra experimental rodado no MetaTrader 5
 
 Passe nativo aprovado no EURUSD: +23.320,40 USD (+23,3%), queda de 9,34%, 386 entradas, contra +32.122,46 da
