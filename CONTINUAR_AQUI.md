@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## 02/12/2026 — Atalho "MT5X Estudo (sem MT5)" e prévia 3da9c8e
+
+`app-development` aponta para `development-3da9c8e56494` (commit `3da9c8e`). Novo atalho na área de trabalho e no menu,
+"MT5X Estudo (sem MT5)": `env MT5X_LOCAL_ONLY=1 app-development/run.sh --offline`. Ele lê a base (Régua, Curadoria,
+Comparativo) e recusa com mensagem tudo que toca Wine, terminal, MetaEditor, Tester ou ponte
+(`launch_policy.require_mt5`), para estudos não disputarem o terminal com a campanha. Conferido numa tela virtual:
+abriu sem linha nova na ponte e sem processo Wine novo. O atalho normal continua conectando ao MT5; abri-lo durante a
+campanha derrubou um teste dela em 02/12 às 10:33.
+
 ## 02/12/2026 — Atalho atualizado para a prévia cc9f311
 
 `app-development` (atalhos da área de trabalho e do menu) aponta para `development-cc9f311684f1`, montada do commit
