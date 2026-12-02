@@ -1,5 +1,12 @@
 # Retomar MT5X em um host limpo
 
+## 02/12/2026 — Atalho atualizado para a prévia cc9f311
+
+`app-development` (atalhos da área de trabalho e do menu) aponta para `development-cc9f311684f1`, montada do commit
+local `cc9f311` (459 arquivos; manifesto `published: false`; só `.bat`/`.ps1` diferem do blob, pela conversão CRLF
+do `.gitattributes`, como na prévia anterior). Inclui a Régua de risco, a Curadoria e o perfil diário da fita.
+Retorno: `development-134a6c384a01` continua instalada. A campanha segue fixada em `development-0d0885b87b42`.
+
 ## 02/12/2026 — Curadoria de espécies
 
 Aba "Curadoria" no dashboard do ativo e visão "Curadoria" no painel HTML vivo: resultado dos Experts e faixas do
