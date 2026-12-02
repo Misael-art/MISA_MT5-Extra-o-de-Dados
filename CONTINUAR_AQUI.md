@@ -26,6 +26,12 @@ sem registro de desligamento — se repetir durante a campanha, olhar a temperat
   desassociação por inatividade), com quedas às 17:27, 19:16–19:19 e 20:11–20:13. Não há correção de código para
   esta campanha: a assinatura do checkpoint de cada lote inclui o hash de todos os `.py` (`robots/budget.py`), então
   mexer em `sessions.py` quebraria a retomada. Remédio fora do código: rede estável (cabo ou 5 GHz).
+  Às 20:19 o host passou de rede móvel para a rede fixa "HOME" (5 GHz): latência real ao ponto de acesso da DEMO
+  (`177.154.156.122:443`) de 7 ms, sem quedas. O "ping: 248 ms" do log do MT5 é valor antigo herdado pelas cópias
+  (`servers.dat`/`dnsperf.dat`), não medição. Mesmo assim o login continuou em ~40 s: cada cópia faz "full
+  recompilation" das 191 fontes MQL5 ao abrir e o login só conclui ao fim dela, então o tempo é de processador.
+  Com carga 17 (navegador, Cursor, ChatGPT), um teste estourou os 300 s de compilação. O guarda olha memória,
+  disco e temperatura, não CPU. Para a campanha andar mais rápido: aliviar programas pesados enquanto roda.
 
 - **Guarda de pausa ajustado (02/12, 17:51, a pedido do dono).** O `monitor.py` da pasta da campanha pausava com
   duas amostras (40 s) de PSI ≥ 1% e ≥ 4 MiB de swap; o swap do host é zram e as rajadas do Tester pausaram a
