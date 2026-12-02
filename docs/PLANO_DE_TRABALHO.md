@@ -4342,6 +4342,37 @@ travou o MT5 (projeção: 6,8%). A assimetria compra × venda se inverte entre p
 −4.904 na procura e +4.964 na validação), então filtrar o lado seria ajuste ao passado. A terça-feira foi negativa
 na procura e na validação e é hipótese para o filtro de calendário, a testar com procura, validação e reserva.
 
+**Régua de risco (carteira e Expert, 0 a 10).** `laboratory/risk_policy.py` traduz dois níveis escolhidos pelo
+usuário em limites. O nível da carteira é a queda máxima da conta em % (10 = o máximo usado hoje: 10% de queda, 2%
+no dia, 4% na semana; acima disso o sistema quebra, então a régua não passa dele) e vira o disjuntor do
+HDK_RiskGuard medido na conta. O nível de cada Expert é a sua queda própria em % do capital, medida só no resultado
+fechado dele: dele saem o risco por operação (nível × 0,1%, até 0,5%) e a perda diária (nível × 0,4%, até 2%);
+quando um Expert para, os outros seguem. Sem escolha manual, cada Expert recebe carteira ÷ √(nº de Experts) (com 4
+Experts: carteira 10 → 5, 4 → 2, 2 → 1), nunca acima da carteira. Os níveis ficam na tabela `_risk_policy`, por
+ativo.
+
+- **Interface:** aba "Régua de risco" no dashboard do ativo (Minha base → ativo, `ui/risk_ruler.py`): réguas da
+  carteira e de cada Expert, faixa conservador/moderado/agressivo, frases que traduzem cada limite em dinheiro e em
+  stops seguidos, e o efeito simulado nos livros conciliados da carteira (curva hoje × com a régua, disjuntor e o dia
+  em que cada Expert pararia). A mesma aba lista os filtros de mercado estudados e o estado de cada um.
+- **Motor nativo:** `champion-portfolio --risk-policy` aplica a régua gravada no plano: `InpRiskPct` por rota, os
+  limites da conta nos inputs do HDK_RiskGuard e `owner_rules.risk` (perda diária e `max_drawdown_cents`) por Expert.
+  `UltraReadOwnerRisk` ganhou a parada por queda própria (`local_drawdown`, sobre todo o resultado fechado do dono),
+  espelhada em `ultra_market_portfolio_audit._local_expected`. O Expert de carteira do passe 7 com a régua compilou
+  no MetaEditor sem erros nem avisos; o passe nativo com a régua ainda não rodou (a campanha ocupa o Tester).
+- **Projeção:** `campaign_presets._combine(..., policy)` escala o livro de cada Expert pelo risco da régua, troca os
+  limites da conta pelos da carteira e aplica a parada de cada Expert sobre o próprio resultado fechado
+  (`simulate`, `ruler_books`). Conferências: com todos os níveis em 10 o resultado é idêntico ao de hoje (+44.019 na
+  janela completa da matriz a647ffeb, EURUSD). Na sugestão para 5 Experts (4,5% cada), três Experts param sozinhos
+  ainda na procura, antes de recuperar, e o total cai para +5.534 com queda de 7,3%. A parada definitiva corta a
+  recuperação de um Expert em queda normal; o nível de cada Expert é decisão do proprietário diante dessa troca, e uma
+  pausa com prazo (em vez de definitiva) é hipótese a medir com procura, validação e reserva.
+- **Filtros contra quebras:** só viram filtro ativo depois de procura → validação → reserva. Volatilidade do dia (ATR,
+  largura de Bollinger, amplitude) acompanha o resultado do mesmo dia (+0,42 a +0,66), mas a medida do dia anterior não
+  antecipa; volume de ticks muito baixo (27–28/10) é um caso só; BbRsi com ATR relativo ≥ 0,76 e Squeeze com
+  volatilidade 4h ≤ 0,99 valeram na procura e na validação e foram reprovados na reserva; compra × venda troca de lado
+  entre períodos; terça-feira é hipótese pendente; descolamento Keltner × Bollinger está a medir.
+
 **Passe nativo da carteira de campeões.** `laboratory/champion_portfolio.py` congela as rotas da carteira:
 cada membro vira uma rota do Expert único de `ultra_market_portfolio`, com Expert HADOUKEN, timeframe
 (`PERIOD_<tf>` no motor) e os inputs efetivos lidos do relatório do Tester que o elegeu. Cada rota usa o

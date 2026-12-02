@@ -11,6 +11,7 @@ from mt5_extracao.trade_analytics.aggregate import DAY_NAMES
 from mt5_extracao.ui.theme import fmt_num, scrolled_tree
 from mt5_extracao.ui.campaign_comparison import ComparisonView
 from mt5_extracao.ui.campaign_heatmap import CampaignHeatmap
+from mt5_extracao.ui.risk_ruler import RiskRulerView
 
 
 STATUSES = campaign_presets.STATUSES
@@ -73,6 +74,8 @@ class CampaignPresets:
         map_frame = self.map_frame = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(map_frame, text="Mapa de calor")
         self.heatmap = CampaignHeatmap(map_frame, self.ui, self.names, self._detail_text)
+        self.ruler = RiskRulerView(self.tabs, self.ui, self.names)
+        self.tabs.add(self.ruler.frame, text="Régua de risco")
         detail = ttk.Frame(body)
         detail.pack(fill=tk.X, pady=(8, 0))
         self.details = tk.Text(detail, height=5, wrap="word", state="disabled", relief="flat", font="TkDefaultFont")
@@ -161,6 +164,7 @@ class CampaignPresets:
         self._clear_tables()
         self.heatmap.set_group(None)
         self.comparison.set_group(None)
+        self.ruler.set_group(None)
 
     def _clear_tables(self):
         self.row_candidates = {}
@@ -242,6 +246,7 @@ class CampaignPresets:
         group = report["groups"][index]
         self.heatmap.set_group(group)
         self.comparison.set_group(group)
+        self.ruler.set_group(group, report["asset"])
         options = {item["run_id"]: item for item in group["candidates"]}
         first, second = (datetime.fromisoformat(value) for value in group["cut_points"])
         self.note.configure(text=(f"{report['asset']} · {finished}/{report['eligible']} testes elegíveis concluídos · "

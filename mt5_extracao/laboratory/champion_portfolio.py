@@ -54,10 +54,28 @@ def _group(report):
     return groups[0]
 
 
-def identity(source, symbol, group, members, risk, cap, variant="campeoes"):
-    """Identidade da carteira: membros (teste, configuração e relatório), riscos, teto, janela e capital."""
+def robots(report, variant="campeoes"):
+    """Experts da carteira, na ordem dos membros e sem repetição: as chaves da régua de risco."""
+    group = _group(report)
+    options = {item["run_id"]: item for item in group["candidates"]}
+    return list(dict.fromkeys(options[run_id]["robot"] for run_id in group[VARIANTS[variant]]["members"]))
+
+
+def policy_for(db, report, variant="campeoes"):
+    """Régua gravada pelo usuário para o ativo, interpretada para os Experts atuais da carteira (None sem régua)."""
+    from . import risk_policy
+    saved = risk_policy.load(db, report["asset"])
+    if saved is None:
+        return None
+    return risk_policy.interpret(saved["portfolio"], robots(report, variant), saved["experts"])
+
+
+def identity(source, symbol, group, members, risk, cap, variant="campeoes", policy=None):
+    """Identidade da carteira: membros (teste, configuração e relatório), riscos, teto, janela, capital e régua."""
     options = {item["run_id"]: item for item in group["candidates"]}
     extra = {} if variant == "campeoes" else dict(variant=variant)
+    if policy is not None:
+        extra["risk_policy"] = policy
     return digest(dict(**extra, source=source, symbol=symbol, start=group["start"], end=group["end"],
                        initial_equity=group["initial_equity"], leverage=group.get("leverage"),
                        currency=group["currency"], cap_pct=str(cap),
@@ -81,8 +99,41 @@ def _leverage(value):
     return number
 
 
-def freeze(report, variant="campeoes"):
-    """Rotas da carteira atual: Expert, timeframe e inputs efetivos de cada membro, na janela comum."""
+def _number(value):
+    return f"{value:.3f}".rstrip("0").rstrip(".")
+
+
+def _apply_policy(routes, policy, deposit_cents, robots):
+    """A régua define o risco por operação e a parada própria de cada Expert; os limites do HDK_RiskGuard, medidos
+    na conta, viram o disjuntor da carteira. Expert com nível 0 sai da carteira."""
+    account = policy["portfolio"]
+    if account["level"] <= 0:
+        raise ValueError("A régua está com a carteira parada (nível 0).")
+    kept = []
+    for route, robot in zip(routes, robots, strict=True):
+        limits = policy["experts"].get(robot)
+        if limits is None:
+            raise ValueError(f"{robot}: o Expert não está na régua de risco.")
+        if limits["level"] <= 0:
+            continue
+        inputs = dict(route["inputs"])
+        for name, value in (("InpDailyLossPct", account["daily_pct"]), ("InpWeeklyLossPct", account["weekly_pct"]),
+                            ("InpMaxDrawdownPct", account["drawdown_pct"])):
+            if name in inputs:
+                inputs[name] = _number(value)
+        kept.append(dict(route, inputs=inputs, risk_pct=_number(limits["risk_pct"]), owner_rules=dict(risk=dict(
+            daily_loss_cents=int(round(deposit_cents * limits["daily_pct"] / 100)),
+            max_drawdown_cents=int(round(deposit_cents * limits["drawdown_pct"] / 100))))))
+    for index, route in enumerate(kept):
+        route["magic"] = MAGIC_BASE + index
+    if len(kept) < 2:
+        raise ValueError("A régua deixou menos de dois Experts ativos na carteira.")
+    return kept
+
+
+def freeze(report, variant="campeoes", policy=None):
+    """Rotas da carteira atual: Expert, timeframe e inputs efetivos de cada membro, na janela comum. Com `policy`
+    (risk_policy.interpret), o risco e as paradas vêm da régua de risco."""
     if variant not in VARIANTS:
         raise ValueError("Escolha a carteira de campeões ou o Ultra experimental.")
     group = _group(report)
@@ -109,20 +160,25 @@ def freeze(report, variant="campeoes"):
                            magic=MAGIC_BASE + index, risk_pct=str(portfolio["risk_pct"][run_id]), inputs=inputs,
                            configuration=item["configuration"], report_sha256=item.get("report_sha256")))
     start, end = (pd.Timestamp(group[name]) for name in ("start", "end"))
+    deposit_cents = int(round(float(group["initial_equity"]) * 100))
+    if policy is not None:
+        routes = _apply_policy(routes, policy, deposit_cents, [options[route["run_id"]]["robot"] for route in routes])
     cap = str(portfolio["cap_pct"])
     plan = dict(schema=SCHEMA, symbol=report["asset"], clock="mt5_raw_clock", source=source_of(report),
                 routes=routes, hours=[], max_spread_points=0, cap_pct=cap,
                 risk_pct=max((route["risk_pct"] for route in routes), key=float),
                 start_msc=ultra_market._axis(start.isoformat()) * 1000,
                 end_msc=ultra_market._axis(end.isoformat()) * 1000,
-                deposit_cents=int(round(float(group["initial_equity"]) * 100)),
+                deposit_cents=deposit_cents,
                 leverage=_leverage(group.get("leverage")),
                 variant=variant,
-                identity=identity(source_of(report), report["asset"], group, members, portfolio["risk_pct"], cap,
-                                  variant),
+                identity=identity(source_of(report), report["asset"], group, [route["run_id"] for route in routes],
+                                  {route["run_id"]: route["risk_pct"] for route in routes}, cap, variant, policy),
                 study=dict(status=portfolio["status"], full=portfolio["full"], measures=portfolio["measures"],
                            undersampled=portfolio.get("undersampled", [])))
-    if portfolio.get("identity") not in (None, plan["identity"]):
+    if policy is not None:
+        plan["risk_policy"] = policy
+    elif portfolio.get("identity") not in (None, plan["identity"]):
         raise ValueError("A identidade da carteira diverge do relatório das visões; refaça o relatório.")
     return dict(plan, plan_sha256=digest(plan))
 
@@ -205,7 +261,8 @@ def frozen(path):
     return plan
 
 
-def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes", private_root=None, plan=None):
+def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes", private_root=None, plan=None,
+        policy=None):
     """Roda o passe nativo na fita DEMO da janela comum e grava o resultado conciliado.
 
     Com `private_root`, o Tester roda numa cópia privada do terminal (como as sessões da campanha), sem depender
@@ -213,7 +270,7 @@ def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes
     """
     from ..robots.ultra_market_runner import run as run_native
 
-    plan = plan if plan is not None else freeze(report, variant)
+    plan = plan if plan is not None else freeze(report, variant, policy)
     variant = plan.get("variant", variant)
     manifest = ultra_market.verify(snapshot)
     check_window(plan, manifest)

@@ -93,7 +93,8 @@ def test_campaign_presets_opens_three_views_before_any_campaign_exists(panel):
     view = panel.campaign_presets
     panel.pump(lambda: "Prepare uma campanha" in view.note.cget("text"))
     assert tuple(view.tabs.tab(tab)["text"] for tab in view.tabs.tabs()) == (
-        "Melhor preset por robô", "Melhor preset por ativo", "Ultra Preset", "Carteira parcial", "Comparativo", "Mapa de calor")
+        "Melhor preset por robô", "Melhor preset por ativo", "Ultra Preset", "Carteira parcial", "Comparativo", "Mapa de calor",
+        "Régua de risco")
     assert view.save.instate(["disabled"])
     member = dict(run_id="a", robot="mql5:alfa", timeframe="M12", configuration="Padrão testado · 1234abcd",
                   metrics={"holdout": {"n": 35, "net": 6437.0}})

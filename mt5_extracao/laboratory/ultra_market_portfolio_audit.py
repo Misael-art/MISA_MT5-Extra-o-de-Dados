@@ -243,7 +243,7 @@ def _report_orders(html, orders, symbol, tick, step):
 
 def _local_expected(history, magic, day, cursor, policy):
     owners, sizes, cycle_net, orders = {}, Counter(), Counter(), set()
-    daily, losses, reason = 0, 0, ""
+    daily, losses, reason, total, top = 0, 0, "", 0, 0
     for d in history:
         if d["ticket"] > cursor:
             break
@@ -256,6 +256,11 @@ def _local_expected(history, magic, day, cursor, policy):
         cash = sum(d[k] for k in ("commission", "fee", "swap", "profit"))
         cycle_net[position] += cash
         sizes[position] += d["steps"] if opening else -d["steps"]
+        # Queda máxima do próprio Expert sobre o resultado fechado acumulado (espelho de UltraReadOwnerRisk).
+        total += cash
+        top = max(top, total)
+        if not reason and policy.get("max_drawdown_cents", 0) > 0 and top - total >= policy["max_drawdown_cents"]:
+            reason = "local_drawdown"
         if d["msc"] // 1000 < day:
             continue
         daily += cash

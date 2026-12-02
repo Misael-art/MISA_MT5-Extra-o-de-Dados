@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## 02/12/2026 — Régua de risco por Expert e da carteira
+
+Aba "Régua de risco" no dashboard do ativo: níveis de 0 a 10 para a carteira (disjuntor da conta; 10 = risco de
+hoje) e para cada Expert (parada própria; os outros seguem), gravados por ativo em `_risk_policy`. O passe nativo usa
+a régua com `laboratory champion-portfolio --risk-policy`; o Expert de carteira com a régua compila sem avisos, mas o
+passe no Tester ainda não rodou (a campanha ocupa o Tester). Na projeção da matriz a647ffeb, a sugestão
+(4,5% por Expert) faz três Experts pararem ainda na procura: +5.534 contra +44.019 sem régua. Próximo: o proprietário escolhe
+os níveis; medir uma pausa com prazo como hipótese; rodar o passe nativo com a régua após a campanha.
+
 ## 02/12/2026 — Resultado correto do Ultra experimental no MT5
 
 Com a execução corrigida (lote pelo stop enviado e pelo orçamento do robô), a mesma carteira do passe 3 deu

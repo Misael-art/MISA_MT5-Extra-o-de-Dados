@@ -128,6 +128,9 @@ def test_local_risk_counts_partial_entry_order_once_and_carries_cycle_costs_acro
     assert _local_expected(rows, 200, 86400, 5, {"daily_loss_cents": 100}) == (-100, 1, 0, "local_daily_loss")
     assert _local_expected(rows, 100, 172800, 6, {"max_losses": 1}) == (20, 0, 1, "local_losses")
     assert _local_expected(rows, 100, 172800, 7, {"daily_profit_cents": 20}) == (20, 1, 1, "local_daily_profit")
+    # Queda própria do Expert (régua de risco): conta todo o resultado fechado do passe, não só o do dia.
+    assert _local_expected(rows, 100, 172800, 6, {"max_drawdown_cents": 50}) == (20, 0, 1, "local_drawdown")
+    assert _local_expected(rows, 100, 172800, 6, {"max_drawdown_cents": 51}) == (20, 0, 1, "")
 
 
 def test_signal_comparison_reads_native_journal_and_checks_its_hash(tmp_path):

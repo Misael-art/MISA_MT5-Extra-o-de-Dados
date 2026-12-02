@@ -247,7 +247,7 @@ def _limit_pct(candidate, name):
     return value if math.isfinite(value) and value > 0 else 0.0
 
 
-def _combine(members, trades, capital):
+def _combine(members, trades, capital, policy=None):
     """Os livros dos membros somados na mesma conta, em ordem de entrada, com o teto de risco aberto da carteira e os
     limites de perda que o HDK_RiskGuard mede sobre o patrimônio da conta inteira.
 
@@ -255,25 +255,44 @@ def _combine(members, trades, capital):
     a queda máxima, sempre medidos no patrimônio da CONTA (perdas de um Expert bloqueiam os outros), e só abre uma
     ordem cujo risco cabe no que resta do dia. Aqui o patrimônio é o resultado fechado dos livros: perdas ainda em
     aberto não entram, então os bloqueios são uma aproximação por baixo dos do MT5.
+
+    Com `policy` (risk_policy.interpret, chaves = Experts), vale a régua de risco: o risco por operação de cada Expert
+    vem da régua (o resultado do livro escala na proporção do risco original), os limites da conta viram os da
+    carteira e cada Expert para sozinho ao perder a sua queda máxima ou a sua perda do dia, medidas no próprio
+    resultado fechado; os outros seguem. Expert com nível 0 sai da carteira.
     """
     import heapq
     from ..robots import ultra_market_portfolio
 
     cap = float(ultra_market_portfolio.CAP_PCT)
     members = list(members)
+    if policy is not None:
+        members = [item for item in members if policy["experts"][item["robot"]]["level"] > 0]
     members.sort(key=lambda item: (_rank(item["metrics"]["search"]), item["run_id"]))
     order = {item["run_id"]: index for index, item in enumerate(members)}
     risk = {item["run_id"]: _risk_pct(item, ultra_market_portfolio.RISK_PCT) for item in members}
     limits = {item["run_id"]: tuple(_limit_pct(item, name) for name, _ in _LIMITS) for item in members}
+    scale, own_limits = {}, {}
+    if policy is not None:
+        account_limits = tuple(policy["portfolio"][name] for name in ("daily_pct", "weekly_pct", "drawdown_pct"))
+        for item in members:
+            expert = policy["experts"][item["robot"]]
+            scale[item["run_id"]] = expert["risk_pct"] / risk[item["run_id"]]
+            risk[item["run_id"]] = expert["risk_pct"]
+            limits[item["run_id"]] = account_limits
+            own_limits[item["run_id"]] = (capital * expert["daily_pct"] / 100, capital * expert["drawdown_pct"] / 100)
     books = [book for book in trades if not book.empty and book["run_id"].iloc[0] in order]
     frame = pd.concat(books, ignore_index=True) if books else pd.DataFrame(
         columns=["run_id", "seq", "entry_time", "exit_time", "pnl", "segment"])
+    if scale:
+        frame = frame.assign(pnl=frame["pnl"] * frame["run_id"].map(scale))
     frame = frame.assign(_order=frame["run_id"].map(order)).sort_values(["entry_time", "_order", "seq"], kind="stable")
     taken, opened, blocked, together, peak = [], [], 0, 0, 0
     limited = Counter()
     account = dict(equity=float(capital), top=float(capital), day=None, week=None, day_start=float(capital),
                    week_start=float(capital), day_low=0.0, week_low=0.0, drawdown=0.0)
     closing = []   # (saída, ordem, resultado, robô, risco em dinheiro) das operações aceitas e ainda abertas
+    own = {run_id: dict(total=0.0, top=0.0, day=None, net=0.0, stopped=None) for run_id in own_limits}
 
     def period(when):
         day = pd.Timestamp(when).normalize()
@@ -285,8 +304,15 @@ def _combine(members, trades, capital):
 
     def settle(until):
         while closing and closing[0][0] <= until:
-            when, _, pnl, _, _ = heapq.heappop(closing)
+            when, _, pnl, run_id, _ = heapq.heappop(closing)
             period(when)
+            if run_id in own:
+                book = own[run_id]
+                day = pd.Timestamp(when).normalize()
+                book.update(net=(book["net"] if book["day"] == day else 0.0) + pnl, day=day, total=book["total"] + pnl)
+                book["top"] = max(book["top"], book["total"])
+                if book["stopped"] is None and book["top"] - book["total"] >= own_limits[run_id][1] - 1e-6:
+                    book["stopped"] = pd.Timestamp(when).isoformat()
             account["equity"] += pnl
             account["top"] = max(account["top"], account["equity"])
             account["day_low"] = min(account["day_low"], (account["equity"] / account["day_start"] - 1) * 100)
@@ -303,12 +329,16 @@ def _combine(members, trades, capital):
             continue
         daily, weekly, max_drawdown = limits[row.run_id]
         money = account["equity"] * need / 100
-        own = sum(item[4] for item in closing if item[3] == row.run_id)
-        cause = ("queda máxima" if max_drawdown and account["drawdown"] >= max_drawdown else
+        pending = sum(item[4] for item in closing if item[3] == row.run_id)
+        mine = own.get(row.run_id)
+        cause = ("parada do Expert" if mine and mine["stopped"] else
+                 "Expert no dia" if mine and mine["day"] == pd.Timestamp(row.entry_time).normalize()
+                 and -mine["net"] >= own_limits[row.run_id][0] - 1e-6 else
+                 "queda máxima" if max_drawdown and account["drawdown"] >= max_drawdown else
                  "semanal" if weekly and -account["week_low"] >= weekly else
                  "diário" if daily and -account["day_low"] >= daily else
                  "folga do dia" if daily and money > account["day_start"] * daily / 100
-                 + account["equity"] - account["day_start"] - own + 1e-6 else None)
+                 + account["equity"] - account["day_start"] - pending + 1e-6 else None)
         if cause:
             limited[cause] += 1
             continue
@@ -322,13 +352,59 @@ def _combine(members, trades, capital):
     contribution = {item["run_id"]: {name: round(float(book[book["run_id"].eq(item["run_id"]) &
                                                           book["segment"].eq(name)]["pnl"].sum()), 2)
                                      for name in PERIODS} for item in members}
+    stopped = {run_id: book["stopped"] for run_id, book in sorted(own.items()) if book["stopped"]}
     return dict(members=[item["run_id"] for item in members], risk_pct=risk, cap_pct=cap,
+                **({"stopped_experts": list(stopped), "stopped_at": stopped} if policy is not None else {}),
                 full=conditional_policy._metrics(book, capital), measures=measures, contribution=contribution,
                 accepted=int(len(book)), blocked_by_cap=int(blocked), blocked_by_account_limits=dict(limited),
                 book_keys=[[run_id, int(seq)] for run_id, seq in zip(book["run_id"], book["seq"], strict=True)],
                 opened_together=int(together), max_open_positions=int(peak),
                 basis="livros conciliados somados na mesma conta, em ordem de entrada, com teto de risco aberto e "
                       "limites de perda da conta (diário, semanal e queda máxima) aproximados pelo resultado fechado")
+
+
+def _curve(result, members, trades, capital):
+    """Patrimônio fechado da carteira simulada, operação a operação (saída, patrimônio)."""
+    from ..robots import ultra_market_portfolio
+    scale = {item["run_id"]: result["risk_pct"][item["run_id"]] / _risk_pct(item, ultra_market_portfolio.RISK_PCT)
+             for item in members if item["run_id"] in result["risk_pct"]}
+    taken = {(run_id, seq) for run_id, seq in result["book_keys"]}
+    rows = sorted((row.exit_time, float(row.pnl) * scale[row.run_id]) for book in trades if not book.empty
+                  for row in book.itertuples() if (row.run_id, int(row.seq)) in taken)
+    equity, points = float(capital), []
+    for when, pnl in rows:
+        equity += pnl
+        points.append((pd.Timestamp(when).isoformat(), round(equity, 2)))
+    return points
+
+
+def simulate(members, trades, capital, levels=None):
+    """Régua de risco sobre os livros da carteira: `levels` = {portfolio, experts} como a aba Risco grava; sem
+    `levels`, a carteira como está hoje (a referência da régua). Inclui a curva de patrimônio fechado."""
+    from . import risk_policy
+    if levels is None:
+        result = _combine(members, trades, capital)
+        return dict(result, curve=_curve(result, members, trades, capital))
+    keys = list(dict.fromkeys(item["robot"] for item in members))
+    policy = risk_policy.interpret(levels["portfolio"], keys, levels.get("experts"))
+    explanation = risk_policy.explain(policy, capital)
+    if policy["portfolio"]["level"] <= 0 or not any(row["level"] > 0 for row in policy["experts"].values()):
+        result = dict(_combine([], trades, capital), stopped_experts=[], stopped_at={})
+    else:
+        result = _combine(members, trades, capital, policy)
+    return dict(result, policy=policy, explanation=explanation, curve=_curve(result, members, trades, capital))
+
+
+def ruler_books(db, group, variant="experimental"):
+    """Membros e livros da carteira de um grupo do relatório, para a régua recalcular sem refazer o relatório."""
+    options = {item["run_id"]: item for item in group["candidates"]}
+    members = [options[ident] for ident in group[variant]["members"]]
+    book = ledger.load(db, run_ids=[item["run_id"] for item in members])
+    cut = _cuts(pd.Timestamp(group["start"]), pd.Timestamp(group["end"]))
+    books = []
+    for ident, trades in (book.groupby("run_id") if not book.empty else ()):
+        books.append(trades.assign(segment=conditional_policy._label(trades, *cut)))
+    return members, books, float(group["initial_equity"])
 
 
 def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
@@ -382,7 +458,7 @@ def _experimental(candidates, trades, robots, by_robot, minimum, capital):
                 undersampled=undersampled, minimum=minimum, activation_authorized=False)
 
 
-def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None):
+def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None, risk_levels=None):
     """Visões de uma campanha ou de todos os lotes de uma matriz (`batch_ids`).
 
     `reused` mapeia (lote, chave da série) ao par (lote original, run_id) comprovado por identidade.
@@ -453,6 +529,11 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
             ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
         portfolio = _portfolio(candidates, trades, by_robot, minimum, capital, complete)
         experimental = _experimental(candidates, trades, robots, by_robot, minimum, capital)
+        if risk_levels is not None and experimental["members"]:
+            # Régua de risco (níveis gravados na aba Risco) sobre os mesmos livros: efeito simulado, só estudo.
+            options = {item["run_id"]: item for item in candidates}
+            ruled = simulate([options[ident] for ident in experimental["members"]], trades, capital, risk_levels)
+            experimental["risk_ruler"] = {key: value for key, value in ruled.items() if key != "curve"}
         if engine == "Strategy Tester" and len(portfolio["members"]) >= 2:
             # O passe nativo só vale para a mesma carteira: membros, riscos, teto, janela e capital.
             source = f"matrix:{matrix_id}" if matrix_id else batch_id
@@ -493,7 +574,7 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
     return dict(report, sha256=digest(report))
 
 
-def build_matrix(db, config, matrix_id, symbol):
+def build_matrix(db, config, matrix_id, symbol, *, risk_levels=None):
     """As três visões sobre todos os lotes da matriz, com os resultados reaproveitados por identidade."""
     from ..robots import campaign_matrix
     manifest = campaign_matrix.load(db, matrix_id)
@@ -501,7 +582,7 @@ def build_matrix(db, config, matrix_id, symbol):
     if not ids:
         raise ValueError("A matriz ainda não tem lotes preparados.")
     report = build(db, config, ids[0], symbol, batch_ids=ids, reused=campaign_matrix.reused_map(manifest),
-                   matrix_id=matrix_id)
+                   matrix_id=matrix_id, risk_levels=risk_levels)
     report.pop("sha256")
     report.update(grid=manifest["grid"], windows=manifest.get("windows"), common_window=manifest.get("common_window"),
                   matrix_planned=manifest["planned"], matrix_excluded=len(manifest["excluded"]),

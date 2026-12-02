@@ -182,6 +182,8 @@ def add_parser(sub):
                            help="roda o Tester numa cópia privada do terminal criada nesta pasta")
     champions.add_argument("--variant", choices=("campeoes", "experimental"), default="campeoes",
                            help="carteira de campeões ou Ultra experimental (inclui presets sem amostra mínima)")
+    champions.add_argument("--risk-policy", action="store_true",
+                           help="aplica a régua de risco gravada na aba Risco (risco e paradas por Expert e da carteira)")
     champions.set_defaults(func=run)
     actions.add_parser("pattern-sources", help="fontes locais para T13.4 com namespace da base").set_defaults(func=run)
     evaluations = actions.add_parser("pattern-evaluations", help="avaliações T13.4 persistidas, sem executar pesquisa")
@@ -540,12 +542,19 @@ def run(args, ctx):
                     settle_saved(ctx.config, args.snapshot, receipt)
             result = champion_portfolio.conclude(ctx.db, args.out)
         elif args.snapshot is None:
-            result = champion_portfolio.freeze(report, args.variant)
+            policy = None
+            if args.risk_policy:
+                policy = champion_portfolio.policy_for(ctx.db, report, args.variant)
+                if policy is None:
+                    raise ValueError("Nenhuma régua de risco gravada: ajuste e grave na aba Risco.")
+            result = champion_portfolio.freeze(report, args.variant, policy)
             args.out.mkdir(parents=True, exist_ok=False, mode=0o700)
             campaign_presets.write(args.out / "carteira-plano.json", result)
         else:
             result = champion_portfolio.run(ctx.config, ctx.db, args.snapshot, report, args.out, timeout=args.timeout,
-                                            variant=args.variant, private_root=args.private_root, plan=plan)
+                                            variant=args.variant, private_root=args.private_root, plan=plan,
+                                            policy=(champion_portfolio.policy_for(ctx.db, report, args.variant)
+                                                    if args.risk_policy and plan is None else None))
     elif args.laboratory_action == "sources":
         result = dict(sources=service.sources(ctx.db),
             source_scope="OHLCV tables supported by datasets.capture and timeframes.Timeframe; derived facts use Analytics")

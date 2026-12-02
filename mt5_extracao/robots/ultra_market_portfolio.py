@@ -440,7 +440,8 @@ def _local_source(slots, sources):
     for row in slots:
         if risk := row.get("owner_rules", {}).get("risk"):
             limits = ",".join(str(risk.get(field, 0)) for field in
-                              ("daily_loss_cents", "daily_profit_cents", "max_attempts", "max_losses"))
+                              ("daily_loss_cents", "daily_profit_cents", "max_attempts", "max_losses",
+                               "max_drawdown_cents"))
             cases.append(f'   if(magic=={row["magic"]}) return UltraReadOwnerRisk(magic,{limits});')
     template = Template((_TEMPLATES / "UltraMarketOwnerRisk.mqh.tmpl").read_text(encoding="utf-8"))
     sources.write(PurePosixPath("owner_risk.mqh"), template.substitute(cases="\n".join(cases)))
@@ -486,7 +487,8 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
                            frozen[i]["inputs"] if frozen is not None else None, portable=portable,
                            rule=owner_rules.get(key)) for i, key in enumerate(keys)]
     if ultra7 is not None:
-        slots = [sources.owner(i, route["strategy"], None, {}, None, route=route)
+        # A régua de risco leva a parada individual de cada Expert como regra local da rota.
+        slots = [sources.owner(i, route["strategy"], None, {}, None, route=route, rule=route.get("owner_rules"))
                  for i, route in enumerate(ultra7["routes"])]
     if len({row["magic"] for row in slots}) != len(slots):
         raise ValueError("Há proprietários duplicados na carteira.")
@@ -494,6 +496,8 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
     if portable:
         _local_source(slots, sources)
         market = compatibility(market)
+    elif ultra7 is not None and any(row.get("owner_rules", {}).get("risk") for row in slots):
+        _local_source(slots, sources)
     closure = digest({"reference": sources.originals, "generated": sources.files, "host_template": _sha(template_path)})
     profile = dict(market=market, modules=slots, source_closure_sha256=closure,
                    canonical_files=sources.originals, portfolio_cap_pct=CAP_PCT if ultra7 is None else ultra7["cap_pct"])
@@ -641,6 +645,8 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
                         + '   Print(UltraPrefix,"PRESET|"')
         execution["execution_market"] = observed
         execution["execution_seed_broker_s"] = seed
+    elif ultra7 is not None and any(row.get("owner_rules", {}).get("risk") for row in slots):
+        host = _replace(host, "bool UltraReconcile", '#include "owner_risk.mqh"\n\nbool UltraReconcile')
     template = Template(host)
     sources.write(PurePosixPath(destination.name), template.substitute(
         manifest=manifest["manifest_hash"], binding=binding, start=manifest["time"]["start_msc"],
