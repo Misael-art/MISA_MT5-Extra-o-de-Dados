@@ -30,8 +30,8 @@ concluindo. Nada mais agendado.
 2. Passe nativo da carteira com a régua (`champion-portfolio --risk-policy`) depois da campanha ou numa pausa dela.
 3. Suíte completa de testes sozinha no host, com reserva no Fôlego (só os subconjuntos alterados rodaram; falha
    conhecida e anterior: `test_backtest_button_follows_the_checked_rows_and_runs_in_background`, rótulo antigo).
-4. Travamento da aba Robôs com a janela em 1340×880 (sessão "Corrigir travamento da aba Robôs" parada desde 01/12;
-   `ui/components.py` sem mudança).
+4. Aba Robôs em 1340×880: corrigida em `3ea6bb0` (01/12, `ui/robot_detail.py`, teste
+   `tests/test_ui_robot_viewport.py` em quatro larguras); falta só conferir na suíte completa.
 5. Hipótese de limite de spread na entrada, fixado por custo antes de medir (caso 27–28/10).
 6. Arquivos não rastreados de outra origem: `docs/propostas/DIAGNOSTICO_ULTRA_PRESET_20261124.md`,
    `docs/propostas/PROMPT_IMPLEMENTACAO_ULTRA_PRESET.txt`, `docs/img/diagnostico_ultrapreset/` — decidir se entram.
