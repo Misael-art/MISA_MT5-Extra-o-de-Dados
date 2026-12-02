@@ -269,3 +269,21 @@ def test_portfolio_bundle_sizes_the_lot_inside_the_budget_instead_of_refusing():
     assert "BudgetRoom(magic,_Symbol,room,global_room,reason)" in fit and "MathMin" not in fit
     rows = audit._records("x MT5X_ULTRA_PORTFOLIO|FIT|9701901|1|0.66000000|0.65000000|502.71|495.10|496.40\n")
     assert rows["FIT"] == [["9701901", "1", "0.66000000", "0.65000000", "502.71", "495.10", "496.40"]]
+
+
+def test_frozen_plan_repeats_the_same_portfolio_and_rejects_edits(env, tmp_path, monkeypatch):
+    batch_id, _ = _champions(env)
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    plan = champions.freeze(report)
+    path = tmp_path / "carteira-plano.json"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    assert champions.frozen(path) == plan
+    manifest = _manifest(plan)
+    monkeypatch.setattr(champions.ultra_market, "verify", lambda snapshot: manifest)
+    monkeypatch.setattr(ultra_market_runner, "run", _fake_native(plan, manifest, cash=100000 + 700))
+    result = champions.run(env.config, env.db, "fita", None, tmp_path / "passe", plan=champions.frozen(path))
+    assert result["plan_sha256"] == plan["plan_sha256"] and result["status"] == champions.APPROVED
+    edited = dict(plan, cap_pct="2.0")
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    with pytest.raises(ValueError, match="assinatura"):
+        champions.frozen(path)

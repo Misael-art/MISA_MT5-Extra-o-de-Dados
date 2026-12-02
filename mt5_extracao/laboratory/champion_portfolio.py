@@ -195,7 +195,17 @@ def _verdict(receipt, measures, plan):
     return (APPROVED if not reasons else REPROVED), reasons
 
 
-def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes", private_root=None):
+def frozen(path):
+    """Plano congelado de um passe anterior, conferido pela própria assinatura: repete a mesma carteira mesmo depois
+    que a matriz avançou e mudou os membros (comparação limpa entre versões do código)."""
+    plan = json.loads(Path(path).read_text(encoding="utf-8"))
+    body = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    if plan.get("schema") != SCHEMA or digest(body) != plan.get("plan_sha256"):
+        raise ValueError("O plano congelado não confere com a própria assinatura.")
+    return plan
+
+
+def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes", private_root=None, plan=None):
     """Roda o passe nativo na fita DEMO da janela comum e grava o resultado conciliado.
 
     Com `private_root`, o Tester roda numa cópia privada do terminal (como as sessões da campanha), sem depender
@@ -203,7 +213,8 @@ def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes
     """
     from ..robots.ultra_market_runner import run as run_native
 
-    plan = freeze(report, variant)
+    plan = plan if plan is not None else freeze(report, variant)
+    variant = plan.get("variant", variant)
     manifest = ultra_market.verify(snapshot)
     check_window(plan, manifest)
     output = Path(output).resolve()

@@ -176,6 +176,8 @@ def add_parser(sub):
                            help="segundos de espera pelo Tester (passes de carteira aceitam até 6 h)")
     champions.add_argument("--conclude", action="store_true",
                            help="refaz as medidas do passe já executado em --out, sem rodar o Tester")
+    champions.add_argument("--plan", type=Path,
+                           help="carteira-plano.json de um passe anterior: repete a mesma carteira congelada")
     champions.add_argument("--private-root", type=Path,
                            help="roda o Tester numa cópia privada do terminal criada nesta pasta")
     champions.add_argument("--variant", choices=("campeoes", "experimental"), default="campeoes",
@@ -522,8 +524,10 @@ def run(args, ctx):
         from . import campaign_presets, champion_portfolio
         if bool(args.matrix) == bool(args.batch_id):
             raise ValueError("Informe --matrix ou --batch-id.")
-        report = (campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
-                  campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
+        plan = champion_portfolio.frozen(args.plan) if args.plan else None
+        report = None if plan is not None or args.conclude else (
+            campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
+            campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
         if args.conclude:
             result = champion_portfolio.conclude(ctx.db, args.out)
         elif args.snapshot is None:
@@ -532,7 +536,7 @@ def run(args, ctx):
             campaign_presets.write(args.out / "carteira-plano.json", result)
         else:
             result = champion_portfolio.run(ctx.config, ctx.db, args.snapshot, report, args.out, timeout=args.timeout,
-                                            variant=args.variant, private_root=args.private_root)
+                                            variant=args.variant, private_root=args.private_root, plan=plan)
     elif args.laboratory_action == "sources":
         result = dict(sources=service.sources(ctx.db),
             source_scope="OHLCV tables supported by datasets.capture and timeframes.Timeframe; derived facts use Analytics")
