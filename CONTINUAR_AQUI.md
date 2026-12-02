@@ -1,12 +1,13 @@
 # Retomar MT5X em um host limpo
 
-## 01/12/2026 — Ultra experimental com lote dimensionado
+## 02/12/2026 — Resultado correto do Ultra experimental no MT5
 
-Passe aprovado no EURUSD com o lote ajustado ao orçamento: +16.837,71 (+16,8%), 450 entradas, queda de 9,63%,
-contra +23.320,40 e 386 entradas recusando por arredondamento. Evidências em
-`state/linux/ultra-experimental-eurusd/passe-5` (passe-3 é o anterior). Decisão pendente: manter o ajuste (execução
-mais fiel aos sinais) ou voltar a recusar. A suspensão automática do host interrompe o Tester: rodar passes longos com
-`systemd-inhibit`.
+Com a execução corrigida (lote pelo stop enviado e pelo orçamento do robô), a mesma carteira do passe 3 deu
++14.841,68 e **atingiu a queda máxima de 10% em 29/10**, parando os Experts até liberação manual
+(`state/linux/ultra-experimental-eurusd/passe-7`). Os +23.320,40 anteriores vinham de defeitos de execução. Regra nova
+em AGENTS.md: o backtest antecipa dinheiro real e nenhum agente escolhe código pelo lucro. Próximos passos: medir na
+projeção a queda em aberto (MAE dos livros) para enxergar a trava; definir com o proprietário o risco por operação
+diante da trava de 10%; filtro de calendário (terça) só com procura, validação e reserva.
 
 ## 01/12/2026 — Atalho atualizado para a prévia 134a6c3
 

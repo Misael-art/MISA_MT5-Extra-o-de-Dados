@@ -4320,15 +4320,27 @@ bloqueou 458: 261 pelo orçamento de 0,5% por Expert (o lote arredondado passa d
 limites diário e semanal de perda, agora somados na conta da carteira, 65 pelo teto global de 1%, 25 por margem e 19
 por lote acima do risco do preset.
 
-**Lote dentro do orçamento.** O pacote da carteira passou a dimensionar o lote em vez de recusar: o guarda copiado
-ganha `BudgetRoom` (folga global e do robô com a mesma exposição e reservas da reserva), `TryEnter` chama
-`UltraFitLot` depois do `CalcLot` e desce passos de volume até caber (registro `FIT` no diário), e o `CalcLot` do
-pacote desce um passo quando o lote arredondado passa do risco do preset. O HADOUKEN continua intacto. No mesmo
-EURUSD o passe foi aprovado com 450 entradas (antes 386) e 340 bloqueios (antes 458), mas o resultado caiu para
-+16.837,71 (+16,8%, queda de 9,63%). Dos 723 ajustes, 697 tiraram até 2% do lote (o arredondamento visado); as
-operações a mais fecharam no prejuízo nesta janela e acionaram mais vezes os limites diário e semanal somados. A
-execução ficou mais fiel aos sinais, e o desempenho desta janela piorou; a escolha entre os dois comportamentos fica
-registrada aqui para decisão.
+**Resultado correto do Ultra experimental no MT5 (EURUSD, 25/08 a 27/11).** Os primeiros passes nativos tinham
+dois defeitos de execução, corrigidos por correção e não pelo resultado (AGENTS.md, integridade dos resultados):
+o lote era medido com o stop cru do sinal, e o executor envia o stop arredondado ao tick, então o risco passava do
+orçamento do robô em até 0,9% e a entrada era recusada; e o lote era calculado sobre o patrimônio enquanto o
+orçamento do guarda usa o saldo. O pacote da carteira agora mede o lote com o stop enviado (`UltraSentStop`) e
+corrige só a diferença do orçamento do robô (`UltraFitLot`); sem espaço no teto global, a entrada é recusada, como na
+projeção. Com a mesma carteira congelada (plano do passe 3), a mesma fita e o código corrigido, o passe 7 foi
+conciliado tick a tick: **+14.841,68 (+14,8%)**, 341 entradas, queda de 9,92%, e a conta atingiu a **queda máxima de
+10% em 29/10**: o guarda travou os Experts até liberação manual e a etapa de reserva não teve operação. Os
++23.320,40 do passe 3 vinham dos defeitos (recusas por arredondamento que, por acaso, mantiveram a queda abaixo de
+10%) e não são o resultado da carteira. O passe 6 (+3.062,92) rodou outra carteira (a matriz tinha avançado e incluiu
+o Donchian H3) e também travou na queda máxima, em 30/10.
+
+Causas da diferença para a projeção, medidas operação a operação contra os testes individuais: os resultados de cada
+operação são os mesmos (1 de 372 trocou de sinal); o que muda é a execução na conta compartilhada. Os limites diário
+(2%), semanal (4%) e de queda máxima (10%) do HDK_RiskGuard são medidos no patrimônio da conta inteira, então a perda
+de um Expert bloqueia os outros; a projeção dava limites próprios a cada Expert e passou a simulá-los na conta
+(`_combine`), mas só com o resultado fechado, sem as perdas em aberto, e por isso ainda não enxerga a queda máxima que
+travou o MT5 (projeção: 6,8%). A assimetria compra × venda se inverte entre procura e validação (Squeeze: compra
+−4.904 na procura e +4.964 na validação), então filtrar o lado seria ajuste ao passado. A terça-feira foi negativa
+na procura e na validação e é hipótese para o filtro de calendário, a testar com procura, validação e reserva.
 
 **Passe nativo da carteira de campeões.** `laboratory/champion_portfolio.py` congela as rotas da carteira:
 cada membro vira uma rota do Expert único de `ultra_market_portfolio`, com Expert HADOUKEN, timeframe
