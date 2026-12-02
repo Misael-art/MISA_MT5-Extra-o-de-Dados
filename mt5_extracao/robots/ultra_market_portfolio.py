@@ -63,8 +63,10 @@ def _engine(source, index, local_risk=False, timeframe=None):
          '   if(reason != "")\n   {\n#ifdef HDK_STRATEGY_OBSERVE_ENTRIES'),
         ("      if(g_risk.CalcLot(_Symbol, type, price, stop, lot, risk_money, reason))\n"
          "         g_risk.CheckEntry(_Symbol, type, risk_money, reason);",
-         "      if(g_risk.CalcLot(_Symbol, type, price, stop, lot, risk_money, reason))\n      {\n"
-         f"         UltraFitLot(owner_{index}, InpMagicNumber, type, price, stop, lot, risk_money);\n"
+         "      // O risco do lote usa o stop arredondado ao tick, o mesmo que o executor envia e o guarda mede.\n"
+         "      double sent_stop = UltraSentStop(stop);\n"
+         "      if(g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))\n      {\n"
+         f"         UltraFitLot(owner_{index}, InpMagicNumber, type, price, sent_stop, lot, risk_money);\n"
          "         g_risk.CheckEntry(_Symbol, type, risk_money, reason);\n      }"),
         ("   HDKExecutionResultV1 observed;", "   UltraPlan(InpMagicNumber,type,lot,price,stop,tp_dist,risk_money);\n"
          "   HDKExecutionResultV1 observed;"),
@@ -173,11 +175,11 @@ _COMPACT_JOURNAL = """   // Compactação aplicada pelo gerador do Expert de car
 """
 
 
-_BUDGET_ROOM = """   // Folga do orçamento da carteira (global e do robô) para dimensionar o lote antes do envio. Mesma exposição,
-   // reservas e percentuais que WithinBudgets usa na reserva; a reserva continua sendo a decisão final.
-   static bool BudgetRoom(const long magic,const string symbol,double &room,string &reason)
+_BUDGET_ROOM = """   // Folga do orçamento do robô e da carteira para dimensionar o lote antes do envio. Mesma exposição, reservas e
+   // percentuais que WithinBudgets usa na reserva; a reserva continua sendo a decisão final.
+   static bool BudgetRoom(const long magic,const string symbol,double &robot_room,double &global_room,string &reason)
    {
-      room=0;reason="";double lease=0;
+      robot_room=EMPTY_VALUE;global_room=EMPTY_VALUE;reason="";double lease=0;
       if(!AcquireLock(lease)){reason="journal/trava indisponível para medir a folga";return false;}
       double balance=0,current_global=0,current_robot=0,reserved_global=0,reserved_robot=0;
       bool complete=false,hedging=false,occupied=false,conflict=false,reservations=true;int count=0;
@@ -188,15 +190,9 @@ _BUDGET_ROOM = """   // Folga do orçamento da carteira (global e do robô) para
       {reason="exposição ou reservas indisponíveis";return false;}
       double global_pct=GlobalVariableCheck(GlobalCapKey()) ? GlobalVariableGet(GlobalCapKey()) : 0,robot_pct=0;
       bool has_robot=false;if(!ReadBudget(magic,robot_pct,has_robot,reason))return false;
-      bool bounded=false;room=0;
-      if(global_pct>0){room=balance*global_pct/100.0-current_global-reserved_global;bounded=true;}
-      if(has_robot)
-      {
-         double robot_room=balance*robot_pct/100.0-current_robot-reserved_robot;
-         room=bounded ? MathMin(room,robot_room) : robot_room;bounded=true;
-      }
-      if(!bounded){reason="sem orçamento configurado";return false;}
-      return Number(room);
+      if(global_pct>0)global_room=balance*global_pct/100.0-current_global-reserved_global;
+      if(has_robot)robot_room=balance*robot_pct/100.0-current_robot-reserved_robot;
+      return true;
    }
 
 """

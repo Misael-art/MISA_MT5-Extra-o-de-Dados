@@ -131,14 +131,21 @@ void UltraCloseOwned(CHDKSafeExecutor &exec,const long magic,const string cause)
    }
 }
 
-// Dimensiona o lote dentro da folga do orçamento da carteira (risco proporcional ao volume), descendo passos de
-// volume até caber com 0,2% de margem. Se nem o lote mínimo cabe, mantém o pedido e o guarda recusa como antes.
+// Stop exatamente como o executor envia (HDK_SafeExecutor::NormalizePrice): o risco do lote é medido sobre ele.
+double UltraSentStop(const double stop)
+{
+   double tick=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
+   return tick<=0 ? NormalizeDouble(stop,_Digits) : NormalizeDouble(MathRound(stop/tick)*tick,_Digits);
+}
+
+// Corrige só a diferença de base de capital entre o CalcLot (patrimônio) e o orçamento do robô no guarda (saldo):
+// desce passos de volume até o risco caber na folga do robô. A folga global não reduz o lote: sem espaço no teto da
+// carteira a entrada é recusada, como no contrato da projeção. Sem lote mínimo que caiba, o guarda recusa.
 void UltraFitLot(CHDKPortfolioRiskGuard &guard,const long magic,const ENUM_ORDER_TYPE type,const double price,
                  const double stop,double &lot,double &risk_money)
 {
-   double room=0;string reason;
-   if(lot<=0 || risk_money<=0 || !guard.BudgetRoom(magic,_Symbol,room,reason)) return;
-   room*=0.998;
+   double room=0,global_room=0;string reason;
+   if(lot<=0 || risk_money<=0 || !guard.BudgetRoom(magic,_Symbol,room,global_room,reason) || room==EMPTY_VALUE) return;
    if(risk_money<=room || room<=0) return;
    double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP),vmin=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),profit=0;
    if(step<=0) return;

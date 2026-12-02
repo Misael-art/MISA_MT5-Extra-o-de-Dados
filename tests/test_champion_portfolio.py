@@ -259,8 +259,13 @@ def test_portfolio_bundle_sizes_the_lot_inside_the_budget_instead_of_refusing():
     risk = portfolio._step_down_lot((include / portfolio._RISK).read_text(encoding="utf-8-sig"))
     assert "while(final_risk>budget" in risk and risk.count('reason="lote final excede o risco autorizado pelo preset"') == 1
     engine = portfolio._engine((include / portfolio._ENGINE).read_text(encoding="utf-8-sig"), 3)
-    assert engine.count("UltraFitLot(owner_3, InpMagicNumber, type, price, stop, lot, risk_money);") == 1
+    assert engine.count("UltraFitLot(owner_3, InpMagicNumber, type, price, sent_stop, lot, risk_money);") == 1
+    # O risco do lote é medido com o stop arredondado que o executor envia, não com o stop cru do sinal.
+    assert "g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason)" in engine
     host = (Path(portfolio.__file__).with_name("templates") / "UltraMarketPortfolio.mq5.tmpl").read_text(encoding="utf-8")
-    assert host.index("void UltraFitLot(") < host.index("$includes")
+    assert host.index("void UltraFitLot(") < host.index("$includes") and "double UltraSentStop(" in host
+    # A folga global não reduz o lote: só a do robô (diferença de base patrimônio × saldo) é corrigida.
+    fit = host[host.index("void UltraFitLot("):host.index("$includes")]
+    assert "BudgetRoom(magic,_Symbol,room,global_room,reason)" in fit and "MathMin" not in fit
     rows = audit._records("x MT5X_ULTRA_PORTFOLIO|FIT|9701901|1|0.66000000|0.65000000|502.71|495.10|496.40\n")
     assert rows["FIT"] == [["9701901", "1", "0.66000000", "0.65000000", "502.71", "495.10", "496.40"]]
