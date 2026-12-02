@@ -4318,8 +4318,17 @@ tick): aprovado, +23.320,40 USD (+23,3%), queda de patrimônio de 9,34%, 386 ent
 projeção do estudo era +32.122,46 em 568 operações (diferença de −8.802,06). Das 1.181 barras com sinal, o guarda
 bloqueou 458: 261 pelo orçamento de 0,5% por Expert (o lote arredondado passa do limite por cerca de 1%), 85 pelos
 limites diário e semanal de perda, agora somados na conta da carteira, 65 pelo teto global de 1%, 25 por margem e 19
-por lote acima do risco do preset. O próximo ajuste é dimensionar o lote dentro do orçamento em vez de recusar a
-entrada.
+por lote acima do risco do preset.
+
+**Lote dentro do orçamento.** O pacote da carteira passou a dimensionar o lote em vez de recusar: o guarda copiado
+ganha `BudgetRoom` (folga global e do robô com a mesma exposição e reservas da reserva), `TryEnter` chama
+`UltraFitLot` depois do `CalcLot` e desce passos de volume até caber (registro `FIT` no diário), e o `CalcLot` do
+pacote desce um passo quando o lote arredondado passa do risco do preset. O HADOUKEN continua intacto. No mesmo
+EURUSD o passe foi aprovado com 450 entradas (antes 386) e 340 bloqueios (antes 458), mas o resultado caiu para
++16.837,71 (+16,8%, queda de 9,63%). Dos 723 ajustes, 697 tiraram até 2% do lote (o arredondamento visado); as
+operações a mais fecharam no prejuízo nesta janela e acionaram mais vezes os limites diário e semanal somados. A
+execução ficou mais fiel aos sinais, e o desempenho desta janela piorou; a escolha entre os dois comportamentos fica
+registrada aqui para decisão.
 
 **Passe nativo da carteira de campeões.** `laboratory/champion_portfolio.py` congela as rotas da carteira:
 cada membro vira uma rota do Expert único de `ultra_market_portfolio`, com Expert HADOUKEN, timeframe

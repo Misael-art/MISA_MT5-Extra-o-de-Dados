@@ -1,5 +1,13 @@
 # Retomar MT5X em um host limpo
 
+## 01/12/2026 — Ultra experimental com lote dimensionado
+
+Passe aprovado no EURUSD com o lote ajustado ao orçamento: +16.837,71 (+16,8%), 450 entradas, queda de 9,63%,
+contra +23.320,40 e 386 entradas recusando por arredondamento. Evidências em
+`state/linux/ultra-experimental-eurusd/passe-5` (passe-3 é o anterior). Decisão pendente: manter o ajuste (execução
+mais fiel aos sinais) ou voltar a recusar. A suspensão automática do host interrompe o Tester: rodar passes longos com
+`systemd-inhibit`.
+
 ## 01/12/2026 — Atalho atualizado para a prévia 134a6c3
 
 `app-development` (atalhos da área de trabalho e do menu) aponta para a release
