@@ -196,6 +196,8 @@ class Bridge:
             raise BridgeError('A porta da ponte está ocupada sem posse comprovada. Nenhum processo foi alterado; confira host/porta e o serviço existente.')
         if self.pid_file.exists() and self._pid_file_alive():
             raise BridgeError('PID antigo ou sem identidade comprovada. Nenhum processo foi alterado; confira logs/mt5_bridge.pid e pare a instância original antes de iniciar.')
+        from .. import launch_policy
+        launch_policy.require_mt5("iniciar a ponte do MT5")
         command, env = self._command()
         token = secrets.token_hex(16)
         env['MT5X_BRIDGE_TOKEN'] = token

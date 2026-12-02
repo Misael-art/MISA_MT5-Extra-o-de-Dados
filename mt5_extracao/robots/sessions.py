@@ -673,6 +673,8 @@ class Session:
                 args = ["wine", "explorer", f"/desktop=MT5X_{self.id},{m.width}x{m.height}",
                         "cmd", "/c", paths.linux_to_wine_path(bat, prefix)]
             startup = None
+        from .. import launch_policy
+        launch_policy.require_mt5("rodar uma sessão do MetaTrader 5")
         with (self.directory / ("compile-process.log" if compiling else "process.log")).open("wb") as output:
             if self.mode == "play" and not compiling:
                 self._write_lease()
