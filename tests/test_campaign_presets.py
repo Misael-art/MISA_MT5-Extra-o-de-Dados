@@ -226,3 +226,26 @@ def test_partial_portfolio_stays_partial_while_the_matrix_is_incomplete(env):
                                      matrix_id="m")["groups"][0]["portfolio"]
     assert partial["status"] == "carteira_parcial" and partial["measures"]["holdout"]["net"] == 33 + 20
     assert any("parcial" in reason for reason in partial["reasons"])
+
+
+def test_shared_account_loss_limits_block_the_other_experts_like_the_hadouken_guard():
+    """Limite diário medido na conta: a perda de um Expert bloqueia a entrada do outro no mesmo dia."""
+    import pandas as pd
+
+    def member(run_id, search):
+        return dict(run_id=run_id, parameters={"InpRiskPct": "0.5", "InpDailyLossPct": "2.0",
+                                               "InpWeeklyLossPct": "4.0", "InpMaxDrawdownPct": "10.0"},
+                    metrics={"search": {"net": search, "max_drawdown_pct": 0.0, "n": 10}})
+
+    def book(run_id, rows):
+        return pd.DataFrame([dict(run_id=run_id, seq=i, entry_time=pd.Timestamp(a), exit_time=pd.Timestamp(b),
+                                  pnl=pnl, segment="search") for i, (a, b, pnl) in enumerate(rows)])
+    members = [member("a", 2.0), member("b", 1.0)]
+    trades = [book("a", [("2026-09-01 08:00", "2026-09-01 09:00", -2500.0),     # perde 2,5% da conta
+                         ("2026-09-02 08:00", "2026-09-02 09:00", 100.0)]),
+              book("b", [("2026-09-01 10:00", "2026-09-01 11:00", 900.0),       # mesmo dia: bloqueada
+                         ("2026-09-02 10:00", "2026-09-02 11:00", 300.0)])]     # dia seguinte: liberada
+    result = campaign_presets._combine(members, trades, 100000.0)
+    assert result["blocked_by_account_limits"] == {"diário": 1}
+    assert result["accepted"] == 3 and round(result["full"]["net"], 2) == -2100.0
+    assert "limites de perda da conta" in result["basis"]

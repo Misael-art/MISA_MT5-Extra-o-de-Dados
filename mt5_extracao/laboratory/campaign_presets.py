@@ -236,8 +236,27 @@ def _risk_pct(candidate, default):
     return value if math.isfinite(value) and value > 0 else float(default)
 
 
+_LIMITS = (("InpDailyLossPct", "diário"), ("InpWeeklyLossPct", "semanal"), ("InpMaxDrawdownPct", "queda máxima"))
+
+
+def _limit_pct(candidate, name):
+    try:
+        value = float(candidate["parameters"].get(name, 0))
+    except (TypeError, ValueError):
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
 def _combine(members, trades, capital):
-    """Os livros dos membros somados na mesma conta, em ordem de entrada, com o teto de risco aberto da carteira."""
+    """Os livros dos membros somados na mesma conta, em ordem de entrada, com o teto de risco aberto da carteira e os
+    limites de perda que o HDK_RiskGuard mede sobre o patrimônio da conta inteira.
+
+    Cada Expert do HADOUKEN bloqueia o dia ao perder o limite diário, a semana ao perder o semanal e trava ao atingir
+    a queda máxima, sempre medidos no patrimônio da CONTA (perdas de um Expert bloqueiam os outros), e só abre uma
+    ordem cujo risco cabe no que resta do dia. Aqui o patrimônio é o resultado fechado dos livros: perdas ainda em
+    aberto não entram, então os bloqueios são uma aproximação por baixo dos do MT5.
+    """
+    import heapq
     from ..robots import ultra_market_portfolio
 
     cap = float(ultra_market_portfolio.CAP_PCT)
@@ -245,21 +264,59 @@ def _combine(members, trades, capital):
     members.sort(key=lambda item: (_rank(item["metrics"]["search"]), item["run_id"]))
     order = {item["run_id"]: index for index, item in enumerate(members)}
     risk = {item["run_id"]: _risk_pct(item, ultra_market_portfolio.RISK_PCT) for item in members}
+    limits = {item["run_id"]: tuple(_limit_pct(item, name) for name, _ in _LIMITS) for item in members}
     books = [book for book in trades if not book.empty and book["run_id"].iloc[0] in order]
     frame = pd.concat(books, ignore_index=True) if books else pd.DataFrame(
         columns=["run_id", "seq", "entry_time", "exit_time", "pnl", "segment"])
     frame = frame.assign(_order=frame["run_id"].map(order)).sort_values(["entry_time", "_order", "seq"], kind="stable")
     taken, opened, blocked, together, peak = [], [], 0, 0, 0
+    limited = Counter()
+    account = dict(equity=float(capital), top=float(capital), day=None, week=None, day_start=float(capital),
+                   week_start=float(capital), day_low=0.0, week_low=0.0, drawdown=0.0)
+    closing = []   # (saída, ordem, resultado, robô, risco em dinheiro) das operações aceitas e ainda abertas
+
+    def period(when):
+        day = pd.Timestamp(when).normalize()
+        week = day - pd.Timedelta(days=day.weekday())
+        if day != account["day"]:
+            account.update(day=day, day_start=account["equity"], day_low=0.0)
+        if week != account["week"]:
+            account.update(week=week, week_start=account["equity"], week_low=0.0)
+
+    def settle(until):
+        while closing and closing[0][0] <= until:
+            when, _, pnl, _, _ = heapq.heappop(closing)
+            period(when)
+            account["equity"] += pnl
+            account["top"] = max(account["top"], account["equity"])
+            account["day_low"] = min(account["day_low"], (account["equity"] / account["day_start"] - 1) * 100)
+            account["week_low"] = min(account["week_low"], (account["equity"] / account["week_start"] - 1) * 100)
+            account["drawdown"] = max(account["drawdown"], (1 - account["equity"] / account["top"]) * 100)
+
     for row in frame.itertuples():
+        settle(row.entry_time)
+        period(row.entry_time)
         opened = [(end, used) for end, used in opened if end > row.entry_time]
         need = risk[row.run_id]
         if sum(used for _, used in opened) + need > cap + 1e-9:
             blocked += 1
             continue
+        daily, weekly, max_drawdown = limits[row.run_id]
+        money = account["equity"] * need / 100
+        own = sum(item[4] for item in closing if item[3] == row.run_id)
+        cause = ("queda máxima" if max_drawdown and account["drawdown"] >= max_drawdown else
+                 "semanal" if weekly and -account["week_low"] >= weekly else
+                 "diário" if daily and -account["day_low"] >= daily else
+                 "folga do dia" if daily and money > account["day_start"] * daily / 100
+                 + account["equity"] - account["day_start"] - own + 1e-6 else None)
+        if cause:
+            limited[cause] += 1
+            continue
         together += bool(opened)
         opened.append((row.exit_time, need))
         peak = max(peak, len(opened))
         taken.append(row.Index)
+        heapq.heappush(closing, (row.exit_time, row.Index, float(row.pnl), row.run_id, money))
     book = frame.loc[taken]
     measures = {name: conditional_policy._metrics(book[book["segment"].eq(name)], capital) for name in PERIODS}
     contribution = {item["run_id"]: {name: round(float(book[book["run_id"].eq(item["run_id"]) &
@@ -267,10 +324,11 @@ def _combine(members, trades, capital):
                                      for name in PERIODS} for item in members}
     return dict(members=[item["run_id"] for item in members], risk_pct=risk, cap_pct=cap,
                 full=conditional_policy._metrics(book, capital), measures=measures, contribution=contribution,
-                accepted=int(len(book)), blocked_by_cap=int(blocked),
+                accepted=int(len(book)), blocked_by_cap=int(blocked), blocked_by_account_limits=dict(limited),
                 book_keys=[[run_id, int(seq)] for run_id, seq in zip(book["run_id"], book["seq"], strict=True)],
                 opened_together=int(together), max_open_positions=int(peak),
-                basis="livros conciliados somados na mesma conta, em ordem de entrada, com teto de risco aberto")
+                basis="livros conciliados somados na mesma conta, em ordem de entrada, com teto de risco aberto e "
+                      "limites de perda da conta (diário, semanal e queda máxima) aproximados pelo resultado fechado")
 
 
 def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
