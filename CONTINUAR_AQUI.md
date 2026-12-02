@@ -1,5 +1,12 @@
 # Retomar MT5X em um host limpo
 
+## 02/12/2026 — Curadoria de espécies
+
+Aba "Curadoria" no dashboard do ativo e visão "Curadoria" no painel HTML vivo: resultado dos Experts e faixas do
+mercado (preço, volatilidade, Bollinger, Keltner, volume, spread, ADX, RSI, eficiência, distância da EMA) no mesmo
+tempo, com colunas marcadas só nos desvios e relações medidas na procura e na validação (reserva fora por padrão). É
+estudo: nenhum filtro nasce daqui sem protocolo. Próximo: conferir o salto de spread de 27–28/10 na fonte do M1.
+
 ## 02/12/2026 — Régua de risco por Expert e da carteira
 
 Aba "Régua de risco" no dashboard do ativo: níveis de 0 a 10 para a carteira (disjuntor da conta; 10 = risco de

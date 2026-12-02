@@ -113,6 +113,8 @@ tr.sel td { background: var(--none-bg); }
 .job b { font-size: 14px; } .job pre { margin: 6px 0 0; white-space: pre-wrap; color: var(--muted); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; max-height: 150px; overflow: auto; }
 .confirm { margin-top: 10px; padding: 10px; border: 1px solid var(--bad); border-radius: 8px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+tr.cu-hit td { font-weight: 600; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+tr.sel td { outline: 1px solid var(--accent); }
 .sb-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
 .sb-group h2 { font-size: 16px; margin: 0 0 8px; }
 .sb-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -176,6 +178,7 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
         <button type="button" role="tab" id="tab-asset" aria-selected="false">Por ativo</button>
         <button type="button" role="tab" id="tab-robot" aria-selected="false">Por robô</button>
         <button type="button" role="tab" id="tab-strategies" aria-selected="false">Estratégias</button>
+        <button type="button" role="tab" id="tab-curation" aria-selected="false">Curadoria</button>
       </div>
     </div>
     <div class="field"><label for="robot">Robô ou estratégia</label><select id="robot"></select></div>
@@ -251,6 +254,7 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
   __MACRO_JS__
 
   __STRATEGIES_JS__
+  __CURATION_JS__
 
   function showDetail(cell) {
     var box = $("detail");
@@ -381,11 +385,13 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
     $("tab-asset").setAttribute("aria-selected", String(state.view === "asset"));
     $("tab-robot").setAttribute("aria-selected", String(state.view === "robot"));
     $("tab-strategies").setAttribute("aria-selected", String(state.view === "strategies"));
-    $("robot").parentElement.hidden = $("metric").parentElement.hidden = state.view === "macro" || state.view === "strategies";
-    $("search").parentElement.hidden = state.view === "strategies";
-    document.querySelector(".legend").hidden = state.view === "strategies";
+    $("tab-curation").setAttribute("aria-selected", String(state.view === "curation"));
+    var study = state.view === "strategies" || state.view === "curation";
+    $("robot").parentElement.hidden = $("metric").parentElement.hidden = state.view === "macro" || study;
+    $("search").parentElement.hidden = study;
+    document.querySelector(".legend").hidden = study;
     if (!M.robots.length) { root.appendChild(el("div", {"class": "card blank", text: "Nenhum robô no catálogo."})); return; }
-    ({macro: renderMacro, asset: renderAsset, robot: renderRobot, strategies: renderStrategies}[state.view])(root);
+    ({macro: renderMacro, asset: renderAsset, robot: renderRobot, strategies: renderStrategies, curation: renderCuration}[state.view])(root);
     try { history.replaceState(null, "", "#" + state.view + "/" + encodeURIComponent(state.robot) + "/" + state.metric); } catch (e) { /* arquivo local */ }
   }
 
@@ -515,7 +521,7 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
   var best = M.robots.slice().sort(function (a, b) { return b.tested - a.tested; })[0];
   state.robot = best ? best.key : "";
   var hash = decodeURIComponent(location.hash.replace(/^#/, "")).split("/");
-  if (["macro", "robot", "asset", "strategies"].includes(hash[0])) state.view = hash[0];
+  if (["macro", "robot", "asset", "strategies", "curation"].includes(hash[0])) state.view = hash[0];
   if (hash[1] && M.robots.some(function (r) { return r.key === hash[1]; })) state.robot = hash[1];
   if (hash[2] && $("metric").querySelector('option[value="' + hash[2] + '"]')) state.metric = hash[2];
   $("robot").value = state.robot; $("metric").value = state.metric;
@@ -526,6 +532,7 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
   $("tab-macro").addEventListener("click", function () { state.view = "macro"; render(); });
   $("tab-robot").addEventListener("click", function () { state.view = "robot"; render(); });
   $("tab-strategies").addEventListener("click", function () { state.view = "strategies"; render(); });
+  $("tab-curation").addEventListener("click", function () { state.view = "curation"; render(); });
   $("theme").addEventListener("click", function () {
     var root = document.documentElement, dark = root.getAttribute("data-theme") === "dark" ||
       (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -557,7 +564,9 @@ def render(matrix: dict, live: bool = False) -> str:
     folder = Path(__file__).with_name("templates")
     macro = (folder / "panel_macro.js.tmpl").read_text(encoding="utf-8")
     strategies = (folder / "panel_strategies.js.tmpl").read_text(encoding="utf-8")
-    return _TEMPLATE.replace("__MACRO_JS__", macro).replace("__STRATEGIES_JS__", strategies).replace("__LIVE__", "true" if live else "false").replace("__DATA__", data)
+    curation = (folder / "panel_curation.js.tmpl").read_text(encoding="utf-8")
+    return _TEMPLATE.replace("__MACRO_JS__", macro).replace("__STRATEGIES_JS__", strategies).replace(
+        "__CURATION_JS__", curation).replace("__LIVE__", "true" if live else "false").replace("__DATA__", data)
 
 
 def write(matrix: dict, path) -> Path:

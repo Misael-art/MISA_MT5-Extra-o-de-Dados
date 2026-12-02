@@ -4342,6 +4342,22 @@ travou o MT5 (projeção: 6,8%). A assimetria compra × venda se inverte entre p
 −4.904 na procura e +4.964 na validação), então filtrar o lado seria ajuste ao passado. A terça-feira foi negativa
 na procura e na validação e é hipótese para o filtro de calendário, a testar com procura, validação e reserva.
 
+**Curadoria de espécies (estudo visual, sem filtro).** `laboratory/species_curation.py` alinha, período a período
+(H1, H4 ou D1, a partir do M1 gravado), o resultado fechado dos Experts com faixas do mercado: preço, amplitude, ATR,
+larguras de Bollinger e Keltner, Bollinger ÷ Keltner, volume de ticks, spread médio, ADX, RSI, eficiência do movimento
+e distância da EMA 50 em ATR (indicadores de `strategies/indicators.py`). Um período é desvio numa faixa quando sai da
+mediana dos 20 períodos anteriores por ≥ 2 desvios robustos (IQR/1,349; passado constante → qualquer mudança é
+desvio), sem olhar o futuro. Estudar: a carteira, um Expert dela, ou todos os testes do grupo que venceram ou perderam
+na procura (espécies vencedoras × perdedoras). As relações são medidas na procura e na validação, separadas, no mesmo
+período e no anterior (só o anterior poderia antecipar uma entrada): correlação da intensidade do desvio com o
+resultado e quantas vezes o desvio é mais comum no pior décimo de períodos; "repete nas duas" marca o que aparece no
+mesmo sentido nas duas etapas. A reserva fica fora por padrão (mostrar gasta o teste cego). Interface: aba
+"Curadoria" no dashboard do ativo (`ui/species_curation.py`), faixas empilhadas com colunas semitransparentes só onde
+há desvio e foco num indicador contra o resultado; painel HTML vivo: visão "Curadoria" (`/api/curation`,
+`panel_curation.js.tmpl`), com dica por coluna. Primeira leitura no EURUSD (matriz a647ffeb, carteira, H4): só o spread
+médio no período anterior repetiu nas duas etapas; o spread salta para ~25 pontos em 27–28/10, os mesmos dias de volume
+muito baixo — a conferir como possível anomalia de dados antes de virar hipótese.
+
 **Régua de risco (carteira e Expert, 0 a 10).** `laboratory/risk_policy.py` traduz dois níveis escolhidos pelo
 usuário em limites. O nível da carteira é a queda máxima da conta em % (10 = o máximo usado hoje: 10% de queda, 2%
 no dia, 4% na semana; acima disso o sistema quebra, então a régua não passa dele) e vira o disjuntor do

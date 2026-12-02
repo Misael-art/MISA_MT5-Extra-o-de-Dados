@@ -146,6 +146,23 @@ class PanelApp:
         result = strategy_board.board(entry, robot, self._profiles.get, self._names)
         return dict(result, symbols=available, updating=updating)
 
+    def curation(self, symbol: Optional[str] = None, choice: Optional[str] = None, timeframe: str = "H4",
+                 threshold: str = "2", holdout: str = "0") -> dict:
+        """Curadoria do ativo sobre o mesmo retrato da visão Estratégias (calcula o retrato se ainda não houver)."""
+        from ..laboratory import species_curation
+        board = self.strategies(symbol)
+        if board.get("state") != "pronto":
+            return board
+        with self._board_lock:
+            _stamp, entry = self._boards.get(board["symbol"], (None, None))
+        names = self._names
+        try:
+            result = species_curation.panel(self.db, entry, choice, timeframe, threshold, holdout == "1",
+                                            lambda key: names.get(key, str(key).split(":", 1)[-1]))
+        except ValueError as error:
+            return dict(symbols=board["symbols"], symbol=board["symbol"], state="erro", note=str(error))
+        return dict(result, symbols=board["symbols"])
+
     def job(self) -> Optional[dict]:
         with self._lock:
             return self._job.to_dict() if self._job else None
@@ -430,6 +447,10 @@ def _handler(app: PanelApp, port_of: Callable[[], int]):
                 self._send(200, app.matrix())
             elif url.path == "/api/strategies":
                 self._send(200, app.strategies((query.get("symbol") or [None])[0], (query.get("robot") or [None])[0]))
+            elif url.path == "/api/curation":
+                first = lambda name, default=None: (query.get(name) or [default])[0]
+                self._send(200, app.curation(first("symbol"), first("choice"), first("tf", "H4"),
+                                             first("threshold", "2"), first("holdout", "0")))
             elif url.path == "/api/job":
                 self._send(200, {"job": app.job()})
             else:
