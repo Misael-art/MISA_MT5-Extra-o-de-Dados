@@ -4365,8 +4365,16 @@ ativo.
   (`simulate`, `ruler_books`). Conferências: com todos os níveis em 10 o resultado é idêntico ao de hoje (+44.019 na
   janela completa da matriz a647ffeb, EURUSD). Na sugestão para 5 Experts (4,5% cada), três Experts param sozinhos
   ainda na procura, antes de recuperar, e o total cai para +5.534 com queda de 7,3%. A parada definitiva corta a
-  recuperação de um Expert em queda normal; o nível de cada Expert é decisão do proprietário diante dessa troca, e uma
-  pausa com prazo (em vez de definitiva) é hipótese a medir com procura, validação e reserva.
+  recuperação de um Expert em queda normal; o nível de cada Expert é decisão do proprietário diante dessa troca.
+- **Pausa com prazo (reprovada na validação).** `risk_policy.interpret(..., pause_days=N)` pausa o Expert por N dias
+  corridos ao atingir a própria queda e o libera com a referência zerada (só na projeção, para estudo). Protocolo
+  fixado antes de medir (`state/linux/ultra-experimental-eurusd/pausa-com-prazo/protocolo.md`): N ∈ {1, 3, 5, 10, 20}
+  escolhido pelo líquido da procura; aprovado se a validação render mais que a parada definitiva com queda até 1 ponto
+  acima. A procura escolheu N = 1 (+16.262 contra +250); na validação rendeu +5.357 contra +2.288, mas com queda de
+  3,19% contra 1,42%, e a hipótese foi reprovada. A reserva, medida uma vez, deu +15.140 (queda 6,17%) contra +2.995
+  (queda 1,06%) e não muda a decisão. A parada definitiva quase não opera depois da procura, então o critério de queda
+  comparou contra uma carteira quase parada; um critério novo é outra hipótese e precisa de dados ainda não vistos.
+  A régua da interface e o motor nativo continuam com a parada até liberação manual.
 - **Filtros contra quebras:** só viram filtro ativo depois de procura → validação → reserva. Volatilidade do dia (ATR,
   largura de Bollinger, amplitude) acompanha o resultado do mesmo dia (+0,42 a +0,66), mas a medida do dia anterior não
   antecipa; volume de ticks muito baixo (27–28/10) é um caso só; BbRsi com ATR relativo ≥ 0,76 e Squeeze com

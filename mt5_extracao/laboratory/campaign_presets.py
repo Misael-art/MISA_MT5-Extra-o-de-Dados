@@ -292,7 +292,9 @@ def _combine(members, trades, capital, policy=None):
     account = dict(equity=float(capital), top=float(capital), day=None, week=None, day_start=float(capital),
                    week_start=float(capital), day_low=0.0, week_low=0.0, drawdown=0.0)
     closing = []   # (saída, ordem, resultado, robô, risco em dinheiro) das operações aceitas e ainda abertas
-    own = {run_id: dict(total=0.0, top=0.0, day=None, net=0.0, stopped=None) for run_id in own_limits}
+    own = {run_id: dict(total=0.0, top=0.0, day=None, net=0.0, stopped=None, paused_until=None, pauses=[])
+           for run_id in own_limits}
+    pause = pd.Timedelta(days=policy["pause_days"]) if policy is not None and policy.get("pause_days") else None
 
     def period(when):
         day = pd.Timestamp(when).normalize()
@@ -312,7 +314,13 @@ def _combine(members, trades, capital, policy=None):
                 book.update(net=(book["net"] if book["day"] == day else 0.0) + pnl, day=day, total=book["total"] + pnl)
                 book["top"] = max(book["top"], book["total"])
                 if book["stopped"] is None and book["top"] - book["total"] >= own_limits[run_id][1] - 1e-6:
-                    book["stopped"] = pd.Timestamp(when).isoformat()
+                    if pause is None:
+                        book["stopped"] = pd.Timestamp(when).isoformat()
+                    else:
+                        # Pausa com prazo: volta depois de `pause` com a queda medida a partir do resultado atual.
+                        book["paused_until"] = pd.Timestamp(when) + pause
+                        book["top"] = book["total"]
+                        book["pauses"].append(pd.Timestamp(when).isoformat())
             account["equity"] += pnl
             account["top"] = max(account["top"], account["equity"])
             account["day_low"] = min(account["day_low"], (account["equity"] / account["day_start"] - 1) * 100)
@@ -332,6 +340,8 @@ def _combine(members, trades, capital, policy=None):
         pending = sum(item[4] for item in closing if item[3] == row.run_id)
         mine = own.get(row.run_id)
         cause = ("parada do Expert" if mine and mine["stopped"] else
+                 "pausa do Expert" if mine and mine["paused_until"] is not None
+                 and row.entry_time < mine["paused_until"] else
                  "Expert no dia" if mine and mine["day"] == pd.Timestamp(row.entry_time).normalize()
                  and -mine["net"] >= own_limits[row.run_id][0] - 1e-6 else
                  "queda máxima" if max_drawdown and account["drawdown"] >= max_drawdown else
@@ -355,6 +365,8 @@ def _combine(members, trades, capital, policy=None):
     stopped = {run_id: book["stopped"] for run_id, book in sorted(own.items()) if book["stopped"]}
     return dict(members=[item["run_id"] for item in members], risk_pct=risk, cap_pct=cap,
                 **({"stopped_experts": list(stopped), "stopped_at": stopped} if policy is not None else {}),
+                **({"paused_at": {run_id: book["pauses"] for run_id, book in sorted(own.items()) if book["pauses"]}}
+                   if pause is not None else {}),
                 full=conditional_policy._metrics(book, capital), measures=measures, contribution=contribution,
                 accepted=int(len(book)), blocked_by_cap=int(blocked), blocked_by_account_limits=dict(limited),
                 book_keys=[[run_id, int(seq)] for run_id, seq in zip(book["run_id"], book["seq"], strict=True)],
@@ -386,7 +398,7 @@ def simulate(members, trades, capital, levels=None):
         result = _combine(members, trades, capital)
         return dict(result, curve=_curve(result, members, trades, capital))
     keys = list(dict.fromkeys(item["robot"] for item in members))
-    policy = risk_policy.interpret(levels["portfolio"], keys, levels.get("experts"))
+    policy = risk_policy.interpret(levels["portfolio"], keys, levels.get("experts"), levels.get("pause_days"))
     explanation = risk_policy.explain(policy, capital)
     if policy["portfolio"]["level"] <= 0 or not any(row["level"] > 0 for row in policy["experts"].values()):
         result = dict(_combine([], trades, capital), stopped_experts=[], stopped_at={})

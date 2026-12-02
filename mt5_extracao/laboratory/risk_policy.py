@@ -44,8 +44,13 @@ def expert_limits(level):
                 daily_pct=round(min(MAX["account_daily_pct"], level * 0.4), 2))
 
 
-def interpret(portfolio, experts, chosen=None):
-    """Limites da carteira e de cada Expert. `experts` são as chaves; `chosen` guarda os níveis ajustados à mão."""
+def interpret(portfolio, experts, chosen=None, pause_days=None):
+    """Limites da carteira e de cada Expert. `experts` são as chaves; `chosen` guarda os níveis ajustados à mão.
+
+    `pause_days` (hipótese em estudo): ao atingir a própria queda, o Expert pausa por esse número de dias corridos e
+    volta com a referência zerada; None = parada até a liberação manual."""
+    if pause_days is not None and (int(pause_days) != pause_days or not 1 <= pause_days <= 60):
+        raise ValueError("A pausa do Expert vai de 1 a 60 dias corridos.")
     portfolio = _level(portfolio)
     chosen = chosen or {}
     base = suggestion(portfolio, len(experts) or 1)
@@ -56,7 +61,7 @@ def interpret(portfolio, experts, chosen=None):
         rows[key] = dict(expert_limits(level), manual=key in chosen and chosen[key] is not None)
     return dict(schema=SCHEMA, portfolio=dict(level=portfolio, drawdown_pct=portfolio,
                                               daily_pct=round(portfolio * 0.2, 2), weekly_pct=round(portfolio * 0.4, 2)),
-                experts=rows, suggestion=base)
+                experts=rows, suggestion=base, **({"pause_days": int(pause_days)} if pause_days else {}))
 
 
 def _pct(value):

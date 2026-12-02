@@ -80,3 +80,33 @@ def test_projection_stops_only_the_expert_that_lost_its_own_limit():
     assert ruled["blocked_by_account_limits"] == {"parada do Expert": 1} and ruled["accepted"] == 19
     assert ruled["stopped_at"] == {"a": "2026-09-17T11:00:00"}
     assert ruled["contribution"]["a"]["search"] == -108.0 and ruled["contribution"]["b"]["search"] == 400.0
+
+
+def test_timed_pause_lets_the_expert_return_with_a_fresh_limit():
+    import pandas as pd
+    from mt5_extracao.laboratory.campaign_presets import _combine
+
+    def member(run_id, robot):
+        return dict(run_id=run_id, robot=robot, parameters={"InpRiskPct": "0.5"},
+                    metrics=dict(search=dict(net=1, max_drawdown_pct=0, n=1)))
+
+    def book(run_id, pnls):
+        times = pd.date_range("2026-09-01 10:00", periods=len(pnls), freq="2D")
+        return pd.DataFrame(dict(run_id=run_id, seq=range(len(pnls)), entry_time=times,
+                                 exit_time=times + pd.Timedelta(hours=1), pnl=pnls, segment="search"))
+
+    members = [member("a", "perde"), member("b", "ganha")]
+    trades = [book("a", [-60.0] * 10 + [60.0] * 4), book("b", [40.0] * 14)]
+    levels = dict(portfolio=10, experts={"perde": 1})
+    # Nível 1: stops de 12, parada em 100 após o 9º stop (17/09). Com pausa de 3 dias, a 10ª entrada (19/09) ainda
+    # está na pausa e a 11ª (21/09) volta, com a queda medida de novo a partir dali.
+    from mt5_extracao.laboratory import campaign_presets
+    ruled = campaign_presets.simulate(members, trades, 10000, dict(levels, pause_days=3))
+    assert ruled["policy"]["pause_days"] == 3 and ruled["stopped_experts"] == []
+    assert ruled["paused_at"] == {"a": ["2026-09-17T11:00:00"]}
+    assert ruled["blocked_by_account_limits"] == {"pausa do Expert": 1}
+    assert ruled["contribution"]["a"]["search"] == -108.0 + 48.0
+    assert _combine(members, trades, 10000, risk_policy.interpret(10, ["perde", "ganha"], {"perde": 1})
+                    )["contribution"]["a"]["search"] == -108.0
+    with pytest.raises(ValueError, match="1 a 60"):
+        risk_policy.interpret(10, ["a"], pause_days=0.5)

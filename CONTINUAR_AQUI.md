@@ -6,8 +6,11 @@ Aba "Régua de risco" no dashboard do ativo: níveis de 0 a 10 para a carteira (
 hoje) e para cada Expert (parada própria; os outros seguem), gravados por ativo em `_risk_policy`. O passe nativo usa
 a régua com `laboratory champion-portfolio --risk-policy`; o Expert de carteira com a régua compila sem avisos, mas o
 passe no Tester ainda não rodou (a campanha ocupa o Tester). Na projeção da matriz a647ffeb, a sugestão
-(4,5% por Expert) faz três Experts pararem ainda na procura: +5.534 contra +44.019 sem régua. Próximo: o proprietário escolhe
-os níveis; medir uma pausa com prazo como hipótese; rodar o passe nativo com a régua após a campanha.
+(4,5% por Expert) faz três Experts pararem ainda na procura: +5.534 contra +44.019 sem régua. A pausa com prazo
+(N dias, referência zerada) foi testada com protocolo fixado antes: a procura escolheu 1 dia, mas a validação reprovou
+pela queda (3,19% contra 1,42% da parada definitiva); a reserva (+15.140 contra +2.995) não muda a decisão. Próximo:
+o proprietário escolhe os níveis; um critério novo para a pausa exige dados não vistos (após 27/11 ou outro ativo);
+rodar o passe nativo com a régua após a campanha.
 
 ## 02/12/2026 — Resultado correto do Ultra experimental no MT5
 
