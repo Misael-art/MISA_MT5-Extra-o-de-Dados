@@ -19,7 +19,13 @@ sem registro de desligamento — se repetir durante a campanha, olhar a temperat
   e os testes passam na repetição (H3, H4, H6 e D1 do preset 8cb666bc falharam às 09:43–10:20 e concluíram às
   10:47–11:24). Atualizar a base de ticks do terminal principal NÃO resolve: o Tester grava só a janela do teste
   (agosto com 3,1 MB contra 15,7 MB) e reescreve o cabeçalho; copiar esses arquivos truncaria o histórico.
-  Esperar a sincronização antes do teste fica para a próxima campanha.
+  Medição de 02/12 (40 sessões): o Tester já espera o login (começa 0–2 s depois da sincronização); as falhas
+  vêm de login lento (até 93 s) ou que não acontece (19:24–19:49, cinco seguidas sem "authorized"). O login subiu de
+  4–20 s ao meio-dia para 40–65 s à noite. Causa principal: o Wi-Fi `wlo1` (rede "WIFI", 2,4 GHz canal 6, sinal
+  −51 dBm, power save desligado) caiu 14 vezes desde 13:44 (`CTRL-EVENT-DISCONNECTED reason=4 locally_generated=1`,
+  desassociação por inatividade), com quedas às 17:27, 19:16–19:19 e 20:11–20:13. Não há correção de código para
+  esta campanha: a assinatura do checkpoint de cada lote inclui o hash de todos os `.py` (`robots/budget.py`), então
+  mexer em `sessions.py` quebraria a retomada. Remédio fora do código: rede estável (cabo ou 5 GHz).
 
 - **Guarda de pausa ajustado (02/12, 17:51, a pedido do dono).** O `monitor.py` da pasta da campanha pausava com
   duas amostras (40 s) de PSI ≥ 1% e ≥ 4 MiB de swap; o swap do host é zram e as rajadas do Tester pausaram a
