@@ -283,9 +283,10 @@ def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes
         from ..robots import sessions
         terminal = Path(private_root) / f"carteira-{uuid4().hex[:16]}"
         config = sessions.private_terminal(config, terminal, plan["symbol"])
+    alerts = tape_quality(snapshot, output)
     receipt = run_native(config, snapshot, output / "tester", mode="portfolio", timeout=timeout, ultra7=plan,
                          filter_hours=False, control=None)
-    return _settle(db, plan, manifest["manifest_hash"], receipt, output, variant, terminal)
+    return _settle(db, plan, manifest["manifest_hash"], receipt, output, variant, terminal, tape_alerts=alerts)
 
 
 def conclude(db, output):
@@ -306,10 +307,22 @@ def conclude(db, output):
     # O resultado anterior fica como evidência; a conclusão vira outro arquivo e outro registro.
     return _settle(db, plan, previous["snapshot_sha256"], receipt, output, plan.get("variant", "campeoes"),
                    previous.get("private_terminal"), name=f"carteira-nativa-conclusao-{stamp}.json",
-                   suffix=f"-conclusao-{stamp}")
+                   suffix=f"-conclusao-{stamp}", tape_alerts=previous.get("tape_alerts"))
 
 
-def _settle(db, plan, manifest_hash, receipt, output, variant, terminal, name="carteira-nativa.json", suffix=""):
+def tape_quality(snapshot, output):
+    """Perfil diário da fita (ticks e spread por dia) e os dias anômalos, gravados em `output`; o passe usa a fita
+    como ela é, e o alerta explica custos que vêm do feed do servidor (ex.: spread fixo de 20 pts em 27–28/10)."""
+    coverage = ultra_market.diagnostics(snapshot)["coverage"]
+    quality = dict(daily=coverage["daily"], anomalous_days=coverage["anomalous_days"],
+                   rule=f"spread mediano > {ultra_market.SPREAD_FACTOR} × p90 típico ou ticks < "
+                        f"{ultra_market.TICKS_SHARE:.0%} de um dia típico")
+    ultra_market_preset.write(Path(output) / "qualidade-da-fita.json", quality)
+    return quality["anomalous_days"]
+
+
+def _settle(db, plan, manifest_hash, receipt, output, variant, terminal, name="carteira-nativa.json", suffix="",
+            tape_alerts=None):
     result = dict(schema=RESULT_SCHEMA,
                   pass_id=(receipt.get("attempt") or digest([plan["plan_sha256"], str(output)])) + suffix,
                   source=plan["source"], symbol=plan["symbol"], identity=plan["identity"], variant=variant,
@@ -328,6 +341,10 @@ def _settle(db, plan, manifest_hash, receipt, output, variant, terminal, name="c
             except (OSError, ValueError) as error:
                 receipt = dict(receipt, status="incomplete", reason=str(error))
     status, reasons = _verdict(receipt, measures or {}, plan)
+    if tape_alerts:
+        result["tape_alerts"] = tape_alerts
+        reasons = [*reasons, "A fita tem dias anômalos (" + ", ".join(row["day"] for row in tape_alerts)
+                   + "); o resultado inclui o custo desses dias como o MT5 o executou."]
     if measures:
         result.update(net=measures["net_cents"] / 100, return_pct=measures["return_pct"],
                       equity_drawdown_pct=measures["equity_drawdown_pct"],

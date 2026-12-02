@@ -17,6 +17,13 @@ DAYS = ("2026-08-10", "2026-09-14", "2026-09-21")
 SERIES = [dict(timeframe="M1", rows=500)]
 
 
+@pytest.fixture(autouse=True)
+def _tape_profile(monkeypatch):
+    """As fitas destes testes são falsas: o perfil diário vem pronto, sem dia anômalo."""
+    monkeypatch.setattr(champions.ultra_market, "diagnostics",
+                        lambda snapshot: dict(coverage=dict(daily=[], anomalous_days=[])))
+
+
 def _champions(env):
     return _publish(env, [("mql5:hdk_squeeze", "M12", _trades(DAYS, 8, (20, -2, 15)), {}),
                           ("mql5:hdk_bbrsi", "M10", _trades(DAYS, 12, (12, -1, 9)), {})])
@@ -97,11 +104,19 @@ def test_approved_native_pass_is_recorded_and_unlocks_the_portfolio(env, tmp_pat
     assert result["status"] == champions.APPROVED and result["net"] == 42.5 and result["filled_entries"] == 3
     assert (tmp_path / "passe" / "carteira-nativa.json").is_file()
     assert (tmp_path / "passe" / "carteira-plano.json").is_file()
+    assert (tmp_path / "passe" / "qualidade-da-fita.json").is_file() and "tape_alerts" not in result
     confirmation = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")["groups"][0]["portfolio"][
         "tester_confirmation"]
     assert confirmation["status"] == champions.APPROVED and confirmation["receipt_path"] == result["receipt_path"]
     decision = asset_journey.summary(env.db, env.config, "EURUSD", SERIES)["decision"]
     assert decision["portfolio_ready"] is True and decision["portfolio_source"] == batch_id
+    # Dia anômalo na fita: o passe não muda o veredito, mas registra o alerta e a razão.
+    alert = dict(day="2026-10-27", reasons=["spread mediano 20 ticks (típico até 1)"])
+    monkeypatch.setattr(champions.ultra_market, "diagnostics",
+                        lambda snapshot: dict(coverage=dict(daily=[], anomalous_days=[alert])))
+    flagged = champions.run(env.config, env.db, "fita", report, tmp_path / "passe-alerta")
+    assert flagged["status"] == champions.APPROVED and flagged["tape_alerts"] == [alert]
+    assert any("2026-10-27" in reason for reason in flagged["reasons"])
 
 
 def test_native_pass_of_other_members_or_a_loss_keeps_the_portfolio_gated(env, tmp_path, monkeypatch):

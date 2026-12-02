@@ -24,6 +24,10 @@ def add_parser(sub):
     market = actions.add_parser("ultra-market-verify", help="verifica o manifesto e os blocos congelados")
     market.add_argument("--snapshot", required=True)
     market.set_defaults(func=run)
+    market = actions.add_parser("ultra-market-quality",
+                                help="perfil diário de ticks e spread da fita e os dias anômalos (lê toda a fita)")
+    market.add_argument("--snapshot", required=True)
+    market.set_defaults(func=run)
     market = actions.add_parser("ultra-market-export", help="exporta o Expert passivo que grava ticks do Tester")
     for option in ("snapshot", "out", "attempt"):
         market.add_argument("--" + option, required=True)
@@ -308,6 +312,9 @@ def run(args, ctx):
                     args.end, args.out, expected_server=args.server, chunk_minutes=args.chunk_minutes)
             elif action == "ultra-market-verify":
                 result = ultra_market.verify(args.snapshot)
+            elif action == "ultra-market-quality":
+                coverage = ultra_market.diagnostics(args.snapshot)["coverage"]
+                result = dict(daily=coverage["daily"], anomalous_days=coverage["anomalous_days"])
             elif action == "ultra-market-export":
                 result = ultra_market.export_probe(args.snapshot, args.out, attempt=args.attempt)
             elif action == "ultra-market-tester-run":

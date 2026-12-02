@@ -4362,6 +4362,15 @@ entradas (BbRsi −2.750, Squeeze −1.316) e todos os testes da matriz acertara
 29/10 do passe 7. A qualificação da fita só agrega o spread da janela inteira e não sinalizou os dias
 (`state/linux/ultra-experimental-eurusd/spread-27-28-10.md`). Os resultados ficam como estão; o custo existiu no Tester.
 
+**Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
+executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
+(`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)
+ou menos de 35% dos ticks de um dia típico; o primeiro e o último dia da janela, que podem ser parciais, ficam de
+fora. Fitas novas trazem o perfil no manifesto; as já congeladas o recalculam sem mudar o manifesto
+(`ultra_market.diagnostics` ou `laboratory ultra-market-quality --snapshot <fita>`). O passe nativo da carteira grava
+`qualidade-da-fita.json` antes do Tester e registra `tape_alerts` e uma razão no resultado (a janela da carteira mostra
+as razões); o veredito e o resultado não mudam, porque o custo dos dias anômalos existiu no MT5.
+
 **Régua de risco (carteira e Expert, 0 a 10).** `laboratory/risk_policy.py` traduz dois níveis escolhidos pelo
 usuário em limites. O nível da carteira é a queda máxima da conta em % (10 = o máximo usado hoje: 10% de queda, 2%
 no dia, 4% na semana; acima disso o sistema quebra, então a régua não passa dele) e vira o disjuntor do

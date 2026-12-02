@@ -6,8 +6,9 @@ Aba "Curadoria" no dashboard do ativo e visão "Curadoria" no painel HTML vivo: 
 mercado (preço, volatilidade, Bollinger, Keltner, volume, spread, ADX, RSI, eficiência, distância da EMA) no mesmo
 tempo, com colunas marcadas só nos desvios e relações medidas na procura e na validação (reserva fora por padrão). É
 estudo: nenhum filtro nasce daqui sem protocolo. O salto de spread de 27–28/10 está nos próprios ticks da DEMO
-(20 pts fixos, ~1/5 dos ticks): anomalia do feed, −2.822 na carteira na véspera da trava de 29/10. Próximo: perfil
-diário de spread e ticks na qualificação da fita; limite de spread na entrada fixado por custo, como hipótese.
+(20 pts fixos, ~1/5 dos ticks): anomalia do feed, −2.822 na carteira na véspera da trava de 29/10. O perfil diário
+de ticks e spread agora entra na qualificação da fita e aponta dias anômalos (`laboratory ultra-market-quality`); o
+passe nativo registra o alerta. Próximo: limite de spread na entrada fixado por custo, como hipótese.
 
 ## 02/12/2026 — Régua de risco por Expert e da carteira
 
