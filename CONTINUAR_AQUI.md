@@ -2,7 +2,7 @@
 
 ## 02/12/2026 — Pontos de continuidade (estado às 15:50)
 
-**Campanha da matriz a647ffeb107d9e67 (EURUSD, 1.216 testes).** Rodando: 511 concluídos, 705 pendentes, 114
+**Campanha da matriz a647ffeb107d9e67 (EURUSD, 1.216 testes).** Rodando: 513 concluídos às 17:51, 703 pendentes, 114
 reaproveitados (~8 testes/hora, 3–4 dias de máquina). Laço `state/linux/f19-metodos-demo.ixfrhE/continuar.sh`
 (sob `systemd-inhibit`), release congelada `development-0d0885b87b42`; para sozinho com `pause.json` ou numa rodada
 sem avanço (`continuar.log`). Retomada em 02/12 às 14:55 após dois reinícios do host (13:08 ordenado; 13:43 abrupto,
@@ -20,6 +20,15 @@ sem registro de desligamento — se repetir durante a campanha, olhar a temperat
   10:47–11:24). Atualizar a base de ticks do terminal principal NÃO resolve: o Tester grava só a janela do teste
   (agosto com 3,1 MB contra 15,7 MB) e reescreve o cabeçalho; copiar esses arquivos truncaria o histórico.
   Esperar a sincronização antes do teste fica para a próxima campanha.
+
+- **Guarda de pausa ajustado (02/12, 17:51, a pedido do dono).** O `monitor.py` da pasta da campanha pausava com
+  duas amostras (40 s) de PSI ≥ 1% e ≥ 4 MiB de swap; o swap do host é zram e as rajadas do Tester pausaram a
+  campanha às 17:19 e 17:28 com 7–8 GiB livres. Regra nova (política do host: swap contínuo, PSI sustentada,
+  pouca margem): pausa na reserva (≤ 4 GiB livres), disco ≤ 10 GiB, temperatura ≥ 90 °C ou trip − 10; com ≤ 5 GiB
+  livres e PSI ≥ 1% com swap; PSI de memória com swap (ou de disco ≥ 5%) por 6 amostras (~2 min); ou swap-in com
+  PSI ≥ 1% por 3 amostras. O motivo vai no `cancel-request`. Repetida sobre as 3.810 amostras gravadas: 0 pausas
+  com 7–8 GiB livres (antes 2) e 5 pausas a mais em 01/12 com 4,7–5,1 GiB livres e a memória travando. A condição
+  antiga continua igual em `state/linux/bbrsi-campanha-nativa.m9E4V4/monitor.py`, para comparação ou retorno.
 
 **Automações.** `mt5x-eurusd-reserva.timer` (coleta passiva da reserva EURUSD M1, a cada 30 min) ativa e
 concluindo. Nada mais agendado.
