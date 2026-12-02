@@ -1,5 +1,45 @@
 # Retomar MT5X em um host limpo
 
+## 02/12/2026 — Pontos de continuidade (estado às 15:50)
+
+**Campanha da matriz a647ffeb107d9e67 (EURUSD, 1.216 testes).** Rodando: 511 concluídos, 705 pendentes, 114
+reaproveitados (~8 testes/hora, 3–4 dias de máquina). Laço `state/linux/f19-metodos-demo.ixfrhE/continuar.sh`
+(sob `systemd-inhibit`), release congelada `development-0d0885b87b42`; para sozinho com `pause.json` ou numa rodada
+sem avanço (`continuar.log`). Retomada em 02/12 às 14:55 após dois reinícios do host (13:08 ordenado; 13:43 abrupto,
+sem registro de desligamento — se repetir durante a campanha, olhar a temperatura).
+
+- **Ponte após reinício:** com o Wine frio, `winepath` leva 10–12 s e a ponte desiste em 15 s ("Não foi possível
+  converter o caminho da ponte"); a campanha cai na abertura (`root.f19_qa`). Remédio usado: aquecer o prefixo com
+  `WINEPREFIX=state/linux/ultra-native-wine wineserver -p` (winepath 0,9 s) e relançar o laço. Não volta sozinho
+  após novo reinício. Correção de código (prazo maior em `bootstrap/bridge.py::_command`) só numa release nova,
+  porque a campanha depende da release congelada.
+- **Falhas do HDK_EmaAtr não são do Expert:** cada teste roda numa cópia privada do terminal que rebaixa ~4 meses de
+  ticks do servidor DEMO (~213 ms de latência); ~1 em 4 testes cai quando o download trava ("no history data") ou o
+  Tester começa antes da sincronização ("not synchronized with trade server"). A matriz roda com repetição de falhas
+  e os testes passam na repetição (H3, H4, H6 e D1 do preset 8cb666bc falharam às 09:43–10:20 e concluíram às
+  10:47–11:24). Atualizar a base de ticks do terminal principal NÃO resolve: o Tester grava só a janela do teste
+  (agosto com 3,1 MB contra 15,7 MB) e reescreve o cabeçalho; copiar esses arquivos truncaria o histórico.
+  Esperar a sincronização antes do teste fica para a próxima campanha.
+
+**Automações.** `mt5x-eurusd-reserva.timer` (coleta passiva da reserva EURUSD M1, a cada 30 min) ativa e
+concluindo. Nada mais agendado.
+
+**Pendências, em ordem.**
+1. Publicar a branch e abrir o PR (o hook do registro `.workspace/projects.json` bloqueava o push; a branch não tem
+   upstream).
+2. Passe nativo da carteira com a régua (`champion-portfolio --risk-policy`) depois da campanha ou numa pausa dela.
+3. Suíte completa de testes sozinha no host, com reserva no Fôlego (só os subconjuntos alterados rodaram; falha
+   conhecida e anterior: `test_backtest_button_follows_the_checked_rows_and_runs_in_background`, rótulo antigo).
+4. Travamento da aba Robôs com a janela em 1340×880 (sessão "Corrigir travamento da aba Robôs" parada desde 01/12;
+   `ui/components.py` sem mudança).
+5. Hipótese de limite de spread na entrada, fixado por custo antes de medir (caso 27–28/10).
+6. Arquivos não rastreados de outra origem: `docs/propostas/DIAGNOSTICO_ULTRA_PRESET_20261124.md`,
+   `docs/propostas/PROMPT_IMPLEMENTACAO_ULTRA_PRESET.txt`, `docs/img/diagnostico_ultrapreset/` — decidir se entram.
+7. Escolha dos níveis da régua pelo proprietário (a sugestão de 4,5% por Expert faz três Experts pararem na procura).
+
+**Uso do host.** Durante a campanha, abrir o app pelo atalho "MT5X Estudo (sem MT5)"; o atalho normal disputa o
+terminal UltraQA com a campanha. Cargas pesadas uma por vez.
+
 ## 02/12/2026 — Atalho "MT5X Estudo (sem MT5)" e prévia 3da9c8e
 
 `app-development` aponta para `development-3da9c8e56494` (commit `3da9c8e`). Novo atalho na área de trabalho e no menu,
