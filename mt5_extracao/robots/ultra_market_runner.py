@@ -30,6 +30,26 @@ def _headers(config, expert, terminal):
 PORTFOLIO_TIMEOUT = 6 * 3600
 
 
+def _join_daily(paths):
+    """O agente do Tester troca de arquivo à meia-noite: os arquivos diários da mesma pasta formam um só journal.
+    Sem juntar, um passe que atravessa a meia-noite parecia ter dois journals divergentes."""
+    by_folder = {}
+    for path in sorted(paths):
+        by_folder.setdefault(path.parent, []).append(path)
+    joined = []
+    for parent, files in by_folder.items():
+        if len(files) == 1:
+            joined.extend(files)
+            continue
+        target = parent / "journal-completo.log"
+        with target.open("x", encoding="utf-8") as output:
+            for path in files:
+                output.write(mt5.read_log_text(path))
+                output.write("\n")
+        joined.append(target)
+    return joined
+
+
 def run(config, snapshot, output, *, mode="ticks", timeout=300, strategies=None, pattern=None, preset=None,
         successor=None, switch_at=None, restore_at=None, policy_inbox=False, progress=None,
         ultra7=None, filter_hours=False, control=None):
@@ -153,8 +173,8 @@ def run(config, snapshot, output, *, mode="ticks", timeout=300, strategies=None,
                 expired = isinstance(exc, mt5.TesterTimeout)
             finally:
                 logs = ultra_runner._collect(data, "Tester", before, folder / "logs")
-            agent_logs = [p for p in logs if any(part.casefold().startswith("agent-")
-                          for part in p.relative_to(folder / "logs").parts[:-1])]
+            agent_logs = _join_daily([p for p in logs if any(part.casefold().startswith("agent-")
+                                     for part in p.relative_to(folder / "logs").parts[:-1])])
             marker = (ultra_market_portfolio.MARKER if portfolio else
                       ultra_market_cycle.MARKER if cycle else ultra_market.PROBE_MARKER)
             journal, _ = ultra_runner._marked(agent_logs, marker)
@@ -195,3 +215,58 @@ def run(config, snapshot, output, *, mode="ticks", timeout=300, strategies=None,
             return save(data_result["status"], comparison=data_result, report_error=error)
     except (OSError, ValueError, RuntimeError) as exc:
         return save("failed", reason=str(exc))
+
+
+def settle_saved(config, snapshot, receipt_path):
+    """Refaz a conciliação de um passe de carteira cujo Tester terminou e gravou relatório e logs, mas cuja
+    conciliação falhou depois (ex.: journal dividido à meia-noite antes de _join_daily). Não roda o Tester: lê o
+    relatório e os logs guardados no passe e a fita gravada pelo Expert. O recibo original fica intacto; o
+    resultado vai para `reconciled/` ao lado dele."""
+    from ..laboratory import ultra_market_portfolio_audit
+    from ..laboratory.ultra_cycle_report import write_market_report
+
+    source = Path(receipt_path).resolve(strict=True)
+    folder = source.parent
+    receipt = json.loads(source.read_text(encoding="utf-8"))
+    if (receipt.get("mode") != "portfolio" or receipt.get("last_completed") != "report_saved"
+            or receipt.get("status") in ("portfolio_matches",) or not (folder / "report.htm").is_file()):
+        raise ValueError("A conciliação refeita exige um passe de carteira com relatório salvo e conciliação pendente.")
+    if ultra_runner._sha(folder / "report.htm") != receipt.get("report_sha256"):
+        raise ValueError("O relatório do Tester mudou depois do recibo.")
+    state = ultra_market.verify(snapshot)
+    if state["manifest_hash"] != receipt["manifest_hash"]:
+        raise ValueError("A fita diverge do passe original.")
+    common = mt5.common_files_dir(config)
+    if common is None or not (common / receipt["tape"]).is_file():
+        raise ValueError("A fita gravada pelo Expert não está mais na pasta comum do MT5.")
+    target = folder / "reconciled"
+    target.mkdir(exist_ok=False)
+    logs = [p for p in sorted((folder / "logs").rglob("*.log")) if p.name != "journal-completo.log"]
+    agent = [p for p in logs if any(part.casefold().startswith("agent-") for part in p.relative_to(folder / "logs").parts[:-1])]
+    joined = []
+    for path in _join_daily(agent):
+        if path.name == "journal-completo.log":   # o arquivo juntado vai para reconciled/, não para os logs originais
+            moved = target / "journal-completo.log"
+            path.replace(moved)
+            path = moved
+        joined.append(path)
+    journal, _ = ultra_runner._marked(joined, ultra_market_portfolio.MARKER)
+    if journal is None:
+        raise ValueError("Sem os marcadores do agente local nos logs guardados.")
+    raw = mt5.read_log_text(journal)
+    report_text = mt5.read_log_text(folder / "report.htm")
+    tape = target / "ticks-on-tick.bin"
+    shutil.copyfile(common / receipt["tape"], tape)
+    shutil.copyfile(folder / "report.htm", target / "report.htm")
+    ticks = ultra_market.compare_probe(snapshot, tape, binding=receipt["binding"], agent_journal=raw)
+    result = ultra_market_portfolio_audit.compare(receipt, ticks, raw, report_text, common, target,
+                                                  snapshot=Path(snapshot), manifest=state)
+    checked = dict(receipt, receipt_path=str(target / "receipt.json"), comparison=result, status=result["status"],
+                   last_completed="report_compared", original_receipt=str(source),
+                   original_receipt_sha256=ultra_runner._sha(source), report_sha256=ultra_runner._sha(target / "report.htm"),
+                   journal=str(journal), journal_sha256=ultra_runner._sha(journal), portfolio_report="carteira.html")
+    checked.pop("reason", None)
+    write_market_report(checked, target / "carteira.html")
+    (target / "receipt.json").write_text(json.dumps(checked, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+                                         encoding="utf-8")
+    return checked

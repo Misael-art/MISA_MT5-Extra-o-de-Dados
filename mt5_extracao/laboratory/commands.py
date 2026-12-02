@@ -529,6 +529,15 @@ def run(args, ctx):
             campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
             campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
         if args.conclude:
+            if args.snapshot is not None:
+                # Passe cujo Tester terminou mas cuja conciliação parou: refaz a conciliação com os logs guardados.
+                import json as _json
+                from ..robots.ultra_market_runner import settle_saved
+                saved = _json.loads((args.out / "carteira-nativa.json").read_text(encoding="utf-8"))
+                receipt = Path(saved["receipt_path"])
+                if (not (receipt.parent / "reconciled").exists()
+                        and _json.loads(receipt.read_text(encoding="utf-8")).get("last_completed") == "report_saved"):
+                    settle_saved(ctx.config, args.snapshot, receipt)
             result = champion_portfolio.conclude(ctx.db, args.out)
         elif args.snapshot is None:
             result = champion_portfolio.freeze(report, args.variant)

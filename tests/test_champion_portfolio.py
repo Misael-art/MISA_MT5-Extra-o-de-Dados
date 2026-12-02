@@ -1,6 +1,7 @@
 """Carteira de campeões: rotas nativas dos líderes, passe no Tester e liberação na jornada do ativo."""
 import json
 from types import SimpleNamespace
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -287,3 +288,40 @@ def test_frozen_plan_repeats_the_same_portfolio_and_rejects_edits(env, tmp_path,
     path.write_text(json.dumps(edited), encoding="utf-8")
     with pytest.raises(ValueError, match="assinatura"):
         champions.frozen(path)
+
+
+def test_agent_journal_split_at_midnight_is_joined_before_comparison(tmp_path):
+    from mt5_extracao.robots import ultra_runner
+
+    agent = tmp_path / "logs" / "Tester" / "Agent-127.0.0.1-1" / "logs"
+    agent.mkdir(parents=True)
+    marker = "MT5X_ULTRA_PORTFOLIO|"
+    (agent / "20261201.log").write_text(f"a {marker}BAR|1\n", encoding="utf-16")
+    (agent / "20261202.log").write_text(f"b {marker}BAR|2\n", encoding="utf-16")
+    with pytest.raises(ValueError, match="divergem"):
+        ultra_runner._marked(sorted(agent.glob("*.log")), marker)
+    joined = ultra_market_runner._join_daily(sorted(agent.glob("*.log")))
+    assert [path.name for path in joined] == ["journal-completo.log"]
+    path, records = ultra_runner._marked(joined, marker)
+    assert records == ["BAR|1", "BAR|2"]
+
+
+def test_conclude_uses_the_reconciled_receipt_from_the_resume(env, tmp_path, monkeypatch):
+    batch_id, _ = _champions(env)
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    plan = champions.freeze(report)
+    manifest = _manifest(plan)
+    monkeypatch.setattr(champions.ultra_market, "verify", lambda snapshot: manifest)
+    monkeypatch.setattr(ultra_market_runner, "run", _fake_native(plan, manifest, cash=0, status="failed"))
+    first = champions.run(env.config, env.db, "fita", report, tmp_path / "passe")
+    assert first["status"] == champions.INCOMPLETE
+    original = Path(first["receipt_path"])
+    reconciled = original.parent / "reconciled"
+    reconciled.mkdir()
+    receipt = json.loads(original.read_text(encoding="utf-8"))
+    (reconciled / "report.htm").write_text((original.parent / "report.htm").read_text(encoding="utf-8"), encoding="utf-8")
+    receipt.update(status="portfolio_matches", receipt_path=str(reconciled / "receipt.json"),
+                   comparison=dict(receipt["comparison"], final=dict(cash=100000 + 900)))
+    (reconciled / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+    again = champions.conclude(env.db, tmp_path / "passe")
+    assert again["status"] == champions.APPROVED and again["net"] == 9.0

@@ -239,6 +239,9 @@ def conclude(db, output):
     path = Path(previous["receipt_path"]).resolve()
     if not path.is_relative_to(output / "tester"):
         raise ValueError("O recibo do Tester precisa estar dentro do passe.")
+    # A retomada (ultra-market-tester-resume) grava a conciliação refeita ao lado do recibo original.
+    if (path.parent / "reconciled" / "receipt.json").is_file():
+        path = path.parent / "reconciled" / "receipt.json"
     receipt = json.loads(path.read_text(encoding="utf-8"))
     if previous.get("plan_sha256") != plan["plan_sha256"]:
         raise ValueError("O resultado gravado não pertence a este plano.")
