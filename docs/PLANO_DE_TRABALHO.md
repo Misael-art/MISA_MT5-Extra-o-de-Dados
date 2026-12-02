@@ -4355,8 +4355,12 @@ mesmo sentido nas duas etapas. A reserva fica fora por padrão (mostrar gasta o 
 "Curadoria" no dashboard do ativo (`ui/species_curation.py`), faixas empilhadas com colunas semitransparentes só onde
 há desvio e foco num indicador contra o resultado; painel HTML vivo: visão "Curadoria" (`/api/curation`,
 `panel_curation.js.tmpl`), com dica por coluna. Primeira leitura no EURUSD (matriz a647ffeb, carteira, H4): só o spread
-médio no período anterior repetiu nas duas etapas; o spread salta para ~25 pontos em 27–28/10, os mesmos dias de volume
-muito baixo — a conferir como possível anomalia de dados antes de virar hipótese.
+médio no período anterior repetiu nas duas etapas. Conferido na fonte: em 27 e 28/10 os próprios ticks da DEMO
+(MetaQuotes-Demo) têm spread fixo de 20 pts em 100% dos ticks e ~1/5 dos ticks dos dias vizinhos (spread normal 0–1
+pt); o M1 da base é fiel à fita, então a anomalia é do feed do servidor. Nesses dois dias a carteira perdeu 2.822 em 16
+entradas (BbRsi −2.750, Squeeze −1.316) e todos os testes da matriz acertaram 33% contra 41% — a véspera da trava de
+29/10 do passe 7. A qualificação da fita só agrega o spread da janela inteira e não sinalizou os dias
+(`state/linux/ultra-experimental-eurusd/spread-27-28-10.md`). Os resultados ficam como estão; o custo existiu no Tester.
 
 **Régua de risco (carteira e Expert, 0 a 10).** `laboratory/risk_policy.py` traduz dois níveis escolhidos pelo
 usuário em limites. O nível da carteira é a queda máxima da conta em % (10 = o máximo usado hoje: 10% de queda, 2%

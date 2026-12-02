@@ -134,7 +134,11 @@ FILTERS = (
          evidence="Acompanha o resultado do mesmo dia (+0,42 a +0,66) na procura e na validação, mas a medida do dia "
                   "anterior não antecipa: não serve para decidir a entrada."),
     dict(name="Volume de ticks muito abaixo da mediana", status="observado",
-         evidence="27 e 28/10 tiveram 21–29% do volume mediano antes da trava; um caso só não forma regra."),
+         evidence="27 e 28/10 tiveram 21–29% do volume mediano antes da trava: nos próprios ticks da DEMO, com spread "
+                  "fixo em 20 pts nesses dois dias (anomalia do feed do servidor, não do mercado)."),
+    dict(name="Spread acima do normal na entrada", status="pendente",
+         evidence="Em 27–28/10 o spread da DEMO ficou em 20 pts (normal 0–1): a carteira perdeu 2.822 em 16 entradas "
+                  "e todos os testes acertaram 33% contra 41%. O limite precisa ser fixado por custo, antes de medir."),
     dict(name="BbRsi só com ATR relativo ≥ 0,76", status="reprovado",
          evidence="Valeu na procura e na validação; na reserva, as operações que bloquearia renderam +385."),
     dict(name="Squeeze só com volatilidade 4h relativa ≤ 0,99", status="reprovado",
