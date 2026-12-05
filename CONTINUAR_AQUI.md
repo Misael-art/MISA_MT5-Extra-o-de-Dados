@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## 05/12/2026 — Indicadores e colinearidade na Curadoria
+
+Sete faixas adimensionais ampliam a linha do tempo, o mapa e as hipóteses de entrada. O grupo Carteira
+mede o pico de posições simultâneas no candle como percentual do recorde observado até aquele ponto,
+para as instâncias marcadas. O selo na tabela P/V mostra Spearman com sinal e quantidade de candles
+em comum para cada par, com corte de |ρ| > 0,85 e ao menos 20 observações. A reserva fica fora da conta.
+Verificação em Linux com 13 testes de cálculo e integração em SQLite controlado e uma sonda Chromium
+com 19 passos, incluindo a faixa Carteira, o selo P/V e a seleção de instâncias.
+
 ## 05/12/2026 — Âncoras e cenários da Curadoria
 
 A Curadoria separa diagnóstico de saída e simulação de entrada. O mapa mostra as duas etapas na mesma

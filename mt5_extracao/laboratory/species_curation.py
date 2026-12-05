@@ -23,6 +23,8 @@ PERIODS = {"1h": "H1", "4h": "H4", "1D": "D1"}
 WINDOW = 20          # períodos anteriores que definem a faixa típica de cada linha
 WARMUP = 240         # barras anteriores desejadas para aquecer inclusive a EMA 200
 THRESHOLD = 2.0      # desvios robustos que marcam um período fora da curva
+MEMORY_WINDOW = 25
+MOMENTS_WINDOW = 30
 STAGES = ("search", "validation", "holdout")
 STAGE_LABELS = dict(search="Procura", validation="Validação", holdout="Reserva")
 
@@ -54,16 +56,24 @@ LANES = {
     "spread_session": ("Spread relativo por horário", "×", "Spread ÷ mediana no mesmo horário, nos 30 dias anteriores."),
     "spread_atr": ("Spread ÷ ATR 14", "ATR", "Spread em preço ÷ ATR. Requer o point gravado do ativo."),
     "close_pressure": ("Pressão de fechamento × volume relativo", "", "Posição no candle (−1 a +1) multiplicada pelo volume relativo."),
+    "return_autocorr": ("Autocorrelação de retornos (25, lag 1)", "", "Positiva indica persistência; negativa indica alternância. Sem estimativa quando os retornos são constantes."),
+    "ema_cross_rate": ("Cruzamentos da EMA 20 (20)", "%", "Percentual das últimas 20 barras com troca de lado em relação à EMA 20. Tocar a média sem cruzar não conta."),
+    "return_kurtosis": ("Excesso de curtose (30)", "", "Curtose dos retornos em excesso à referência normal. Destaca o peso de movimentos raros."),
+    "return_skew": ("Assimetria dos retornos (30)", "", "Sinal positivo indica cauda mais longa nas altas; negativo, nas quedas."),
+    "gap_atr": ("Gap entre candles ÷ ATR 14", "ATR", "Distância absoluta da abertura ao fechamento anterior, normalizada pelo ATR 14."),
+    "effort_result": ("Esforço ÷ resultado", "×", "Volume relativo dividido pelo corpo em ATR. Denominador mínimo de 0,05 ATR."),
+    "portfolio_exposure": ("Exposição simultânea", "%", "Pico de posições simultâneas no candle em relação ao maior pico observado até então. Usa os horários de entrada e saída dos livros selecionados."),
 }
 ORIGINAL_LANES = tuple(LANES)[:12]
 
 LANE_GROUPS = {
     "Preço": ("price",),
-    "Regime": ("adx", "efficiency", "chop"),
-    "Volatilidade": ("range", "atr", "bb_width", "kc_width", "squeeze", "atr_ratio", "return_z"),
-    "Direção": ("rsi", "ema_gap", "ema_slope", "macro_slope", "di_balance", "bb_position", "donchian"),
-    "Microestrutura": ("body", "wick", "close_pressure"),
-    "Fluxo e custo": ("volume", "spread", "rvol", "spread_session", "spread_atr"),
+    "Regime": ("adx", "efficiency", "chop", "return_autocorr", "ema_cross_rate"),
+    "Volatilidade": ("range", "atr", "bb_width", "kc_width", "squeeze", "atr_ratio", "return_z", "return_kurtosis"),
+    "Direção": ("rsi", "ema_gap", "ema_slope", "macro_slope", "di_balance", "bb_position", "donchian", "return_skew"),
+    "Microestrutura": ("body", "wick", "close_pressure", "gap_atr"),
+    "Fluxo e custo": ("volume", "spread", "rvol", "spread_session", "spread_atr", "effort_result"),
+    "Carteira": ("portfolio_exposure",),
 }
 NORMALIZED = {"range", "atr", "bb_width", "kc_width"}
 
@@ -117,7 +127,29 @@ def _ratio(num, den):
     return num / den.where(den > 0)
 
 
-def lanes(frame, point=None, *, keys=None):
+def _return_memory(returns, close, ema20, keys):
+    values = {}
+    if keys is None or "return_autocorr" in keys:
+        window = returns.rolling(MEMORY_WINDOW)
+        variation = (window.max() - window.min()).gt(8 * np.finfo(float).eps)
+        values["return_autocorr"] = window.corr(returns.shift()).clip(-1, 1).where(
+            variation & variation.shift(fill_value=False))
+    if keys is None or "ema_cross_rate" in keys:
+        gap = close - ema20
+        side = np.sign(gap).mask(gap.eq(0)).ffill()
+        crossed = (side * side.shift()).lt(0).where(gap.notna() & gap.shift().notna())
+        values["ema_cross_rate"] = crossed.rolling(20).mean() * 100
+    if keys is None or {"return_kurtosis", "return_skew"}.intersection(keys):
+        window = returns.rolling(MOMENTS_WINDOW)
+        variation = (window.max() - window.min()).gt(8 * np.finfo(float).eps)
+        if keys is None or "return_kurtosis" in keys:
+            values["return_kurtosis"] = window.kurt().where(variation)
+        if keys is None or "return_skew" in keys:
+            values["return_skew"] = window.skew().where(variation)
+    return values
+
+
+def lanes(frame, point=None, *, keys=None, exposure=None):
     """Valores de cada faixa por período (sem olhar o futuro: cada indicador usa só barras até o período)."""
     close = frame["close"]
     tr = indicators.true_range(frame)
@@ -135,7 +167,7 @@ def lanes(frame, point=None, *, keys=None):
     volume = frame["volume"].astype(float)
     spread = frame.get("spread", pd.Series(np.nan, index=frame.index)).where(lambda s: s >= 0)
     rvol = (_ratio(volume, seasonal(volume.where(volume > 0)))
-            if keys is None or {"rvol", "close_pressure"}.intersection(keys) else np.nan)
+            if keys is None or {"rvol", "close_pressure", "effort_result"}.intersection(keys) else np.nan)
     returns = _ratio(close.diff(), close.shift().abs())
     historic_vol = returns.shift(5).rolling(20).std()
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -168,6 +200,10 @@ def lanes(frame, point=None, *, keys=None):
                         if keys is None or "spread_session" in keys else np.nan),
         spread_atr=_ratio(spread * point, atr) if point is not None else np.nan,
         close_pressure=(_ratio(close - frame["low"], amplitude) * 2 - 1) * rvol,
+        gap_atr=_ratio((frame["open"] - close.shift()).abs(), atr),
+        effort_result=rvol / _ratio((close - frame["open"]).abs(), atr).clip(lower=.05),
+        portfolio_exposure=exposure if exposure is not None else np.nan,
+        **_return_memory(returns, close, kc["mid"], keys),
     )
     return pd.DataFrame(values).replace([np.inf, -np.inf], np.nan)
 
@@ -375,7 +411,7 @@ def _indicator_scores(frame, values, keys):
     return scores, references
 
 
-def _native_context(m1, operations, members, keys, point):
+def _native_context(m1, operations, members, keys, point, trades, start):
     """Contexto nativo por entrada, reconstruído da mesma base M1 e fechado antes da ordem."""
     by_run = {item["run_id"]: item["timeframe"] for item in members}
     pending = defaultdict(list)
@@ -388,7 +424,9 @@ def _native_context(m1, operations, members, keys, point):
             continue
         period = f"{tf.minutes}min"
         frame = _resample_m1(m1, period)
-        values = lanes(frame, point, keys=keys)
+        exposure = (curation_evidence.portfolio_exposure(trades, frame.index, period, start)
+                    if "portfolio_exposure" in keys else None)
+        values = lanes(frame, point, keys=keys, exposure=exposure)
         scores, _ = _indicator_scores(frame, values, keys)
         entries = pd.to_datetime([op["entry_time"] for op in ops], format="ISO8601")
         last = frame.index.searchsorted(entries - pd.Timedelta(period), side="right") - 1
@@ -414,7 +452,9 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     daily = bool(native) and any(getattr(parse_local(item["timeframe"]), "minutes", None) == 1440 for item in members)
     market = bars(db, symbol, start, visible_end, period, with_m1=cockpit, native_daily=daily)
     frame, m1 = market if cockpit else (market, None)
-    values = lanes(frame, point)
+    trades = _trades(members, books)
+    exposure = curation_evidence.portfolio_exposure(trades, frame.index, period, start)
+    values = lanes(frame, point, exposure=exposure)
     scores, references = _indicator_scores(frame, values, LANES)
     classic_price = deviation(_ratio(frame.close - frame.open, frame.open.abs()).abs())
     if not cockpit:
@@ -430,7 +470,6 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     prior_atr = (values.atr * values.price.abs() / 1e4).shift(1)[keep] if cockpit else None
     values, scores = values[keep], scores[keep]
     stages = _stage(values.index, group)
-    trades = _trades(members, books)
     table = _result(trades, values.index, period)
     operations = None
     previous_index = values.index.get_indexer(prior_time)
@@ -479,13 +518,15 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     price = frame.assign(ema=indicators.ema(frame.close, 50),
                          upper=price_bands.upper, lower=price_bands.lower)[keep]
     if native:
-        _native_context(m1, operations, members, native, point)
+        _native_context(m1, operations, members, native, point, trades, start)
     data.update(
         anchor=anchor, native_keys=list(native),
         price={key: _clean(price[key]) for key in ("open", "high", "low", "close", "ema", "upper", "lower")},
         prior_index=list(map(int, previous_index)),
         groups=LANE_GROUPS, percent=[key for key in LANES if key in NORMALIZED],
         evidence=curation_evidence.evidence(table, scores, previous, stages, active, threshold, _spearman),
+        collinearity=dict(pairs=curation_evidence.collinearity(values.drop(columns="price"), stages),
+                         limit=curation_evidence.COLLINEAR_LIMIT, minimum=curation_evidence.COLLINEAR_MIN),
         operations=operations,
     )
     window_trades = trades[trades.exit_time.ge(start) & trades.exit_time.lt(visible_end)]

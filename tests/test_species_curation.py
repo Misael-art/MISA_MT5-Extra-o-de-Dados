@@ -158,6 +158,67 @@ def test_market_indicators_normalize_price_and_compare_only_previous_sessions():
     assert curation.lanes(frame).spread_atr.isna().all()
 
 
+def test_new_market_lanes_measure_memory_gaps_and_effort_causally():
+    index = pd.date_range("2026-07-01", periods=200, freq="6h")
+    changes = np.resize([.01, -.01], len(index) - 1)
+    close = pd.Series(np.r_[1., np.cumprod(1 + changes)], index=index)
+    frame = pd.DataFrame(dict(open=close, close=close, high=close + .003, low=close - .003,
+                              volume=np.r_[np.full(199, 10.), 20.]))
+    values = curation.lanes(frame)
+    last = values.iloc[-1]
+    assert last.return_autocorr == pytest.approx(-1)
+    assert last.return_skew == pytest.approx(0, abs=1e-10)
+    assert last.return_kurtosis < -2
+    assert 0 < last.ema_cross_rate <= 100
+    assert last.gap_atr == pytest.approx(abs(close.iloc[-1] - close.iloc[-2]) / (last.atr * close.iloc[-1] / 1e4))
+    assert last.effort_result == pytest.approx(40.)  # RVOL 2 ÷ piso 0,05 ATR em candle sem corpo.
+    changed = frame.copy()
+    changed.loc[index[-1], ["open", "close", "high", "low", "volume"]] *= 10
+    changed_values = curation.lanes(changed)
+    scaled = frame.copy()
+    scaled[["open", "close", "high", "low"]] *= 1000
+    scaled_values = curation.lanes(scaled)
+    for key in ("return_autocorr", "return_skew", "return_kurtosis", "ema_cross_rate", "gap_atr", "effort_result"):
+        assert changed_values[key].iloc[:-1].equals(values[key].iloc[:-1])
+        assert np.allclose(scaled_values[key], values[key], equal_nan=True)
+    flat = frame.assign(open=1., close=1.)
+    result = curation.lanes(flat).iloc[-1]
+    assert pd.isna(result.return_autocorr) and pd.isna(result.return_kurtosis) and pd.isna(result.return_skew)
+    assert result.ema_cross_rate == 0
+
+
+def test_portfolio_exposure_sees_intrabar_overlap_without_rewriting_prior_peaks():
+    from mt5_extracao.laboratory.curation_evidence import portfolio_exposure
+
+    index = pd.date_range("2026-08-03", periods=6, freq="h")
+    start = index[0]
+    entries = [5, 60, 120, 180, 190, 240]
+    exits = [60, 70, 130, 220, 200, 280]
+    book = pd.DataFrame(dict(entry_time=start + pd.to_timedelta(entries, unit="min"),
+                             exit_time=start + pd.to_timedelta(exits, unit="min")))
+    expected = [100, 100, 100, 100, 50, 0]
+    assert portfolio_exposure(book, index, "1h", start).tolist() == expected
+    future = pd.DataFrame(dict(entry_time=[start + pd.Timedelta(hours=7)] * 5,
+                               exit_time=[start + pd.Timedelta(hours=8)] * 5))
+    assert portfolio_exposure(pd.concat([book, future]), index, "1h", start).tolist() == expected
+
+
+def test_collinearity_reports_signed_ranks_and_pair_coverage_without_holdout():
+    from mt5_extracao.laboratory.curation_evidence import collinearity
+
+    x = np.arange(65, dtype=float)
+    values = pd.DataFrame(dict(a=x, b=2*x, inverse=-x, sparse=np.r_[x[:19], np.full(46, np.nan)], constant=1.))
+    values.loc[:3, "b"] = np.nan
+    stages = pd.Series(["search"] * 24 + ["validation"] * 24 + ["holdout"] * 17)
+    rows = {tuple(pair["keys"]): pair for pair in collinearity(values, stages)}
+    assert rows["a", "b"]["search"] == {"rho": 1., "n": 20}
+    assert rows["a", "b"]["window"] == {"rho": 1., "n": 44}
+    assert rows["a", "inverse"]["validation"] == {"rho": -1., "n": 24}
+    assert all("sparse" not in key and "constant" not in key for key in rows)
+    values.loc[48:, "b"] *= -1
+    assert list(rows.values()) == collinearity(values, stages)
+
+
 def test_entry_anchor_and_native_context_follow_the_order_time():
     group = _group()
     group["candidates"][0]["timeframe"] = "M1"
@@ -178,7 +239,8 @@ def test_entry_anchor_and_native_context_follow_the_order_time():
                                        exit_time=pd.Timestamp("2026-08-03 01:05"), pnl=2)], ignore_index=True)
     common = dict(period="4h", cockpit=True)
     closing = curation.build(Market(), "EURUSD", group, members, [book], **common)
-    anchored = curation.build(Market(), "EURUSD", group, members, [book], anchor="entry", native=["spread"], **common)
+    anchored = curation.build(Market(), "EURUSD", group, members, [book], anchor="entry",
+                              native=["spread", "portfolio_exposure"], **common)
     early, op = anchored["operations"]
     assert early["previous"] is None and early["panel_ready"] and early["eligible"]
     spread = next(lane for lane in anchored["lanes"] if lane["key"] == "spread")
@@ -188,6 +250,7 @@ def test_entry_anchor_and_native_context_follow_the_order_time():
     assert anchored["times"][op["previous"]] == "2026-08-03T04:00:00"
     assert op["native_candle"] == "2026-08-03T10:16:00"
     assert op["native"]["spread"]["value"] == 8 and op["native"]["spread"]["score"] >= 2
+    assert op["native"]["portfolio_exposure"]["value"] == 0
     assert op["entry_sample"] and op["eligible"]
 
 
@@ -226,6 +289,7 @@ def test_cockpit_uses_entry_context_and_keeps_holdout_out_of_evidence():
     shown = curation.build(db, "EURUSD", group, entries, [trades], period="1D", cockpit=True, holdout=True)
     json.dumps(data, allow_nan=False)
     assert data["evidence"] == shown["evidence"]
+    assert data["collinearity"] == shown["collinearity"]
     assert all(data["stages"][op["exit"]] != "holdout" for op in data["operations"])
     assert data["operations"][0]["previous"] is None and not data["operations"][0]["eligible"]
     spanning = next(op for op in data["operations"] if op["entry"] is not None and op["exit"] - op["entry"] == 2)
@@ -305,6 +369,11 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
         const metrics = document.querySelector('.cu-analysis table').textContent;
         steps.push(metrics.includes('Redimensionadas') && metrics.includes('Candles únicos') &&
           metrics.includes('Profit Factor') && metrics.includes('DD máx. fechado'));
+        const collinear = document.querySelector('.cu-collinear');
+        steps.push(!!collinear && collinear.textContent.includes('P/V') && collinear.textContent.includes('n='));
+        const groupSelect = document.querySelector('select[aria-label="Grupo de faixas"]');
+        groupSelect.value = 'Carteira'; groupSelect.dispatchEvent(new Event('change'));
+        steps.push(document.querySelector('.cu-timeline').textContent.includes('Exposição simultânea'));
         const cohort = document.querySelector('select[aria-label="Amostra estatística"]');
         cohort.value = 'active'; cohort.dispatchEvent(new Event('change'));
         steps.push(document.querySelector('select[aria-label="Amostra estatística"]').value === 'active');
@@ -340,4 +409,4 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
     finally:
         server.stop()
     assert reply.returncode == 0, reply.stderr[-700:]
-    assert 'data-curation-probe="' + ",".join(["true"] * 17) + '"' in reply.stdout, reply.stderr[-700:]
+    assert 'data-curation-probe="' + ",".join(["true"] * 19) + '"' in reply.stdout, reply.stderr[-700:]

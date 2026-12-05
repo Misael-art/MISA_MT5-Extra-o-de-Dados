@@ -4386,6 +4386,15 @@ com indicadores calculados a partir da mesma base M1. O cenário mostra bloqueio
 escalado em 1,5× nas operações correspondentes, junto com candles de entrada únicos, fator de lucro e drawdown
 fechado em moeda. É uma leitura dos livros, com a reserva fora da simulação.
 
+**Memória, descontinuidades e exposição na Curadoria.** O catálogo ganha autocorrelação de retornos
+lag 1 com 25 pares, cruzamentos da EMA 20 em 20 candles, excesso de curtose e assimetria em 30
+retornos, gap entre candles em ATR 14 e volume relativo por corpo em ATR 14 com piso de 0,05.
+A faixa Carteira conta o pico intrabar de posições simultâneas das instâncias selecionadas,
+em relação ao maior pico observado até o candle. O cenário de entrada consulta os livros originais e
+usa o último candle completo também na escala nativa. A tabela P/V sinaliza pares com |ρ| de Spearman
+acima de 0,85 em pelo menos 20 candles alinhados, na janela conjunta ou em uma das etapas. O selo
+exibe sinal e amostra por etapa. A reserva fica fora dessa medição.
+
 **Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
 executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
 (`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)

@@ -8,9 +8,9 @@
   var CU_SLOTS = [["before", "lower"], ["before", "upper"], ["same", "lower"], ["same", "upper"]];
   var CU_PRESETS = {
     essencial: ["price", "atr", "squeeze", "chop", "ema_gap", "spread_atr"],
-    reversao: ["price", "chop", "bb_position", "rsi", "wick", "ema_slope"],
-    tendencia: ["price", "chop", "atr_ratio", "di_balance", "donchian", "body", "macro_slope"],
-    execucao: ["price", "rvol", "spread_session", "spread_atr", "close_pressure"]
+    reversao: ["price", "chop", "bb_position", "rsi", "wick", "ema_slope", "ema_cross_rate"],
+    tendencia: ["price", "chop", "atr_ratio", "di_balance", "donchian", "body", "macro_slope", "return_autocorr"],
+    execucao: ["price", "rvol", "spread_session", "spread_atr", "close_pressure", "gap_atr", "effort_result", "portfolio_exposure"]
   };
   var CU_COLORS = {upper: "var(--cu-upper)", lower: "var(--cu-lower)", gain: "var(--ok)", loss: "var(--bad)"};
 
@@ -648,7 +648,8 @@
     var missing = rule.mode === "only" ? "Operar apenas neste regime exige condições observáveis e satisfeitas." :
       "Operações com condição indeterminada mantêm seu PnL.";
     var sizing = rule.mode === "size" ? " O lote 1,5× multiplica o PnL líquido das operações correspondentes por 1,5." : "";
-    card.appendChild(el("p", {"class": "hint", text: missing + sizing +
+    var exposure = cuRuleKeys(rule).includes("portfolio_exposure") ? " A exposição usa as posições dos livros originais." : "";
+    card.appendChild(el("p", {"class": "hint", text: missing + sizing + exposure +
       " O cenário usa os livros registrados, sem refazer exposição, custos ou execução. Séries nativas usam M1 a D1 conforme a instância."}));
     return card;
   }
@@ -699,10 +700,29 @@
 
   function cuTable(D, evidence) {
     var card = el("section", {"class": "card sb-section cu-analysis"}, [el("h2", {text: "Relações na Procura e na Validação"})]);
+    var relationsByKey = new Map(D.relations.map(function (row) { return [row.key, []]; }));
+    var labels = new Map(D.relations.map(function (row) { return [row.key, row.label]; }));
+    D.collinearity.pairs.forEach(function (pair) {
+      pair.keys.forEach(function (key) { relationsByKey.get(key).push(pair); });
+    });
     var rows = D.relations.map(function (row) {
-      var cells = [el("th", {scope: "row"}, [cuButton(row.label, function () {
+      var indicator = el("th", {scope: "row"}, [cuButton(row.label, function () {
         CU.focus = CU.focus === row.key ? "" : row.key; render();
-      }, CU.focus === row.key)])];
+      }, CU.focus === row.key)]);
+      var related = relationsByKey.get(row.key);
+      if (related.length) {
+        var items = related.map(function (pair) {
+          var peer = pair.keys.find(function (key) { return key !== row.key; });
+          var values = [["P/V", pair.window], ["P", pair.search], ["V", pair.validation]].map(function (scope) {
+            return scope[0] + " " + cuShow(scope[1].rho, 3) + " (n=" + scope[1].n + ")";
+          });
+          return el("li", {}, [el("span", {text: labels.get(peer)}), el("small", {text: values.join(" · ")})]);
+        });
+        indicator.appendChild(el("details", {"class": "cu-collinear"}, [
+          el("summary", {text: "Colinearidade · " + related.length}), el("ul", {}, items)
+        ]));
+      }
+      var cells = [indicator];
       ["search", "validation"].forEach(function (phase) {
         var r = evidence.rows[row.key][phase], original = row[phase];
         [r.same, r.before].forEach(function (item, i) {
@@ -730,8 +750,9 @@
     var table = el("table", {"class": "cu-relations"}, [el("thead", {}, [el("tr", {}, columns.map(function (t) {
       return el("th", {scope: "col", text: t});
     }))]), el("tbody", {}, rows)]);
-    var legend = el("p", {"class": "hint", text: "ρ de Spearman usa o desvio com sinal. As leituras |σ| e Repete nas duas usam a intensidade do desvio nos fechamentos."});
-    card.appendChild(legend);
+    card.appendChild(el("p", {"class": "hint", text: "ρ de Spearman usa o desvio com sinal. As leituras |σ| e Repete nas duas usam a intensidade do desvio nos fechamentos."}));
+    card.appendChild(el("p", {"class": "hint", text: "Colinearidade usa os valores de dois indicadores no mesmo candle. O selo indica |ρ| > " +
+      cuShow(D.collinearity.limit) + " na janela P/V ou em uma etapa, com ao menos " + D.collinearity.minimum + " candles em comum. Abra o selo para ver o sinal e a amostra."}));
     card.appendChild(el("div", {"class": "scroll"}, [table]));
     return card;
   }

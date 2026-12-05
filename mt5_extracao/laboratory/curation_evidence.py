@@ -7,6 +7,8 @@ import pandas as pd
 
 STAGES = ("search", "validation")
 COHORTS = ("closed", "active", "all")
+COLLINEAR_LIMIT = 0.85
+COLLINEAR_MIN = 20
 # Evita destacar como confluência condições que são a mesma medida espelhada.
 COMPLEMENTS = {frozenset(("body", "wick"))}
 
@@ -85,6 +87,48 @@ def evidence(table, scores, previous, stages, active, threshold, correlate):
             for stage, mask in stage_masks.items()
         })
     return evidence
+
+
+def collinearity(values, stages):
+    """Spearman entre indicadores alinhados, na janela P/V e em cada etapa."""
+    sample = values[stages.isin(STAGES)]
+    windows = {"window": sample, **{stage: values[stages.eq(stage)] for stage in STAGES}}
+    summaries = {}
+    for name, frame in windows.items():
+        observed = frame.notna().to_numpy(dtype=np.int64)
+        summaries[name] = (frame.corr(method="spearman", min_periods=COLLINEAR_MIN).to_numpy(),
+                           observed.T @ observed)
+    pairs = []
+    for i, j in combinations(range(len(values.columns)), 2):
+        strongest = max((abs(rho[i, j]) for rho, _ in summaries.values() if np.isfinite(rho[i, j])), default=0)
+        if strongest <= COLLINEAR_LIMIT:
+            continue
+        stats = {key: dict(rho=round(float(rho[i, j]), 3) if np.isfinite(rho[i, j]) else None,
+                           n=int(n[i, j])) for key, (rho, n) in summaries.items()}
+        pairs.append((strongest, dict(keys=[values.columns[i], values.columns[j]], **stats)))
+    pairs.sort(key=lambda item: -item[0])
+    return [pair for _, pair in pairs]
+
+
+def portfolio_exposure(trades, index, period, start):
+    """Pico intrabar de posições conhecidas, normalizado pelo pico acumulado na janela."""
+    if index.empty:
+        return pd.Series(dtype=float, index=index)
+    step = pd.Timedelta(period)
+    known = trades[trades.entry_time.notna() & trades.exit_time.gt(trades.entry_time)
+                   & trades.exit_time.gt(start) & trades.entry_time.lt(index[-1] + step)]
+    changes = pd.concat([pd.Series(1, index=known.entry_time, dtype=np.int64),
+                         pd.Series(-1, index=known.exit_time, dtype=np.int64)]).groupby(level=0).sum().sort_index()
+    # Some aberturas e saídas do mesmo instante antes de medir posições sobrepostas.
+    running = np.r_[0, changes.cumsum().to_numpy()]
+    opening = changes.index.searchsorted(index, side="right")
+    closing = changes.index.searchsorted(index + step, side="left")
+    peaks = running[opening].copy()
+    for i in np.flatnonzero(closing > opening):
+        peaks[i] = max(peaks[i], running[opening[i] + 1:closing[i] + 1].max())
+    peak = pd.Series(peaks, index=index).where(index >= start)
+    historical = peak.cummax()
+    return (100 * peak / historical.where(historical > 0)).mask(historical.eq(0), 0)
 
 
 def _number(value):

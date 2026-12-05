@@ -176,6 +176,11 @@ tr.cu-hit td { font-weight: 600; background: color-mix(in srgb, var(--accent) 10
 .cu-curves svg { max-height: 145px; }
 .cu-relations .btn { font-size: 12px; text-align: left; width: 100%; }
 .cu-relations th { min-width: 72px; }
+.cu-collinear { margin-top: 5px; font-size: 11px; font-weight: 400; color: var(--muted); }
+.cu-collinear summary { cursor: pointer; width: fit-content; border-radius: 6px; padding: 2px 5px; background: var(--few-bg); color: var(--few); }
+.cu-collinear ul { min-width: 185px; margin: 6px 0 0; padding-left: 15px; }
+.cu-collinear li { margin: 4px 0; }
+.cu-collinear small { display: block; font-variant-numeric: tabular-nums; }
 .cu-lifts { min-width: 112px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cu-original { display: block; color: var(--muted); }
 .cu-correlation { position: relative; display: inline-grid; place-items: center; min-width: 44px; isolation: isolate; }
