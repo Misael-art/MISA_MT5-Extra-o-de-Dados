@@ -4362,6 +4362,15 @@ entradas (BbRsi −2.750, Squeeze −1.316) e todos os testes da matriz acertara
 29/10 do passe 7. A qualificação da fita só agrega o spread da janela inteira e não sinalizou os dias
 (`state/linux/ultra-experimental-eurusd/spread-27-28-10.md`). Os resultados ficam como estão; o custo existiu no Tester.
 
+**Diagnóstico de oportunidades no painel vivo.** A Curadoria mantém a leitura clássica dos fechamentos e acrescenta
+caudas de ganhos e perdas por etapa, desvio com sinal, faixas normalizadas, volume e spread comparados ao mesmo
+horário da corretora e amostras por atividade. A assinatura e as confluências vinculam os períodos à linha do tempo.
+Pares são ordenados na Procura e exibem frequência e quantidade de extremos na Validação. O mapa de regime e a
+simulação usam o último candle completo antes da entrada de cada operação. A simulação mostra o PnL original e a
+subtração dos resultados das operações que a condição bloquearia, com cobertura, ganhos e perdas retirados por etapa.
+Operações sem indicador são mantidas no cenário. Excursões usam o livro ou o envelope M1 durante a operação
+(ask estimado pelo spread gravado nas vendas). A reserva continua oculta por padrão e fica fora dessas análises.
+
 **Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
 executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
 (`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)

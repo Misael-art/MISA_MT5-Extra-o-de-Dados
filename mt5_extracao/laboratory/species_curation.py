@@ -15,17 +15,18 @@ import numpy as np
 import pandas as pd
 
 from ..strategies import indicators
+from . import curation_evidence
 
 PERIODS = {"1h": "H1", "4h": "H4", "1D": "D1"}
 WINDOW = 20          # períodos anteriores que definem a faixa típica de cada linha
-WARMUP = 60          # períodos antes da janela para aquecer os indicadores
+WARMUP = 240         # barras anteriores desejadas para aquecer inclusive a EMA 200
 THRESHOLD = 2.0      # desvios robustos que marcam um período fora da curva
 STAGES = ("search", "validation", "holdout")
 STAGE_LABELS = dict(search="Procura", validation="Validação", holdout="Reserva")
 
 # chave → (rótulo, unidade, como ler)
 LANES = {
-    "price": ("Preço (fechamento)", "", "Movimento do ativo; o desvio é o tamanho do retorno do período."),
+    "price": ("Preço (fechamento)", "", "O desvio mede o retorno com sinal entre abertura e fechamento."),
     "range": ("Amplitude", "pb", "Máxima − mínima do período, em pontos-base do preço."),
     "atr": ("Volatilidade (ATR 14)", "pb", "Volatilidade média das últimas 14 barras."),
     "bb_width": ("Largura de Bollinger (20, 2)", "pb", "Bandas abrindo = mercado acelerando."),
@@ -37,58 +38,140 @@ LANES = {
     "rsi": ("RSI 14", "", "Sobrecompra acima de 70, sobrevenda abaixo de 30."),
     "efficiency": ("Eficiência do movimento (10)", "", "1 = movimento limpo numa direção; perto de 0 = vai e volta."),
     "ema_gap": ("Distância da EMA 50", "ATR", "Quantos ATR o preço está longe da média: esticado ou não."),
+    "bb_position": ("Bollinger %B", "%", "Posição do fechamento nas bandas; valores fora de 0–100% sinalizam ruptura."),
+    "ema_slope": ("Inclinação da EMA 50", "ATR/barra", "Variação em 5 barras, normalizada pelo ATR 14."),
+    "macro_slope": ("Inclinação da EMA 200", "ATR/barra", "Variação em 5 barras, normalizada pelo ATR 14."),
+    "chop": ("Choppiness (14)", "", "Próximo de 100 indica congestão; próximo de 0, deslocamento direcional."),
+    "atr_ratio": ("ATR 7 ÷ ATR 50", "×", "Volatilidade curta em relação à longa."),
+    "return_z": ("Choque de retorno (5)", "σ", "Retorno em 5 barras em relação à volatilidade histórica dos retornos."),
+    "donchian": ("Posição no Donchian (20)", "%", "Posição dentro das máximas e mínimas das últimas 20 barras."),
+    "di_balance": ("Saldo direcional (14)", "", "Varia de −1 (venda dominante) a +1 (compra dominante)."),
+    "body": ("Corpo ÷ amplitude", "%", "Parte do candle percorrida entre abertura e fechamento."),
+    "wick": ("Pavios ÷ amplitude", "%", "Complemento do corpo; indica quanto da amplitude virou pavio."),
+    "rvol": ("Volume relativo por horário", "×", "Volume ÷ mediana no mesmo horário da corretora, nos 30 dias anteriores."),
+    "spread_session": ("Spread relativo por horário", "×", "Spread ÷ mediana no mesmo horário, nos 30 dias anteriores."),
+    "spread_atr": ("Spread ÷ ATR 14", "ATR", "Spread em preço ÷ ATR. Requer o point gravado do ativo."),
+    "close_pressure": ("Pressão de fechamento × volume relativo", "", "Posição no candle (−1 a +1) multiplicada pelo volume relativo."),
 }
+ORIGINAL_LANES = tuple(LANES)[:12]
+
+LANE_GROUPS = {
+    "Preço": ("price",),
+    "Regime": ("adx", "efficiency", "chop"),
+    "Volatilidade": ("range", "atr", "bb_width", "kc_width", "squeeze", "atr_ratio", "return_z"),
+    "Direção": ("rsi", "ema_gap", "ema_slope", "macro_slope", "di_balance", "bb_position", "donchian"),
+    "Microestrutura": ("body", "wick", "close_pressure"),
+    "Fluxo e custo": ("volume", "spread", "rvol", "spread_session", "spread_atr"),
+}
+NORMALIZED = {"range", "atr", "bb_width", "kc_width"}
 
 
-def bars(db, symbol, start, end, period="1D"):
+def bars(db, symbol, start, end, period="1D", *, with_m1=False):
     """Barras do período a partir do M1 gravado (com aquecimento antes de `start`), só dias com negociação."""
     if period not in PERIODS:
         raise ValueError("Escolha H1, H4 ou D1 para a curadoria.")
     start, end = pd.Timestamp(start), pd.Timestamp(end)
     step = pd.Timedelta(period)
-    m1 = db.load_ohlcv(symbol, "1 minuto", start - step * WARMUP * (3 if period == "1D" else 2), end)
+    warmup = max(pd.Timedelta(days=30), step * WARMUP * (1.5 if period == "1D" else 2))
+    m1 = db.load_ohlcv(symbol, "1 minuto", start - warmup, end)
     if m1.empty:
         raise ValueError(f"Não há M1 de {symbol} gravado na janela da campanha.")
-    m1 = m1.assign(time=pd.to_datetime(m1["time"])).set_index("time").sort_index()
+    m1 = m1.assign(time=pd.to_datetime(m1["time"])).set_index("time").sort_index().loc[lambda df: df.index < end]
     volume = "tick_volume" if "tick_volume" in m1 else "real_volume"
     rules = {"open": "first", "high": "max", "low": "min", "close": "last", volume: "sum"}
     if "spread" in m1:
         rules["spread"] = "mean"
-    frame = m1.resample(period).agg(rules).dropna(subset=["close"])
-    return frame.rename(columns={volume: "volume"})
+    frame = m1.resample(period).agg(rules).dropna(subset=["close"]).rename(columns={volume: "volume"})
+    frame = frame[frame.volume > 0]
+    return (frame, m1) if with_m1 else frame
 
 
-def lanes(frame):
+def seasonal(series):
+    """Baseline causal por horário da corretora; zero ou histórico curto deixa o ratio indisponível."""
+    if series.empty:
+        return series
+    return series.groupby(series.index.time).transform(
+        lambda slot: slot.rolling("30D", closed="left", min_periods=5).median())
+
+
+def _seasonal_reference(series):
+    if series.empty:
+        return (series,) * 4
+    slots = series.groupby(series.index.time)
+
+    def statistic(method, *args):
+        return slots.transform(lambda s: getattr(s.rolling("30D", closed="left", min_periods=5), method)(*args))
+
+    return statistic("median"), statistic("quantile", 0.25), statistic("quantile", 0.75), statistic("std")
+
+
+def _ratio(num, den):
+    return num / den.where(den > 0)
+
+
+def lanes(frame, point=None):
     """Valores de cada faixa por período (sem olhar o futuro: cada indicador usa só barras até o período)."""
     close = frame["close"]
-    atr = indicators.atr(frame, 14)
+    tr = indicators.true_range(frame)
+    atr = indicators.rma(tr, 14)
     bb = indicators.bollinger(close, 20, 2.0)
     kc = indicators.keltner(frame, 20, 1.5)
-    bb_width = (bb["upper"] - bb["lower"]) / bb["mid"] * 1e4
-    kc_width = (kc["upper"] - kc["lower"]) / kc["mid"] * 1e4
+    bb_width = _ratio(bb["upper"] - bb["lower"], bb["mid"].abs()) * 1e4
+    kc_width = _ratio(kc["upper"] - kc["lower"], kc["mid"].abs()) * 1e4
+    adx = indicators.adx(frame, 14)
+    ema50, ema200 = indicators.ema(close, 50), indicators.ema(close, 200)
+    channel = indicators.donchian(frame, 20)
+    chop_channel = indicators.donchian(frame, 14)
+    amplitude = frame["high"] - frame["low"]
+    body = _ratio((close - frame["open"]).abs(), amplitude).clip(0, 1)
+    volume = frame["volume"].astype(float)
+    spread = frame.get("spread", pd.Series(np.nan, index=frame.index)).where(lambda s: s >= 0)
+    rvol = _ratio(volume, seasonal(volume.where(volume > 0)))
+    returns = _ratio(close.diff(), close.shift().abs())
+    historic_vol = returns.shift(5).rolling(20).std()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        chop = np.log10(_ratio(tr.rolling(14).sum(), chop_channel.upper - chop_channel.lower)) * (100 / np.log10(14))
     values = dict(
         price=close,
-        range=(frame["high"] - frame["low"]) / close * 1e4,
-        atr=atr / close * 1e4,
+        range=_ratio(amplitude, close.abs()) * 1e4,
+        atr=_ratio(atr, close.abs()) * 1e4,
         bb_width=bb_width,
         kc_width=kc_width,
         squeeze=bb_width / kc_width,
-        volume=frame["volume"].astype(float),
-        spread=frame["spread"] if "spread" in frame else pd.Series(np.nan, index=frame.index),
-        adx=indicators.adx(frame, 14)["adx"],
+        volume=volume,
+        spread=spread,
+        adx=adx["adx"],
         rsi=indicators.rsi(close, 14),
         efficiency=indicators.efficiency_ratio(close, 10),
-        ema_gap=(close - indicators.ema(close, 50)) / atr,
+        ema_gap=_ratio(close - ema50, atr),
+        bb_position=100 * _ratio(close - bb["lower"], bb["upper"] - bb["lower"]),
+        ema_slope=_ratio(ema50.diff(5), 5 * atr),
+        macro_slope=_ratio(ema200.diff(5), 5 * atr),
+        chop=chop.clip(0, 100),
+        atr_ratio=_ratio(indicators.rma(tr, 7), indicators.rma(tr, 50)),
+        return_z=_ratio(_ratio(close.diff(5), close.shift(5).abs()), historic_vol * np.sqrt(5)),
+        donchian=100 * _ratio(close - channel.lower, channel.upper - channel.lower),
+        di_balance=_ratio(adx.plus_di - adx.minus_di, adx.plus_di + adx.minus_di),
+        body=100 * body,
+        wick=100 * (1 - body),
+        rvol=rvol,
+        spread_session=_ratio(spread, seasonal(spread.where(volume > 0))),
+        spread_atr=_ratio(spread * point, atr) if point is not None else np.nan,
+        close_pressure=(_ratio(close - frame["low"], amplitude) * 2 - 1) * rvol,
     )
     return pd.DataFrame(values).replace([np.inf, -np.inf], np.nan)
 
 
-def deviation(series, window=WINDOW):
-    """Desvio robusto de cada período em relação aos `window` períodos anteriores (mediana e IQR do passado)."""
+def _reference(series, window):
     past = series.shift(1).rolling(window, min_periods=window // 2)
-    middle = past.median()
-    spread = (past.quantile(0.75) - past.quantile(0.25)) / 1.349
-    spread = spread.where(spread > 0, past.std())       # passado quase constante: usa o desvio-padrão
+    return past.median(), past.quantile(0.25), past.quantile(0.75), past.std()
+
+
+def deviation(series, window=WINDOW, *, reference=None):
+    """Desvio robusto de cada período em relação aos períodos anteriores (mediana e IQR do passado)."""
+    middle, low, high, std = _reference(series, window) if reference is None else reference
+    spread = (high - low) / 1.349
+    spread = spread.where(spread > 0, std)
     with np.errstate(divide="ignore", invalid="ignore"):
         score = (series - middle) / spread
     # passado sem nenhuma variação: qualquer mudança é desvio (marcado como 99, o teto da escala)
@@ -97,16 +180,36 @@ def deviation(series, window=WINDOW):
     return score.replace([np.inf, -np.inf], np.nan).clip(-99, 99)
 
 
-def result(members, books, index, period="1D"):
-    """Resultado fechado dos `members` por período (saída da operação): líquido, acertos e perdas."""
+def _trades(members, books):
     wanted = {item["run_id"] for item in members}
     rows = [book for book in books if not book.empty and book["run_id"].iloc[0] in wanted]
-    frame = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["exit_time", "pnl"])
-    bucket = pd.to_datetime(frame["exit_time"]).dt.floor(period) if len(frame) else pd.Series(dtype="datetime64[ns]")
-    pnl = frame["pnl"].astype(float) if len(frame) else pd.Series(dtype=float)
+    frame = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["pnl"])
+    for name in ("entry_time", "exit_time"):
+        frame[name] = pd.to_datetime(frame.get(name, pd.Series(pd.NaT, index=frame.index)))
+    return frame
+
+
+def _result(frame, index, period):
+    bucket = frame["exit_time"].dt.floor(period)
+    pnl = frame["pnl"].astype(float)
     grouped = pd.DataFrame(dict(bucket=bucket, pnl=pnl, win=pnl > 0, loss=pnl < 0)).groupby("bucket")
-    table = pd.DataFrame(dict(net=grouped["pnl"].sum(), wins=grouped["win"].sum(), losses=grouped["loss"].sum()))
+    table = pd.DataFrame(dict(net=grouped.pnl.sum(), wins=grouped.win.sum(), losses=grouped.loss.sum(),
+                              closed=grouped.size()))
     return table.reindex(index).fillna(0.0)
+
+
+def result(members, books, index, period="1D"):
+    """Resultado fechado dos `members` por período (saída da operação): líquido, acertos e perdas."""
+    return _result(_trades(members, books), index, period).drop(columns="closed")
+
+
+def _activity(trades, index, period, closed):
+    """Conta barras com posição/entrada e inclui fechamentos de livros legados sem entrada."""
+    known = trades[trades.entry_time.notna() & trades.exit_time.ge(trades.entry_time)]
+    start = index.searchsorted(known.entry_time.dt.floor(period))
+    stop = index.searchsorted(known.exit_time.dt.floor(period), side="right")
+    delta = np.bincount(start, minlength=len(index) + 1) - np.bincount(stop, minlength=len(index) + 1)
+    return pd.Series(np.cumsum(delta)[:-1] > 0, index=index) | closed.gt(0)
 
 
 def selection(group, choice):
@@ -159,18 +262,19 @@ def _consistent(search, validation):
     return found
 
 
-def relations(table, scores, stages, threshold):
+def relations(table, scores, stages, threshold, *, previous=None):
     """Por faixa e etapa (procura, validação): correlação com o resultado no mesmo período e no anterior, e quanto
     os desvios aparecem mais nos períodos de perda forte (o pior décimo da etapa) do que no geral."""
     rows = []
     traded = table["wins"] + table["losses"] > 0
+    previous = scores.shift(1) if previous is None else previous
     for key in LANES:
         lane = dict(key=key, label=LANES[key][0])
         for stage in ("search", "validation"):
             mask = stages.eq(stage) & traded
             net = table["net"][mask]
             same = scores[key].abs()[mask]
-            before = scores[key].abs().shift(1)[mask]
+            before = previous[key].abs()[mask]
             worst = net <= net.quantile(0.10) if len(net) >= 10 else net < net.min() - 1
             flagged, flagged_before = same >= threshold, before >= threshold
 
@@ -188,38 +292,96 @@ def relations(table, scores, stages, threshold):
     return rows
 
 
-def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD, holdout=False):
+def _clean(series):
+    return [float(value) if pd.notna(value) and math.isfinite(value) else None for value in series]
+
+
+def _point(db, symbol):
+    spec = (db.get_symbol_spec(symbol) or {}) if hasattr(db, "get_symbol_spec") else {}
+    point = spec.get("point")
+    try:
+        point = float(point)
+    except (TypeError, ValueError):
+        return None
+    return point if math.isfinite(point) and point > 0 else None
+
+
+def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD, holdout=False, cockpit=False):
     """Faixas alinhadas do estudo. Sem `holdout`, a reserva fica fora das faixas e das relações."""
     if not members:
         raise ValueError("Nenhum Expert nesta escolha.")
-    frame = bars(db, symbol, group["start"], group["end"], period)
-    values = lanes(frame)
-    scores = values.apply(deviation)
-    scores["price"] = deviation((frame["close"] / frame["open"] - 1).abs())
     start, end = pd.Timestamp(group["start"]), pd.Timestamp(group["end"])
-    keep = (values.index >= start) & (values.index < end) & (frame["volume"] > 0)
-    values, scores, frame = values[keep], scores[keep], frame[keep]
+    validation, reserve = map(pd.Timestamp, group["cut_points"])
+    visible_end = end if holdout else min(end, reserve)
+    point = _point(db, symbol)
+    market = bars(db, symbol, start, visible_end, period, with_m1=cockpit)
+    frame, m1 = market if cockpit else (market, None)
+    values = lanes(frame, point)
+    references = {key: _reference(series, WINDOW) for key, series in values.items()}
+    scores = pd.DataFrame({key: deviation(series, reference=references[key]) for key, series in values.items()})
+    price_move = _ratio(frame.close - frame.open, frame.open.abs())
+    classic_price = deviation(price_move.abs())
+    scores["price"] = deviation(price_move) if cockpit else classic_price
+    for key, source in (("rvol", "volume"), ("spread_session", "spread")):
+        raw = values[source]
+        typical = _seasonal_reference(raw)
+        scores[key] = deviation(raw, reference=typical).where(values[key].notna())
+        references[key] = tuple(_ratio(bound, typical[0]) for bound in typical)
+    closes_at = values.index + pd.Timedelta(period)
+    keep = (values.index >= start) & (closes_at <= visible_end) & (frame["volume"] > 0)
+    for cut in (validation, reserve):
+        keep &= ~((values.index < cut) & (closes_at > cut))
+    # O lag usa o candle anterior da sequência original, mesmo quando uma barra foi ocultada por um corte.
+    previous = scores.shift(1)[keep]
+    prior_time = frame.index.to_series().shift(1)[keep]
+    values, scores = values[keep], scores[keep]
     stages = _stage(values.index, group)
-    if not holdout:
-        visible = stages.ne("holdout")
-        values, scores, frame, stages = values[visible], scores[visible], frame[visible], stages[visible]
-    table = result(members, books, values.index, period)
+    trades = _trades(members, books)
+    table = _result(trades, values.index, period)
     result_score = deviation(table["net"].where(table["wins"] + table["losses"] > 0))
-    clean = lambda series, digits: [None if pd.isna(value) else round(float(value), digits) for value in series]
-    return dict(
+    lanes_data = []
+    for key, (label, unit, hint) in LANES.items():
+        score = scores[key]
+        lane = dict(key=key, label=label, unit=unit, hint=hint, values=_clean(values[key]),
+                    score=_clean(score), flags=list(score.abs().ge(threshold)))
+        if cockpit:
+            lane.update(q1=_clean(references[key][1][keep]), q3=_clean(references[key][2][keep]),
+                        before=_clean(previous[key]))
+        lanes_data.append(lane)
+    data = dict(
         symbol=symbol, period=period, tests=len(members), timeframe=PERIODS[period], threshold=threshold, holdout=holdout,
         times=[when.isoformat() for when in values.index], stages=list(stages),
         members=[item["run_id"] for item in members],
-        result=dict(net=clean(table["net"], 2), wins=[int(v) for v in table["wins"]],
-                    losses=[int(v) for v in table["losses"]], score=clean(result_score, 2),
-                    flags=[bool(abs(v) >= threshold) if pd.notna(v) else False for v in result_score]),
-        lanes=[dict(key=key, label=label, unit=unit, hint=hint, values=clean(values[key], 5),
-                    score=clean(scores[key], 2),
-                    flags=[bool(abs(v) >= threshold) if pd.notna(v) else False for v in scores[key]])
-               for key, (label, unit, hint) in LANES.items()],
-        relations=relations(table, scores, stages, threshold),
+        result=dict(net=_clean(table["net"]), wins=[int(v) for v in table["wins"]],
+                    losses=[int(v) for v in table["losses"]], score=_clean(result_score),
+                    flags=list(result_score.abs().ge(threshold))),
+        lanes=lanes_data,
+        relations=relations(table, scores.assign(price=classic_price[keep]), stages, threshold,
+                            previous=previous.assign(price=classic_price.shift(1)[keep])),
         basis=(f"Desvio = |valor − mediana dos {WINDOW} períodos anteriores| ≥ {threshold:g} × IQR/1,349; "
                "relações na procura e na validação, separadas; reserva " + ("visível" if holdout else "fora")))
+    if not cockpit:
+        return data
+    closed = table.closed.gt(0)
+    active = _activity(trades, values.index, period, table.closed)
+    tails = [""] * len(table)
+    for stage in STAGES:
+        for side, mask in curation_evidence.tails(table.net, closed & stages.eq(stage)).items():
+            for i in np.flatnonzero(mask):
+                tails[i] = side
+    data["result"].update(tails=tails, active=list(active), closed=list(closed))
+    price_bands = indicators.bollinger(frame.close, 20, 2.0)
+    price = frame.assign(ema=indicators.ema(frame.close, 50),
+                         upper=price_bands.upper, lower=price_bands.lower)[keep]
+    data.update(
+        price={key: _clean(price[key]) for key in ("open", "high", "low", "close", "ema", "upper", "lower")},
+        prior_index=list(map(int, values.index.get_indexer(prior_time))),
+        groups=LANE_GROUPS, percent=[key for key in LANES if key in NORMALIZED],
+        evidence=curation_evidence.evidence(table, scores, previous, stages, active, threshold, _spearman),
+        operations=curation_evidence.operations(trades, values.index, values.atr * values.price.abs() / 1e4,
+                                                prior_time, stages, period, visible_end, m1, point),
+    )
+    return data
 
 
 def choices(group, name=str):
@@ -246,6 +408,6 @@ def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=F
     choice = choice if choice in {key for key, _label in keys} else "carteira"
     members = selection(group, choice)
     data = build(db, entry["symbol"], group, members, study_books(db, group, members), period=period,
-                 threshold=threshold, holdout=bool(holdout))
+                 threshold=threshold, holdout=bool(holdout), cockpit=True)
     return dict(data, state="pronto", choice=choice, choices=[dict(key=k, label=v) for k, v in keys],
                 cut_points=group["cut_points"])

@@ -58,6 +58,7 @@ button, select, input { font: inherit; color: inherit; }
 .field label { font-size: 12px; color: var(--muted); }
 .field select, .field input { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
 .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.bar .tab-field { min-width: 0; max-width: 100%; }
 .tabs button { background: transparent; border: 0; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
 .tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
 :root[data-theme="dark"] .tabs button[aria-selected="true"] { color: #0c1420; }
@@ -114,6 +115,48 @@ tr.sel td { background: var(--none-bg); }
 .confirm { margin-top: 10px; padding: 10px; border: 1px solid var(--bad); border-radius: 8px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 tr.cu-hit td { font-weight: 600; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.cu-grid, .cu-summary, .cu-pairs, .cu-curves { display: grid; gap: 12px; }
+.cu-grid { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); align-items: start; }
+.cu-grid aside { min-width: 0; }
+.cu-summary, .cu-pairs { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.cu-summary { margin-bottom: 16px; }
+.cu-summary > div, .cu-pair { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.cu-summary small, .cu-pair span { color: var(--muted); }
+.cu-pairs { padding: 0 16px 14px; }
+.cu-curves { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); padding: 7px 16px; }
+.cu-curves strong { font-size: 13px; }
+.cu-pair .btn { align-self: start; margin-top: auto; font-size: 13px; }
+.cu-controls .field { min-width: 120px; }
+.cu-lane-picker { margin: 6px 16px 10px; color: var(--muted); font-size: 13px; }
+.cu-lane-picker summary { cursor: pointer; }
+.cu-lane-picker .sb-modes { padding: 6px 0; }
+.cu-timeline { width: 100%; min-width: 720px; display: block; cursor: crosshair; }
+.cu-scatter { display: block; cursor: crosshair; touch-action: none; }
+.cu-grid, .cu-analysis { --cu-upper: #c27914; --cu-lower: #1395b7; }
+.cu-readout { min-height: 4.5em; }
+.cu-legend { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 0 16px 8px; color: var(--muted); font-size: 12px; }
+.cu-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px;
+  border-radius: 2px; background: var(--key); }
+.cu-heat-scroll { max-height: 446px; overflow: auto; }
+.cu-heat { font-size: 12px; }
+.cu-heat th[scope="col"] { position: sticky; top: 0; background: var(--surface); z-index: 1; white-space: nowrap; }
+.cu-heat th, .cu-heat td { padding: 4px; }
+.cu-heat .btn { width: 100%; padding: 3px; font-size: 11px; white-space: nowrap; background: transparent; }
+.cu-heat .btn.primary { background: var(--accent); }
+.cu-heat .cu-period-on { box-shadow: inset 0 0 0 1px var(--text); }
+.cu-scatter .cu-period-on { stroke: var(--text); stroke-width: 2; fill-opacity: 1; }
+.cu-gain { background: var(--ok-bg); } .cu-loss { background: var(--bad-bg); }
+.cu-analysis td, .cu-analysis th { font-size: 13px; }
+.cu-relations .btn { font-size: 12px; text-align: left; width: 100%; }
+.cu-relations th { min-width: 72px; }
+.cu-lifts { min-width: 112px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cu-original { display: block; color: var(--muted); }
+.cu-correlation { position: relative; display: inline-grid; place-items: center; min-width: 44px; isolation: isolate; }
+.cu-correlation::before { content: ""; position: absolute; left: 50%; height: 80%; border-left: 1px solid var(--line); z-index: -1; }
+.cu-correlation-bar { position: absolute; height: .85em; opacity: .35; z-index: -1; border-radius: 2px; }
+@media (max-width: 990px) { .cu-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .tabs { display: flex; overflow-x: auto; } }
 tr.sel td { outline: 1px solid var(--accent); }
 .sb-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
 .sb-group h2 { font-size: 16px; margin: 0 0 8px; }
@@ -171,7 +214,7 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
   </div>
   <div class="chips" id="chips"></div>
   <div class="bar">
-    <div class="field" style="min-width:auto">
+    <div class="field tab-field">
       <label id="lview">Visão</label>
       <div class="tabs" role="tablist" aria-labelledby="lview">
         <button type="button" role="tab" id="tab-macro" aria-selected="true">Visão macro</button>
@@ -420,9 +463,10 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
 
   // ----- painel vivo: só quando a página vem do servidor local do programa -----
   var lastJob = null, busy = false;
-  function api(method, path, body) {
+  function api(method, path, body, signal) {
     var options = {method: method, headers: {"X-MT5X-Key": KEY}, cache: "no-store"};
     if (body) { options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
+    if (signal) options.signal = signal;
     return fetch(path, options).then(function (r) { return r.json().then(function (j) { return {ok: r.ok, data: j}; }); });
   }
   function setState(text, kind) { $("livestate").textContent = text; $("dot").className = "dot" + (kind ? " " + kind : ""); }

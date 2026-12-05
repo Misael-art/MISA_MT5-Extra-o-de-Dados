@@ -1,5 +1,18 @@
 # Retomar MT5X em um host limpo
 
+## 05/12/2026 — Diagnóstico de oportunidades na Curadoria
+
+Painel vivo: a guia fixável atravessa o resultado, o OHLC e os indicadores. A assinatura cruza caudas e
+polaridades em t e t−1. As confluências escolhidas na Procura exibem cobertura e frequência na Validação.
+O mapa de regime e a simulação usam o último candle completo antes da entrada. A tabela do cenário mostra
+ganhos e perdas retirados, operações sem indicador e PnL acumulado em cada etapa. A reserva fica fora da
+simulação. MAE/MFE usam o livro ou o envelope M1 durante a operação, com ask estimado nas vendas.
+
+Validação local em Linux com SQLite e negócios controlados: 15 testes dirigidos e uma navegação no
+Chromium do Electron, incluindo teclado, seleção por retângulo e viewport de 390 px. A suíte completa
+segue no CI; o launcher Fôlego recusou a suíte local por paginação e pelo limite de temporários retidos.
+O trabalho não executou MetaTrader, Tester ou negociação.
+
 ## 02/12/2026 — Pontos de continuidade (estado às 15:50)
 
 **Campanha da matriz a647ffeb107d9e67 (EURUSD, 1.216 testes).** Rodando: 513 concluídos às 17:51, 703 pendentes, 114

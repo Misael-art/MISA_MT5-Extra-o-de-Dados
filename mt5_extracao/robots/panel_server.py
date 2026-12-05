@@ -119,18 +119,19 @@ class PanelApp:
             entry = strategy_board.compute(self.db, self.config, symbol)
         except (ValueError, OSError, KeyError) as error:
             entry = dict(symbol=symbol, state="erro", note=f"Não foi possível montar as visões: {error}")
+        except Exception:
+            log.exception("Falha ao montar o retrato da campanha de %s", symbol)
+            entry = dict(symbol=symbol, state="erro", note="Não foi possível montar a campanha. Consulte o log do programa.")
         with self._board_lock:
             self._boards[symbol] = (time.monotonic(), entry)
             self._board_busy.discard(symbol)
 
-    def strategies(self, symbol: Optional[str] = None, robot: Optional[str] = None) -> dict:
-        """Visões qualificadas do ativo (padrão, otimizado, Ultra e Ultra experimental), recalculadas em segundo
-        plano a cada BOARD_TTL segundos; enquanto recalcula, entrega o último retrato."""
-        from ..laboratory import strategy_board
+    def _board_snapshot(self, symbol):
+        """O mesmo retrato de campanha para as duas visões, sem montar os gráficos de Estratégias na Curadoria."""
         available = self.strategy_symbols()
         if not available:
-            return dict(symbols=[], state="sem_campanha",
-                        note="Nenhum ativo tem campanha ainda. Prepare uma em Minha base → Preparar campanha.")
+            return dict(state="sem_campanha",
+                        note="Nenhum ativo tem campanha ainda. Prepare uma em Minha base → Preparar campanha."), [], False
         symbol = symbol if symbol in available else available[0]
         with self._board_lock:
             stamp, entry = self._boards.get(symbol, (None, None))
@@ -141,8 +142,13 @@ class PanelApp:
                                  name="mt5x-panel-board").start()
             updating = symbol in self._board_busy
         if entry is None:
-            return dict(symbols=available, symbol=symbol, state="calculando",
-                        note="Calculando as visões do ativo a partir da campanha…", updating=True)
+            entry = dict(symbol=symbol, state="calculando", note="Calculando as visões do ativo a partir da campanha…")
+        return entry, available, updating
+
+    def strategies(self, symbol: Optional[str] = None, robot: Optional[str] = None) -> dict:
+        """Visões qualificadas do ativo, atualizadas em segundo plano a cada BOARD_TTL segundos."""
+        from ..laboratory import strategy_board
+        entry, available, updating = self._board_snapshot(symbol)
         result = strategy_board.board(entry, robot, self._profiles.get, self._names)
         return dict(result, symbols=available, updating=updating)
 
@@ -150,18 +156,16 @@ class PanelApp:
                  threshold: str = "2", holdout: str = "0") -> dict:
         """Curadoria do ativo sobre o mesmo retrato da visão Estratégias (calcula o retrato se ainda não houver)."""
         from ..laboratory import species_curation
-        board = self.strategies(symbol)
-        if board.get("state") != "pronto":
-            return board
-        with self._board_lock:
-            _stamp, entry = self._boards.get(board["symbol"], (None, None))
+        entry, available, updating = self._board_snapshot(symbol)
+        if entry.get("state") != "pronto":
+            return dict(entry, symbols=available, updating=updating)
         names = self._names
         try:
             result = species_curation.panel(self.db, entry, choice, timeframe, threshold, holdout == "1",
                                             lambda key: names.get(key, str(key).split(":", 1)[-1]))
         except ValueError as error:
-            return dict(symbols=board["symbols"], symbol=board["symbol"], state="erro", note=str(error))
-        return dict(result, symbols=board["symbols"])
+            return dict(symbols=available, symbol=entry["symbol"], state="erro", note=str(error))
+        return dict(result, symbols=available, updating=updating)
 
     def job(self) -> Optional[dict]:
         with self._lock:

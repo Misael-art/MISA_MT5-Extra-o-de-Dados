@@ -58,7 +58,8 @@ class CurationView:
         picks.pack(fill=tk.X, pady=(6, 0))
         ttk.Label(picks, text="Faixas").pack(side=tk.LEFT, padx=(0, 6))
         self.picked = {}
-        for key, (label, _unit, hint) in curation.LANES.items():
+        for key in curation.ORIGINAL_LANES:
+            label, _unit, hint = curation.LANES[key]
             var = tk.BooleanVar(value=key in DEFAULT_LANES)
             ttk.Checkbutton(picks, text=label.split(" (")[0], variable=var, command=self._draw).pack(side=tk.LEFT)
             self.picked[key] = var
@@ -142,7 +143,7 @@ class CurationView:
         lanes = self.data["lanes"]
         if focus != FOCUS_ALL:
             return [lane for lane in lanes if lane["label"] == focus]
-        return [lane for lane in lanes if self.picked[lane["key"]].get()]
+        return [lane for lane in lanes if lane["key"] in self.picked and self.picked[lane["key"]].get()]
 
     def _draw(self):
         if not self.data:
