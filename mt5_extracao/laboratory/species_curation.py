@@ -68,41 +68,47 @@ LANE_GROUPS = {
 NORMALIZED = {"range", "atr", "bb_width", "kc_width"}
 
 
-def bars(db, symbol, start, end, period="1D", *, with_m1=False):
+def bars(db, symbol, start, end, period="1D", *, with_m1=False, native_daily=False):
     """Barras do período a partir do M1 gravado (com aquecimento antes de `start`), só dias com negociação."""
     if period not in PERIODS:
         raise ValueError("Escolha H1, H4 ou D1 para a curadoria.")
     start, end = pd.Timestamp(start), pd.Timestamp(end)
     step = pd.Timedelta(period)
     warmup = max(pd.Timedelta(days=30), step * WARMUP * (1.5 if period == "1D" else 2))
+    if native_daily:
+        warmup = max(warmup, pd.Timedelta(days=WARMUP * 1.5))
     m1 = db.load_ohlcv(symbol, "1 minuto", start - warmup, end)
     if m1.empty:
         raise ValueError(f"Não há M1 de {symbol} gravado na janela da campanha.")
     m1 = m1.assign(time=pd.to_datetime(m1["time"])).set_index("time").sort_index().loc[lambda df: df.index < end]
+    frame = _resample_m1(m1, period)
+    return (frame, m1) if with_m1 else frame
+
+
+def _resample_m1(m1, period):
     volume = "tick_volume" if "tick_volume" in m1 else "real_volume"
     rules = {"open": "first", "high": "max", "low": "min", "close": "last", volume: "sum"}
     if "spread" in m1:
         rules["spread"] = "mean"
     frame = m1.resample(period).agg(rules).dropna(subset=["close"]).rename(columns={volume: "volume"})
-    frame = frame[frame.volume > 0]
-    return (frame, m1) if with_m1 else frame
+    return frame[frame.volume > 0]
 
 
 def seasonal(series):
     """Baseline causal por horário da corretora; zero ou histórico curto deixa o ratio indisponível."""
     if series.empty:
         return series
-    return series.groupby(series.index.time).transform(
-        lambda slot: slot.rolling("30D", closed="left", min_periods=5).median())
+    slots = series.groupby(series.index.time).rolling("30D", closed="left", min_periods=5)
+    return slots.median().droplevel(0).reindex(series.index)
 
 
 def _seasonal_reference(series):
     if series.empty:
         return (series,) * 4
-    slots = series.groupby(series.index.time)
+    slots = series.groupby(series.index.time).rolling("30D", closed="left", min_periods=5)
 
     def statistic(method, *args):
-        return slots.transform(lambda s: getattr(s.rolling("30D", closed="left", min_periods=5), method)(*args))
+        return getattr(slots, method)(*args).droplevel(0).reindex(series.index)
 
     return statistic("median"), statistic("quantile", 0.25), statistic("quantile", 0.75), statistic("std")
 
@@ -111,7 +117,7 @@ def _ratio(num, den):
     return num / den.where(den > 0)
 
 
-def lanes(frame, point=None):
+def lanes(frame, point=None, *, keys=None):
     """Valores de cada faixa por período (sem olhar o futuro: cada indicador usa só barras até o período)."""
     close = frame["close"]
     tr = indicators.true_range(frame)
@@ -128,7 +134,8 @@ def lanes(frame, point=None):
     body = _ratio((close - frame["open"]).abs(), amplitude).clip(0, 1)
     volume = frame["volume"].astype(float)
     spread = frame.get("spread", pd.Series(np.nan, index=frame.index)).where(lambda s: s >= 0)
-    rvol = _ratio(volume, seasonal(volume.where(volume > 0)))
+    rvol = (_ratio(volume, seasonal(volume.where(volume > 0)))
+            if keys is None or {"rvol", "close_pressure"}.intersection(keys) else np.nan)
     returns = _ratio(close.diff(), close.shift().abs())
     historic_vol = returns.shift(5).rolling(20).std()
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -157,7 +164,8 @@ def lanes(frame, point=None):
         body=100 * body,
         wick=100 * (1 - body),
         rvol=rvol,
-        spread_session=_ratio(spread, seasonal(spread.where(volume > 0))),
+        spread_session=(_ratio(spread, seasonal(spread.where(volume > 0)))
+                        if keys is None or "spread_session" in keys else np.nan),
         spread_atr=_ratio(spread * point, atr) if point is not None else np.nan,
         close_pressure=(_ratio(close - frame["low"], amplitude) * 2 - 1) * rvol,
     )
@@ -191,13 +199,15 @@ def _trades(members, books):
     return frame
 
 
-def _result(frame, index, period):
-    bucket = frame["exit_time"].dt.floor(period)
-    pnl = frame["pnl"].astype(float)
+def _group_result(bucket, pnl, index):
     grouped = pd.DataFrame(dict(bucket=bucket, pnl=pnl, win=pnl > 0, loss=pnl < 0)).groupby("bucket")
     table = pd.DataFrame(dict(net=grouped.pnl.sum(), wins=grouped.win.sum(), losses=grouped.loss.sum(),
                               closed=grouped.size()))
     return table.reindex(index).fillna(0.0)
+
+
+def _result(frame, index, period):
+    return _group_result(frame["exit_time"].dt.floor(period), frame["pnl"].astype(float), index)
 
 
 def result(members, books, index, period="1D"):
@@ -350,27 +360,65 @@ def _point(db, symbol):
     return point if math.isfinite(point) and point > 0 else None
 
 
-def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD, holdout=False, cockpit=False):
-    """Faixas alinhadas do estudo. Sem `holdout`, a reserva fica fora das faixas e das relações."""
-    if not members:
-        raise ValueError("Nenhum Expert nesta escolha.")
-    start, end = pd.Timestamp(group["start"]), pd.Timestamp(group["end"])
-    validation, reserve = map(pd.Timestamp, group["cut_points"])
-    visible_end = end if holdout else min(end, reserve)
-    point = _point(db, symbol)
-    market = bars(db, symbol, start, visible_end, period, with_m1=cockpit)
-    frame, m1 = market if cockpit else (market, None)
-    values = lanes(frame, point)
-    references = {key: _reference(series, WINDOW) for key, series in values.items()}
-    scores = pd.DataFrame({key: deviation(series, reference=references[key]) for key, series in values.items()})
-    price_move = _ratio(frame.close - frame.open, frame.open.abs())
-    classic_price = deviation(price_move.abs())
-    scores["price"] = deviation(price_move) if cockpit else classic_price
+def _indicator_scores(frame, values, keys):
+    references = {key: _reference(values[key], WINDOW) for key in keys}
+    scores = pd.DataFrame({key: deviation(values[key], reference=references[key]) for key in keys}, index=values.index)
+    if "price" in keys:
+        scores["price"] = deviation(_ratio(frame.close - frame.open, frame.open.abs()))
     for key, source in (("rvol", "volume"), ("spread_session", "spread")):
+        if key not in keys:
+            continue
         raw = values[source]
         typical = _seasonal_reference(raw)
         scores[key] = deviation(raw, reference=typical).where(values[key].notna())
         references[key] = tuple(_ratio(bound, typical[0]) for bound in typical)
+    return scores, references
+
+
+def _native_context(m1, operations, members, keys, point):
+    """Contexto nativo por entrada, reconstruído da mesma base M1 e fechado antes da ordem."""
+    by_run = {item["run_id"]: item["timeframe"] for item in members}
+    pending = defaultdict(list)
+    for op in operations:
+        if op["entry_sample"]:
+            pending[by_run[op["run_id"]]].append(op)
+    for timeframe, ops in pending.items():
+        tf = parse_local(timeframe)
+        if tf is None or tf.minutes > 1440:
+            continue
+        period = f"{tf.minutes}min"
+        frame = _resample_m1(m1, period)
+        values = lanes(frame, point, keys=keys)
+        scores, _ = _indicator_scores(frame, values, keys)
+        entries = pd.to_datetime([op["entry_time"] for op in ops], format="ISO8601")
+        last = frame.index.searchsorted(entries - pd.Timedelta(period), side="right") - 1
+        for op, i in zip(ops, last, strict=True):
+            if i < 0:
+                continue
+            op["native"] = {key: dict(score=_clean([scores[key].iat[i]])[0], value=_clean([values[key].iat[i]])[0])
+                            for key in keys}
+            op["native_candle"] = frame.index[i].isoformat()
+
+
+def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD, holdout=False, cockpit=False,
+          anchor="close", native=()):
+    """Faixas do estudo, com a reserva fora das relações e do universo de entrada."""
+    if not members:
+        raise ValueError("Nenhum Expert nesta escolha.")
+    if not cockpit and (anchor != "close" or native):
+        raise ValueError("A análise de entrada usa a Curadoria do painel vivo.")
+    start, end = pd.Timestamp(group["start"]), pd.Timestamp(group["end"])
+    validation, reserve = map(pd.Timestamp, group["cut_points"])
+    visible_end = end if holdout else min(end, reserve)
+    point = _point(db, symbol)
+    daily = bool(native) and any(getattr(parse_local(item["timeframe"]), "minutes", None) == 1440 for item in members)
+    market = bars(db, symbol, start, visible_end, period, with_m1=cockpit, native_daily=daily)
+    frame, m1 = market if cockpit else (market, None)
+    values = lanes(frame, point)
+    scores, references = _indicator_scores(frame, values, LANES)
+    classic_price = deviation(_ratio(frame.close - frame.open, frame.open.abs()).abs())
+    if not cockpit:
+        scores["price"] = classic_price
     closes_at = values.index + pd.Timedelta(period)
     keep = (values.index >= start) & (closes_at <= visible_end) & (frame["volume"] > 0)
     for cut in (validation, reserve):
@@ -378,10 +426,23 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     # O lag usa o candle anterior da sequência original, mesmo quando uma barra foi ocultada por um corte.
     previous = scores.shift(1)[keep]
     prior_time = frame.index.to_series().shift(1)[keep]
+    previous_values = values.shift(1)[keep] if cockpit else None
+    prior_atr = (values.atr * values.price.abs() / 1e4).shift(1)[keep] if cockpit else None
     values, scores = values[keep], scores[keep]
     stages = _stage(values.index, group)
     trades = _trades(members, books)
     table = _result(trades, values.index, period)
+    operations = None
+    previous_index = values.index.get_indexer(prior_time)
+    if cockpit:
+        operations = curation_evidence.operations(trades, values.index, prior_atr,
+                                                  prior_time, stages, period, visible_end, m1, point)
+    closed_table = table
+    classic_previous = classic_price.shift(1)[keep]
+    if anchor == "entry":
+        anchored = [op for op in operations if op["entry_same_stage"]]
+        table = _group_result(pd.Series(values.index[[op["entry"] for op in anchored]]),
+                              pd.Series([op["pnl"] for op in anchored], dtype=float), values.index)
     result_score = deviation(table["net"].where(table["wins"] + table["losses"] > 0))
     lanes_data = []
     for key, (label, unit, hint) in LANES.items():
@@ -390,7 +451,7 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
                     score=_clean(score), flags=list(score.abs().ge(threshold)))
         if cockpit:
             lane.update(q1=_clean(references[key][1][keep]), q3=_clean(references[key][2][keep]),
-                        before=_clean(previous[key]))
+                        before=_clean(previous[key]), before_value=_clean(previous_values[key]))
         lanes_data.append(lane)
     data = dict(
         symbol=symbol, period=period, tests=len(members), timeframe=PERIODS[period], threshold=threshold, holdout=holdout,
@@ -401,13 +462,13 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
                     flags=list(result_score.abs().ge(threshold))),
         lanes=lanes_data,
         relations=relations(table, scores.assign(price=classic_price[keep]), stages, threshold,
-                            previous=previous.assign(price=classic_price.shift(1)[keep])),
+                            previous=previous.assign(price=classic_previous)),
         basis=(f"Desvio = |valor − mediana dos {WINDOW} períodos anteriores| ≥ {threshold:g} × IQR/1,349; "
                "relações na procura e na validação, separadas; reserva " + ("visível" if holdout else "fora")))
     if not cockpit:
         return data
     closed = table.closed.gt(0)
-    active = _activity(trades, values.index, period, table.closed)
+    active = _activity(trades, values.index, period, closed_table.closed)
     tails = [""] * len(table)
     for stage in STAGES:
         for side, mask in curation_evidence.tails(table.net, closed & stages.eq(stage)).items():
@@ -417,19 +478,23 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     price_bands = indicators.bollinger(frame.close, 20, 2.0)
     price = frame.assign(ema=indicators.ema(frame.close, 50),
                          upper=price_bands.upper, lower=price_bands.lower)[keep]
+    if native:
+        _native_context(m1, operations, members, native, point)
     data.update(
+        anchor=anchor, native_keys=list(native),
         price={key: _clean(price[key]) for key in ("open", "high", "low", "close", "ema", "upper", "lower")},
-        prior_index=list(map(int, values.index.get_indexer(prior_time))),
+        prior_index=list(map(int, previous_index)),
         groups=LANE_GROUPS, percent=[key for key in LANES if key in NORMALIZED],
         evidence=curation_evidence.evidence(table, scores, previous, stages, active, threshold, _spearman),
-        operations=curation_evidence.operations(trades, values.index, values.atr * values.price.abs() / 1e4,
-                                                prior_time, stages, period, visible_end, m1, point),
+        operations=operations,
     )
     window_trades = trades[trades.exit_time.ge(start) & trades.exit_time.lt(visible_end)]
     totals = window_trades.groupby("run_id").pnl.agg(["sum", "size"])
     data["instance_results"] = {ident: dict(net=float(row["sum"]), trades=int(row["size"]))
                                 for ident, row in totals.iterrows()}
     data["unplotted_trades"] = int((~window_trades.exit_time.dt.floor(period).isin(values.index)).sum())
+    if anchor == "entry":
+        data["anchor_excluded"] = int(window_trades.exit_time.lt(reserve).sum()) - sum(op["entry_sample"] for op in operations)
     return data
 
 
@@ -444,7 +509,8 @@ def choices(group, name=str):
                    for ident in group["experimental"]["members"]]
 
 
-def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=False, name=str, *, selected=()):
+def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=False, name=str, *, selected=(),
+          anchor="close", native=()):
     """O JSON da visão Curadoria do painel HTML, a partir do retrato do ativo já calculado (strategy_board)."""
     if entry.get("state") != "pronto":
         return {key: value for key, value in entry.items() if key in ("symbol", "state", "note")}
@@ -455,6 +521,11 @@ def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=F
     threshold = float(threshold)
     if not math.isfinite(threshold) or not 1 <= threshold <= 5:
         raise ValueError("O desvio vai de 1 a 5.")
+    if anchor not in ("entry", "close"):
+        raise ValueError("Use Entrada ou Fechamento como âncora.")
+    native = tuple(dict.fromkeys(native))
+    if len(native) > 4 or not set(native).issubset(LANES) or (native and anchor != "entry"):
+        raise ValueError("Seleção inválida de indicadores nativos para a hipótese de entrada.")
     keys = choices(group, name)
     valid = {"todos", "selecionados", *(key for key, _label in keys)}
     choice = choice if choice in valid else "carteira"
@@ -463,7 +534,7 @@ def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=F
     data = dict(times=[], members=[], instance_results={})
     if members:
         data = build(db, entry["symbol"], group, members, study_books(db, group, members), period=period,
-                     threshold=threshold, holdout=bool(holdout), cockpit=True)
+                     threshold=threshold, holdout=bool(holdout), cockpit=True, anchor=anchor, native=native)
     return dict(data, symbol=entry["symbol"], state="pronto", choice=choice,
                 choices=[dict(key=k, label=v) for k, v in keys],
                 available_instances=[instance(item, name) for item in pool],

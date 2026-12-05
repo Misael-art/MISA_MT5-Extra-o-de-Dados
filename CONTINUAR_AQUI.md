@@ -1,5 +1,16 @@
 # Retomar MT5X em um host limpo
 
+## 05/12/2026 — Âncoras e cenários da Curadoria
+
+A Curadoria separa diagnóstico de saída e simulação de entrada. O mapa mostra as duas etapas na mesma
+célula, inclui o tamanho da amostra e combina até dois desvios. A simulação oferece bloqueio, regime
+exclusivo e multiplicador de PnL de 1,5× por operação, com DD fechado, fator de lucro e candles únicos.
+Cada condição pode usar os candles do painel ou os da instância, fechados antes da ordem. A reserva
+continua fora da seleção de confluências e dos cenários.
+Verificação em Linux com SQLite controlado: a mesma condição de spread marcou zero operações na
+escala H4 e duas no M2, em um único candle de entrada. A conta do cenário foi conferida também
+para seleção exclusiva, multiplicação de PnL e fechamentos com o mesmo horário.
+
 ## 05/12/2026 — Instâncias da carteira por timeframe
 
 Na Curadoria, cada marca corresponde a robô, timeframe e preset. A carteira da campanha abre marcada e

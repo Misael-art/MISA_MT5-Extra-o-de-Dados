@@ -153,7 +153,7 @@ class PanelApp:
         return dict(result, symbols=available, updating=updating)
 
     def curation(self, symbol: Optional[str] = None, choice: Optional[str] = None, timeframe: str = "H4",
-                 threshold: str = "2", holdout: str = "0", *, selected=()) -> dict:
+                 threshold: str = "2", holdout: str = "0", *, selected=(), anchor="close", native=()) -> dict:
         """Curadoria do ativo sobre o mesmo retrato da visão Estratégias (calcula o retrato se ainda não houver)."""
         from ..laboratory import species_curation
         entry, available, updating = self._board_snapshot(symbol)
@@ -162,7 +162,8 @@ class PanelApp:
         names = self._names
         try:
             result = species_curation.panel(self.db, entry, choice, timeframe, threshold, holdout == "1",
-                                            lambda key: names.get(key, str(key).split(":", 1)[-1]), selected=selected)
+                                            lambda key: names.get(key, str(key).split(":", 1)[-1]),
+                                            selected=selected, anchor=anchor, native=native)
         except ValueError as error:
             return dict(symbols=available, symbol=entry["symbol"], state="erro", note=str(error))
         return dict(result, symbols=available, updating=updating)
@@ -459,7 +460,8 @@ def _handler(app: PanelApp, port_of: Callable[[], int]):
                 first = lambda name, default=None: (query.get(name) or [default])[0]
                 self._send(200, app.curation(first("symbol"), first("choice"), first("tf", "H4"),
                                              first("threshold", "2"), first("holdout", "0"),
-                                             selected=query.get("instance", ())))
+                                             selected=query.get("instance", ()), anchor=first("anchor", "close"),
+                                             native=query.get("native", ())))
             elif url.path == "/api/job":
                 self._send(200, {"job": app.job()})
             else:

@@ -4377,6 +4377,15 @@ continua como ponto de partida. Os totais dos livros são calculados pela janela
 da escala escolhida para o gráfico, e os fechamentos sem barra exibida são contabilizados à parte. A visão
 Estratégias mostra os membros dos cartões, suas quantidades e a contribuição do timeframe para a curva da carteira.
 
+**Âncoras e cenários de entrada.** Entrada atribui o PnL final ao candle de abertura quando abertura e fechamento
+pertencem à mesma etapa. Fechamento conserva o diagnóstico de saída. O mapa compara Procura e Validação em cada
+célula, com ocorrências, tamanho da cauda e destaque de consistência quando o viés tem pelo menos três ocorrências
+nas duas etapas. No painel vivo, uma célula t−1 na âncora Entrada abre a hipótese e Ctrl ou ⌘ combina duas
+condições. Cada condição usa o último candle completo na escala do painel ou no timeframe nativo (M1 a D1),
+com indicadores calculados a partir da mesma base M1. O cenário mostra bloqueio, seleção exclusiva ou PnL
+escalado em 1,5× nas operações correspondentes, junto com candles de entrada únicos, fator de lucro e drawdown
+fechado em moeda. É uma leitura dos livros, com a reserva fora da simulação.
+
 **Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
 executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
 (`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)

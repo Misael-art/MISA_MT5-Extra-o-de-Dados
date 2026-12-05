@@ -1,5 +1,5 @@
   // Curadoria do painel vivo: leitura descritiva dos fechamentos e simulação de hipóteses de entrada.
-  var CU = {data: null, form: null, symbol: "", choice: "carteira", memberIds: [], tf: "H4", threshold: "2", holdout: false,
+  var CU = {data: null, form: null, symbol: "", choice: "carteira", memberIds: [], tf: "H4", threshold: "2", holdout: false, anchor: "entry",
     focus: "", group: "Todas", preset: "essencial", scale: "normalized", cohort: "closed", phase: "search",
     lanes: null, pin: null, selection: null, hypothesis: null, scatter: "atr_ratio", anatomy: false,
     error: "", request: null, timer: 0, pickTimer: 0, listScroll: 0};
@@ -21,8 +21,12 @@
     CU.request = request;
     var deadline = setTimeout(function () { request.abort(); }, 45000);
     var path = "/api/curation?symbol=" + encodeURIComponent(CU.symbol) + "&choice=" + encodeURIComponent(CU.choice) +
-      "&tf=" + CU.tf + "&threshold=" + encodeURIComponent(CU.threshold) + "&holdout=" + (CU.holdout ? "1" : "0");
+      "&tf=" + CU.tf + "&threshold=" + encodeURIComponent(CU.threshold) + "&holdout=" + (CU.holdout ? "1" : "0") +
+      "&anchor=" + CU.anchor;
     if (CU.choice === "selecionados") CU.memberIds.forEach(function (id) { path += "&instance=" + encodeURIComponent(id); });
+    if (CU.hypothesis) cuRuleKeys(CU.hypothesis).forEach(function (key, i) {
+      if (CU.hypothesis.scales[i] === "native") path += "&native=" + encodeURIComponent(key);
+    });
     api("GET", path, null, request.signal).then(function (r) {
       if (CU.request !== request) return;
       CU.error = r.ok ? "" : (r.data.error || "Não foi possível ler a curadoria.");
@@ -43,26 +47,32 @@
   }
 
   function cuRender() {
-    var current = document.activeElement, key = current && current.dataset.cuPick;
+    var current = document.activeElement;
+    var key = current && (current.dataset.cuPick || current.dataset.cuSignal);
     var list = document.querySelector(".cu-instance-list");
+    var heat = document.querySelector(".cu-heat-scroll");
+    var heatScroll = heat && [heat.scrollLeft, heat.scrollTop];
     if (list) CU.listScroll = list.scrollTop;
     render();
     list = document.querySelector(".cu-instance-list");
     if (list) list.scrollTop = CU.listScroll;
+    heat = document.querySelector(".cu-heat-scroll");
+    if (heat && heatScroll) heat.scrollTo(heatScroll[0], heatScroll[1]);
     if (key) {
-      var replacement = Array.from(document.querySelectorAll("[data-cu-pick]")).find(function (node) {
-        return node.dataset.cuPick === key;
+      var replacement = Array.from(document.querySelectorAll("[data-cu-pick], [data-cu-signal]")).find(function (node) {
+        return node.dataset.cuPick === key || node.dataset.cuSignal === key;
       });
       if (replacement) replacement.focus({preventScroll: true});
     }
   }
 
-  function cuReload() {
+  function cuReload(keepRule) {
     clearTimeout(CU.timer);
     clearTimeout(CU.pickTimer); CU.pickTimer = 0;
     if (CU.request) CU.request.abort();
     CU.request = null;
-    CU.data = CU.pin = CU.selection = CU.hypothesis = null;
+    CU.data = CU.pin = null;
+    if (keepRule !== true) CU.selection = CU.hypothesis = null;
     CU.error = ""; cuRender();
   }
 
@@ -188,9 +198,9 @@
     if (!CU.selection) return true;
     if (CU.selection.indices) return CU.selection.indices.has(index);
     var sel = CU.selection;
-    if (D.stages[index] !== sel.phase || !cuInCohort(D, index)) return false;
+    if ((sel.phase && D.stages[index] !== sel.phase) || D.stages[index] === "holdout" || !cuInCohort(D, index)) return false;
     return sel.clauses.every(function (c) {
-      return cuPolarity(lanes[c[0]][sel.timing === "before" ? "before" : "score"][index], c[1], D.threshold);
+      return cuPolarity(lanes[c[0]][c[2] === "before" ? "before" : "score"][index], c[1], D.threshold);
     });
   }
 
@@ -198,7 +208,8 @@
     if (!grid) return;
     grid.querySelectorAll(".cu-period-on").forEach(function (node) { node.classList.remove("cu-period-on"); });
     if (index == null) return;
-    grid.querySelectorAll('[data-cu-entry="' + index + '"], [data-cu-exit="' + index + '"]').forEach(function (node) {
+    var axis = D.anchor === "entry" ? "entry" : "exit";
+    grid.querySelectorAll('[data-cu-' + axis + '="' + index + '"]').forEach(function (node) {
       node.classList.add("cu-period-on");
     });
     grid.querySelectorAll("[data-cu-signal]").forEach(function (node) {
@@ -212,7 +223,8 @@
   function cuChart(D, lanes, shown) {
     var width = 1080, left = 76, right = 14, top = 8, plot = width - left - right;
     var unit = CU.choice === "vencedores" || CU.choice === "perdedores" ? " testes" : " instâncias";
-    var rows = [{key: "result", label: "Resultado líquido · " + D.selected_instances.length + unit + " · " +
+    var anchorLabel = D.anchor === "entry" ? "Resultado por entrada" : "Resultado por fechamento";
+    var rows = [{key: "result", label: anchorLabel + " · " + D.selected_instances.length + unit + " · " +
       cuCount(D.result.wins) + " acertos · " + cuCount(D.result.losses) +
       " perdas", values: D.result.net, height: 93}];
     shown.forEach(function (lane) {
@@ -239,6 +251,7 @@
       var bounds = cuBounds(series, row.key === "result"), lower = bounds[0], upper = bounds[1];
       var y = function (v) { return lo - 5 - (v - lower) / (upper - lower) * (row.height - 26); };
       var layer = cuSvg(svg, "g", {});
+      row.layer = layer;
       cuSvg(layer, "rect", {x: left, y: hi, width: plot, height: row.height, fill: "var(--bg)", stroke: "var(--line)", rx: 3});
       if (row.flags) {
         if (row.key !== "price") {
@@ -293,9 +306,10 @@
     var boxes = cuSvg(guide, "path", {fill: "none", "stroke-width": 1.15, stroke: "var(--text)"});
     var current = CU.pin;
     function inspect(i) {
-      if (i !== current) cuTimelineLinks(svg.closest(".cu-grid"), D, lanes, i);
+      if (i !== current) cuTimelineLinks(svg.closest("#view"), D, lanes, i);
       current = i;
       if (i == null) {
+        rows.forEach(function (row) { row.layer.style.opacity = ""; });
         guide.style.display = "none";
         detail.textContent = "Passe o cursor sobre um período. Clique ou use Enter para fixar a guia; use ← e → para navegar.";
         return;
@@ -304,6 +318,9 @@
       marker.setAttribute("x1", x(i)); marker.setAttribute("x2", x(i));
       var d = "", signals = [];
       rows.slice(1).forEach(function (row) {
+        var related = [row.before[i], row.score[i]].some(function (v) { return v != null && Math.abs(v) >= D.threshold; });
+        var extreme = D.result.tails[i] || D.result.flags[i];
+        row.layer.style.opacity = CU.pin === i && extreme && row.key !== "price" && !related ? ".2" : "";
         [["t−1", row.before[i], D.prior_index[i]], ["t", row.score[i], i]].forEach(function (signal) {
           if (signal[1] == null || Math.abs(signal[1]) < D.threshold) return;
           var sign = signal[1] > 0 ? "+" : "−";
@@ -346,30 +363,59 @@
     return stat.lift == null ? "—" : cuShow(stat.lift) + "×";
   }
 
+  function cuBias(stats, minimum) {
+    var gain = stats.gain.lift || 0, loss = stats.loss.lift || 0;
+    if (gain > Math.max(1, loss) && stats.gain.hits >= minimum) return "gain";
+    if (loss > Math.max(1, gain) && stats.loss.hits >= minimum) return "loss";
+    return "";
+  }
+
+  function cuHasClause(clauses, selected) {
+    return clauses.findIndex(function (clause) {
+      return clause.every(function (value, i) { return value === selected[i]; });
+    });
+  }
+
   function cuHeatmap(D, evidence, shown) {
     var body = shown.map(function (lane) {
       return el("tr", {}, [el("th", {scope: "row", text: lane.label})].concat(CU_SLOTS.map(function (slot) {
-        var stats = evidence.rows[lane.key][CU.phase][slot[0]][slot[1]];
-        var gain = stats.gain, loss = stats.loss;
-        var color = gain.lift === loss.lift ? "" : (gain.lift || 0) > (loss.lift || 0) ? "cu-gain" : "cu-loss";
-        var on = CU.selection && CU.selection.phase === CU.phase && CU.selection.timing === slot[0] &&
-          CU.selection.clauses.length === 1 && CU.selection.clauses[0][0] === lane.key && CU.selection.clauses[0][1] === slot[1];
-        var title = "Ganhos: " + gain.hits + "/" + gain.tail + " · perdas: " + loss.hits + "/" + loss.tail +
-          " · " + gain.events + " desvios em " + gain.n + " períodos com dados";
-        var button = cuButton("↑ " + cuLift(gain) + "  ↓ " + cuLift(loss), function () {
-          CU.selection = on ? null : {phase: CU.phase, timing: slot[0], clauses: [[lane.key, slot[1]]]};
-          render();
-        }, !!on, title);
+        var clause = [lane.key, slot[1], slot[0]];
+        var clauses = (CU.selection && CU.selection.clauses) || [];
+        var selected = cuHasClause(clauses, clause);
+        var p = evidence.rows[lane.key].search[slot[0]][slot[1]];
+        var v = evidence.rows[lane.key].validation[slot[0]][slot[1]];
+        var consistent = cuBias(p, 3) && cuBias(p, 3) === cuBias(v, 3);
+        var button = el("button", {type: "button", "class": "btn" + (consistent ? " cu-consistent" : ""),
+          "aria-pressed": String(selected >= 0), title: consistent ? "Mesmo viés e três ou mais ocorrências nas duas etapas" : lane.hint});
+        [["P", p], ["V", v]].forEach(function (pair) {
+          var stats = pair[1], bias = cuBias(stats, 0);
+          var tone = bias ? " cu-" + bias + (stats[bias].hits < 3 ? " cu-sparse" : "") : "";
+          var line = el("span", {"class": "cu-stage-signal" + tone}, [el("b", {text: pair[0]})]);
+          [["↑", stats.gain], ["↓", stats.loss]].forEach(function (item) {
+            var stats = item[1];
+            line.appendChild(el("span", {text: item[0] + " " + cuLift(stats) + " (" + stats.hits + "/" + stats.tail + ")"}));
+          });
+          button.appendChild(line);
+        });
+        button.addEventListener("click", function (event) {
+          var combined = event.ctrlKey || event.metaKey;
+          var next = combined
+            ? (selected >= 0 ? clauses.filter(function (_c, i) { return i !== selected; }) : clauses.slice(-1).concat([clause]))
+            : (selected >= 0 && clauses.length === 1 ? [] : [clause]);
+          cuSelectHypothesis(next.length ? {clauses: next} : null);
+        });
         button.dataset.cuSignal = [lane.key, slot[0], slot[1]].join("/");
-        return el("td", {"class": color}, [button]);
+        return el("td", {}, [button]);
       })));
     });
     var headers = ["Indicador", "−σ t−1", "+σ t−1", "−σ t", "+σ t"].map(function (text) { return el("th", {scope: "col", text: text}); });
+    var lead = el("p", {"class": "hint", text: "P · Procura. V · Validação. ↑ ganho e ↓ perda mostram frequência e ocorrências nos extremos. Fundo suave indica menos de 3 ocorrências. A borda dourada indica o mesmo viés com pelo menos 3 ocorrências em cada etapa. Use Ctrl ou ⌘ para combinar duas células."});
+    if (CU.hypothesis) lead.appendChild(cuButton("Ver hipótese", function () {
+      document.getElementById("cu-hypothesis").scrollIntoView({block: "start"});
+    }));
     return el("section", {"class": "card sb-section"}, [
       el("h2", {text: "Assinatura dos extremos"}),
-      el("div", {"class": "sb-modes"}, [sbSelect("Etapa em destaque", [["search", "Procura"], ["validation", "Validação"]], CU.phase,
-        function (phase) { CU.phase = phase; CU.selection = null; render(); })]),
-      el("p", {"class": "hint", text: "↑ ganho e ↓ perda. A frequência nos extremos é comparada à frequência entre períodos com dados na etapa."}),
+      lead,
       el("div", {"class": "scroll cu-heat-scroll"}, [el("table", {"class": "cu-heat"}, [el("thead", {}, [el("tr", {}, headers)]), el("tbody", {}, body)])])
     ]);
   }
@@ -377,11 +423,14 @@
   function cuScatter(D, lanes, execution) {
     var yLane = lanes[CU.scatter];
     var points = D.operations.filter(function (op) { return op.eligible && D.stages[op.entry] === CU.phase; }).map(function (op) {
-      return {op: op, x: execution ? op.mae_atr : lanes.chop.values[op.previous], y: execution ? op.mfe_atr : yLane.values[op.previous]};
+      return {op: op, x: execution ? op.mae_atr : lanes.chop.before_value[op.entry],
+        y: execution ? op.mfe_atr : yLane.before_value[op.entry]};
     }).filter(function (p) { return p.x != null && p.y != null; });
     var title = execution ? "Excursões por operação" : "Mapa de regime na entrada";
     var panel = el("section", {"class": "card sb-section"}, [el("h2", {text: title})]);
-    if (!execution) panel.appendChild(el("div", {"class": "sb-modes"}, [sbSelect("Eixo vertical",
+    if (!execution) panel.appendChild(el("div", {"class": "sb-modes"}, [sbSelect("Etapa dos gráficos",
+      [["search", "Procura"], ["validation", "Validação"]], CU.phase,
+      function (phase) { CU.phase = phase; render(); }), sbSelect("Eixo vertical",
       [["atr_ratio", "ATR 7 ÷ ATR 50"], ["spread_atr", "Spread ÷ ATR"], ["rvol", "Volume relativo"]], CU.scatter,
       function (key) { CU.scatter = key; render(); })]));
     if (!points.length) {
@@ -446,15 +495,16 @@
                   scale[0] + (hi - from) / (to - from) * (scale[1] - scale[0])];
         };
         var xr = bounds(minX, maxX, left, right, xb), yr = bounds(maxY, minY, bottom, top, yb);
-        CU.selection = {indices: new Set(inside.map(function (p) { return p.op.entry; })), phase: CU.phase,
-          label: title + " · " + inside.length + " operações", range: execution ? null : {x: xr, y: yr, key: CU.scatter}};
-        render();
+        cuSelectHypothesis({indices: new Set(inside.map(function (p) {
+          return CU.anchor === "entry" ? p.op.entry : p.op.exit;
+        })), phase: CU.phase, label: title + " · " + inside.length + " operações",
+          range: execution ? null : {x: xr, y: yr, key: CU.scatter}});
       }
       start = end = null; box.setAttribute("width", 0);
     });
     panel.appendChild(svg);
     panel.appendChild(el("p", {"class": "hint", text: points.length + " operações com dados em " + CU_PHASES[CU.phase] +
-      " · verde: lucro · vermelho: prejuízo · arraste para destacar as entradas na linha do tempo."}));
+      " · verde: lucro · vermelho: prejuízo · arraste para destacar as operações na linha do tempo."}));
     if (execution) panel.appendChild(el("p", {"class": "hint", text: "Fonte no ponto: livro ou envelope M1 durante a operação, com ask estimado pelo spread nas vendas."}));
     return panel;
   }
@@ -463,59 +513,129 @@
     return clauses.map(function (c) { return lanes[c[0]].label + (c[1] === "upper" ? " +σ" : " −σ"); }).join(" + ");
   }
 
+  function cuSelectHypothesis(selection) {
+    CU.selection = selection;
+    CU.hypothesis = null;
+    if (selection && CU.anchor === "entry" &&
+        (selection.range || (selection.clauses && selection.clauses.every(function (c) { return c[2] === "before"; })))) {
+      CU.hypothesis = {clauses: selection.clauses, range: selection.range, mode: "block", scales: ["panel", "panel"]};
+    }
+    cuRender();
+  }
+
+  function cuRuleKeys(rule) {
+    return rule.clauses ? rule.clauses.map(function (c) { return c[0]; }) : ["chop", rule.range.key];
+  }
+
+  function cuAssess(rule, D, lanes, op) {
+    var keys = cuRuleKeys(rule);
+    var bits = keys.map(function (key, i) {
+      var useNative = rule.scales[i] === "native";
+      if (!useNative && !op.panel_ready) return null;
+      var native = op.native && op.native[key];
+      var value = useNative ? native && native[rule.clauses ? "score" : "value"] :
+        lanes[key][rule.clauses ? "before" : "before_value"][op.entry];
+      if (value == null) return null;
+      if (rule.clauses) return cuPolarity(value, rule.clauses[i][1], D.threshold);
+      var bounds = i ? rule.range.y : rule.range.x;
+      return value >= bounds[0] && value <= bounds[1];
+    });
+    if (bits.includes(false)) return false;
+    return bits.includes(null) ? null : true;
+  }
+
+  function cuScenarioStats(rule, D, lanes, phase) {
+    var stats = {net: 0, after: 0, changed: 0, missing: 0, gains: 0, losses: 0, n: 0, outside: 0,
+      grossGain: 0, grossLoss: 0, afterGain: 0, afterLoss: 0};
+    var candles = new Set(), exits = new Map();
+    D.operations.forEach(function (op) {
+      if (D.stages[op.exit] !== phase) return;
+      if (!op.entry_sample) { stats.outside++; return; }
+      var matches = cuAssess(rule, D, lanes, op);
+      if (matches === null) stats.missing++;
+      var factor = rule.mode === "only" ? Number(matches === true) :
+        matches === true ? (rule.mode === "size" ? 1.5 : 0) : 1;
+      var adjusted = op.pnl * factor;
+      stats.net += op.pnl; stats.after += adjusted; stats.n++;
+      stats.grossGain += Math.max(0, op.pnl); stats.grossLoss += Math.max(0, -op.pnl);
+      stats.afterGain += Math.max(0, adjusted); stats.afterLoss += Math.max(0, -adjusted);
+      if (factor !== 1) {
+        stats.changed++; candles.add(op.entry);
+        if (factor === 0) {
+          stats.gains += Math.max(0, op.pnl); stats.losses += Math.max(0, -op.pnl);
+        }
+      }
+      // Fechamentos simultâneos entram juntos para que a ordem do arquivo não mude o drawdown.
+      var pair = exits.get(op.exit_time) || [0, 0];
+      pair[0] += op.pnl; pair[1] += adjusted;
+      exits.set(op.exit_time, pair);
+    });
+    var paths = [[0], [0]], top = [0, 0], drawdown = [0, 0];
+    exits.forEach(function (pair) {
+      pair.forEach(function (v, i) {
+        var next = paths[i][paths[i].length - 1] + v;
+        paths[i].push(next);
+        top[i] = Math.max(top[i], next);
+        drawdown[i] = Math.max(drawdown[i], top[i] - next);
+      });
+    });
+    stats.candles = candles.size;
+    stats.paths = paths;
+    stats.drawdown = drawdown;
+    return stats;
+  }
+
+  function cuProfitFactor(gain, loss) {
+    if (loss) return cuShow(gain / loss);
+    return gain ? "∞" : "—";
+  }
+
   function cuHypothesis(D, lanes) {
     var sel = CU.selection, rule = CU.hypothesis;
     if (!sel && !rule) return null;
-    var card = el("section", {"class": "card sb-section cu-analysis"}, [el("h2", {text: "Hipótese de entrada"})]);
+    var card = el("section", {"class": "card sb-section cu-analysis", id: "cu-hypothesis"}, [el("h2", {text: "Hipótese de entrada"})]);
     var actions = el("div", {"class": "sb-modes"});
     if (sel) {
       var matches = sel.indices ? sel.indices.size : D.times.filter(function (_t, i) { return cuPattern(D, lanes, i); }).length;
-      var title = sel.label || cuDescribe(sel.clauses, lanes) + " · " + (sel.timing === "before" ? "t−1 do fechamento" : "no fechamento");
+      var title = sel.label || cuDescribe(sel.clauses, lanes);
       actions.appendChild(el("span", {text: title + " · " + matches + " períodos destacados"}));
-      if (sel.clauses || sel.range) actions.appendChild(cuButton("Simular bloqueio antes da entrada", function () {
-        CU.hypothesis = sel; render();
-      }));
       actions.appendChild(cuButton("Limpar destaque", function () { CU.selection = null; render(); }));
     }
     if (rule) actions.appendChild(cuButton("Limpar simulação", function () { CU.hypothesis = null; render(); }));
     card.appendChild(actions);
-    if (!rule) return card;
+    if (!rule) {
+      card.appendChild(el("p", {"class": "hint", text: "Para simular uma regra de entrada, use a âncora Entrada e selecione condições t−1 ou uma região do mapa de regime."}));
+      return card;
+    }
+    var controls = [sbSelect("Ação da hipótese", [["block", "Bloquear entrada"], ["only", "Operar apenas neste regime"],
+      ["size", "Simular lote 1,5×"]], rule.mode, function (v) { rule.mode = v; render(); })];
+    cuRuleKeys(rule).forEach(function (key, i) {
+      controls.push(sbSelect("Escala · " + lanes[key].label,
+        [["panel", "Timeframe do painel (" + D.timeframe + ")"], ["native", "Timeframe nativo da instância"]],
+        rule.scales[i], function (v) {
+          rule.scales[i] = v;
+          if (v === "native" && !D.native_keys.includes(key)) cuReload(true);
+          else render();
+        }));
+    });
+    card.appendChild(el("div", {"class": "sb-modes"}, controls));
     var ruleText = rule.clauses ? cuDescribe(rule.clauses, lanes) + " · limiar " + cuShow(D.threshold, 1) + "σ" :
       "Choppiness " + rule.range.x.map(function (v) { return cuShow(v, 2); }).join(" a ") + " · " +
       lanes[rule.range.key].label + " " + rule.range.y.map(function (v) { return cuShow(v, 2); }).join(" a ");
-    var inRange = function (value, bounds) { return value != null && value >= bounds[0] && value <= bounds[1]; };
-    function assess(op) {
-      var i = op.previous;
-      if (rule.clauses) {
-        if (rule.clauses.some(function (c) { return lanes[c[0]].score[i] == null; })) return null;
-        return rule.clauses.every(function (c) { return cuPolarity(lanes[c[0]].score[i], c[1], D.threshold); });
-      }
-      var a = lanes.chop.values[i], b = lanes[rule.range.key].values[i];
-      if (a == null || b == null) return null;
-      return inRange(a, rule.range.x) && inRange(b, rule.range.y);
-    }
     var curves = [];
     var rows = ["search", "validation"].map(function (phase) {
-      var stats = {net: 0, after: 0, rejected: 0, missing: 0, gains: 0, losses: 0, n: 0, outside: 0};
-      var baseline = [0], scenario = [0];
-      D.operations.forEach(function (op) {
-        if (D.stages[op.exit] !== phase) return;
-        if (!op.eligible) { stats.outside++; return; }
-        var blocked = assess(op);
-        stats.net += op.pnl; stats.n++;
-        if (blocked === null) stats.missing++;
-        if (blocked) {
-          stats.rejected++;
-          if (op.pnl > 0) stats.gains += op.pnl; else stats.losses -= op.pnl;
-        } else stats.after += op.pnl;
-        baseline.push(stats.net); scenario.push(stats.after);
-      });
-      if (stats.n) curves.push(cuScenarioCurve(phase, baseline, scenario));
-      return el("tr", {}, [CU_PHASES[phase], stats.n, stats.rejected, stats.missing, stats.outside,
-        stats.n ? cuShow(stats.net) : "—", stats.n ? cuShow(stats.after) : "—", cuShow(stats.gains), cuShow(stats.losses)]
+      var stats = cuScenarioStats(rule, D, lanes, phase);
+      if (stats.n) curves.push(cuScenarioCurve(phase, stats.paths[0], stats.paths[1]));
+      var drawdown = stats.n ? stats.drawdown.map(function (v) { return cuShow(v); }).join(" → ") : "—";
+      var factor = stats.n ? cuProfitFactor(stats.grossGain, stats.grossLoss) + " → " +
+        cuProfitFactor(stats.afterGain, stats.afterLoss) : "—";
+      return el("tr", {}, [CU_PHASES[phase], stats.n, stats.changed, stats.candles, stats.missing, stats.outside,
+        stats.n ? cuShow(stats.net) : "—", stats.n ? cuShow(stats.after) : "—", drawdown, factor,
+        cuShow(stats.gains), cuShow(stats.losses)]
         .map(function (text, i) { return el(i ? "td" : "th", {text: String(text), "class": i ? "num" : ""}); }));
     });
-    var columns = ["Etapa", "Operações", "Bloqueadas", "Sem indicador", "Fora da amostra", "Original", "Simulado", "Ganhos retirados", "Perdas retiradas"];
+    var columns = ["Etapa", "Operações", rule.mode === "size" ? "Redimensionadas" : "Bloqueadas", "Candles únicos",
+      "Sem indicador", "Fora da amostra", "Original", "Simulado", "DD máx. fechado", "Profit Factor", "Ganhos retirados", "Perdas retiradas"];
     card.appendChild(el("p", {"class": "hint", text: ruleText + " · aplicado ao último candle completo antes de cada entrada."}));
     card.appendChild(el("div", {"class": "scroll"}, [el("table", {}, [
       el("thead", {}, [el("tr", {}, columns.map(function (t) { return el("th", {scope: "col", text: t}); }))]), el("tbody", {}, rows)])]));
@@ -523,7 +643,13 @@
       card.appendChild(el("div", {"class": "cu-curves"}, curves));
       card.appendChild(el("p", {"class": "hint", text: "PnL líquido acumulado por ordem de fechamento. Cinza tracejado: original. Azul: simulado."}));
     }
-    card.appendChild(el("p", {"class": "hint", text: "Operações sem indicador permanecem no cenário. Fora da amostra inclui fechamentos sem entrada vinculada, sem candle anterior ou com mudança de etapa. A conta usa o PnL líquido original das operações e não refaz exposição, capital, custos ou execução."}));
+    card.appendChild(el("p", {"class": "hint", text: "Candles únicos conta uma vez cada candle de entrada afetado em " + D.timeframe +
+      ". DD e Profit Factor mostram original → simulado. O DD mede a queda do PnL fechado na moeda do livro."}));
+    var missing = rule.mode === "only" ? "Operar apenas neste regime exige condições observáveis e satisfeitas." :
+      "Operações com condição indeterminada mantêm seu PnL.";
+    var sizing = rule.mode === "size" ? " O lote 1,5× multiplica o PnL líquido das operações correspondentes por 1,5." : "";
+    card.appendChild(el("p", {"class": "hint", text: missing + sizing +
+      " O cenário usa os livros registrados, sem refazer exposição, custos ou execução. Séries nativas usam M1 a D1 conforme a instância."}));
     return card;
   }
 
@@ -562,7 +688,7 @@
         " · " + (pair.side === "gain" ? "Ganhos" : "Perdas");
       return el("div", {"class": "cu-pair"}, [el("strong", {text: label}), el("span", {text: texts.join(" · ")}),
         cuButton("Destacar", function () {
-          CU.selection = {phase: CU.phase, timing: pair.timing, clauses: pair.clauses}; render();
+          cuSelectHypothesis({clauses: pair.clauses.map(function (c) { return [c[0], c[1], pair.timing]; })});
         })]);
     });
     card.appendChild(el("p", {"class": "hint", text: pairs.length ? "Confluências priorizadas na Procura, com pelo menos três extremos em comum." :
@@ -649,7 +775,7 @@
       ? "Comparação de testes. O mesmo robô e timeframe pode aparecer com presets diferentes. Marque uma linha para montar uma carteira por instâncias."
       : "Cada linha corresponde a um robô aplicado no gráfico do timeframe indicado, com o preset do teste. O resultado soma os fechamentos da janela e o agrupamento do gráfico só muda a leitura."}));
     if (D && D.unplotted_trades) panel.appendChild(el("p", {"class": "hint", text: cuClosings(D.unplotted_trades) +
-      " sem barra exibida nesta escala · líquido no gráfico " + cuShow(cuCount(D.result.net)) + "."}));
+      " sem barra de fechamento exibida nesta escala."}));
 
     function checkbox(label, key, checked, partial, change) {
       var box = el("input", {type: "checkbox", "data-cu-pick": key});
@@ -717,6 +843,8 @@
       bar.appendChild(sbSelect("Estudar", modes, CU.choice, function (v) { CU.choice = v; cuReload(); }));
       bar.appendChild(sbSelect("Agrupar gráfico em", [["D1", "D1"], ["H4", "H4"], ["H1", "H1"]], CU.tf,
         function (v) { CU.tf = v; cuReload(); }));
+      bar.appendChild(sbSelect("Ancorar eventos em", [["entry", "Entrada"], ["close", "Fechamento"]], CU.anchor,
+        function (v) { CU.anchor = v; cuReload(); }));
       bar.appendChild(sbSelect("Desvio a partir de", ["1.5", "2", "2.5", "3", "4"].map(function (v) {
         return [v, num(Number(v), 1) + " σ"];
       }), CU.threshold, function (v) { CU.threshold = v; cuReload(); }));
@@ -748,7 +876,8 @@
     }
     var lanes = Object.fromEntries(D.lanes.map(function (lane) { return [lane.key, lane]; }));
     var evidence = D.evidence[CU.cohort];
-    var summary = el("div", {"class": "cu-summary"}, [sbSelect("Amostra estatística", CU_MODES, CU.cohort, function (v) {
+    var cohorts = CU.anchor === "entry" ? [["closed", "Com entrada comparável"]].concat(CU_MODES.slice(1)) : CU_MODES;
+    var summary = el("div", {"class": "cu-summary"}, [sbSelect("Amostra estatística", cohorts, CU.cohort, function (v) {
       CU.cohort = v; CU.selection = null; render();
     })].concat(["search", "validation"].map(function (phase) {
       var s = evidence.stages[phase];
@@ -757,7 +886,15 @@
         el("small", {text: s.gain + " extremos de ganho · " + s.loss + " de perda"})]);
     })));
     root.appendChild(summary);
+    root.appendChild(el("p", {"class": "hint", text: D.anchor === "entry"
+      ? "Entrada atribui o resultado fechado ao candle da entrada, para operações que abriram e fecharam na mesma etapa. Só t−1 representa informação disponível antes da ordem."
+      : "Fechamento atribui o resultado ao candle da saída. Esta âncora serve para diagnosticar a gestão da operação."}));
+    if (D.anchor_excluded) root.appendChild(el("p", {"class": "hint", text: cuClosings(D.anchor_excluded) +
+      " de Procura ou Validação ficaram fora da leitura por entrada."}));
+    var group = CU.group === "Todas" ? D.lanes : D.groups[CU.group].map(function (k) { return lanes[k]; });
+    var available = group.filter(function (l) { return CU.scale === "raw" || !["spread", "volume"].includes(l.key); });
     root.appendChild(cuPairs(evidence, lanes));
+    root.appendChild(cuHeatmap(D, evidence, CU.focus ? [lanes[CU.focus]] : available));
     var hypothesis = cuHypothesis(D, lanes);
     if (hypothesis) root.appendChild(hypothesis);
     var panel = el("section", {"class": "card sb-section cu-timeline-card"}, [el("h2", {text: "Linha do tempo"})]);
@@ -772,10 +909,8 @@
     ]);
     if (CU.focus) controls.appendChild(cuButton("Limpar foco", function () { CU.focus = ""; render(); }));
     panel.appendChild(controls);
-    var group = CU.group === "Todas" ? D.lanes : D.groups[CU.group].map(function (k) { return lanes[k]; });
     var selected = CU.preset === "custom" ? (CU.lanes || CU_PRESETS.essencial) :
       (CU.group === "Todas" ? CU_PRESETS[CU.preset] : group.map(function (l) { return l.key; }));
-    var available = group.filter(function (l) { return CU.scale === "raw" || !["spread", "volume"].includes(l.key); });
     var chips = el("details", {"class": "cu-lane-picker"}, [el("summary", {text: "Escolher faixas"})]);
     var toggles = el("div", {"class": "sb-modes"});
     available.forEach(function (lane) {
@@ -792,7 +927,24 @@
     var shown = CU.focus ? [lanes[CU.focus]] : D.lanes.filter(function (lane) {
       return inspected.includes(lane.key) || (available.includes(lane) && selected.includes(lane.key));
     });
+    var folded = {constant: [], missing: []};
+    shown = shown.filter(function (lane) {
+      if (lane.key === "price") return true;
+      var valid = lane.values.filter(function (v) { return v != null; });
+      if (valid.length < 2) { folded.missing.push(lane.label); return false; }
+      var first = valid[0], tolerance = Math.max(1e-9, Math.abs(first)) * 1e-9;
+      if (valid.every(function (v) { return Math.abs(v - first) <= tolerance; })) {
+        folded.constant.push(lane.label); return false;
+      }
+      return true;
+    });
     panel.appendChild(cuChart(D, lanes, shown));
+    if (folded.constant.length || folded.missing.length) {
+      var reasons = [];
+      if (folded.constant.length) reasons.push("Sem variação no período · " + folded.constant.join(", "));
+      if (folded.missing.length) reasons.push("Dados insuficientes · " + folded.missing.join(", "));
+      panel.appendChild(el("p", {"class": "hint", text: reasons.join(" | ")}));
+    }
     panel.appendChild(el("div", {"class": "cu-legend"}, [["gain", "Ganho extremo"], ["loss", "Perda extrema"],
       ["upper", "+σ acima"], ["lower", "−σ abaixo"]].map(function (item) {
       var node = el("span", {text: item[1]});
@@ -805,10 +957,9 @@
       " períodos · quadrado no resultado: desvio robusto · faixa cinza: intervalo interquartil anterior. " + D.basis +
       ". Volume e spread por horário usam a referência dos últimos 30 dias no relógio da corretora."}));
     var cockpit = el("div", {"class": "cu-grid"}, [panel]);
-    var sidebar = el("aside", {}, [cuHeatmap(D, evidence, CU.focus ? shown : available),
-      cuScatter(D, lanes, false), cuScatter(D, lanes, true)]);
+    var sidebar = el("aside", {}, [cuScatter(D, lanes, false), cuScatter(D, lanes, true)]);
     cockpit.appendChild(sidebar);
     root.appendChild(cockpit);
-    cuTimelineLinks(cockpit, D, lanes, CU.pin);
+    cuTimelineLinks(root, D, lanes, CU.pin);
     root.appendChild(cuTable(D, evidence));
   }

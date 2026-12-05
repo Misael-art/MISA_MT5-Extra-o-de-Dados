@@ -155,15 +155,25 @@ tr.cu-hit td { font-weight: 600; background: color-mix(in srgb, var(--accent) 10
 .cu-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px;
   border-radius: 2px; background: var(--key); }
 .cu-heat-scroll { max-height: 446px; overflow: auto; }
-.cu-heat { font-size: 12px; }
+.cu-heat { font-size: 12px; min-width: 790px; }
 .cu-heat th[scope="col"] { position: sticky; top: 0; background: var(--surface); z-index: 1; white-space: nowrap; }
 .cu-heat th, .cu-heat td { padding: 4px; }
-.cu-heat .btn { width: 100%; padding: 3px; font-size: 11px; white-space: nowrap; background: transparent; }
-.cu-heat .btn.primary { background: var(--accent); }
+.cu-heat .btn { display: grid; gap: 2px; width: 100%; padding: 3px; font-size: 11px; white-space: nowrap; background: transparent; }
+.cu-heat .btn[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -1px; }
+.cu-heat .cu-consistent { border: 1px solid var(--few); }
+.cu-heat-scroll .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.cu-heat-scroll .cu-consistent:focus-visible { outline-offset: 1px; }
+#view .hint .btn { margin-left: 8px; }
+.cu-stage-signal { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; padding: 2px 4px;
+  border-radius: 3px; font-variant-numeric: tabular-nums; }
+.cu-stage-signal.cu-gain.cu-sparse { background: color-mix(in srgb, var(--ok-bg) 38%, var(--surface)); }
+.cu-stage-signal.cu-loss.cu-sparse { background: color-mix(in srgb, var(--bad-bg) 38%, var(--surface)); }
 .cu-heat .cu-period-on { box-shadow: inset 0 0 0 1px var(--text); }
 .cu-scatter .cu-period-on { stroke: var(--text); stroke-width: 2; fill-opacity: 1; }
 .cu-gain { background: var(--ok-bg); } .cu-loss { background: var(--bad-bg); }
 .cu-analysis td, .cu-analysis th { font-size: 13px; }
+#cu-hypothesis thead th { white-space: normal; }
+.cu-curves svg { max-height: 145px; }
 .cu-relations .btn { font-size: 12px; text-align: left; width: 100%; }
 .cu-relations th { min-width: 72px; }
 .cu-lifts { min-width: 112px; white-space: nowrap; font-variant-numeric: tabular-nums; }

@@ -91,6 +91,8 @@ def test_panel_serves_the_curation_view(env):
         curation.panel(_M1(), entry, threshold="9")
     with pytest.raises(ValueError, match="H1, H4 ou D1"):
         curation.panel(_M1(), entry, timeframe="M5")
+    with pytest.raises(ValueError, match="indicadores nativos"):
+        curation.panel(object(), entry, native=["spread"], anchor="close")
 
 
 def test_instances_keep_one_preset_per_robot_and_timeframe_in_the_checklist():
@@ -154,6 +156,39 @@ def test_market_indicators_normalize_price_and_compare_only_previous_sessions():
     for key in ("atr_ratio", "spread_atr", "bb_position", "ema_slope", "di_balance", "donchian"):
         assert np.allclose(properties[key], translated[key], equal_nan=True)
     assert curation.lanes(frame).spread_atr.isna().all()
+
+
+def test_entry_anchor_and_native_context_follow_the_order_time():
+    group = _group()
+    group["candidates"][0]["timeframe"] = "M1"
+    times = pd.date_range("2026-08-01", "2026-08-04 23:59", freq="min")
+    prev = pd.Timestamp("2026-08-03 10:16")
+    entry = prev + pd.Timedelta(minutes=1, seconds=8, milliseconds=300)
+    exit_ = pd.Timestamp("2026-08-03 15:30")
+    m1 = pd.DataFrame(dict(time=times, open=1.0, close=1.0, high=1.001, low=.999,
+                           tick_volume=7, spread=np.where(times == prev, 8, np.where(times > prev, 100, 1))))
+
+    class Market:
+        def load_ohlcv(self, symbol, timeframe, start, end):
+            return m1[m1.time.between(start, end)].copy()
+
+    members = curation.selection(group, "carteira")
+    book = _book().iloc[:1].assign(entry_time=entry, exit_time=exit_, pnl=-12)
+    book = pd.concat([book, book.assign(entry_time=pd.Timestamp("2026-08-03 00:05"),
+                                       exit_time=pd.Timestamp("2026-08-03 01:05"), pnl=2)], ignore_index=True)
+    common = dict(period="4h", cockpit=True)
+    closing = curation.build(Market(), "EURUSD", group, members, [book], **common)
+    anchored = curation.build(Market(), "EURUSD", group, members, [book], anchor="entry", native=["spread"], **common)
+    early, op = anchored["operations"]
+    assert early["previous"] is None and early["panel_ready"] and early["eligible"]
+    spread = next(lane for lane in anchored["lanes"] if lane["key"] == "spread")
+    assert spread["before_value"][early["entry"]] == 1
+    assert closing["result"]["net"][op["exit"]] == -12 and closing["result"]["net"][op["entry"]] == 0
+    assert anchored["result"]["net"][op["entry"]] == -12 and anchored["result"]["net"][op["exit"]] == 0
+    assert anchored["times"][op["previous"]] == "2026-08-03T04:00:00"
+    assert op["native_candle"] == "2026-08-03T10:16:00"
+    assert op["native"]["spread"]["value"] == 8 and op["native"]["spread"]["score"] >= 2
+    assert op["entry_sample"] and op["eligible"]
 
 
 def test_confluences_are_selected_in_search_and_show_validation_coverage():
@@ -249,18 +284,27 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
         clearInterval(timer);
         timeline.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
         steps.push(document.querySelector('.cu-readout').textContent.includes('Guia fixada'));
-        const point = document.querySelector('.cu-scatter [data-cu-exit]');
-        for (let index = 0; point && index < Number(point.dataset.cuExit); index++) {
+        const point = document.querySelector('.cu-scatter [data-cu-entry]');
+        for (let index = 0; point && index < Number(point.dataset.cuEntry); index++) {
           timeline.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
         }
         steps.push(!!point && point.classList.contains('cu-period-on'));
         const cell = document.querySelector('.cu-heat button');
         cell.click();
         steps.push(document.querySelector('.cu-heat button').getAttribute('aria-pressed') === 'true');
-        const simulate = [...document.querySelectorAll('button')].find(b => b.textContent === 'Simular bloqueio antes da entrada');
-        simulate.click();
         steps.push(document.querySelectorAll('.cu-curves svg').length === 2);
         steps.push(document.querySelector('.cu-analysis table').textContent.includes('Perdas retiradas'));
+        const stats = document.querySelector('.cu-heat button');
+        steps.push(stats.querySelectorAll('.cu-stage-signal').length === 2 && stats.textContent.includes('/'));
+        const range = document.querySelector('[data-cu-signal="range/before/upper"]');
+        range.dispatchEvent(new MouseEvent('click', {bubbles: true, ctrlKey: true}));
+        steps.push(document.querySelectorAll('.cu-heat [aria-pressed="true"]').length === 2);
+        steps.push(document.querySelectorAll('select[aria-label^="Escala ·"]').length === 2);
+        const mode = document.querySelector('select[aria-label="Ação da hipótese"]');
+        mode.value = 'size'; mode.dispatchEvent(new Event('change'));
+        const metrics = document.querySelector('.cu-analysis table').textContent;
+        steps.push(metrics.includes('Redimensionadas') && metrics.includes('Candles únicos') &&
+          metrics.includes('Profit Factor') && metrics.includes('DD máx. fechado'));
         const cohort = document.querySelector('select[aria-label="Amostra estatística"]');
         cohort.value = 'active'; cohort.dispatchEvent(new Event('change'));
         steps.push(document.querySelector('select[aria-label="Amostra estatística"]').value === 'active');
@@ -296,4 +340,4 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
     finally:
         server.stop()
     assert reply.returncode == 0, reply.stderr[-700:]
-    assert 'data-curation-probe="' + ",".join(["true"] * 13) + '"' in reply.stdout, reply.stderr[-700:]
+    assert 'data-curation-probe="' + ",".join(["true"] * 17) + '"' in reply.stdout, reply.stderr[-700:]

@@ -138,17 +138,21 @@ def operations(trades, index, entry_atr, prior_time, stages, period, visible_end
         pnl = _number(trade.pnl)
         if j < 0 or pnl is None:
             continue
-        prev = int(pre_index[i]) if i >= 0 and pre_index[i] >= 0 else None
-        if prev is not None and (index[prev] + step > trade.entry_time or trade.entry_time > trade.exit_time):
-            prev = None
-        atr = _number(entry_atr.iloc[prev]) if prev is not None else None
-        same_stage = prev is not None and stages.iloc[i] == stages.iloc[j] and stages.iloc[i] in STAGES
+        prior = prior_time.iloc[i] if i >= 0 else pd.NaT
+        panel_ready = pd.notna(prior) and prior + step <= trade.entry_time <= trade.exit_time
+        prev = int(pre_index[i]) if panel_ready and pre_index[i] >= 0 else None
+        atr = _number(entry_atr.iloc[i]) if panel_ready else None
+        same_stage = i >= 0 and trade.entry_time <= trade.exit_time and stages.iloc[i] == stages.iloc[j]
+        entry_sample = same_stage and stages.iloc[i] in STAGES
         entry_price, exit_price = (_number(getattr(trade, key, None)) for key in ("entry_price", "exit_price"))
         direction = getattr(trade, "direction", None)
         direction = int(direction) if pd.notna(direction) and direction in (1, -1) else None
         mae, mfe, basis = _excursions(trade, envelopes.get(direction), trade.left, trade.right,
                                      direction, entry_price, exit_price)
-        result.append(dict(entry=i if i >= 0 else None, exit=j, previous=prev, eligible=bool(same_stage),
+        result.append(dict(run_id=trade.run_id, entry_time=trade.entry_time.isoformat() if i >= 0 else None,
+                           exit_time=trade.exit_time.isoformat(), entry=i if i >= 0 else None, exit=j,
+                           previous=prev, panel_ready=bool(panel_ready), entry_same_stage=bool(same_stage),
+                           entry_sample=bool(entry_sample), eligible=bool(entry_sample and panel_ready),
                            pnl=pnl, direction=direction, excursion_basis=basis,
                            entry_price=entry_price, exit_price=exit_price,
                            mae=mae, mfe=mfe,
