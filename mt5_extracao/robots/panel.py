@@ -123,6 +123,22 @@ tr.cu-hit td { font-weight: 600; background: color-mix(in srgb, var(--accent) 10
 .cu-summary > div, .cu-pair { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px;
   border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
 .cu-summary small, .cu-pair span { color: var(--muted); }
+.cu-instance-summary, .cu-instance-frames { padding: 0 16px 8px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
+.cu-instance-net { color: var(--accent); font-variant-numeric: tabular-nums; }
+.cu-instance-frames .pill { background: var(--none-bg); white-space: normal; }
+.cu-instance-all, .cu-instance-list label { display: flex; align-items: center; gap: 6px 10px; cursor: pointer; }
+.cu-instance-all { padding: 4px 16px 10px; font-weight: 600; }
+.cu-instance-all input, .cu-instance-list input { accent-color: var(--accent); flex: none; }
+.cu-instance-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  gap: 10px; max-height: 245px; overflow: auto; margin: 0 16px 14px; padding: 2px; align-items: start; }
+.cu-instance-list fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.cu-instance-list legend { padding: 0 5px; font-weight: 600; }
+.cu-instance-list fieldset > label { flex-wrap: wrap; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.cu-instance-list label small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.cu-instance-list .cu-instance-pnl { color: var(--accent); margin-left: auto; }
+.sb-instance-details { padding: 0 16px 12px; }
+.sb-instance-details ul { columns: 3 230px; margin: 6px 0 10px; padding-left: 20px; }
+.sb-instance-details li { break-inside: avoid; overflow-wrap: anywhere; }
 .cu-pairs { padding: 0 16px 14px; }
 .cu-curves { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); padding: 7px 16px; }
 .cu-curves strong { font-size: 13px; }

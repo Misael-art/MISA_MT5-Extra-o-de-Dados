@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## 05/12/2026 — Instâncias da carteira por timeframe
+
+Na Curadoria, cada marca corresponde a robô, timeframe e preset. A carteira da campanha abre marcada e
+o controle Todos inclui um teste representativo por combinação disponível. A soma dos livros é apresentada
+por instância e por timeframe. H1, H4 e D1 no seletor de gráfico são escalas de leitura. Em Estratégias,
+os cartões mostram a composição exata e o modo Timeframe de execução decompõe os resultados da série.
+Conferido no Linux com livros controlados de um mesmo robô em dois timeframes, checklist no Chromium e
+conciliação da soma por timeframe com o total da carteira em Estratégias.
+
 ## 05/12/2026 — Diagnóstico de oportunidades na Curadoria
 
 Painel vivo: a guia fixável atravessa o resultado, o OHLC e os indicadores. A assinatura cruza caudas e

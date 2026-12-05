@@ -93,6 +93,46 @@ def test_panel_serves_the_curation_view(env):
         curation.panel(_M1(), entry, timeframe="M5")
 
 
+def test_instances_keep_one_preset_per_robot_and_timeframe_in_the_checklist():
+    group = _group()
+    a, b = group["candidates"]
+    m1 = dict(a, run_id="m1", timeframe="M1", configuration="M1 estável")
+    m1_old = dict(m1, run_id="m1-other", configuration="Outro preset")
+    same_tf = dict(a, run_id="not-in-portfolio")
+    group["candidates"] += [m1_old, m1, same_tf]
+    group["by_robot"] = {a["robot"]: {"by_timeframe": {
+        "M1": {"leader": m1["run_id"], "ranking": [m1_old["run_id"], m1["run_id"]]},
+        "H1": {"leader": same_tf["run_id"], "ranking": [same_tf["run_id"], a["run_id"]]},
+    }}}
+    assert curation.portfolio_options(group) == [m1, a, b]
+    assert curation.selection(group, "carteira") == [a]
+    assert curation.selection(group, "selecionados", ["m1", "m1"]) == [m1]
+    assert curation.selection(group, "selecionados", []) == []
+    with pytest.raises(ValueError, match="campanha mudou"):
+        curation.selection(group, "selecionados", ["m1-other"])
+
+
+def test_book_totals_use_the_selected_instances_and_ignore_chart_resolution(monkeypatch):
+    group = _group()
+    a = group["candidates"][0]
+    group["candidates"] = [dict(a, timeframe="M1"), dict(a, run_id="m2", timeframe="M2")]
+    book_a = _book().iloc[:1].assign(pnl=25)
+    book_b = pd.concat([book_a.assign(run_id="m2", pnl=-8),
+                        book_a.assign(run_id="m2", exit_time=pd.Timestamp("2026-09-19 12:00"), pnl=1000)])
+    monkeypatch.setattr(curation, "study_books", lambda *_: [book_a, book_b])
+    entry = dict(state="pronto", group=group, symbol="EURUSD")
+    empty = curation.panel(object(), entry, choice="selecionados", selected=[])
+    assert empty["selected_instances"] == [] and len(empty["available_instances"]) == 2
+    market = _M1()
+    selected = curation.panel(market, entry, choice="selecionados", timeframe="H4", selected=["m2"])
+    total = curation.panel(market, entry, choice="todos", timeframe="D1")
+    assert selected["instance_results"] == {"m2": {"net": -8., "trades": 1}}
+    assert {x["timeframe"] for x in selected["selected_instances"]} == {"M2"}
+    assert selected["timeframe"] == "H4" and sum(selected["result"]["net"]) == -8
+    assert total["instance_results"] == {"a": {"net": 25., "trades": 1}, "m2": {"net": -8., "trades": 1}}
+    assert len(total["selected_instances"]) == 2 and sum(total["result"]["net"]) == 17
+
+
 def test_market_indicators_normalize_price_and_compare_only_previous_sessions():
     index = pd.date_range("2026-07-01", periods=50 * 4, freq="6h")
     close = pd.Series(np.linspace(1.0, 1.2, len(index)), index=index)
@@ -187,13 +227,22 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
     env.db.save_symbol_spec("EURUSD", dict(point=0.00001))
     monkeypatch.setattr(env.db, "load_ohlcv", m1.load_ohlcv)
     trades = _book().assign(entry_price=1.10, exit_price=1.11, direction=1, mae=.005, mfe=.02)
-    ledger.save_trades(env.db, "a", trades.to_dict("records"), symbol="EURUSD", robot_key="mql5:alfa")
+    ledger.save_trades(env.db, "a", trades.to_dict("records"), symbol="EURUSD", robot_key="mql5:alfa", timeframe="H1")
+    ledger.save_trades(env.db, "m2", trades.iloc[:1].assign(pnl=17).to_dict("records"),
+                       symbol="EURUSD", robot_key="mql5:alfa", timeframe="M2")
     server = panel_server.PanelServer(env.db, env.config)
     monkeypatch.setattr(server.app, "strategy_symbols", lambda: ["EURUSD"])
-    server.app._boards["EURUSD"] = (time.monotonic(), dict(symbol="EURUSD", state="pronto", group=_group()))
+    group = _group()
+    group["candidates"] = [group["candidates"][0], dict(group["candidates"][0], run_id="m2", timeframe="M2")]
+    server.app._boards["EURUSD"] = (time.monotonic(), dict(symbol="EURUSD", state="pronto", group=group))
     render = panel.render
     probe = """<script>
       const steps = [];
+      function until(test, next) {
+        const timer = setInterval(() => {
+          if (test()) { clearInterval(timer); next(); }
+        }, 80);
+      }
       const timer = setInterval(() => {
         const timeline = document.querySelector('.cu-timeline');
         if (!timeline) return;
@@ -216,7 +265,25 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
         cohort.value = 'active'; cohort.dispatchEvent(new Event('change'));
         steps.push(document.querySelector('select[aria-label="Amostra estatística"]').value === 'active');
         steps.push(!document.querySelector('#cu-holdout').checked);
-        document.documentElement.dataset.curationProbe = steps.join(',');
+        const counts = () => document.querySelector('.cu-instance-summary').textContent;
+        const pick = key => document.querySelector('[data-cu-pick="' + key + '"]');
+        const ready = () => !!document.querySelector('.cu-instance-net');
+        steps.push(counts().includes('1 instância necessária') && pick('all').indeterminate);
+        pick('all').click();
+        until(ready, () => {
+          steps.push(counts().includes('2 instâncias necessárias') && counts().includes('1 robô distinto'));
+          steps.push(pick('all').checked && pick('instance-m2').checked);
+          pick('all').click();
+          until(() => document.querySelector('#view').textContent.includes('Marque pelo menos uma instância'), () => {
+            steps.push(!document.querySelector('.cu-timeline') && counts().includes('0 instâncias'));
+            pick('instance-m2').click();
+            until(ready, () => {
+              steps.push(counts().includes('1 instância necessária') && counts().includes('17,00'));
+              steps.push(!pick('instance-a').checked && document.querySelector('.cu-instance-frames').textContent.includes('M2'));
+              document.documentElement.dataset.curationProbe = steps.join(',');
+            });
+          });
+        });
       }, 100);
     </script>"""
     monkeypatch.setattr(panel, "render", lambda *args, **kwargs: render(*args, **kwargs).replace("</html>", probe + "</html>"))
@@ -224,9 +291,9 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
     try:
         reply = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
                                 f"--user-data-dir={tmp_path / 'browser'}", "--window-size=1370,950",
-                                "--virtual-time-budget=12000", "--dump-dom", server.url + "#curation"],
+                                "--virtual-time-budget=22000", "--dump-dom", server.url + "#curation"],
                                capture_output=True, encoding="utf-8", timeout=55)
     finally:
         server.stop()
     assert reply.returncode == 0, reply.stderr[-700:]
-    assert 'data-curation-probe="true,true,true,true,true,true,true"' in reply.stdout, reply.stderr[-700:]
+    assert 'data-curation-probe="' + ",".join(["true"] * 13) + '"' in reply.stdout, reply.stderr[-700:]

@@ -10,11 +10,13 @@ período anterior (só o anterior poderia antecipar uma entrada). A reserva fica
 teste cego; um filtro só nasce de hipótese fixada antes e passa por procura → validação → reserva.
 """
 import math
+from collections import defaultdict
 
 import numpy as np
 import pandas as pd
 
 from ..strategies import indicators
+from ..timeframes import parse_local
 from . import curation_evidence
 
 PERIODS = {"1h": "H1", "4h": "H4", "1D": "D1"}
@@ -183,7 +185,7 @@ def deviation(series, window=WINDOW, *, reference=None):
 def _trades(members, books):
     wanted = {item["run_id"] for item in members}
     rows = [book for book in books if not book.empty and book["run_id"].iloc[0] in wanted]
-    frame = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["pnl"])
+    frame = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["run_id", "pnl"])
     for name in ("entry_time", "exit_time"):
         frame[name] = pd.to_datetime(frame.get(name, pd.Series(pd.NaT, index=frame.index)))
     return frame
@@ -212,13 +214,55 @@ def _activity(trades, index, period, closed):
     return pd.Series(np.cumsum(delta)[:-1] > 0, index=index) | closed.gt(0)
 
 
-def selection(group, choice):
+def timeframe_key(name):
+    frame = parse_local(name)
+    return (frame.minutes if frame else math.inf, name)
+
+
+def portfolio_options(group):
+    """Um teste representativo por Expert e timeframe, com prioridade à composição atual."""
+    indexes = defaultdict(dict)
+    options = {item["run_id"]: item for item in group["candidates"]}
+    for item in options.values():
+        indexes[item["robot"], item["timeframe"]][item["run_id"]] = item
+    defaults = {(options[ident]["robot"], options[ident]["timeframe"]): options[ident]
+                for ident in group["experimental"]["members"]}
+    views = group.get("by_robot", {})
+    result = []
+    for (robot, tf), items in sorted(indexes.items(), key=lambda pair: (timeframe_key(pair[0][1]), pair[0][0])):
+        view = views.get(robot, {}).get("by_timeframe", {}).get(tf, {})
+        rank = [ident for ident in (view.get("leader"), *view.get("ranking", ())) if ident]
+        best = defaults.get((robot, tf)) or next((items[ident] for ident in rank if ident in items), None)
+        if best is None:
+            # Relatórios legados sem ranking por timeframe.
+            best = min(items.values(), key=lambda item: (-item["metrics"]["search"]["net"], item["run_id"]))
+        result.append(best)
+    return result
+
+
+def instance(item, name=str):
+    """Identidade da execução exibida, com a configuração registrada no teste."""
+    return dict(key=item["run_id"], robot=item["robot"], label=name(item["robot"]),
+                timeframe=item["timeframe"], preset=item.get("configuration") or item.get("preset"))
+
+
+def selection(group, choice, selected=(), *, portfolio=None):
     """Membros do estudo: a carteira, um Expert dela, ou — para comparar espécies — todos os testes do grupo que
     venceram ou perderam na procura (isolados)."""
     options = {item["run_id"]: item for item in group["candidates"]}
     members = [options[ident] for ident in group["experimental"]["members"]]
     if choice in (None, "carteira"):
         return members
+    if choice == "ultra":
+        return [options[ident] for ident in group.get("portfolio", {}).get("members", ())]
+    if choice in ("todos", "selecionados"):
+        pool = portfolio_options(group) if portfolio is None else portfolio
+        if choice == "todos":
+            return pool
+        wanted = set(selected)
+        if wanted.difference(item["run_id"] for item in pool):
+            raise ValueError("A campanha mudou. Selecione novamente as instâncias disponíveis.")
+        return [item for item in pool if item["run_id"] in wanted]
     if choice == "vencedores":
         return [item for item in group["candidates"] if item["metrics"]["search"]["net"] > 0]
     if choice == "perdedores":
@@ -381,19 +425,26 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
         operations=curation_evidence.operations(trades, values.index, values.atr * values.price.abs() / 1e4,
                                                 prior_time, stages, period, visible_end, m1, point),
     )
+    window_trades = trades[trades.exit_time.ge(start) & trades.exit_time.lt(visible_end)]
+    totals = window_trades.groupby("run_id").pnl.agg(["sum", "size"])
+    data["instance_results"] = {ident: dict(net=float(row["sum"]), trades=int(row["size"]))
+                                for ident, row in totals.iterrows()}
+    data["unplotted_trades"] = int((~window_trades.exit_time.dt.floor(period).isin(values.index)).sum())
     return data
 
 
 def choices(group, name=str):
     """Opções do seletor "Estudar": [(chave, rótulo)]."""
     options = {item["run_id"]: item for item in group["candidates"]}
-    rows = [("carteira", "Carteira (todos os Experts)"), ("vencedores", "Testes vencedores na procura (todos)"),
+    rows = [("carteira", "Carteira da campanha"), ("vencedores", "Testes vencedores na procura (todos)"),
             ("perdedores", "Testes perdedores na procura (todos)")]
-    return rows + [(ident, f"{name(options[ident]['robot'])} {options[ident]['timeframe']}")
+    if group.get("portfolio", {}).get("members"):
+        rows.insert(1, ("ultra", "Carteira Ultra da campanha"))
+    return rows + [(ident, f"{name(options[ident]['robot'])} · {options[ident]['timeframe']}")
                    for ident in group["experimental"]["members"]]
 
 
-def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=False, name=str):
+def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=False, name=str, *, selected=()):
     """O JSON da visão Curadoria do painel HTML, a partir do retrato do ativo já calculado (strategy_board)."""
     if entry.get("state") != "pronto":
         return {key: value for key, value in entry.items() if key in ("symbol", "state", "note")}
@@ -405,9 +456,17 @@ def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=F
     if not math.isfinite(threshold) or not 1 <= threshold <= 5:
         raise ValueError("O desvio vai de 1 a 5.")
     keys = choices(group, name)
-    choice = choice if choice in {key for key, _label in keys} else "carteira"
-    members = selection(group, choice)
-    data = build(db, entry["symbol"], group, members, study_books(db, group, members), period=period,
-                 threshold=threshold, holdout=bool(holdout), cockpit=True)
-    return dict(data, state="pronto", choice=choice, choices=[dict(key=k, label=v) for k, v in keys],
-                cut_points=group["cut_points"])
+    valid = {"todos", "selecionados", *(key for key, _label in keys)}
+    choice = choice if choice in valid else "carteira"
+    pool = portfolio_options(group)
+    members = selection(group, choice, selected, portfolio=pool)
+    data = dict(times=[], members=[], instance_results={})
+    if members:
+        data = build(db, entry["symbol"], group, members, study_books(db, group, members), period=period,
+                     threshold=threshold, holdout=bool(holdout), cockpit=True)
+    return dict(data, symbol=entry["symbol"], state="pronto", choice=choice,
+                choices=[dict(key=k, label=v) for k, v in keys],
+                available_instances=[instance(item, name) for item in pool],
+                campaign_instances=group["experimental"]["members"],
+                selected_instances=[instance(item, name) for item in members],
+                currency=group.get("currency"), cut_points=group["cut_points"])

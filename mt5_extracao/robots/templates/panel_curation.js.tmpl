@@ -1,8 +1,8 @@
   // Curadoria do painel vivo: leitura descritiva dos fechamentos e simulação de hipóteses de entrada.
-  var CU = {data: null, symbol: "", choice: "carteira", tf: "H4", threshold: "2", holdout: false,
+  var CU = {data: null, form: null, symbol: "", choice: "carteira", memberIds: [], tf: "H4", threshold: "2", holdout: false,
     focus: "", group: "Todas", preset: "essencial", scale: "normalized", cohort: "closed", phase: "search",
     lanes: null, pin: null, selection: null, hypothesis: null, scatter: "atr_ratio", anatomy: false,
-    error: "", request: null, timer: 0};
+    error: "", request: null, timer: 0, pickTimer: 0, listScroll: 0};
   var CU_PHASES = {search: "Procura", validation: "Validação", holdout: "Reserva"};
   var CU_MODES = [["closed", "Com fechamento"], ["active", "Com entrada ou posição"], ["all", "Todos os períodos"]];
   var CU_SLOTS = [["before", "lower"], ["before", "upper"], ["same", "lower"], ["same", "upper"]];
@@ -15,13 +15,14 @@
   var CU_COLORS = {upper: "var(--cu-upper)", lower: "var(--cu-lower)", gain: "var(--ok)", loss: "var(--bad)"};
 
   function cuLoad() {
-    if (!LIVE || CU.request || state.view !== "curation") return;
+    if (!LIVE || CU.request || CU.pickTimer || state.view !== "curation") return;
     clearTimeout(CU.timer);
     var request = new AbortController();
     CU.request = request;
     var deadline = setTimeout(function () { request.abort(); }, 45000);
     var path = "/api/curation?symbol=" + encodeURIComponent(CU.symbol) + "&choice=" + encodeURIComponent(CU.choice) +
       "&tf=" + CU.tf + "&threshold=" + encodeURIComponent(CU.threshold) + "&holdout=" + (CU.holdout ? "1" : "0");
+    if (CU.choice === "selecionados") CU.memberIds.forEach(function (id) { path += "&instance=" + encodeURIComponent(id); });
     api("GET", path, null, request.signal).then(function (r) {
       if (CU.request !== request) return;
       CU.error = r.ok ? "" : (r.data.error || "Não foi possível ler a curadoria.");
@@ -29,6 +30,7 @@
         CU.data = r.data;
         CU.symbol = r.data.symbol || CU.symbol;
         CU.choice = r.data.choice || CU.choice;
+        if (r.data.state === "pronto") CU.form = r.data;
       }
     }).catch(function () {
       if (CU.request === request) CU.error = "O programa não respondeu ao pedido de curadoria.";
@@ -36,16 +38,43 @@
       clearTimeout(deadline);
       if (CU.request !== request) return;
       CU.request = null;
-      if (state.view === "curation") render();
+      if (state.view === "curation") cuRender();
     });
+  }
+
+  function cuRender() {
+    var current = document.activeElement, key = current && current.dataset.cuPick;
+    var list = document.querySelector(".cu-instance-list");
+    if (list) CU.listScroll = list.scrollTop;
+    render();
+    list = document.querySelector(".cu-instance-list");
+    if (list) list.scrollTop = CU.listScroll;
+    if (key) {
+      var replacement = Array.from(document.querySelectorAll("[data-cu-pick]")).find(function (node) {
+        return node.dataset.cuPick === key;
+      });
+      if (replacement) replacement.focus({preventScroll: true});
+    }
   }
 
   function cuReload() {
     clearTimeout(CU.timer);
+    clearTimeout(CU.pickTimer); CU.pickTimer = 0;
     if (CU.request) CU.request.abort();
     CU.request = null;
     CU.data = CU.pin = CU.selection = CU.hypothesis = null;
-    CU.error = ""; render();
+    CU.error = ""; cuRender();
+  }
+
+  function cuChooseMembers(ids, total) {
+    CU.memberIds = Array.from(ids);
+    CU.choice = CU.memberIds.length === total ? "todos" : "selecionados";
+    clearTimeout(CU.timer); clearTimeout(CU.pickTimer);
+    if (CU.request) CU.request.abort();
+    CU.request = CU.data = CU.pin = CU.selection = CU.hypothesis = null;
+    CU.error = "";
+    CU.pickTimer = setTimeout(function () { CU.pickTimer = 0; cuLoad(); }, 240);
+    cuRender();
   }
 
   function cuDate(iso) {
@@ -71,6 +100,7 @@
   function cuShow(v, digits) { return v == null ? "—" : num(v, digits === undefined ? 2 : digits); }
   function cuValue(v, unit) { return cuShow(v) + (v != null && unit ? " " + unit : ""); }
   function cuCount(x) { return x.reduce(function (a, b) { return a + b; }, 0); }
+  function cuClosings(n) { return n + (n === 1 ? " fechamento" : " fechamentos"); }
 
   function cuLaneData(lane, D) {
     if (CU.scale !== "normalized" || !D.percent.includes(lane.key)) return lane;
@@ -181,7 +211,9 @@
 
   function cuChart(D, lanes, shown) {
     var width = 1080, left = 76, right = 14, top = 8, plot = width - left - right;
-    var rows = [{key: "result", label: "Resultado líquido · " + cuCount(D.result.wins) + " acertos · " + cuCount(D.result.losses) +
+    var unit = CU.choice === "vencedores" || CU.choice === "perdedores" ? " testes" : " instâncias";
+    var rows = [{key: "result", label: "Resultado líquido · " + D.selected_instances.length + unit + " · " +
+      cuCount(D.result.wins) + " acertos · " + cuCount(D.result.losses) +
       " perdas", values: D.result.net, height: 93}];
     shown.forEach(function (lane) {
       rows.push(Object.assign({height: lane.key === "price" ? 145 : 63}, cuLaneData(lane, D)));
@@ -578,42 +610,138 @@
     return card;
   }
 
+  function cuInstancePicker(form, D) {
+    var options = form.available_instances;
+    var candidates = CU.choice === "todos" ? options.map(function (o) { return o.key; }) :
+      CU.choice === "selecionados" ? CU.memberIds :
+      CU.choice === "carteira" ? form.campaign_instances : form.selected_instances.map(function (o) { return o.key; });
+    var available = new Set(options.map(function (o) { return o.key; }));
+    var ids = new Set(candidates.filter(function (id) { return available.has(id); }));
+    var selected = D ? D.selected_instances : options.filter(function (o) { return ids.has(o.key); });
+    var cohort = CU.choice === "vencedores" || CU.choice === "perdedores";
+    var robots = new Set(selected.map(function (o) { return o.robot; })).size;
+    var count = selected.length;
+    var byFrame = new Map();
+    selected.forEach(function (o) {
+      var row = byFrame.get(o.timeframe) || {count: 0, net: 0, trades: 0};
+      var totals = D && D.instance_results[o.key];
+      row.count++;
+      if (totals) { row.net += totals.net; row.trades += totals.trades; }
+      byFrame.set(o.timeframe, row);
+    });
+    var panel = el("section", {"class": "card sb-section cu-instances"}, [el("h2", {text: "Instâncias da carteira"})]);
+    var summary = el("div", {"class": "cu-instance-summary", "aria-live": "polite"}, [
+      el("strong", {text: count + (cohort ? (count === 1 ? " teste · " : " testes · ") :
+        (count === 1 ? " instância necessária · " : " instâncias necessárias · ")) +
+        robots + (robots === 1 ? " robô distinto" : " robôs distintos")})
+    ]);
+    if (D && count) summary.appendChild(el("span", {"class": "cu-instance-net",
+      text: "Líquido dos livros " + cuShow(cuCount(Array.from(byFrame.values()).map(function (row) { return row.net; }))) +
+        (form.currency ? " " + form.currency : "")}));
+    panel.appendChild(summary);
+    var framePills = Array.from(byFrame).map(function (pair) {
+      var [tf, data] = pair;
+      return el("span", {"class": "pill", text: tf + " · " + data.count + (cohort ? " teste(s)" : " inst.") +
+        (D ? " · " + cuShow(data.net) + " · " + cuClosings(data.trades) : "")});
+    });
+    if (framePills.length) panel.appendChild(el("div", {"class": "cu-instance-frames"}, framePills));
+    panel.appendChild(el("p", {"class": "hint", text: cohort
+      ? "Comparação de testes. O mesmo robô e timeframe pode aparecer com presets diferentes. Marque uma linha para montar uma carteira por instâncias."
+      : "Cada linha corresponde a um robô aplicado no gráfico do timeframe indicado, com o preset do teste. O resultado soma os fechamentos da janela e o agrupamento do gráfico só muda a leitura."}));
+    if (D && D.unplotted_trades) panel.appendChild(el("p", {"class": "hint", text: cuClosings(D.unplotted_trades) +
+      " sem barra exibida nesta escala · líquido no gráfico " + cuShow(cuCount(D.result.net)) + "."}));
+
+    function checkbox(label, key, checked, partial, change) {
+      var box = el("input", {type: "checkbox", "data-cu-pick": key});
+      box.checked = checked; box.indeterminate = partial;
+      box.addEventListener("change", function () { change(box.checked); });
+      return el("label", {}, [box, el("span", {text: label})]);
+    }
+    function toggle(items, checked) {
+      items.forEach(function (item) { if (checked) ids.add(item.key); else ids.delete(item.key); });
+      cuChooseMembers(ids, options.length);
+    }
+    var availableCount = options.filter(function (o) { return ids.has(o.key); }).length;
+    var all = checkbox("Todos (" + options.length + " disponíveis)", "all", options.length > 0 && availableCount === options.length,
+      availableCount > 0 && availableCount < options.length, function (on) { toggle(options, on); });
+    all.className = "cu-instance-all";
+    panel.appendChild(all);
+    var groups = new Map();
+    options.forEach(function (o) {
+      if (!groups.has(o.timeframe)) groups.set(o.timeframe, []);
+      groups.get(o.timeframe).push(o);
+    });
+    panel.appendChild(el("div", {"class": "cu-instance-list"}, Array.from(groups).map(function (pair) {
+      var [tf, items] = pair;
+      var picked = items.filter(function (o) { return ids.has(o.key); }).length;
+      var heading = checkbox(tf + " · " + picked + "/" + items.length, "frame-" + tf, picked === items.length,
+        picked > 0 && picked < items.length, function (on) { toggle(items, on); });
+      var rows = items.map(function (o) {
+        var label = checkbox(o.label + " · " + tf, "instance-" + o.key, ids.has(o.key), false,
+          function (on) { toggle([o], on); });
+        if (o.preset) label.appendChild(el("small", {text: o.preset, title: o.preset}));
+        var totals = D && D.instance_results[o.key];
+        if (D && ids.has(o.key)) label.appendChild(el("small", {"class": "cu-instance-pnl",
+          text: totals ? cuShow(totals.net) + " · " + cuClosings(totals.trades) : "Sem fechamentos na janela"}));
+        return label;
+      });
+      return el("fieldset", {}, [el("legend", {}, [heading])].concat(rows));
+    })));
+    return panel;
+  }
+
   function renderCuration(root) {
     if (!LIVE) {
       root.appendChild(el("div", {"class": "card blank", text: "A curadoria é calculada pelo programa. Abra a sessão pelo botão Painel de resultados."}));
       return;
     }
-    if (!CU.data) {
+    if (!CU.data && !CU.form) {
       var blank = el("div", {"class": "card blank", text: CU.error || "Lendo as operações e o M1 do ativo…"});
       if (CU.error) blank.appendChild(el("div", {"class": "acts"}, [cuButton("Tentar novamente", cuReload)]));
       else if (!CU.request) cuLoad();
       root.appendChild(blank);
       return;
     }
-    var D = CU.data;
+    var response = CU.data, D = response && response.state === "pronto" ? response : null;
+    var form = D || CU.form;
+    var current = response || form;
     var bar = el("div", {"class": "bar cu-controls"});
-    if (D.symbols && D.symbols.length) bar.appendChild(sbSelect("Ativo", D.symbols.map(function (s) { return [s, s]; }), D.symbol,
-      function (v) { CU.symbol = v; cuReload(); }));
+    if (current.symbols && current.symbols.length) bar.appendChild(sbSelect("Ativo", current.symbols.map(function (s) { return [s, s]; }), CU.symbol,
+      function (v) { CU.symbol = v; CU.form = null; CU.choice = "carteira"; CU.memberIds = []; CU.listScroll = 0; cuReload(); }));
     root.appendChild(bar);
-    if (D.state !== "pronto") {
-      root.appendChild(el("div", {"class": "card blank"}, [el("p", {text: CU.error || D.note || "Calculando…"}),
-        cuButton("Atualizar curadoria", cuReload)]));
-      if (D.state === "calculando" && !CU.request && !CU.error) {
+    if (form) {
+      var modes = form.choices.filter(function (c) { return ["carteira", "ultra", "vencedores", "perdedores", CU.choice].includes(c.key); })
+        .map(function (c) { return [c.key, c.label]; });
+      modes.splice(1, 0, ["todos", "Todos os timeframes testados"]);
+      if (CU.choice === "selecionados") modes.splice(1, 0, ["selecionados", "Seleção manual"]);
+      bar.appendChild(sbSelect("Estudar", modes, CU.choice, function (v) { CU.choice = v; cuReload(); }));
+      bar.appendChild(sbSelect("Agrupar gráfico em", [["D1", "D1"], ["H4", "H4"], ["H1", "H1"]], CU.tf,
+        function (v) { CU.tf = v; cuReload(); }));
+      bar.appendChild(sbSelect("Desvio a partir de", ["1.5", "2", "2.5", "3", "4"].map(function (v) {
+        return [v, num(Number(v), 1) + " σ"];
+      }), CU.threshold, function (v) { CU.threshold = v; cuReload(); }));
+      var hold = el("input", {type: "checkbox", id: "cu-holdout"});
+      hold.checked = CU.holdout;
+      hold.addEventListener("change", function () { CU.holdout = hold.checked; cuReload(); });
+      bar.appendChild(el("div", {"class": "field"}, [el("label", {"for": "cu-holdout", text: "Mostrar reserva (gasta o teste cego)"}), hold]));
+      bar.appendChild(cuButton("Atualizar leitura", cuReload));
+      root.appendChild(cuInstancePicker(form, D));
+    }
+    if (!D) {
+      var status = CU.error || (response && response.note) || "Calculando o resultado da seleção…";
+      var notice = el("div", {"class": "card blank", role: "status", text: status});
+      if (response || CU.error) notice.appendChild(el("div", {"class": "acts"}, [cuButton("Atualizar curadoria", cuReload)]));
+      root.appendChild(notice);
+      if (!response && !CU.error) cuLoad();
+      else if (response && response.state === "calculando" && !CU.request && !CU.error) {
         clearTimeout(CU.timer); CU.timer = setTimeout(cuLoad, 4000);
       }
       return;
     }
-    bar.appendChild(sbSelect("Estudar", D.choices.map(function (c) { return [c.key, c.label]; }), D.choice,
-      function (v) { CU.choice = v; cuReload(); }));
-    bar.appendChild(sbSelect("Tempo", [["D1", "D1"], ["H4", "H4"], ["H1", "H1"]], CU.tf, function (v) { CU.tf = v; cuReload(); }));
-    bar.appendChild(sbSelect("Desvio a partir de", ["1.5", "2", "2.5", "3", "4"].map(function (v) {
-      return [v, num(Number(v), 1) + " σ"];
-    }), CU.threshold, function (v) { CU.threshold = v; cuReload(); }));
-    var hold = el("input", {type: "checkbox", id: "cu-holdout"});
-    hold.checked = CU.holdout;
-    hold.addEventListener("change", function () { CU.holdout = hold.checked; cuReload(); });
-    bar.appendChild(el("div", {"class": "field"}, [el("label", {"for": "cu-holdout", text: "Mostrar reserva (gasta o teste cego)"}), hold]));
-    bar.appendChild(cuButton("Atualizar leitura", cuReload));
+    if (!D.selected_instances.length) {
+      root.appendChild(el("div", {"class": "card blank", text: "Marque pelo menos uma instância para exibir o resultado."}));
+      return;
+    }
     if (!D.times.length) {
       root.appendChild(el("div", {"class": "card blank", text: "Nenhum candle completo nesta janela."}));
       return;
@@ -673,7 +801,7 @@
     if (CU.anatomy && shown.some(function (lane) { return lane.key === "price"; })) {
       panel.appendChild(el("p", {"class": "hint", text: "▲ compra · ▼ venda · círculo na saída · haste verde MFE · haste vermelha MAE."}));
     }
-    panel.appendChild(el("p", {"class": "hint", text: D.timeframe + " · " + D.tests + " testes · " + D.times.length +
+    panel.appendChild(el("p", {"class": "hint", text: "Gráfico agrupado em " + D.timeframe + " · " + D.times.length +
       " períodos · quadrado no resultado: desvio robusto · faixa cinza: intervalo interquartil anterior. " + D.basis +
       ". Volume e spread por horário usam a referência dos últimos 30 dias no relógio da corretora."}));
     var cockpit = el("div", {"class": "cu-grid"}, [panel]);

@@ -6,6 +6,7 @@ ganhos apareçam sem poluir. A tabela mostra as relações medidas na procura e 
 linha da tabela põe aquele indicador sozinho contra o resultado. É estudo: nada aqui bloqueia entradas.
 """
 import tkinter as tk
+from collections import Counter
 from tkinter import ttk
 
 import matplotlib.dates as mdates
@@ -38,7 +39,7 @@ class CurationView:
         ttk.Label(controls, text="Estudar").pack(side=tk.LEFT)
         self.choice = ttk.Combobox(controls, state="readonly", width=30)
         self.choice.pack(side=tk.LEFT, padx=(4, 12))
-        ttk.Label(controls, text="Tempo").pack(side=tk.LEFT)
+        ttk.Label(controls, text="Agrupar gráfico em").pack(side=tk.LEFT)
         self.timeframe = ttk.Combobox(controls, state="readonly", width=5, values=list(TIMEFRAMES))
         self.timeframe.set("H4")
         self.timeframe.pack(side=tk.LEFT, padx=(4, 12))
@@ -94,13 +95,8 @@ class CurationView:
             self.choice.configure(values=[])
             self.chart.message("Esta carteira ainda não tem Experts com livro conciliado.")
             return
-        options = {item["run_id"]: item for item in group["candidates"]}
-        self.choices = {"Carteira (todos os Experts)": "carteira",
-                        "Testes vencedores na procura (todos)": "vencedores",
-                        "Testes perdedores na procura (todos)": "perdedores"}
-        for ident in group["experimental"]["members"]:
-            item = options[ident]
-            self.choices[f"{self._name(item['robot'])} {item['timeframe']}"] = ident
+        self.choices = {label: key for key, label in curation.choices(group, self._name)}
+        self.choices["Todos os timeframes testados"] = "todos"
         self.choice.configure(values=list(self.choices))
         self.choice.set(next(iter(self.choices)))
         self.chart.message("Lendo os livros e o M1 do ativo…")
@@ -110,7 +106,8 @@ class CurationView:
         if not self.group:
             return
         group, symbol = self.group, self.symbol
-        members = curation.selection(group, self.choices.get(self.choice.get()))
+        scope = self.choices.get(self.choice.get())
+        members = curation.selection(group, scope)
         period, holdout = TIMEFRAMES[self.timeframe.get()], self.holdout.get()
         try:
             threshold = float(self.threshold.get())
@@ -131,8 +128,13 @@ class CurationView:
             self._draw()
 
         def work():
-            return curation.build(db, symbol, group, members, curation.study_books(db, group, members),
+            data = curation.build(db, symbol, group, members, curation.study_books(db, group, members),
                                   period=period, threshold=threshold, holdout=holdout)
+            counts = Counter(item["timeframe"] for item in members)
+            unit = "testes" if scope in ("vencedores", "perdedores") else "instâncias"
+            data["composition"] = f"{len(members)} {unit} em " + " · ".join(
+                f"{tf} × {counts[tf]}" for tf in sorted(counts, key=curation.timeframe_key))
+            return data
 
         self.ui.run_bg(work, done)
 
@@ -198,7 +200,7 @@ class CurationView:
         chart.draw()
         flagged = sum(result["flags"])
         self.note.configure(text=(
-            f"{data['timeframe']} · {data['tests']} teste(s) · {len(times)} períodos · {flagged} períodos de resultado fora da curva (vermelho) · "
+            f"{data['composition']} · gráfico agrupado em {data['timeframe']} · {len(times)} períodos · {flagged} períodos de resultado fora da curva (vermelho) · "
             f"faixas amarelas = desvio ≥ {fmt_num(data['threshold'], 1)} · {data['basis']}. "
             "Tabela: correlação da intensidade do desvio com o resultado no mesmo período e no anterior; "
             "'desvio nas perdas' = quantas vezes o desvio é mais comum nas perdas fortes (pior décimo), no mesmo "

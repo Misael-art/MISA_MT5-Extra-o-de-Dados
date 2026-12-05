@@ -4371,6 +4371,12 @@ subtração dos resultados das operações que a condição bloquearia, com cobe
 Operações sem indicador são mantidas no cenário. Excursões usam o livro ou o envelope M1 durante a operação
 (ask estimado pelo spread gravado nas vendas). A reserva continua oculta por padrão e fica fora dessas análises.
 
+**Composição por timeframe de execução.** A Curadoria permite marcar instâncias isoladas, timeframes completos
+ou todas as combinações comparáveis, com um preset representativo por robô e timeframe. A carteira da campanha
+continua como ponto de partida. Os totais dos livros são calculados pela janela selecionada, independentemente
+da escala escolhida para o gráfico, e os fechamentos sem barra exibida são contabilizados à parte. A visão
+Estratégias mostra os membros dos cartões, suas quantidades e a contribuição do timeframe para a curva da carteira.
+
 **Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
 executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
 (`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)

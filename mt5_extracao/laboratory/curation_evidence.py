@@ -21,21 +21,24 @@ def tails(net, eligible):
     }
 
 
-def _measurement(valid, event, tail):
-    n, affected, base = int(valid.sum()), int((valid & tail).sum()), int(event.sum())
-    hits = int((event & tail).sum())
-    return dict(n=n, tail=affected, events=base, hits=hits,
-                lift=round(hits * n / (affected * base), 2) if affected and base else None)
+def _measurement(matrices, i, j):
+    n, base, tail, hits = (int(matrix[i, j]) for matrix in matrices)
+    return dict(n=n, tail=tail, events=base, hits=hits,
+                lift=round(hits * n / (tail * base), 2) if tail and base else None)
 
 
-def _pair_counts(values, phase, tail, threshold):
+def _pair_counts(values, phase, tails, threshold):
     valid = (values.notna().to_numpy() & phase[:, None]).astype(np.int64)
     raw = values.to_numpy()
     event = np.repeat(valid, 2, axis=1) * (
         np.stack((raw <= -threshold, raw >= threshold), axis=2).reshape(len(values), 2 * raw.shape[1]))
     valid = np.repeat(valid, 2, axis=1)
-    return (valid.T @ valid, event.T @ event,
-            valid.T @ (valid * tail[:, None]), event.T @ (event * tail[:, None]))
+    coverage, frequency = valid.T @ valid, event.T @ event
+    counts = {}
+    for side, tail in tails.items():
+        mask = tail.to_numpy()[:, None]
+        counts[side] = (coverage, frequency, valid.T @ (valid * mask), event.T @ (event * mask))
+    return counts
 
 
 def evidence(table, scores, previous, stages, active, threshold, correlate):
@@ -51,15 +54,14 @@ def evidence(table, scores, previous, stages, active, threshold, correlate):
         for timing, values in (("before", previous), ("same", scores)):
             pairs = {}
             for stage, mask in stage_masks.items():
-                for key, series in values.items():
+                pairs[stage] = _pair_counts(values, mask.to_numpy(), cohort_tails[stage], threshold)
+                for i, (key, series) in enumerate(values.items()):
                     valid = mask & series.notna()
                     row = rows[key][stage]
                     row[timing] = {"corr": correlate(series[valid], table.net[valid]), "n": int(valid.sum())}
-                    for sign, event in (("lower", series.le(-threshold)), ("upper", series.ge(threshold))):
-                        row[timing][sign] = {side: _measurement(valid, event & valid, tail)
-                                             for side, tail in cohort_tails[stage].items()}
-                pairs[stage] = {side: _pair_counts(values, mask.to_numpy(), tail.to_numpy(), threshold)
-                                for side, tail in cohort_tails[stage].items()}
+                    for j, sign in enumerate(("lower", "upper"), start=2 * i):
+                        row[timing][sign] = {side: _measurement(counts, j, j)
+                                             for side, counts in pairs[stage].items()}
             clauses = [(key, sign) for key in values for sign in ("lower", "upper")]
             for i, j in combinations(range(len(clauses)), 2):
                 a, b = clauses[i], clauses[j]
@@ -72,11 +74,9 @@ def evidence(table, scores, previous, stages, active, threshold, correlate):
                     lift = hits * n / (base * ntail)
                     if lift <= 1:
                         continue
-                    vn, vb, vt, vh = (int(matrix[i, j]) for matrix in pairs["validation"][side])
                     candidates.append(dict(timing=timing, side=side, clauses=[a, b],
                                            search=dict(lift=round(lift, 2), n=n, events=base, tail=ntail, hits=hits),
-                                           validation=dict(lift=round(vh * vn / (vb * vt), 2) if vb and vt else None,
-                                                           n=vn, events=vb, tail=vt, hits=vh)))
+                                           validation=_measurement(pairs["validation"][side], i, j)))
         candidates.sort(key=lambda c: (-c["search"]["lift"], -c["search"]["hits"], -c["search"]["events"]))
         evidence[name] = dict(rows=rows, pairs=candidates[:3], stages={
             stage: dict(n=int(mask.sum()), total=int(stages.eq(stage).sum()),
