@@ -64,7 +64,8 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
     """
     from mt5_extracao import resample, timeframes
     from mt5_extracao.strategies.validation import load_validations
-    robots = catalog.load_catalog(config, db) if robots is None else list(robots)
+    runs = store.load_runs(db, summary=True, reconcile_pf=True)
+    robots = catalog.load_catalog(config, db, runs=runs) if robots is None else list(robots)
     by_key = {r.key: r for r in robots}
     order = _timeframe_order()
 
@@ -80,7 +81,6 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
 
     # veredito por (robô, ativo, timeframe): a bateria mais recente (MQL5) ou a validação (Python)
     verdicts: Dict[tuple, dict] = {}
-    runs = store.load_runs(db)
     for check in reversed(store.load_checks(db, runs=runs)):      # da mais antiga para a mais recente: a última vence
         robot = by_key.get(check["robot_key"])
         if robot is None or not check.get("symbol"):

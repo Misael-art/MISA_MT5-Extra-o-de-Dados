@@ -332,7 +332,7 @@ def scan_library(folder) -> List[Robot]:
 
 # --- catálogo -------------------------------------------------------------------------
 
-def load_catalog(config=None, db=None) -> List[Robot]:
+def load_catalog(config=None, db=None, *, runs=None) -> List[Robot]:
     """Python + pastas de [ROBOTS] library_dirs + robôs importados um a um (tabela _robots)."""
     robots = {r.key: r for r in python_robots(config)}
     for folder in library_dirs(config):
@@ -373,7 +373,8 @@ def load_catalog(config=None, db=None) -> List[Robot]:
                 robots[key].presets.update({name: values for name, values in presets.items()
                                             if name not in robots[key].presets})
         attach_validations(list(robots.values()), load_validations(db))
-        runs = store.load_runs(db)
+        if runs is None:
+            runs = store.load_runs(db)
         attach_runs(list(robots.values()), runs)
         attach_checks(list(robots.values()), store.load_checks(db, runs=runs))
     return list(robots.values())

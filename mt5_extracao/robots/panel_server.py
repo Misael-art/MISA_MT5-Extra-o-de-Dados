@@ -90,9 +90,12 @@ class PanelApp:
 
     # --- dados ------------------------------------------------------------------------
 
-    def catalog(self) -> List:
-        from . import catalog
-        return catalog.load_catalog(self.config, self.db)
+    def catalog(self, *, summaries=False) -> List:
+        from . import catalog, store
+        if not summaries:
+            return catalog.load_catalog(self.config, self.db)
+        runs = store.load_runs(self.db, summary=True, reconcile_pf=True)
+        return catalog.load_catalog(self.config, self.db, runs=runs)
 
     def matrix(self) -> dict:
         from . import matrix
@@ -112,7 +115,7 @@ class PanelApp:
         from ..laboratory import strategy_board
         from . import operational_methods
         try:
-            robots = self.catalog()
+            robots = self.catalog(summaries=True)
             self._names = {robot.key: robot.name for robot in robots}
             self._profiles = {robot.key: operational_methods.profile(robot) for robot in robots
                               if robot.kind == "mql5"}
@@ -166,6 +169,10 @@ class PanelApp:
                                             selected=selected, anchor=anchor, native=native)
         except ValueError as error:
             return dict(symbols=available, symbol=entry["symbol"], state="erro", note=str(error))
+        except Exception:
+            log.exception("Falha ao calcular a Curadoria de %s", entry["symbol"])
+            return dict(symbols=available, symbol=entry["symbol"], state="erro",
+                        note="Não foi possível calcular a Curadoria. Consulte o log do programa.")
         return dict(result, symbols=available, updating=updating)
 
     def job(self) -> Optional[dict]:

@@ -517,12 +517,17 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
       ? "Roda o backtest desta estratégia em cada ativo e timeframe com base que ainda não foi testado."
       : "Roda o Strategy Tester em cada ativo e timeframe ainda sem teste. Se o MetaTrader 5 estiver aberto, o painel pede para fechá-lo.";
   }
+  var refreshing = false;
   function refresh() {
+    if (refreshing) return;
+    refreshing = true;
     return api("GET", "/api/matrix").then(function (r) {
       if (!r.ok) { setState(r.data.error || "Sem acesso ao programa", "off"); return; }
       if (r.data.version !== M.version) { M = r.data; index(); header(); render(); }
       if (!busy) setState("Painel vivo · atualizado às " + new Date().toLocaleTimeString("pt-BR"), "");
-    }).catch(function () { setState("O programa não está respondendo: o painel parou de se atualizar", "off"); });
+    }).catch(function () {
+      setState("O programa não está respondendo: o painel parou de se atualizar", "off");
+    }).finally(function () { refreshing = false; });
   }
   function poll() {
     api("GET", "/api/job").then(function (r) {
