@@ -6,15 +6,17 @@ struct UltraOwnedCycle
    long volume, net;
 };
 
+// drawdown_limit: queda máxima do próprio Expert (centavos) sobre o resultado fechado acumulado desde o início do
+// passe; ao atingir, o Expert para até o fim (os outros seguem). 0 desliga.
 string UltraReadOwnerRisk(const long magic,const long loss_limit,const long profit_limit,
-                          const int attempt_limit,const int loss_count_limit)
+                          const int attempt_limit,const int loss_count_limit,const long drawdown_limit=0)
 {
    datetime now=(datetime)(ultra_msc/1000), day=now-now%86400;
    if(!HistorySelect(0,now+1)) return "local_history";
    UltraOwnedCycle cycles[];
    ulong counted[];
    int attempts=0, losses=0;
-   long net=0;
+   long net=0, total=0, top=0;
    ulong cursor=0;
    string cause="";
    double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
@@ -57,6 +59,9 @@ string UltraReadOwnerRisk(const long magic,const long loss_limit,const long prof
       cycles[idx].volume+=(entry==DEAL_ENTRY_IN ? volume : -volume);
       cycles[idx].net+=cents;
       if(cycles[idx].volume<0) return "local_deal_volume";
+      total+=cents;
+      if(total>top) top=total;
+      if(cause=="" && drawdown_limit>0 && top-total>=drawdown_limit) cause="local_drawdown";
       if(at<day) continue;
       net+=cents;
       if(entry==DEAL_ENTRY_IN)

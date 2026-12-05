@@ -352,7 +352,7 @@ sem inflar contagem de operações a partir das parcelas. Detalhe na especifica�
 
 ### Métodos de entrada e saída no preset do Expert
 
-**Status: planejado.** Em **Robôs → Preset**, oferecer a escolha dos métodos de
+**Status: implementado no Linux; aceite nativo em DEMO em andamento ([F19-MET](PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)).** Em **Robôs → Preset**, oferecer a escolha dos métodos de
 entrada e saída do Pilar Operacional que o Expert selecionado suporta. Mostrar
 os parâmetros de cada método e explicar combinações incompatíveis antes de salvar.
 Reutilizar o [catálogo do pilar operacional](propostas/PILARES_DADOS_OPERACAO_PRESETS.md#6-composição-operacional)

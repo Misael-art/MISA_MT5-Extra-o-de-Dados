@@ -1797,6 +1797,8 @@ def cmd_robots(args, ctx):
         return EXIT_OK
     if args.action in ("backtest-plan", "backtest-plan-show", "backtest-plan-run"):
         return _robots_backtest_scope(args, ctx, items)
+    if args.action.startswith("campaign-matrix"):
+        return _robots_campaign_matrix(args, ctx, items)
     if args.action == "backtest":
         return _robots_backtest(args, ctx, items)
     if args.action in ("install", "compile"):
@@ -1841,6 +1843,62 @@ def cmd_robots(args, ctx):
         _print("\nPara ver robôs MQL5, indique a pasta em [ROBOTS] library_dirs (config/config.ini) "
                "ou use 'mt5x robots import <arquivo>'.")
     _print("\nA classe de risco vem dos parâmetros e do preset; não é garantia. Veja docs/robos.md.")
+    return EXIT_OK
+
+
+def _robots_campaign_matrix(args, ctx, items):
+    """Matriz completa de Minha base: prévia, preparo em lotes, execução das pendentes e estado."""
+    import json as _json_mod
+    from mt5_extracao.robots import campaign_matrix
+
+    def account():
+        summary = ctx.connector().account_summary()
+        return summary if summary and summary.get("demo") else None
+
+    def write(value):
+        if args.output:
+            Path(args.output).write_text(_json_mod.dumps(value, ensure_ascii=False, indent=2, default=str) + "\n",
+                                         encoding="utf-8")
+
+    if args.action == "campaign-matrix":
+        manifest = campaign_matrix.preview(ctx.db, ctx.config, items)
+        write(manifest)
+        _data(matrix=manifest)
+        _print(f"Matriz {manifest['signature'][:16]}: {manifest['planned']} teste(s) previstos em "
+               f"{len(manifest['series'])} série(s) nativas, {len(manifest['combinations'])} combinação(ões).")
+        for expert in manifest["experts"]:
+            _print(f"  {expert['name']}: " + ("elegível" if expert["eligible"] else f"inelegível · {expert['reason']}"))
+        _print(f"  Exclusões registradas: {len(manifest['excluded'])}; coberturas pendentes de definição: "
+               f"{len(manifest['pending'])}.")
+        return EXIT_OK
+    if args.action == "campaign-matrix-prepare":
+        from mt5_extracao.broker_daily import from_connector
+        manifest = campaign_matrix.preview(ctx.db, ctx.config, items)
+        if args.confirm_plan != manifest["signature"]:
+            raise ValueError(f"Revise a prévia e informe --confirm-plan {manifest['signature']}.")
+        matrix_id = campaign_matrix.save_preview(ctx.db, manifest)
+        _print(f"Prévia gravada como matriz {matrix_id}; preparando os lotes e as revisões de preset…")
+        matrix_id = campaign_matrix.materialize(ctx.db, ctx.config, items, matrix_id=matrix_id,
+                                                read_broker_calendar=from_connector(ctx.connector()))
+        _data(matrix_id=matrix_id)
+        _print(f"Matriz {matrix_id} preparada. Execute com: mt5x robots campaign-matrix-run --matrix {matrix_id}")
+        return EXIT_OK
+    if not args.matrix:
+        raise ValueError("Informe --matrix com o identificador da matriz preparada.")
+    if args.action == "campaign-matrix-run":
+        summary = campaign_matrix.run(ctx.db, ctx.config, args.matrix, items, account,
+                                      retry_failed=args.retry_failed, max_batches=args.max_batches)
+        _print(f"Lotes executados nesta chamada: {summary.get('lotes', 0)}.")
+    state = campaign_matrix.status(ctx.db, ctx.config, args.matrix, items, account() if args.action == "campaign-matrix-run"
+                                   else None, offline=args.action != "campaign-matrix-run")
+    state["inputs"] = campaign_matrix.audit_inputs(ctx.db, args.matrix, items)
+    write(state)
+    _data(matrix_status={k: v for k, v in state.items() if k != "rows"})
+    _print(f"Inputs conferidos no relatório do Tester: {state['inputs']['checked']}; divergentes: "
+           f"{len(state['inputs']['mismatches'])}.")
+    _print(f"Matriz {args.matrix}: {state['planned']} teste(s); " +
+           ", ".join(f"{k}: {v}" for k, v in sorted(state["counts"].items())) +
+           ("; cobertura completa." if state["complete"] else "; cobertura incompleta."))
     return EXIT_OK
 
 
@@ -2411,6 +2469,8 @@ def build_parser():
     p = sub.add_parser("robots", help="catálogo de robôs (MQL5 e Python): tipo, risco e estágio")
     p.add_argument("action", nargs="?", choices=["list", "import", "ultra-test", "backtest", "install", "compile", "battery", "validate", "check", "parity", "market",
                                                     "generate", "backtest-plan", "backtest-plan-show", "backtest-plan-run", "backtest-plan-compare",
+                                                    "campaign-matrix", "campaign-matrix-prepare", "campaign-matrix-run",
+                                                    "campaign-matrix-status",
                                                     "new",
                                                     "start",
                                                     "monitor",
@@ -2430,6 +2490,10 @@ def build_parser():
     p.add_argument("--batch-id", help="backtest em lote: retoma o checkpoint deste identificador, com os mesmos dados")
     p.add_argument("--preset-package", help="backtest-plan: pacote Default/Manual exportado no contexto original")
     p.add_argument("--confirm-plan", help="backtest-plan-run: assinatura exata do plano já revisado")
+    p.add_argument("--matrix", help="campaign-matrix-run/status: identificador da matriz preparada")
+    p.add_argument("--max-batches", type=int, help="campaign-matrix-run: quantos lotes executar nesta chamada")
+    p.add_argument("--retry-failed", action="store_true", help="campaign-matrix-run: repete as séries que falharam")
+    p.add_argument("--output", help="campaign-matrix: arquivo JSON da prévia ou do estado")
     p.add_argument("--tfs", help="backtest em lote: vários timeframes separados por vírgula (ex.: M15,H1,D1)")
     p.add_argument("--resume", action="store_true",
                    help="backtest em lote: pula a combinação que já tem execução gravada da mesma configuração")

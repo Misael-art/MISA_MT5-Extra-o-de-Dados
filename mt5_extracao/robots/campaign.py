@@ -11,13 +11,17 @@ from . import budget, catalog, mt5_tools, runner
 CONTEXT = {"workflow": "inventory_campaign"}
 
 
-def _options(sources, same_native_window):
+def _options(sources, same_native_window, preset=None):
     context = dict(CONTEXT, same_native_window=True) if same_native_window else CONTEXT
-    return dict(context=context, private_native=True, review_eligibility=True, aggregate_sources=sources,
-                same_native_window=same_native_window)
+    options = dict(context=context, private_native=True, review_eligibility=True, aggregate_sources=sources,
+                   same_native_window=same_native_window)
+    # Sem preset, a assinatura permanece a das campanhas já gravadas.
+    if preset is not None:
+        options["preset"] = preset
+    return options
 
 
-def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=False):
+def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=False, preset=None):
     """Congela os dados para que a confirmação execute a grade que foi conferida."""
     jobs, sources = [], {}
     for robot, series in pairs:
@@ -31,7 +35,7 @@ def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=
         raise ValueError("Escolha ao menos um ativo com dados e um robô.")
     control = budget.Budget(db, config)
     control.prepare(jobs, claim=False, read_broker_calendar=read_broker_calendar,
-                    **_options(sources, same_native_window))
+                    **_options(sources, same_native_window, preset))
     return control.batch_id
 
 
@@ -152,8 +156,11 @@ def executor(db, config, batch_id, entries, robots, read_account, *, offline, on
             native_blocked = _native_environment(config, account, offline)
         return native_blocked or _broker_mismatch(servers, job.symbol, account)
 
+    execution = next((entry["execution"] for entry in entries if entry.get("execution")), {})
+    preset = execution.get("preset")
     limits = runner.limits_from_config(config)
     limits["max_workers"] = 1
     return runner.BatchRunner(db, config, jobs, batch_id=batch_id, native_account=read_account,
                               governor=runner.ResourceGovernor(**limits), block_reason=blocker, on_event=on_event,
-                              prepare_options=dict(_options(sources, same_native_window), require_checkpoint=True))
+                              prepare_options=dict(_options(sources, same_native_window, preset),
+                                                   require_checkpoint=True))

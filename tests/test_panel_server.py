@@ -282,3 +282,9 @@ def test_static_file_has_no_buttons_and_audit_checks_the_panel(server):
     with mock.patch.object(panel_server, "HOST", "0.0.0.0"):
         finding = audit.check_panel()
     assert finding.status == audit.FAIL and "qualquer máquina da rede" in finding.detail
+
+
+def test_strategies_view_needs_the_key_and_explains_when_there_is_no_campaign(server):
+    assert call(server, "GET", "/api/strategies", key=False)[0] == 403
+    status, body = call(server, "GET", "/api/strategies?symbol=EURUSD")
+    assert status == 200 and body["state"] == "sem_campanha" and "Preparar campanha" in body["note"]

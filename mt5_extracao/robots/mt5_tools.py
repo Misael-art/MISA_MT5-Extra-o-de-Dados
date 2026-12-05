@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import time
 import threading
+from .. import launch_policy
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -314,6 +315,7 @@ def _windows_path(path: Path, prefix: Optional[Path]) -> str:
 def run_windows_command(command_line: str, cwd: Path, prefix: Optional[Path] = None,
                         timeout: int = COMPILE_TIMEOUT) -> int:
     """Executa uma linha de comando do Windows: direto no Windows; no Linux, por um .bat dentro do Wine."""
+    launch_policy.require_mt5("executar o MetaEditor ou o Strategy Tester")
     if paths.is_windows():
         startup = display.windows_startup(display.enabled(_ACTIVE_CONFIG))
         return subprocess.run(command_line, cwd=str(cwd), timeout=timeout,
@@ -747,6 +749,7 @@ def close_terminal(timeout: float = 20.0, config=None) -> bool:
     identificar: nesse caso para e pede que a pessoa feche.
     """
     import psutil
+    launch_policy.require_mt5("fechar o MetaTrader 5")
     found = terminal_processes(config)
     if any(owner == UNKNOWN for _, owner in found):
         raise RuntimeError("Há um MetaTrader 5 aberto que não dá para saber se é o desta instalação. Não vou "
@@ -771,6 +774,8 @@ def close_terminal(timeout: float = 20.0, config=None) -> bool:
 
 
 def _bridge(action: str) -> int:
+    if action != "status":
+        launch_policy.require_mt5("ligar ou desligar a ponte do MT5")
     script = paths.PROJECT_ROOT / "scripts" / "mt5-bridge.sh"
     if paths.is_windows() or not script.is_file():
         return 3                # sem ponte: no Windows o app fala direto com o MT5
@@ -876,6 +881,7 @@ SPAWN_BAT = "mt5x_spawn.bat"          # .bat que abre o terminal sem esperar (Wi
 
 def spawn_windows_command(command_line: str, cwd: Path, prefix: Optional[Path] = None) -> None:
     """Como run_windows_command, mas sem esperar o programa terminar (o terminal fica aberto)."""
+    launch_policy.require_mt5("abrir o MetaTrader 5")
     if paths.is_windows():
         startup = display.windows_startup(display.enabled(_ACTIVE_CONFIG))
         subprocess.Popen(command_line, cwd=str(cwd), **({"startupinfo": startup} if startup else {}))

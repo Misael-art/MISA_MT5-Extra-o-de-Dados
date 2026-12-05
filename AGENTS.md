@@ -50,6 +50,27 @@ retomar: [docs/continuidade.md](docs/continuidade.md) (harmonização de 2026-10
   `tests/test_bootstrap_doctor.py`). Nunca desative, pule ou apague testes para o CI passar.
 - **Estilo:** siga o código ao redor (logs com `log = logging.getLogger(__name__)`, mensagens em português).
 
+## Integridade dos resultados (o backtest antecipa dinheiro real)
+
+O objetivo é operar em conta real. Um backtest manipulado vira perda de dinheiro. Por determinação do
+proprietário (01/12/2026), vale para qualquer agente:
+
+- **O número precisa ser o que o código fará na conta.** Backtest, passe nativo, projeção e painel mostram o
+  resultado como ele é, inclusive quando piora. Nada de esconder operações, excluir períodos, reduzir custos,
+  spread, comissão ou swap, trocar a janela, a fita ou o capital, ou ignorar bloqueios do guarda para melhorar um
+  número.
+- **Código não se escolhe pelo lucro do backtest.** É proibido manter, reverter ou escolher uma implementação de
+  execução, risco, lote, gestão ou filtro porque deu mais lucro na janela testada. Esse tipo de mudança se justifica
+  por correção: fidelidade ao contrato da estratégia e ao que o broker fará, ou defeito comprovado. O efeito no
+  resultado é registrado, bom ou ruim, e não decide a mudança.
+- **Melhoria de estratégia segue procura → validação → reserva.** Escolha na procura e confirme na validação. A
+  reserva só mede, uma vez, e nada é reajustado depois de olhar para ela. Uma nova rodada de escolha exige uma
+  reserva nova, nunca usada. Sem amostra mínima por etapa, o resultado é experimental e não vai para conta real.
+- **Diferença entre projeção e MT5 se explica, não se apaga.** Cada diferença ganha uma causa medida. Quando a
+  projeção estiver errada, corrige-se a projeção, não o passe nativo.
+- **Relate o ruim com o mesmo destaque do bom**, com amostra, janela, custos e risco. Uma proposta "mais
+  lucrativa" sem confirmação fora da amostra é hipótese, não resultado.
+
 ## Não versionar
 
 `config/config.ini`, `.env`, `*.db`, `logs/`, `exports/`, `.venv/`, credenciais e caminhos pessoais

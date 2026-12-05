@@ -3,8 +3,10 @@ Painel visual de resultados: um arquivo HTML único, com os dados embutidos, sem
 
     path = write(matrix.build(db, config), "exports/painel_resultados.html")     # o mesmo que `mt5x panel`
 
-Duas visões da matriz de `robots/matrix.py`: por ativo (ativo x timeframe do robô escolhido) e por robô (onde ele
-teve resultado positivo). É só leitura: o painel não roda teste nenhum. As regras do que cada cor significa estão
+Visões da matriz de `robots/matrix.py`: macro, por ativo (ativo x timeframe do robô escolhido) e por robô (onde ele
+teve resultado positivo). No painel vivo, a visão Estratégias lê `/api/strategies` (laboratory/strategy_board.py):
+Expert padrão, preset otimizado, Ultra e Ultra experimental, o pilar operacional e o melhor preset, atualizados
+enquanto a campanha avança. É só leitura: o painel não roda teste nenhum. As regras do que cada cor significa estão
 em matrix.py e aparecem na legenda do próprio painel; nenhuma célula usa só cor (há sempre ícone e texto).
 """
 import json
@@ -56,6 +58,7 @@ button, select, input { font: inherit; color: inherit; }
 .field label { font-size: 12px; color: var(--muted); }
 .field select, .field input { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
 .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+.bar .tab-field { min-width: 0; max-width: 100%; }
 .tabs button { background: transparent; border: 0; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
 .tabs button[aria-selected="true"] { background: var(--accent); color: #fff; }
 :root[data-theme="dark"] .tabs button[aria-selected="true"] { color: #0c1420; }
@@ -111,6 +114,96 @@ tr.sel td { background: var(--none-bg); }
 .job b { font-size: 14px; } .job pre { margin: 6px 0 0; white-space: pre-wrap; color: var(--muted); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; max-height: 150px; overflow: auto; }
 .confirm { margin-top: 10px; padding: 10px; border: 1px solid var(--bad); border-radius: 8px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+tr.cu-hit td { font-weight: 600; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.cu-grid, .cu-summary, .cu-pairs, .cu-curves { display: grid; gap: 12px; }
+.cu-grid { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); align-items: start; }
+.cu-grid aside { min-width: 0; }
+.cu-summary, .cu-pairs { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.cu-summary { margin-bottom: 16px; }
+.cu-summary > div, .cu-pair { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+.cu-summary small, .cu-pair span { color: var(--muted); }
+.cu-instance-summary, .cu-instance-frames { padding: 0 16px 8px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
+.cu-instance-net { color: var(--accent); font-variant-numeric: tabular-nums; }
+.cu-instance-frames .pill { background: var(--none-bg); white-space: normal; }
+.cu-instance-all, .cu-instance-list label { display: flex; align-items: center; gap: 6px 10px; cursor: pointer; }
+.cu-instance-all { padding: 4px 16px 10px; font-weight: 600; }
+.cu-instance-all input, .cu-instance-list input { accent-color: var(--accent); flex: none; }
+.cu-instance-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  gap: 10px; max-height: 245px; overflow: auto; margin: 0 16px 14px; padding: 2px; align-items: start; }
+.cu-instance-list fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.cu-instance-list legend { padding: 0 5px; font-weight: 600; }
+.cu-instance-list fieldset > label { flex-wrap: wrap; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.cu-instance-list label small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.cu-instance-list .cu-instance-pnl { color: var(--accent); margin-left: auto; }
+.sb-instance-details { padding: 0 16px 12px; }
+.sb-instance-details ul { columns: 3 230px; margin: 6px 0 10px; padding-left: 20px; }
+.sb-instance-details li { break-inside: avoid; overflow-wrap: anywhere; }
+.cu-pairs { padding: 0 16px 14px; }
+.cu-curves { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); padding: 7px 16px; }
+.cu-curves strong { font-size: 13px; }
+.cu-pair .btn { align-self: start; margin-top: auto; font-size: 13px; }
+.cu-controls .field { min-width: 120px; }
+.cu-lane-picker { margin: 6px 16px 10px; color: var(--muted); font-size: 13px; }
+.cu-lane-picker summary { cursor: pointer; }
+.cu-lane-picker .sb-modes { padding: 6px 0; }
+.cu-timeline { width: 100%; min-width: 720px; display: block; cursor: crosshair; }
+.cu-scatter { display: block; cursor: crosshair; touch-action: none; }
+.cu-grid, .cu-analysis { --cu-upper: #c27914; --cu-lower: #1395b7; }
+.cu-readout { min-height: 4.5em; }
+.cu-legend { display: flex; flex-wrap: wrap; gap: 5px 14px; padding: 0 16px 8px; color: var(--muted); font-size: 12px; }
+.cu-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px;
+  border-radius: 2px; background: var(--key); }
+.cu-heat-scroll { max-height: 446px; overflow: auto; }
+.cu-heat { font-size: 12px; }
+.cu-heat th[scope="col"] { position: sticky; top: 0; background: var(--surface); z-index: 1; white-space: nowrap; }
+.cu-heat th, .cu-heat td { padding: 4px; }
+.cu-heat .btn { width: 100%; padding: 3px; font-size: 11px; white-space: nowrap; background: transparent; }
+.cu-heat .btn.primary { background: var(--accent); }
+.cu-heat .cu-period-on { box-shadow: inset 0 0 0 1px var(--text); }
+.cu-scatter .cu-period-on { stroke: var(--text); stroke-width: 2; fill-opacity: 1; }
+.cu-gain { background: var(--ok-bg); } .cu-loss { background: var(--bad-bg); }
+.cu-analysis td, .cu-analysis th { font-size: 13px; }
+.cu-relations .btn { font-size: 12px; text-align: left; width: 100%; }
+.cu-relations th { min-width: 72px; }
+.cu-lifts { min-width: 112px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cu-original { display: block; color: var(--muted); }
+.cu-correlation { position: relative; display: inline-grid; place-items: center; min-width: 44px; isolation: isolate; }
+.cu-correlation::before { content: ""; position: absolute; left: 50%; height: 80%; border-left: 1px solid var(--line); z-index: -1; }
+.cu-correlation-bar { position: absolute; height: .85em; opacity: .35; z-index: -1; border-radius: 2px; }
+@media (max-width: 990px) { .cu-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 640px) { .tabs { display: flex; overflow-x: auto; } }
+tr.sel td { outline: 1px solid var(--accent); }
+.sb-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.sb-group h2 { font-size: 16px; margin: 0 0 8px; }
+.sb-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.sb-card { text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; cursor: pointer; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 3px; }
+.sb-card:hover, .sb-card:focus-visible { border-color: var(--accent); outline: none; }
+.sb-card.sel { border: 2px solid var(--accent); padding: 11px; }
+.sb-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.sb-concept { color: var(--muted); font-size: 12px; }
+.sb-value { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 4px; }
+.sb-value.neg { color: var(--bad); }
+.sb-line { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; } .sb-line.note { color: var(--text); }
+.sb-tag { font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.tone-Success { color: var(--ok); background: var(--ok-bg); } .tone-Warning { color: var(--few); background: var(--few-bg); }
+.tone-Info { color: var(--prom); background: var(--prom-bg); } .tone-Error { color: var(--bad); background: var(--bad-bg); }
+.tone-Neutral { color: var(--muted); background: var(--none-bg); }
+.sb-section { margin-bottom: 16px; } .sb-section .scroll { padding: 0 8px 8px; }
+.sb-modes { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 12px 16px 4px; font-size: 13px; color: var(--muted); }
+.sb-chart { width: 100%; height: auto; display: block; color: var(--text); padding: 0 8px 8px; }
+.sb-grid { stroke: var(--line); stroke-width: 1; } .sb-base { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.sb-axis { fill: var(--muted); font-size: 11px; }
+.sb-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 6px 16px; font-size: 12px; color: var(--muted); }
+.sb-legend span { display: inline-flex; gap: 6px; align-items: center; } .sb-legend i { width: 18px; height: 3px; border-radius: 2px; display: inline-block; background: currentColor; }
+.sb-high { margin: 0; padding: 0 16px 10px; font-size: 13px; }
+.sb-status { display: flex; flex-direction: column; gap: 2px; font-size: 13px; margin-left: auto; text-align: right; color: var(--muted); }
+tr.sb-empty th, tr.sb-empty td { color: var(--muted); opacity: .75; }
+tr.sb-best th, tr.sb-best td { background: var(--ok-bg); font-weight: 700; }
+tr.sb-leader th, tr.sb-leader td { background: color-mix(in srgb, var(--ok-bg) 55%, var(--surface)); font-weight: 600; }
+tr.sb-timeframe th, tr.sb-timeframe td { background: var(--prom-bg); }
+tr.sb-child th { font-weight: 400; padding-left: 26px; } tr.pick { cursor: pointer; }
+td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) { .legend li { grid-template-columns: 1fr; } .field { min-width: 46%; flex: 1; } h1 { font-size: 20px; } }
 </style>
 </head>
@@ -137,12 +230,14 @@ tr.sel td { background: var(--none-bg); }
   </div>
   <div class="chips" id="chips"></div>
   <div class="bar">
-    <div class="field" style="min-width:auto">
+    <div class="field tab-field">
       <label id="lview">Visão</label>
       <div class="tabs" role="tablist" aria-labelledby="lview">
         <button type="button" role="tab" id="tab-macro" aria-selected="true">Visão macro</button>
         <button type="button" role="tab" id="tab-asset" aria-selected="false">Por ativo</button>
         <button type="button" role="tab" id="tab-robot" aria-selected="false">Por robô</button>
+        <button type="button" role="tab" id="tab-strategies" aria-selected="false">Estratégias</button>
+        <button type="button" role="tab" id="tab-curation" aria-selected="false">Curadoria</button>
       </div>
     </div>
     <div class="field"><label for="robot">Robô ou estratégia</label><select id="robot"></select></div>
@@ -216,6 +311,9 @@ tr.sel td { background: var(--none-bg); }
   function pill(status) { return el("span", {"class": "pill " + (CLS[status] || "")}, [ICON[status] + " " + status]); }
 
   __MACRO_JS__
+
+  __STRATEGIES_JS__
+  __CURATION_JS__
 
   function showDetail(cell) {
     var box = $("detail");
@@ -345,9 +443,14 @@ tr.sel td { background: var(--none-bg); }
     $("tab-macro").setAttribute("aria-selected", String(state.view === "macro"));
     $("tab-asset").setAttribute("aria-selected", String(state.view === "asset"));
     $("tab-robot").setAttribute("aria-selected", String(state.view === "robot"));
-    $("robot").parentElement.hidden = $("metric").parentElement.hidden = state.view === "macro";
+    $("tab-strategies").setAttribute("aria-selected", String(state.view === "strategies"));
+    $("tab-curation").setAttribute("aria-selected", String(state.view === "curation"));
+    var study = state.view === "strategies" || state.view === "curation";
+    $("robot").parentElement.hidden = $("metric").parentElement.hidden = state.view === "macro" || study;
+    $("search").parentElement.hidden = study;
+    document.querySelector(".legend").hidden = study;
     if (!M.robots.length) { root.appendChild(el("div", {"class": "card blank", text: "Nenhum robô no catálogo."})); return; }
-    ({macro: renderMacro, asset: renderAsset, robot: renderRobot}[state.view])(root);
+    ({macro: renderMacro, asset: renderAsset, robot: renderRobot, strategies: renderStrategies, curation: renderCuration}[state.view])(root);
     try { history.replaceState(null, "", "#" + state.view + "/" + encodeURIComponent(state.robot) + "/" + state.metric); } catch (e) { /* arquivo local */ }
   }
 
@@ -376,9 +479,10 @@ tr.sel td { background: var(--none-bg); }
 
   // ----- painel vivo: só quando a página vem do servidor local do programa -----
   var lastJob = null, busy = false;
-  function api(method, path, body) {
+  function api(method, path, body, signal) {
     var options = {method: method, headers: {"X-MT5X-Key": KEY}, cache: "no-store"};
     if (body) { options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
+    if (signal) options.signal = signal;
     return fetch(path, options).then(function (r) { return r.json().then(function (j) { return {ok: r.ok, data: j}; }); });
   }
   function setState(text, kind) { $("livestate").textContent = text; $("dot").className = "dot" + (kind ? " " + kind : ""); }
@@ -477,7 +581,7 @@ tr.sel td { background: var(--none-bg); }
   var best = M.robots.slice().sort(function (a, b) { return b.tested - a.tested; })[0];
   state.robot = best ? best.key : "";
   var hash = decodeURIComponent(location.hash.replace(/^#/, "")).split("/");
-  if (["macro", "robot", "asset"].includes(hash[0])) state.view = hash[0];
+  if (["macro", "robot", "asset", "strategies", "curation"].includes(hash[0])) state.view = hash[0];
   if (hash[1] && M.robots.some(function (r) { return r.key === hash[1]; })) state.robot = hash[1];
   if (hash[2] && $("metric").querySelector('option[value="' + hash[2] + '"]')) state.metric = hash[2];
   $("robot").value = state.robot; $("metric").value = state.metric;
@@ -487,6 +591,8 @@ tr.sel td { background: var(--none-bg); }
   $("tab-asset").addEventListener("click", function () { state.view = "asset"; render(); });
   $("tab-macro").addEventListener("click", function () { state.view = "macro"; render(); });
   $("tab-robot").addEventListener("click", function () { state.view = "robot"; render(); });
+  $("tab-strategies").addEventListener("click", function () { state.view = "strategies"; render(); });
+  $("tab-curation").addEventListener("click", function () { state.view = "curation"; render(); });
   $("theme").addEventListener("click", function () {
     var root = document.documentElement, dark = root.getAttribute("data-theme") === "dark" ||
       (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -515,8 +621,12 @@ def render(matrix: dict, live: bool = False) -> str:
     # o JSON vai dentro de uma tag <script>: nenhum "<" pode aparecer literalmente (fecharia a tag ou abriria um
     # comentário). \u003c é um escape válido de JSON, então o texto chega inteiro ao JSON.parse.
     data = data.replace("<", "\\u003c")
-    macro = (Path(__file__).with_name("templates") / "panel_macro.js.tmpl").read_text(encoding="utf-8")
-    return _TEMPLATE.replace("__MACRO_JS__", macro).replace("__LIVE__", "true" if live else "false").replace("__DATA__", data)
+    folder = Path(__file__).with_name("templates")
+    macro = (folder / "panel_macro.js.tmpl").read_text(encoding="utf-8")
+    strategies = (folder / "panel_strategies.js.tmpl").read_text(encoding="utf-8")
+    curation = (folder / "panel_curation.js.tmpl").read_text(encoding="utf-8")
+    return _TEMPLATE.replace("__MACRO_JS__", macro).replace("__STRATEGIES_JS__", strategies).replace(
+        "__CURATION_JS__", curation).replace("__LIVE__", "true" if live else "false").replace("__DATA__", data)
 
 
 def write(matrix: dict, path) -> Path:

@@ -93,8 +93,53 @@ def test_campaign_presets_opens_three_views_before_any_campaign_exists(panel):
     view = panel.campaign_presets
     panel.pump(lambda: "Prepare uma campanha" in view.note.cget("text"))
     assert tuple(view.tabs.tab(tab)["text"] for tab in view.tabs.tabs()) == (
-        "Melhor preset por robô", "Melhor preset por ativo", "Ultra Preset")
+        "Melhor preset por robô", "Melhor preset por ativo", "Ultra Preset", "Carteira parcial", "Comparativo", "Mapa de calor",
+        "Régua de risco", "Curadoria")
     assert view.save.instate(["disabled"])
+    member = dict(run_id="a", robot="mql5:alfa", timeframe="M12", configuration="Padrão testado · 1234abcd",
+                  metrics={"holdout": {"n": 35, "net": 6437.0}})
+    measure = lambda n, net: {"n": n, "net": net, "max_drawdown_pct": 0.071}
+    view._render_portfolio(dict(status="carteira_parcial", members=["a"], risk_pct={"a": 0.5}, cap_pct=1.0,
+                                full=measure(489, 23724.0), measures={"search": measure(300, 12520.0),
+                                "validation": measure(100, 4659.0), "holdout": measure(89, 6545.0)},
+                                contribution={"a": {"search": 7540.0, "validation": 4404.0, "holdout": 6437.0}},
+                                opened_together=128, blocked_by_cap=0, max_open_positions=2,
+                                reasons=["Carteira parcial: a cobertura da campanha ainda não fechou."],
+                                tester_confirmation="pendente"), {"a": member})
+    summary = view.summaries["portfolio"].cget("text")
+    assert "Carteira parcial em construção" in summary and "Reserva 6.545,00 (89)" in summary
+    row, = view.tables["portfolio"].get_children()
+    assert view.tables["portfolio"].item(row)["values"][3] == "0,50%"
+    view.window.destroy()
+
+
+def test_best_preset_rows_go_from_best_to_worst_and_highlight_the_choice(panel):
+    panel.presets_button.invoke()
+    view = panel.campaign_presets
+    panel.pump(lambda: "Prepare uma campanha" in view.note.cget("text"))
+    metric = lambda net, n=40: {"n": n, "net": net, "max_drawdown_pct": 0.05}
+    item = lambda ident, tf, search, trades=10: dict(run_id=ident, robot="mql5:alfa", timeframe=tf, trades=trades,
+                                                    configuration=f"Preset {ident}", full=metric(search),
+                                                    metrics={name: metric(search) for name in
+                                                             ("search", "validation", "holdout")})
+    options = {ident: item(ident, tf, net, trades) for ident, tf, net, trades in
+               (("a", "M1", 90, 10), ("b", "M5", 50, 10), ("c", "M1", 70, 10), ("d", "H1", 0, 0))}
+    view_data = dict(ranking=["a", "c", "b", "d"], leader="b", status="confirmado_na_reserva", historical_leader="a",
+                     by_timeframe={"M5": dict(leader="b", status="confirmado_na_reserva"),
+                                   "M1": dict(leader="c", status="reprovado_na_reserva", historical_leader="a")})
+    view._rank_rows("robot", view_data, options, best="b")
+    tree = view.tables["robot"]
+    head, = tree.get_children()
+    rows = [tree.item(head)] + [tree.item(row) for row in tree.get_children(head)]
+    assert [row["values"][2] for row in rows] == ["Preset b", "Preset c", "Preset a", "Preset d"]
+    assert rows[0]["values"][-1].startswith("Melhor do ativo") and rows[0]["tags"] == ["best"]
+    assert rows[1]["tags"] == ["timeframe"] and rows[3]["tags"] == ["empty"]
+    # Na aba por ativo, o escolhido de cada robô sobe logo depois do melhor do ativo.
+    asset = dict(ranking=["a", "c", "b", "d"], leader="a", status="confirmado_na_reserva", historical_leader="a")
+    view._rank_rows("asset", asset, options, best="a", chosen={"a", "b"})
+    table = view.tables["asset"]
+    order = [table.item(row)["values"][2] for row in table.get_children()]
+    assert order[:2] == ["Preset a", "Preset b"] and table.item(table.get_children()[1])["tags"] == ["leader"]
     view.window.destroy()
 
 

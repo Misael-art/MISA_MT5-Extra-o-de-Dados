@@ -79,6 +79,7 @@ class Coverage:
         self.spread_min = self.spread_max = None
         self.spread_sum = 0
         self.spread_count = 0
+        self.days = {}        # dia do relógio do servidor → [ticks executáveis, {spread em ticks: contagem}]
 
     def add(self, row, trade_flags):
         msc, bid, ask, last, volume, flags, volume_real = row
@@ -111,6 +112,8 @@ class Coverage:
             counts["crossed"] += 1
         else:
             counts["executable"] += 1
+            day = self.days.setdefault(msc // 86_400_000, [0, {}])
+            day[0] += 1
             minute = msc // 60000
             if self.last_minute != minute:
                 counts["observed_quote_minutes"] += 1
@@ -125,12 +128,64 @@ class Coverage:
                     self.spread_max = spread if self.spread_max is None else max(spread, self.spread_max)
                     self.spread_sum += spread
                     self.spread_count += 1
+                    day[1][int(spread)] = day[1].get(int(spread), 0) + 1
         return self.sequence
 
     def summary(self):
+        daily = daily_profile(self.days)
         return dict(self.counts, first_msc=self.first_msc, last_msc=self.last_msc,
                     longest_gap=self.longest_gap, spread_ticks=dict(min=self.spread_min, max=self.spread_max,
-                        sum=self.spread_sum, count=self.spread_count))
+                        sum=self.spread_sum, count=self.spread_count),
+                    daily=daily, anomalous_days=anomalous_days(daily))
+
+
+def _quantile(histogram, share):
+    """Quantil de um histograma {valor: contagem} (o menor valor com pelo menos `share` das contagens até ele)."""
+    total, seen = sum(histogram.values()), 0
+    for value in sorted(histogram):
+        seen += histogram[value]
+        if seen >= share * total:
+            return value
+    return None
+
+
+def daily_profile(days):
+    """Por dia do relógio do servidor: ticks executáveis e spread em ticks (média, mediana e p90)."""
+    rows = []
+    for day in sorted(days):
+        ticks, histogram = days[day]
+        counted = sum(histogram.values())
+        rows.append(dict(day=datetime.fromtimestamp(day * 86400, timezone.utc).strftime("%Y-%m-%d"), ticks=ticks,
+                         spread_mean=round(sum(k * v for k, v in histogram.items()) / counted, 3) if counted else None,
+                         spread_median=_quantile(histogram, 0.5) if counted else None,
+                         spread_p90=_quantile(histogram, 0.9) if counted else None))
+    return rows
+
+
+# Regra fixada antes de medir (02/12/2026), igual para qualquer ativo: um dia é anômalo quando o spread mediano passa
+# de 3 × o p90 típico dos dias (mínimo 1 tick) ou quando tem menos de 35% dos ticks de um dia típico. Dias inteiros
+# apenas (o primeiro e o último da janela podem ser parciais e não entram na referência nem no alerta).
+SPREAD_FACTOR, TICKS_SHARE = 3, 0.35
+
+
+def anomalous_days(daily):
+    full = daily[1:-1] if len(daily) > 2 else []
+    usable = [row for row in full if row["ticks"] and row["spread_median"] is not None]
+    if len(usable) < 5:
+        return []
+    middle = lambda values: sorted(values)[len(values) // 2]
+    typical_spread = max(1, middle([row["spread_p90"] for row in usable]))
+    typical_ticks = middle([row["ticks"] for row in usable])
+    alerts = []
+    for row in usable:
+        reasons = []
+        if row["spread_median"] > SPREAD_FACTOR * typical_spread:
+            reasons.append(f"spread mediano {row['spread_median']} ticks (típico até {typical_spread})")
+        if row["ticks"] < TICKS_SHARE * typical_ticks:
+            reasons.append(f"{row['ticks']} ticks ({row['ticks'] / typical_ticks:.0%} de um dia típico)")
+        if reasons:
+            alerts.append(dict(day=row["day"], reasons=reasons))
+    return alerts
 
 
 def capture(backend, symbol, start, end, destination, *, expected_server, chunk_minutes=15):

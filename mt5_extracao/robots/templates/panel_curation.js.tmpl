@@ -1,0 +1,814 @@
+  // Curadoria do painel vivo: leitura descritiva dos fechamentos e simulação de hipóteses de entrada.
+  var CU = {data: null, form: null, symbol: "", choice: "carteira", memberIds: [], tf: "H4", threshold: "2", holdout: false,
+    focus: "", group: "Todas", preset: "essencial", scale: "normalized", cohort: "closed", phase: "search",
+    lanes: null, pin: null, selection: null, hypothesis: null, scatter: "atr_ratio", anatomy: false,
+    error: "", request: null, timer: 0, pickTimer: 0, listScroll: 0};
+  var CU_PHASES = {search: "Procura", validation: "Validação", holdout: "Reserva"};
+  var CU_MODES = [["closed", "Com fechamento"], ["active", "Com entrada ou posição"], ["all", "Todos os períodos"]];
+  var CU_SLOTS = [["before", "lower"], ["before", "upper"], ["same", "lower"], ["same", "upper"]];
+  var CU_PRESETS = {
+    essencial: ["price", "atr", "squeeze", "chop", "ema_gap", "spread_atr"],
+    reversao: ["price", "chop", "bb_position", "rsi", "wick", "ema_slope"],
+    tendencia: ["price", "chop", "atr_ratio", "di_balance", "donchian", "body", "macro_slope"],
+    execucao: ["price", "rvol", "spread_session", "spread_atr", "close_pressure"]
+  };
+  var CU_COLORS = {upper: "var(--cu-upper)", lower: "var(--cu-lower)", gain: "var(--ok)", loss: "var(--bad)"};
+
+  function cuLoad() {
+    if (!LIVE || CU.request || CU.pickTimer || state.view !== "curation") return;
+    clearTimeout(CU.timer);
+    var request = new AbortController();
+    CU.request = request;
+    var deadline = setTimeout(function () { request.abort(); }, 45000);
+    var path = "/api/curation?symbol=" + encodeURIComponent(CU.symbol) + "&choice=" + encodeURIComponent(CU.choice) +
+      "&tf=" + CU.tf + "&threshold=" + encodeURIComponent(CU.threshold) + "&holdout=" + (CU.holdout ? "1" : "0");
+    if (CU.choice === "selecionados") CU.memberIds.forEach(function (id) { path += "&instance=" + encodeURIComponent(id); });
+    api("GET", path, null, request.signal).then(function (r) {
+      if (CU.request !== request) return;
+      CU.error = r.ok ? "" : (r.data.error || "Não foi possível ler a curadoria.");
+      if (r.ok) {
+        CU.data = r.data;
+        CU.symbol = r.data.symbol || CU.symbol;
+        CU.choice = r.data.choice || CU.choice;
+        if (r.data.state === "pronto") CU.form = r.data;
+      }
+    }).catch(function () {
+      if (CU.request === request) CU.error = "O programa não respondeu ao pedido de curadoria.";
+    }).finally(function () {
+      clearTimeout(deadline);
+      if (CU.request !== request) return;
+      CU.request = null;
+      if (state.view === "curation") cuRender();
+    });
+  }
+
+  function cuRender() {
+    var current = document.activeElement, key = current && current.dataset.cuPick;
+    var list = document.querySelector(".cu-instance-list");
+    if (list) CU.listScroll = list.scrollTop;
+    render();
+    list = document.querySelector(".cu-instance-list");
+    if (list) list.scrollTop = CU.listScroll;
+    if (key) {
+      var replacement = Array.from(document.querySelectorAll("[data-cu-pick]")).find(function (node) {
+        return node.dataset.cuPick === key;
+      });
+      if (replacement) replacement.focus({preventScroll: true});
+    }
+  }
+
+  function cuReload() {
+    clearTimeout(CU.timer);
+    clearTimeout(CU.pickTimer); CU.pickTimer = 0;
+    if (CU.request) CU.request.abort();
+    CU.request = null;
+    CU.data = CU.pin = CU.selection = CU.hypothesis = null;
+    CU.error = ""; cuRender();
+  }
+
+  function cuChooseMembers(ids, total) {
+    CU.memberIds = Array.from(ids);
+    CU.choice = CU.memberIds.length === total ? "todos" : "selecionados";
+    clearTimeout(CU.timer); clearTimeout(CU.pickTimer);
+    if (CU.request) CU.request.abort();
+    CU.request = CU.data = CU.pin = CU.selection = CU.hypothesis = null;
+    CU.error = "";
+    CU.pickTimer = setTimeout(function () { CU.pickTimer = 0; cuLoad(); }, 240);
+    cuRender();
+  }
+
+  function cuDate(iso) {
+    var parts = iso.slice(0, 16).split("T"), date = parts[0].split("-").reverse().join("/");
+    return date + (CU.tf === "D1" || !parts[1] ? "" : " " + parts[1]);
+  }
+
+  function cuButton(label, action, pressed, title) {
+    var node = el("button", {type: "button", "class": "btn" + (pressed ? " primary" : ""), text: label, title: title || label});
+    if (pressed !== undefined) node.setAttribute("aria-pressed", String(pressed));
+    node.addEventListener("click", action);
+    return node;
+  }
+
+  function cuSvg(parent, tag, attrs, label) {
+    var node = sbSvg(tag, attrs);
+    if (label !== undefined) node.textContent = label;
+    parent.appendChild(node);
+    return node;
+  }
+
+  function cuColor(v) { return v > 0 ? CU_COLORS.gain : v < 0 ? CU_COLORS.loss : "var(--muted)"; }
+  function cuShow(v, digits) { return v == null ? "—" : num(v, digits === undefined ? 2 : digits); }
+  function cuValue(v, unit) { return cuShow(v) + (v != null && unit ? " " + unit : ""); }
+  function cuCount(x) { return x.reduce(function (a, b) { return a + b; }, 0); }
+  function cuClosings(n) { return n + (n === 1 ? " fechamento" : " fechamentos"); }
+
+  function cuLaneData(lane, D) {
+    if (CU.scale !== "normalized" || !D.percent.includes(lane.key)) return lane;
+    var convert = function (series) { return series.map(function (v) { return v == null ? null : v / 100; }); };
+    return Object.assign({}, lane, {unit: "%", values: convert(lane.values), q1: convert(lane.q1), q3: convert(lane.q3)});
+  }
+
+  function cuBounds(series, zero) {
+    var low = zero ? 0 : Infinity, high = zero ? 0 : -Infinity;
+    series.forEach(function (values) { values.forEach(function (v) {
+      if (v != null) { low = Math.min(low, v); high = Math.max(high, v); }
+    }); });
+    if (!Number.isFinite(low)) return [0, 1];
+    if (low === high) {
+      var padding = Math.abs(low) * 0.01 || 1;
+      return [low - padding, high + padding];
+    }
+    return [low, high];
+  }
+
+  function cuTrace(series, x, y) {
+    var d = "", pen = false;
+    series.forEach(function (v, i) {
+      if (v == null) { pen = false; return; }
+      d += (pen ? "L" : "M") + x(i).toFixed(2) + " " + y(v).toFixed(2); pen = true;
+    });
+    return d;
+  }
+
+  function cuPolarity(v, sign, threshold) {
+    return v != null && (sign === "upper" ? v >= threshold : v <= -threshold);
+  }
+
+  function cuResultPath(svg, D, x, y, step) {
+    var base = y(0), paths = {gain: "", loss: "", ordinary: "", legacy: ""};
+    D.result.net.forEach(function (v, i) {
+      if (!v) return;
+      var key = D.result.tails[i] || "ordinary", at = x(i).toFixed(2), top = y(v).toFixed(2);
+      paths[key] += "M" + at + " " + base + "V" + top;
+      if (key !== "ordinary") paths[key] += "M" + (x(i) - 2) + " " + top + "h4";
+      if (D.result.flags[i]) paths.legacy += "M" + (x(i) - 1.5) + " " + (y(v) - 1.5) + "h3v3h-3Z";
+    });
+    Object.keys(paths).forEach(function (key) {
+      cuSvg(svg, "path", {d: paths[key], fill: "none", stroke: CU_COLORS[key] || "var(--muted)",
+        "stroke-opacity": key === "ordinary" ? .65 : 1, "stroke-width": key === "ordinary" ? Math.max(.65, Math.min(step * .65, 4)) : 1.7});
+    });
+  }
+
+  function cuPrice(svg, D, x, y, step) {
+    var up = "", down = "", wick = "", tracks = D.price;
+    tracks.close.forEach(function (v, i) {
+      if (v == null || tracks.open[i] == null || tracks.high[i] == null || tracks.low[i] == null) return;
+      var at = x(i), end = y(v), start = y(tracks.open[i]), half = Math.min(4, step * .32);
+      wick += "M" + at + " " + y(tracks.high[i]) + "V" + y(tracks.low[i]);
+      var d = "M" + (at - half) + " " + Math.min(start, end) + "h" + (half * 2) + "v" +
+        Math.max(1, Math.abs(end - start)) + "h" + (-half * 2) + "Z";
+      if (v >= tracks.open[i]) up += d; else down += d;
+    });
+    cuSvg(svg, "path", {d: wick, stroke: "var(--muted)", opacity: .6});
+    cuSvg(svg, "path", {d: up, fill: CU_COLORS.gain});
+    cuSvg(svg, "path", {d: down, fill: CU_COLORS.loss});
+    ["lower", "upper", "ema"].forEach(function (key) {
+      cuSvg(svg, "path", {d: cuTrace(tracks[key], x, y), fill: "none", stroke: key === "ema" ? CU_COLORS.upper : "var(--accent)",
+        "stroke-opacity": .72, "stroke-dasharray": key === "ema" ? "" : "3 2"});
+    });
+    if (!CU.anatomy) return;
+    D.operations.forEach(function (op) {
+      if (op.entry != null && op.entry_price != null && op.direction) {
+        var at = x(op.entry), py = y(op.entry_price), d = op.direction;
+        [["mfe", 1, CU_COLORS.gain], ["mae", -1, CU_COLORS.loss]].forEach(function (exc) {
+          if (op[exc[0]] != null) cuSvg(svg, "line", {x1: at, x2: at, y1: py, y2: y(op.entry_price + op[exc[0]] * d * exc[1]),
+            stroke: exc[2], "stroke-dasharray": "2 1"});
+        });
+        cuSvg(svg, "path", {d: "M" + at + " " + (py - 4 * d) + "l4 " + (7 * d) + "h-8Z", fill: "var(--accent)"});
+      }
+      if (op.exit_price != null) cuSvg(svg, "circle", {cx: x(op.exit), cy: y(op.exit_price), r: 2.7, fill: cuColor(op.pnl), stroke: "var(--surface)"});
+    });
+  }
+
+  function cuInCohort(D, i) {
+    return CU.cohort === "all" || (CU.cohort === "active" ? D.result.active[i] : D.result.closed[i]);
+  }
+
+  function cuPattern(D, lanes, index) {
+    if (!CU.selection) return true;
+    if (CU.selection.indices) return CU.selection.indices.has(index);
+    var sel = CU.selection;
+    if (D.stages[index] !== sel.phase || !cuInCohort(D, index)) return false;
+    return sel.clauses.every(function (c) {
+      return cuPolarity(lanes[c[0]][sel.timing === "before" ? "before" : "score"][index], c[1], D.threshold);
+    });
+  }
+
+  function cuTimelineLinks(grid, D, lanes, index) {
+    if (!grid) return;
+    grid.querySelectorAll(".cu-period-on").forEach(function (node) { node.classList.remove("cu-period-on"); });
+    if (index == null) return;
+    grid.querySelectorAll('[data-cu-entry="' + index + '"], [data-cu-exit="' + index + '"]').forEach(function (node) {
+      node.classList.add("cu-period-on");
+    });
+    grid.querySelectorAll("[data-cu-signal]").forEach(function (node) {
+      var [key, timing, sign] = node.dataset.cuSignal.split("/");
+      if (cuPolarity(lanes[key][timing === "before" ? "before" : "score"][index], sign, D.threshold)) {
+        node.classList.add("cu-period-on");
+      }
+    });
+  }
+
+  function cuChart(D, lanes, shown) {
+    var width = 1080, left = 76, right = 14, top = 8, plot = width - left - right;
+    var unit = CU.choice === "vencedores" || CU.choice === "perdedores" ? " testes" : " instâncias";
+    var rows = [{key: "result", label: "Resultado líquido · " + D.selected_instances.length + unit + " · " +
+      cuCount(D.result.wins) + " acertos · " + cuCount(D.result.losses) +
+      " perdas", values: D.result.net, height: 93}];
+    shown.forEach(function (lane) {
+      rows.push(Object.assign({height: lane.key === "price" ? 145 : 63}, cuLaneData(lane, D)));
+    });
+    var step = plot / D.times.length, x = function (i) { return left + step * (i + .5); };
+    var bottom = top + rows.reduce(function (a, row) { return a + row.height + 5; }, 0);
+    var svg = sbSvg("svg", {"class": "cu-timeline", viewBox: "0 0 " + width + " " + (bottom + 27), role: "img",
+      "aria-label": "Resultado, preço e indicadores na mesma escala de tempo", tabindex: "0"});
+    var at = top;
+    rows.forEach(function (row, k) {
+      var hi = at, lo = at + row.height;
+      var series = [row.values];
+      if (row.key === "price") {
+        series = [D.price.low, D.price.high, D.price.lower, D.price.upper, D.price.ema];
+        if (CU.anatomy) {
+          series.push(D.operations.flatMap(function (op) {
+            return [op.entry_price, op.exit_price,
+              op.mfe != null && op.entry_price != null && op.direction ? op.entry_price + op.direction * op.mfe : null,
+              op.mae != null && op.entry_price != null && op.direction ? op.entry_price - op.direction * op.mae : null];
+          }));
+        }
+      } else if (row.q1) series.push(row.q1, row.q3);
+      var bounds = cuBounds(series, row.key === "result"), lower = bounds[0], upper = bounds[1];
+      var y = function (v) { return lo - 5 - (v - lower) / (upper - lower) * (row.height - 26); };
+      var layer = cuSvg(svg, "g", {});
+      cuSvg(layer, "rect", {x: left, y: hi, width: plot, height: row.height, fill: "var(--bg)", stroke: "var(--line)", rx: 3});
+      if (row.flags) {
+        if (row.key !== "price") {
+          var corridor = "";
+          row.q1.forEach(function (v, i) {
+            if (v != null && row.q3[i] != null) corridor += "M" + x(i).toFixed(2) + " " + y(v).toFixed(2) + "V" + y(row.q3[i]).toFixed(2);
+          });
+          cuSvg(layer, "path", {d: corridor, stroke: "var(--muted)", "stroke-width": Math.max(step, .7), opacity: .18});
+        }
+        ["lower", "upper"].forEach(function (sign) {
+          var d = "";
+          row.flags.forEach(function (flag, i) {
+            if (flag && cuPolarity(row.score[i], sign, D.threshold)) d += "M" + x(i).toFixed(2) + " " + hi + "V" + lo;
+          });
+          cuSvg(layer, "path", {d: d, stroke: CU_COLORS[sign], "stroke-width": Math.max(step, .9), opacity: .3});
+        });
+      }
+      if (row.key === "result") {
+        cuSvg(layer, "line", {x1: left, x2: width - right, y1: y(0), y2: y(0), stroke: "var(--line)"});
+        cuResultPath(layer, D, x, y, step);
+      } else if (row.key === "price") cuPrice(layer, D, x, y, step);
+      else cuSvg(layer, "path", {d: cuTrace(row.values, x, y), fill: "none", stroke: SB_COLORS[k % SB_COLORS.length], "stroke-width": 1.35});
+      cuSvg(layer, "text", {x: left + 7, y: hi + 15, "font-size": 13, fill: "var(--text)"},
+        row.key === "price" ? "Preço · OHLC · EMA 50 · Bollinger" : row.label + (row.unit ? " · " + row.unit : ""));
+      bounds.forEach(function (v, i) {
+        var label = row.key === "price" ? Number(v.toPrecision(6)).toLocaleString("pt-BR", {maximumSignificantDigits: 6}) : cuShow(v);
+        cuSvg(layer, "text", {x: left - 6, y: i ? hi + 13 : lo - 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)"}, label);
+      });
+      row.top = hi;
+      at = lo + 5;
+    });
+    if (CU.selection) {
+      var matched = "";
+      D.times.forEach(function (_time, i) {
+        if (cuPattern(D, lanes, i)) matched += "M" + x(i).toFixed(2) + " " + top + "V" + (bottom - 5);
+      });
+      cuSvg(svg, "path", {d: matched, stroke: "var(--accent)", "stroke-width": Math.max(step, 1.3), opacity: .27});
+    }
+    ["validation", "holdout"].forEach(function (stage) {
+      var i = D.stages.indexOf(stage);
+      if (i < 0) return;
+      var start = x(i) - step / 2;
+      cuSvg(svg, "line", {x1: start, x2: start, y1: top, y2: bottom, stroke: "var(--accent)", "stroke-dasharray": "5 4"});
+      cuSvg(svg, "text", {x: start + 3, y: bottom + 11, "font-size": 11, fill: "var(--accent)"}, CU_PHASES[stage]);
+    });
+    new Set([0, Math.floor(D.times.length / 2), D.times.length - 1]).forEach(function (i) {
+      cuSvg(svg, "text", {x: x(i), y: bottom + 24, "font-size": 11, "text-anchor": !i ? "start" :
+        (i === D.times.length - 1 ? "end" : "middle"), fill: "var(--muted)"}, cuDate(D.times[i]));
+    });
+    var guide = cuSvg(svg, "g", {"pointer-events": "none"}), detail = el("p", {"class": "hint cu-readout", "aria-live": "polite"});
+    var marker = cuSvg(guide, "line", {y1: top, y2: bottom - 5, stroke: "var(--text)", "stroke-width": 1.4});
+    var boxes = cuSvg(guide, "path", {fill: "none", "stroke-width": 1.15, stroke: "var(--text)"});
+    var current = CU.pin;
+    function inspect(i) {
+      if (i !== current) cuTimelineLinks(svg.closest(".cu-grid"), D, lanes, i);
+      current = i;
+      if (i == null) {
+        guide.style.display = "none";
+        detail.textContent = "Passe o cursor sobre um período. Clique ou use Enter para fixar a guia; use ← e → para navegar.";
+        return;
+      }
+      guide.style.display = "";
+      marker.setAttribute("x1", x(i)); marker.setAttribute("x2", x(i));
+      var d = "", signals = [];
+      rows.slice(1).forEach(function (row) {
+        [["t−1", row.before[i], D.prior_index[i]], ["t", row.score[i], i]].forEach(function (signal) {
+          if (signal[1] == null || Math.abs(signal[1]) < D.threshold) return;
+          var sign = signal[1] > 0 ? "+" : "−";
+          signals.push(row.label + " " + signal[0] + " " + sign + "σ");
+          if (signal[2] < 0) return;
+          var atX = x(signal[2]), size = Math.max(4, step);
+          d += "M" + (atX - size / 2) + " " + (row.top + 3) + "h" + size + "v" +
+            (row.height - 6) + "h" + (-size) + "Z M" + atX + " " + (row.top + 2) + "v" + (row.height - 4);
+        });
+      });
+      boxes.setAttribute("d", d);
+      var tail = {gain: " · ganho extremo", loss: " · perda extrema"}[D.result.tails[i]] || "";
+      detail.textContent = cuDate(D.times[i]) + " · " + CU_PHASES[D.stages[i]] + tail + " · Resultado " + cuShow(D.result.net[i]) +
+        " · " + D.result.wins[i] + " acertos / " + D.result.losses[i] + " perdas" +
+        (signals.length ? " · " + signals.join(" · ") : "") + (CU.pin === i ? " · Guia fixada" : "");
+    }
+    function indexAt(event) {
+      var rect = svg.getBoundingClientRect();
+      return Math.max(0, Math.min(D.times.length - 1, Math.floor(((event.clientX - rect.left) * width / rect.width - left) / step)));
+    }
+    svg.addEventListener("pointermove", function (e) { if (CU.pin == null) inspect(indexAt(e)); });
+    svg.addEventListener("pointerleave", function () { inspect(CU.pin); });
+    svg.addEventListener("click", function (e) { var i = indexAt(e); CU.pin = CU.pin === i ? null : i; inspect(i); });
+    svg.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { CU.pin = null; inspect(null); }
+      else if (e.key === "Enter") {
+        CU.pin = CU.pin == null ? (current == null ? 0 : current) : null;
+        inspect(CU.pin);
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        CU.pin = Math.max(0, Math.min(D.times.length - 1, (current == null ? 0 : current) + (e.key === "ArrowRight" ? 1 : -1)));
+        inspect(CU.pin);
+      }
+    });
+    inspect(current);
+    return el("div", {}, [el("div", {"class": "scroll"}, [svg]), detail]);
+  }
+
+  function cuLift(stat) {
+    return stat.lift == null ? "—" : cuShow(stat.lift) + "×";
+  }
+
+  function cuHeatmap(D, evidence, shown) {
+    var body = shown.map(function (lane) {
+      return el("tr", {}, [el("th", {scope: "row", text: lane.label})].concat(CU_SLOTS.map(function (slot) {
+        var stats = evidence.rows[lane.key][CU.phase][slot[0]][slot[1]];
+        var gain = stats.gain, loss = stats.loss;
+        var color = gain.lift === loss.lift ? "" : (gain.lift || 0) > (loss.lift || 0) ? "cu-gain" : "cu-loss";
+        var on = CU.selection && CU.selection.phase === CU.phase && CU.selection.timing === slot[0] &&
+          CU.selection.clauses.length === 1 && CU.selection.clauses[0][0] === lane.key && CU.selection.clauses[0][1] === slot[1];
+        var title = "Ganhos: " + gain.hits + "/" + gain.tail + " · perdas: " + loss.hits + "/" + loss.tail +
+          " · " + gain.events + " desvios em " + gain.n + " períodos com dados";
+        var button = cuButton("↑ " + cuLift(gain) + "  ↓ " + cuLift(loss), function () {
+          CU.selection = on ? null : {phase: CU.phase, timing: slot[0], clauses: [[lane.key, slot[1]]]};
+          render();
+        }, !!on, title);
+        button.dataset.cuSignal = [lane.key, slot[0], slot[1]].join("/");
+        return el("td", {"class": color}, [button]);
+      })));
+    });
+    var headers = ["Indicador", "−σ t−1", "+σ t−1", "−σ t", "+σ t"].map(function (text) { return el("th", {scope: "col", text: text}); });
+    return el("section", {"class": "card sb-section"}, [
+      el("h2", {text: "Assinatura dos extremos"}),
+      el("div", {"class": "sb-modes"}, [sbSelect("Etapa em destaque", [["search", "Procura"], ["validation", "Validação"]], CU.phase,
+        function (phase) { CU.phase = phase; CU.selection = null; render(); })]),
+      el("p", {"class": "hint", text: "↑ ganho e ↓ perda. A frequência nos extremos é comparada à frequência entre períodos com dados na etapa."}),
+      el("div", {"class": "scroll cu-heat-scroll"}, [el("table", {"class": "cu-heat"}, [el("thead", {}, [el("tr", {}, headers)]), el("tbody", {}, body)])])
+    ]);
+  }
+
+  function cuScatter(D, lanes, execution) {
+    var yLane = lanes[CU.scatter];
+    var points = D.operations.filter(function (op) { return op.eligible && D.stages[op.entry] === CU.phase; }).map(function (op) {
+      return {op: op, x: execution ? op.mae_atr : lanes.chop.values[op.previous], y: execution ? op.mfe_atr : yLane.values[op.previous]};
+    }).filter(function (p) { return p.x != null && p.y != null; });
+    var title = execution ? "Excursões por operação" : "Mapa de regime na entrada";
+    var panel = el("section", {"class": "card sb-section"}, [el("h2", {text: title})]);
+    if (!execution) panel.appendChild(el("div", {"class": "sb-modes"}, [sbSelect("Eixo vertical",
+      [["atr_ratio", "ATR 7 ÷ ATR 50"], ["spread_atr", "Spread ÷ ATR"], ["rvol", "Volume relativo"]], CU.scatter,
+      function (key) { CU.scatter = key; render(); })]));
+    if (!points.length) {
+      panel.appendChild(el("p", {"class": "hint", text: execution ? "Sem operações com MAE, MFE e ATR anterior disponíveis nesta etapa." :
+        "Sem operações nesta etapa com dados disponíveis nos dois eixos."}));
+      return panel;
+    }
+    var width = 450, height = 245, left = 56, right = 429, top = 14, bottom = 199;
+    var xb = cuBounds([points.map(function (p) { return p.x; })], execution);
+    var yb = cuBounds([points.map(function (p) { return p.y; })], execution);
+    if (execution) { xb = [0, Math.max(xb[1], yb[1])]; yb = xb; }
+    var x = function (v) { return left + (v - xb[0]) / (xb[1] - xb[0]) * (right - left); };
+    var y = function (v) { return bottom - (v - yb[0]) / (yb[1] - yb[0]) * (bottom - top); };
+    var svg = sbSvg("svg", {viewBox: "0 0 " + width + " " + height, width: "100%", "class": "cu-scatter",
+      role: "img", "aria-label": title});
+    cuSvg(svg, "rect", {x: left, y: top, width: right - left, height: bottom - top, fill: "var(--bg)", stroke: "var(--line)"});
+    if (execution) cuSvg(svg, "line", {x1: left, y1: bottom, x2: right, y2: top, stroke: "var(--muted)", "stroke-dasharray": "4 3"});
+    for (var tick = 0; tick <= 4; tick++) {
+      var xv = xb[0] + (xb[1] - xb[0]) * tick / 4, yv = yb[0] + (yb[1] - yb[0]) * tick / 4;
+      cuSvg(svg, "text", {x: x(xv), y: bottom + 15, "font-size": 11, "text-anchor": "middle", fill: "var(--muted)"}, cuShow(xv, 1));
+      cuSvg(svg, "text", {x: left - 5, y: y(yv) + 4, "font-size": 11, "text-anchor": "end", fill: "var(--muted)"}, cuShow(yv, 1));
+    }
+    cuSvg(svg, "text", {x: (left + right) / 2, y: height - 8, "text-anchor": "middle", fill: "var(--text)", "font-size": 12},
+      execution ? "MAE / ATR" : "Choppiness");
+    cuSvg(svg, "text", {x: 14, y: (top + bottom) / 2, transform: "rotate(-90 14 " + (top + bottom) / 2 + ")",
+      "text-anchor": "middle", fill: "var(--text)", "font-size": 12}, execution ? "MFE / ATR" : yLane.label);
+    var maxPnl = cuBounds([points.map(function (p) { return Math.abs(p.op.pnl); })], true)[1];
+    points.forEach(function (p) {
+      var circle = cuSvg(svg, "circle", {cx: x(p.x), cy: y(p.y), r: 2.6 + 4.4 * Math.sqrt(Math.abs(p.op.pnl) / maxPnl),
+        fill: cuColor(p.op.pnl), "fill-opacity": .64, stroke: "var(--surface)", "stroke-width": .7,
+        "data-cu-entry": p.op.entry, "data-cu-exit": p.op.exit});
+      cuSvg(circle, "title", {}, cuDate(D.times[p.op.entry]) + " · Resultado " + cuShow(p.op.pnl) +
+        " · " + cuShow(p.x) + " × " + cuShow(p.y) + (execution ? " · " + p.op.excursion_basis : ""));
+    });
+    var box = cuSvg(svg, "rect", {fill: "var(--accent)", "fill-opacity": .12, stroke: "var(--accent)", "pointer-events": "none"});
+    var start, end, pointer;
+    function coords(e) {
+      var pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+      return pt.matrixTransform(svg.getScreenCTM().inverse());
+    }
+    svg.addEventListener("pointerdown", function (e) {
+      var pt = coords(e);
+      if (pt.x < left || pt.x > right || pt.y < top || pt.y > bottom) return;
+      start = pt; pointer = e.pointerId; svg.setPointerCapture(pointer);
+    });
+    svg.addEventListener("pointermove", function (e) {
+      if (!start || e.pointerId !== pointer) return;
+      var pt = coords(e);
+      end = {x: Math.max(left, Math.min(right, pt.x)), y: Math.max(top, Math.min(bottom, pt.y))};
+      box.setAttribute("x", Math.min(start.x, end.x)); box.setAttribute("y", Math.min(start.y, end.y));
+      box.setAttribute("width", Math.abs(start.x - end.x)); box.setAttribute("height", Math.abs(start.y - end.y));
+    });
+    svg.addEventListener("pointercancel", function () { start = end = null; box.setAttribute("width", 0); });
+    svg.addEventListener("pointerup", function (e) {
+      if (!start || e.pointerId !== pointer) return;
+      if (end && Math.abs(start.x - end.x) >= 3 && Math.abs(start.y - end.y) >= 3) {
+        var minX = Math.min(start.x, end.x), maxX = Math.max(start.x, end.x);
+        var minY = Math.min(start.y, end.y), maxY = Math.max(start.y, end.y);
+        var inside = points.filter(function (p) { return x(p.x) >= minX && x(p.x) <= maxX && y(p.y) >= minY && y(p.y) <= maxY; });
+        var bounds = function (lo, hi, from, to, scale) {
+          return [scale[0] + (lo - from) / (to - from) * (scale[1] - scale[0]),
+                  scale[0] + (hi - from) / (to - from) * (scale[1] - scale[0])];
+        };
+        var xr = bounds(minX, maxX, left, right, xb), yr = bounds(maxY, minY, bottom, top, yb);
+        CU.selection = {indices: new Set(inside.map(function (p) { return p.op.entry; })), phase: CU.phase,
+          label: title + " · " + inside.length + " operações", range: execution ? null : {x: xr, y: yr, key: CU.scatter}};
+        render();
+      }
+      start = end = null; box.setAttribute("width", 0);
+    });
+    panel.appendChild(svg);
+    panel.appendChild(el("p", {"class": "hint", text: points.length + " operações com dados em " + CU_PHASES[CU.phase] +
+      " · verde: lucro · vermelho: prejuízo · arraste para destacar as entradas na linha do tempo."}));
+    if (execution) panel.appendChild(el("p", {"class": "hint", text: "Fonte no ponto: livro ou envelope M1 durante a operação, com ask estimado pelo spread nas vendas."}));
+    return panel;
+  }
+
+  function cuDescribe(clauses, lanes) {
+    return clauses.map(function (c) { return lanes[c[0]].label + (c[1] === "upper" ? " +σ" : " −σ"); }).join(" + ");
+  }
+
+  function cuHypothesis(D, lanes) {
+    var sel = CU.selection, rule = CU.hypothesis;
+    if (!sel && !rule) return null;
+    var card = el("section", {"class": "card sb-section cu-analysis"}, [el("h2", {text: "Hipótese de entrada"})]);
+    var actions = el("div", {"class": "sb-modes"});
+    if (sel) {
+      var matches = sel.indices ? sel.indices.size : D.times.filter(function (_t, i) { return cuPattern(D, lanes, i); }).length;
+      var title = sel.label || cuDescribe(sel.clauses, lanes) + " · " + (sel.timing === "before" ? "t−1 do fechamento" : "no fechamento");
+      actions.appendChild(el("span", {text: title + " · " + matches + " períodos destacados"}));
+      if (sel.clauses || sel.range) actions.appendChild(cuButton("Simular bloqueio antes da entrada", function () {
+        CU.hypothesis = sel; render();
+      }));
+      actions.appendChild(cuButton("Limpar destaque", function () { CU.selection = null; render(); }));
+    }
+    if (rule) actions.appendChild(cuButton("Limpar simulação", function () { CU.hypothesis = null; render(); }));
+    card.appendChild(actions);
+    if (!rule) return card;
+    var ruleText = rule.clauses ? cuDescribe(rule.clauses, lanes) + " · limiar " + cuShow(D.threshold, 1) + "σ" :
+      "Choppiness " + rule.range.x.map(function (v) { return cuShow(v, 2); }).join(" a ") + " · " +
+      lanes[rule.range.key].label + " " + rule.range.y.map(function (v) { return cuShow(v, 2); }).join(" a ");
+    var inRange = function (value, bounds) { return value != null && value >= bounds[0] && value <= bounds[1]; };
+    function assess(op) {
+      var i = op.previous;
+      if (rule.clauses) {
+        if (rule.clauses.some(function (c) { return lanes[c[0]].score[i] == null; })) return null;
+        return rule.clauses.every(function (c) { return cuPolarity(lanes[c[0]].score[i], c[1], D.threshold); });
+      }
+      var a = lanes.chop.values[i], b = lanes[rule.range.key].values[i];
+      if (a == null || b == null) return null;
+      return inRange(a, rule.range.x) && inRange(b, rule.range.y);
+    }
+    var curves = [];
+    var rows = ["search", "validation"].map(function (phase) {
+      var stats = {net: 0, after: 0, rejected: 0, missing: 0, gains: 0, losses: 0, n: 0, outside: 0};
+      var baseline = [0], scenario = [0];
+      D.operations.forEach(function (op) {
+        if (D.stages[op.exit] !== phase) return;
+        if (!op.eligible) { stats.outside++; return; }
+        var blocked = assess(op);
+        stats.net += op.pnl; stats.n++;
+        if (blocked === null) stats.missing++;
+        if (blocked) {
+          stats.rejected++;
+          if (op.pnl > 0) stats.gains += op.pnl; else stats.losses -= op.pnl;
+        } else stats.after += op.pnl;
+        baseline.push(stats.net); scenario.push(stats.after);
+      });
+      if (stats.n) curves.push(cuScenarioCurve(phase, baseline, scenario));
+      return el("tr", {}, [CU_PHASES[phase], stats.n, stats.rejected, stats.missing, stats.outside,
+        stats.n ? cuShow(stats.net) : "—", stats.n ? cuShow(stats.after) : "—", cuShow(stats.gains), cuShow(stats.losses)]
+        .map(function (text, i) { return el(i ? "td" : "th", {text: String(text), "class": i ? "num" : ""}); }));
+    });
+    var columns = ["Etapa", "Operações", "Bloqueadas", "Sem indicador", "Fora da amostra", "Original", "Simulado", "Ganhos retirados", "Perdas retiradas"];
+    card.appendChild(el("p", {"class": "hint", text: ruleText + " · aplicado ao último candle completo antes de cada entrada."}));
+    card.appendChild(el("div", {"class": "scroll"}, [el("table", {}, [
+      el("thead", {}, [el("tr", {}, columns.map(function (t) { return el("th", {scope: "col", text: t}); }))]), el("tbody", {}, rows)])]));
+    if (curves.length) {
+      card.appendChild(el("div", {"class": "cu-curves"}, curves));
+      card.appendChild(el("p", {"class": "hint", text: "PnL líquido acumulado por ordem de fechamento. Cinza tracejado: original. Azul: simulado."}));
+    }
+    card.appendChild(el("p", {"class": "hint", text: "Operações sem indicador permanecem no cenário. Fora da amostra inclui fechamentos sem entrada vinculada, sem candle anterior ou com mudança de etapa. A conta usa o PnL líquido original das operações e não refaz exposição, capital, custos ou execução."}));
+    return card;
+  }
+
+  function cuScenarioCurve(phase, baseline, scenario) {
+    var width = 450, left = 55, right = 438, top = 10, bottom = 72;
+    var bounds = cuBounds([baseline, scenario], true);
+    var x = function (i) { return left + i * (right - left) / (baseline.length - 1); };
+    var y = function (v) { return bottom - (v - bounds[0]) * (bottom - top) / (bounds[1] - bounds[0]); };
+    var svg = sbSvg("svg", {viewBox: "0 0 " + width + " 82", width: "100%", role: "img",
+      "aria-label": "Resultado acumulado original e simulado em " + CU_PHASES[phase]});
+    cuSvg(svg, "line", {x1: left, x2: right, y1: y(0), y2: y(0), stroke: "var(--line)"});
+    bounds.forEach(function (v) {
+      cuSvg(svg, "text", {x: left - 4, y: y(v) + 4, "text-anchor": "end", fill: "var(--muted)", "font-size": 11}, cuShow(v, 0));
+    });
+    cuSvg(svg, "path", {d: cuTrace(baseline, x, y), stroke: "var(--muted)", "stroke-dasharray": "4 3", fill: "none", "stroke-width": 2});
+    cuSvg(svg, "path", {d: cuTrace(scenario, x, y), stroke: "var(--accent)", fill: "none", "stroke-width": 1.5});
+    return el("div", {}, [el("strong", {text: CU_PHASES[phase]}), svg]);
+  }
+
+  function cuCorrelation(v) {
+    var fill = el("span", {"class": "cu-correlation-bar", "aria-hidden": "true"});
+    if (v != null) {
+      fill.style.left = (v < 0 ? 50 - Math.abs(v) * 50 : 50) + "%";
+      fill.style.width = Math.abs(v) * 50 + "%"; fill.style.background = cuColor(v);
+    }
+    return el("span", {"class": "cu-correlation"}, [fill, el("span", {text: cuShow(v)})]);
+  }
+
+  function cuPairs(evidence, lanes) {
+    var card = el("section", {"class": "card sb-section cu-analysis"}, [el("h2", {text: "Confluências na Procura"})]);
+    var pairs = evidence.pairs.map(function (pair) {
+      var texts = ["search", "validation"].map(function (phase) {
+        var s = pair[phase]; return CU_PHASES[phase] + " " + cuLift(s) + " (" + s.hits + "/" + s.tail + " extremos)";
+      });
+      var label = cuDescribe(pair.clauses, lanes) + " · " + (pair.timing === "before" ? "t−1" : "t") +
+        " · " + (pair.side === "gain" ? "Ganhos" : "Perdas");
+      return el("div", {"class": "cu-pair"}, [el("strong", {text: label}), el("span", {text: texts.join(" · ")}),
+        cuButton("Destacar", function () {
+          CU.selection = {phase: CU.phase, timing: pair.timing, clauses: pair.clauses}; render();
+        })]);
+    });
+    card.appendChild(el("p", {"class": "hint", text: pairs.length ? "Confluências priorizadas na Procura, com pelo menos três extremos em comum." :
+      "Nenhum par superou a frequência de referência com pelo menos três extremos em comum na Procura."}));
+    if (pairs.length) card.appendChild(el("div", {"class": "cu-pairs"}, pairs));
+    return card;
+  }
+
+  function cuTable(D, evidence) {
+    var card = el("section", {"class": "card sb-section cu-analysis"}, [el("h2", {text: "Relações na Procura e na Validação"})]);
+    var rows = D.relations.map(function (row) {
+      var cells = [el("th", {scope: "row"}, [cuButton(row.label, function () {
+        CU.focus = CU.focus === row.key ? "" : row.key; render();
+      }, CU.focus === row.key)])];
+      ["search", "validation"].forEach(function (phase) {
+        var r = evidence.rows[row.key][phase], original = row[phase];
+        [r.same, r.before].forEach(function (item, i) {
+          cells.push(el("td", {"class": "num", title: "n = " + item.n + " períodos"}, [cuCorrelation(item.corr),
+            el("small", {"class": "cu-original", text: "|σ| " + cuShow(i ? original.corr_before : original.corr_same)})]));
+        });
+        var span = function (title, item) {
+          return el("div", {text: title + " ↑" + cuLift(item.gain) + " ↓" + cuLift(item.loss),
+            title: item.gain.events + " desvios em " + item.gain.n + " períodos"});
+        };
+        cells.push(el("td", {"class": "cu-lifts"}, CU_SLOTS.map(function (slot) {
+          return span((slot[1] === "lower" ? "−σ" : "+σ") + (slot[0] === "before" ? " t−1" : " t"), r[slot[0]][slot[1]]);
+        })));
+        cells.push(el("td", {"class": "num", text: cuLift({lift: original.lift_same}) + " · " +
+          cuLift({lift: original.lift_before}) + " (" + original.worst + ")"}));
+      });
+      cells.push(el("td", {text: row.consistent.join(", ") || "—"}));
+      return el("tr", {"class": row.consistent.length ? "cu-hit" : ""}, cells);
+    });
+    var columns = ["Indicador"];
+    ["P", "V"].forEach(function (p) {
+      columns.push(p + " · ρ t", p + " · ρ t−1", p + " · frequência por sinal", p + " · perdas |σ|");
+    });
+    columns.push("Repete nas duas");
+    var table = el("table", {"class": "cu-relations"}, [el("thead", {}, [el("tr", {}, columns.map(function (t) {
+      return el("th", {scope: "col", text: t});
+    }))]), el("tbody", {}, rows)]);
+    var legend = el("p", {"class": "hint", text: "ρ de Spearman usa o desvio com sinal. As leituras |σ| e Repete nas duas usam a intensidade do desvio nos fechamentos."});
+    card.appendChild(legend);
+    card.appendChild(el("div", {"class": "scroll"}, [table]));
+    return card;
+  }
+
+  function cuInstancePicker(form, D) {
+    var options = form.available_instances;
+    var candidates = CU.choice === "todos" ? options.map(function (o) { return o.key; }) :
+      CU.choice === "selecionados" ? CU.memberIds :
+      CU.choice === "carteira" ? form.campaign_instances : form.selected_instances.map(function (o) { return o.key; });
+    var available = new Set(options.map(function (o) { return o.key; }));
+    var ids = new Set(candidates.filter(function (id) { return available.has(id); }));
+    var selected = D ? D.selected_instances : options.filter(function (o) { return ids.has(o.key); });
+    var cohort = CU.choice === "vencedores" || CU.choice === "perdedores";
+    var robots = new Set(selected.map(function (o) { return o.robot; })).size;
+    var count = selected.length;
+    var byFrame = new Map();
+    selected.forEach(function (o) {
+      var row = byFrame.get(o.timeframe) || {count: 0, net: 0, trades: 0};
+      var totals = D && D.instance_results[o.key];
+      row.count++;
+      if (totals) { row.net += totals.net; row.trades += totals.trades; }
+      byFrame.set(o.timeframe, row);
+    });
+    var panel = el("section", {"class": "card sb-section cu-instances"}, [el("h2", {text: "Instâncias da carteira"})]);
+    var summary = el("div", {"class": "cu-instance-summary", "aria-live": "polite"}, [
+      el("strong", {text: count + (cohort ? (count === 1 ? " teste · " : " testes · ") :
+        (count === 1 ? " instância necessária · " : " instâncias necessárias · ")) +
+        robots + (robots === 1 ? " robô distinto" : " robôs distintos")})
+    ]);
+    if (D && count) summary.appendChild(el("span", {"class": "cu-instance-net",
+      text: "Líquido dos livros " + cuShow(cuCount(Array.from(byFrame.values()).map(function (row) { return row.net; }))) +
+        (form.currency ? " " + form.currency : "")}));
+    panel.appendChild(summary);
+    var framePills = Array.from(byFrame).map(function (pair) {
+      var [tf, data] = pair;
+      return el("span", {"class": "pill", text: tf + " · " + data.count + (cohort ? " teste(s)" : " inst.") +
+        (D ? " · " + cuShow(data.net) + " · " + cuClosings(data.trades) : "")});
+    });
+    if (framePills.length) panel.appendChild(el("div", {"class": "cu-instance-frames"}, framePills));
+    panel.appendChild(el("p", {"class": "hint", text: cohort
+      ? "Comparação de testes. O mesmo robô e timeframe pode aparecer com presets diferentes. Marque uma linha para montar uma carteira por instâncias."
+      : "Cada linha corresponde a um robô aplicado no gráfico do timeframe indicado, com o preset do teste. O resultado soma os fechamentos da janela e o agrupamento do gráfico só muda a leitura."}));
+    if (D && D.unplotted_trades) panel.appendChild(el("p", {"class": "hint", text: cuClosings(D.unplotted_trades) +
+      " sem barra exibida nesta escala · líquido no gráfico " + cuShow(cuCount(D.result.net)) + "."}));
+
+    function checkbox(label, key, checked, partial, change) {
+      var box = el("input", {type: "checkbox", "data-cu-pick": key});
+      box.checked = checked; box.indeterminate = partial;
+      box.addEventListener("change", function () { change(box.checked); });
+      return el("label", {}, [box, el("span", {text: label})]);
+    }
+    function toggle(items, checked) {
+      items.forEach(function (item) { if (checked) ids.add(item.key); else ids.delete(item.key); });
+      cuChooseMembers(ids, options.length);
+    }
+    var availableCount = options.filter(function (o) { return ids.has(o.key); }).length;
+    var all = checkbox("Todos (" + options.length + " disponíveis)", "all", options.length > 0 && availableCount === options.length,
+      availableCount > 0 && availableCount < options.length, function (on) { toggle(options, on); });
+    all.className = "cu-instance-all";
+    panel.appendChild(all);
+    var groups = new Map();
+    options.forEach(function (o) {
+      if (!groups.has(o.timeframe)) groups.set(o.timeframe, []);
+      groups.get(o.timeframe).push(o);
+    });
+    panel.appendChild(el("div", {"class": "cu-instance-list"}, Array.from(groups).map(function (pair) {
+      var [tf, items] = pair;
+      var picked = items.filter(function (o) { return ids.has(o.key); }).length;
+      var heading = checkbox(tf + " · " + picked + "/" + items.length, "frame-" + tf, picked === items.length,
+        picked > 0 && picked < items.length, function (on) { toggle(items, on); });
+      var rows = items.map(function (o) {
+        var label = checkbox(o.label + " · " + tf, "instance-" + o.key, ids.has(o.key), false,
+          function (on) { toggle([o], on); });
+        if (o.preset) label.appendChild(el("small", {text: o.preset, title: o.preset}));
+        var totals = D && D.instance_results[o.key];
+        if (D && ids.has(o.key)) label.appendChild(el("small", {"class": "cu-instance-pnl",
+          text: totals ? cuShow(totals.net) + " · " + cuClosings(totals.trades) : "Sem fechamentos na janela"}));
+        return label;
+      });
+      return el("fieldset", {}, [el("legend", {}, [heading])].concat(rows));
+    })));
+    return panel;
+  }
+
+  function renderCuration(root) {
+    if (!LIVE) {
+      root.appendChild(el("div", {"class": "card blank", text: "A curadoria é calculada pelo programa. Abra a sessão pelo botão Painel de resultados."}));
+      return;
+    }
+    if (!CU.data && !CU.form) {
+      var blank = el("div", {"class": "card blank", text: CU.error || "Lendo as operações e o M1 do ativo…"});
+      if (CU.error) blank.appendChild(el("div", {"class": "acts"}, [cuButton("Tentar novamente", cuReload)]));
+      else if (!CU.request) cuLoad();
+      root.appendChild(blank);
+      return;
+    }
+    var response = CU.data, D = response && response.state === "pronto" ? response : null;
+    var form = D || CU.form;
+    var current = response || form;
+    var bar = el("div", {"class": "bar cu-controls"});
+    if (current.symbols && current.symbols.length) bar.appendChild(sbSelect("Ativo", current.symbols.map(function (s) { return [s, s]; }), CU.symbol,
+      function (v) { CU.symbol = v; CU.form = null; CU.choice = "carteira"; CU.memberIds = []; CU.listScroll = 0; cuReload(); }));
+    root.appendChild(bar);
+    if (form) {
+      var modes = form.choices.filter(function (c) { return ["carteira", "ultra", "vencedores", "perdedores", CU.choice].includes(c.key); })
+        .map(function (c) { return [c.key, c.label]; });
+      modes.splice(1, 0, ["todos", "Todos os timeframes testados"]);
+      if (CU.choice === "selecionados") modes.splice(1, 0, ["selecionados", "Seleção manual"]);
+      bar.appendChild(sbSelect("Estudar", modes, CU.choice, function (v) { CU.choice = v; cuReload(); }));
+      bar.appendChild(sbSelect("Agrupar gráfico em", [["D1", "D1"], ["H4", "H4"], ["H1", "H1"]], CU.tf,
+        function (v) { CU.tf = v; cuReload(); }));
+      bar.appendChild(sbSelect("Desvio a partir de", ["1.5", "2", "2.5", "3", "4"].map(function (v) {
+        return [v, num(Number(v), 1) + " σ"];
+      }), CU.threshold, function (v) { CU.threshold = v; cuReload(); }));
+      var hold = el("input", {type: "checkbox", id: "cu-holdout"});
+      hold.checked = CU.holdout;
+      hold.addEventListener("change", function () { CU.holdout = hold.checked; cuReload(); });
+      bar.appendChild(el("div", {"class": "field"}, [el("label", {"for": "cu-holdout", text: "Mostrar reserva (gasta o teste cego)"}), hold]));
+      bar.appendChild(cuButton("Atualizar leitura", cuReload));
+      root.appendChild(cuInstancePicker(form, D));
+    }
+    if (!D) {
+      var status = CU.error || (response && response.note) || "Calculando o resultado da seleção…";
+      var notice = el("div", {"class": "card blank", role: "status", text: status});
+      if (response || CU.error) notice.appendChild(el("div", {"class": "acts"}, [cuButton("Atualizar curadoria", cuReload)]));
+      root.appendChild(notice);
+      if (!response && !CU.error) cuLoad();
+      else if (response && response.state === "calculando" && !CU.request && !CU.error) {
+        clearTimeout(CU.timer); CU.timer = setTimeout(cuLoad, 4000);
+      }
+      return;
+    }
+    if (!D.selected_instances.length) {
+      root.appendChild(el("div", {"class": "card blank", text: "Marque pelo menos uma instância para exibir o resultado."}));
+      return;
+    }
+    if (!D.times.length) {
+      root.appendChild(el("div", {"class": "card blank", text: "Nenhum candle completo nesta janela."}));
+      return;
+    }
+    var lanes = Object.fromEntries(D.lanes.map(function (lane) { return [lane.key, lane]; }));
+    var evidence = D.evidence[CU.cohort];
+    var summary = el("div", {"class": "cu-summary"}, [sbSelect("Amostra estatística", CU_MODES, CU.cohort, function (v) {
+      CU.cohort = v; CU.selection = null; render();
+    })].concat(["search", "validation"].map(function (phase) {
+      var s = evidence.stages[phase];
+      return el("div", {}, [el("strong", {text: CU_PHASES[phase]}),
+        el("small", {text: s.n + "/" + s.total + " períodos · " + (s.total ? cuShow(100 * (s.total - s.active) / s.total, 1) + "% ociosos" : "sem amostra")}),
+        el("small", {text: s.gain + " extremos de ganho · " + s.loss + " de perda"})]);
+    })));
+    root.appendChild(summary);
+    root.appendChild(cuPairs(evidence, lanes));
+    var hypothesis = cuHypothesis(D, lanes);
+    if (hypothesis) root.appendChild(hypothesis);
+    var panel = el("section", {"class": "card sb-section cu-timeline-card"}, [el("h2", {text: "Linha do tempo"})]);
+    var controls = el("div", {"class": "sb-modes cu-controls"}, [
+      sbSelect("Perfil", [["essencial", "Essencial"], ["reversao", "Reversão"], ["tendencia", "Tendência"], ["execucao", "Execução"],
+        ["custom", "Personalizado"]], CU.preset, function (v) { CU.preset = v; CU.focus = ""; CU.group = "Todas"; render(); }),
+      sbSelect("Grupo de faixas", ["Todas"].concat(Object.keys(D.groups)).map(function (v) { return [v, v]; }), CU.group,
+        function (v) { CU.group = v; CU.focus = ""; render(); }),
+      sbSelect("Unidades", [["normalized", "Normalizadas"], ["raw", "Originais"]], CU.scale,
+        function (v) { CU.scale = v; render(); }),
+      cuButton("Marcar operações", function () { CU.anatomy = !CU.anatomy; render(); }, CU.anatomy)
+    ]);
+    if (CU.focus) controls.appendChild(cuButton("Limpar foco", function () { CU.focus = ""; render(); }));
+    panel.appendChild(controls);
+    var group = CU.group === "Todas" ? D.lanes : D.groups[CU.group].map(function (k) { return lanes[k]; });
+    var selected = CU.preset === "custom" ? (CU.lanes || CU_PRESETS.essencial) :
+      (CU.group === "Todas" ? CU_PRESETS[CU.preset] : group.map(function (l) { return l.key; }));
+    var available = group.filter(function (l) { return CU.scale === "raw" || !["spread", "volume"].includes(l.key); });
+    var chips = el("details", {"class": "cu-lane-picker"}, [el("summary", {text: "Escolher faixas"})]);
+    var toggles = el("div", {"class": "sb-modes"});
+    available.forEach(function (lane) {
+      var on = selected.includes(lane.key), hasData = lane.values.some(function (v) { return v != null; });
+      toggles.appendChild(cuButton(lane.label + (hasData ? "" : " · sem dados"), function () {
+        CU.lanes = on ? selected.filter(function (key) { return key !== lane.key; }) : selected.concat(lane.key);
+        CU.preset = "custom"; CU.focus = ""; CU.pickerOpen = true; render();
+      }, on, lane.hint));
+    });
+    chips.open = !!CU.pickerOpen;
+    chips.addEventListener("toggle", function () { CU.pickerOpen = chips.open; });
+    chips.appendChild(toggles); panel.appendChild(chips);
+    var inspected = CU.selection && CU.selection.clauses ? CU.selection.clauses.map(function (c) { return c[0]; }) : [];
+    var shown = CU.focus ? [lanes[CU.focus]] : D.lanes.filter(function (lane) {
+      return inspected.includes(lane.key) || (available.includes(lane) && selected.includes(lane.key));
+    });
+    panel.appendChild(cuChart(D, lanes, shown));
+    panel.appendChild(el("div", {"class": "cu-legend"}, [["gain", "Ganho extremo"], ["loss", "Perda extrema"],
+      ["upper", "+σ acima"], ["lower", "−σ abaixo"]].map(function (item) {
+      var node = el("span", {text: item[1]});
+      node.style.setProperty("--key", CU_COLORS[item[0]]); return node;
+    })));
+    if (CU.anatomy && shown.some(function (lane) { return lane.key === "price"; })) {
+      panel.appendChild(el("p", {"class": "hint", text: "▲ compra · ▼ venda · círculo na saída · haste verde MFE · haste vermelha MAE."}));
+    }
+    panel.appendChild(el("p", {"class": "hint", text: "Gráfico agrupado em " + D.timeframe + " · " + D.times.length +
+      " períodos · quadrado no resultado: desvio robusto · faixa cinza: intervalo interquartil anterior. " + D.basis +
+      ". Volume e spread por horário usam a referência dos últimos 30 dias no relógio da corretora."}));
+    var cockpit = el("div", {"class": "cu-grid"}, [panel]);
+    var sidebar = el("aside", {}, [cuHeatmap(D, evidence, CU.focus ? shown : available),
+      cuScatter(D, lanes, false), cuScatter(D, lanes, true)]);
+    cockpit.appendChild(sidebar);
+    root.appendChild(cockpit);
+    cuTimelineLinks(cockpit, D, lanes, CU.pin);
+    root.appendChild(cuTable(D, evidence));
+  }

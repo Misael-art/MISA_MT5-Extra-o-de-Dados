@@ -678,6 +678,7 @@ outros itens do plano. O WIP e os dados/backups do proprietário foram preservad
 | T16.14 | Laboratório: classe de fidelidade A–E e auditoria da sequência de ticks (`analytics/tick_fidelity.py`, `mt5x trades fidelity`) | T20.6 | Auditoria v2 em revisão na PR304, com diagnóstico de flags/seq/point inválidos e certificação intrabarra condicionada à auditoria. Regressões Linux aprovadas. CI da ponta e QA CLI/GUI específicos pendentes |
 | T16.15 | Laboratório: recuperação condicional H1–H4/H6 no motor, sinais causais de reversão, excursões e exposição por caso, estudo pareado com parecer (`mt5x trades recovery`) | T16.8, T16.14 | ✅ concluída no Linux (só estudo; launcher em base de QA); no host: amostra insuficiente ou reprovada, nenhum modo aprovado; H7 e margem não modeladas |
 | T16.16 | Laboratório: melhor preset por robô e timeframe, melhor preset por ativo e Ultra Preset a partir da campanha | T11.2, T16.4, T19.52a | [Contrato das três visões](#t1616--presets-da-campanha) |
+| F19-MET | Robôs → Preset: métodos de entrada e saída do Expert e matriz completa da campanha | T16.16, T11.2 | [Métodos e matriz](#f19-met--métodos-de-entrada-e-saída-no-preset) · em validação nativa |
 | T19.52a | Ultra, primeiro recorte de estudo: política condicional sobre o livro com posição única e piso de fator de lucro 2 na validação e na reserva (`presets/conditional_policy.py`, `mt5x trades router`) | T16.4; contrato de T19.52 | ✅ recorte de estudo no Linux; no host: sem candidato elegível; não gera `.set` nem substitui T19.52–54 |
 | T17.1 | Sistema visual: tokens, tipografia, temas e contraste mensurável | F7 | ✅ concluída no Linux; Windows pendente |
 | T17.2 | Componentes de apresentação reutilizáveis, extraídos de usos reais | T17.1 | ✅ concluída no Linux; Windows pendente |
@@ -4195,6 +4196,257 @@ chamar `MT5X_RecordLinearGradientFill(deal)` sob `MT5X_OPERATION_OBSERVER` em fi
 ao gradiente. O exportador reconcilia o negócio com símbolo, magic e posição. O indicador de cobertura
 `MT5X_OPERATION_LINEAR_GRADIENT_COMPLETE` cabe ao produtor que observa todos os próprios níveis.
 O mapa separa aplicação, configuração sem aplicação e falta de registro em livros antigos ou sem cobertura.
+
+### F19-MET — Métodos de entrada e saída no preset
+
+Em **Robôs → Preset → Criar preset**, a aba **Métodos de entrada e saída** mostra o que o Expert
+selecionado executa no MT5. O perfil é lido do fonte instalado: o motor `HDK_StrategyRobot` envia
+ordem a mercado na abertura seguinte, então limite, stop e stop-limit aparecem indisponíveis com o
+motivo. O gradiente linear aparece como capacidade de pesquisa, porque só a re-simulação do
+Laboratório o executa. As saídas e proteções vêm de `StrategyRules` e `StrategySignal`:
+
+- **Configuráveis**: alvo em R ou em pontos, trailing por ATR e saída por tempo, quando o Expert
+  expõe o input. Desligar um método grava o valor neutro do Expert, como `0` em `InpTrailAtrMult`.
+- **Regras do Expert**: stop inicial obrigatório, parcial, break-even após a parcial, stop guiado
+  pelo sinal, saída por sinal e saída no fim da sessão. Aparecem com os parâmetros e não podem ser removidas.
+- **Filtro**: o calendário de entradas do aplicativo, configurado na aba própria.
+
+A validação explica combinações recusadas, como alvo abaixo da parcial fixa do HDK_Pullback. Salvar
+grava a revisão em `__operational_methods`, com hash. Reabrir o preset recupera a combinação. Os
+Experts com pacote nativo usam a revisão Manual. O Painel manual e o AccountGuardian não têm métodos.
+
+**Matriz completa.** Em **Minha base → Preparar campanha**, a opção **Matriz completa** grava a prévia
+ativo × timeframe × Expert × entrada × saída/proteção × parâmetros × filtros. As opções categóricas
+compatíveis entram ligadas e desligadas. A grade numérica é a oficial da bateria: ±20% em cada
+parâmetro de `tunable`, um por vez, sobre cada combinação categórica. O calendário ligado fica
+pendente até haver uma grade aprovada de faixas e dias. Cada combinação gera um preset e um lote da
+campanha existente, com janela comum, checkpoint por série e reaproveitamento comprovado por
+identidade (fonte, janela, modelo, depósito e inputs recebidos). A CLI equivalente é
+`mt5x robots campaign-matrix`, `campaign-matrix-prepare --confirm-plan`, `campaign-matrix-run --matrix`
+e `campaign-matrix-status --matrix`. `mt5x laboratory campaign-presets --matrix` exporta as visões.
+
+**Comparativo do dashboard.** No dashboard do ativo (Laboratório → Presets da campanha), a aba
+**Comparativo** soma-se às visões existentes e compara quatro estratégias:
+
+- **Expert padrão**: o resultado do Expert com sua mecânica de gatilhos original, sem otimizar o preset.
+  É o preset "Padrão testado" no timeframe do preset otimizado.
+- **Preset otimizado**: o preset do Expert depois da bateria de testes da campanha. Cobre todas as
+  combinações de métodos de entrada e saída e a grade de ±20% dos parâmetros, em todos os timeframes.
+  Vence o melhor na procura que tenha a amostra mínima (30 operações por etapa) e lucro na procura e na
+  validação. O filtro de calendário (dias e horários) entra quando houver grade aprovada.
+- **Ultra Preset**: o Expert Ultra executando ao mesmo tempo as entradas e saídas dos presets otimizados de
+  todos os Experts, com a mesma gestão de carteira: uma conta, o `InpRiskPct` de cada preset e o teto de
+  risco aberto de 1%. É a carteira de campeões descrita abaixo.
+- **Ultra experimental**: o Ultra Preset mais o melhor preset dos Experts que ainda não têm a amostra
+  mínima. Esse preset é o que a procura escolheria, positivo na procura e na validação com qualquer
+  quantidade de operações. A gestão da carteira é a mesma. É o de maior risco: mostra o potencial sem
+  amostra suficiente para ser considerado seguro, serve só para estudo e nunca é liberado para
+  execução (`laboratory/campaign_presets.py::_experimental`).
+
+Os cartões se dividem em **Por Expert** (padrão e otimizado do Expert escolhido) e **Carteira do ativo**
+(Ultra e Ultra experimental). Cada cartão traz o conceito, uma etiqueta de risco ("Referência", "Com
+amostra", estado da carteira ou "Maior risco"), o resultado, o acerto, o fator de lucro, a queda e a reserva.
+O cartão experimental nomeia os Experts que entraram sem a amostra mínima. Clicar num cartão mostra a curva
+de patrimônio daquela série; em "Só o patrimônio" as quatro curvas aparecem juntas, com a experimental
+tracejada. Na carteira, o método operacional leva o nome do Expert. Uma divisória arrastável separa o gráfico
+da tabela.
+
+Os modos **Tipo de entrada** e **Tipo de saída** abrem o pilar operacional inteiro, não só a direção.
+Na entrada aparecem a mercado na abertura seguinte, ordem limite, ordem stop, ordem stop-limit e gradiente
+linear. Na saída aparecem stop inicial, stop guiado, break-even, alvo, trailing stop, parcial e as saídas por
+sinal, tempo e fim da sessão. Os métodos com operações trazem números e a situação "Aplicado". Os demais
+aparecem em tom apagado, com a situação lida do perfil do Expert e dos parâmetros do preset: "Configurado sem
+aplicação", "Desativado no preset", "Só na re-simulação do Laboratório", "Indisponível no Expert" ou "Sem
+registro". Um método ligado sem registro próprio por operação aparece como "Ativo no preset · sem registro
+por operação". Quando o motivo gravado não separa métodos (stop inicial, guiado ou break-even; saída por sinal,
+tempo ou fim da sessão), a linha diz "Aplicado · junta …". Nesses modos a divisória dá mais espaço à tabela. O título da tabela mostra quanto das operações tem registro próprio
+de ordem, gradiente, trailing e motivo. A leitura é progressiva: cada teste concluído preenche o que tiver de
+evidência, sem inventar o resto.
+
+**Visão Estratégias no painel de resultados.** O painel vivo (Robôs → Painel de resultados) ganhou a
+visão **Estratégias**, com as mesmas leituras do Comparativo: os quatro cartões (padrão, otimizado, Ultra e Ultra
+experimental), a curva de patrimônio, a participação por robô, método, entrada e saída, a abertura qualitativa
+com o pilar operacional e o melhor preset por robô e do ativo. A página lê `/api/strategies`, protegido pela
+chave da sessão como as demais rotas. O cálculo vem de `laboratory/strategy_board.py`, que usa as mesmas funções
+de `campaign_comparison` e `campaign_presets` do dashboard. Ele roda em segundo plano e é refeito a cada 90 s.
+A página volta a ler a cada minuto, então os números crescem com a campanha sem recarregar. As curvas são
+amostradas em até 90 pontos; tabelas e cartões usam os livros inteiros. O arquivo estático do painel não traz
+essa visão, porque ela depende do programa aberto.
+
+**Backtest a partir de Minha base.** Um clique no ativo ou numa coluna de Expert abre um menu com "Backtest de
+<Expert> em <ativo> <timeframe>…" e "Backtest de <ativo>…". O diálogo de backtest abre só com as séries do
+ativo: cada timeframe gravado vira uma caixa, o Expert clicado já vem marcado e o campo "Timeframes adicionais"
+aceita outros períodos montados das séries gravadas. O timeframe clicado que não está gravado (ex.: M12 montado
+do M1) entra nesse campo. Continuam valendo "Todos os timeframes disponíveis e deriváveis" e as regras do
+diálogo de sempre.
+
+**Expert do painel na aba Robôs.** O card do HDK_HADOUKEN_Painel vem primeiro e tem fundo amarelo.
+
+**Melhor preset por robô e por ativo.** As linhas vão do melhor para o pior. Os robôs com preset confirmado vêm
+primeiro, pelo resultado na procura. Dentro de cada robô aparecem o preset escolhido, os líderes por timeframe
+e o restante pela procura, que é o critério de seleção. Verde marca o preset escolhido, ★ o melhor do ativo,
+azul o melhor do timeframe e cinza os testes sem operações. A opção **Participação no crescimento** abre o resultado acumulado por robô, método operacional
+(a combinação do preset), tipo de entrada (ordem e direção) ou tipo de saída (stop, trailing stop, alvo,
+saída do Expert). A tabela de abertura qualitativa mostra trades, acerto, resultado, fator de lucro, peso no
+resultado e reserva, e destaca a entrada que mais contribuiu e a saída de maior impacto. Os números vêm dos
+livros conciliados (`laboratory/campaign_comparison.py`); nada é re-simulado.
+
+**Carteira parcial.** Em **Laboratório → Presets da campanha**, a aba **Carteira parcial** junta na mesma
+conta o líder de cada robô, ou seja, o preset escolhido pela procura e positivo na validação. A reserva
+só mede o resultado. Os livros conciliados são percorridos em ordem de entrada. Cada membro usa seu
+`InpRiskPct`, e o risco aberto somado respeita o teto da carteira nativa (`ultra_market_portfolio.CAP_PCT`,
+1%). A visão mostra o resultado por etapa, a queda máxima, a contribuição de cada membro, as entradas
+com outra posição aberta e as bloqueadas pelo teto. Ela é recalculada a cada leitura, então cresce à
+medida que a campanha conclui testes, e fica **parcial** enquanto a cobertura não fecha. Com a cobertura
+completa, ela é confirmada no estudo se tiver amostra e lucro na validação e na reserva e superar o
+melhor membro isolado na reserva. A confirmação oficial vem do passe nativo de carteira no Strategy
+Tester. Nada é ativado.
+
+**Ultra experimental no MetaTrader 5.** `champion_portfolio` congela e roda também a variante experimental
+(`laboratory champion-portfolio --variant experimental`, ou a escolha "Ultra experimental" na janela da carteira
+no Laboratório): cada preset otimizado de cada Expert vira uma rota do Expert único de carteira, com o risco do
+preset e o teto de 1%. Com `--private-root`, o Tester roda numa cópia privada do terminal, como as sessões da
+campanha, sem exigir o terminal configurado fechado; `--conclude` refaz as medidas de um passe já executado. Um
+Expert novo entra no passe registrando o motor nativo em `ultra_catalog.MARKET_NATIVE` e no Expert de carteira; sem
+isso, o congelamento recusa a carteira e nomeia o Expert. O Expert de carteira define
+`HDK_PORTFOLIO_COMPACT_JOURNAL`: o guarda do HADOUKEN compacta no diário de reservas as entradas encerradas junto com
+suas ações de gestão (mais de um dia, `_SEQ` preservado). Sem isso, um passe de meses relia e regravava o diário a
+cada ajuste de trailing e chegaria ao limite de 65536 linhas.
+
+Primeiro passe no EURUSD (matriz a647ffeb107d9e67, 25/08 a 27/11, fita DEMO de 17.991.872 ticks conciliada tick a
+tick): aprovado, +23.320,40 USD (+23,3%), queda de patrimônio de 9,34%, 386 entradas e até 3 posições juntas. A
+projeção do estudo era +32.122,46 em 568 operações (diferença de −8.802,06). Das 1.181 barras com sinal, o guarda
+bloqueou 458: 261 pelo orçamento de 0,5% por Expert (o lote arredondado passa do limite por cerca de 1%), 85 pelos
+limites diário e semanal de perda, agora somados na conta da carteira, 65 pelo teto global de 1%, 25 por margem e 19
+por lote acima do risco do preset.
+
+**Resultado correto do Ultra experimental no MT5 (EURUSD, 25/08 a 27/11).** Os primeiros passes nativos tinham
+dois defeitos de execução, corrigidos por correção e não pelo resultado (AGENTS.md, integridade dos resultados):
+o lote era medido com o stop cru do sinal, e o executor envia o stop arredondado ao tick, então o risco passava do
+orçamento do robô em até 0,9% e a entrada era recusada; e o lote era calculado sobre o patrimônio enquanto o
+orçamento do guarda usa o saldo. O pacote da carteira agora mede o lote com o stop enviado (`UltraSentStop`) e
+corrige só a diferença do orçamento do robô (`UltraFitLot`); sem espaço no teto global, a entrada é recusada, como na
+projeção. Com a mesma carteira congelada (plano do passe 3), a mesma fita e o código corrigido, o passe 7 foi
+conciliado tick a tick: **+14.841,68 (+14,8%)**, 341 entradas, queda de 9,92%, e a conta atingiu a **queda máxima de
+10% em 29/10**: o guarda travou os Experts até liberação manual e a etapa de reserva não teve operação. Os
++23.320,40 do passe 3 vinham dos defeitos (recusas por arredondamento que, por acaso, mantiveram a queda abaixo de
+10%) e não são o resultado da carteira. O passe 6 (+3.062,92) rodou outra carteira (a matriz tinha avançado e incluiu
+o Donchian H3) e também travou na queda máxima, em 30/10.
+
+Causas da diferença para a projeção, medidas operação a operação contra os testes individuais: os resultados de cada
+operação são os mesmos (1 de 372 trocou de sinal); o que muda é a execução na conta compartilhada. Os limites diário
+(2%), semanal (4%) e de queda máxima (10%) do HDK_RiskGuard são medidos no patrimônio da conta inteira, então a perda
+de um Expert bloqueia os outros; a projeção dava limites próprios a cada Expert e passou a simulá-los na conta
+(`_combine`), mas só com o resultado fechado, sem as perdas em aberto, e por isso ainda não enxerga a queda máxima que
+travou o MT5 (projeção: 6,8%). A assimetria compra × venda se inverte entre procura e validação (Squeeze: compra
+−4.904 na procura e +4.964 na validação), então filtrar o lado seria ajuste ao passado. A terça-feira foi negativa
+na procura e na validação e é hipótese para o filtro de calendário, a testar com procura, validação e reserva.
+
+**Curadoria de espécies (estudo visual, sem filtro).** `laboratory/species_curation.py` alinha, período a período
+(H1, H4 ou D1, a partir do M1 gravado), o resultado fechado dos Experts com faixas do mercado: preço, amplitude, ATR,
+larguras de Bollinger e Keltner, Bollinger ÷ Keltner, volume de ticks, spread médio, ADX, RSI, eficiência do movimento
+e distância da EMA 50 em ATR (indicadores de `strategies/indicators.py`). Um período é desvio numa faixa quando sai da
+mediana dos 20 períodos anteriores por ≥ 2 desvios robustos (IQR/1,349; passado constante → qualquer mudança é
+desvio), sem olhar o futuro. Estudar: a carteira, um Expert dela, ou todos os testes do grupo que venceram ou perderam
+na procura (espécies vencedoras × perdedoras). As relações são medidas na procura e na validação, separadas, no mesmo
+período e no anterior (só o anterior poderia antecipar uma entrada): correlação da intensidade do desvio com o
+resultado e quantas vezes o desvio é mais comum no pior décimo de períodos; "repete nas duas" marca o que aparece no
+mesmo sentido nas duas etapas. A reserva fica fora por padrão (mostrar gasta o teste cego). Interface: aba
+"Curadoria" no dashboard do ativo (`ui/species_curation.py`), faixas empilhadas com colunas semitransparentes só onde
+há desvio e foco num indicador contra o resultado; painel HTML vivo: visão "Curadoria" (`/api/curation`,
+`panel_curation.js.tmpl`), com dica por coluna. Primeira leitura no EURUSD (matriz a647ffeb, carteira, H4): só o spread
+médio no período anterior repetiu nas duas etapas. Conferido na fonte: em 27 e 28/10 os próprios ticks da DEMO
+(MetaQuotes-Demo) têm spread fixo de 20 pts em 100% dos ticks e ~1/5 dos ticks dos dias vizinhos (spread normal 0–1
+pt); o M1 da base é fiel à fita, então a anomalia é do feed do servidor. Nesses dois dias a carteira perdeu 2.822 em 16
+entradas (BbRsi −2.750, Squeeze −1.316) e todos os testes da matriz acertaram 33% contra 41% — a véspera da trava de
+29/10 do passe 7. A qualificação da fita só agrega o spread da janela inteira e não sinalizou os dias
+(`state/linux/ultra-experimental-eurusd/spread-27-28-10.md`). Os resultados ficam como estão; o custo existiu no Tester.
+
+**Diagnóstico de oportunidades no painel vivo.** A Curadoria mantém a leitura clássica dos fechamentos e acrescenta
+caudas de ganhos e perdas por etapa, desvio com sinal, faixas normalizadas, volume e spread comparados ao mesmo
+horário da corretora e amostras por atividade. A assinatura e as confluências vinculam os períodos à linha do tempo.
+Pares são ordenados na Procura e exibem frequência e quantidade de extremos na Validação. O mapa de regime e a
+simulação usam o último candle completo antes da entrada de cada operação. A simulação mostra o PnL original e a
+subtração dos resultados das operações que a condição bloquearia, com cobertura, ganhos e perdas retirados por etapa.
+Operações sem indicador são mantidas no cenário. Excursões usam o livro ou o envelope M1 durante a operação
+(ask estimado pelo spread gravado nas vendas). A reserva continua oculta por padrão e fica fora dessas análises.
+
+**Composição por timeframe de execução.** A Curadoria permite marcar instâncias isoladas, timeframes completos
+ou todas as combinações comparáveis, com um preset representativo por robô e timeframe. A carteira da campanha
+continua como ponto de partida. Os totais dos livros são calculados pela janela selecionada, independentemente
+da escala escolhida para o gráfico, e os fechamentos sem barra exibida são contabilizados à parte. A visão
+Estratégias mostra os membros dos cartões, suas quantidades e a contribuição do timeframe para a curva da carteira.
+
+**Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
+executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
+(`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)
+ou menos de 35% dos ticks de um dia típico; o primeiro e o último dia da janela, que podem ser parciais, ficam de
+fora. Fitas novas trazem o perfil no manifesto; as já congeladas o recalculam sem mudar o manifesto
+(`ultra_market.diagnostics` ou `laboratory ultra-market-quality --snapshot <fita>`). O passe nativo da carteira grava
+`qualidade-da-fita.json` antes do Tester e registra `tape_alerts` e uma razão no resultado (a janela da carteira mostra
+as razões); o veredito e o resultado não mudam, porque o custo dos dias anômalos existiu no MT5.
+
+**Régua de risco (carteira e Expert, 0 a 10).** `laboratory/risk_policy.py` traduz dois níveis escolhidos pelo
+usuário em limites. O nível da carteira é a queda máxima da conta em % (10 = o máximo usado hoje: 10% de queda, 2%
+no dia, 4% na semana; acima disso o sistema quebra, então a régua não passa dele) e vira o disjuntor do
+HDK_RiskGuard medido na conta. O nível de cada Expert é a sua queda própria em % do capital, medida só no resultado
+fechado dele: dele saem o risco por operação (nível × 0,1%, até 0,5%) e a perda diária (nível × 0,4%, até 2%);
+quando um Expert para, os outros seguem. Sem escolha manual, cada Expert recebe carteira ÷ √(nº de Experts) (com 4
+Experts: carteira 10 → 5, 4 → 2, 2 → 1), nunca acima da carteira. Os níveis ficam na tabela `_risk_policy`, por
+ativo.
+
+- **Interface:** aba "Régua de risco" no dashboard do ativo (Minha base → ativo, `ui/risk_ruler.py`): réguas da
+  carteira e de cada Expert, faixa conservador/moderado/agressivo, frases que traduzem cada limite em dinheiro e em
+  stops seguidos, e o efeito simulado nos livros conciliados da carteira (curva hoje × com a régua, disjuntor e o dia
+  em que cada Expert pararia). A mesma aba lista os filtros de mercado estudados e o estado de cada um.
+- **Motor nativo:** `champion-portfolio --risk-policy` aplica a régua gravada no plano: `InpRiskPct` por rota, os
+  limites da conta nos inputs do HDK_RiskGuard e `owner_rules.risk` (perda diária e `max_drawdown_cents`) por Expert.
+  `UltraReadOwnerRisk` ganhou a parada por queda própria (`local_drawdown`, sobre todo o resultado fechado do dono),
+  espelhada em `ultra_market_portfolio_audit._local_expected`. O Expert de carteira do passe 7 com a régua compilou
+  no MetaEditor sem erros nem avisos; o passe nativo com a régua ainda não rodou (a campanha ocupa o Tester).
+- **Projeção:** `campaign_presets._combine(..., policy)` escala o livro de cada Expert pelo risco da régua, troca os
+  limites da conta pelos da carteira e aplica a parada de cada Expert sobre o próprio resultado fechado
+  (`simulate`, `ruler_books`). Conferências: com todos os níveis em 10 o resultado é idêntico ao de hoje (+44.019 na
+  janela completa da matriz a647ffeb, EURUSD). Na sugestão para 5 Experts (4,5% cada), três Experts param sozinhos
+  ainda na procura, antes de recuperar, e o total cai para +5.534 com queda de 7,3%. A parada definitiva corta a
+  recuperação de um Expert em queda normal; o nível de cada Expert é decisão do proprietário diante dessa troca.
+- **Pausa com prazo (reprovada na validação).** `risk_policy.interpret(..., pause_days=N)` pausa o Expert por N dias
+  corridos ao atingir a própria queda e o libera com a referência zerada (só na projeção, para estudo). Protocolo
+  fixado antes de medir (`state/linux/ultra-experimental-eurusd/pausa-com-prazo/protocolo.md`): N ∈ {1, 3, 5, 10, 20}
+  escolhido pelo líquido da procura; aprovado se a validação render mais que a parada definitiva com queda até 1 ponto
+  acima. A procura escolheu N = 1 (+16.262 contra +250); na validação rendeu +5.357 contra +2.288, mas com queda de
+  3,19% contra 1,42%, e a hipótese foi reprovada. A reserva, medida uma vez, deu +15.140 (queda 6,17%) contra +2.995
+  (queda 1,06%) e não muda a decisão. A parada definitiva quase não opera depois da procura, então o critério de queda
+  comparou contra uma carteira quase parada; um critério novo é outra hipótese e precisa de dados ainda não vistos.
+  A régua da interface e o motor nativo continuam com a parada até liberação manual.
+- **Filtros contra quebras:** só viram filtro ativo depois de procura → validação → reserva. Volatilidade do dia (ATR,
+  largura de Bollinger, amplitude) acompanha o resultado do mesmo dia (+0,42 a +0,66), mas a medida do dia anterior não
+  antecipa; volume de ticks muito baixo (27–28/10) é um caso só; BbRsi com ATR relativo ≥ 0,76 e Squeeze com
+  volatilidade 4h ≤ 0,99 valeram na procura e na validação e foram reprovados na reserva; compra × venda troca de lado
+  entre períodos; terça-feira é hipótese pendente; descolamento Keltner × Bollinger está a medir.
+
+**Passe nativo da carteira de campeões.** `laboratory/champion_portfolio.py` congela as rotas da carteira:
+cada membro vira uma rota do Expert único de `ultra_market_portfolio`, com Expert HADOUKEN, timeframe
+(`PERIOD_<tf>` no motor) e os inputs efetivos lidos do relatório do Tester que o elegeu. Cada rota usa o
+`InpRiskPct` do próprio preset, e a carteira respeita o teto de 1%. A janela é a comum da matriz, e o
+depósito e a alavancagem são os do grupo comparável. A identidade da carteira cobre os membros
+(teste, configuração e hash do relatório), os riscos, o teto, a janela e o capital. O passe roda pelo
+`ultra_market_runner`, só sobre uma fita DEMO congelada da MetaQuotes-Demo que cubra exatamente a janela
+comum, com um passe e auditoria de inputs, saldo e posições. A admissão confere só a cotação: sem teto
+de spread e sem filtro de horário. O resultado vai para `_champion_portfolio_passes`, tabela aditiva.
+É **aprovado** quando o Tester concilia, o líquido é positivo e há entradas. As visões trocam
+`tester_confirmation` pelo resultado nativo e pelos caminhos do recibo e do relatório, mas só enquanto
+a identidade não mudar; se a matriz trocar um membro, a confirmação volta a pendente. Na **Jornada do
+ativo**, `portfolio_ready` exige o teste amplo completo, a carteira confirmada no estudo e o passe
+aprovado. Então **Usar a carteira de campeões** abre a janela da carteira, com o passe gravado, o
+relatório e uma nova execução no Tester, que pede a fita e o destino.
+
+CLI: `mt5x laboratory champion-portfolio --matrix ID --symbol EURUSD --out DIR` congela só o plano. Para
+rodar o passe, use `--snapshot FITA` com a fita de `laboratory ultra-market-capture --symbol EURUSD
+--server MetaQuotes-Demo --start 2026-08-25T00:00:00 --end 2026-11-27T00:00:00`, no perfil portátil
+DEMO, sob o Fôlego e um worker. Estado em 01/12/2026: o plano real congela Squeeze M12 + BbRsi M10
+(identidade `68e5c082…`, estudo USD 23.724). O passe não rodou. Há uma única carga de Tester por
+vez, a matriz `a647ffeb107d9e67` está em andamento, e os membros ainda podem mudar até a cobertura fechar.
 
 ## Fase 17 — Modernização visual do mt5x
 

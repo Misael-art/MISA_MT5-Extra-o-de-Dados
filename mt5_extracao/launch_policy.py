@@ -16,6 +16,20 @@ LOCAL_COMMANDS = frozenset({
 _GLOBAL_WITH_VALUE = frozenset({"--config", "--db"})
 _GLOBAL_FLAGS = frozenset({"--json", "-v", "--verbose"})
 LOCAL_ENV = "MT5X_LOCAL_ONLY"
+STUDY_MESSAGE = ("Modo estudo (sem MT5): {action} está bloqueado para não disputar o terminal e o Strategy Tester "
+                 "com a campanha. Abra o atalho normal do MT5 Extração para isso.")
+
+
+def local_only() -> bool:
+    """Sessão que só lê dados locais: o atalho "MT5X Estudo" e os comandos locais da CLI."""
+    import os
+    return os.environ.get(LOCAL_ENV) == "1"
+
+
+def require_mt5(action: str) -> None:
+    """Recusa, com mensagem clara, ações que abrem Wine, terminal, MetaEditor, Tester ou a ponte."""
+    if local_only():
+        raise RuntimeError(STUDY_MESSAGE.format(action=action))
 
 
 def _command_args(argv):

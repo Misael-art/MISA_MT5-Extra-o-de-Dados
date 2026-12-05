@@ -247,9 +247,29 @@ def terminal_owner(proc, terminal_exe=None, wine_prefix=None) -> str:
         if not wine_prefix:
             return UNKNOWN
         theirs = (proc.environ() or {}).get("WINEPREFIX") or str(Path.home() / ".wine")
-        return OURS if _same_path(Path(theirs).expanduser(), Path(wine_prefix).expanduser()) else OTHER
+        if not _same_path(Path(theirs).expanduser(), Path(wine_prefix).expanduser()):
+            return OTHER
+        return _same_wine_install(proc, terminal_exe, wine_prefix)
     except Exception:           # acesso negado, processo que sumiu...
         return UNKNOWN
+
+
+def _same_wine_install(proc, terminal_exe, wine_prefix) -> str:
+    """No mesmo prefixo, instalações diferentes (ex.: a cópia privada de uma sessão) não se bloqueiam: o MT5 só
+    recusa abrir duas vezes a MESMA instalação. Compara o executável da linha de comando (C:\\...) com o nosso;
+    sem como ler ou converter algum dos dois, conta como nosso (na dúvida, o teste não roda)."""
+    if not terminal_exe:
+        return OURS
+    try:
+        relative = Path(terminal_exe).expanduser().resolve().relative_to(
+            (Path(wine_prefix).expanduser() / "drive_c").resolve())
+        command = (proc.cmdline() or [""])[0].strip().strip('"')
+    except Exception:
+        return OURS
+    ours = "c:\\" + "\\".join(relative.parts).casefold()
+    if not command.casefold().startswith("c:\\"):
+        return OURS
+    return OURS if command.replace("/", "\\").casefold() == ours else OTHER
 
 
 def state_dir(env=None) -> Path:

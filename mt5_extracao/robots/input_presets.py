@@ -155,17 +155,31 @@ def load(db):
     return output
 
 
-def save(db, robot, name, values, calendar):
+def save(db, robot, name, values, calendar, methods=None):
+    """Grava uma revisão imutável: inputs, calendário e combinação de métodos operacionais."""
     from .controls import DEFAULT_PRESET
+    from . import operational_methods
     name = name.strip()
     if not name or len(name) > 80 or any(char in name for char in "\r\n\0") or name.casefold() in {
             DEFAULT_PRESET.casefold(), *(key.casefold() for key in robot.presets)}:
         raise ValueError("Escolha um nome novo para o preset, com até 80 caracteres.")
     if set(values) - editable_inputs(robot).keys():
         raise ValueError("O preset contém parâmetros indisponíveis para este Expert.")
+    if methods is not None:
+        problems = operational_methods.validate(robot, methods, {**{i.name: str(i.default) for i in robot.inputs},
+                                                                 **values})
+        if methods.get("filters", {}).get("entry_calendar") != (calendar is not None):
+            problems.append("Ative o filtro de calendário na aba Calendário de entradas ou desmarque o filtro.")
+        if problems:
+            raise ValueError(" ".join(problems))
+        values = operational_methods.apply(robot, methods, values)
     payload = dict(values)
     if calendar is not None:
         payload[CALENDAR] = calendar.to_dict()
+    if methods is not None:
+        selection = {key: methods[key] for key in ("version", "entry", "exits", "filters")}
+        payload[operational_methods.KEY] = dict(selection, revision=operational_methods.revision(
+            selection, values, payload.get(CALENDAR)))
     with db.engine.begin() as conn:
         conn.execute(text(f"CREATE TABLE IF NOT EXISTS {_TABLE} (robot_key TEXT NOT NULL, name TEXT NOT NULL, "
                           "normalized_name TEXT NOT NULL, config_json TEXT NOT NULL, PRIMARY KEY (robot_key, normalized_name))"))

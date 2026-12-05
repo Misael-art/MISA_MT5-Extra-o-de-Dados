@@ -1,5 +1,273 @@
 # Retomar MT5X em um host limpo
 
+## 05/12/2026 — Instâncias da carteira por timeframe
+
+Na Curadoria, cada marca corresponde a robô, timeframe e preset. A carteira da campanha abre marcada e
+o controle Todos inclui um teste representativo por combinação disponível. A soma dos livros é apresentada
+por instância e por timeframe. H1, H4 e D1 no seletor de gráfico são escalas de leitura. Em Estratégias,
+os cartões mostram a composição exata e o modo Timeframe de execução decompõe os resultados da série.
+Conferido no Linux com livros controlados de um mesmo robô em dois timeframes, checklist no Chromium e
+conciliação da soma por timeframe com o total da carteira em Estratégias.
+
+## 05/12/2026 — Diagnóstico de oportunidades na Curadoria
+
+Painel vivo: a guia fixável atravessa o resultado, o OHLC e os indicadores. A assinatura cruza caudas e
+polaridades em t e t−1. As confluências escolhidas na Procura exibem cobertura e frequência na Validação.
+O mapa de regime e a simulação usam o último candle completo antes da entrada. A tabela do cenário mostra
+ganhos e perdas retirados, operações sem indicador e PnL acumulado em cada etapa. A reserva fica fora da
+simulação. MAE/MFE usam o livro ou o envelope M1 durante a operação, com ask estimado nas vendas.
+
+Validação local em Linux com SQLite e negócios controlados: 15 testes dirigidos e uma navegação no
+Chromium do Electron, incluindo teclado, seleção por retângulo e viewport de 390 px. A suíte completa
+segue no CI; o launcher Fôlego recusou a suíte local por paginação e pelo limite de temporários retidos.
+O trabalho não executou MetaTrader, Tester ou negociação.
+
+## 02/12/2026 — Pontos de continuidade (estado às 15:50)
+
+**Campanha da matriz a647ffeb107d9e67 (EURUSD, 1.216 testes).** Rodando: 513 concluídos às 17:51, 703 pendentes, 114
+reaproveitados (~8 testes/hora, 3–4 dias de máquina). Laço `state/linux/f19-metodos-demo.ixfrhE/continuar.sh`
+(sob `systemd-inhibit`), release congelada `development-0d0885b87b42`; para sozinho com `pause.json` ou numa rodada
+sem avanço (`continuar.log`). Retomada em 02/12 às 14:55 após dois reinícios do host (13:08 ordenado; 13:43 abrupto,
+sem registro de desligamento — se repetir durante a campanha, olhar a temperatura).
+
+- **Ponte após reinício:** com o Wine frio, `winepath` leva 10–12 s e a ponte desiste em 15 s ("Não foi possível
+  converter o caminho da ponte"); a campanha cai na abertura (`root.f19_qa`). Remédio usado: aquecer o prefixo com
+  `WINEPREFIX=state/linux/ultra-native-wine wineserver -p` (winepath 0,9 s) e relançar o laço. Não volta sozinho
+  após novo reinício. Correção de código (prazo maior em `bootstrap/bridge.py::_command`) só numa release nova,
+  porque a campanha depende da release congelada.
+- **Falhas do HDK_EmaAtr não são do Expert:** cada teste roda numa cópia privada do terminal que rebaixa ~4 meses de
+  ticks do servidor DEMO (~213 ms de latência); ~1 em 4 testes cai quando o download trava ("no history data") ou o
+  Tester começa antes da sincronização ("not synchronized with trade server"). A matriz roda com repetição de falhas
+  e os testes passam na repetição (H3, H4, H6 e D1 do preset 8cb666bc falharam às 09:43–10:20 e concluíram às
+  10:47–11:24). Atualizar a base de ticks do terminal principal NÃO resolve: o Tester grava só a janela do teste
+  (agosto com 3,1 MB contra 15,7 MB) e reescreve o cabeçalho; copiar esses arquivos truncaria o histórico.
+  Medição de 02/12 (40 sessões): o Tester já espera o login (começa 0–2 s depois da sincronização); as falhas
+  vêm de login lento (até 93 s) ou que não acontece (19:24–19:49, cinco seguidas sem "authorized"). O login subiu de
+  4–20 s ao meio-dia para 40–65 s à noite. Causa principal: o Wi-Fi `wlo1` (rede "WIFI", 2,4 GHz canal 6, sinal
+  −51 dBm, power save desligado) caiu 14 vezes desde 13:44 (`CTRL-EVENT-DISCONNECTED reason=4 locally_generated=1`,
+  desassociação por inatividade), com quedas às 17:27, 19:16–19:19 e 20:11–20:13. Não há correção de código para
+  esta campanha: a assinatura do checkpoint de cada lote inclui o hash de todos os `.py` (`robots/budget.py`), então
+  mexer em `sessions.py` quebraria a retomada. Remédio fora do código: rede estável (cabo ou 5 GHz).
+  Às 20:19 o host passou de rede móvel para a rede fixa "HOME" (5 GHz): latência real ao ponto de acesso da DEMO
+  (`177.154.156.122:443`) de 7 ms, sem quedas. O "ping: 248 ms" do log do MT5 é valor antigo herdado pelas cópias
+  (`servers.dat`/`dnsperf.dat`), não medição. Mesmo assim o login continuou em ~40 s: cada cópia faz "full
+  recompilation" das 191 fontes MQL5 ao abrir e o login só conclui ao fim dela, então o tempo é de processador.
+  Com carga 17 (navegador, Cursor, ChatGPT), um teste estourou os 300 s de compilação. O guarda olha memória,
+  disco e temperatura, não CPU. Para a campanha andar mais rápido: aliviar programas pesados enquanto roda.
+
+- **Guarda de pausa ajustado (02/12, 17:51, a pedido do dono).** O `monitor.py` da pasta da campanha pausava com
+  duas amostras (40 s) de PSI ≥ 1% e ≥ 4 MiB de swap; o swap do host é zram e as rajadas do Tester pausaram a
+  campanha às 17:19 e 17:28 com 7–8 GiB livres. Regra nova (política do host: swap contínuo, PSI sustentada,
+  pouca margem): pausa na reserva (≤ 4 GiB livres), disco ≤ 10 GiB, temperatura ≥ 90 °C ou trip − 10; com ≤ 5 GiB
+  livres e PSI ≥ 1% com swap; PSI de memória com swap (ou de disco ≥ 5%) por 6 amostras (~2 min); ou swap-in com
+  PSI ≥ 1% por 3 amostras. O motivo vai no `cancel-request`. Repetida sobre as 3.810 amostras gravadas: 0 pausas
+  com 7–8 GiB livres (antes 2) e 5 pausas a mais em 01/12 com 4,7–5,1 GiB livres e a memória travando. A condição
+  antiga continua igual em `state/linux/bbrsi-campanha-nativa.m9E4V4/monitor.py`, para comparação ou retorno.
+
+**Automações.** `mt5x-eurusd-reserva.timer` (coleta passiva da reserva EURUSD M1, a cada 30 min) ativa e
+concluindo. Nada mais agendado.
+
+**Pendências, em ordem.**
+1. Publicar a branch e abrir o PR (o hook do registro `.workspace/projects.json` bloqueava o push; a branch não tem
+   upstream).
+2. Passe nativo da carteira com a régua (`champion-portfolio --risk-policy`) depois da campanha ou numa pausa dela.
+3. Suíte completa de testes sozinha no host, com reserva no Fôlego (só os subconjuntos alterados rodaram; falha
+   conhecida e anterior: `test_backtest_button_follows_the_checked_rows_and_runs_in_background`, rótulo antigo).
+4. Aba Robôs em 1340×880: corrigida em `3ea6bb0` (01/12, `ui/robot_detail.py`, teste
+   `tests/test_ui_robot_viewport.py` em quatro larguras); falta só conferir na suíte completa.
+5. Hipótese de limite de spread na entrada, fixado por custo antes de medir (caso 27–28/10).
+6. Arquivos não rastreados de outra origem: `docs/propostas/DIAGNOSTICO_ULTRA_PRESET_20261124.md`,
+   `docs/propostas/PROMPT_IMPLEMENTACAO_ULTRA_PRESET.txt`, `docs/img/diagnostico_ultrapreset/` — decidir se entram.
+7. Escolha dos níveis da régua pelo proprietário (a sugestão de 4,5% por Expert faz três Experts pararem na procura).
+
+**Uso do host.** Durante a campanha, abrir o app pelo atalho "MT5X Estudo (sem MT5)"; o atalho normal disputa o
+terminal UltraQA com a campanha. Cargas pesadas uma por vez.
+
+## 02/12/2026 — Atalho "MT5X Estudo (sem MT5)" e prévia 3da9c8e
+
+`app-development` aponta para `development-3da9c8e56494` (commit `3da9c8e`). Novo atalho na área de trabalho e no menu,
+"MT5X Estudo (sem MT5)": `env MT5X_LOCAL_ONLY=1 app-development/run.sh --offline`. Ele lê a base (Régua, Curadoria,
+Comparativo) e recusa com mensagem tudo que toca Wine, terminal, MetaEditor, Tester ou ponte
+(`launch_policy.require_mt5`), para estudos não disputarem o terminal com a campanha. Conferido numa tela virtual:
+abriu sem linha nova na ponte e sem processo Wine novo. O atalho normal continua conectando ao MT5; abri-lo durante a
+campanha derrubou um teste dela em 02/12 às 10:33.
+
+## 02/12/2026 — Atalho atualizado para a prévia cc9f311
+
+`app-development` (atalhos da área de trabalho e do menu) aponta para `development-cc9f311684f1`, montada do commit
+local `cc9f311` (459 arquivos; manifesto `published: false`; só `.bat`/`.ps1` diferem do blob, pela conversão CRLF
+do `.gitattributes`, como na prévia anterior). Inclui a Régua de risco, a Curadoria e o perfil diário da fita.
+Retorno: `development-134a6c384a01` continua instalada. A campanha segue fixada em `development-0d0885b87b42`.
+
+## 02/12/2026 — Curadoria de espécies
+
+Aba "Curadoria" no dashboard do ativo e visão "Curadoria" no painel HTML vivo: resultado dos Experts e faixas do
+mercado (preço, volatilidade, Bollinger, Keltner, volume, spread, ADX, RSI, eficiência, distância da EMA) no mesmo
+tempo, com colunas marcadas só nos desvios e relações medidas na procura e na validação (reserva fora por padrão). É
+estudo: nenhum filtro nasce daqui sem protocolo. O salto de spread de 27–28/10 está nos próprios ticks da DEMO
+(20 pts fixos, ~1/5 dos ticks): anomalia do feed, −2.822 na carteira na véspera da trava de 29/10. O perfil diário
+de ticks e spread agora entra na qualificação da fita e aponta dias anômalos (`laboratory ultra-market-quality`); o
+passe nativo registra o alerta. Próximo: limite de spread na entrada fixado por custo, como hipótese.
+
+## 02/12/2026 — Régua de risco por Expert e da carteira
+
+Aba "Régua de risco" no dashboard do ativo: níveis de 0 a 10 para a carteira (disjuntor da conta; 10 = risco de
+hoje) e para cada Expert (parada própria; os outros seguem), gravados por ativo em `_risk_policy`. O passe nativo usa
+a régua com `laboratory champion-portfolio --risk-policy`; o Expert de carteira com a régua compila sem avisos, mas o
+passe no Tester ainda não rodou (a campanha ocupa o Tester). Na projeção da matriz a647ffeb, a sugestão
+(4,5% por Expert) faz três Experts pararem ainda na procura: +5.534 contra +44.019 sem régua. A pausa com prazo
+(N dias, referência zerada) foi testada com protocolo fixado antes: a procura escolheu 1 dia, mas a validação reprovou
+pela queda (3,19% contra 1,42% da parada definitiva); a reserva (+15.140 contra +2.995) não muda a decisão. Próximo:
+o proprietário escolhe os níveis; um critério novo para a pausa exige dados não vistos (após 27/11 ou outro ativo);
+rodar o passe nativo com a régua após a campanha.
+
+## 02/12/2026 — Resultado correto do Ultra experimental no MT5
+
+Com a execução corrigida (lote pelo stop enviado e pelo orçamento do robô), a mesma carteira do passe 3 deu
++14.841,68 e **atingiu a queda máxima de 10% em 29/10**, parando os Experts até liberação manual
+(`state/linux/ultra-experimental-eurusd/passe-7`). Os +23.320,40 anteriores vinham de defeitos de execução. Regra nova
+em AGENTS.md: o backtest antecipa dinheiro real e nenhum agente escolhe código pelo lucro. Próximos passos: medir na
+projeção a queda em aberto (MAE dos livros) para enxergar a trava; definir com o proprietário o risco por operação
+diante da trava de 10%; filtro de calendário (terça) só com procura, validação e reserva.
+
+## 01/12/2026 — Atalho atualizado para a prévia 134a6c3
+
+`app-development` (atalhos da área de trabalho e do menu) aponta para a release
+`development-134a6c384a01`, montada do commit local `134a6c3` (manifesto com `published: false`: o push da branch
+segue bloqueado pelo registro do workspace). Doctor offline: 16 OK, 2 avisos conhecidos, 0 falha. Retorno: a release
+anterior `development-0d0885b87b42` continua instalada. A campanha da matriz a647ffeb107d9e67 roda fixada nessa release
+anterior (`state/linux/f19-metodos-demo.ixfrhE/desktop.sh`), porque a assinatura do checkpoint depende do código.
+
+## 01/12/2026 — Ultra experimental rodado no MetaTrader 5
+
+Passe nativo aprovado no EURUSD: +23.320,40 USD (+23,3%), queda de 9,34%, 386 entradas, contra +32.122,46 da
+projeção. A diferença vem dos bloqueios do guarda HADOUKEN (orçamento por Expert com lote arredondado, limites de
+perda somados, teto global e margem). Evidências em `state/linux/ultra-experimental-eurusd/passe-3`. O guarda ganhou a
+compactação opcional do diário (HADOUKEN `d768b000`), ligada pelo Expert de carteira. Próximo: dimensionar o lote
+dentro do orçamento em vez de recusar.
+
+## 01/12/2026 — Estratégias no painel de resultados, backtest a partir de Minha base
+
+O painel vivo tem a visão **Estratégias** (`/api/strategies`, `laboratory/strategy_board.py`), com os quatro
+cartões, as participações, o pilar operacional e o melhor preset, atualizados enquanto a campanha avança. Em
+Minha base, o clique no ativo ou no Expert abre o backtest daquele ativo, com o Expert marcado e os timeframes
+para escolher. Na aba Robôs, o Expert do painel vem primeiro, em card amarelo.
+
+## 01/12/2026 — Pilar operacional no Comparativo e ordem do melhor preset
+
+Entrada e saída do Comparativo abrem o pilar operacional inteiro, com a situação de cada método e a parcela de
+operações com registro próprio. No EURUSD só a ordem a mercado tem operação: o gradiente linear não tem registro
+por operação e as ordens pendentes são indisponíveis no motor HDK. As abas de melhor preset vão do melhor para o
+pior, com o escolhido em destaque.
+
+## 01/12/2026 — Quatro estratégias no Comparativo (Ultra experimental)
+
+O Comparativo passa a comparar o Expert padrão, o preset otimizado, o Ultra Preset e o **Ultra
+experimental**. Os cartões se dividem em "Por Expert" e "Carteira do ativo", cada um com o conceito e a etiqueta de
+risco. O Ultra experimental soma à carteira de campeões o melhor preset dos Experts sem a amostra mínima, com a
+mesma conta e o mesmo teto de risco; é só estudo. Conceitos em
+[F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset). O filtro de calendário
+(dias e horários) segue pendente de grade aprovada na matriz.
+
+## 01/12/2026 — Comparativo no dashboard do ativo
+
+Nova aba **Comparativo** no dashboard: Expert padrão × preset otimizado × Ultra (carteira de campeões), com a
+curva de patrimônio, a participação por robô, método, entrada ou saída e a abertura qualitativa
+([F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)). No EURUSD, com 249 dos
+1.330 testes, o Ultra parcial soma USD 23.724 (reserva +6.545), contra 18.381 do Squeeze M12. A venda a
+mercado responde por 92% do resultado, e a saída do Expert (sinal ou tempo) é a de maior impacto: 56,5% do
+movimento bruto, enquanto os stops somam −79.575. A campanha da matriz voltou a rodar às 07:58 de 01/12, com
+memória liberada pelo Fôlego.
+
+## 01/12/2026 — Passe nativo da carteira de campeões (implementado; execução pendente)
+
+A carteira de campeões agora tem passe nativo no Strategy Tester (`laboratory/champion_portfolio.py`,
+[F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)). Os membros da
+carteira viram rotas do Expert único de `ultra_market_portfolio`, com Expert, timeframe, inputs do
+relatório e risco de cada preset, na janela comum da matriz. O resultado aprovado substitui
+`tester_confirmation` e libera **Usar a carteira de campeões**. Essa liberação exige o teste amplo
+completo e a carteira confirmada no estudo, e abre a janela de execução da carteira.
+
+Validado: o plano real foi congelado pela CLI na base da campanha (Squeeze M12 + BbRsi M10, 13 e 14
+inputs, depósito USD 100.000, 1:100, identidade `68e5c082…`). O Expert de carteira foi gerado com o
+HADOUKEN fixado, sem compilar. Os testes de regressão estão em `tests/test_champion_portfolio.py`.
+**Pendente:** capturar a fita DEMO de 25/08 a 27/11 (`laboratory ultra-market-capture`, perfil portátil)
+e rodar `mt5x laboratory champion-portfolio --matrix a647ffeb107d9e67 --symbol EURUSD --snapshot FITA
+--out DIR` sob o Fôlego, com um worker. Isso só depois da matriz, que é a única carga de Tester e
+ainda pode trocar os membros. Recompile antes: o Expert ainda não passou pelo MetaEditor.
+
+## 01/12/2026 — Jornada do ativo em Minha base
+
+O aplicativo abre em **Minha base**, com o cartão **Jornada do ativo**: dados → teste amplo → resultados →
+decisão. Cada passo lê o estado das fontes existentes (`laboratory/asset_journey.py`) e navega para o fluxo
+próprio (`ui/journey.py`). "Usar o preset do ativo" abre o Expert em Robôs com ativo, timeframe e preset
+escolhidos; a execução continua com as confirmações do robô. "Usar a carteira de campeões" fica desativado
+até o passe nativo de carteira no Strategy Tester e a cobertura completa. Validado no app real offline,
+em Xvfb, com a matriz `a647ffeb107d9e67`.
+
+Defeito já existente, encontrado na validação: com a janela em exatamente 1340×880 (Xvfb sem gerenciador
+de janelas), abrir a aba Robôs prende o Tk no cálculo de geometria dentro de
+`ScrollableContent._sync_content`. Com 1335×880 e 1280×800, a aba abre normalmente. Uma histerese da barra
+de rolagem não resolveu e foi descartada. O teste
+`test_backtest_button_follows_the_checked_rows_and_runs_in_background` já falhava antes, pelo rótulo
+"Iniciar Backtest (1 ativo)".
+
+## 01/12/2026 — Carteira parcial nas visões da campanha
+
+**Laboratório → Presets da campanha → Carteira parcial** soma, na mesma conta, os líderes por robô
+validados, com teto de 1% de risco aberto. Ela se refaz a cada leitura, à medida que a matriz avança
+([F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)). Com 222 dos 1.330
+testes, a carteira EURUSD é Squeeze M12 padrão + BbRsi M10 (`InpBbDeviation=1.6`, saída por tempo
+ligada). Ela dá USD 23.724 em 489 trades, reserva +6.545 em 89 trades e queda máxima de 7,1%, com até
+duas posições juntas. O estado é parcial. Na mesma data foi corrigido o `KeyError` que impedia abrir as
+visões da matriz com lotes executados (`95c8e39`). A campanha em andamento roda da release
+`development-0d0885b87b42`, que não tem essas mudanças; a nova release sai ao fim da campanha para não
+invalidar os checkpoints.
+
+## 30/11/2026 — Métodos operacionais no preset e matriz completa da campanha
+
+Em **Robôs → Preset → Criar preset**, a aba **Métodos de entrada e saída** mostra o perfil
+operacional lido do fonte do Expert. Limite, stop, stop-limit e gradiente aparecem indisponíveis,
+com o motivo. As saídas configuráveis, as regras fixas e o calendário são combinados e gravados
+como revisão do preset ([F19-MET](docs/PLANO_DE_TRABALHO.md#f19-met--métodos-de-entrada-e-saída-no-preset)).
+Commits locais `d2a284b` e `0d0885b` na branch `tarefa/f19-metodos-operacionais-preset`. O push
+foi recusado pelo hook porque a branch não está no registro de continuidade, e o registro não
+foi alterado. A prévia do atalho aponta para a release `development-0d0885b87b42`.
+
+**DEMO ponta a ponta (aprovado).** Pelo launcher, em Xvfb na MetaQuotes-Demo, o preset
+`E2E EmaAtr trailing 2,5 ATR` foi criado pelo editor e reaberto com a combinação e a revisão.
+Depois rodou no Strategy Tester em EURUSD M1, com cada tick baseado em ticks reais, de 01/09 a
+30/11. O Tester recebeu `InpTrailAtrMult=2.5`, e o hash do relatório confere. Os 281 trades
+conciliam USD 927,26. O livro marca 193 trailing confirmados e 88 sem alteração do stop. O mapa de
+calor mostrou Aplicado, Configurado sem aplicação e, no gradiente, Sem registro. Não há Expert
+nativo com gradiente; o gradiente fica como capacidade de pesquisa. Recibos em
+`state/linux/f19-metodos-demo.ixfrhE` (`tentativa-m1-2/conciliacao.json`).
+
+**Matriz `a647ffeb107d9e67`.** São 1.330 testes: EURUSD × 19 timeframes nativos × 6 Experts
+(BbRsi, Donchian, EmaAtr, Orb, Pullback, Squeeze) × 70 combinações. A grade é ±20% da bateria,
+um parâmetro por vez. Todos usam a mesma janela, de 25/08 a 27/11, e o Painel manual fica fora.
+Do total, 114 resultados foram reaproveitados por identidade, com os inputs conferidos. Ficaram
+66 exclusões registradas e 6 pendências de definição (grade do calendário de entradas). Sete
+Experts são inelegíveis: os pacotes nativos e o AccountGuardian. A execução usa a janela da
+matriz no app, com um worker, sob o Fôlego. Para retomar após um corte, relance
+`state/linux/f19-metodos-demo.ixfrhE/queue.sh` com `RAM_MIB=2000`: o checkpoint roda só as
+pendentes. O estado sai de `mt5x robots campaign-matrix-status --matrix a647ffeb107d9e67`. O
+terminal pede confirmação de login a cada arranque frio; o roteiro de QA confirma com a senha
+salva, como autorizado pelo proprietário. O host reiniciou duas vezes sem pressão de RAM ou
+temperatura registrada; nenhum progresso concluído se perdeu.
+
+**Checkpoint de 30/11 17:50 (campanha pausada para liberar o Fôlego).** Dos 1.330 testes
+previstos: 108 concluídos (todos do HDK_BbRsi), 114 reaproveitados, 68 falhos e 1.040 pendentes.
+Foram 222 inputs conferidos no relatório do Tester, sem divergência. As falhas são recuperáveis:
+63 vieram do terminal sem sincronia com a corretora (queda de rede em lotes inteiros) e 5 de
+downloads de ticks interrompidos. Um teste ficou como `running` com dono morto e é reconciliado
+ao retomar. O recibo está em `state/linux/f19-matriz-campanha.wcTTxS/checkpoint-20261130-1750.json`.
+O host caiu às 13:38 sem pressão registrada (terceiro corte do dia). Para retomar: relance
+`state/linux/f19-metodos-demo.ixfrhE/queue.sh` (modo campanha, release `0d0885b` com a correção
+`29ac9b6` aplicada em memória pelo roteiro). Na passada final, rode com repetição das falhas
+(`campaign-matrix-run --retry-failed`, ou o mesmo roteiro com `retry_failed=True`). No ritmo
+medido de 80 a 100 s por teste, faltam cerca de 26 a 30 h com um worker.
+
 ## 29/11/2026 — Presets do robô, eventos do Tester e Replay
 
 Em **Robôs → Preset → Criar preset**, os Experts com fonte permitem editar os

@@ -288,3 +288,25 @@ def test_portfolio_keeps_partial_before_breakeven_at_same_tick():
     ordered = []
     _records(journal, management_order=ordered)
     assert [(kind, fields[3]) for kind, fields in ordered] == [("CLOSE", "parcial"), ("PROTECT", "breakeven")]
+
+
+def test_daily_profile_flags_days_with_fixed_wide_spread_or_few_ticks():
+    from decimal import Decimal
+    from mt5_extracao.laboratory import ultra_market
+
+    coverage = ultra_market.Coverage(Decimal("0.00001"))
+    day = 86_400_000
+    start = 1_790_000_000_000 // day * day
+    for index in range(9):                          # 9 dias: o 1º e o último são parciais e não entram
+        wide, ticks = index == 4, 30 if index == 5 else 100
+        for k in range(ticks):
+            bid = 1.10000 + k * 0.00001
+            ask = bid + (0.00020 if wide else (0.00001 if k % 10 == 0 else 0.0))
+            coverage.add((start + index * day + k * 1000, bid, ask, 0.0, 0, 6, 0.0), 0)
+    summary = coverage.summary()
+    assert len(summary["daily"]) == 9 and summary["daily"][4]["spread_median"] == 20
+    assert summary["daily"][1]["spread_p90"] in (0, 1) and summary["daily"][1]["ticks"] == 100
+    alerts = {row["day"]: row["reasons"] for row in summary["anomalous_days"]}
+    days = [row["day"] for row in summary["daily"]]
+    assert set(alerts) == {days[4], days[5]}
+    assert "spread mediano 20" in alerts[days[4]][0] and "30%" in alerts[days[5]][0]

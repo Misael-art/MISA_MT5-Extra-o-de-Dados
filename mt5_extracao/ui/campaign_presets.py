@@ -1,4 +1,4 @@
-"""As três visões de presets do Laboratório, a partir de uma campanha salva."""
+"""Visões de presets do Laboratório (robô, ativo, Ultra e carteira parcial), a partir de uma campanha salva."""
 from datetime import datetime, timedelta
 import json
 import tkinter as tk
@@ -9,16 +9,24 @@ from mt5_extracao.laboratory import campaign_heatmap, campaign_presets
 from mt5_extracao.robots import campaign
 from mt5_extracao.trade_analytics.aggregate import DAY_NAMES
 from mt5_extracao.ui.theme import fmt_num, scrolled_tree
+from mt5_extracao.ui.campaign_comparison import ComparisonView
 from mt5_extracao.ui.campaign_heatmap import CampaignHeatmap
+from mt5_extracao.ui.risk_ruler import RiskRulerView
+from mt5_extracao.ui.species_curation import CurationView
 
 
-STATUSES = {
-    "confirmado_na_reserva": "Confirmado na reserva",
-    "reprovado_na_reserva": "Reprovado na reserva",
-    "sem_candidato": "Sem candidato com amostra e lucro",
-    "pesquisa_confirmada": "Carteira confirmada no estudo",
-    "sem_ultra_confirmado": "Sem Ultra Preset confirmado",
-}
+STATUSES = campaign_presets.STATUSES
+
+
+MATRIX = "matrix:"
+LEGEND = ("Do melhor para o pior. Verde forte: melhor do ativo · verde: preset escolhido do robô · "
+          "azul: melhor do timeframe · cinza: sem operações.")
+
+
+def _tint(color, base, share):
+    """Mistura `share` de `color` sobre `base` (cores #rrggbb), para fundos suaves de destaque."""
+    mix = (round(int(color[i:i + 2], 16) * share + int(base[i:i + 2], 16) * (1 - share)) for i in (1, 3, 5))
+    return "#" + "".join(f"{value:02x}" for value in mix)
 
 
 class CampaignPresets:
@@ -38,7 +46,7 @@ class CampaignPresets:
         selection.pack(fill=tk.X)
         self.campaign = self._selector(selection, "Campanha", self._load_assets)
         self.asset = self._selector(selection, "Ativo", self._build)
-        self.save = ttk.Button(selection, text="Exportar as três visões", command=self._save, state="disabled")
+        self.save = ttk.Button(selection, text="Exportar as visões", command=self._save, state="disabled")
         self.save.pack(side=tk.RIGHT, padx=(8, 0))
         comparison = ttk.Frame(body)
         comparison.pack(fill=tk.X, pady=(8, 0))
@@ -59,9 +67,18 @@ class CampaignPresets:
                   ("Dia", "Hora da entrada", "Direção", "Padrão", "Robô", "TF", "Configuração",
                    "Prioridade", "Validação", "Reserva"),
                   (57, 115, 83, 125, 140, 55, 134, 77, 115, 105))
-        map_frame = ttk.Frame(self.tabs, padding=8)
+        self._tab("portfolio", "Carteira parcial",
+                  ("Robô", "TF", "Configuração", "Risco", "Procura", "Validação", "Reserva", "Isolado na reserva"),
+                  (144, 55, 160, 60, 92, 92, 92, 130))
+        self.comparison = ComparisonView(self.tabs, self.ui, self.names)
+        self.tabs.add(self.comparison.frame, text="Comparativo")
+        map_frame = self.map_frame = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(map_frame, text="Mapa de calor")
         self.heatmap = CampaignHeatmap(map_frame, self.ui, self.names, self._detail_text)
+        self.ruler = RiskRulerView(self.tabs, self.ui, self.names)
+        self.tabs.add(self.ruler.frame, text="Régua de risco")
+        self.curation = CurationView(self.tabs, self.ui, self.names)
+        self.tabs.add(self.curation.frame, text="Curadoria")
         detail = ttk.Frame(body)
         detail.pack(fill=tk.X, pady=(8, 0))
         self.details = tk.Text(detail, height=5, wrap="word", state="disabled", relief="flat", font="TkDefaultFont")
@@ -87,6 +104,15 @@ class CampaignPresets:
         frame, tree = scrolled_tree(tab, columns, widths, height=9, xscroll=True)
         frame.pack(fill=tk.BOTH, expand=True)
         tree.bind("<<TreeviewSelect>>", lambda event: self._detail(tree))
+        if key == "robot":
+            # Uma linha por robô (o preset escolhido), que abre os demais testes dele.
+            tree.configure(show=("tree", "headings"))
+            tree.column("#0", width=26, minwidth=26, stretch=False)
+        c, bold = self.ui.theme.colors, self.ui.theme.font_bold
+        tree.tag_configure("best", background=_tint(c["good"], c["surface"], .26), font=bold)
+        tree.tag_configure("leader", background=_tint(c["good"], c["surface"], .12), font=bold)
+        tree.tag_configure("timeframe", background=c["select"])
+        tree.tag_configure("empty", foreground=c["muted"])
         self.tables[key], self.summaries[key] = tree, label
 
     def alive(self):
@@ -96,14 +122,16 @@ class CampaignPresets:
         self.window.lift()
         self.window.title(f"Dashboard do ativo · {symbol}" if symbol and heatmap else "Presets da campanha")
         self.preferred_asset = symbol
-        self.tabs.select(3 if heatmap else 0)
+        self.tabs.select(self.map_frame if heatmap else 0)
         self._clear("Lendo campanhas salvas…")
 
         def done(rows, error):
             if error:
                 self.note.configure(text=str(error))
                 return
-            self.campaigns = {f"{datetime.fromisoformat(row['updated_at']).astimezone():%d/%m/%Y %H:%M} · {row['batch_id']}":
+            self.campaigns = {(f"Matriz completa · {datetime.fromisoformat(row['updated_at']).astimezone():%d/%m/%Y %H:%M}"
+                               f" · {row['batch_id'][len(MATRIX):]}" if row["batch_id"].startswith(MATRIX) else
+                               f"{datetime.fromisoformat(row['updated_at']).astimezone():%d/%m/%Y %H:%M} · {row['batch_id']}"):
                               row["batch_id"] for row in rows}
             if batch_id and batch_id not in self.campaigns.values():
                 self.campaigns[batch_id] = batch_id
@@ -112,7 +140,14 @@ class CampaignPresets:
             self.campaign.set(label)
             self._load_assets()
 
-        self._run(lambda: campaign.recent(self.ui.app.db_manager, symbol=symbol), done)
+        def recent():
+            from mt5_extracao.robots import campaign_matrix
+            db = self.ui.app.db_manager
+            matrices = [dict(batch_id=f"{MATRIX}{row['matrix_id']}", updated_at=row["updated_at"])
+                        for row in campaign_matrix.recent(db)]
+            return matrices + campaign.recent(db, symbol=symbol)
+
+        self._run(recent, done)
 
     def _run(self, work, done):
         token = self.request = object()
@@ -131,6 +166,9 @@ class CampaignPresets:
         self.note.configure(text=note)
         self._clear_tables()
         self.heatmap.set_group(None)
+        self.comparison.set_group(None)
+        self.ruler.set_group(None)
+        self.curation.set_group(None)
 
     def _clear_tables(self):
         self.row_candidates = {}
@@ -158,13 +196,19 @@ class CampaignPresets:
             self.asset.set(previous if previous in values else values[0])
             self._build()
 
-        self._run(lambda: campaign_presets.assets(self.ui.app.db_manager, batch_id), done)
+        def assets():
+            if batch_id.startswith(MATRIX):
+                from mt5_extracao.robots import campaign_matrix
+                return campaign_matrix.load(self.ui.app.db_manager, batch_id[len(MATRIX):])["symbols"]
+            return campaign_presets.assets(self.ui.app.db_manager, batch_id)
+
+        self._run(assets, done)
 
     def _build(self):
         batch_id, symbol = self.campaigns.get(self.campaign.get()), self.asset.get()
         if not batch_id or not symbol:
             return
-        self._clear("Conferindo as tentativas e calculando as três visões…")
+        self._clear("Conferindo as tentativas e calculando as visões…")
 
         def done(report, error):
             if error:
@@ -178,7 +222,13 @@ class CampaignPresets:
                 self.scope.current(0)
             self._render()
 
-        self._run(lambda: campaign_presets.build(self.ui.app.db_manager, self.ui.app.config, batch_id, symbol), done)
+        def build():
+            db, config = self.ui.app.db_manager, self.ui.app.config
+            if batch_id.startswith(MATRIX):
+                return campaign_presets.build_matrix(db, config, batch_id[len(MATRIX):], symbol)
+            return campaign_presets.build(db, config, batch_id, symbol)
+
+        self._run(build, done)
 
     @staticmethod
     def _group_label(group, index):
@@ -199,6 +249,9 @@ class CampaignPresets:
             return
         group = report["groups"][index]
         self.heatmap.set_group(group)
+        self.comparison.set_group(group)
+        self.ruler.set_group(group, report["asset"])
+        self.curation.set_group(group, report["asset"])
         options = {item["run_id"]: item for item in group["candidates"]}
         first, second = (datetime.fromisoformat(value) for value in group["cut_points"])
         self.note.configure(text=(f"{report['asset']} · {finished}/{report['eligible']} testes elegíveis concluídos · "
@@ -206,11 +259,15 @@ class CampaignPresets:
                                   f"neste grupo · {len(report['excluded'])} tentativas sem evidência válida.\n"
                                   f"Validação desde {first:%d/%m/%Y} e reserva desde {second:%d/%m/%Y}. "
                                   f"Mínimo de {report['min_trades_per_segment']} operações por etapa."))
-        self.summaries["robot"].configure(text="Cada robô tem sua própria seleção de preset e timeframe.")
-        for view in group["by_robot"].values():
-            self._rank_rows("robot", view, options)
-        self.summaries["asset"].configure(text=STATUSES[group["by_asset"]["status"]])
-        self._rank_rows("asset", group["by_asset"], options)
+        self.summaries["robot"].configure(text="Cada robô tem sua própria seleção de preset e timeframe; abra a "
+                                               "linha do robô para ver todos os testes dele. " + LEGEND)
+        best = group["by_asset"]["leader"]
+
+        for robot in campaign_presets.robot_order(group):
+            self._rank_rows("robot", group["by_robot"][robot], options, best)
+        self.summaries["asset"].configure(text=f"{STATUSES[group['by_asset']['status']]}. {LEGEND}")
+        chosen = {view["leader"] for view in group["by_robot"].values() if view["leader"]}
+        self._rank_rows("asset", group["by_asset"], options, best, chosen)
         ultra = group["ultra"]
         result = ultra["measures"]["holdout"]
         patterns = ultra["pattern_coverage"]
@@ -231,33 +288,58 @@ class CampaignPresets:
                           fmt_num(option["validation"]["net"]), fmt_num(option["holdout"]["net"]))
                 self._row("ultra", item, values)
 
+        portfolio = group.get("portfolio")
+        if portfolio:
+            self._render_portfolio(portfolio, options)
+
+    def _render_portfolio(self, portfolio, options):
+        measure = lambda m: f"{fmt_num(m['net'])} ({m['n']})"
+        periods = " · ".join(f"{label} {measure(portfolio['measures'][name])}" for label, name in
+                             zip(("Procura", "Validação", "Reserva"), campaign_presets.PERIODS))
+        dd = fmt_num(portfolio["full"]["max_drawdown_pct"] * 100, suffix="%")
+        self.summaries["portfolio"].configure(text="\n".join((
+            f"{STATUSES[portfolio['status']]} · {len(portfolio['members'])} robô(s) na mesma conta · "
+            f"total {measure(portfolio['full'])} · queda máxima {dd}.",
+            periods,
+            f"Teto de risco aberto {fmt_num(portfolio['cap_pct'])}% · {portfolio['opened_together']} entradas com outra "
+            f"posição aberta · {portfolio['blocked_by_cap']} bloqueadas pelo teto · até "
+            f"{portfolio['max_open_positions']} posições juntas.",
+            *portfolio["reasons"],
+            f"Membros escolhidos pela procura e validação; a reserva só mede. Confirmação no Tester: "
+            f"{portfolio['tester_confirmation']}.")))
+        for ident in portfolio["members"]:
+            item = options[ident]
+            share = portfolio["contribution"][ident]
+            self._row("portfolio", item, (self._name(item), item["timeframe"], item["configuration"],
+                                          fmt_num(portfolio["risk_pct"][ident], suffix="%"),
+                                          *(fmt_num(share[name]) for name in campaign_presets.PERIODS),
+                                          measure(item["metrics"]["holdout"])))
+
     def _name(self, item):
         return self.names.get(item["robot"], item["robot"].split(":", 1)[-1])
 
-    def _rank_rows(self, table, view, options):
-        identifiers = view["ranking"]
-        if table == "robot":
-            identifiers = sorted(identifiers, key=lambda ident: timeframes.parse_local(options[ident]["timeframe"]).minutes)
-        for ident in identifiers:
+    def _rank_rows(self, table, view, options, best=None, chosen=()):
+        """Linhas do melhor para o pior: o preset escolhido, os líderes por timeframe e o restante pela procura.
+
+        Na aba por robô a primeira linha resume o robô e abre os demais testes dele; `chosen` destaca, na aba por
+        ativo, o preset escolhido de cada robô.
+        """
+        parent = ""
+        for ident in campaign_presets.ordered(view, options, chosen):
             item = options[ident]
             measures = [f"{fmt_num(measure['net'])} ({measure['n']})"
                         for measure in (item["full"], *(item["metrics"][name] for name in campaign_presets.PERIODS))]
-            timing = view.get("by_timeframe", {}).get(item["timeframe"], {})
-            status = "Avaliado" if item["trades"] else "Sem operações"
-            if ident == view["leader"]:
-                status = STATUSES[view["status"]]
-            elif ident == timing.get("leader"):
-                status = "TF confirmado" if timing["status"] == "confirmado_na_reserva" else "TF reprovado na reserva"
-            elif ident == timing.get("historical_leader"):
-                status = "Líder histórico do TF"
-            elif ident == view["historical_leader"]:
-                status = "Líder histórico"
-            self._row(table, item, (self._name(item), item["timeframe"], item["configuration"], *measures, status))
+            status, tag = campaign_presets.row_status(ident, view, options, best, chosen)
+            values = (self._name(item), item["timeframe"], item["configuration"], *measures, status)
+            row = self._row(table, item, values, tag, parent)
+            if table == "robot" and not parent:
+                parent = row
 
-    def _row(self, table, item, values):
+    def _row(self, table, item, values, tag="", parent=""):
         tree = self.tables[table]
-        identifier = tree.insert("", "end", values=values)
+        identifier = tree.insert(parent, "end", values=values, tags=(tag,) if tag else ())
         self.row_candidates[tree, identifier] = item
+        return identifier
 
     def _detail(self, tree):
         selected = tree.selection()
@@ -290,4 +372,4 @@ class CampaignPresets:
             except OSError as error:
                 self.note.configure(text=f"A exportação não foi gravada. Escolha um novo arquivo. {error}")
             else:
-                self.note.configure(text=f"As três visões foram exportadas em {path}.")
+                self.note.configure(text=f"As visões foram exportadas em {path}.")
