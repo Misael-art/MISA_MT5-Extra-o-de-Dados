@@ -216,6 +216,14 @@ def check_window(plan, manifest):
     if context != plan.get("context_policy"):
         raise ValueError("context_policy: política fora da forma congelada.")
     portfolio_context.check_routes(context, routes)
+    experiment = (portfolio_context.trajectory_binding(plan["trajectory_experiment"])
+                  if "trajectory_experiment" in plan else None)
+    if trajectory := (context or {}).get("trajectory") or experiment:
+        if (trajectory["training_end_msc"] > plan["start_msc"]
+                or trajectory["evaluation_manifest_sha256"] != manifest["manifest_hash"]):
+            raise ValueError("Trajetória: a fita precisa ser a avaliação congelada após o treino.")
+        if experiment and any(trajectory.get(key) != value for key, value in experiment.items()):
+            raise ValueError("Trajetória: a política diverge da identidade do par.")
     if (len(routes) < 2 or [route["magic"] for route in routes] != list(range(MAGIC_BASE, MAGIC_BASE + len(routes)))
             or any(float(route["risk_pct"]) > float(plan["cap_pct"]) for route in routes)):
         raise ValueError("Rotas, prioridades ou risco da carteira mudaram depois de congeladas.")
@@ -266,6 +274,8 @@ def _verdict(receipt, measures, plan):
         reasons.append("O Tester não conciliou o passe: " + str(receipt.get("reason") or
                                                                  receipt.get("comparison", {}).get("issues")))
         return INCOMPLETE, reasons
+    if plan.get("trajectory_experiment"):
+        return "estudo_pareado", ["O passe integra um estudo comparativo de trajetória."]
     if measures["net_cents"] <= 0:
         reasons.append("O passe nativo da carteira não teve resultado líquido positivo.")
     if plan["study"]["full"]["n"] and not measures["filled_entries"]:
@@ -389,9 +399,10 @@ def _settle(db, plan, manifest_hash, receipt, output, variant, terminal, name="c
                       report_sha256=receipt["report_sha256"], binary_sha256=receipt.get("binary_sha256"),
                       source_sha256=receipt.get("source_sha256"),
                       # Projeção do estudo (livros somados) × passe nativo no MT5, na mesma janela e conta.
-                      study_gap=round(measures["net_cents"] / 100 - float(plan["study"]["full"]["net"]), 2))
+                      study_gap=(None if plan.get("trajectory_experiment") else
+                                 round(measures["net_cents"] / 100 - float(plan["study"]["full"]["net"]), 2)))
     result.update(status=status, reasons=reasons, finished_at=datetime.now(timezone.utc).isoformat())
     ultra_market_preset.write(output / name, result)
-    if db is not None:
+    if db is not None and not plan.get("trajectory_experiment"):
         record(db, result)
     return result
