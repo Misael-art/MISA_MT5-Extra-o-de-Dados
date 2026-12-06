@@ -135,6 +135,32 @@ def _bar_points(bars, intervals, entry, finish, price, direction, scale, limitat
     return points
 
 
+def _observed_crossings(market, limitations):
+    if not market:
+        return None
+    use_quotes = market[0]["basis"] == "quote"
+    if use_quotes and {"same_timestamp_order_unknown", "invalid_or_missing_quote"}.intersection(limitations):
+        return None
+    previous_side, previous_end = 0, None
+    count, comparisons = 0, 0
+    for point in market:
+        if not use_quotes and point["basis"] != "ohlc_interval":
+            continue
+        if not use_quotes and point["start_utc"] != previous_end:
+            previous_side = 0
+        previous_end = point["end_utc"]
+        change = point["close"]
+        side = (change > 0) - (change < 0)
+        if not side:
+            continue
+        if previous_side:
+            comparisons += 1
+            count += side != previous_side
+        previous_side = side
+    return {"count": count, "comparisons": comparisons,
+            "basis": "quote_sign_changes" if use_quotes else "consecutive_bar_closes"} if comparisons else None
+
+
 def reconstruct(trade, *, clock, quotes=None, bars=None, as_of=None, unit="price", point=None,
                 risk_distance=None, thresholds=(), sessions=None, session_coverage=None, exit_window=None,
                 _bar_cache=None):
@@ -167,6 +193,7 @@ def reconstruct(trade, *, clock, quotes=None, bars=None, as_of=None, unit="price
               "age_min": None, "complete_bars": None, "trading_min": None, "right_censored": None,
               "age_lower_min": None, "age_upper_min": None,
               "mfe_observed": None, "mae_observed": None, "mfe_time": None, "mae_time": None,
+              "excursion": None,
               "clock": {"basis": clock.basis, "broker_utc_offset_hours": clock.broker_utc_offset_hours},
               "timestamp_basis": "ledger_timestamp", "outcome_role": "post_entry_observation"}
     limits = result["limitations"]
@@ -240,10 +267,21 @@ def reconstruct(trade, *, clock, quotes=None, bars=None, as_of=None, unit="price
         points = []
         limits.append("missing_path_source")
     market_points = len(points)
+    if market_points:
+        peak = max(points, key=lambda item: item["high"])
+        result["excursion"] = {"sample": market_points, "peak": max(0.0, peak["high"]),
+                               "peak_window": _point_window(peak) if peak["high"] > 0 else None,
+                               "retained_fraction": None, "giveback_fraction": None,
+                               "crossings": _observed_crossings(points, limits)}
     exit_price = _number(exit_window.get("price", trade.get("exit_price")) if exit_window is not None else trade.get("exit_price"))
     if not censored and exit_price is not None:
         value = direction * (exit_price - price) * scale
         if math.isfinite(value):
+            excursion = result["excursion"]
+            if excursion is not None and excursion["peak"] > 0:
+                retained = value / excursion["peak"]
+                if math.isfinite(retained):
+                    excursion.update(retained_fraction=retained, giveback_fraction=max(0.0, 1.0 - retained))
             points.append({**_window(prefix_end, finish, entry), "low": value, "high": value,
                            "close": value, "available_at_utc": (window[2] if window is not None else finish).isoformat(),
                            "basis": "producer_execution_fill" if window is not None else "ledger_execution_endpoint"})

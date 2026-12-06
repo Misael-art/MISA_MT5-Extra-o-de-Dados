@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## 06/12/2026 — Retenção e cruzamentos na trajetória (LAB-MULTI-04)
+
+A consulta de preço em `trades trajectory` exibe pico anterior ao fill final,
+retenção, devolução e mudanças de lado da entrada. O relatório distingue
+cotação de fechamento de candle, respeita lacunas e conserva a proveniência.
+A regra de saída continua em estudo. Passaram 47 testes focados em Linux,
+incluindo consulta por CLI e fontes antigas.
+[Contrato da trajetória](docs/analytics/T19.14_TRAJETORIAS_TEMPORAIS.md).
+
 ## 06/12/2026 — Teto de spread/stop na carteira (LAB-MULTI-01)
 
 O campo opcional está no diálogo da carteira de campeões e do Ultra
