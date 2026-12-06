@@ -55,6 +55,8 @@ def needs_bridge(argv):
     args = _command_args(argv)
     if args[:2] == ["laboratory", "ultra-market-capture"]:
         return True
+    if args[:2] in (["robots", "campaign-matrix"], ["robots", "campaign-matrix-status"]):
+        return False
     return not (args and (args[0] in LOCAL_COMMANDS or args[:2] == ["workflow", "methods"]))
 
 

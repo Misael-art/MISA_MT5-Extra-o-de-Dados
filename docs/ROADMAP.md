@@ -75,6 +75,7 @@ Cada incremento tem commit e PR próprios. O pacote de pesquisa mantém
 proveniência e identidade até o manifesto e o Strategy Tester. A ativação
 depende da evidência do caminho executável e da avaliação econômica
 fora da amostra. [Acompanhar execução e dependências](PLANO_DE_TRABALHO.md#lab-multi--laboratório-e-presets-multimercado).
+As variantes de montagem de posição seguem o [roteiro de gradientes](#gradientes-no-laboratorio-e-no-hadouken).
 
 ## Preparação para qualquer ativo e qualquer agente — 05/12/2026
 
@@ -484,6 +485,38 @@ Os três pilares convergem em uma campanha por candidato: dados com sessão e di
 | Price Action e zonas | [F19-PESQ-08](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-08) medir o primeiro reteste, [F19-PESQ-09](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-09) testar as definições de CHoCH H4, [F19-PESQ-10](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-10) validar zona, meio e expiração do FVG. | Eventos com relógio causal e diferença medida contra controles pareados. |
 | Gestão de ciclos | [F19-PESQ-11](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-11) qualificar risco, estado e parciais das grades, [F19-PESQ-12](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-12) isolar reposição na piramidação, [F19-PESQ-13](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-13) congelar a âncora de Bollinger, [F19-PESQ-14](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-14) comparar lotes assimétricos. | Posição e caixa conciliados, pior perda e margem do conjunto sob exposição comparável. |
 | Carteira e presets | [F19-PESQ-15](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-15) avaliar as duas pernas do hedge, [F19-PESQ-16](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-16) comparar o harmônico à vista por patrimônio, [F19-PESQ-17](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-17) qualificar Default, Manual, Defensivo, Fator de lucro e Ultra por candidato. | Pacote compatível com a revisão do Expert e decisão registrada, inclusive pesquisa inconclusiva ou reprovada. |
+
+<a id="gradientes-no-laboratorio-e-no-hadouken"></a>
+
+### Gradientes no Laboratório e no HADOUKEN
+
+As campanhas operacionais de **Minha base** partem dos parâmetros efetivos
+de cada Expert. Acrescente braços ao plano explicitamente e registre a
+hipótese para combinar intervenções. A prévia conta os passes por ativo,
+Expert, período e configuração, informa recusas, destino e teto de tentativas
+e mostra o progresso do checkpoint. A revisão da cobertura local e a janela
+do controle acompanham os braços pareados no preparo. A equivalência de fita
+e execução nativas entre campanhas exige evidência do Tester.
+[Configuração e estado](PLANO_DE_TRABALHO.md#campanha-operacional).
+
+Na re-simulação, o Laboratório mostra as diferenças contra a entrada direta
+e identifica a origem da fita, a precisão OHLC e as parciais suprimidas na
+grade. O catálogo distingue as re-simulações e projeções dos métodos que o
+Expert pode executar no Tester.
+
+| Variante | Estado atual | Direcionamento |
+|---|---|---|
+| **Linear fixo** | Re-simulação no Laboratório e comparação com entrada direta no Ultra de pesquisa. A projeção pareada calcula o risco total e, com taxas declaradas, a margem de posição e pendentes. Executor e boleta já aceitam pendentes compatíveis. | Qualificar a gestão nativa da grade e do ciclo em T12.4 após o [contrato comum de risco](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-11). [Comparação existente](repasse/ULTRA_PRESET_20261124.md#entrada-direta-e-gradiente-linear-no-laboratório). |
+| **Dinâmico por ATR** | Re-simulação com o ATR anterior à entrada e espaçamento fixado para o ciclo. | Qualificar a referência de volatilidade por instrumento e tratar a [âncora congelada](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-13) em estudo próprio. A reancoragem e a reposição nativas são verificadas em T12.5. |
+| **Direcional** | Re-simulação de adições a favor do movimento. | Comparar piramidação simples e [piramidação com reposição](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-12), com a entrada direta como controle. |
+| **Assimétrico** | Vetor explícito de lotes por nível planejado. | Comparar vetor uniforme e escalonado com o mesmo teto de perda e margem. [F19-PESQ-14](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-14). |
+| **Harmônico à vista** | Projeção geométrica nominal na B3, com caixa, estoque e dois controles. | Qualificar o replay com liquidez, preenchimentos, calendário e ações corporativas. Comparar o patrimônio com compra única e aportes parcelados. [F19-PESQ-16](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-16). |
+
+Cada estudo usa a especificação vigente do instrumento, pré-registra custos,
+teto de risco, margem, métricas e janela de reserva. A passagem ao gerador
+de presets exige conciliação nativa dos fills, volumes, proteções e pendentes
+por modo de conta, além de avaliação econômica fora da amostra.
+[Sequência e aceites](PLANO_DE_TRABALHO.md#gradientes-execucao-e-aceites).
 
 ### Pesquisa futura — FRP, Fluxo Relativo do Preço
 

@@ -53,8 +53,8 @@ def as_operational(robot):
     if profile is None:
         return None
     from .operational_methods import (
-        AVAILABLE, FIXED, UNAVAILABLE, RESEARCH, ENTRY, EXIT, FILTER, ENTRIES, EXITS, FILTERS,
-        GRADIENT_RESEARCH, Method, Profile,
+        AVAILABLE, FIXED, UNAVAILABLE, ENTRY, EXIT, FILTER, ENTRIES, EXITS, FILTERS,
+        GRADIENT_RESEARCH, RESEARCH_METHODS, Method, Profile,
     )
     declared_keys = {
         ENTRY: set(profile.get("entries") or []),
@@ -81,6 +81,5 @@ def as_operational(robot):
             methods.append(Method(key, FILTER, AVAILABLE, detail="Filtro declarado no perfil do agente."))
         else:
             methods.append(Method(key, FILTER, UNAVAILABLE, "Não declarado no perfil deste agente."))
-    research = (Method("linear_gradient", ENTRY, RESEARCH, GRADIENT_RESEARCH),)
-    return Profile(robot.key, str(profile.get("engine") or ""), tuple(methods), research,
+    return Profile(robot.key, str(profile.get("engine") or ""), tuple(methods), RESEARCH_METHODS,
                    ("Perfil declarado no contrato 2.",))

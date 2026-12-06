@@ -1850,9 +1850,9 @@ def cmd_robots(args, ctx):
 
 
 def _robots_campaign_matrix(args, ctx, items):
-    """Matriz completa de Minha base: prévia, preparo em lotes, execução das pendentes e estado."""
+    """Prévia, preparo e retomada da campanha operacional de Minha base."""
     import json as _json_mod
-    from mt5_extracao.robots import campaign_matrix
+    from mt5_extracao.robots import campaign_matrix, catalog
 
     def account():
         summary = ctx.connector().account_summary()
@@ -1863,20 +1863,45 @@ def _robots_campaign_matrix(args, ctx, items):
             Path(args.output).write_text(_json_mod.dumps(value, ensure_ascii=False, indent=2, default=str) + "\n",
                                          encoding="utf-8")
 
+    def preview():
+        frames = (args.tfs or args.tf or "").split(",")
+        requested = [timeframes.parse_local(frame.strip()) for frame in frames if frame.strip()]
+        if any(frame is None for frame in requested):
+            raise ValueError("Informe períodos válidos em --tfs.")
+        selected = None
+        if requested:
+            selected = [item for item in campaign_matrix.series(ctx.db)
+                        if timeframes.parse_local(item["timeframe"]) in requested]
+        symbols = {part.strip() for part in (args.symbols or args.symbol or "").split(",") if part.strip()}
+        robots = [catalog.get_robot(items, args.path)] if args.path else items
+        return campaign_matrix.preview(ctx.db, ctx.config, robots, symbols=symbols or None, selected_series=selected,
+                                       design=campaign_matrix.read_design(args.campaign_plan) if args.campaign_plan else None)
+
     if args.action == "campaign-matrix":
-        manifest = campaign_matrix.preview(ctx.db, ctx.config, items)
-        write(manifest)
-        _data(matrix=manifest)
+        manifest = preview()
+        result = dict(manifest, rows=list(campaign_matrix.planned_rows(manifest)))
+        write(result)
+        _data(matrix=result)
         _print(f"Matriz {manifest['signature'][:16]}: {manifest['planned']} teste(s) previstos em "
                f"{len(manifest['series'])} série(s) nativas, {len(manifest['combinations'])} combinação(ões).")
+        _print(f"  Orçamento: {manifest['max_attempts']} tentativa(s) · um worker · {manifest['results_destination']}")
+        progress = manifest.get("checkpoint") or {"completed": 0, "reused": 0, "new_passes": manifest["planned"]}
+        _print(f"  Conciliados: {progress['completed']} · reutilizados: {progress['reused']} · "
+               f"novos passes previstos: {progress['new_passes']}. {manifest['reuse_reason']}")
         for expert in manifest["experts"]:
             _print(f"  {expert['name']}: " + ("elegível" if expert["eligible"] else f"inelegível · {expert['reason']}"))
-        _print(f"  Exclusões registradas: {len(manifest['excluded'])}; coberturas pendentes de definição: "
-               f"{len(manifest['pending'])}.")
+        for combo in manifest["combinations"]:
+            _print(f"  {combo['robot']} · {combo['arm']} · {combo['entry']} · {combo['passes']} passe(s)")
+        for row in manifest["excluded"]:
+            _print(f"  {row['robot']} · {row['label']}: {row['reason']}")
+        if manifest["preparation_blocker"]:
+            _print(manifest["preparation_blocker"])
         return EXIT_OK
     if args.action == "campaign-matrix-prepare":
         from mt5_extracao.broker_daily import from_connector
-        manifest = campaign_matrix.preview(ctx.db, ctx.config, items)
+        manifest = preview()
+        if manifest["preparation_blocker"]:
+            raise ValueError(manifest["preparation_blocker"])
         if args.confirm_plan != manifest["signature"]:
             raise ValueError(f"Revise a prévia e informe --confirm-plan {manifest['signature']}.")
         matrix_id = campaign_matrix.save_preview(ctx.db, manifest)
@@ -2494,6 +2519,7 @@ def build_parser():
     p.add_argument("--preset-package", help="backtest-plan: pacote Default/Manual exportado no contexto original")
     p.add_argument("--confirm-plan", help="backtest-plan-run: assinatura exata do plano já revisado")
     p.add_argument("--matrix", help="campaign-matrix-run/status: identificador da matriz preparada")
+    p.add_argument("--campaign-plan", help="campaign-matrix/prepare: arquivo JSON com orçamento e variantes")
     p.add_argument("--max-batches", type=int, help="campaign-matrix-run: quantos lotes executar nesta chamada")
     p.add_argument("--retry-failed", action="store_true", help="campaign-matrix-run: repete as séries que falharam")
     p.add_argument("--output", help="campaign-matrix: arquivo JSON da prévia ou do estado")
@@ -2688,6 +2714,15 @@ def cmd_grid_risk(args, ctx):
     plan = Path(args.file).read_text(encoding="utf-8-sig")
     result = sdk.grid_risk(ctx.db, args.manifest, plan, as_of=args.as_of)
     _data(grid_risk=result)
+    if result["version"] == 2:
+        for key, description in (("control", "Entrada direta"), ("variant", "Gradiente")):
+            arm = result["arms"][key]
+            peak = arm.get("peak_margin_cash")
+            margin = f"{peak:.2f} {result['currency']}" if peak is not None else "sem evidência"
+            _print(f"{result['symbol']} · {description} · {arm['total_volume']:g} lote(s) · "
+                   f"estresse {arm['loss_at_stress_cash']:.2f} {result['currency']} · {arm['risk_status']} · "
+                   f"margem bruta {margin} · {arm['margin_status']}.")
+        return 0
     _print(f"{result['symbol']} · perda modelada no estresse {result['loss_at_stress_cash']:.2f} {result['currency']}"
            f" · {result['risk_status']}.")
     return 0

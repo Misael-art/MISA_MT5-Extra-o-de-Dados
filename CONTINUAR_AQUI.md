@@ -484,6 +484,18 @@ O launcher aceita `robots ultra-test PACOTE --report PASTA`. Ele compila o Exper
 
 A revisão App `53a190ed` reproduziu as três transições de gestão da campanha sintética. A diferença de patrimônio entre as políticas de stop foi zero. O incremento seguinte gera o Expert conjunto Donchian/S09 e compara o journal com o livro Python. A bancada de histórico do terminal build 6324 reproduziu 372 cotações e 80 eventos, com USD 934,40 de patrimônio final. A aceitação no Strategy Tester e a reconciliação com tickets reais do simulador dependem da execução DEMO e de evidência própria. Os comandos e a matriz estão no [repasse Ultra](docs/repasse/ULTRA_PRESET_20261124.md#livro-concorrente-em-mql5).
 
+## 06/12/2026 — Pilar Operacional, campanhas e grade em pesquisa
+
+As PRs [432](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/432)
+e [433](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/433)
+entregam prévia, orçamento e retomada da campanha e comparação nominal de
+risco e margem da grade sob taxas fixas declaradas. O Laboratório exibe os
+deltas contra o controle e indica a origem da fita e os limites do modelo
+OHLC. A reancoragem e a reposição durante o ciclo têm aceites próprios. O
+Fôlego indicou carga concorrente para o ensaio DEMO. O aceite nativo e a
+promoção em preset, Ultra e Ultra experimental permanecem pendentes.
+[Sequência e estado](docs/PLANO_DE_TRABALHO.md#gradientes-execucao-e-aceites).
+
 ## 21/11/2026 — F19-PESQ-17, preset de reprodução da pesquisa
 
 `experiments paired-preset` publica o JSON de pesquisa de uma comparação F19

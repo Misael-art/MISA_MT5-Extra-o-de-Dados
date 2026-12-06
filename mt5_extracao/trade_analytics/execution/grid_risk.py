@@ -9,6 +9,8 @@ from mt5_extracao.composition.schema import _decode, _object, _version
 _FIELDS = ("version", "mode", "side", "anchor_ticks", "stop_ticks", "spacing", "volumes",
            "currency", "risk_cap_cash", "round_trip_cost_per_lot", "adverse_stop_ticks")
 _MODES = ("direct", "fixed_adverse", "atr_adverse", "directional")
+_COMMON = ("side", "anchor_ticks", "stop_ticks", "currency", "risk_cap_cash", "round_trip_cost_per_lot",
+           "adverse_stop_ticks")
 
 
 def _ticks(value, field, *, allow_zero=False):
@@ -41,8 +43,14 @@ def _spacing(mode, raw):
 
 
 def report(snapshot, definition, *, as_of):
-    """Usa a especificação vigente e conhecida no corte do snapshot."""
+    """Projeta um braço legado ou um par sob a mesma especificação e orçamento."""
     plan = _decode(definition)
+    if type(plan) is dict and type(plan.get("version")) is int and plan["version"] == 2:
+        return _paired(snapshot, plan, as_of)
+    return _single(snapshot, plan, as_of)
+
+
+def _single(snapshot, plan, as_of):
     _object(plan, _FIELDS, "grid")
     _version(plan["version"], "grid.version")
     mode, side = plan["mode"], plan["side"]
@@ -109,4 +117,60 @@ def report(snapshot, definition, *, as_of):
             "loss_at_stop_cash": nominal, "loss_at_stress_cash": stress, "risk_cap_cash": float(cap),
             "risk_status": "within_modeled_cap" if stress_loss <= cap else "exceeds_modeled_cap",
             "basis": "all_levels_nominal_with_initial_stop", "margin_status": "unassessed",
+            "execution_status": "unassessed"}
+
+
+def _fixed_margin(levels, rates):
+    """Reserva bruta por nível no cenário de preenchimento em ordem."""
+    limit, open_rate, pending_rate = rates
+    volumes = [Fraction(str(level["volume"])) for level in levels]
+    pending, opened = sum(volumes), Fraction(0)
+    states, peak = [], Fraction(0)
+    for index, volume in enumerate(volumes):
+        opened += volume
+        pending -= volume
+        used, reserved = opened * open_rate, pending * pending_rate
+        total = used + reserved
+        peak = max(peak, total)
+        states.append(dict(level=index, open_volume=float(opened), pending_volume=float(pending),
+                           open_margin_cash=float(used), pending_margin_cash=float(reserved),
+                           total_margin_cash=float(total)))
+    return dict(states=states, peak_margin_cash=float(peak),
+                margin_status="within_modeled_cap" if peak <= limit else "exceeds_modeled_cap")
+
+
+def _paired(snapshot, plan, as_of):
+    _object(plan, ("version", "common", "control_volume", "variant", "margin"), "grid_pair")
+    common, variant, margin = plan["common"], plan["variant"], plan["margin"]
+    _object(common, _COMMON, "common")
+    _object(variant, ("mode", "spacing", "volumes"), "variant")
+    if variant["mode"] not in _MODES[1:]:
+        raise ValueError("O braço variante precisa declarar um modo de grade reconhecido.")
+    control = _single(snapshot, dict(common, version=1, mode="direct", spacing=0, volumes=[plan["control_volume"]]),
+                      as_of)
+    candidate = _single(snapshot, dict(common, version=1, **variant), as_of)
+    rates = None
+    if margin is not None:
+        _object(margin, ("evidence_id", "account_mode", "currency", "cap_cash",
+                         "open_per_lot_cash", "pending_per_lot_cash"), "margin")
+        if (margin["currency"] != common["currency"] or margin["account_mode"] not in ("hedging", "netting", "exchange")
+                or not isinstance(margin["evidence_id"], str) or not margin["evidence_id"].strip()):
+            raise ValueError("Declare a evidência, o modo de conta e a moeda da margem comuns aos dois braços.")
+        rates = (_number(margin["cap_cash"], "cap_cash"), _number(margin["open_per_lot_cash"], "open_per_lot_cash"),
+                 _number(margin["pending_per_lot_cash"], "pending_per_lot_cash", allow_zero=True))
+    arms = {"control": control, "variant": candidate}
+    try:
+        for result in arms.values():
+            result["risk_headroom_cash"] = result["risk_cap_cash"] - result["loss_at_stress_cash"]
+            if rates is not None:
+                result.update(_fixed_margin(result["levels"], rates))
+    except OverflowError as exc:
+        raise ValueError("A margem excede a faixa numérica do relatório.") from exc
+    keys = ("total_volume", "modeled_round_trip_cost_cash", "loss_at_stop_cash", "loss_at_stress_cash")
+    delta = {key: candidate[key] - control[key] for key in keys}
+    delta["peak_margin_cash"] = candidate["peak_margin_cash"] - control["peak_margin_cash"] if rates else None
+    return {"version": 2, "symbol": control["symbol"], "snapshot_id": control["snapshot_id"],
+            "as_of": control["as_of"], "specification_revision": control["specification_revision"],
+            "currency": control["currency"], "risk_cap_cash": control["risk_cap_cash"], "arms": arms, "delta": delta,
+            "margin": dict(margin, basis="declared_fixed_rates_without_netting_credits") if rates else None,
             "execution_status": "unassessed"}

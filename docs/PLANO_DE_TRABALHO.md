@@ -33,6 +33,78 @@ implementação e aceite como sinais nativos. Contas netting e de bolsa exigem
 validação específica de titularidade, margem e especificação. Os resultados do
 EURUSD ficam vinculados ao símbolo e à fita da campanha.
 
+<a id="gradientes-execucao-e-aceites"></a>
+
+### Gradientes — sequência de execução e aceites
+
+1. Fechar o contrato de risco do ciclo (F19-PESQ-11). Conferir a grade cheia,
+   margem, lote mínimo e passo, stop do conjunto, custos e execução em gaps.
+2. Usar a entrada direta como controle para a grade fixa, a grade por ATR
+   e a piramidação. Medir líquido, fator de lucro, queda de patrimônio,
+   perdas do ciclo, exposição máxima, entradas e volume negociado.
+   Isolar reposição, reancoragem e vetor de lotes em braços próprios.
+3. Qualificar o harmônico à vista pelo patrimônio marcado, considerando estoque,
+   caixa e custos. Usar o mesmo caixa e os mesmos fluxos nos controles.
+4. Vincular o candidato à revisão do Expert e validar no Strategy Tester as
+   ordens, os fills, as parciais, as proteções, o cancelamento e a retomada.
+   Autorizar presets por ativo, Expert, timeframe e modo de conta após a
+   conferência nativa e econômica em reserva independente (F19-PESQ-17).
+
+[Variantes e estado no roadmap](ROADMAP.md#gradientes-no-laboratorio-e-no-hadouken)
+· [Fila F19 com dependências](#fila-f19-pesquisa).
+
+<a id="campanha-operacional"></a>
+
+#### Campanha operacional — controle, variantes e retomada
+
+Em **Minha base → Preparar campanha**, marque **Campanha operacional com
+controle e variantes** e escolha o escopo. Sem arquivo JSON, a prévia usa
+somente o controle de cada Expert, com orçamento de 100 tentativas. Para
+variar uma saída, use a chave do método listada no catálogo da prévia. Os
+inputs aceitos são os parâmetros de método expostos ou aqueles declarados
+como ajustáveis pelo Expert. Os parâmetros de risco identificados pelo
+contrato permanecem os do controle.
+
+```json
+{
+  "campaign": "bb-rsi-eurusd-h4-01",
+  "max_attempts": 4,
+  "variants": [
+    {
+      "id": "sem-limite-de-tempo",
+      "robot": "mql5:hdk_bbrsi",
+      "symbols": ["EURUSD"],
+      "timeframes": ["H4"],
+      "exits": {"time_exit": false}
+    }
+  ]
+}
+```
+
+Confirme no catálogo que a saída por tempo é configurável e está ativa no
+controle da revisão instalada. Os braços também podem especificar `params`. Uma interação
+entre métodos ou parâmetros exige `hypothesis`. Use um novo valor em
+`campaign` para congelar outra revisão dos dados com a mesma seleção.
+
+```sh
+mt5x robots campaign-matrix hdk_bbrsi --symbol EURUSD --tf H4 --campaign-plan plano.json --output previa.json
+mt5x robots campaign-matrix-prepare hdk_bbrsi --symbol EURUSD --tf H4 --campaign-plan plano.json --confirm-plan ASSINATURA
+mt5x robots campaign-matrix-status --matrix ID --output estado.json
+mt5x robots campaign-matrix-run --matrix ID
+```
+
+A assinatura completa está em `previa.json`. A preparação fixa a cobertura
+local, a janela comum e os presets e verifica o orçamento antes do passe.
+A execução nativa usa um worker em DEMO. O checkpoint conserva tentativas,
+recusas da preparação e resultados concluídos. A matriz antiga continua
+legível. A revisão local congelada demonstra cobertura local. Falta a
+identidade verificável da fita nativa, dos custos e do modo de conta para
+reutilizar automaticamente resultados de outra campanha.
+
+O incremento foi conferido no Linux com dados sintéticos e o executor de
+teste. O aceite em DEMO, a grade nativa, a paridade de execução, a promoção
+para preset e o aceite econômico em reserva independente seguem pendentes.
+
 ## EST-LAB — leitura do laboratório, 06/12/2026
 
 Avaliação não definitiva. O texto está em
@@ -764,7 +836,7 @@ outros itens do plano. O WIP e os dados/backups do proprietário foram preservad
 | T16.11a | Laboratório: aba (lentes por robô e por ativo; guias Visão geral, Tempo e calendário, Microestrutura e Comparativo) | T16.5 | ✅ concluída no Linux (tela virtual, temas claro e escuro); Windows não visto |
 | T16.6 | Laboratório: motor de re-simulação de execução com paridade com o backtester (seis estratégias) | T16.5 | ✅ concluída |
 | T16.7 | Laboratório: modos de saída (alvo em R, break-even, trailing por ATR e por barras) e comparação entre modos | T16.6 | ✅ concluída |
-| T16.8 | Laboratório: gradientes (fixo, dinâmico, direcional) e martingale só para robô que o suporta, com as travas dele | T16.7 | ✅ concluída |
+| T16.8 | Laboratório: gradientes (fixo, ATR na entrada, direcional) e martingale só para robô que o suporta, com as travas dele | T16.7 | Re-simulação disponível. O painel e a CLI mostram deltas ante o controle e identificam parciais suprimidas, a origem dos dados e o giro modelado. O orçamento comum e a execução nativa seguem na F19-PESQ-11. |
 | T16.9 | Laboratório: regras de filtro e simulador, validados em walk-forward com folga e reserva final | T16.8 | ✅ concluída |
 | T16.10 | Laboratório: insights automáticos (contexto e modo × contexto) validados na reserva final; ruído não gera insight validado | T16.9 | ✅ concluída |
 | T16.11b | Laboratório: guias Execução (comparar modos) e Insights (simulador e exportação da proposta) | T16.10 | ✅ concluída no Linux (tela virtual); Windows não visto |
@@ -4678,7 +4750,7 @@ A primeira ação executável é qualificar a janela de abertura do WIN. O estad
 | [F19-PESQ-08 — Primeiro reteste e polaridade](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-08) | App/Analytics e Estratégias | 01, 02, 03 | Parcial no Linux. Referência causal confirma pivô e ruptura, congela o nível e numera visitas dentro do horizonte. Fixture conserva os eventos anteriores ao deslocar pivô futuro e distingue primeiro e quarto toques. Controles e estudo dos preços de entrada pendentes. |
 | [F19-PESQ-09 — CHoCH em H4](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-09) | App/Analytics e Estratégias | 01, 02, 03 | Parcial no Linux. A referência H4 distingue virada do fechamento de quebra estrutural, modela abertura posterior, stop e alvo 1R. Sweep, filtros e avaliação econômica seguem pendentes. |
 | [F19-PESQ-10 — Fair Value Gap como evento e entrada](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-10) | App/Analytics e Laboratório | 01, 02, 03 | Parcial no Linux. A referência causal registra zonas, visitas, violações e validade de cinco barras. Fills, custos e controles pareados seguem pendentes. |
-| [F19-PESQ-11 — Contrato comum de grade e risco do ciclo](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-11) | Laboratório/Composição, HADOUKEN e Safety | 01, 02, 03 | Parcial no Linux. Projeção nominal em ticks e lote por nível com stop, custos, estresse e teto comparável. A re-simulação exclui degraus no stop ou além dele. Margem, fills e qualificação por Expert seguem pendentes. |
+| [F19-PESQ-11 — Contrato comum de grade e risco do ciclo](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-11) | Laboratório/Composição, HADOUKEN e Safety | 01, 02, 03 | Parcial no Linux. A projeção compara entrada direta e grade em ticks, com os mesmos stop, custos e orçamento. Calcula margem bruta de posição aberta e pendentes quando há taxas fixas declaradas. A re-simulação exclui degraus no stop ou além dele. Margem do Tester, fills parciais e qualificação por Expert seguem pendentes. |
 | [F19-PESQ-12 — Médio para frente e reposição](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-12) | HADOUKEN e Laboratório | 11 | Planejada |
 | [F19-PESQ-13 — Banda dinâmica com âncora congelada](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-13) | App/Estratégias, Laboratório e HADOUKEN | 11 | Planejada |
 | [F19-PESQ-14 — Gradiente assimétrico](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-14) | App/Composição, Laboratório e HADOUKEN | 11 | Planejada |

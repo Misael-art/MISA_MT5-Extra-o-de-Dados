@@ -21,7 +21,8 @@ def _options(sources, same_native_window, preset=None):
     return options
 
 
-def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=False, preset=None):
+def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=False, preset=None, batch_id=None,
+            native_reference=None):
     """Congela os dados para que a confirmação execute a grade que foi conferida."""
     jobs, sources = [], {}
     for robot, series in pairs:
@@ -33,8 +34,8 @@ def prepare(db, config, pairs, *, read_broker_calendar=None, same_native_window=
             sources[budget.job_key(robot.key, symbol, timeframe)] = series["aggregate_from"]
     if not jobs:
         raise ValueError("Escolha ao menos um ativo com dados e um robô.")
-    control = budget.Budget(db, config)
-    control.prepare(jobs, claim=False, read_broker_calendar=read_broker_calendar,
+    control = budget.Budget(db, config, batch_id=batch_id)
+    control.prepare(jobs, claim=False, read_broker_calendar=read_broker_calendar, native_reference=native_reference,
                     **_options(sources, same_native_window, preset))
     return control.batch_id
 
@@ -134,7 +135,7 @@ def review(db, config, batch_id, robots, account, *, offline=False):
     return dict(rows=rows, active=active, reason=saved["reason"], window=window)
 
 
-def executor(db, config, batch_id, entries, robots, read_account, *, offline, on_event):
+def executor(db, config, batch_id, entries, robots, read_account, *, offline, on_event, run_keys=None):
     by_key = {robot.key: robot for robot in robots}
     jobs, sources = [], {}
     for entry in entries:
@@ -150,6 +151,8 @@ def executor(db, config, batch_id, entries, robots, read_account, *, offline, on
 
     def blocker(job, account):
         nonlocal native_blocked
+        if run_keys is not None and budget.job_key(job.robot.key, job.symbol, job.timeframe) not in run_keys:
+            return "Série fora da seleção de pendentes desta chamada."
         if job.robot.kind != catalog.MQL5:
             return ""
         if native_blocked is None:
@@ -160,7 +163,10 @@ def executor(db, config, batch_id, entries, robots, read_account, *, offline, on
     preset = execution.get("preset")
     limits = runner.limits_from_config(config)
     limits["max_workers"] = 1
+    native_reference = _checkpoint(db, batch_id)["plan"].get("native_reference")
+    options = dict(_options(sources, same_native_window, preset), require_checkpoint=True)
+    if native_reference is not None:
+        options["native_reference"] = native_reference
     return runner.BatchRunner(db, config, jobs, batch_id=batch_id, native_account=read_account,
                               governor=runner.ResourceGovernor(**limits), block_reason=blocker, on_event=on_event,
-                              prepare_options=dict(_options(sources, same_native_window, preset),
-                                                   require_checkpoint=True))
+                              prepare_options=options)

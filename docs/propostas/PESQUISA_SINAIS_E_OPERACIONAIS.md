@@ -300,6 +300,23 @@ o resultado. A projeção conta compras ou vendas em preços nominais e soma cus
 de ida e volta por lote. `adverse_stop_ticks` desloca o encerramento contra a
 posição no cenário de estresse. O teto é avaliado nesse cenário.
 
+O contrato versão 2 recebe `common` com os campos econômicos do plano
+(lado, âncora, stop, moeda, teto de risco, custos e estresse), `control_volume`
+com o volume da entrada direta e `variant` com `mode`, `spacing` e
+`volumes`. Os dois braços usam a mesma especificação congelada. O relatório
+mostra diferenças de perda no stop e no estresse, custo e lotes e informa
+quanto do teto cada braço ainda tem disponível.
+
+Para estimar margem bruta com taxas fixas, use `margin` com `evidence_id`,
+`account_mode` (`hedging`, `netting` ou `exchange`), `currency`, `cap_cash`,
+`open_per_lot_cash` e `pending_per_lot_cash`. A tabela simula os níveis
+preenchidos em ordem integral e soma posição aberta e volume pendente em
+cada estado. O pico pode ocorrer antes de a grade encher. Use `margin: null`
+quando as taxas faltarem ou o contrato exigir cálculo de margem por preço,
+compensação ou conversão. Esse cálculo nominal depende dos valores
+declarados. O aceite continua dependendo da margem e dos negócios observados
+no Tester com o modo de conta correspondente.
+
 ```json
 {
   "version": 1,
@@ -339,6 +356,20 @@ em barra que atravessa vários níveis e o stop. `mt5x --json trades compare` pu
 a contagem em `grid.levels_excluded_by_stop`. O recibo identifica a sequência
 intrabarra assumida em OHLC e o estado da parcial durante a grade. A ordem real
 dos fills exige ticks ou eventos do executor.
+
+Em **Laboratório → Execução**, o modo Ponto fixo é o controle. A CLI
+`trades compare --modes ponto_fixo,gradiente_fixo` usa a mesma re-simulação.
+Quando as entradas são as mesmas, o comparativo mostra a diferença de
+líquido, fator de lucro, operações e giro. O JSON acrescenta ganhos e perdas,
+queda flutuante da série, lotes, exposição máxima, comissões, swap e motivos
+da saída. O giro financeiro aparece quando a especificação permite
+reconstituir o valor pelo preço, lote e contrato.
+
+Spread e escorregamento estão nos preços do modelo. O recibo distingue a
+revisão congelada dos dados legados consultados na base atual e conta
+operações sem espaçamento. O delta é descritivo. O orçamento do ciclo
+continua sem conciliação neste replay. Quando a grade suprime uma parcial,
+a diferença inclui esse efeito e não isola a montagem da posição.
 
 <a id="f19-pesq-12"></a>
 

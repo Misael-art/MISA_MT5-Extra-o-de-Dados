@@ -1,6 +1,6 @@
 """Diálogo do botão "Iniciar Backtest": escolhe os robôs que serão testados nas séries marcadas da base."""
 import tkinter as tk
-from tkinter import ttk
+from tkinter import filedialog, ttk
 
 from mt5_extracao import resample, timeframes
 from mt5_extracao.robots import catalog
@@ -43,9 +43,16 @@ class BacktestDialog:
             ttk.Checkbutton(outer, text="Mesma janela para os testes nativos", variable=self.same_native_window
                             ).pack(anchor="w", pady=(0, 4))
         self.operational_matrix = tk.BooleanVar(value=False)
+        self.campaign_plan = tk.StringVar()
         if self.campaign:
-            ttk.Checkbutton(outer, text="Matriz completa: métodos de entrada e saída e grade de parâmetros",
+            ttk.Checkbutton(outer, text="Campanha operacional com controle e variantes",
                             variable=self.operational_matrix, command=self._update).pack(anchor="w", pady=(0, 4))
+            plan = ttk.Frame(outer)
+            plan.pack(fill=tk.X, pady=(0, 4))
+            self.plan_entry = ttk.Entry(plan, textvariable=self.campaign_plan)
+            self.plan_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self.plan_button = ttk.Button(plan, text="Escolher plano JSON…", command=self._choose_campaign_plan)
+            self.plan_button.pack(side=tk.LEFT, padx=(6, 0))
         self.all_timeframes = tk.BooleanVar(value=self.campaign)
         self.extra_timeframes = tk.StringVar()
         if inventory is not None:
@@ -163,6 +170,11 @@ class BacktestDialog:
             raise ValueError("Não há base compatível para " + ", ".join(tf.name for tf in extra if tf not in available) + ".")
         return series
 
+    def _choose_campaign_plan(self):
+        path = filedialog.askopenfilename(parent=self.window, filetypes=[("Plano de campanha", "*.json")])
+        if path:
+            self.campaign_plan.set(path)
+
     def _update(self):
         if self.preparing:
             return
@@ -174,6 +186,10 @@ class BacktestDialog:
         expanded = self.all_timeframes.get()
         if self.inventory is not None:
             self.extra_entry.state(["!disabled" if expanded or self.timeframe_vars else "disabled"])
+        if self.campaign:
+            state = ["!disabled"] if self.operational_matrix.get() else ["disabled"]
+            self.plan_entry.state(state)
+            self.plan_button.state(state)
         try:
             series = self.scoped_series()
         except ValueError as error:
@@ -189,8 +205,7 @@ class BacktestDialog:
         if self.campaign and not symbols:
             note = "Marque ativos em Minha base e reabra a campanha ou selecione Todos os ativos da base."
         elif self.campaign and self.operational_matrix.get():
-            note += (" A matriz combina os métodos que cada Expert executa com a grade ±20% da bateria; "
-                     "a prévia mostra o total e as exclusões antes de preparar os lotes.")
+            note += " Sem plano JSON, a prévia inclui apenas o controle de cada Expert, com teto de 100 tentativas."
         elif self.campaign:
             note += " A campanha usa os parâmetros padrão do código."
         if expanded:

@@ -253,6 +253,32 @@ def test_matrix_run_resumes_partially_completed_batch_with_the_same_signature(lo
     assert campaign_matrix.run(db, config, matrix_id, [robot], lambda: None, offline=True) == {}
 
 
+def test_matrix_does_not_rerun_a_reused_series_or_skip_another_asset_of_the_same_timeframe(local):
+    from mt5_extracao.robots import campaign_matrix
+    db, robot = local
+    config = configparser.ConfigParser()
+    assert db.save_ohlcv_data("QB", "1 hora", trend(350, freq="h"))
+    pair = (robot, {"symbol": "QA", "timeframe": "H1"})
+    source = campaign.prepare(db, config, [pair])
+    rows = campaign.review(db, config, source, [robot], None)["rows"]
+    first = campaign.executor(db, config, source, rows, [robot], lambda: None, offline=True, on_event=None).start()
+    assert first.join(20) and not first.error
+    previous = budget.checkpoint(db, source)["jobs"][0]
+
+    batch_id = campaign.prepare(db, config, [pair, (robot, {"symbol": "QB", "timeframe": "H1"})])
+    reused = dict(job_key=previous["job_key"], run_id=previous["run_id"], batch_id=source)
+    combo = dict(id="c", robot=robot.key, batch_id=batch_id, reused={"H1": reused}, preset=None, description="Controle")
+    manifest = dict(signature="c" * 64, combinations=[combo], excluded=[], pending=[])
+    matrix_id = campaign_matrix.save_preview(db, manifest)
+    events = []
+    assert campaign_matrix.run(db, config, matrix_id, [robot], lambda: None, offline=True,
+                               on_event=events.append) == {"lotes": 1}
+    assert [event["job"].symbol for event in events if event["kind"] == runner.STARTED] == ["QB"]
+    state = campaign_matrix.status(db, config, matrix_id, [robot], None, offline=True)
+    assert {row["symbol"]: row["state"] for row in state["rows"]} == {"QA": "reaproveitado", "QB": "concluído"}
+    assert campaign_matrix.run(db, config, matrix_id, [robot], lambda: None, offline=True) == {}
+
+
 def test_backtest_starts_from_the_asset_or_expert_cell_with_the_timeframes_to_choose():
     import tkinter as tk
     from mt5_extracao.ui.inventory import InventoryPanel

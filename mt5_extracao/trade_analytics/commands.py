@@ -284,10 +284,22 @@ def _compare(args, ctx) -> int:
         result[key] = {"name": item["name"], "metrics": m, "study_only": item.get("study_only", False),
                        "triggers": (item.get("sequence") or {}).get("triggers"),
                        "safety_notes": item.get("safety_notes")}
+        if "execution" in item:
+            result[key]["execution"] = item["execution"]
+            result[key]["data_provenance"] = item["data_provenance"]
+            result[key]["data_manifest_id"] = item["data_manifest_id"]
+        if "control_comparison" in item:
+            comparison = result[key]["control_comparison"] = item["control_comparison"]
+            if "delta" in comparison:
+                delta = comparison["delta"]
+                pf = f"{delta['profit_factor']:+.2f}" if delta["profit_factor"] is not None else "indefinido"
+                out(f"  Ante o controle · líquido {delta['net']:+.2f} · fator de lucro {pf} · "
+                    f"operações {delta['n']:+d} · lotes negociados {delta['traded_lots']:+.2f}.")
         valuation = item["valuation"]
         if "grid_fill_basis" in valuation:
             result[key]["grid"] = {"fill_basis": valuation["grid_fill_basis"],
                                    "levels_excluded_by_stop": valuation["grid_levels_excluded_by_stop"],
+                                   "operations_without_spacing": valuation["grid_without_spacing"],
                                    "partial_policy": valuation["grid_partial_policy"]}
     data(run=args.run, modes=result)
     return cli.EXIT_OK

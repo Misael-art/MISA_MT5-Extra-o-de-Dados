@@ -152,7 +152,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
     out: List[Trade] = []
     cases: List[dict] = []
     source_seqs = []
-    skipped = approximate = adds = capped = grid_excluded_by_stop = 0
+    skipped = approximate = adds = capped = grid_excluded_by_stop = grid_without_spacing = 0
     stats_volume = [0.0]
     n = len(data)
     balances = np.zeros(n, dtype=float)
@@ -188,7 +188,9 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                "partial": False, "be": False, "lots": [[entry, volume, i0]], "next_level": 1,
                "adds": 0, "added": 0.0, "signal_bar": None, "pending_signal": None, "be_level": None,
                "intervention": None, "intervention_bar": None, "target_kind": "target",
-               "linear_applied": False, "trailing_applied": False}
+               "linear_applied": False, "trailing_applied": False,
+               "traded_lots": volume, "price_lots": abs(entry) * volume, "commission": cfg.commission_per_lot * volume,
+               "swap": 0.0, "execution_events": 1}
         exc = {"mae": 0.0, "mfe": 0.0, "mae_bar": None, "mfe_bar": None, "rebound": 0.0, "rebound_ref": None,
                "float_min": pos["pnl"], "float_max": pos["pnl"]}
 
@@ -213,11 +215,18 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
             elif policy.grid_spacing_points:
                 spacing = policy.grid_spacing_points * spec.point
             grid = bool(spacing and spacing > 0)
+            grid_without_spacing += not grid
         sign = -1 if policy.grid_direction == "contra" else 1
 
         def fill_exit(bid_price, spread, market=True):
             price = bid_price + (spread if d < 0 else 0.0)
             return price - d * slip if market else price
+
+        def account_fill(vol, price):
+            pos["commission"] += cfg.commission_per_lot * vol
+            pos["traded_lots"] += vol
+            pos["price_lots"] += abs(price) * vol
+            pos["execution_events"] += 1
 
         def close_part(vol, price, i, kind="partial", phase="intrabar"):
             # fecha `vol` lotes, do mais antigo para o mais novo (com gradiente há vários preços de entrada)
@@ -227,12 +236,15 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 if take <= 0:
                     continue
                 if cfg.swap:
-                    pos["pnl"] += spec.swap_money(d, take, times.iloc[lot[2]], times.iloc[i])
+                    swap = spec.swap_money(d, take, times.iloc[lot[2]], times.iloc[i])
+                    pos["swap"] += swap
+                    pos["pnl"] += swap
                 pos["pnl"] += (price - lot[0]) * d * ppu * take - cfg.commission_per_lot * take
                 lot[1] = round(lot[1] - take, 8)
                 left = round(left - take, 8)
             pos["lots"] = [lot for lot in pos["lots"] if lot[1] > 1e-12]
             pos["remaining"] = round(pos["remaining"] - vol, 8)
+            account_fill(vol, price)
             if journal is not None:
                 journal.record(len(out), i, kind, phase, pos["remaining"], pos["pnl"],
                                direction=d,
@@ -270,6 +282,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 pos["lots"].append([price, lot, i])
                 pos["remaining"] = round(pos["remaining"] + lot, 8)
                 pos["pnl"] -= cfg.commission_per_lot * lot
+                account_fill(lot, price)
                 pos["next_level"] = k + 1
                 adds += 1
                 if sign < 0 and policy.grid_spacing_points is not None:
@@ -308,7 +321,10 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 "peak_volume": float(pos["peak_volume"]), "added_volume": float(pos["added"]),
                 "intervention": pos["intervention"],
                 "intervention_bar": None if pos["intervention_bar"] is None else int(pos["intervention_bar"] - i0),
-                "excursion_basis": "ohlc_bars_intrabar_order_unknown"})
+                "excursion_basis": "ohlc_bars_intrabar_order_unknown",
+                "traded_lots": pos["traded_lots"], "price_lots": pos["price_lots"],
+                "commission_cash": pos["commission"], "swap_cash": pos["swap"],
+                "execution_events": pos["execution_events"]})
             balances[i] += pos["pnl"]
             floating[i] += pos["pnl"]
             closed_changes[i + 1] += pos["pnl"]
@@ -362,6 +378,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                         pos["lots"].append([price, lot, i])
                         pos["remaining"] = round(pos["remaining"] + lot, 8)
                         pos["pnl"] -= cfg.commission_per_lot * lot
+                        account_fill(lot, price)
                         pos["adds"] += 1
                         pos["added"] += lot
                         adds += 1
@@ -491,6 +508,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
     valuation = valuation_metadata(spec, cfg)
     if policy.grid_levels > 0:
         valuation.update(grid_levels_excluded_by_stop=grid_excluded_by_stop,
+                         grid_without_spacing=grid_without_spacing,
                          grid_fill_basis="ohlc_order_assumed",
                          grid_partial_policy="suppressed_when_grid_active" if policy.partial_r else "off")
     trajectory=journal.payload(valuation) if journal is not None else {}
