@@ -269,10 +269,21 @@ def test_portfolio_bundle_compacts_the_guard_journal_without_touching_hadouken()
 
     source = ("   bool ReserveRequest(const MqlTradeRequest &request,\n"
               "   static bool PersistJournal()\n   {\n"
-              '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;\n   }\n')
+              '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;\n   }\n'
+              '   static bool ReconcileManagementActive(string &reason)\n   {\n'
+              '         if(count>=65536 || ArrayResize(ids,count+1)!=count+1)return false;\n'
+              '         ids[count++]=(ulong)StringToInteger(StringSubstr(name,StringLen(ManagementPrefix()),'
+              'StringLen(name)-StringLen(ManagementPrefix())-2));\n'
+              '      if(!ReconcileManagementOne(ids[i],detail))return false;\n   }\n')
     patched = portfolio._compact_guard(source)
     assert patched.count("static bool CompactJournal()") == 1 and patched.count("if(!CompactJournal())return false;") == 1
     assert patched.index("CompactJournal()") < patched.index("static bool PersistJournal()")
+    reconcile = patched.split("static bool ReconcileManagementActive(", 1)[1]
+    terminal = reconcile.index("state==HDK_RESERVATION_SETTLED || state==HDK_RESERVATION_REJECTED")
+    validation = reconcile.index('if(!ManagementRecordValid(base)){reason="intenção de gestão inválida";return false;}')
+    skip = reconcile.index("continue;", validation)
+    assert terminal < validation < skip < reconcile.index("ids[count++]=id;")
+    assert reconcile.index("ids[count++]=id;") < reconcile.index("ReconcileManagementOne(ids[i],detail)")
     with pytest.raises(ValueError, match="Contrato MQL5"):
         portfolio._compact_guard(source.replace("SerializeJournal()", "Serialize()"))
 
