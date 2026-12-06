@@ -1,5 +1,5 @@
 {
-  "contract": 1,
+  "contract": 2,
   "name": "ExemploCruzamento",
   "description": "Cruzamento de médias (sinal gerado a partir da declaração cruzamento).",
   "regime": "",
@@ -20,5 +20,12 @@
     "InpTakeProfitR"
   ],
   "safety_lib": "1.4.0",
+  "profile": {
+    "engine": "mt5x_scaffold",
+    "entries": [],
+    "exits": [],
+    "filters": [],
+    "adapter": ""
+  },
   "parity_with": "declared"
 }

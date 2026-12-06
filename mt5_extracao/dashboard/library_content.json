@@ -625,6 +625,11 @@
       "Sinal": "Rompimento do canal anterior com os filtros do perfil.",
       "O que comparar": "Janela, confirmação, custo de falsos rompimentos."
     },
+    "python:failed_breakout": {
+      "Premissa": "A volta à faixa após um rompimento pode indicar rejeição do extremo.",
+      "Sinal": "Na primeira barra fechada de volta ao canal anterior ou à faixa de abertura já formada, o sinal aponta para dentro, com proteção no extremo.",
+      "O que comparar": "Canal versus faixa de abertura, regime, tempo fora da faixa, custo e resultado em cada etapa da pesquisa."
+    },
     "python:bb_rsi": {
       "Premissa": "Excesso relativo de dispersão pode retornar ao centro em ambiente lateral.",
       "Sinal": "Banda, RSI e filtro de força compõem o candidato.",
@@ -2353,6 +2358,6 @@
   "reviewed_contracts": {
     "indicators": "c5c4d11fb796cac1a12be1155d15cd4145983d6478d8659ea4dad4f6b20d30e3",
     "operations": "5c3de8239a807dfb2de3e6cdb8dbacc8506442c0a399b76d38b66462f1b2526e",
-    "strategies": "fcbe4f38bf153403736437e0ca9fd55246cb6b6e63ec647f24034ada7668fce4"
+    "strategies": "55dfe9afe8a1b291c8bd8338b6887b4e4e560ab310172274556099c7d9b7eead"
   }
 }

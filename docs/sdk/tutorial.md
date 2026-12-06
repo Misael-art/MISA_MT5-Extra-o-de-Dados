@@ -47,6 +47,11 @@ Agora escreva o sinal em MeuRobo.mq5 (veja o README ao lado) e rode: mt5x robots
 O esqueleto já traz o risco por operação, o stop pelo ATR, os limites de perda, a parada de emergência e a
 exportação das operações. Ele **não opera** até você escrever o sinal.
 
+O novo `robot.json` declara o contrato 2 e cria um perfil em rascunho. Para
+admitir um robô novo em campanhas automáticas, declare seus métodos e
+registre um adaptador compatível. Os robôs existentes com contrato 1 podem
+continuar usando seus manifestos.
+
 *Erro comum:* `Já existe um robô chamado ...`. Escolha outro nome; o programa não sobrescreve.
 
 ## 2. Escrever o sinal
