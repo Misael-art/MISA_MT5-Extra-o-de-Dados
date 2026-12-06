@@ -240,10 +240,11 @@ def test_stale_fingerprint_missing_input_duplicate_binding_and_unknown_path(tmp_
         Capabilities(data, base())
 
 
-def test_sdk_sidecar_validation_retains_sdk_errors_and_actionable_new_errors(tmp_path):
-    robot = make_robot(tmp_path, manifest={"contract": 2})
+@pytest.mark.parametrize(("version", "field"), [(3, "contract"), (2, "profile")])
+def test_sdk_sidecar_validation_retains_sdk_errors_and_actionable_new_errors(tmp_path, version, field):
+    robot = make_robot(tmp_path, manifest={"contract": version})
     problems = contract.validate_composition(robot, {"composition_schema_version": 2}, {})
-    assert any(p.field == "contract" for p in problems)
+    assert any(p.field == field for p in problems)
     assert any(p.field == "composition" for p in problems)
 
 
