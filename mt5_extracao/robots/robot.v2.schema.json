@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "robot.json (contrato 2 do mt5x)",
+  "description": "Acrescenta profile ao contrato 1. O esquema do contrato 1 continua em robot.schema.json e não aceita profile.",
+  "type": "object",
+  "required": ["contract", "inputs", "profile"],
+  "additionalProperties": false,
+  "properties": {
+    "contract": {"const": 2, "description": "Versão do contrato."},
+    "name": {"type": "string"},
+    "description": {"type": "string"},
+    "regime": {"type": "string"},
+    "timeframes": {"type": "array", "items": {"type": "string"}},
+    "markets": {"type": "string"},
+    "risk": {"type": "object"},
+    "inputs": {"type": "object"},
+    "tunable": {"type": "array", "items": {"type": "string"}},
+    "safety_lib": {"type": "string"},
+    "parity_with": {"type": "string"},
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine", "entries", "exits", "filters", "adapter"],
+      "properties": {
+        "engine": {"type": "string"},
+        "entries": {"type": "array", "items": {"type": "string"}},
+        "exits": {"type": "array", "items": {"type": "string"}},
+        "filters": {"type": "array", "items": {"type": "string"}},
+        "adapter": {"type": "string"}
+      }
+    }
+  }
+}

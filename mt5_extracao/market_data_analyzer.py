@@ -44,12 +44,8 @@ class MarketDataAnalyzer:
             ]
         }
         
-        # Datas de vencimento de contratos futuros
-        self.futures_expirations = {
-            'WIN': ['2025-04-15', '2025-06-17', '2025-08-19'],
-            'DOL': ['2025-04-01', '2025-05-01', '2025-06-03'],
-            'IND': ['2025-04-15', '2025-06-17', '2025-08-19']
-        }
+        # Vencimento não nasce aqui. O fato fica em analytics.instruments (dossiê).
+        self.futures_expirations = {}
     
     def identify_market_session(self, timestamp: pd.Timestamp) -> str:
         """
@@ -88,29 +84,7 @@ class MarketDataAnalyzer:
         return "unknown"
     
     def days_to_expiration(self, symbol: str, timestamp: pd.Timestamp) -> Optional[int]:
-        """
-        Calcula dias até expiração para contratos futuros.
-        
-        Args:
-            symbol: Símbolo do contrato
-            timestamp: Data de referência
-            
-        Returns:
-            Número de dias até a expiração ou None se não for encontrado
-        """
-        # Extrai o símbolo base (remover sufixos como mês/ano)
-        base_symbol = symbol.split('$')[0] if '$' in symbol else symbol
-        base_symbol = base_symbol.split('@')[0] if '@' in symbol else base_symbol
-        
-        # Procura datas de expiração para o símbolo
-        if base_symbol in self.futures_expirations:
-            # Encontra a próxima expiração
-            reference_date = timestamp.date()
-            for expiration_str in sorted(self.futures_expirations[base_symbol]):
-                expiration_date = datetime.datetime.strptime(expiration_str, '%Y-%m-%d').date()
-                if expiration_date >= reference_date:
-                    return (expiration_date - reference_date).days
-        
+        """Não é fonte de vencimento. O fato fica no dossiê (analytics.instruments)."""
         return None
     
     def find_economic_events(self, timestamp: pd.Timestamp, 

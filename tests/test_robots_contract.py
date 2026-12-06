@@ -52,7 +52,7 @@ def test_valid_contract_and_declared_names(tmp_path):
 
 
 @pytest.mark.parametrize("change, field, text", [
-    ({"contract": 2}, "contract", "não suportada"),
+    ({"contract": 3}, "contract", "não suportada"),
     ({"contract": "1"}, "contract", "número inteiro"),
     ({"extra": 1}, "extra", "campo desconhecido"),
     ({"timeframes": "M5"}, "timeframes", "uma lista"),
@@ -107,7 +107,7 @@ def test_backtest_uses_the_declared_export_and_magic(tmp_path):
 
 
 def test_cli_validate(tmp_path, capsys):
-    make_robot(tmp_path, {**MANIFEST, "contract": 2})
+    make_robot(tmp_path, {**MANIFEST, "contract": 3})
     cfg = tmp_path / "config.ini"
     config = configparser.ConfigParser()
     config.read_dict({"DATABASE": {"type": "sqlite", "path": str(tmp_path / "db.sqlite")},
@@ -116,7 +116,7 @@ def test_cli_validate(tmp_path, capsys):
         config.write(f)
     args = ["--config", str(cfg)]
     assert cli.main(args + ["robots", "validate", "contratado"]) == cli.EXIT_FAIL
-    assert "✗ contract: versão 2 não suportada" in capsys.readouterr().out
+    assert "✗ contract: versão 3 não suportada" in capsys.readouterr().out
     make_robot(tmp_path)
     assert cli.main(args + ["robots", "validate", "contratado"]) == cli.EXIT_OK
     assert "contrato 1 válido" in capsys.readouterr().out

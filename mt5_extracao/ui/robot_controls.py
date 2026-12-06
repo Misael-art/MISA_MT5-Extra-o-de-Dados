@@ -181,8 +181,8 @@ class CardControls:
 
     @staticmethod
     def _has_native_presets(robot):
-        from mt5_extracao.presets import NATIVE_PRESET_KEYS
-        return robot.key in NATIVE_PRESET_KEYS
+        from mt5_extracao.presets import preset_catalog_keys
+        return robot.key in preset_catalog_keys((robot,))
 
     def open_presets(self, robot, *, backtest=False):
         from .preset_workflow import PresetWorkflow

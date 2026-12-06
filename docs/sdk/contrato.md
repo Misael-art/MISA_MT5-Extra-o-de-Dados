@@ -8,6 +8,11 @@ bateria de segurança mostra um aviso. Com contrato, os valores são lidos pelo 
 
 Conferir um robô: `mt5x robots validate <robô>`.
 
+A versão 2 convive com esta. Ela acrescenta `profile` (`engine`, `entries`, `exits`, `filters`,
+`adapter`). O esquema da versão 1 continua fechado: um `profile` no contrato 1 é campo desconhecido.
+O adaptador vazio é válido e não opera. A campanha só admite o perfil quando o adaptador está
+instalado e há ao menos uma entrada declarada. O esquema da versão 2 está em `robot.v2.schema.json`.
+
 ## Onde fica o arquivo
 
 `<Nome>.robot.json` (ao lado de `<Nome>.mq5`) ou `robot.json` na mesma pasta. Codificação UTF-8.

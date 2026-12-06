@@ -8,6 +8,36 @@ Objetivo: evoluir o HADOUKEN (robôs MQL5) e o mt5x (dados, pesquisa e validaç�
 modular de pesquisa, desenvolvimento, validação e operação de robôs, **sem mudar o comportamento atual** enquanto
 cada passo não for validado.
 
+## Extensão — qualquer ativo e qualquer agente (05/12/2026)
+
+Diagnóstico e três preparações, implementadas no App em 05/12/2026:
+[DIAG_PLATAFORMA_ATIVO_AGENTE_20261205](DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md).
+PREP-INS-01 (dossiê do instrumento), PREP-AGN-01 (perfil do agente, contrato
+versão 1 ainda válido) e PREP-ULT-01 (Ultra por tríade). Testes sem MT5 real
+no Linux. Windows e o terminal real não foram executados.
+A fila P0 de 13/11/2026 permanece na frente quando compartilhar arquivo ou
+resultado. Listas atuais de símbolos e Experts são amostras, não o universo.
+
+## Extensão — combo dinâmico do Ultra (05/12/2026)
+
+Cinco agentes com código no App e aceite automatizado ainda sem execução
+neste host: [COMBO_ULTRA_AGENTES_20261205](COMBO_ULTRA_AGENTES_20261205.md).
+Onda 1: AGT-REG-01 (porteiro de regime) e AGT-CUSTO-01 (corte de custo).
+Onda 2: AGT-FALHO-01 (rompimento falho). Onda 3: AGT-PREG-01 (pregão do
+símbolo) e AGT-SAIDA-01 (saída de tempo e de sessão). Cada ID é uma PR.
+A fila P0 de 13/11/2026 permanece na frente quando compartilhar arquivo ou
+resultado. Este registro não altera o runtime.
+
+## Extensão — estudo do laboratório (06/12/2026)
+
+Avaliação não definitiva de filtro e de saída:
+[ESTUDO_LAB_FILTRO_20261206](ESTUDO_LAB_FILTRO_20261206.md).
+EST-LAB-01 (uma admissão por família e por direção), EST-LAB-02 (fração do
+MFE ainda presente no fechamento, com a saída por devolução como hipótese
+separada) e EST-LAB-03 (a pausa do Expert já está na régua). Outro agente
+pode explorar as mesmas funções. Este registro não altera o runtime e não
+desloca a fila P0 de 13/11/2026.
+
 ## Extensão Fase 18 — relações e aderência dos setups
 
 Planejada a pedido do dono em 2026-10-15: indicadores entre si, com movimentos futuros e com ganhos/perdas dos

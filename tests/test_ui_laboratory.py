@@ -54,6 +54,12 @@ def panel(tmp_path):
         def log(self, text):
             self.logs.append(text)
 
+        def call_in_ui(self, fn, *args):
+            if threading.current_thread() is threading.main_thread():
+                fn(*args)
+            else:
+                jobs.put((fn, args))
+
     ui = UI()
     notebook = ttk.Notebook(root)
     notebook.pack()
@@ -735,6 +741,50 @@ def test_empty_lens_cannot_be_repopulated_by_context_already_loading(panel, monk
     assert panel.lab is None and panel.view is None
     assert not panel.selected.get() and not panel.selector.cget("values")
     assert "ainda não tem operações" in panel.note.cget("text")
+
+
+def test_only_last_selection_starts_after_current_context_read(panel, monkeypatch):
+    for name in ("a", "b", "c"):
+        ledger.save_trades(panel.db, name, _trades(1, 3), robot_key=f"python:{name}", symbol="X", timeframe="M5")
+    panel.on_show()
+    panel.pump(lambda: panel.view is not None)
+    pending = []
+    monkeypatch.setattr(panel.ui, "run_bg", lambda work, done: pending.append((work, done)))
+    for name in ("a", "b", "c"):
+        panel.selected.set(f"python:{name}")
+        panel.load_lab()
+    assert len(pending) == 1
+    work, done = pending[0]
+    assert work() is None
+    done(None, None)
+    assert len(pending) == 2
+    work, done = pending[1]
+    done(work(), None)
+    assert set(panel.view.run_id) == {"c"}
+
+
+def test_book_kpis_arrive_before_context_and_only_visible_overview_draws(panel, monkeypatch):
+    from mt5_extracao.trade_analytics import cache
+    ledger.save_trades(panel.db, "a", _trades(1, 3), robot_key="python:a", symbol="X", timeframe="M5")
+    gate = threading.Event()
+    features = cache.features
+
+    def blocked(*args, **kwargs):
+        assert gate.wait(15)
+        return features(*args, **kwargs)
+
+    monkeypatch.setattr(cache, "features", blocked)
+    panel.on_show()
+    try:
+        panel.pump(lambda: panel.kpi["n"][0].cget("text") == "3", 8)
+        assert panel.kpi["n"][0].cget("text") == "3" and panel.view is None
+    finally:
+        gate.set()
+    panel.pump(lambda: panel.view is not None)
+    assert "ov_curves" not in panel._charts and "ov_news" not in panel._charts
+    panel.overview_notebook.select(panel.overview_views["curves"])
+    panel.pump(lambda: "ov_curves" in panel._charts)
+    assert "ov_curves" in panel._charts and "ov_news" not in panel._charts
 
 
 def test_only_newest_book_reload_can_replace_choices(panel, monkeypatch):

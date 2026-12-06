@@ -1,5 +1,59 @@
 # Plano de trabalho detalhado
 
+## EST-LAB — leitura do laboratório, 06/12/2026
+
+Avaliação não definitiva. O texto está em
+[ESTUDO_LAB_FILTRO_20261206](propostas/ESTUDO_LAB_FILTRO_20261206.md)
+e na [seção do roadmap](ROADMAP.md#estudo-do-laboratório--filtro-e-saída--06122026).
+Nada desta seção altera runtime, schema, contrato nem resultado. Não é fila
+de implementação. Outro agente pode ler as mesmas funções e registrar outra
+oportunidade. A fila P0 de 13/11/2026 continua na frente. O lucro de um
+backtest fica fora da escolha. O teste focado do combo permanece pendente
+neste host.
+
+| ID | Leitura | O que fica em aberto |
+|---|---|---|
+| EST-LAB-01 | No máximo uma entrada nova por família armada e por direção. A precedência é ordem declarada no perfil, congelada antes da corrida. | Contar a sobreposição que `portfolio_exposure` e a soma de livros já conseguem mostrar. A contagem não autoriza o filtro. |
+| EST-LAB-02 | Publicar a fração do MFE ainda presente no fechamento. A saída por devolução, com números declarados no perfil, é hipótese à parte. | Outro agente pode preferir o breakeven que o replay Ultra já nomeia. |
+| EST-LAB-03 | A pausa `pause_days` já está na régua e na soma de livros em Python. | Conferir o Strategy Tester nativo. Nenhum Expert novo entra por esta linha. |
+
+## COMBO-ULTRA — agentes para implementação, 05/12/2026
+
+Registro para implementação futura. A proposta e o aceite estão em
+[COMBO_ULTRA_AGENTES_20261205](propostas/COMBO_ULTRA_AGENTES_20261205.md)
+e na [seção do roadmap](ROADMAP.md#combo-dinâmico-do-ultra--agentes-para-implementação--05122026).
+O código está no App desde 05/12/2026 (`combo_book.py` e
+`strategies/failed_breakout.py`). O contrato versão 1 permanece fechado.
+Cada ID entrou no mesmo passo de código, com o teste focado em
+`tests/test_combo_agents.py`. A execução desse teste ficou pendente neste
+host. A fila P0 de 13/11/2026 continua na frente quando o mesmo arquivo ou
+o mesmo resultado forem tocados. Lucro de backtest fica fora da escolha do
+agente e da ordem.
+
+| ID | Papel | Depende de | Aceite da implementação futura |
+|---|---|---|---|
+| AGT-REG-01 | Porteiro de regime. Classifica a barra fechada e arma uma família: tendência, lateral ou compressão. | PREP-AGN-01. Fila P0 no mesmo arquivo ou resultado. | Teste sem MT5 real. Em cada classe, só a família compatível fica elegível. `full_reference_execution` permanece falso. |
+| AGT-CUSTO-01 | Corte de custo. Recusa entrada nova quando o spread da hora calibrada consome o stop declarado no perfil. | PREP-INS-01 e PREP-AGN-01. Paralelo com AGT-REG-01 quando os arquivos forem distintos. | Teste sem MT5 real. UTC 12 com offset declarado −3 cai na hora 9. Spread acima do limiar bloqueia. Sem offset declarado, a hora permanece UTC. Sem spread calibrado, a entrada fica recusada com motivo visível. |
+| AGT-FALHO-01 | Rompimento falho. Sinal novo: o preço volta para dentro do canal e o stop fica no extremo que falhou. | AGT-REG-01. Onda 2. | Chave no `REGISTRY` e em `DETAILS` no mesmo passo. `SIGNALS` recebe a chave com a tríade exata. Exportar Ultra sem o registro levanta erro. |
+| AGT-PREG-01 | Pregão do símbolo: impulso na abertura, silêncio no miolo e zeragem no fim da sessão gravada. | PREP-INS-01, AGT-REG-01 e AGT-CUSTO-01. Paralelo com AGT-SAIDA-01 na onda 3. | Sessão própria 08:00–17:00 usa a sessão gravada. Fora da sessão e no miolo a entrada permanece fechada. No fim, só zeragem. Fallback 09:00–18:30 quando o símbolo não tem sessão. |
+| AGT-SAIDA-01 | Saída por N barras, `session_end` do dossiê e teto de perda diária. Perfil de saída, sem direção. | PREP-INS-01 e PREP-AGN-01. | Sem evidência da tríade, `export_name` recusa o arquivo Ultra. A gestão do replay permanece stop, alvo e breakeven até uma PR posterior ligar estas saídas. |
+
+## DIAG-PLATAFORMA — ativo e agente genéricos, 05/12/2026
+
+Registro do diagnóstico pedido em 05/12/2026. A leitura e as três ações de
+preparação estão em
+[DIAG_PLATAFORMA_ATIVO_AGENTE_20261205](propostas/DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md)
+e na [seção do roadmap](ROADMAP.md#preparação-para-qualquer-ativo-e-qualquer-agente--05122026).
+Implementadas no App em 05/12/2026. O contrato versão 1 permanece válido.
+100 testes sem MT5 real passaram no Linux. Windows e o terminal real ficam
+de fora. A fila P0 de 13/11/2026 não foi reordenada.
+
+| ID | Preparação | Depende de | Aceite conferido |
+|---|---|---|---|
+| PREP-INS-01 | Dossiê por símbolo: sessão, filling, margem, moedas, vencimento, rolagem e apelidos. O pregão 09:00–18:30 permanece só como fallback. | Fila P0 de 13/11/2026 quando o mesmo arquivo ou o mesmo resultado forem tocados. Schema aditivo. | Teste sem MT5 real para sessão própria, fallback, apelido novo, especificação antiga e fato de vencimento/rolagem. `market_data_analyzer.py` não é fonte de vencimento. |
+| PREP-AGN-01 | Perfil declarado pelo robô. Contrato versão 1 continua válido. Experts atuais seguem pelo caminho que já têm. | Mesma serialização com a fila P0. Independente de PREP-INS-01, sem editar os mesmos arquivos ao mesmo tempo. | Expert de teste com outro motor entra em catálogo, preset e campanha ao declarar perfil e adaptador. Os sete Experts de `NATIVE_PRESET_KEYS` continuam. O Python segue sem `order_send`. |
+| PREP-ULT-01 | Ultra por tríade robô × símbolo × timeframe, com modo de conta e custo. Sem evidência, o estado é "sem evidência". | PREP-INS-01 e PREP-AGN-01. | A evidência sintética já citada de Donchian e S09 permanece rotulada como tal. Tríade sem passe não herda número de outro símbolo. |
+
 ## T19.54 · revisão do Ultra a cada 15 dias corridos
 
 O estudo conserva a série histórica de 14 dias e calcula outra para a revisão a cada 15 dias. Cada política identifica o intervalo no resultado. A comparação usa os mesmos períodos, custos e critérios congelados. A regressão distingue a segunda revisão em 26 e 27 de outubro para o mesmo início em 12 de outubro.
@@ -468,6 +522,14 @@ outros itens do plano. O WIP e os dados/backups do proprietário foram preservad
 
 | ID | Tarefa | Depende de | Status |
 |---|---|---|---|
+| PREP-INS-01 | Dossiê do instrumento para qualquer símbolo futuro | Fila P0 no mesmo arquivo ou resultado; [diagnóstico](propostas/DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md) | Implementado em 05/12/2026 em `instrument_dossier.py`. Sessão própria, fallback, apelido, especificação antiga e fatos de vencimento/rolagem cobertos sem MT5 real. Não desloca a fila P0 de 13/11/2026 |
+| PREP-AGN-01 | Perfil declarado do agente, com o contrato versão 1 ainda válido | Fila P0 no mesmo arquivo ou resultado; independente de PREP-INS-01 | Implementado em 05/12/2026 em `robots/agent_profile.py` e no contrato 2. O contrato 1 continua fechado. Experts da allowlist seguem pelo pacote |
+| PREP-ULT-01 | Ultra como evidência da tríade robô, símbolo e timeframe | PREP-INS-01 e PREP-AGN-01 | Implementado em 05/12/2026 em `laboratory/ultra_evidence.py`. Sem a tríade, o estado é "sem evidência". `full_reference_execution` permanece falso |
+| AGT-REG-01 | Porteiro de regime: uma família por barra fechada | PREP-AGN-01; fila P0 no mesmo arquivo ou resultado | Código em `combo_book.py` em 05/12/2026. Aceite em `tests/test_combo_agents.py`, execução pendente neste host. Não desloca a fila P0 de 13/11/2026 |
+| AGT-CUSTO-01 | Corte de custo pelo spread da hora calibrada | PREP-INS-01 e PREP-AGN-01; paralelo com AGT-REG-01 em arquivos distintos | Código em `combo_book.py` em 05/12/2026. Aceite no mesmo teste, execução pendente neste host. Não desloca a fila P0 de 13/11/2026 |
+| AGT-FALHO-01 | Rompimento falho, primeiro sinal novo do combo | AGT-REG-01; onda 2 | Código em `strategies/failed_breakout.py` em 05/12/2026. Fora de `SIGNALS` até a tríade exata. Aceite no mesmo teste, execução pendente neste host |
+| AGT-PREG-01 | Pregão do símbolo em três fases da sessão gravada | PREP-INS-01, AGT-REG-01 e AGT-CUSTO-01; onda 3 | Código em `combo_book.py` em 05/12/2026. Aceite no mesmo teste, execução pendente neste host. Não desloca a fila P0 de 13/11/2026 |
+| AGT-SAIDA-01 | Saída de tempo, de sessão e teto de perda diária | PREP-INS-01 e PREP-AGN-01; paralelo com AGT-PREG-01 | Código em `combo_book.py` em 05/12/2026. Exportação Ultra continua exigindo a tríade. Aceite no mesmo teste, execução pendente neste host |
 | CI-PORTABILITY | CLI de pesquisa com configuração própria e recibo UTF-8 em checkout limpo | CI da PR254 | Corrigidas as fixtures de Super ATR e protocolo; diretório de trabalho isolado, igualdade e integridade do recibo preservadas.28 testes aprovados; doctor16/2/0. Timeout intermitente de retomada assíncrona no Windows é uma falha distinta, ainda em investigação; CI remoto da ponta tem estado próprio |
 | MEN-00 | Registrar contrato Q/P/N, fontes, plano detalhado e prompt de menções na internet | Pedido do proprietário29/10/2026 | Planejamento registrado no [capítulo18 de Dados](dados/PLANO_ESTRUTURA_DADOS.md#18-menções-na-internet--quantidade-positivo-e-negativo); [prompt](repasse/PROMPT_MENCOES_MERCADO_20261029.md). Entrega documental, sem implementação ou aceite de fonte/classificador |
 | MEN-01 | Contrato executável Q/P/N, identidade e chave de checkpoints | MEN-00 + BD03/04/06 | Implementado/validado no host:73 testes e CLI=SDK, quatro escopos/cursores isolados e classificação tardia preservada; versões por escopo completo, três definições NUMBER, contagens/ausências/tempo explícitos; sem novo store/journal. [Inventário/contrato](dados/PLANO_ESTRUTURA_DADOS.md#1811-inventário-e-contrato-executável-men-01). Captura/classificação/consumo final permanecem MEN-02…08 |

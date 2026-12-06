@@ -264,8 +264,8 @@ class AnalysisPanel:
             bars = db.load_ohlcv(symbol, label, start=study.period_start(end, days))
             if bars.empty:
                 return None
-            session = (config.get("APP", "session_start", fallback="09:00"),
-                       config.get("APP", "session_end", fallback="18:30")) if config else ("09:00", "18:30")
+            from mt5_extracao import instrument_dossier
+            session = instrument_dossier.resolved_session(db, symbol, config)
             quality = data_quality.check_quality(bars, minutes, *session)
             if data_quality.blocks_price_analysis(quality):
                 return {"quality": quality, "session": session, "blocked": True}
@@ -372,8 +372,8 @@ class AnalysisPanel:
                 lines.append("     Exemplos: " + "; ".join(str(x) for x in check["examples"][:3]))
         if not data_quality.has_problems(report):
             lines += ["", "Nenhum problema detectado pelas verificações acima neste período."]
-        lines += ["", "O horário do pregão usado na verificação vem de [APP] session_start / session_end "
-                      "no arquivo de configuração. Não é um calendário oficial por símbolo.",
+        lines += ["", "O horário do pregão vem da sessão gravada do símbolo. Sem essa sessão, "
+                      "a verificação usa [APP] session_start / session_end. Não é um calendário oficial.",
                   "Estas verificações não certificam cobertura completa, fuso histórico, origem nem fechamento das barras."]
         db = getattr(self.ui.app, "db_manager", None)
         if hasattr(db, "time_context"):

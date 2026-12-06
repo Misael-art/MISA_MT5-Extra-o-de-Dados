@@ -10,7 +10,10 @@ números vêm de mt5_extracao/trade_analytics (sem Tkinter); toda conta roda em 
 desenhada.
 """
 import logging
+import threading
+import time
 import tkinter as tk
+from concurrent.futures import CancelledError
 from datetime import timedelta
 from tkinter import filedialog, ttk
 
@@ -61,6 +64,9 @@ class LaboratoryPanel:
         self.lab = None            # livro enriquecido da seleção (sem filtros de tela)
         self.view = None           # com os filtros de tela
         self.loaded = False
+        self._runs_db = None
+        self._lab_job = None
+        self._lab_pending = None
         self._request = 0
         self._reload_request = 0
         self._compare_request = 0
@@ -72,6 +78,7 @@ class LaboratoryPanel:
         self._drawn = set()        # guias já desenhadas com o recorte atual
         self.relations_panel = None  # F18 é apresentada por componente separado e sem acesso ao ledger F16.
         self.series_panel = None
+        self._series_theme_dirty = False
 
         head = PageHeader(self.frame, "Laboratório",
                           "operações dos robôs: onde ganham, onde perdem e como executar melhor")
@@ -307,6 +314,7 @@ class LaboratoryPanel:
             self.overview_notebook = ttk.Notebook(self.tab_frames["Visão geral"], style="Compact.TNotebook")
             self.overview_notebook.pack(fill=tk.BOTH, expand=True)
             self.overview_views = {}
+            self.overview_notebook.bind("<<NotebookTabChanged>>", lambda _event: self.render_visible(), add="+")
         if key not in self.overview_views:
             frame = ttk.Frame(self.overview_notebook, padding=SPACING["xs"], style="Surface.TFrame")
             self.overview_notebook.add(frame, text=title)
@@ -364,22 +372,35 @@ class LaboratoryPanel:
         return getattr(self.ui.app, "config", None)
 
     def on_show(self):
-        if not self.loaded:
+        if not self.loaded or self._runs_db is not self._db():
             self.reload()
 
     def reload(self):
         self._reload_request += 1
         request = self._reload_request
         self._request += 1
+        self._lab_pending = None
+        if self._lab_job is not None:
+            self._lab_job.set()
         db = self._db()
         if db is None:
-            self.set_note("Base de dados indisponível.")
+            self.loaded, self._runs_db = False, None
+            self.lab = self.view = None
+            self._empty("Base de dados indisponível.")
             return
+        if self._runs_db is not db:
+            self.runs = []
+            self.selected.set("")
+            self.selector.configure(values=())
+            self.lab = self.view = None
+            self._empty("Lendo as execuções da base…")
         self.loaded = True
+        self._runs_db = db
+        self.set_note("Lendo as execuções da base…", kind="loading")
         from mt5_extracao.trade_analytics import ledger
 
         def done(runs, error):
-            if request != self._reload_request:
+            if request != self._reload_request or self._db() is not db:
                 return
             if error is not None:
                 self.set_note(f"Não foi possível ler o livro de operações: {error}")
@@ -419,30 +440,81 @@ class LaboratoryPanel:
         self._preferred_run_id = getattr(self, "_run_labels", {}).get(self.run_var.get())
         self.lab = self.view = None
         self._empty("Calculando o contexto das operações...")
-        self.compare_button.state(["disabled"])
-        self._request += 1
-        request = self._request
-        lens = self.lens.get()
-        include_repeated = self.include_repeated_runs.get()
+        filters = {"robot_key": choice} if self.lens.get() == LENS_ROBOT else {"symbol": choice}
+        self._lab_pending = (self._request, db, config, filters, self.include_repeated_runs.get())
+        if self._lab_job is None:
+            self._start_lab_load()
+
+    def _start_lab_load(self):
+        if self._lab_pending is None:
+            return
         from mt5_extracao.trade_analytics import aggregate
+        request, db, config, filters, include_repeated = self._lab_pending
+        self._lab_pending = None
+        if self._request != request or self._db() is not db:
+            return
+        canceled = self._lab_job = threading.Event()
+        period, hide_news = self.period.get(), self.hide_news.get()
+        capital, minimum = aggregate._initial_equity(config), aggregate.min_trades(config)
+        last_update = 0.0
+
+        def current():
+            return request == self._request and self._db() is db and self.frame.winfo_exists()
+
+        def check_cancel():
+            if canceled.is_set():
+                raise CancelledError()
+
+        def show_book(m, runs):
+            if current() and self.period.get() == period and not self.hide_news.get():
+                self._set_kpi_values(m, runs, capital, preliminary=True)
+
+        def book_ready(book):
+            if hide_news:
+                return  # depende do calendário, ainda em leitura
+            days = dict(PERIODS).get(period)
+            if days:
+                when = book.entry_time.fillna(book.exit_time).dt.normalize()
+                book = book[when >= when.max() - timedelta(days=days)]
+            if not book.empty:
+                metrics = aggregate.summarize(book, capital, minimum, ci=False)
+                self.ui.call_in_ui(show_book, metrics, book.run_id.nunique())
+
+        def show_progress(done, total):
+            if current():
+                self.set_note(f"Preparando contexto das operações · {fmt_int(done)} de {fmt_int(total)} execuções.",
+                              kind="loading")
+
+        def progress(done, total):
+            nonlocal last_update
+            now = time.monotonic()
+            if done == total or now - last_update >= .35:
+                self.ui.call_in_ui(show_progress, done, total)
+                last_update = now
 
         def work():
-            filters = {"robot_key": choice} if lens == LENS_ROBOT else {"symbol": choice}
-            return aggregate.frame(db, config, include_repeated_runs=include_repeated, **filters)
+            try:
+                check_cancel()
+                return aggregate.frame(db, config, include_repeated_runs=include_repeated, on_book=book_ready,
+                                       progress=progress, check_cancel=check_cancel, **filters)
+            except CancelledError:
+                return None
 
         def done(lab, error):
-            if request != self._request:
-                return                  # o usuário já escolheu outra coisa
-            if error is not None:
-                self.set_note(f"Erro ao montar o Laboratório: {error}. Clique em Atualizar para tentar novamente.")
-                return
-            self.lab = lab
-            self.apply_filters()
+            self._lab_job = None
+            if current():
+                if error is not None:
+                    self._empty(f"Erro ao montar o Laboratório: {error}. Clique em Atualizar para tentar novamente.")
+                elif lab is not None:
+                    self.lab = lab
+                    self.apply_filters()
+            self._start_lab_load()
         self.ui.run_bg(work, done)
 
     def apply_filters(self):
         self._indicator_context_revision += 1
         if self.lab is None:
+            self._clear_kpis()
             return
         view = self.lab
         days = dict(PERIODS).get(self.period.get())
@@ -460,14 +532,22 @@ class LaboratoryPanel:
 
     # --- desenho -----------------------------------------------------------------------
 
+    def _clear_kpis(self):
+        for card in self.metric_cards.values():
+            card.set_value("—", "", style="Value.TLabel")
+
     def _empty(self, text):
         self._request += 1
+        self._lab_pending = None
+        if self._lab_job is not None:
+            self._lab_job.set()
         self._clear_execution()
+        self.compare_button.state(["disabled"])
+        self.indicators_button.state(["disabled"])
         self._run_labels = {}
         self.run_combo.configure(values=())
         self.run_var.set("")
-        for key in ("n", "win_rate", "profit_factor", "expectancy", "max_drawdown_pct"):
-            self.metric_cards[key].set_value("—", "", style="Value.TLabel")
+        self._clear_kpis()
         self.context_details.pack_forget()
         self.population_context = None
         self.set_note(text)
@@ -478,35 +558,40 @@ class LaboratoryPanel:
         if hasattr(self, "micro_heat_matrix"):
             self.micro_heat_matrix.set_rows([], [])
             self._chart_panels["m_heat"].set_notice(text, theme=self.theme)
+        if hasattr(self, "overview_heat_matrix"):
+            self.overview_heat_matrix.set_rows([], [])
+            self.overview_heat_notice.message.configure(text=text)
 
     def _show_kpis(self):
-        from mt5_extracao import profit_factor
         from mt5_extracao.trade_analytics import aggregate, context
         view = self.view
         if view is None or view.empty:
             self._empty("Nenhuma operação neste recorte.")
             return
         m = aggregate.summarize(view, aggregate._initial_equity(self._config()), aggregate.min_trades(self._config()))
-        self.metric_cards["n"].set_value(fmt_int(m["n"]), f"{view['run_id'].nunique()} run(s)")
-        self.metric_cards["win_rate"].set_value(fmt_num(m["win_rate"] * 100, 1, "%"), "")
-        self.metric_cards["profit_factor"].set_value(fmt_num(m["profit_factor"], 2), profit_factor.reason(m, compact=True))
-        expectancy_style = ("Good.TLabel" if m["ci_low"] is not None and m["ci_low"] > 0 else
-                            "Bad.TLabel" if m["ci_high"] is not None and m["ci_high"] < 0 else "Value.TLabel")
-        expectancy_detail = (f"90%: {charts.money(m['ci_low'])} a {charts.money(m['ci_high'])}"
-                             if m["ci_low"] is not None else "intervalo: poucos dias")
-        self.metric_cards["expectancy"].set_value(charts.money(m["expectancy"]), expectancy_detail,
-                                                   style=expectancy_style)
         self.population_context = context.population(view, aggregate._initial_equity(self._config()))
-        capital = self.population_context["initial_equity_reference"]
-        self.metric_cards["max_drawdown_pct"].set_value(
-            fmt_num(m["max_drawdown_pct"] * 100, 1, "%"),
-            f"Capital ref.: {fmt_num(capital, 0)}" if capital is not None else "Capital ref. desconhecido")
+        self._set_kpi_values(m, view["run_id"].nunique(), self.population_context["initial_equity_reference"])
         self.context_text.configure(text=context.details(self.population_context))
         self.context_details.pack(fill=tk.X, pady=(0, SPACING["sm"]), before=self.tabs)
         notes = [context.summary(self.population_context)]
         if m["small"]:
             notes.insert(0, f"Amostra pequena ({m['n']} operações): use como pista, não como conclusão.")
         self.set_note(" ".join(notes), kind="partial" if m["small"] or self.population_context["partial"] else "info")
+
+    def _set_kpi_values(self, m, runs, capital, *, preliminary=False):
+        from mt5_extracao import profit_factor
+        self.metric_cards["n"].set_value(fmt_int(m["n"]), f"{runs} run(s)")
+        self.metric_cards["win_rate"].set_value(fmt_num(m["win_rate"] * 100, 1, "%"), "")
+        self.metric_cards["profit_factor"].set_value(fmt_num(m["profit_factor"], 2), profit_factor.reason(m, compact=True))
+        expectancy_style = ("Good.TLabel" if m["ci_low"] is not None and m["ci_low"] > 0 else
+                            "Bad.TLabel" if m["ci_high"] is not None and m["ci_high"] < 0 else "Value.TLabel")
+        expectancy_detail = (f"90%: {charts.money(m['ci_low'])} a {charts.money(m['ci_high'])}"
+                             if m["ci_low"] is not None else ("Intervalo em cálculo" if preliminary else "intervalo: poucos dias"))
+        self.metric_cards["expectancy"].set_value(charts.money(m["expectancy"]), expectancy_detail,
+                                                   style=expectancy_style)
+        self.metric_cards["max_drawdown_pct"].set_value(
+            fmt_num(m["max_drawdown_pct"] * 100, 1, "%"),
+            f"Capital ref.: {fmt_num(capital, 0)}" if capital is not None else "Capital ref. desconhecido")
 
     def render_visible(self):
         name = self.tabs.tab(self.tabs.select(), "text")
@@ -516,8 +601,11 @@ class LaboratoryPanel:
                 from mt5_extracao.ui.laboratory_series import SeriesLaboratoryPanel
                 self.series_panel = SeriesLaboratoryPanel(self.tab_frames[SERIES_TAB], self.ui)
                 self.series_panel.frame.pack(fill=tk.BOTH, expand=True)
+                self._series_theme_dirty = False
             self.series_panel.on_show()
-            self.series_panel.redraw()
+            if self._series_theme_dirty:
+                self.series_panel.redraw()
+                self._series_theme_dirty = False
             return
         if name == RELATIONS_TAB:
             if self.relations_panel is None:
@@ -537,10 +625,10 @@ class LaboratoryPanel:
             return
         if self.view is None or self.view.empty:
             return
-        if name in self._drawn or name in DISABLED_TABS:
+        if name in DISABLED_TABS or (name != "Visão geral" and name in self._drawn):
             return
         try:
-            {"Visão geral": self._overview, "Tempo e calendário": self._time, "Microestrutura": self._micro,
+            {"Visão geral": lambda: self._overview(force=False), "Tempo e calendário": self._time, "Microestrutura": self._micro,
              "Comparativo": self._compare, "Execução": self._execution_refresh,
              "Insights": self._insights_refresh}[name]()
             self._drawn.add(name)
@@ -552,6 +640,7 @@ class LaboratoryPanel:
 
     def _theme_changed(self):
         self._drawn = set()
+        self._series_theme_dirty = True
         self.render_visible()
 
     def _current_tab_name(self):
@@ -657,23 +746,41 @@ class LaboratoryPanel:
             for j, cell in enumerate(cells):
                 cell.configure(font=self.theme.font_small if not counts.iloc[i, j] or pd.isna(values.iloc[i, j]) else self.theme.font)
 
-    def _overview(self):
+    def _overview(self, *, force=True):
+        for key, title in (("heat", "Horários"), ("curves", "Curvas"), ("news", "Calendário")):
+            self._overview_view(key, title)
+        self._draw_overview(force=force)
+
+    def _draw_overview(self, *, force=False):
         from mt5_extracao.trade_analytics import aggregate
         view, tab = self.view, "Visão geral"
-        heat_frame = self._overview_view("heat", "Horários")
-        curve_frame = self._overview_view("curves", "Curvas")
-        news_frame = self._overview_view("news", "Calendário")
-        timed = view[view["time_ref"] == "entrada"]
-        self._overview_matrix(heat_frame, timed if not timed.empty else view)
-        by = "symbol" if self.lens.get() == LENS_ROBOT else "robot_key"
-        chart = self._chart(tab, "ov_curves", 0, 0, colspan=2, height=3.2, parent=curve_frame)
-        chart.clear()
-        charts.overlay(chart, chart.figure.add_subplot(111), aggregate.equity_curves(view, by),
-                       "Resultado acumulado por " + ("ativo" if by == "symbol" else "robô"))
-        self._sample_notice(chart, None)
-        chart.figure.tight_layout()
-        chart.draw()
-        chart = self._chart(tab, "ov_news", 0, 0, colspan=2, height=3.2, parent=news_frame)
+        if view is None or view.empty or (not force and self._current_tab_name() != tab):
+            return
+        selected = self.overview_notebook.select()
+        key = next((name for name, parent in self.overview_views.items() if str(parent) == selected), "heat")
+        stamp = (tab, key)
+        if not force and stamp in self._drawn:
+            return
+        parent = self.overview_views[key]
+        if key == "heat":
+            timed = view[view["time_ref"] == "entrada"]
+            self._overview_matrix(parent, timed if not timed.empty else view)
+        elif key == "curves":
+            by = "symbol" if self.lens.get() == LENS_ROBOT else "robot_key"
+            chart = self._chart(tab, "ov_curves", 0, 0, colspan=2, height=3.2, parent=parent)
+            chart.clear()
+            charts.overlay(chart, chart.figure.add_subplot(111), aggregate.equity_curves(view, by),
+                           "Resultado acumulado por " + ("ativo" if by == "symbol" else "robô"))
+            self._sample_notice(chart, None)
+            chart.figure.tight_layout()
+            chart.draw()
+        else:
+            self._overview_news(parent, view)
+        self._drawn.add(stamp)
+
+    def _overview_news(self, parent, view):
+        from mt5_extracao.trade_analytics import aggregate
+        chart = self._chart("Visão geral", "ov_news", 0, 0, colspan=2, height=3.2, parent=parent)
         chart.clear()
         news = view.assign(impact=pd.to_numeric(view["event_impact"], errors="coerce"))
         table = aggregate.by_dimension(news, ["impact"], self._config(), ci=False)

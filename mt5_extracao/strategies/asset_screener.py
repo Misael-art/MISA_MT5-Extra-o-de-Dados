@@ -10,7 +10,7 @@ Filtro B — há oportunidade agora? (score 0–100; recalcule diariamente ou po
 Toda reprovação ou penalidade vem com o motivo em português (ex.: "spread/ATR alto (14,0%)").
 """
 import logging
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
@@ -274,13 +274,17 @@ def _correlations(data: Dict[str, pd.DataFrame], portfolio: List[str]) -> Dict[s
 def screen(data: Dict[str, pd.DataFrame], specs: Dict[str, SymbolSpec], bar_minutes: int,
            cfg: Optional[ScreenerConfig] = None, events: Optional[pd.DataFrame] = None,
            portfolio: Optional[List[str]] = None, validations: Optional[pd.DataFrame] = None,
-           timeframe_name: str = "", now: Optional[datetime] = None) -> List[dict]:
+           timeframe_name: str = "", now: Optional[datetime] = None,
+           sessions: Optional[Dict[str, tuple]] = None) -> List[dict]:
     """Aplica os Filtros A e B a todos os ativos e devolve as linhas ordenadas (válidos por score)."""
     cfg = cfg or ScreenerConfig()
+    sessions = sessions or {}
     rows = []
     for symbol, df in data.items():
         spec = specs.get(symbol) or SymbolSpec(symbol=symbol, known=False)
-        a = filter_a(df, spec, bar_minutes, cfg)
+        window = sessions.get(symbol)
+        local = replace(cfg, session_start=window[0], session_end=window[1]) if window else cfg
+        a = filter_a(df, spec, bar_minutes, local)
         rows.append({"symbol": symbol, "a": a})
 
     # Liquidez relativa (precisa de ao menos 3 ativos para fazer sentido)

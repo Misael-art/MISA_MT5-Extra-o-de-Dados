@@ -4,9 +4,10 @@
     problems = operational_methods.validate(robot, selection, values)
     values = operational_methods.apply(robot, selection, values)
 
-O perfil é lido do fonte instalado (motor, regras e sinal), nunca de uma declaração
-externa. Uma capacidade sem executor nativo aparece como indisponível, com o motivo,
-e capacidades exclusivas da re-simulação ficam separadas em `research`.
+Com contrato 2, o perfil declarado vem antes da leitura do fonte. Sem esse perfil,
+o motor, as regras e o sinal continuam sendo lidos do Expert instalado. Uma
+capacidade sem executor nativo aparece como indisponível, com o motivo, e
+capacidades exclusivas da re-simulação ficam separadas em `research`.
 """
 from dataclasses import dataclass, field
 import hashlib
@@ -163,6 +164,10 @@ def profile(robot):
     if robot.kind != catalog.MQL5:
         reason = "Estratégias Python rodam na re-simulação; o preset do Expert vale para robôs MQL5."
         return Profile(robot.key, "python", tuple(unavailable(k, ENTRY, reason) for k, _ in ENTRIES))
+    from . import agent_profile
+    declared = agent_profile.as_operational(robot)
+    if declared is not None:
+        return declared
     from ..presets import NATIVE_PRESET_KEYS
     sources = _sources(robot) if robot.has_source else {}
     main = _strip_comments(sources.get(Path(robot.path).name, ""))

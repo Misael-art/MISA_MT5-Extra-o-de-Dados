@@ -83,6 +83,35 @@ def test_calendar_content_change_not_hidden_by_same_count_and_timestamp(source):
     assert first.event_name.iloc[0] == "anterior" and second.event_name.iloc[0] == "corrigido"
 
 
+def test_shared_inputs_reuse_verified_payloads_from_before_batching(source, monkeypatch):
+    db, _ = source
+    ledger.save_trades(db, "second", ledger.load(db).to_dict("records"))
+    trades = ledger.load(db)
+    expected = cache.features(db, None, trades)
+    code = cache._code_part()
+    predecessor = "0" * 64
+    monkeypatch.setattr(cache, "FEATURE_CACHE_PREDECESSORS", {code["sources"][0]: predecessor})
+    previous = dict(code, sources=[predecessor, *code["sources"][1:]])
+    for run_id, part in trades.groupby("run_id"):
+        _, sources = cache._freeze(db, part, None)
+        envelope = cache._envelope(part, sources, cache._run_part(db, part), cache._settings_part(None))
+        with db.engine.begin() as conn:
+            conn.execute(text("UPDATE _trade_features_runs SET signature=:signature WHERE run_id=:run"),
+                         dict(signature=cache._signed(envelope, previous), run=run_id))
+    loads = []
+    load = db.load_ohlcv
+
+    def count(*args, **kwargs):
+        loads.append(args)
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(db, "load_ohlcv", count)
+    monkeypatch.setattr(enrich, "enrich", lambda *_: pytest.fail("O cache compatível já tem o contexto."))
+    actual = cache.features(db, None, trades)
+    assert loads == [("QA", "5 minutos")]
+    pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
+
+
 @pytest.mark.parametrize("correction",["value","invalid","delete"])
 def test_cached_payload_is_verified_before_reuse(source,monkeypatch,correction):
     db,_ = source

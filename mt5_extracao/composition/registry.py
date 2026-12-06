@@ -91,6 +91,7 @@ STRATEGY_PARAMETERS = {
                  "target_r": Parameter("number", "R", exclusive_minimum=True)},
     "squeeze": {"period": PERIOD, "bb_k": POSITIVE, "kc_mult": POSITIVE, "lookback": PERIOD,
                 "stop_atr": ATR, "trail_atr": ATR},
+    "failed_breakout": {"entry_period": PERIOD, "range_minutes": Parameter("number", "minute", 0)},
 }
 
 STRATEGY_PARAMETERS["super_atr_triple_plot"] = {

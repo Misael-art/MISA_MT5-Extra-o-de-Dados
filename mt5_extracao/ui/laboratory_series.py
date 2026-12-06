@@ -292,6 +292,7 @@ class SeriesLaboratoryPanel:
         self._columns = None
         self._inventory = []
         self._sources_db = ui.app.db_manager
+        self._sources_loaded = False
         self.pending = False
         self._analysis_cancel=threading.Event()
         self._display_initialized = False
@@ -610,6 +611,7 @@ class SeriesLaboratoryPanel:
             self._filter_features()
             items = result["sources"]
             self._sources_db = db
+            self._sources_loaded = True
             self._inventory = items
             symbols = sorted({item["symbol"] for item in items})
             self.symbol_box.configure(values=symbols)
@@ -891,7 +893,7 @@ class SeriesLaboratoryPanel:
             self.extended.set(width > 1920 and height > 1080 and
                               window.winfo_width() > 1920 and window.winfo_height() > 1080)
             self._layout()
-        if (not self._inventory or self._sources_db is not self.ui.app.db_manager) and not getattr(self, "_loading_sources", False):
+        if (not self._sources_loaded or self._sources_db is not self.ui.app.db_manager) and not getattr(self, "_loading_sources", False):
             self.reload()
 
     def redraw(self):
@@ -1498,7 +1500,7 @@ class SeriesLaboratoryPanel:
 
     def open_presets(self):
         """Conecta ao gerador Default/Manual existente; nenhuma inferência financeira na UI."""
-        from mt5_extracao.presets import NATIVE_PRESET_KEYS
+        from mt5_extracao.presets import preset_catalog_keys
         if self.report is None or self.report.get("synthetic"):
             if self.derived_read is not None or (self.report or {}).get("synthetic"):
                 self.status.configure(text="A leitura sintética não vai ao gerador de presets. Congele uma análise nativa.")
@@ -1506,7 +1508,8 @@ class SeriesLaboratoryPanel:
                 self.status.configure(text="Congele uma análise para levar seu ativo/TF ao gerador de presets.")
             return
         robots_panel = getattr(self.ui, "robots_panel", None)
-        robots = [robot for robot in getattr(robots_panel, "robots", []) if robot.key in NATIVE_PRESET_KEYS]
+        allowed = preset_catalog_keys(getattr(robots_panel, "robots", []))
+        robots = [robot for robot in getattr(robots_panel, "robots", []) if robot.key in allowed]
         if not robots:
             self.status.configure(text="Nenhum perfil nativo no catálogo atual. Atualize a aba Robôs; "
                 "somente perfis com fonte/pin/inputs compatíveis geram presets operáveis.")

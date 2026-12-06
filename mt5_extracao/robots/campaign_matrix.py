@@ -49,6 +49,11 @@ def _expert_reason(robot):
         return catalog.MANUAL_BATCH_REASON
     if robot.kind != catalog.MQL5:
         return "Estratégia Python: a campanha do Strategy Tester cobre Experts MQL5."
+    from . import agent_profile
+    if agent_profile.declared(robot):
+        if not agent_profile.ready(robot):
+            return "Perfil sem adaptador instalado."
+        return ""
     if robot.key in NATIVE_PRESET_KEYS:
         return "Este Expert exige um pacote de preset revisado na aba Robôs."
     if not robot.has_source:

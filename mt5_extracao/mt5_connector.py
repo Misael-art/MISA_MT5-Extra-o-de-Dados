@@ -1325,7 +1325,14 @@ class MT5Connector:
         """
         if not symbol:
             return symbol
-            
+
+        source = getattr(self, "alias_source", None)
+        if callable(source):
+            found = source(symbol)
+            if found:
+                log.info(f"Símbolo pelo apelido: {symbol} -> {found}")
+                return found
+
         # Conversão básica para maiúsculas
         corrected = symbol.upper()
         

@@ -1,5 +1,6 @@
 """
-Contrato do robô (versão 1): o que um robô MQL5 declara no `robot.json` para o SDK conferir sem adivinhar.
+Contrato do robô: o que um robô MQL5 declara no `robot.json` para o SDK conferir sem adivinhar.
+A versão 1 permanece fechada. A versão 2 acrescenta `profile` e convive com a 1.
 
     problems = validate(robot)            # lista vazia = contrato válido
     name = input_name(robot, "magic")     # nome do parâmetro que cumpre o papel (None se não declarado)
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 CONTRACT_VERSION = 1
+CONTRACT_V2 = 2
 
 # papel -> o que o parâmetro representa
 ROLES = {
@@ -28,6 +30,8 @@ NUMERIC_ROLES = ("risk_pct", "daily_loss_pct", "max_drawdown_pct", "stop")
 # campo do robot.json -> tipo aceito
 FIELDS = {"contract": int, "name": str, "description": str, "regime": str, "timeframes": list, "markets": str,
           "risk": dict, "inputs": dict, "tunable": list, "safety_lib": str, "parity_with": str}
+FIELDS_V2 = {**FIELDS, "profile": dict}
+PROFILE_KEYS = ("engine", "entries", "exits", "filters", "adapter")
 
 
 @dataclass
@@ -58,20 +62,57 @@ def _number(value) -> Optional[float]:
         return None
 
 
+def _profile_problems(profile) -> List[Problem]:
+    if not isinstance(profile, dict):
+        return [Problem("profile", "obrigatório no contrato 2: engine, entries, exits, filters e adapter")]
+    problems = []
+    for key in profile:
+        if key not in PROFILE_KEYS:
+            problems.append(Problem(f"profile.{key}", "campo desconhecido no perfil"))
+    for key in PROFILE_KEYS:
+        if key not in profile:
+            problems.append(Problem(f"profile.{key}", "obrigatório no perfil do contrato 2"))
+    engine, adapter = profile.get("engine"), profile.get("adapter")
+    if "engine" in profile and (not isinstance(engine, str) or not engine.strip()):
+        problems.append(Problem("profile.engine", "informe o motor do Expert"))
+    if "adapter" in profile and not isinstance(adapter, str):
+        problems.append(Problem("profile.adapter", "deveria ser um texto"))
+    from . import operational_methods as methods
+    allowed = {"entries": {key for key, _label in methods.ENTRIES},
+               "exits": {key for key, _label in methods.EXITS},
+               "filters": {key for key, _label in methods.FILTERS}}
+    for slot, names in allowed.items():
+        value = profile.get(slot)
+        if slot not in profile:
+            continue
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            problems.append(Problem(f"profile.{slot}", "deveria ser uma lista de métodos"))
+            continue
+        for item in value:
+            if item not in names:
+                problems.append(Problem(f"profile.{slot}", f"método desconhecido: {item}"))
+    return problems
+
+
 def validate(robot) -> List[Problem]:
     """Confere o robot.json contra o contrato e contra os parâmetros do fonte. Mensagens em português."""
     manifest = getattr(robot, "manifest", None) or {}
     if "contract" not in manifest:
         return [Problem("contract", "o robot.json não declara \"contract\": 1 (ou não existe ao lado do robô)")]
+    version = manifest.get("contract")
+    fields = FIELDS_V2 if version == CONTRACT_V2 else FIELDS
     problems = []
     for name, value in manifest.items():
-        expected = FIELDS.get(name)
+        expected = fields.get(name)
         if expected is None:
-            problems.append(Problem(name, "campo desconhecido no contrato 1 (confira a grafia)"))
+            label = CONTRACT_V2 if version == CONTRACT_V2 else CONTRACT_VERSION
+            problems.append(Problem(name, f"campo desconhecido no contrato {label} (confira a grafia)"))
         elif not isinstance(value, expected) or isinstance(value, bool):
             problems.append(Problem(name, f"deveria ser {_TYPE_NAMES[expected]}"))
-    if manifest.get("contract") != CONTRACT_VERSION:
-        problems.append(Problem("contract", f"versão {manifest.get('contract')!r} não suportada (use {CONTRACT_VERSION})"))
+    if version not in (CONTRACT_VERSION, CONTRACT_V2):
+        problems.append(Problem("contract", f"versão {version!r} não suportada (use {CONTRACT_VERSION})"))
+    if version == CONTRACT_V2:
+        problems.extend(_profile_problems(manifest.get("profile")))
     if not robot.has_source:
         return problems + [Problem("inputs", "robô sem código-fonte (.mq5): os parâmetros não podem ser conferidos")]
     inputs = manifest.get("inputs")

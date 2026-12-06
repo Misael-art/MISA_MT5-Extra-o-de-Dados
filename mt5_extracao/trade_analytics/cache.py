@@ -21,15 +21,16 @@ import numpy as np
 from typing import Optional
 
 import pandas as pd
-from sqlalchemy import inspect, text
+from sqlalchemy import bindparam, inspect, text
 
 from mt5_extracao import timeframes
-from mt5_extracao.trade_analytics import enrich
+from mt5_extracao.trade_analytics import FEATURE_CACHE_PREDECESSORS, enrich
 
 log = logging.getLogger(__name__)
 
 TABLE, RUNS = "_trade_features", "_trade_features_runs"
 CACHE_VERSION = 2
+LIVE_INPUT_LIMIT = 64 * 1024 * 1024
 _SCHEMA_LOCK = threading.RLock()
 _CODE_FILES = (Path(__file__), Path(enrich.__file__), Path(timeframes.__file__),
                Path(enrich.indicators.__file__), Path(enrich.backtester.__file__), Path(enrich.specs.__file__))
@@ -101,7 +102,13 @@ class _Inputs:
         return dict(value) if value else None
 
 
-def _freeze(db, part, snapshot):
+def _live_scope(part):
+    entries = part[part.entry_time.notna()]
+    return (tuple(sorted(set(zip(entries.symbol, entries.timeframe)), key=str)),
+            tuple(sorted(part.symbol.dropna().unique())))
+
+
+def _freeze(db, part, snapshot, *, scope=None):
     if snapshot is not None:
         view = snapshot.view()
         for symbol, tf in set(zip(part["symbol"], part["timeframe"])):
@@ -109,12 +116,12 @@ def _freeze(db, part, snapshot):
         return view, {"manifest": snapshot.manifest_id}
     from mt5_extracao.trade_analytics import calendar as cal
     bars, specs = {}, {}
+    pairs, symbols = _live_scope(part) if scope is None else scope
     with db.consistent_read() as conn:
-        entries = part[part.entry_time.notna()]
-        for symbol, name in sorted(set(zip(entries.symbol, entries.timeframe)), key=str):
+        for symbol, name in pairs:
             tf = timeframes.parse(name) if name else None
             bars[(symbol, tf.name if tf else name)] = db.load_ohlcv(symbol, tf.label, connection=conn) if symbol and tf else pd.DataFrame()
-        for symbol in part.symbol.dropna().unique():
+        for symbol in symbols:
             specs[symbol] = db.get_symbol_spec(symbol, connection=conn)
         events = cal.merged(db, connection=conn)
     source = {"bars": [[symbol, tf, _frame_digest(frame)] for (symbol, tf), frame in sorted(bars.items(), key=str)],
@@ -130,13 +137,14 @@ def _run_part(db, part, *, connection=None):
     existing = {col["name"] for col in inspect(target).get_columns("_robot_runs")}
     cols = [col for col in ("run_id", "robot_key", "symbol", "timeframe", "source",
                            "params_json", "metrics_json", "valuation_json") if col in existing]
+    identifiers = sorted(part.run_id.unique())
+    query = text(f"SELECT {', '.join(cols)} FROM _robot_runs WHERE run_id IN :runs").bindparams(
+        bindparam("runs", expanding=True))
     result = []
     with (nullcontext(connection) if connection is not None else db.engine.connect()) as conn:
-        for ident in sorted(part.run_id.unique()):
-            row = conn.execute(text(f"SELECT {', '.join(cols)} FROM _robot_runs WHERE run_id=:r"), {"r": ident}).mappings().first()
-            if row is not None:
-                result.append(dict(row))
-    return result
+        for start in range(0, len(identifiers), 250):
+            result.extend(dict(row) for row in conn.execute(query, {"runs": identifiers[start:start + 250]}).mappings())
+    return sorted(result, key=lambda row: row["run_id"])
 
 
 def _snapshot(db, part):
@@ -151,8 +159,17 @@ def _snapshot(db, part):
 def signature(db, config, part: pd.DataFrame, common: Optional[str] = None, *, bars_cache=None, snapshot=..., inputs=None) -> str:
     snapshot = _snapshot(db, part) if snapshot is ... else snapshot
     _, source = _freeze(db, part, snapshot) if inputs is None else inputs
-    envelope = dict(version=CACHE_VERSION, code=_code_part(), settings=_settings_part(config),
-                    trades=_frame_digest(part), source=source, run=_run_part(db, part), common=common)
+    envelope = _envelope(part, source, _run_part(db, part), _settings_part(config), common)
+    return _signed(envelope, _code_part())
+
+
+def _envelope(part, source, records, settings, common=None):
+    return dict(version=CACHE_VERSION, settings=settings, trades=_frame_digest(part), source=source, run=records,
+                common=common)
+
+
+def _signed(envelope, code):
+    envelope = dict(envelope, code=code)
     return hashlib.sha256(_json(envelope).encode("utf-8")).hexdigest()
 
 
@@ -206,20 +223,44 @@ def _store(db, run_id: str, sig: str, feats: pd.DataFrame) -> None:
                       "t": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S")})
 
 
-def features(db, config, trades: pd.DataFrame) -> pd.DataFrame:
+def features(db, config, trades: pd.DataFrame, *, progress=None, check_cancel=None) -> pd.DataFrame:
     """Contexto das operações: do cache quando a assinatura bate; recalcula e guarda os runs que mudaram."""
     if trades is None or trades.empty:
         return pd.DataFrame(columns=list(enrich.COLUMNS))
     _ensure(db)
     with db.engine.connect() as conn:
         known = {row["run_id"]: dict(row) for row in conn.execute(text(f"SELECT * FROM {RUNS}")).mappings()}
+        records = {row["run_id"]: [row] for row in _run_part(db, trades, connection=conn)}
+    code, settings = _code_part(), _settings_part(config)
+    predecessor = FEATURE_CACHE_PREDECESSORS.get(code["sources"][0])
+    legacy = dict(code, sources=[predecessor, *code["sources"][1:]]) if predecessor else None
+    live_inputs, live_bytes = {}, 0
     parts, fresh, stale = [], 0, 0
-    for run_id, part in trades.groupby("run_id", sort=False):
+    groups = trades.groupby("run_id", sort=False)
+    total = groups.ngroups
+    for index, (run_id, part) in enumerate(groups):
+        if check_cancel:
+            check_cancel()
+        if progress is not None and index % 10 == 0:
+            progress(index, total)
         snapshot = _snapshot(db, part)
-        inputs = _freeze(db, part, snapshot)
-        sig = signature(db, config, part, snapshot=snapshot, inputs=inputs)
+        scope = _live_scope(part) if snapshot is None else None
+        inputs = live_inputs.get(scope)
+        if inputs is None:
+            inputs = _freeze(db, part, snapshot, scope=scope)
+            if scope is not None:
+                view = inputs[0]
+                size = sum(frame.memory_usage(index=True, deep=True).sum()
+                           for frame in (*view.bars.values(), view.snapshot_events))
+                if live_bytes + size <= LIVE_INPUT_LIMIT:
+                    live_inputs[scope] = inputs
+                    live_bytes += size
+        envelope = _envelope(part, inputs[1], records.get(run_id, []), settings)
+        sig = _signed(envelope, code)
         record = known.get(run_id, {})
-        cached = _load(db, [run_id]) if record.get("signature") == sig else None
+        saved = record.get("signature")
+        matches = saved == sig or (legacy is not None and saved is not None and saved == _signed(envelope, legacy))
+        cached = _load(db, [run_id]) if matches else None
         try:
             valid = cached is not None and record.get("row_count") == len(cached) and record.get("payload_sha256") == _frame_digest(cached)
             if valid:
@@ -232,11 +273,15 @@ def features(db, config, trades: pd.DataFrame) -> pd.DataFrame:
             continue
         stale += 1
         feats = enrich.enrich(inputs[0], config, part)
+        if check_cancel:
+            check_cancel()
         try:
             _store(db, run_id, sig, feats)
         except Exception as exc:
             log.warning(f"Laboratório: contexto do run {run_id} não guardado no cache ({exc}).")
         parts.append(feats)
+    if progress is not None:
+        progress(total, total)
     out = pd.concat([p for p in parts if not p.empty], ignore_index=True) if any(not p.empty for p in parts) \
         else pd.DataFrame(columns=list(enrich.COLUMNS))
     for name in ("run_id",):

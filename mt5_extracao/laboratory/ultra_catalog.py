@@ -42,6 +42,9 @@ DETAILS = {
     "ha_hilo": ("HDK_HaHiLo", "Heiken-Ashi recursivo e HiLo",
                 "300 barras e linha HiLo válida, com sementes calculadas no prefixo",
                 "HA do mesmo lado da abertura e do HiLo, SL de sinal e saída na condição oposta"),
+    "failed_breakout": (None, "Canal das barras anteriores ou faixa de abertura",
+                        "Canal prévio completo, ou a faixa depois da sua janela",
+                        "Volta para dentro após o rompimento, com stop no extremo falho na barra do sinal"),
     "pattern_definition": (None, "Regras causais de hipótese versionada",
                            "Depende das observações, janelas e tempos gráficos da definição",
                            "Ação/instante declarados, invalidação de entrada quando suportada"),
@@ -95,6 +98,7 @@ def catalog():
                          "eurusd_m1_tester" if market else "missing"),
             supported_account_modes=(["hedging", "netting_exclusive_cycle"] if physical_signal_supported(key) else []),
             evidence=EVIDENCE.get(key), full_reference_execution=False, eurusd_market=market or "pending",
+            market_triad="sem evidência", name_list_grants_support=False,
             market_account_modes=["hedging"] if market else [],
             market_technical_control=("S09 M1, um ciclo conciliado em EURUSD da MetaQuotes-Demo"
                                       if key == "s09_reference" else None),

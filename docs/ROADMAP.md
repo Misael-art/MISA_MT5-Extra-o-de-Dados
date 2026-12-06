@@ -48,6 +48,79 @@ comissão foi reproduzido aritmeticamente, com aceite nativo pendente.
 Configurador guiado e dashboard consolidado mantêm prioridade **Alta**, depois
 das correções aplicáveis e das operações funcionais do Expert.
 
+## Preparação para qualquer ativo e qualquer agente — 05/12/2026
+
+Diagnóstico registrado em
+[DIAG_PLATAFORMA_ATIVO_AGENTE_20261205](propostas/DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md).
+A plataforma extrai pelo símbolo informado e descobre Experts em
+`library_dirs`. Sessão, identidade, preset, campanha e Ultra ainda passam por
+listas e por um pregão único. As três ações abaixo preparam o encaixe de um
+ativo ou de um agente que ainda não existe. **Não reordenam a fila P0 de
+13/11/2026** quando compartilharem arquivo ou resultado. As três ações
+estão no App desde 05/12/2026 (`instrument_dossier`, contrato 2 com
+`agent_profile`, `ultra_evidence`). Os testes sem MT5 real passaram no
+Linux. Windows e o terminal real não entram nesta entrega.
+
+| Ordem | ID / responsável | Ação de preparação |
+|---|---|---|
+| 1 | PREP-INS-01 / Dados | Dossiê do instrumento: sessão, filling, margem, moedas, vencimento, rolagem e apelidos por símbolo. O horário 09:00–18:30 fica só como fallback de quem não tem sessão própria. |
+| 2 | PREP-AGN-01 / SDK e Robôs | Perfil declarado pelo robô (motor, entradas, saídas, filtros e papéis). O contrato versão 1 continua válido. Allowlist e o motor `HDK_StrategyRobot` cobrem os Experts já instalados. |
+| 3 | PREP-ULT-01 / Presets e Laboratório | Ultra como evidência da tríade robô × símbolo × timeframe, com modo de conta e custo. Sem evidência, o estado é "sem evidência". Depende das duas ações anteriores. |
+
+As três preparações estão no App e são a porta para o ativo e o agente que
+ainda não existem. Os cinco agentes do combo dinâmico do Ultra estão
+registrados na seção seguinte, para implementação. Detalhe, consumidores e
+aceite da preparação estão no diagnóstico. O painel está em
+[PLANO_DE_TRABALHO.md](PLANO_DE_TRABALHO.md#diag-plataforma--ativo-e-agente-genéricos-05122026).
+
+## Combo dinâmico do Ultra — agentes para implementação — 05/12/2026
+
+Registro para implementação futura. **Nada desta seção altera runtime,
+schema, contrato nem resultado.** O livro atual arma tendência por média ou
+rompimento de canal na maior parte das chaves, e reversão à banda em
+`bb_rsi`, `vwap_bands` e `stoch_ema9`. O resultado deste plano é um livro
+que arma uma família por vez, recusa entrada quando o spread da hora consome
+o stop declarado, e exporta o nome Ultra com evidência da tríade
+robô × símbolo × timeframe, modo de conta e custo. Lucro de backtest fica
+fora da escolha de agente e da ordem. Cada ID é uma PR. A fila P0 de
+13/11/2026 continua na frente quando o mesmo arquivo ou o mesmo resultado
+forem tocados. Contrato e aceite estão em
+[COMBO_ULTRA_AGENTES_20261205](propostas/COMBO_ULTRA_AGENTES_20261205.md).
+O painel está em
+[PLANO_DE_TRABALHO.md](PLANO_DE_TRABALHO.md#combo-ultra--agentes-para-implementação-05122026).
+
+| Onda | ID / responsável | Ação |
+|---|---|---|
+| 1 | AGT-REG-01 / Estratégias e Laboratório | Porteiro de regime. Classifica a barra fechada em tendência, lateral ou compressão e arma só a família compatível. Filtro e seletor. Depende de PREP-AGN-01. |
+| 1 | AGT-CUSTO-01 / Dados e Presets | Corte de custo. Recusa entrada nova quando o spread da hora calibrada consome o stop declarado no perfil. Depende de PREP-INS-01 e PREP-AGN-01. Pode seguir em paralelo com AGT-REG-01 quando os arquivos forem distintos. |
+| 2 | AGT-FALHO-01 / Estratégias | Rompimento falho. Novo sinal no `REGISTRY` e em `ultra_catalog.DETAILS` no mesmo passo. Entra em `SIGNALS` quando houver evidência da tríade exata. Depende de AGT-REG-01. |
+| 3 | AGT-PREG-01 / Dados e Estratégias | Pregão do símbolo em três fases dentro da sessão do dossiê: impulso na abertura, silêncio no miolo e zeragem no fim. Depende de PREP-INS-01, AGT-REG-01 e AGT-CUSTO-01. |
+| 3 | AGT-SAIDA-01 / Presets e Laboratório | Saída por tempo, fim de sessão e teto de perda diária. Perfil de saída, sem direção. Pode seguir em paralelo com AGT-PREG-01. Depende de PREP-INS-01 e PREP-AGN-01. |
+
+O código está no App: `combo_book.py` e `strategies/failed_breakout.py`,
+com a chave `failed_breakout` no `REGISTRY` e em `ultra_catalog.DETAILS`.
+`SIGNALS` e a gestão do replay Ultra permanecem como estavam. O teste focado
+está em `tests/test_combo_agents.py`. A execução desse teste ficou pendente
+neste host. Windows e o terminal real ficam fora desta entrega.
+
+## Estudo do laboratório — filtro e saída — 06/12/2026
+
+Avaliação não definitiva, registrada em 06/12/2026. **Nada desta seção
+altera runtime, schema, contrato nem resultado.** Não é fila de
+implementação. Outro agente pode ler as mesmas funções e registrar outra
+oportunidade. A fila P0 de 13/11/2026 continua na frente. O lucro de um
+backtest fica fora da escolha. O teste focado do combo permanece pendente
+neste host. O texto está em
+[ESTUDO_LAB_FILTRO_20261206](propostas/ESTUDO_LAB_FILTRO_20261206.md).
+O painel está em
+[PLANO_DE_TRABALHO.md](PLANO_DE_TRABALHO.md#est-lab--leitura-do-laboratório-06122026).
+
+| ID | Leitura | O que outro agente ainda pode fazer |
+|---|---|---|
+| EST-LAB-01 | Uma admissão por família armada e por direção, com precedência declarada e congelada antes da corrida. O porteiro hoje arma a família inteira. | Contar, por barra fechada, quantas chaves da família pedem a mesma direção e quanto isso move `together`, `peak` e `blocked`. A contagem descreve. Ela não autoriza o filtro. |
+| EST-LAB-02 | A fração do MFE ainda presente no fechamento, na janela que `operations` já percorre. A saída por devolução é hipótese separada, com múltiplo e fração declarados no perfil. | Publicar a fração como medida. Pode preferir o breakeven que o replay Ultra já nomeia. |
+| EST-LAB-03 | `pause_days` já é hipótese em estudo na régua de risco e já atua na soma de livros em Python. | Conferir se a mesma pausa aparece no Strategy Tester nativo. Nenhum robô novo fecha essa conferência. |
+
 ## Drive — revisão sintética de 07/11/2026
 
 SQLite/uma conta: PR302 com entrada privada de recuperação, retry sem duplicata e restauração isolada. 99 testes integrados e 28 focados no ajuste final do cofre (sobrepostos), launcher Linux/Xvfb e doctor offline aprovados. Múltiplas contas, pacotes por ativo e reunião serão PRs próprias dependentes, ainda pendentes. Teste real do proprietário só depois da composição sintética completa. [Contrato e aceites](PLANO_DE_TRABALHO.md#t2030-host1-drive--estado-de-revisão-em-07112026).
@@ -495,6 +568,22 @@ Prompts parciais mantêm seus caminhos como referências para o documento único
     dados/fidelidade → protocolo/reprodução → percurso Manual com UI/replay → observação/
     recuperação; carteira posterior. Não esperar toda F19 para iniciar referências e
     recursos; seguir [as dependências por ficha](propostas/PLANO_F20_ROBUSTEZ.md).
+18. Preparação de plataforma, registrada em 05/12/2026: PREP-INS-01 e PREP-AGN-01
+    em paralelo quando não editarem o mesmo arquivo, depois PREP-ULT-01. As três
+    estão no App desde 05/12/2026 e permaneceram atrás da fila P0 de 13/11/2026
+    no arquivo ou no resultado que compartilharam.
+    [Diagnóstico](propostas/DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md).
+19. Combo dinâmico do Ultra, registrado em 05/12/2026 para implementação:
+    onda 1, AGT-REG-01 e AGT-CUSTO-01 em paralelo quando os arquivos forem
+    distintos; onda 2, AGT-FALHO-01; onda 3, AGT-PREG-01 e AGT-SAIDA-01 em
+    paralelo entre si. Cada ID é uma PR. A fila P0 de 13/11/2026 continua na
+    frente no arquivo ou no resultado compartilhado.
+    [Proposta](propostas/COMBO_ULTRA_AGENTES_20261205.md).
+20. Estudo do laboratório, registrado em 06/12/2026 como avaliação não
+    definitiva. EST-LAB-01, EST-LAB-02 e EST-LAB-03 citam hipóteses. Não são
+    ordem de implementação e não deslocam a fila P0 nem o aceite pendente do
+    combo. Outro agente pode explorar as mesmas funções.
+    [Estudo](propostas/ESTUDO_LAB_FILTRO_20261206.md).
 
 As fases F1 e F2 são independentes e podem ser executadas em paralelo por
 agentes diferentes, **desde que não editem os mesmos arquivos ao mesmo tempo**

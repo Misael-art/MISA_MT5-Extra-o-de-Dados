@@ -210,3 +210,27 @@ estatísticas, analytics e IA) está em [propostas/README.md](propostas/README.m
 está lá muda a arquitetura descrita acima** enquanto não for implementado e validado. Regras que não mudam: o
 Python não envia ordens; toda ordem passa pelo `HDK_SafeExecutor`; mudanças de schema são aditivas; o contrato do
 robô versão 1 continua válido até haver migração especificada.
+
+A preparação para qualquer ativo e qualquer agente futuro está implementada no
+App, com o registro em
+[DIAG_PLATAFORMA_ATIVO_AGENTE_20261205](propostas/DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md):
+dossiê do instrumento (`instrument_dossier`), perfil declarado do agente
+(contrato 2, ao lado do contrato 1) e Ultra por tríade
+robô × símbolo × timeframe (`ultra_evidence`). A sessão 09:00–18:30 fica como
+fallback. Os sete Experts de `NATIVE_PRESET_KEYS` seguem pelo pacote. Sem
+evidência da tríade, o estado Ultra é "sem evidência".
+
+O combo dinâmico do Ultra tem código no App: porteiro de regime, corte de
+custo, rompimento falho, pregão do símbolo e saída de tempo e de sessão
+(`combo_book.py` e `strategies/failed_breakout.py`). O contrato está em
+[COMBO_ULTRA_AGENTES_20261205](propostas/COMBO_ULTRA_AGENTES_20261205.md).
+O replay Ultra continua em stop, alvo e breakeven. A exportação do nome
+Ultra continua exigindo a tríade. O teste focado ainda não foi executado
+neste host.
+
+Uma leitura posterior do laboratório, em 06/12/2026, está em
+[ESTUDO_LAB_FILTRO_20261206](propostas/ESTUDO_LAB_FILTRO_20261206.md).
+É avaliação não definitiva: uma admissão por família e por direção, a
+fração do MFE ainda presente no fechamento, e a pausa que a régua de risco
+já aplica na soma de livros. Outro agente pode explorar as mesmas funções.
+Esse registro não altera a arquitetura descrita acima.
