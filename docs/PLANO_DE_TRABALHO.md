@@ -1,5 +1,20 @@
 # Plano de trabalho detalhado
 
+## LAB-MULTI — Laboratório e presets multimercado
+
+Escopo e aceites no [roadmap multimercado](ROADMAP.md#laboratório-e-presets-multimercado--06122026).
+O trabalho começa com evidência de custo e trajetória no App. A promoção
+para execução requer paridade com o Expert e passa pelos gates de risco
+existentes. Os recortes reutilizam dados e backtests gravados. Uma reserva
+usada para decidir o próximo filtro deixa de ser reserva para esse filtro.
+
+| Frente | Ordem e dependências |
+|---|---|
+| LAB-MULTI-01 / LAB-MULTI-04 | Medir custo e trajetória com proveniência e cobertura. Depois ligar apenas os campos qualificados à admissão e à gestão nativas. |
+| LAB-MULTI-02 / LAB-MULTI-03 | Registrar contexto causal e intenção por família. Depois comparar admissão e sobreposição usando os mesmos livros e cortes. |
+| LAB-MULTI-05 / LAB-MULTI-06 | Reusar adaptadores do `.set` e contrato do Expert da carteira. Conferir os métodos disponíveis por rota e a equivalência com as opções desligadas. |
+| LAB-MULTI-07 / LAB-MULTI-08 | Avaliar adições e pausas em braços pareados. Registrar intervalo de incerteza, amostra, custos, versão e causas de recusa antes de promover um candidato. |
+
 ## EST-LAB — leitura do laboratório, 06/12/2026
 
 Avaliação não definitiva. O texto está em
