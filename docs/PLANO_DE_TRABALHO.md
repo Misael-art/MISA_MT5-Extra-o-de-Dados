@@ -15,6 +15,18 @@ usada para decidir o próximo filtro deixa de ser reserva para esse filtro.
 | LAB-MULTI-05 / LAB-MULTI-06 | Reusar adaptadores do `.set` e contrato do Expert da carteira. Conferir os métodos disponíveis por rota e a equivalência com as opções desligadas. |
 | LAB-MULTI-07 / LAB-MULTI-08 | Avaliar adições e pausas em braços pareados. Registrar intervalo de incerteza, amostra, custos, versão e causas de recusa antes de promover um candidato. |
 
+Na prévia de desenvolvimento, o painel apresenta os recortes por custo, regime,
+família, método do preset e contribuição marginal com os livros da campanha.
+O pacote da carteira oferece políticas opcionais com identidade própria e
+recibo nativo. A conciliação valida ações de gestão encerradas ao ler o diário,
+antes de persistir ações ativas que podem compactar registros antigos.
+
+O aceite econômico segue condicionado a amostras independentes e à paridade
+por Expert, símbolo e timeframe. Rompimento falho e reteste ainda exigem
+implementação e aceite como sinais nativos. Contas netting e de bolsa exigem
+validação específica de titularidade, margem e especificação. Os resultados do
+EURUSD ficam vinculados ao símbolo e à fita da campanha.
+
 ## EST-LAB — leitura do laboratório, 06/12/2026
 
 Avaliação não definitiva. O texto está em

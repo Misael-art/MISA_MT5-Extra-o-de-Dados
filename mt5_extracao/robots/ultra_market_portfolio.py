@@ -227,6 +227,22 @@ def _compact_guard(source):
     source = _replace(source, "   bool ReserveRequest(const MqlTradeRequest &request,", _BUDGET_ROOM +
                       "   bool ReserveRequest(const MqlTradeRequest &request,")
     source = _replace(source, "   static bool PersistJournal()\n   {", _COMPACT_JOURNAL + "\n   static bool PersistJournal()\n   {")
+    management_snapshot = (
+        '         if(count>=65536 || ArrayResize(ids,count+1)!=count+1)return false;\n'
+        '         ids[count++]=(ulong)StringToInteger(StringSubstr(name,StringLen(ManagementPrefix()),'
+        'StringLen(name)-StringLen(ManagementPrefix())-2));'
+    )
+    source = _replace(source, management_snapshot, '''         ulong id=(ulong)StringToInteger(StringSubstr(name,StringLen(ManagementPrefix()),
+            StringLen(name)-StringLen(ManagementPrefix())-2));
+         string base=ManagementBase(id);double state=GlobalVariableGet(base+".S");
+         // PersistJournal pode compactar grupos encerrados enquanto concilia as ações ativas.
+         if(state==HDK_RESERVATION_SETTLED || state==HDK_RESERVATION_REJECTED)
+         {
+            if(!ManagementRecordValid(base)){reason="intenção de gestão inválida";return false;}
+            continue;
+         }
+         if(count>=65536 || ArrayResize(ids,count+1)!=count+1)return false;
+         ids[count++]=id;''')
     return _replace(source, '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;',
                     '      if(!CompactJournal())return false;\n'
                     '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;')
