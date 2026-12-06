@@ -323,7 +323,7 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
 
     chrome = browser()
     m1 = _M1()
-    env.db.save_symbol_spec("EURUSD", dict(point=0.00001))
+    env.db.save_symbol_spec("EURUSD", dict(point=0.00001, tick_size=0.00001, tick_value=1, currency_profit="USD"))
     monkeypatch.setattr(env.db, "load_ohlcv", m1.load_ohlcv)
     trades = _book().assign(entry_price=1.10, exit_price=1.11, direction=1, mae=.005, mfe=.02)
     ledger.save_trades(env.db, "a", trades.to_dict("records"), symbol="EURUSD", robot_key="mql5:alfa", timeframe="H1")
@@ -337,6 +337,69 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
     render = panel.render
     probe = """<script>
       const steps = [];
+      function workspace() {
+        const svg = () => document.querySelector('.cu-timeline');
+        const tool = text => [...document.querySelectorAll('.cu-chart-toolbar button')]
+          .find(button => button.textContent === text);
+        const count = () => Number(svg().dataset.count);
+        const point = (x, y) => new DOMPoint(x, y).matrixTransform(svg().getScreenCTM());
+        const priceAxis = () => svg().querySelector('rect[data-axis="price"]');
+        const top = () => Number(priceAxis().getAttribute('y'));
+        const send = (name, x, y, extra = {}, target = svg()) => {
+          const p = point(x, y);
+          target.dispatchEvent(new PointerEvent(name, {bubbles: true, pointerId: 10,
+            clientX: p.x, clientY: p.y, ...extra}));
+        };
+        const drag = (x1, y1, x2, y2, extra, target) => {
+          send('pointerdown', x1, y1, extra, target);
+          send('pointermove', x2, y2, extra);
+          send('pointerup', x2, y2, extra);
+        };
+        const total = count(), p = point(400, top() + 50);
+        svg().dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, deltaY: -100,
+          clientX: p.x, clientY: p.y}));
+        steps.push(count() < total);
+        const beforeKey = count();
+        svg().dispatchEvent(new KeyboardEvent('keydown', {key: '+'}));
+        steps.push(count() < beforeKey);
+        drag(220, top() + 50, 480, top() + 130, {button: 2});
+        const selected = tool('Aplicar zoom por área');
+        steps.push(!!selected);
+        const beforeArea = count();
+        selected.click();
+        steps.push(count() < beforeArea);
+        const first = svg().dataset.first;
+        drag(560, top() + 70, 240, top() + 100, {ctrlKey: true});
+        steps.push(svg().dataset.first !== first);
+        const ticks = () => [...svg().querySelectorAll('text[data-axis="price"]')].map(node => node.textContent).join(',');
+        const beforeScale = ticks();
+        drag(990, top() + 80, 990, top() + 130, {}, priceAxis());
+        steps.push(ticks() !== beforeScale);
+        const afterScale = ticks();
+        priceAxis().dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));
+        steps.push(ticks() !== afterScale);
+        drag(310, top() + 50, 440, top() + 100);
+        steps.push(/pontos.*candles?.*USD/.test(document.querySelector('.cu-readout').textContent));
+        const select = document.querySelector('select[aria-label="Ferramenta de estudo"]');
+        select.value = 'text'; select.dispatchEvent(new Event('change'));
+        send('pointerdown', 390, top() + 70);
+        send('pointerup', 390, top() + 70);
+        document.querySelector('.cu-study-editor textarea').value = 'Validar o retorno';
+        document.querySelector('.cu-study-editor form').requestSubmit();
+        steps.push(svg().querySelector('[data-cu-study]').textContent.includes('Validar o retorno'));
+        const tree = document.querySelector('.cu-study-tree');
+        const action = text => [...tree.querySelectorAll('button')].find(button => button.textContent === text);
+        action('Bloquear').click();
+        steps.push(!!svg().querySelector('[data-cu-study][data-locked]'));
+        action('Ocultar').click();
+        steps.push(!svg().querySelector('[data-cu-study]'));
+        action('Mostrar').click();
+        action('Excluir').click();
+        steps.push(!svg().querySelector('[data-cu-study]') && tree.textContent.includes('Nenhum estudo'));
+        tool('Cruz').click();
+        tool('Janela inteira').click();
+        steps.push(count() === total);
+      }
       function until(test, next) {
         const timer = setInterval(() => {
           if (test()) { clearInterval(timer); next(); }
@@ -346,11 +409,13 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
         const timeline = document.querySelector('.cu-timeline');
         if (!timeline) return;
         clearInterval(timer);
-        timeline.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
+        workspace();
+        const fullTimeline = document.querySelector('.cu-timeline');
+        fullTimeline.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}));
         steps.push(document.querySelector('.cu-readout').textContent.includes('Guia fixada'));
         const point = document.querySelector('.cu-scatter [data-cu-entry]');
         for (let index = 0; point && index < Number(point.dataset.cuEntry); index++) {
-          timeline.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
+          fullTimeline.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
         }
         steps.push(!!point && point.classList.contains('cu-period-on'));
         const cell = document.querySelector('.cu-heat button');
@@ -409,4 +474,4 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
     finally:
         server.stop()
     assert reply.returncode == 0, reply.stderr[-700:]
-    assert 'data-curation-probe="' + ",".join(["true"] * 19) + '"' in reply.stdout, reply.stderr[-700:]
+    assert 'data-curation-probe="' + ",".join(["true"] * 32) + '"' in reply.stdout, reply.stderr[-700:]

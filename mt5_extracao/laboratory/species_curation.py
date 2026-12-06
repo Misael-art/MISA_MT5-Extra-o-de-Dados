@@ -386,14 +386,19 @@ def _clean(series):
     return [float(value) if pd.notna(value) and math.isfinite(value) else None for value in series]
 
 
-def _point(db, symbol):
+def _chart_contract(db, symbol):
     spec = (db.get_symbol_spec(symbol) or {}) if hasattr(db, "get_symbol_spec") else {}
-    point = spec.get("point")
-    try:
-        point = float(point)
-    except (TypeError, ValueError):
-        return None
-    return point if math.isfinite(point) and point > 0 else None
+    contract = {}
+    for key in ("point", "tick_size", "tick_value"):
+        try:
+            value = float(spec.get(key))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and value > 0:
+            contract[key] = value
+    if spec.get("currency_profit"):
+        contract["currency"] = spec["currency_profit"]
+    return contract
 
 
 def _indicator_scores(frame, values, keys):
@@ -448,7 +453,8 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     start, end = pd.Timestamp(group["start"]), pd.Timestamp(group["end"])
     validation, reserve = map(pd.Timestamp, group["cut_points"])
     visible_end = end if holdout else min(end, reserve)
-    point = _point(db, symbol)
+    contract = _chart_contract(db, symbol)
+    point = contract.get("point")
     daily = bool(native) and any(getattr(parse_local(item["timeframe"]), "minutes", None) == 1440 for item in members)
     market = bars(db, symbol, start, visible_end, period, with_m1=cockpit, native_daily=daily)
     frame, m1 = market if cockpit else (market, None)
@@ -520,7 +526,7 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     if native:
         _native_context(m1, operations, members, native, point, trades, start)
     data.update(
-        anchor=anchor, native_keys=list(native),
+        anchor=anchor, native_keys=list(native), chart_contract=contract,
         price={key: _clean(price[key]) for key in ("open", "high", "low", "close", "ema", "upper", "lower")},
         prior_index=list(map(int, previous_index)),
         groups=LANE_GROUPS, percent=[key for key in LANES if key in NORMALIZED],

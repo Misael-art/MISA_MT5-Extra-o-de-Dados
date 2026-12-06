@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## 06/12/2026 — Navegação e estudos na Curadoria
+
+A linha do tempo tem zoom comum a todas as faixas, recorte por área, movimentação, escala de preços
+ajustável e régua por candle. Marcadores, caixas de texto, linhas e Fibonacci são ancorados por horário
+e preço. A árvore e os favoritos usam a sessão da aba. Backup JSON por ativo e exportação PNG permitem
+levar os estudos e a imagem para outra sessão. O financeiro da régua é uma estimativa com o tick gravado
+e os lotes informados. A conferência local usou Chromium com candles controlados. A suíte completa
+fica na CI porque a sessão local está sob pressão de memória.
+
 ## 05/12/2026 — Indicadores e colinearidade na Curadoria
 
 Sete faixas adimensionais ampliam a linha do tempo, o mapa e as hipóteses de entrada. O grupo Carteira

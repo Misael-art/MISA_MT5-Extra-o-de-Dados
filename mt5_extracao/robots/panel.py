@@ -56,7 +56,9 @@ button, select, input { font: inherit; color: inherit; }
 .bar { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 16px; box-shadow: var(--shadow); }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }
 .field label { font-size: 12px; color: var(--muted); }
-.field select, .field input { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+.field select, .field input, .cu-chart-toolbar select, .cu-chart-toolbar input, .cu-study-editor textarea {
+  background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px;
+}
 .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .bar .tab-field { min-width: 0; max-width: 100%; }
 .tabs button { background: transparent; border: 0; padding: 8px 14px; cursor: pointer; white-space: nowrap; }
@@ -147,7 +149,25 @@ tr.cu-hit td { font-weight: 600; background: color-mix(in srgb, var(--accent) 10
 .cu-lane-picker { margin: 6px 16px 10px; color: var(--muted); font-size: 13px; }
 .cu-lane-picker summary { cursor: pointer; }
 .cu-lane-picker .sb-modes { padding: 6px 0; }
-.cu-timeline { width: 100%; min-width: 720px; display: block; cursor: crosshair; }
+.cu-timeline { width: 100%; min-width: 540px; display: block; cursor: crosshair; user-select: none; }
+.cu-timeline[data-mode="hand"] { cursor: grab; touch-action: none; }
+.cu-timeline[data-mode="area"] { touch-action: none; }
+.cu-timeline[data-mode="hand"]:active { cursor: grabbing; }
+.cu-timeline [data-axis="price"] { cursor: ns-resize; }
+.cu-timeline [data-axis="time"] { cursor: ew-resize; }
+.cu-timeline [data-cu-study]:not([data-locked]) { cursor: move; }
+.cu-chart-toolbar, .cu-study-favorites { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 16px; }
+.cu-chart-toolbar .btn, .cu-study-favorites .btn, .cu-study-tree .btn { padding: 5px 9px; }
+.cu-study-favorites { position: sticky; top: 0; z-index: 2; width: fit-content; max-width: 100%;
+  box-sizing: border-box; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; margin: 6px 16px; padding: 5px 8px; }
+.cu-chart-status { margin: 4px 16px; font-size: 12px; color: var(--muted); min-height: 1.4em; }
+.cu-study-tree { margin: 5px 16px 10px; }
+.cu-study-tree summary { cursor: pointer; }
+.cu-study-tree li { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin: 5px 0; }
+.cu-study-tree li > span { flex: 1; min-width: 130px; overflow-wrap: anywhere; }
+.cu-study-editor { padding: 6px 16px; }
+.cu-study-editor textarea { display: block; width: min(100%, 440px); box-sizing: border-box; margin: 5px 0; font: inherit; }
+.cu-chart-lot { width: 70px; }
 .cu-scatter { display: block; cursor: crosshair; touch-action: none; }
 .cu-grid, .cu-analysis { --cu-upper: #c27914; --cu-lower: #1395b7; }
 .cu-readout { min-height: 4.5em; }
@@ -329,6 +349,7 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
 
   __STRATEGIES_JS__
   __CURATION_JS__
+  __CURATION_WORKSPACE_JS__
 
   function showDetail(cell) {
     var box = $("detail");
@@ -645,8 +666,10 @@ def render(matrix: dict, live: bool = False) -> str:
     macro = (folder / "panel_macro.js.tmpl").read_text(encoding="utf-8")
     strategies = (folder / "panel_strategies.js.tmpl").read_text(encoding="utf-8")
     curation = (folder / "panel_curation.js.tmpl").read_text(encoding="utf-8")
+    workspace = (folder / "panel_curation_workspace.js.tmpl").read_text(encoding="utf-8")
     return _TEMPLATE.replace("__MACRO_JS__", macro).replace("__STRATEGIES_JS__", strategies).replace(
-        "__CURATION_JS__", curation).replace("__LIVE__", "true" if live else "false").replace("__DATA__", data)
+        "__CURATION_JS__", curation).replace("__CURATION_WORKSPACE_JS__", workspace).replace(
+        "__LIVE__", "true" if live else "false").replace("__DATA__", data)
 
 
 def write(matrix: dict, path) -> Path:

@@ -4395,6 +4395,13 @@ usa o último candle completo também na escala nativa. A tabela P/V sinaliza pa
 acima de 0,85 em pelo menos 20 candles alinhados, na janela conjunta ou em uma das etapas. O selo
 exibe sinal e amostra por etapa. A reserva fica fora dessa medição.
 
+**Navegação e estudos na linha do tempo.** Zoom com rodinha ou teclado, seleção de área,
+movimentação e ajuste de eixos operam sobre o mesmo recorte de candles para todas as faixas. A cruz
+permite fixar a guia e medir preços, pontos, percentual e quantidade de candles. O valor financeiro
+usa a especificação gravada e os lotes escolhidos. A árvore administra marcadores, texto, níveis e
+Fibonacci. A barra flutuante guarda favoritos na sessão da aba. O menu Imagem e backup salva ou copia
+o PNG e exporta ou importa o JSON de estudos do ativo.
+
 **Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
 executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
 (`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)

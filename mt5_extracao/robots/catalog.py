@@ -332,8 +332,12 @@ def scan_library(folder) -> List[Robot]:
 
 # --- catálogo -------------------------------------------------------------------------
 
-def load_catalog(config=None, db=None, *, runs=None) -> List[Robot]:
+def load_catalog(config=None, db=None) -> List[Robot]:
     """Python + pastas de [ROBOTS] library_dirs + robôs importados um a um (tabela _robots)."""
+    return _load_catalog(config, db)
+
+
+def _load_catalog(config, db, *, runs=None) -> List[Robot]:
     robots = {r.key: r for r in python_robots(config)}
     for folder in library_dirs(config):
         for robot in scan_library(folder):

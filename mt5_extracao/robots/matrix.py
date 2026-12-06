@@ -65,7 +65,7 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
     from mt5_extracao import resample, timeframes
     from mt5_extracao.strategies.validation import load_validations
     runs = store.load_runs(db, summary=True, reconcile_pf=True)
-    robots = catalog.load_catalog(config, db, runs=runs) if robots is None else list(robots)
+    robots = catalog._load_catalog(config, db, runs=runs) if robots is None else list(robots)
     by_key = {r.key: r for r in robots}
     order = _timeframe_order()
 

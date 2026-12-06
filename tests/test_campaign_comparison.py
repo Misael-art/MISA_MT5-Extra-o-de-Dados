@@ -162,7 +162,9 @@ def test_strategy_board_serves_the_four_series_pillar_and_best_preset(env):
     json.dumps(data, allow_nan=False)           # o navegador recebe JSON válido
     assert [card["key"] for card in data["series"]] == ["default", "optimized", "ultra", "experimental"]
     assert data["robot"] == "mql5:beta" and data["series"][3]["tag"] == "Maior risco"
-    assert set(data["views"]["ultra"]["modes"]) == {"robot", "method", "entry", "exit"}
+    assert set(data["views"]["ultra"]["modes"]) == {"robot", "method", "entry", "exit", "timeframe"}
+    timeframes = data["views"]["ultra"]["modes"]["timeframe"]["table"]["rows"]
+    assert {row["label"] for row in timeframes} == {"M1", "H1"}
     entry_rows = data["views"]["ultra"]["modes"]["entry"]["table"]["rows"]
     assert {row["label"] for row in entry_rows} >= {"Gradiente linear", "Ordem stop-limit"}
     assert all(len(card["curve"]) <= strategy_board.POINTS for card in data["series"])
@@ -171,7 +173,7 @@ def test_strategy_board_serves_the_four_series_pillar_and_best_preset(env):
     # o painel vivo: endpoint protegido pela chave, cálculo em segundo plano e a aba na página
     app = panel_server.PanelApp(env.db, env.config)
     app.strategy_symbols = lambda: ["EURUSD"]
-    app.catalog = lambda: []
+    app.catalog = lambda **_options: []
     assert app.strategies("EURUSD")["state"] in ("calculando", "pronto")
     app._compute_board("EURUSD")
     served = app.strategies("EURUSD", "mql5:alfa")

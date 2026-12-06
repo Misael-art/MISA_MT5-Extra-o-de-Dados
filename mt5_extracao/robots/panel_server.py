@@ -95,7 +95,7 @@ class PanelApp:
         if not summaries:
             return catalog.load_catalog(self.config, self.db)
         runs = store.load_runs(self.db, summary=True, reconcile_pf=True)
-        return catalog.load_catalog(self.config, self.db, runs=runs)
+        return catalog._load_catalog(self.config, self.db, runs=runs)
 
     def matrix(self) -> dict:
         from . import matrix
@@ -429,7 +429,7 @@ def _handler(app: PanelApp, port_of: Callable[[], int]):
             self.send_header("Referrer-Policy", "no-referrer")       # a chave está no endereço: não vaza por link
             self.send_header("Content-Security-Policy",
                              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                             "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+                             "connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
             try:
                 self.end_headers()
                 self.wfile.write(data)

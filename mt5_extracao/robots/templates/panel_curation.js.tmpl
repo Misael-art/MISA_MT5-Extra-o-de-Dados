@@ -131,12 +131,13 @@
     return [low, high];
   }
 
-  function cuTrace(series, x, y) {
+  function cuTrace(series, x, y, start = 0, end = series.length) {
     var d = "", pen = false;
-    series.forEach(function (v, i) {
-      if (v == null) { pen = false; return; }
+    for (var i = start; i < end; i++) {
+      var v = series[i];
+      if (v == null) { pen = false; continue; }
       d += (pen ? "L" : "M") + x(i).toFixed(2) + " " + y(v).toFixed(2); pen = true;
-    });
+    }
     return d;
   }
 
@@ -144,41 +145,42 @@
     return v != null && (sign === "upper" ? v >= threshold : v <= -threshold);
   }
 
-  function cuResultPath(svg, D, x, y, step) {
+  function cuResultPath(svg, D, x, y, step, first, end) {
     var base = y(0), paths = {gain: "", loss: "", ordinary: "", legacy: ""};
-    D.result.net.forEach(function (v, i) {
-      if (!v) return;
+    for (var i = first; i < end; i++) {
+      var v = D.result.net[i];
+      if (!v) continue;
       var key = D.result.tails[i] || "ordinary", at = x(i).toFixed(2), top = y(v).toFixed(2);
       paths[key] += "M" + at + " " + base + "V" + top;
       if (key !== "ordinary") paths[key] += "M" + (x(i) - 2) + " " + top + "h4";
       if (D.result.flags[i]) paths.legacy += "M" + (x(i) - 1.5) + " " + (y(v) - 1.5) + "h3v3h-3Z";
-    });
+    }
     Object.keys(paths).forEach(function (key) {
       cuSvg(svg, "path", {d: paths[key], fill: "none", stroke: CU_COLORS[key] || "var(--muted)",
         "stroke-opacity": key === "ordinary" ? .65 : 1, "stroke-width": key === "ordinary" ? Math.max(.65, Math.min(step * .65, 4)) : 1.7});
     });
   }
 
-  function cuPrice(svg, D, x, y, step) {
+  function cuPrice(svg, D, x, y, step, first, last, operations) {
     var up = "", down = "", wick = "", tracks = D.price;
-    tracks.close.forEach(function (v, i) {
-      if (v == null || tracks.open[i] == null || tracks.high[i] == null || tracks.low[i] == null) return;
-      var at = x(i), end = y(v), start = y(tracks.open[i]), half = Math.min(4, step * .32);
+    for (var i = first; i < last; i++) {
+      var v = tracks.close[i];
+      if (v == null || tracks.open[i] == null || tracks.high[i] == null || tracks.low[i] == null) continue;
+      var at = x(i), end = y(v), start = y(tracks.open[i]), half = Math.min(24, step * .32);
       wick += "M" + at + " " + y(tracks.high[i]) + "V" + y(tracks.low[i]);
       var d = "M" + (at - half) + " " + Math.min(start, end) + "h" + (half * 2) + "v" +
         Math.max(1, Math.abs(end - start)) + "h" + (-half * 2) + "Z";
       if (v >= tracks.open[i]) up += d; else down += d;
-    });
+    }
     cuSvg(svg, "path", {d: wick, stroke: "var(--muted)", opacity: .6});
     cuSvg(svg, "path", {d: up, fill: CU_COLORS.gain});
     cuSvg(svg, "path", {d: down, fill: CU_COLORS.loss});
     ["lower", "upper", "ema"].forEach(function (key) {
-      cuSvg(svg, "path", {d: cuTrace(tracks[key], x, y), fill: "none", stroke: key === "ema" ? CU_COLORS.upper : "var(--accent)",
+      cuSvg(svg, "path", {d: cuTrace(tracks[key], x, y, first, last), fill: "none", stroke: key === "ema" ? CU_COLORS.upper : "var(--accent)",
         "stroke-opacity": .72, "stroke-dasharray": key === "ema" ? "" : "3 2"});
     });
-    if (!CU.anatomy) return;
-    D.operations.forEach(function (op) {
-      if (op.entry != null && op.entry_price != null && op.direction) {
+    operations.forEach(function (op) {
+      if (op.entry != null && op.entry >= first && op.entry < last && op.entry_price != null && op.direction) {
         var at = x(op.entry), py = y(op.entry_price), d = op.direction;
         [["mfe", 1, CU_COLORS.gain], ["mae", -1, CU_COLORS.loss]].forEach(function (exc) {
           if (op[exc[0]] != null) cuSvg(svg, "line", {x1: at, x2: at, y1: py, y2: y(op.entry_price + op[exc[0]] * d * exc[1]),
@@ -186,7 +188,9 @@
         });
         cuSvg(svg, "path", {d: "M" + at + " " + (py - 4 * d) + "l4 " + (7 * d) + "h-8Z", fill: "var(--accent)"});
       }
-      if (op.exit_price != null) cuSvg(svg, "circle", {cx: x(op.exit), cy: y(op.exit_price), r: 2.7, fill: cuColor(op.pnl), stroke: "var(--surface)"});
+      if (op.exit >= first && op.exit < last && op.exit_price != null) {
+        cuSvg(svg, "circle", {cx: x(op.exit), cy: y(op.exit_price), r: 2.7, fill: cuColor(op.pnl), stroke: "var(--surface)"});
+      }
     });
   }
 
@@ -220,91 +224,118 @@
     });
   }
 
-  function cuChart(D, lanes, shown) {
-    var width = 1080, left = 76, right = 14, top = 8, plot = width - left - right;
+  function cuChart(D, lanes, shown, view, detail) {
+    var width = 1080, left = 76, right = 106, top = 8, plot = width - left - right;
+    var first = Math.floor(view.start), end = Math.min(Math.ceil(view.start + view.length), D.times.length);
     var unit = CU.choice === "vencedores" || CU.choice === "perdedores" ? " testes" : " instâncias";
     var anchorLabel = D.anchor === "entry" ? "Resultado por entrada" : "Resultado por fechamento";
     var rows = [{key: "result", label: anchorLabel + " · " + D.selected_instances.length + unit + " · " +
       cuCount(D.result.wins) + " acertos · " + cuCount(D.result.losses) +
       " perdas", values: D.result.net, height: 93}];
     shown.forEach(function (lane) {
-      rows.push(Object.assign({height: lane.key === "price" ? 145 : 63}, cuLaneData(lane, D)));
+      rows.push(Object.assign({height: lane.key === "price" ? 225 : 63}, cuLaneData(lane, D)));
     });
-    var step = plot / D.times.length, x = function (i) { return left + step * (i + .5); };
+    var step = plot / view.length, x = function (i) { return left + step * (i - view.start + .5); };
     var bottom = top + rows.reduce(function (a, row) { return a + row.height + 5; }, 0);
-    var svg = sbSvg("svg", {"class": "cu-timeline", viewBox: "0 0 " + width + " " + (bottom + 27), role: "img",
-      "aria-label": "Resultado, preço e indicadores na mesma escala de tempo", tabindex: "0"});
-    var at = top;
+    var svg = sbSvg("svg", {"class": "cu-timeline", viewBox: "0 0 " + width + " " + (bottom + 34), role: "img",
+      "aria-label": "Resultado, preço e indicadores na mesma escala de tempo", tabindex: "0",
+      "data-first": first, "data-count": end - first, "data-mode": CU_WORKSPACE.mode});
+    var defs = cuSvg(svg, "defs", {});
+    cuClip(defs, "cu-plot-clip", left, top, plot, bottom - top);
+    var at = top, price = null;
     rows.forEach(function (row, k) {
       var hi = at, lo = at + row.height;
-      var series = [row.values];
+      var series = [row.values], operations = [];
       if (row.key === "price") {
         series = [D.price.low, D.price.high, D.price.lower, D.price.upper, D.price.ema];
-        if (CU.anatomy) {
-          series.push(D.operations.flatMap(function (op) {
-            return [op.entry_price, op.exit_price,
-              op.mfe != null && op.entry_price != null && op.direction ? op.entry_price + op.direction * op.mfe : null,
-              op.mae != null && op.entry_price != null && op.direction ? op.entry_price - op.direction * op.mae : null];
-          }));
-        }
+        if (CU.anatomy) operations = D.operations.filter(function (op) {
+          return (op.entry != null && op.entry >= first && op.entry < end) || (op.exit >= first && op.exit < end);
+        });
       } else if (row.q1) series.push(row.q1, row.q3);
-      var bounds = cuBounds(series, row.key === "result"), lower = bounds[0], upper = bounds[1];
-      var y = function (v) { return lo - 5 - (v - lower) / (upper - lower) * (row.height - 26); };
+      var bounds = cuBounds(series.map(function (values) { return values.slice(first, end); }), row.key === "result");
+      if (row.key === "price") {
+        operations.forEach(function (op) {
+          if (op.exit >= first && op.exit < end && op.exit_price != null) bounds = cuInclude(bounds, [op.exit_price]);
+          if (op.entry == null || op.entry < first || op.entry >= end || op.entry_price == null) return;
+          var mark = op.entry_price, direction = op.direction || 0;
+          bounds = cuInclude(bounds, [mark, mark + direction * (op.mfe || 0), mark - direction * (op.mae || 0)]);
+        });
+        if (view.price) bounds = view.price;
+      }
+      var lower = bounds[0], upper = bounds[1], amplitude = row.height - 26;
+      var y = function (v) { return lo - 5 - (v - lower) / (upper - lower) * amplitude; };
       var layer = cuSvg(svg, "g", {});
       row.layer = layer;
       cuSvg(layer, "rect", {x: left, y: hi, width: plot, height: row.height, fill: "var(--bg)", stroke: "var(--line)", rx: 3});
+      var clip = "cu-row-" + k;
+      cuClip(defs, clip, left, hi, plot, row.height);
+      var ink = cuSvg(layer, "g", {"clip-path": "url(#" + clip + ")"});
       if (row.flags) {
         if (row.key !== "price") {
           var corridor = "";
-          row.q1.forEach(function (v, i) {
+          for (var i = first; i < end; i++) {
+            var v = row.q1[i];
             if (v != null && row.q3[i] != null) corridor += "M" + x(i).toFixed(2) + " " + y(v).toFixed(2) + "V" + y(row.q3[i]).toFixed(2);
-          });
-          cuSvg(layer, "path", {d: corridor, stroke: "var(--muted)", "stroke-width": Math.max(step, .7), opacity: .18});
+          }
+          cuSvg(ink, "path", {d: corridor, stroke: "var(--muted)", "stroke-width": Math.max(step, .7), opacity: .18});
         }
         ["lower", "upper"].forEach(function (sign) {
           var d = "";
-          row.flags.forEach(function (flag, i) {
-            if (flag && cuPolarity(row.score[i], sign, D.threshold)) d += "M" + x(i).toFixed(2) + " " + hi + "V" + lo;
-          });
-          cuSvg(layer, "path", {d: d, stroke: CU_COLORS[sign], "stroke-width": Math.max(step, .9), opacity: .3});
+          for (var i = first; i < end; i++) {
+            if (row.flags[i] && cuPolarity(row.score[i], sign, D.threshold)) d += "M" + x(i).toFixed(2) + " " + hi + "V" + lo;
+          }
+          cuSvg(ink, "path", {d: d, stroke: CU_COLORS[sign], "stroke-width": Math.max(step, .9), opacity: .3});
         });
       }
       if (row.key === "result") {
-        cuSvg(layer, "line", {x1: left, x2: width - right, y1: y(0), y2: y(0), stroke: "var(--line)"});
-        cuResultPath(layer, D, x, y, step);
-      } else if (row.key === "price") cuPrice(layer, D, x, y, step);
-      else cuSvg(layer, "path", {d: cuTrace(row.values, x, y), fill: "none", stroke: SB_COLORS[k % SB_COLORS.length], "stroke-width": 1.35});
+        cuSvg(ink, "line", {x1: left, x2: left + plot, y1: y(0), y2: y(0), stroke: "var(--line)"});
+        cuResultPath(ink, D, x, y, step, first, end);
+      } else if (row.key === "price") {
+        price = {top: hi, bottom: lo, bounds: bounds, y: y, value: function (py) {
+          return lower + (lo - 5 - py) / amplitude * (upper - lower);
+        }};
+        cuPrice(ink, D, x, y, step, first, end, operations);
+        cuDrawStudies(ink, D, price, x, left, plot);
+      } else cuSvg(ink, "path", {d: cuTrace(row.values, x, y, first, end), fill: "none", stroke: SB_COLORS[k % SB_COLORS.length], "stroke-width": 1.35});
       cuSvg(layer, "text", {x: left + 7, y: hi + 15, "font-size": 13, fill: "var(--text)"},
         row.key === "price" ? "Preço · OHLC · EMA 50 · Bollinger" : row.label + (row.unit ? " · " + row.unit : ""));
-      bounds.forEach(function (v, i) {
-        var label = row.key === "price" ? Number(v.toPrecision(6)).toLocaleString("pt-BR", {maximumSignificantDigits: 6}) : cuShow(v);
-        cuSvg(layer, "text", {x: left - 6, y: i ? hi + 13 : lo - 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)"}, label);
+      if (row.key === "price") {
+        cuSvg(layer, "rect", {x: left + plot, y: hi, width: right, height: row.height, fill: "transparent", "data-axis": "price"});
+        for (var tick = 0; tick <= 4; tick++) {
+          var value = lower + tick * (upper - lower) / 4;
+          cuSvg(layer, "text", {x: left + plot + 8, y: y(value) + 4, "font-size": 12, fill: "var(--muted)",
+            "data-axis": "price"}, cuPriceText(value, D));
+        }
+      } else bounds.forEach(function (v, i) {
+        cuSvg(layer, "text", {x: left - 6, y: i ? hi + 13 : lo - 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)"}, cuShow(v));
       });
       row.top = hi;
       at = lo + 5;
     });
+    var guides = cuSvg(svg, "g", {"clip-path": "url(#cu-plot-clip)", "pointer-events": "none"});
     if (CU.selection) {
       var matched = "";
-      D.times.forEach(function (_time, i) {
+      for (var i = first; i < end; i++) {
         if (cuPattern(D, lanes, i)) matched += "M" + x(i).toFixed(2) + " " + top + "V" + (bottom - 5);
-      });
-      cuSvg(svg, "path", {d: matched, stroke: "var(--accent)", "stroke-width": Math.max(step, 1.3), opacity: .27});
+      }
+      cuSvg(guides, "path", {d: matched, stroke: "var(--accent)", "stroke-width": Math.max(step, 1.3), opacity: .27});
     }
     ["validation", "holdout"].forEach(function (stage) {
       var i = D.stages.indexOf(stage);
-      if (i < 0) return;
+      if (i < first || i >= end) return;
       var start = x(i) - step / 2;
-      cuSvg(svg, "line", {x1: start, x2: start, y1: top, y2: bottom, stroke: "var(--accent)", "stroke-dasharray": "5 4"});
+      cuSvg(guides, "line", {x1: start, x2: start, y1: top, y2: bottom, stroke: "var(--accent)", "stroke-dasharray": "5 4"});
       cuSvg(svg, "text", {x: start + 3, y: bottom + 11, "font-size": 11, fill: "var(--accent)"}, CU_PHASES[stage]);
     });
-    new Set([0, Math.floor(D.times.length / 2), D.times.length - 1]).forEach(function (i) {
-      cuSvg(svg, "text", {x: x(i), y: bottom + 24, "font-size": 11, "text-anchor": !i ? "start" :
-        (i === D.times.length - 1 ? "end" : "middle"), fill: "var(--muted)"}, cuDate(D.times[i]));
+    cuSvg(svg, "rect", {x: left, y: bottom + 11, width: plot, height: 23, fill: "transparent", "data-axis": "time"});
+    new Set([first, Math.floor((first + end - 1) / 2), end - 1]).forEach(function (i) {
+      cuSvg(svg, "text", {x: cuClamp(x(i), left, left + plot), y: bottom + 27, "font-size": 11, "text-anchor": i === first ? "start" :
+        (i === end - 1 ? "end" : "middle"), fill: "var(--muted)", "data-axis": "time"}, cuDate(D.times[i]));
     });
-    var guide = cuSvg(svg, "g", {"pointer-events": "none"}), detail = el("p", {"class": "hint cu-readout", "aria-live": "polite"});
-    var marker = cuSvg(guide, "line", {y1: top, y2: bottom - 5, stroke: "var(--text)", "stroke-width": 1.4});
+    var guide = cuSvg(guides, "g", {"class": "cu-guide"});
+    var marker = cuSvg(guide, "line", {y1: top, y2: bottom - 5, stroke: "var(--text)", "stroke-width": 1.2, "stroke-dasharray": "4 4"});
     var boxes = cuSvg(guide, "path", {fill: "none", "stroke-width": 1.15, stroke: "var(--text)"});
-    var current = CU.pin;
+    var current = null;
     function inspect(i) {
       if (i !== current) cuTimelineLinks(svg.closest("#view"), D, lanes, i);
       current = i;
@@ -314,7 +345,7 @@
         detail.textContent = "Passe o cursor sobre um período. Clique ou use Enter para fixar a guia; use ← e → para navegar.";
         return;
       }
-      guide.style.display = "";
+      guide.style.display = i >= first && i < end ? "" : "none";
       marker.setAttribute("x1", x(i)); marker.setAttribute("x2", x(i));
       var d = "", signals = [];
       rows.slice(1).forEach(function (row) {
@@ -337,26 +368,9 @@
         " · " + D.result.wins[i] + " acertos / " + D.result.losses[i] + " perdas" +
         (signals.length ? " · " + signals.join(" · ") : "") + (CU.pin === i ? " · Guia fixada" : "");
     }
-    function indexAt(event) {
-      var rect = svg.getBoundingClientRect();
-      return Math.max(0, Math.min(D.times.length - 1, Math.floor(((event.clientX - rect.left) * width / rect.width - left) / step)));
-    }
-    svg.addEventListener("pointermove", function (e) { if (CU.pin == null) inspect(indexAt(e)); });
-    svg.addEventListener("pointerleave", function () { inspect(CU.pin); });
-    svg.addEventListener("click", function (e) { var i = indexAt(e); CU.pin = CU.pin === i ? null : i; inspect(i); });
-    svg.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") { CU.pin = null; inspect(null); }
-      else if (e.key === "Enter") {
-        CU.pin = CU.pin == null ? (current == null ? 0 : current) : null;
-        inspect(CU.pin);
-      } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        e.preventDefault();
-        CU.pin = Math.max(0, Math.min(D.times.length - 1, (current == null ? 0 : current) + (e.key === "ArrowRight" ? 1 : -1)));
-        inspect(CU.pin);
-      }
-    });
-    inspect(current);
-    return el("div", {}, [el("div", {"class": "scroll"}, [svg]), detail]);
+    inspect(CU.pin);
+    return {svg: svg, left: left, right: left + plot, plot: plot, step: step, top: top, bottom: bottom,
+      price: price, x: x, inspect: inspect, current: function () { return current; }};
   }
 
   function cuLift(stat) {
@@ -959,7 +973,7 @@
       }
       return true;
     });
-    panel.appendChild(cuChart(D, lanes, shown));
+    panel.appendChild(cuChartWorkspace(D, lanes, shown));
     if (folded.constant.length || folded.missing.length) {
       var reasons = [];
       if (folded.constant.length) reasons.push("Sem variação no período · " + folded.constant.join(", "));
