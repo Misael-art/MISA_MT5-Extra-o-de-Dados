@@ -50,6 +50,36 @@ def test_short_liquidates_at_ask_and_mirrors_long_when_quotes_are_mirrored():
     assert [t["window"]["age_start_min"] for t in result["thresholds"]] == [1, 2]
 
 
+@pytest.mark.parametrize("direction", [1, -1])
+def test_pre_exit_retention_uses_executable_side_and_a_distinct_exit_fill(direction):
+    prices = [101, 100, 98, 104, 108]
+    data = quotes(prices) if direction == 1 else quotes([100 - (v - 100) - 1 for v in prices])
+    row = trade(direction=direction, exit_time="2026-01-05 10:05", exit_price=100 - direction * 2)
+    item = reconstruct(row, clock=UTC, quotes=data)["excursion"]
+    assert item["peak"] == 4 and item["sample"] == 4
+    assert item["retained_fraction"] == -.5 and item["giveback_fraction"] == 1.5
+    assert item["peak_window"]["age_start_min"] == 4
+    assert item["crossings"] == {"count": 2, "comparisons": 2, "basis": "quote_sign_changes"}
+    open_item = reconstruct(row, clock=UTC, quotes=data, as_of="2026-01-05 10:03")["excursion"]
+    assert open_item["peak"] == 1 and open_item["retained_fraction"] is None
+
+
+def test_peak_estimate_and_cross_count_do_not_supply_unobserved_data():
+    no_peak = reconstruct(trade(exit_price=103), clock=UTC, quotes=quotes([99, 100, 98]))["excursion"]
+    assert no_peak["peak"] == 0 and no_peak["retained_fraction"] is None
+    assert reconstruct(trade(exit_price=103), clock=UTC)["excursion"] is None
+    data = quotes([102, 99])
+    data["event_time_utc"] = pd.Timestamp("2026-01-05 10:01")
+    ambiguous = reconstruct(trade(exit_price=101), clock=UTC, quotes=data)["excursion"]
+    assert ambiguous["peak"] == 2 and ambiguous["crossings"] is None
+    bars = pd.DataFrame({"time": ["2026-01-05 10:00", "2026-01-05 10:01", "2026-01-05 10:03"],
+                         "open": [101, 101, 101], "high": [102, 102, 102],
+                         "low": [98, 98, 98], "close": [101, 99, 101]})
+    one_cross = reconstruct(trade(exit_price=101), clock=UTC, bars=bars)["excursion"]
+    assert one_cross["crossings"] == {"count": 1, "comparisons": 1, "basis": "consecutive_bar_closes"}
+    assert one_cross["retained_fraction"] == .5
+
+
 def test_as_of_does_not_use_future_exit_or_future_quotes():
     result = reconstruct(trade(pnl=100000), clock=UTC, quotes=quotes(), as_of="2026-01-05 10:02")
     assert result["right_censored"] and result["age_min"] == 2

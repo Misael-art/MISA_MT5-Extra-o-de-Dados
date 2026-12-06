@@ -10,7 +10,7 @@ def add_parser(sub) -> None:
     q = ts.add_parser("import", help="traz para o livro os backtests já gravados que ainda não estão nele")
     q.add_argument("--include-hidden", action="store_true", help="inclui execuções auxiliares (bateria, paridade)")
     ts.add_parser("runs", help="lista os runs do livro (robô, ativo, timeframe, operações, completo ou parcial)")
-    q = ts.add_parser("trajectory", help="consulta trajetória, extremos e limites temporais de um run")
+    q = ts.add_parser("trajectory", help="consulta trajetória, extremos, cruzamentos e retenção do avanço de um run")
     q.add_argument("--run", required=True, help="run_id do ledger")
     q.add_argument("--seq", type=int, help="operação do ledger; omitir consulta todas")
     q.add_argument("--as-of", help="corte no relógio da fonte; obrigatório para operações abertas")
