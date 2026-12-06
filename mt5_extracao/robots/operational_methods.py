@@ -306,9 +306,9 @@ def validate(robot, selection, values):
                 number = math.nan
             if not math.isfinite(number) or number <= 0:
                 problems.append(f"{method.label} ligado exige {method.toggle} maior que zero.")
-    for key in (selection.get("filters") or {}):
+    for key, enabled in (selection.get("filters") or {}).items():
         method = prof.get(key)
-        if method is None or method.slot != FILTER or method.status != AVAILABLE:
+        if method is None or method.slot != FILTER or enabled and method.status != AVAILABLE:
             problems.append(f"{LABELS.get(key, key)}: indisponível neste Expert.")
     partial, target = prof.get("partial"), prof.get("target")
     if (partial is not None and partial.status == FIXED and target is not None and target.toggle

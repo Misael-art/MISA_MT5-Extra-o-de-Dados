@@ -233,6 +233,7 @@ class AssetJourney:
         if dialog is not None and dialog.window.winfo_exists() and hasattr(dialog, "operational_matrix"):
             dialog.operational_matrix.set(True)
             dialog._update()
+            dialog._update()
 
     def open_test(self):
         from mt5_extracao.ui.campaign_matrix import CampaignMatrixWindow
