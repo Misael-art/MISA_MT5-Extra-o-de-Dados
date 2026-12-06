@@ -292,6 +292,7 @@ class SeriesLaboratoryPanel:
         self._columns = None
         self._inventory = []
         self._sources_db = ui.app.db_manager
+        self._sources_loaded = False
         self.pending = False
         self._analysis_cancel=threading.Event()
         self._display_initialized = False
@@ -610,6 +611,7 @@ class SeriesLaboratoryPanel:
             self._filter_features()
             items = result["sources"]
             self._sources_db = db
+            self._sources_loaded = True
             self._inventory = items
             symbols = sorted({item["symbol"] for item in items})
             self.symbol_box.configure(values=symbols)
@@ -891,7 +893,7 @@ class SeriesLaboratoryPanel:
             self.extended.set(width > 1920 and height > 1080 and
                               window.winfo_width() > 1920 and window.winfo_height() > 1080)
             self._layout()
-        if (not self._inventory or self._sources_db is not self.ui.app.db_manager) and not getattr(self, "_loading_sources", False):
+        if (not self._sources_loaded or self._sources_db is not self.ui.app.db_manager) and not getattr(self, "_loading_sources", False):
             self.reload()
 
     def redraw(self):

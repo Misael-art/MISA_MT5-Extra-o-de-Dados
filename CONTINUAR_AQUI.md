@@ -1,5 +1,15 @@
 # Retomar MT5X em um host limpo
 
+## 06/12/2026 — Carregamento do Laboratório
+
+Os cartões aparecem a partir do livro conciliado, com o progresso de contextos restantes. A troca de
+seleção cancela leituras superadas entre execuções e só deixa a última seleção pendente. Curvas e
+Calendário são montados ao abrir suas guias. O cache existente valida os mesmos hashes e lê cada
+combinação de fonte do lote uma vez quando cabe no limite de 64 MiB. Revisões congeladas continuam
+validadas por execução. Na base local, 289 execuções do HDK_BbRsi compartilham 18 combinações
+de mercado. As sondas leves de reutilização e fila passaram. A suíte integrada e o cronômetro no
+launcher dependem de margem local (Fôlego indicou RAM insuficiente e paginação).
+
 ## 06/12/2026 — Estudo do laboratório (avaliação não definitiva)
 
 Leitura de filtro e de saída, sem mudança de runtime. EST-LAB-01: no máximo

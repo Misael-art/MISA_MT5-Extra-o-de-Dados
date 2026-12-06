@@ -81,7 +81,8 @@ def _distinct_runs(db, trades, connection):
     return trades.loc[~trades.run_id.isin(excluded)], repeated, unqualified, references
 
 
-def frame(db, config, features: Optional[pd.DataFrame] = None, *, include_repeated_runs: bool = False, **filters) -> pd.DataFrame:
+def frame(db, config, features: Optional[pd.DataFrame] = None, *, include_repeated_runs: bool = False,
+          on_book=None, progress=None, check_cancel=None, **filters) -> pd.DataFrame:
     """Livro filtrado (ledger.load) com as colunas do enriquecimento. `features` pronto (cache da T16.5) evita recalcular."""
     repeated, unqualified, references = {}, [], {}
     if db is None or getattr(db, "engine", None) is None:
@@ -95,11 +96,17 @@ def frame(db, config, features: Optional[pd.DataFrame] = None, *, include_repeat
     # A validação dos blocos pode ser grande; encerrar a leitura do livro primeiro.
     from mt5_extracao.analytics import datasets
     for run_id, manifest_id in references.items():
+        if check_cancel:
+            check_cancel()
         if getattr(datasets.for_run(db, run_id), "manifest_id", None) != manifest_id:
             raise ValueError("Referência de dados indisponível; recupere o snapshot antes de analisar o run.")
+    if check_cancel:
+        check_cancel()
+    if on_book:
+        on_book(trades)
     if features is None:
         from mt5_extracao.trade_analytics import cache       # T16.5: calcula só os runs que mudaram
-        features = cache.features(db, config, trades)
+        features = cache.features(db, config, trades, progress=progress, check_cancel=check_cancel)
     feats = features
     merged = trades.merge(feats, on=["run_id", "seq"], how="left", suffixes=("", "_f"))
     recorded_excursions = merged[["mae", "mfe"]].notna()
