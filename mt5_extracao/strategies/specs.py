@@ -9,6 +9,7 @@ avisam "especificação ausente: rode mt5x specs".
 """
 import json
 import logging
+import math
 from typing import Dict, List
 
 import numpy as np
@@ -74,7 +75,17 @@ def _hours(raw, key: str):
     return tuple(hours) if isinstance(hours, list) and len(hours) == 24 else None
 
 
-def spread_profile(ticks, point: float) -> dict:
+def _broker_shift(clock):
+    """Horas inteiras a somar na hora UTC. None mantém o balde UTC."""
+    if not clock or clock.get("time_basis") != "broker" or clock.get("offset_state") != "declared":
+        return None
+    offset = clock.get("broker_utc_offset")
+    if offset is None:
+        return None
+    return math.trunc(float(offset))
+
+
+def spread_profile(ticks, point: float, *, clock=None) -> dict:
     """
     Spread real por hora do dia (UTC do epoch time_msc), em pontos, a partir de ticks com bid e ask.
 
@@ -101,6 +112,11 @@ def spread_profile(ticks, point: float) -> dict:
     spread = (ask[valid] - bid[valid]) / point
     msc = msc[valid]
     hour = (msc // 3_600_000) % 24
+    basis = "UTC"
+    shift = _broker_shift(clock)
+    if shift is not None:
+        hour = (hour + shift) % 24
+        basis = "broker"
     hours = []
     for h in range(24):
         mask = hour == h
@@ -112,7 +128,7 @@ def spread_profile(ticks, point: float) -> dict:
     stamp = lambda value: pd.Timestamp(int(value), unit="ms").strftime("%Y-%m-%d %H:%M")
     return {"hours": hours, "open": opens, "mean": round(float(np.average(spread, weights=weight)), 3),
             "ticks": int(len(spread)), "days": int(len(np.unique(msc // 86_400_000))),
-            "time_basis": "UTC", "excluded_rows": excluded, "from": stamp(msc[0]), "to": stamp(msc[-1])}
+            "time_basis": basis, "excluded_rows": excluded, "from": stamp(msc[0]), "to": stamp(msc[-1])}
 
 
 def calibrate_spread(db, symbol: str) -> dict:
@@ -129,7 +145,8 @@ def calibrate_spread(db, symbol: str) -> dict:
     if ticks.empty:
         raise ValueError(f"{symbol}: não há ticks na base. Extraia pelo menos uma semana: "
                          f"mt5x ticks --symbols {symbol} --from AAAA-MM-DD --to AAAA-MM-DD")
-    profile = spread_profile(ticks, row["point"])
+    clock = db.time_context() if hasattr(db, "time_context") else None
+    profile = spread_profile(ticks, row["point"], clock=clock)
     if not profile["ticks"]:
         raise ValueError(f"{symbol}: nenhuma cotação executável para calibrar o spread.")
     db.save_spread_profile(symbol, profile)
@@ -154,5 +171,12 @@ def fetch_and_save_specs(connector, db, symbols: List[str]) -> Dict[str, str]:
         server_name = getattr(connector, "server_name", None)
         server = server_name() if callable(server_name) else ""
         db.save_symbol_spec(symbol, spec_from_symbol_info(info), source=f"mt5:{server}" if server else "mt5:unknown_server")
+        from mt5_extracao import instrument_dossier
+        extras = {key: value for key, value in instrument_dossier.extras_from_symbol_info(info).items()
+                  if value is not None}
+        if server:
+            extras["server"] = server
+        if extras:
+            instrument_dossier.save(db, symbol, **extras)
         result[symbol] = "ok"
     return result

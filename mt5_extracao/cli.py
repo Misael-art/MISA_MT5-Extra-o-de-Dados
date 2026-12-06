@@ -167,6 +167,8 @@ class Context:
             if not connector.initialize():
                 raise RuntimeError("Não foi possível conectar ao MetaTrader 5. "
                                    "Rode 'mt5x doctor' para diagnosticar.")
+            from mt5_extracao import instrument_dossier
+            instrument_dossier.bind(connector, self.db)
             self._connector = connector
         return self._connector
 
@@ -1160,9 +1162,9 @@ def cmd_analyze(args, ctx):
         raise ValueError(f"sem barras de {args.symbol} {tf.name} na base. Rode: mt5x extract --symbols {args.symbol} "
                          f"--tf {tf.name} --from AAAA-MM-DD")
     df = ctx.db.load_ohlcv(args.symbol, tf.label, study.period_start(item["end"], periods[args.period]))
-    quality = data_quality.check_quality(df, tf.minutes,
-        ctx.config.get("APP", "session_start", fallback="09:00"),
-        ctx.config.get("APP", "session_end", fallback="18:30"))
+    from mt5_extracao import instrument_dossier
+    start, end = instrument_dossier.resolved_session(ctx.db, args.symbol, ctx.config)
+    quality = data_quality.check_quality(df, tf.minutes, start, end)
     _data(symbol=args.symbol, timeframe=tf.name, period=args.period, bars=len(df),
           quality=quality, time_context=ctx.db.time_context())
     if df.empty:
@@ -1377,10 +1379,11 @@ def _robots_validate(args, ctx, items):
     if robot.kind != catalog.MQL5:
         raise ValueError(f"{robot.name} é uma estratégia Python: o contrato vale para robôs MQL5.")
     problems = contract.validate(robot)
-    _data(robot=robot.key, contract=contract.CONTRACT_VERSION, valid=not problems,
+    shown = (getattr(robot, "manifest", None) or {}).get("contract", contract.CONTRACT_VERSION)
+    _data(robot=robot.key, contract=shown, valid=not problems,
           problems=[vars(p) for p in problems])
     if not problems:
-        _print(f"{robot.name}: contrato {contract.CONTRACT_VERSION} válido.")
+        _print(f"{robot.name}: contrato {shown} válido.")
         return EXIT_OK
     _print(f"{robot.name}: {len(problems)} problema(s) no contrato (veja docs/sdk/contrato.md):")
     for problem in problems:

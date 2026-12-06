@@ -77,7 +77,8 @@ def check(db, config, robot, robots, symbol: str, timeframe: str, start=None, en
             return WARNED, "o robô não declara contrato (veja docs/sdk/contrato.md)"
         problems = contract.validate(robot)
         step.data["problems"] = [vars(p) for p in problems]
-        return (FAILED, "; ".join(str(p) for p in problems)) if problems else (PASSED, f"contrato {contract.CONTRACT_VERSION}")
+        shown = (robot.manifest or {}).get("contract", contract.CONTRACT_VERSION)
+        return (FAILED, "; ".join(str(p) for p in problems)) if problems else (PASSED, f"contrato {shown}")
 
     def do_compile(step):
         _, compiled = mt5_tools.compile_robot(config, robot, run=run)

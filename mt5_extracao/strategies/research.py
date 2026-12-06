@@ -69,12 +69,16 @@ def missing_message(symbols: List[str], tf) -> str:
 def run_screen(db, symbols, tf, config=None, progress: Progress = None):
     data, missing = load_data(db, symbols, tf, progress=progress)
     cfg = asset_screener.ScreenerConfig.from_config(config)
+    from mt5_extracao import instrument_dossier
+    fallback = (cfg.session_start, cfg.session_end)
+    sessions = {symbol: instrument_dossier.session_window(db, symbol, fallback) for symbol in data}
     events = asset_screener.load_events(config.get("SCREENER", "events_file", fallback="").strip()
                                         if config is not None else "")
     portfolio = [s.strip() for s in (config.get("SCREENER", "portfolio", fallback="") if config is not None
                                      else "").split(",") if s.strip()]
     rows = asset_screener.screen(data, {s: specs.load_spec(db, s) for s in data}, tf.minutes, cfg, events,
-                                 portfolio, validation.load_validations(db, list(data), tf.name), tf.name)
+                                 portfolio, validation.load_validations(db, list(data), tf.name), tf.name,
+                                 sessions=sessions)
     return rows, missing
 
 

@@ -208,6 +208,9 @@ class MT5Extracao:
                          else "Inicializando conexão MT5 via Connector...")
             self.mt5_connector = MT5Connector(config_path=self.config_path,
                                               ask_user=lambda t, m: messagebox.askyesno(t, m), offline=self.offline)
+            if self.db_manager is not None:
+                from mt5_extracao import instrument_dossier
+                instrument_dossier.bind(self.mt5_connector, self.db_manager)
             
             # A conexão com o MT5 é feita depois que a janela aparece, em segundo plano (UIManager.connect_mt5):
             # conectar aqui deixava o programa sem janela por minutos quando o MT5 demorava ou não conectava.

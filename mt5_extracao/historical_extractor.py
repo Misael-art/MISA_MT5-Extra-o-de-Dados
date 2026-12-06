@@ -50,13 +50,18 @@ class HistoricalExtractor:
         self.external_source = external_source
         # Define um chunk_config padrão se não for fornecido
         self.chunk_config = chunk_config or {'m1': 30, 'm5_m15': 90, 'default': 365}
-        # Horário do pregão (HH:MM, HH:MM) usado pelo relatório de qualidade para detectar lacunas
+        # Horário do pregão (HH:MM, HH:MM) usado como fallback quando o símbolo não tem sessão própria
         self.session = session
         self.extraction_running = False
         self.cancel_requested = False
         self._lock = Lock() # Para controle de estado thread-safe
         # Gestão de recursos (T15.9): função que devolve o motivo para NÃO gravar (disco ou base no limite) ou None
         self.write_guard = None
+
+    def session_for(self, symbol):
+        """Sessão gravada do símbolo, ou o fallback de [APP] passado ao extrator."""
+        from mt5_extracao import instrument_dossier
+        return instrument_dossier.session_window(self.db_manager, symbol, self.session)
 
     def cancel_extraction(self):
         """Sinaliza o cancelamento da extração em andamento."""
@@ -437,7 +442,7 @@ class HistoricalExtractor:
 
         quality = None
         try:
-            quality = data_quality.check_quality(df, TIMEFRAME_MINUTES.get(timeframe_val, 1), *self.session)
+            quality = data_quality.check_quality(df, TIMEFRAME_MINUTES.get(timeframe_val, 1), *self.session_for(symbol))
             if data_quality.has_problems(quality):
                 log.warning(f"[{symbol}] Qualidade do bloco {block_start:%Y-%m-%d}: {data_quality.summarize(quality)}")
             from mt5_extracao.analytics import data_eligibility

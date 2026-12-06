@@ -1,5 +1,46 @@
 # Retomar MT5X em um host limpo
 
+## 06/12/2026 — Estudo do laboratório (avaliação não definitiva)
+
+Leitura de filtro e de saída, sem mudança de runtime. EST-LAB-01: no máximo
+uma entrada nova por família armada e por direção, com precedência congelada
+antes da corrida. EST-LAB-02: a fração do MFE ainda presente no fechamento
+ainda não é coluna; a saída por devolução fica como hipótese, e o breakeven
+do replay pode ser a leitura preferida por outro agente. EST-LAB-03:
+`pause_days` já está na régua e na soma de livros; falta saber se o Tester
+nativo observa a mesma pausa. Outro agente pode explorar as mesmas funções.
+A fila P0 de 13/11/2026 permanece na frente. O teste do combo continua
+pendente neste host.
+[Estudo](docs/propostas/ESTUDO_LAB_FILTRO_20261206.md).
+
+## 05/12/2026 — Combo dinâmico do Ultra (código no App, teste pendente)
+
+AGT-REG-01, AGT-CUSTO-01, AGT-PREG-01 e AGT-SAIDA-01 estão em
+`mt5_extracao/combo_book.py`. AGT-FALHO-01 é a chave `failed_breakout` no
+`REGISTRY` e em `ultra_catalog.DETAILS`, fora de `SIGNALS`. O teste focado
+é `tests/test_combo_agents.py`. Ele ainda não rodou neste host: a memória
+disponível estava na reserva de 4 GiB, com `app.py --offline` em execução.
+A fila P0 de 13/11/2026 permanece na frente.
+[Proposta](docs/propostas/COMBO_ULTRA_AGENTES_20261205.md).
+
+## 05/12/2026 — Preparação de ativo e agente genéricos
+
+PREP-INS-01, PREP-AGN-01 e PREP-ULT-01 estão no App. O dossiê guarda sessão,
+apelido e fatos de vencimento/rolagem; o pregão 09:00–18:30 é o fallback. O
+contrato 2 acrescenta o perfil do agente e o contrato 1 continua fechado. A
+evidência Ultra é a tríade robô × símbolo × timeframe, com modo de conta e
+custo. 100 testes sem MT5 real passaram no Linux. Windows e o terminal real
+não foram executados. A fila P0 de 13/11/2026 permanece na frente quando
+compartilhar arquivo ou resultado.
+[Diagnóstico](docs/propostas/DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md).
+
+## 05/12/2026 — Diagnóstico de ativo e agente genéricos
+
+Registro da leitura que originou as três preparações. O código da época
+extraía pelo símbolo e descobria Experts em pasta; sessão, preset, campanha
+e Ultra dependiam de listas e de um pregão único.
+[Diagnóstico](docs/propostas/DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md).
+
 ## 06/12/2026 — Navegação e estudos na Curadoria
 
 A linha do tempo tem zoom comum a todas as faixas, recorte por área, movimentação, escala de preços

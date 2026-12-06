@@ -1498,7 +1498,7 @@ class SeriesLaboratoryPanel:
 
     def open_presets(self):
         """Conecta ao gerador Default/Manual existente; nenhuma inferência financeira na UI."""
-        from mt5_extracao.presets import NATIVE_PRESET_KEYS
+        from mt5_extracao.presets import preset_catalog_keys
         if self.report is None or self.report.get("synthetic"):
             if self.derived_read is not None or (self.report or {}).get("synthetic"):
                 self.status.configure(text="A leitura sintética não vai ao gerador de presets. Congele uma análise nativa.")
@@ -1506,7 +1506,8 @@ class SeriesLaboratoryPanel:
                 self.status.configure(text="Congele uma análise para levar seu ativo/TF ao gerador de presets.")
             return
         robots_panel = getattr(self.ui, "robots_panel", None)
-        robots = [robot for robot in getattr(robots_panel, "robots", []) if robot.key in NATIVE_PRESET_KEYS]
+        allowed = preset_catalog_keys(getattr(robots_panel, "robots", []))
+        robots = [robot for robot in getattr(robots_panel, "robots", []) if robot.key in allowed]
         if not robots:
             self.status.configure(text="Nenhum perfil nativo no catálogo atual. Atualize a aba Robôs; "
                 "somente perfis com fonte/pin/inputs compatíveis geram presets operáveis.")

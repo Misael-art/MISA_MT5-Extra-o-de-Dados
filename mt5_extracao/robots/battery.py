@@ -191,8 +191,9 @@ def static_items(robot, config=None, robots=(), preset: Optional[str] = None) ->
 
     if contract.declared(robot):
         problems = contract.validate(robot)
+        shown = (robot.manifest or {}).get("contract", contract.CONTRACT_VERSION)
         items.append(Item(STATIC, "contract", "Contrato do robô válido", FAIL if problems else OK,
-                          "; ".join(str(p) for p in problems) if problems else f"contrato {contract.CONTRACT_VERSION}",
+                          "; ".join(str(p) for p in problems) if problems else f"contrato {shown}",
                           f"Corrija o robot.json (veja docs/sdk/contrato.md): mt5x robots validate "
                           f"{robot.key.split(':', 1)[1]}" if problems else ""))
         if not problems:
