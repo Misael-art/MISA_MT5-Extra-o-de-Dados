@@ -48,6 +48,30 @@ identificam o valor, e o diário informa as recusas dessa política. A unidade �
 a mesma em mercados com preços e escalas diferentes. Cada passe continua
 sujeito ao contrato de conta, instrumento e fonte do executor nativo.
 
+## Admissão e saídas no passe de carteira
+
+`laboratory champion-portfolio --context-policy caminho/do/perfil.json`
+congela as regras opcionais junto dos membros e do risco. Cada campo abaixo
+é opcional. Use o relógio declarado do snapshot para horas e sessões.
+
+| Campo | Contrato |
+|---|---|
+| `family_per_side` | A primeira rota elegível na precedência congelada ocupa a vaga da família para a direção naquele tick. Uma solicitação aceita ou incerta conserva essa vaga. |
+| `regime` | `window`, `trend_min_bps` e `compression_max_bps` definem a leitura da amplitude e da direção em barras fechadas. Rotas sem família exigem qualificação antes de usar o filtro. |
+| `hours` | Lista de horas inteiras em que novas entradas são admitidas. |
+| `session` | `start_minute`, `end_minute` e `flatten` definem a janela. O fim menor que o início atravessa a meia-noite. Para uma janela de 24 horas, use 0 e 1440. |
+| `max_minutes` | Tempo observado desde a abertura da posição. |
+| `giveback` | `trigger_r_bps` arma a regra ao alcançar avanço em relação ao stop inicial do negócio. `fraction_bps` define a parcela devolvida que pede saída. |
+| `pause_days` | Dias corridos após queda máxima do Expert. Exige a régua de risco. O diário e a auditoria reconstituem o prazo pelos negócios registrados. |
+
+Saídas do guarda da conta, stops, alvos e a gestão original têm precedência
+sobre as saídas experimentais no tick. O recibo registra a identidade da
+política e as causas das recusas. O passe de carteira exige DEMO em modo
+hedging, precisões e especificações compatíveis com a fita. A moeda é a
+mesma da campanha e da conta; o passe usa duas casas decimais para o caixa.
+As espécies do laboratório continuam pesquisáveis em outros modos, com
+aceite nativo próprio para execução em netting ou exchange.
+
 ## Contribuição marginal no Ultra experimental
 
 Em `laboratory campaign-presets --experimental-marginal`, o relatório

@@ -19,7 +19,7 @@ _WIDTHS = {"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK":
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
            "PRESET": 5, "INPUTS": 3, "RAW": 14, "RATE": 7, "LOCAL": 8, "ROTATE": 6, "RECOVER": 4, "DELIVERY": 5,
-           "ULTRA7_POLICY": 4, "ULTRA7_MARGIN": 3, "ULTRA7_COST": 1,
+           "ULTRA7_POLICY": 4, "ULTRA7_MARGIN": 3, "ULTRA7_COST": 1, "ULTRA7_CONTEXT": 1,
            "FIT": 7}  # lote reduzido para caber na folga do orçamento: dono, msc, lote, lote final, riscos e folga
 
 
@@ -241,9 +241,10 @@ def _report_orders(html, orders, symbol, tick, step):
     return dict(status="report_matches", orders=len(matched))
 
 
-def _local_expected(history, magic, day, cursor, policy):
+def _local_expected(history, magic, day, cursor, policy, *, observed_at=None):
     owners, sizes, cycle_net, orders = {}, Counter(), Counter(), set()
     daily, losses, reason, total, top = 0, 0, "", 0, 0
+    pause, resumed_at = policy.get("pause_seconds", 0), 0
     for d in history:
         if d["ticket"] > cursor:
             break
@@ -259,8 +260,11 @@ def _local_expected(history, magic, day, cursor, policy):
         # Queda máxima do próprio Expert sobre o resultado fechado acumulado (espelho de UltraReadOwnerRisk).
         total += cash
         top = max(top, total)
-        if not reason and policy.get("max_drawdown_cents", 0) > 0 and top - total >= policy["max_drawdown_cents"]:
-            reason = "local_drawdown"
+        if policy.get("max_drawdown_cents", 0) > 0 and top - total >= policy["max_drawdown_cents"]:
+            if not pause and not reason:
+                reason = "local_drawdown"
+            elif pause and d["msc"] // 1000 >= resumed_at:
+                resumed_at, top = d["msc"] // 1000 + pause, total
         if d["msc"] // 1000 < day:
             continue
         daily += cash
@@ -273,9 +277,11 @@ def _local_expected(history, magic, day, cursor, policy):
                                       ("daily_profit_cents", daily, "local_daily_profit"),
                                       ("max_attempts", len(orders), "local_attempts"),
                                       ("max_losses", losses, "local_losses")):
-                if key in policy and amount >= policy[key]:
+                if policy.get(key, 0) > 0 and amount >= policy[key]:
                     reason = code
                     break
+    if not reason and observed_at is not None and observed_at < resumed_at:
+        reason = "local_drawdown_pause"
     return daily, len(orders), losses, reason
 
 
@@ -292,7 +298,8 @@ def _local_decisions(rows, slots, deals):
         matching = entries[magic, msc]
         condition = (magic in policies and day == (msc // 86400000) * 86400
                      and not any(d["ticket"] <= cursor and d["msc"] > msc for d in history)
-                     and (cash, attempts, losses, reason) == _local_expected(history, magic, day, cursor, policies[magic])
+                     and (cash, attempts, losses, reason) == _local_expected(
+                         history, magic, day, cursor, policies[magic], observed_at=msc // 1000)
                      and bool(matching) and (not reason or all(x[3] == "1" and x[4] == "0" for x in matching)))
         if not condition and difference is None:
             difference = row
@@ -557,4 +564,4 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, snapsho
                 observations=dict(delivery=delivery, delivery_packet=packet, plans=len(plans), responses=len(rows["RESPONSE"]), deal_events=len(deal_events),
                                   preset=rows["PRESET"], raw_decisions=len(rows["RAW"]), decision_rates=len(rows["RATE"]),
                                   boundary=rows["BOUNDARY"]),
-                units=dict(tick_size=str(tick), volume_step=str(step), cash_unit="0.01 USD"), **extra)
+                units=dict(tick_size=str(tick), volume_step=str(step), cash_unit="0.01 " + bundle.get("account_currency", "USD")), **extra)

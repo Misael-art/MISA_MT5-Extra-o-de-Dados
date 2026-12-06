@@ -47,7 +47,7 @@ def _replace(source, old, new):
     return source.replace(old, new)
 
 
-def _engine(source, index, local_risk=False, timeframe=None, *, entry_cost=False):
+def _engine(source, index, local_risk=False, timeframe=None, *, entry_cost=False, entry_context=False, exit_context=False):
     admission = "   if(reason==\"\") reason=Ultra7Admission(tick);\n" if timeframe else ""
     if timeframe:
         if source.count("PERIOD_CURRENT") != 3:
@@ -99,6 +99,25 @@ def _engine(source, index, local_risk=False, timeframe=None, *, entry_cost=False
         source = _replace(source, "      if(g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))",
                           "      reason=Ultra7EntryCost(tick,buy,price,sent_stop);\n"
                           '      if(reason=="" && g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))')
+    if entry_context:
+        before = '   if(reason=="" && UltraReconcile(reason))'
+        gate = ('   if(reason=="" && UltraReconcile(reason))\n'
+                '      reason=UltraContextAdmission(InpMagicNumber,buy,g_bars.high,g_bars.low,g_bars.close,g_bars.n);\n')
+        source = _replace(source, before, gate + '   if(reason=="")')
+    if exit_context:
+        before = "   StrategyManageTick();"
+        extra = f'''
+   ulong policy_ticket; int policy_dir;
+   if(StrategyPosition(policy_ticket,policy_dir))
+   {{
+      string policy_reason=UltraContextExit({index},policy_ticket,InpMagicNumber,policy_dir);
+      if(policy_reason!="")
+      {{
+         UltraClose(g_exec,InpMagicNumber,policy_ticket,policy_reason,0);
+         return;
+      }}
+   }}'''
+        source = _replace(source, before, before + extra)
     return source
 
 
@@ -283,7 +302,8 @@ class _Sources:
             self.write(installed, self.includes(source, relative, installed))
         return installed
 
-    def owner(self, index, key, pattern, edits, frozen, *, portable=False, rule=None, route=None, entry_cost=False):
+    def owner(self, index, key, pattern, edits, frozen, *, portable=False, rule=None, route=None, entry_cost=False,
+              entry_context=False, exit_context=False):
         origin = PurePosixPath(f"Experts/HADOUKEN/Estrategias/HDK_{MARKET_NATIVE.get(key, 'Pattern')}.mq5")
         if key == "s09_reference":
             origin = PurePosixPath("Experts/HADOUKEN/Estrategias/HDK_S09_Referencia.mq5")
@@ -362,7 +382,8 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
 """
         self.write(observation, _qualified(obs, index))
         engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index,
-                              bool(rule and rule.get("risk")), timeframe, entry_cost=entry_cost)
+                              bool(rule and rule.get("risk")), timeframe, entry_cost=entry_cost,
+                              entry_context=entry_context, exit_context=exit_context)
         self.write(engine, _qualified(self.includes(engine_text, _ENGINE, engine), index))
         slot = PurePosixPath(f"owner_{index}.mqh")
         if key == "vwap_bands":
@@ -387,13 +408,19 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
                     include=str(slot))
 
 
-def market_contract(manifest):
+def market_contract(manifest, *, champion=False):
+    if champion:
+        for field, value in (("symbol", manifest["symbol"]), ("server", manifest["source"]["server"]),
+                             ("currency", manifest["account"]["currency"])):
+            if (not isinstance(value, str) or not value.strip()
+                    or not all(ch.isalnum() or ch in " .@#_-&$/+:" for ch in value)):
+                raise ValueError(f"{field}: nome incompatível com o Tester da carteira.")
     for field, actual, expected in (
-        ("symbol", manifest["symbol"], "EURUSD"),
-        ("source.server", manifest["source"]["server"], "MetaQuotes-Demo"),
+        ("symbol", manifest["symbol"], manifest["symbol"] if champion else "EURUSD"),
+        ("source.server", manifest["source"]["server"], manifest["source"]["server"] if champion else "MetaQuotes-Demo"),
         ("source.mode", manifest["source"]["mode"], "demo"),
         ("account.margin_mode", manifest["account"]["margin_mode"], 2),
-        ("account.currency", manifest["account"]["currency"], "USD"),
+        ("account.currency", manifest["account"]["currency"], manifest["account"]["currency"] if champion else "USD"),
         ("account.currency_digits", manifest["account"]["currency_digits"], 2),
         ("time.basis", manifest["time"]["basis"], "mt5_raw_clock"),
     ):
@@ -406,7 +433,7 @@ def market_contract(manifest):
     if any(manifest["time"][name] % 86400000 for name in ("start_msc", "end_msc")):
         raise ValueError("time: a carteira exige dias completos no relógio bruto MT5.")
     contract = manifest["contract"]["current"]
-    if Decimal(str(contract["point"])) != Decimal(str(contract["trade_tick_size"])):
+    if not champion and Decimal(str(contract["point"])) != Decimal(str(contract["trade_tick_size"])):
         raise ValueError("contract.current.trade_tick_size: deve ser igual a point.")
     return dict(symbol=manifest["symbol"], data=manifest["source"], account=manifest["account"],
                 specifications=manifest["contract"], clock=manifest["time"], timeframe="M1",
@@ -442,19 +469,40 @@ def _compatibility_check(expected, observed, path="preset.profile.market"):
 
 def _local_source(slots, sources):
     cases = []
-    for row in slots:
-        if risk := row.get("owner_rules", {}).get("risk"):
-            limits = ",".join(str(risk.get(field, 0)) for field in
-                              ("daily_loss_cents", "daily_profit_cents", "max_attempts", "max_losses",
-                               "max_drawdown_cents"))
+    slot_risk = [row.get("owner_rules", {}).get("risk") for row in slots]
+    has_pause = any(risk and risk.get("pause_seconds") for risk in slot_risk)
+    fields = ("daily_loss_cents", "daily_profit_cents", "max_attempts", "max_losses", "max_drawdown_cents")
+    if has_pause:
+        fields += ("pause_seconds",)
+    for row, risk in zip(slots, slot_risk, strict=True):
+        if risk:
+            limits = ",".join(str(risk.get(field, 0)) for field in fields)
             cases.append(f'   if(magic=={row["magic"]}) return UltraReadOwnerRisk(magic,{limits});')
-    template = Template((_TEMPLATES / "UltraMarketOwnerRisk.mqh.tmpl").read_text(encoding="utf-8"))
-    sources.write(PurePosixPath("owner_risk.mqh"), template.substitute(cases="\n".join(cases)))
+    source = (_TEMPLATES / "UltraMarketOwnerRisk.mqh.tmpl").read_text(encoding="utf-8")
+    if has_pause:
+        source = _replace(source, "long drawdown_limit=0)", "long drawdown_limit=0,const int pause_seconds=0)")
+        source = _replace(source, "   ulong cursor=0;", "   datetime paused_until=0;\n   ulong cursor=0;")
+        source = _replace(source, '      if(cause=="" && drawdown_limit>0 && top-total>=drawdown_limit) cause="local_drawdown";',
+                          """      if(drawdown_limit>0 && top-total>=drawdown_limit)
+      {
+         if(pause_seconds==0 && cause=="") cause="local_drawdown";
+         else if(pause_seconds>0 && at>=paused_until)
+         {
+            paused_until=at+pause_seconds;
+            top=total;
+         }
+      }""")
+        source = _replace(source, '   PrintFormat("%sLOCAL|',
+                          '   if(cause=="" && now<paused_until) cause="local_drawdown_pause";\n   PrintFormat("%sLOCAL|')
+    sources.write(PurePosixPath("owner_risk.mqh"), Template(source).substitute(cases="\n".join(cases)))
 
 
 def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, frozen=None, portable=False,
             owner_rules=None, ultra7=None):
-    market = market_contract(manifest)
+    from ..laboratory import champion_portfolio, portfolio_context
+
+    champion = bool(ultra7 and ultra7.get("schema") == champion_portfolio.SCHEMA)
+    market = market_contract(manifest, champion=champion)
     roots = [path for path in library_dirs(config) if (path / "Include" / _ENGINE).is_file()]
     if len(roots) != 1:
         raise ValueError("Configure uma única referência HADOUKEN para a carteira.")
@@ -493,8 +541,11 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
                            rule=owner_rules.get(key)) for i, key in enumerate(keys)]
     if ultra7 is not None:
         # A régua de risco leva a parada individual de cada Expert como regra local da rota.
+        context = ultra7.get("context_policy")
         slots = [sources.owner(i, route["strategy"], None, {}, None, route=route,
-                               rule=route.get("owner_rules"), entry_cost="spread_stop_max_bps" in ultra7)
+                               rule=route.get("owner_rules"), entry_cost="spread_stop_max_bps" in ultra7,
+                               entry_context=portfolio_context.has_admission(context),
+                               exit_context=portfolio_context.has_exit(context))
                  for i, route in enumerate(ultra7["routes"])]
     if len({row["magic"] for row in slots}) != len(slots):
         raise ValueError("Há proprietários duplicados na carteira.")
@@ -619,6 +670,16 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
                                f'      stop=price-(buy?1:-1)*{inputs["InpStopPoints"]}*_Point;\n'
                                f'      target=price+(buy?1:-1)*{inputs["InpTargetPoints"]}*_Point;\n   }}')
     host = (_TEMPLATES / "UltraMarketPortfolio.mq5.tmpl").read_text(encoding="utf-8")
+    if ultra7 is not None and ultra7.get("schema") == champion_portfolio.SCHEMA:
+        for old, value in (('AccountInfoString(ACCOUNT_SERVER)!="MetaQuotes-Demo"', manifest["source"]["server"]),
+                           ('AccountInfoString(ACCOUNT_CURRENCY)!="USD"', manifest["account"]["currency"]),
+                           ('_Symbol!="EURUSD"', manifest["symbol"])):
+            host = _replace(host, old, old.split("!=", 1)[0] + '!="'+value+'"')
+        if (manifest["account"]["currency"] != "USD" or manifest["symbol"] != "EURUSD"
+                or manifest["source"]["server"] != "MetaQuotes-Demo"):
+            host = _replace(host, "      _Symbol!=", "      AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS)!=2 || _Symbol!=")
+        if manifest["account"]["currency"] != "USD":
+            execution["account_currency"] = manifest["account"]["currency"]
     if ultra7 is not None:
         policy = ultra_market_ultra7.native_policy(ultra7)
         path = PurePosixPath("ultra7_policy.mqh")
@@ -638,6 +699,8 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
                                     leverage=manifest["account"]["leverage"]))
         if "spread_stop_max_bps" in ultra7:
             execution["ultra7"]["spread_stop_max_bps"] = ultra7["spread_stop_max_bps"]
+        if "context_policy" in ultra7:
+            execution["ultra7"]["context_policy_sha256"] = digest(ultra7["context_policy"])
     if delivery:
         helpers, declarations, ticks = delivery
         includes = [helpers, *includes, *declarations]
@@ -666,7 +729,7 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
         entry_levels="\n".join(level_cases),
         includes="\n".join(includes), init="\n".join(init), ticks="\n".join(ticks),
         settlement="\n".join(settlement)))
-    return dict(manifest_hash=manifest["manifest_hash"], symbol="EURUSD", binding=binding, tester_model="4",
+    return dict(manifest_hash=manifest["manifest_hash"], symbol=manifest["symbol"], binding=binding, tester_model="4",
                 preset=preset, preset_sha256=preset["preset_sha256"], preset_version=preset["version"],
                 source_sha256=sources.files[destination.name], source_closure_sha256=closure,
                 source_files=sources.files, canonical_files=sources.originals, slots=slots, orders=True,
