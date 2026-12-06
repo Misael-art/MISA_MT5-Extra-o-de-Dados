@@ -97,6 +97,9 @@ def spread_stop_limit(value):
 
 
 def native_policy(plan):
+    from . import portfolio_context
+
+    context_code, context_trace = portfolio_context.native_policy(plan)
     hour_mask = sum(1 << h for h in plan["hours"])
     # Sem teto declarado (carteira de campeões), a admissão confere só a cotação; o Tester não veta spread.
     spread = ('   if(MathRound((tick.ask-tick.bid)/_Point)>Ultra7MaxSpread) return "ultra7:spread";'
@@ -137,7 +140,7 @@ string Ultra7Admission(const MqlTick &tick)
    }}
    return "";
 }}
-{cost_rule}
+{cost_rule}{context_code}
 void Ultra7SampleMargin()
 {{
    ultra7_max_margin=MathMax(ultra7_max_margin,AccountInfoDouble(ACCOUNT_MARGIN));
@@ -147,7 +150,7 @@ void Ultra7SampleMargin()
 void Ultra7PrintPolicy()
 {{
    PrintFormat("%sULTRA7_POLICY|%d|%u|%d|%I64d",UltraPrefix,(int)Ultra7FilterHours,Ultra7HourMask,
-               Ultra7MaxSpread,AccountInfoInteger(ACCOUNT_LEVERAGE));{cost_trace}
+               Ultra7MaxSpread,AccountInfoInteger(ACCOUNT_LEVERAGE));{cost_trace}{context_trace}
 }}
 
 void Ultra7PrintMargin()
@@ -169,6 +172,9 @@ def audit(bundle, rows, deals):
     cost_trace = [[str(spread_stop_max_bps)]] if spread_stop_max_bps is not None else []
     if rows.get("ULTRA7_COST", []) != cost_trace:
         errors.append("ultra7_spread_stop_policy")
+    context = policy.get("context_policy_sha256")
+    if rows.get("ULTRA7_CONTEXT", []) != ([[context]] if context else []):
+        errors.append("ultra7_context_policy")
     entries = [deal for deal in deals if deal["entry"] == "DEAL_ENTRY_IN"]
     if enabled and any(deal["msc"] // 3600000 % 24 not in policy["hours"] for deal in entries):
         errors.append("ultra7_entry_hours")

@@ -27,7 +27,7 @@ import pandas as pd
 from sqlalchemy import inspect, text
 
 from ..experiments.schema import digest
-from . import ultra_market, ultra_market_preset, ultra_market_ultra7
+from . import portfolio_context, ultra_market, ultra_market_preset, ultra_market_ultra7
 from .ultra_catalog import MARKET_NATIVE
 
 SCHEMA = "mt5x-carteira-campeoes/1"
@@ -131,7 +131,7 @@ def _apply_policy(routes, policy, deposit_cents, robots):
     return kept
 
 
-def freeze(report, variant="campeoes", policy=None, *, spread_stop_max_bps=None):
+def freeze(report, variant="campeoes", policy=None, *, spread_stop_max_bps=None, context_policy=None):
     """Rotas da carteira atual: Expert, timeframe e inputs efetivos de cada membro, na janela comum. Com `policy`
     (risk_policy.interpret), o risco e as paradas vêm da régua de risco."""
     if variant not in VARIANTS:
@@ -141,8 +141,9 @@ def freeze(report, variant="campeoes", policy=None, *, spread_stop_max_bps=None)
     members = portfolio["members"]
     if portfolio["status"] == "sem_carteira" or len(members) < 2:
         raise ValueError("A carteira precisa de pelo menos dois membros com preset para o passe nativo.")
-    if group["currency"] != "USD":
-        raise ValueError("A carteira nativa exige conta em USD, como a fita DEMO congelada.")
+    currency = group["currency"]
+    if not isinstance(currency, str) or not currency.isascii() or not currency.isalpha() or len(currency) != 3:
+        raise ValueError("A moeda da conta precisa estar declarada com um código de três letras.")
     options = {item["run_id"]: item for item in group["candidates"]}
     missing = sorted({options[run_id]["robot"] for run_id in members if _strategy(options[run_id]["robot"]) is None})
     if missing:
@@ -183,6 +184,17 @@ def freeze(report, variant="campeoes", policy=None, *, spread_stop_max_bps=None)
     if spread_stop_max_bps is not None:
         plan["spread_stop_max_bps"] = ultra_market_ultra7.spread_stop_limit(spread_stop_max_bps)
         plan["identity"] = digest({"portfolio_identity": plan["identity"], "spread_stop_max_bps": spread_stop_max_bps})
+    if currency != "USD":
+        plan["account_currency"] = currency
+    if context := portfolio_context.normalize(context_policy):
+        portfolio_context.check_routes(context, routes)
+        if context.get("pause_days"):
+            if policy is None:
+                raise ValueError("pause_days exige a régua de risco por Expert.")
+            for route in routes:
+                route["owner_rules"]["risk"]["pause_seconds"] = context["pause_days"] * 86400
+        plan["context_policy"] = context
+        plan["identity"] = digest({"portfolio_identity": plan["identity"], "context_policy": context})
     return dict(plan, plan_sha256=digest(plan))
 
 
@@ -192,13 +204,18 @@ def check_window(plan, manifest):
         raise ValueError("A fita deve ser do mesmo ativo e do relógio bruto do servidor MT5.")
     if (manifest["time"]["start_msc"], manifest["time"]["end_msc"]) != (plan["start_msc"], plan["end_msc"]):
         raise ValueError("A fita precisa cobrir exatamente a janela comum da matriz.")
-    if manifest["account"]["leverage"] != plan["leverage"] or manifest["account"]["currency"] != "USD":
+    if (manifest["account"]["leverage"] != plan["leverage"]
+            or manifest["account"]["currency"] != plan.get("account_currency", "USD")):
         raise ValueError("A conta DEMO da fita tem moeda ou alavancagem diferente da matriz.")
     if manifest["coverage"]["off_grid"]:
         raise ValueError("A fita contém preços fora da grade congelada do símbolo.")
     if "spread_stop_max_bps" in plan:
         ultra_market_ultra7.spread_stop_limit(plan["spread_stop_max_bps"])
     routes = plan["routes"]
+    context = portfolio_context.normalize(plan.get("context_policy"))
+    if context != plan.get("context_policy"):
+        raise ValueError("context_policy: política fora da forma congelada.")
+    portfolio_context.check_routes(context, routes)
     if (len(routes) < 2 or [route["magic"] for route in routes] != list(range(MAGIC_BASE, MAGIC_BASE + len(routes)))
             or any(float(route["risk_pct"]) > float(plan["cap_pct"]) for route in routes)):
         raise ValueError("Rotas, prioridades ou risco da carteira mudaram depois de congeladas.")
@@ -269,7 +286,7 @@ def frozen(path):
 
 
 def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes", private_root=None, plan=None,
-        policy=None, spread_stop_max_bps=None):
+        policy=None, spread_stop_max_bps=None, context_policy=None):
     """Roda o passe nativo na fita DEMO da janela comum e grava o resultado conciliado.
 
     Com `private_root`, o Tester roda numa cópia privada do terminal (como as sessões da campanha), sem depender
@@ -277,9 +294,10 @@ def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes
     """
     from ..robots.ultra_market_runner import run as run_native
 
-    if plan is not None and spread_stop_max_bps is not None:
-        raise ValueError("O limite de spread/stop pertence ao plano congelado.")
-    plan = plan if plan is not None else freeze(report, variant, policy, spread_stop_max_bps=spread_stop_max_bps)
+    if plan is not None and (spread_stop_max_bps is not None or context_policy is not None):
+        raise ValueError("O limite de spread/stop e o contexto pertencem ao plano congelado.")
+    plan = plan if plan is not None else freeze(report, variant, policy, spread_stop_max_bps=spread_stop_max_bps,
+                                                context_policy=context_policy)
     variant = plan.get("variant", variant)
     manifest = ultra_market.verify(snapshot)
     check_window(plan, manifest)
@@ -341,11 +359,16 @@ def _settle(db, plan, manifest_hash, receipt, output, variant, terminal, name="c
                   private_terminal=str(terminal) if terminal else None)
     if "spread_stop_max_bps" in plan:
         result["spread_stop_max_bps"] = plan["spread_stop_max_bps"]
+    if "context_policy" in plan:
+        result["context_policy_sha256"] = digest(plan["context_policy"])
+    if "account_currency" in plan:
+        result["currency"] = plan["account_currency"]
     measures = None
     if receipt["status"] in ultra_market_ultra7.ACCEPTED:
         if (receipt["manifest_hash"] != manifest_hash
                 or receipt["ultra7"]["plan_sha256"] != digest(plan) or receipt["ultra7"]["filter_hours"]
-                or receipt["ultra7"].get("spread_stop_max_bps") != plan.get("spread_stop_max_bps")):
+                or receipt["ultra7"].get("spread_stop_max_bps") != plan.get("spread_stop_max_bps")
+                or receipt["ultra7"].get("context_policy_sha256") != result.get("context_policy_sha256")):
             receipt = dict(receipt, status="diverged", reason="O recibo não corresponde ao plano ou à fita.")
         else:
             try:
