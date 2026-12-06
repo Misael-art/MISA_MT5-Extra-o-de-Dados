@@ -71,18 +71,18 @@ contrato permanecem os do controle.
   "max_attempts": 4,
   "variants": [
     {
-      "id": "sem-trailing",
+      "id": "sem-limite-de-tempo",
       "robot": "mql5:hdk_bbrsi",
       "symbols": ["EURUSD"],
       "timeframes": ["H4"],
-      "exits": {"trailing_atr": false}
+      "exits": {"time_exit": false}
     }
   ]
 }
 ```
 
-Confirme no catálogo do Expert que o trailing é configurável e está ativo
-no controle. Os braços também podem especificar `params`. Uma interação
+Confirme no catálogo que a saída por tempo é configurável e está ativa no
+controle da revisão instalada. Os braços também podem especificar `params`. Uma interação
 entre métodos ou parâmetros exige `hypothesis`. Use um novo valor em
 `campaign` para congelar outra revisão dos dados com a mesma seleção.
 
