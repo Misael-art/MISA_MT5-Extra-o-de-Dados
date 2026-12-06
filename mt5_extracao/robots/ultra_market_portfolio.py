@@ -745,7 +745,7 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
         entry_levels="\n".join(level_cases),
         includes="\n".join(includes), init="\n".join(init), ticks="\n".join(ticks),
         settlement="\n".join(settlement)))
-    return dict(manifest_hash=manifest["manifest_hash"], symbol=manifest["symbol"], binding=binding, tester_model="4",
+    return dict(manifest_hash=manifest["manifest_hash"], symbol=profile["market"]["symbol"], binding=binding, tester_model="4",
                 preset=preset, preset_sha256=preset["preset_sha256"], preset_version=preset["version"],
                 source_sha256=sources.files[destination.name], source_closure_sha256=closure,
                 source_files=sources.files, canonical_files=sources.originals, slots=slots, orders=True,
