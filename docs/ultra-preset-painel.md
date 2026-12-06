@@ -23,6 +23,17 @@ Os saldos são calculados com pesos fixos e os valores completos dos backtests. 
 
 O painel também cruza intervalos de posições encerradas dos testes individuais. Para o mesmo relógio registrado, mostra entradas sobrepostas e o pico de posições abertas simultaneamente. Uma posição que fecha no mesmo instante de uma nova abertura libera sua vaga nessa leitura.
 
+## Evidências do Laboratório
+
+Em **Estratégias → Evidências do Laboratório**, abra Procura ou Validação.
+O relatório usa a mesma campanha do gráfico e a carteira experimental para
+medir contexto em barras completas, spread histórico, entradas sobrepostas
+da mesma família e direção, cauda de perdas e contribuição das rotas de
+amostra reduzida. Métodos do preset otimizado mostram inputs e cobertura
+por operação. O spread de barra é aproximado e a razão em preço exige
+o ponto cadastrado do instrumento. Períodos com lacunas ficam visíveis
+como evidência ausente. A reserva fica fora dessa leitura.
+
 ## Teto de spread em relação ao stop da carteira
 
 Na janela da carteira, o campo opcional **Teto de spread/stop (bps)** atende

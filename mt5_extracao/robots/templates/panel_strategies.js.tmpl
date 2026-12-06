@@ -218,6 +218,107 @@
     return [card, asset];
   }
 
+  var SB_STUDY = {open: false, key: "", body: null};
+  var SB_PHASE_LABELS = {search: "Procura", validation: "Validação"};
+  var SB_COST_LABELS = {spread_points: "Spread em pontos", spread_stop: "Spread ÷ stop registrado",
+    spread_atr: "Spread ÷ ATR"};
+  function sbStudyTable(headers, rows) {
+    return el("table", {}, [
+      el("thead", {}, [el("tr", {}, headers.map(function (h) { return el("th", {scope: "col", text: h}); }))]),
+      el("tbody", {}, rows.map(function (row) {
+        return el("tr", {}, row.map(function (value) {
+          return el("td", {text: value == null ? "—" : String(value)});
+        }));
+      }))
+    ]);
+  }
+
+  function sbStudyFetch(D) {
+    var key = [D.symbol, D.robot].join("/");
+    SB_STUDY.key = key;
+    SB_STUDY.body = null;
+    api("GET", "/api/multimarket?symbol=" + encodeURIComponent(D.symbol) + "&robot=" + encodeURIComponent(D.robot))
+      .then(function (response) {
+        if (key !== SB_STUDY.key) return;
+        SB_STUDY.body = response.ok ? response.data : {state: "erro", note: "Evidência indisponível."};
+        if (state.view === "strategies" && SB_STUDY.open) render();
+      }).catch(function () {
+        if (key !== SB_STUDY.key) return;
+        SB_STUDY.body = {state: "erro", note: "O programa não respondeu à consulta de evidência."};
+        if (state.view === "strategies" && SB_STUDY.open) render();
+      });
+  }
+
+  function sbStudy(D) {
+    var key = [D.symbol, D.robot].join("/");
+    var panel = el("section", {"class": "card sb-section", "id": "mt5x-multimarket-study"});
+    var toggle = el("button", {type: "button", "class": "btn", "aria-expanded": String(SB_STUDY.open),
+                              text: "Evidências do Laboratório"});
+    toggle.addEventListener("click", function () {
+      SB_STUDY.open = !SB_STUDY.open;
+      if (SB_STUDY.open) sbStudyFetch(D);
+      render();
+    });
+    panel.appendChild(toggle);
+    if (!SB_STUDY.open) return panel;
+    if (key !== SB_STUDY.key) sbStudyFetch(D);
+    var study = SB_STUDY.body;
+    if (!study || study.state !== "pronto") {
+      panel.appendChild(el("p", {role: "status", text: study ? study.note : "Lendo os livros e as barras anteriores…"}));
+      return panel;
+    }
+    panel.appendChild(el("p", {text: study.symbol + " · " +
+      (study.session ? "Sessão " + study.session.join("–") : "Faixas por hora do livro") +
+      (study.volume_source ? " · “" + study.volume_source + "”" : "")}));
+    Object.keys(study.phase).forEach(function (stage) {
+      var phase = study.phase[stage], overlap = phase.exposure;
+      var section = el("details", {"data-study-phase": stage});
+      section.open = stage === "search";
+      section.appendChild(el("summary", {text: SB_PHASE_LABELS[stage] + " · " + phase.n + " operações"}));
+      section.appendChild(el("p", {text: overlap.overlapping_entries + " entradas sobrepostas na mesma família e direção · " +
+        overlap.tail_sessions_with_redundancy + " de " + overlap.tail_sessions + " dias da cauda com perdas agrupadas"}));
+      section.appendChild(el("h3", {text: "Regime e padrões antes da entrada"}));
+      section.appendChild(sbStudyTable(["Contexto", "Ocorrências", "Líquido"], phase.regimes.concat(phase.patterns).map(function (r) {
+        return [r.label, r.coverage == null ? r.n : r.n + " / " + r.coverage, sbSigned(r.net)];
+      })));
+      section.appendChild(el("h3", {text: "Custo de cotação e excursões do livro"}));
+      var quantities = Object.assign({}, phase.costs, phase.excursions);
+      ["spread_points", "spread_stop", "spread_atr"].forEach(function (id) {
+        if (!quantities[id]) quantities[id] = {n: 0};
+      });
+      section.appendChild(sbStudyTable(["Medida", "Amostra", "Mediana", "P90"], Object.keys(quantities).map(function (id) {
+        var q = quantities[id];
+        return [SB_COST_LABELS[id] || id.toUpperCase(), q.n, q.n ? num(q.median, 3) : null, q.n ? num(q.p90, 3) : null];
+      })));
+      if (phase.by_session.length) {
+        var hourly = el("details", {}, [el("summary", {text: "Distribuição de spread por horário ou sessão"}),
+          sbStudyTable(["Faixa", "Amostra", "Mediana (pts)", "P90 (pts)"], phase.by_session.map(function (item) {
+            var q = item.spread;
+            return [item.label, q.n, q.n ? num(q.median, 2) : null, q.n ? num(q.p90, 2) : null];
+          }))]);
+        section.appendChild(hourly);
+      }
+      panel.appendChild(section);
+    });
+    if (study.methods.length) {
+      panel.appendChild(el("h3", {text: "Métodos do preset otimizado"}));
+      panel.appendChild(sbStudyTable(["Método", "Capacidade", "Inputs efetivos", "Operações com registro"],
+        study.methods.map(function (item) { return [item.label, item.status + (item.reason ? " · " + item.reason : ""),
+          item.parameters.map(function (p) { return p.name + "=" + (p.value == null ? "—" : p.value); }).join(", "),
+          item.evidence_field ? item.recorded + " / " + item.n : "—"]; })));
+    }
+    if (study.marginal && study.marginal.arms.length) {
+      panel.appendChild(el("h3", {text: "Contribuição marginal no Ultra experimental"}));
+      panel.appendChild(sbStudyTable(["Rota", "Etapa", "Diferença líquida", "Diferença de operações"],
+        study.marginal.arms.flatMap(function (arm) { return Object.keys(arm.comparison).map(function (stage) {
+          var delta = arm.comparison[stage].delta;
+          return [arm.robot + " · " + arm.timeframe, SB_PHASE_LABELS[stage], sbSigned(delta.net), delta.n];
+        }); })));
+    }
+    study.limitations.forEach(function (line) { panel.appendChild(el("small", {"class": "sb-status", text: line})); });
+    return panel;
+  }
+
   function renderStrategies(root) {
     if (!LIVE) {
       root.appendChild(el("div", {"class": "card blank", text: "As visões de estratégia são calculadas pelo programa: abra o painel pelo botão Painel de resultados."}));
@@ -246,6 +347,7 @@
       groups.appendChild(el("section", {"class": "sb-group"}, [el("h2", {text: g[0]}), el("div", {"class": "sb-cards"}, cards.map(sbCard))]));
     });
     root.appendChild(groups);
+    root.appendChild(sbStudy(D));
     var modes = el("div", {"class": "sb-modes", role: "group", "aria-label": "Participação no crescimento"}, [el("span", {text: "Participação no crescimento:"})].concat(
       SB_MODES.map(function (m) {
         var b = el("button", {type: "button", "class": "btn" + (SB.mode === m[0] ? " primary" : ""), "aria-pressed": String(SB.mode === m[0]), text: m[1]});

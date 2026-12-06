@@ -155,6 +155,19 @@ class PanelApp:
         result = strategy_board.board(entry, robot, self._profiles.get, self._names)
         return dict(result, symbols=available, updating=updating)
 
+    def multimarket(self, symbol: Optional[str] = None, robot: Optional[str] = None) -> dict:
+        """Consulta o livro de estudo da mesma campanha carregada em Estratégias."""
+        from ..laboratory import multimarket_study
+        entry, _, _ = self._board_snapshot(symbol)
+        if entry.get("state") != "pronto":
+            return entry
+        robot = robot or entry["group"]["comparison"]["default_robot"]
+        try:
+            return multimarket_study.build(self.db, entry, robot, self._profiles.get)
+        except (ValueError, KeyError):
+            log.exception("Falha ao consultar evidências de %s", entry["symbol"])
+            return dict(state="erro", symbol=entry["symbol"], note="Não foi possível consultar a evidência da campanha.")
+
     def curation(self, symbol: Optional[str] = None, choice: Optional[str] = None, timeframe: str = "H4",
                  threshold: str = "2", holdout: str = "0", *, selected=(), anchor="close", native=()) -> dict:
         """Curadoria do ativo sobre o mesmo retrato da visão Estratégias (calcula o retrato se ainda não houver)."""
@@ -463,6 +476,8 @@ def _handler(app: PanelApp, port_of: Callable[[], int]):
                 self._send(200, app.matrix())
             elif url.path == "/api/strategies":
                 self._send(200, app.strategies((query.get("symbol") or [None])[0], (query.get("robot") or [None])[0]))
+            elif url.path == "/api/multimarket":
+                self._send(200, app.multimarket((query.get("symbol") or [None])[0], (query.get("robot") or [None])[0]))
             elif url.path == "/api/curation":
                 first = lambda name, default=None: (query.get(name) or [default])[0]
                 self._send(200, app.curation(first("symbol"), first("choice"), first("tf", "H4"),
