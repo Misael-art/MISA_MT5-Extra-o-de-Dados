@@ -98,6 +98,31 @@ def test_three_views_use_the_campaign_and_freeze_ultra_rules_before_the_reserve(
     assert [(r["weekday"], r["hour_start"]) for r in next_group["ultra"]["rules"]] == [(0, 8), (2, 12)]
 
 
+def test_experimental_marginal_uses_same_books_and_measures_displaced_routes(env):
+    days = ("2026-08-10", "2026-09-14", "2026-09-21")
+    leaders = [
+        ("mql5:alfa", "M1", _trades(days, 8, (20, 20)), {}),
+        ("mql5:beta", "H1", _trades(days, 8, (10, 10)), {}),
+    ]
+    extra = _trades(days, 8, (30,))
+    extra[-1]["pnl"] = -1_000
+    batch_id, (_, beta, gamma) = _publish(env, [*leaders, ("mql5:gama", "M5", extra, {})])
+    normal = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    detailed = campaign_presets.build(env.db, env.config, batch_id, "EURUSD", experimental_marginal=True)
+    default = normal["groups"][0]["experimental"]
+    studied = detailed["groups"][0]["experimental"]
+    assert "marginal" not in default
+    assert {key: value for key, value in studied.items() if key != "marginal"} == default
+    comparison = studied["marginal"]
+    assert not comparison["reserve_evaluated"] and not comparison["activation_authorized"]
+    arm, = comparison["arms"]
+    assert arm["run_id"] == gamma and beta in arm["without_members"]
+    assert set(arm["comparison"]) == {"search", "validation"}
+    for values in arm["comparison"].values():
+        assert values["with_route"]["n"] == values["without_route"]["n"] == 4
+        assert values["delta"]["net"] == 20  # 30 da rota nova menos 10 da rota que perde a vaga.
+
+
 def test_reads_effective_defaults_from_a_hashed_legacy_report_and_refuses_tampering(env, tmp_path):
     html = ("<tr><td>Inputs:</td><td>1. Risco=</td></tr>"
             "<tr><td></td><td>Risk=0.5</td></tr><tr><td></td><td>Comment=a&amp;b</td></tr>"

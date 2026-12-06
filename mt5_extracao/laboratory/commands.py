@@ -168,6 +168,8 @@ def add_parser(sub):
     presets.add_argument("--batch-id", help="campanha avulsa de Minha base")
     presets.add_argument("--symbol", required=True)
     presets.add_argument("--out", type=Path, help="JSON novo com o relatório (não sobrescreve)")
+    presets.add_argument("--experimental-marginal", action="store_true",
+                         help="compara a carteira experimental com e sem cada rota de amostra reduzida")
     presets.set_defaults(func=run)
     champions = actions.add_parser("champion-portfolio",
                                    help="passe nativo da carteira de campeões no Strategy Tester (DEMO, fita da janela comum)")
@@ -527,8 +529,9 @@ def run(args, ctx):
         from . import campaign_presets
         if bool(args.matrix) == bool(args.batch_id):
             raise ValueError("Informe --matrix ou --batch-id.")
-        result = (campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
-                  campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
+        build = campaign_presets.build_matrix if args.matrix else campaign_presets.build
+        result = build(ctx.db, ctx.config, args.matrix or args.batch_id, args.symbol,
+                       experimental_marginal=args.experimental_marginal)
         if args.out:
             campaign_presets.write(args.out, result)
     elif args.laboratory_action == "champion-portfolio":

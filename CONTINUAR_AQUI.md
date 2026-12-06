@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## 06/12/2026 — Contribuição marginal do experimental (LAB-MULTI-07)
+
+`laboratory campaign-presets --experimental-marginal` acrescenta braços
+pareados com e sem cada rota de amostra reduzida. Usa os livros existentes
+e relata o efeito da vaga disputada sobre resultado, amostra e queda na
+procura e na validação. O passe nativo pareado continua pendente. Dois
+testes focados passaram em Linux.
+[Consulta](docs/ultra-preset-painel.md#contribuição-marginal-no-ultra-experimental).
+
 ## 06/12/2026 — Retenção e cruzamentos na trajetória (LAB-MULTI-04)
 
 A consulta de preço em `trades trajectory` exibe pico anterior ao fill final,
