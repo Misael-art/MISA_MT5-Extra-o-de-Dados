@@ -131,7 +131,7 @@ def _apply_policy(routes, policy, deposit_cents, robots):
     return kept
 
 
-def freeze(report, variant="campeoes", policy=None):
+def freeze(report, variant="campeoes", policy=None, *, spread_stop_max_bps=None):
     """Rotas da carteira atual: Expert, timeframe e inputs efetivos de cada membro, na janela comum. Com `policy`
     (risk_policy.interpret), o risco e as paradas vêm da régua de risco."""
     if variant not in VARIANTS:
@@ -180,6 +180,9 @@ def freeze(report, variant="campeoes", policy=None):
         plan["risk_policy"] = policy
     elif portfolio.get("identity") not in (None, plan["identity"]):
         raise ValueError("A identidade da carteira diverge do relatório das visões; refaça o relatório.")
+    if spread_stop_max_bps is not None:
+        plan["spread_stop_max_bps"] = ultra_market_ultra7.spread_stop_limit(spread_stop_max_bps)
+        plan["identity"] = digest({"portfolio_identity": plan["identity"], "spread_stop_max_bps": spread_stop_max_bps})
     return dict(plan, plan_sha256=digest(plan))
 
 
@@ -193,6 +196,8 @@ def check_window(plan, manifest):
         raise ValueError("A conta DEMO da fita tem moeda ou alavancagem diferente da matriz.")
     if manifest["coverage"]["off_grid"]:
         raise ValueError("A fita contém preços fora da grade congelada do símbolo.")
+    if "spread_stop_max_bps" in plan:
+        ultra_market_ultra7.spread_stop_limit(plan["spread_stop_max_bps"])
     routes = plan["routes"]
     if (len(routes) < 2 or [route["magic"] for route in routes] != list(range(MAGIC_BASE, MAGIC_BASE + len(routes)))
             or any(float(route["risk_pct"]) > float(plan["cap_pct"]) for route in routes)):
@@ -258,11 +263,13 @@ def frozen(path):
     body = {key: value for key, value in plan.items() if key != "plan_sha256"}
     if plan.get("schema") != SCHEMA or digest(body) != plan.get("plan_sha256"):
         raise ValueError("O plano congelado não confere com a própria assinatura.")
+    if "spread_stop_max_bps" in plan:
+        ultra_market_ultra7.spread_stop_limit(plan["spread_stop_max_bps"])
     return plan
 
 
 def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes", private_root=None, plan=None,
-        policy=None):
+        policy=None, spread_stop_max_bps=None):
     """Roda o passe nativo na fita DEMO da janela comum e grava o resultado conciliado.
 
     Com `private_root`, o Tester roda numa cópia privada do terminal (como as sessões da campanha), sem depender
@@ -270,7 +277,9 @@ def run(config, db, snapshot, report, output, *, timeout=1800, variant="campeoes
     """
     from ..robots.ultra_market_runner import run as run_native
 
-    plan = plan if plan is not None else freeze(report, variant, policy)
+    if plan is not None and spread_stop_max_bps is not None:
+        raise ValueError("O limite de spread/stop pertence ao plano congelado.")
+    plan = plan if plan is not None else freeze(report, variant, policy, spread_stop_max_bps=spread_stop_max_bps)
     variant = plan.get("variant", variant)
     manifest = ultra_market.verify(snapshot)
     check_window(plan, manifest)
@@ -330,10 +339,13 @@ def _settle(db, plan, manifest_hash, receipt, output, variant, terminal, name="c
                   receipt_status=receipt["status"], receipt_path=receipt["receipt_path"],
                   study_net=plan["study"]["full"]["net"], result_path=str(output / name),
                   private_terminal=str(terminal) if terminal else None)
+    if "spread_stop_max_bps" in plan:
+        result["spread_stop_max_bps"] = plan["spread_stop_max_bps"]
     measures = None
     if receipt["status"] in ultra_market_ultra7.ACCEPTED:
         if (receipt["manifest_hash"] != manifest_hash
-                or receipt["ultra7"]["plan_sha256"] != digest(plan) or receipt["ultra7"]["filter_hours"]):
+                or receipt["ultra7"]["plan_sha256"] != digest(plan) or receipt["ultra7"]["filter_hours"]
+                or receipt["ultra7"].get("spread_stop_max_bps") != plan.get("spread_stop_max_bps")):
             receipt = dict(receipt, status="diverged", reason="O recibo não corresponde ao plano ou à fita.")
         else:
             try:

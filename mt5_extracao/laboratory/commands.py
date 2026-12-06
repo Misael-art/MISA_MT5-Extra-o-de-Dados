@@ -188,6 +188,8 @@ def add_parser(sub):
                            help="carteira de campeões ou Ultra experimental (inclui presets sem amostra mínima)")
     champions.add_argument("--risk-policy", action="store_true",
                            help="aplica a régua de risco gravada na aba Risco (risco e paradas por Expert e da carteira)")
+    champions.add_argument("--spread-stop-max-bps", type=int,
+                           help="teto de spread/stop para novas entradas (1000 bps = um décimo do stop); congele antes da avaliação")
     champions.set_defaults(func=run)
     actions.add_parser("pattern-sources", help="fontes locais para T13.4 com namespace da base").set_defaults(func=run)
     evaluations = actions.add_parser("pattern-evaluations", help="avaliações T13.4 persistidas, sem executar pesquisa")
@@ -533,6 +535,8 @@ def run(args, ctx):
         from . import campaign_presets, champion_portfolio
         if bool(args.matrix) == bool(args.batch_id):
             raise ValueError("Informe --matrix ou --batch-id.")
+        if args.spread_stop_max_bps is not None and (args.plan or args.conclude):
+            raise ValueError("Declare --spread-stop-max-bps ao criar o plano, antes do passe.")
         plan = champion_portfolio.frozen(args.plan) if args.plan else None
         report = None if plan is not None or args.conclude else (
             campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
@@ -554,12 +558,14 @@ def run(args, ctx):
                 policy = champion_portfolio.policy_for(ctx.db, report, args.variant)
                 if policy is None:
                     raise ValueError("Nenhuma régua de risco gravada: ajuste e grave na aba Risco.")
-            result = champion_portfolio.freeze(report, args.variant, policy)
+            result = champion_portfolio.freeze(report, args.variant, policy,
+                                               spread_stop_max_bps=args.spread_stop_max_bps)
             args.out.mkdir(parents=True, exist_ok=False, mode=0o700)
             campaign_presets.write(args.out / "carteira-plano.json", result)
         else:
             result = champion_portfolio.run(ctx.config, ctx.db, args.snapshot, report, args.out, timeout=args.timeout,
                                             variant=args.variant, private_root=args.private_root, plan=plan,
+                                            spread_stop_max_bps=args.spread_stop_max_bps,
                                             policy=(champion_portfolio.policy_for(ctx.db, report, args.variant)
                                                     if args.risk_policy and plan is None else None))
     elif args.laboratory_action == "sources":

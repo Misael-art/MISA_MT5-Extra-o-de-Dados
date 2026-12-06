@@ -64,6 +64,24 @@ def test_native_audit_distinguishes_entry_from_exit_and_reads_margin():
     assert "ultra7_margin" in ultra7.audit(bundle, defaultdict(list, ULTRA7_POLICY=rows["ULTRA7_POLICY"]), [entry])[1]
 
 
+def test_spread_stop_audit_requires_the_frozen_limit_and_records_the_veto():
+    policy = dict(filter_hours=False, hours=[], max_spread_points=0, leverage=100, spread_stop_max_bps=1250)
+    bundle = dict(ultra7=policy, window=dict(ticks=500))
+    code = ultra7.native_policy(policy)
+    assert "const int Ultra7SpreadStopMaxBps=1250;" in code
+    assert "(tick.ask-tick.bid)/stop_distance" in code
+    assert "buy ? price-sent_stop : sent_stop-price" in code
+    rows = defaultdict(list, ULTRA7_POLICY=[["0", "0", "0", "100"]], ULTRA7_MARGIN=[["0", "100", "500"]],
+                       ENTRY=[["ultra7:spread_stop"]])
+    assert ultra7.audit(bundle, rows, [])[1] == ["ultra7_spread_stop_policy"]
+    rows["ULTRA7_COST"] = [["1250"]]
+    result, errors = ultra7.audit(bundle, rows, [])
+    assert errors == []
+    assert result["vetoes"] == {"ultra7:spread_stop": 1}
+    rows["ULTRA7_COST"] = [["1251"]]
+    assert ultra7.audit(bundle, rows, [])[1] == ["ultra7_spread_stop_policy"]
+
+
 @pytest.mark.parametrize("diverged", [False, True])
 def test_pair_runs_the_same_binary_and_window_and_reports_signed_delta(tmp_path, monkeypatch, candidates, diverged):
     candidate, _ = candidates

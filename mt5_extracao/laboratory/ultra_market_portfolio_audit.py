@@ -19,7 +19,7 @@ _WIDTHS = {"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK":
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
            "PRESET": 5, "INPUTS": 3, "RAW": 14, "RATE": 7, "LOCAL": 8, "ROTATE": 6, "RECOVER": 4, "DELIVERY": 5,
-           "ULTRA7_POLICY": 4, "ULTRA7_MARGIN": 3,
+           "ULTRA7_POLICY": 4, "ULTRA7_MARGIN": 3, "ULTRA7_COST": 1,
            "FIT": 7}  # lote reduzido para caber na folga do orçamento: dono, msc, lote, lote final, riscos e folga
 
 

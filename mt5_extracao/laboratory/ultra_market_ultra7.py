@@ -90,11 +90,36 @@ def check_reserve(plan, manifest):
         raise ValueError("A reserva contém preços fora da grade congelada do símbolo.")
 
 
+def spread_stop_limit(value):
+    if type(value) is not int or not 1 <= value <= 10_000:
+        raise ValueError("Declare spread/stop em pontos-base inteiros entre 1 e 10.000.")
+    return value
+
+
 def native_policy(plan):
     hour_mask = sum(1 << h for h in plan["hours"])
     # Sem teto declarado (carteira de campeões), a admissão confere só a cotação; o Tester não veta spread.
     spread = ('   if(MathRound((tick.ask-tick.bid)/_Point)>Ultra7MaxSpread) return "ultra7:spread";'
               if plan["max_spread_points"] else "")
+    cost_rule, cost_trace = "", ""
+    if "spread_stop_max_bps" in plan:
+        limit = spread_stop_limit(plan["spread_stop_max_bps"])
+        cost_rule = f'''
+const int Ultra7SpreadStopMaxBps={limit};
+
+string Ultra7EntryCost(const MqlTick &tick,const bool buy,const double price,const double sent_stop)
+{{
+   if(!MathIsValidNumber(tick.bid) || !MathIsValidNumber(tick.ask) ||
+      tick.ask<tick.bid || tick.time_msc!=ultra_msc) return "ultra7:cotacao";
+   double stop_distance=buy ? price-sent_stop : sent_stop-price;
+   if(!MathIsValidNumber(stop_distance) || stop_distance<=0) return "ultra7:stop_sem_distancia";
+   double spread_ratio=(tick.ask-tick.bid)/stop_distance;
+   double ceiling=(double)Ultra7SpreadStopMaxBps/10000.0;
+   if(!MathIsValidNumber(spread_ratio) || spread_ratio>ceiling+1e-12) return "ultra7:spread_stop";
+   return "";
+}}
+'''
+        cost_trace = '\n   PrintFormat("%sULTRA7_COST|%d",UltraPrefix,Ultra7SpreadStopMaxBps);'
     return f'''input bool Ultra7FilterHours=false;
 const uint Ultra7HourMask={hour_mask};
 const int Ultra7MaxSpread={plan["max_spread_points"]};
@@ -112,7 +137,7 @@ string Ultra7Admission(const MqlTick &tick)
    }}
    return "";
 }}
-
+{cost_rule}
 void Ultra7SampleMargin()
 {{
    ultra7_max_margin=MathMax(ultra7_max_margin,AccountInfoDouble(ACCOUNT_MARGIN));
@@ -122,7 +147,7 @@ void Ultra7SampleMargin()
 void Ultra7PrintPolicy()
 {{
    PrintFormat("%sULTRA7_POLICY|%d|%u|%d|%I64d",UltraPrefix,(int)Ultra7FilterHours,Ultra7HourMask,
-               Ultra7MaxSpread,AccountInfoInteger(ACCOUNT_LEVERAGE));
+               Ultra7MaxSpread,AccountInfoInteger(ACCOUNT_LEVERAGE));{cost_trace}
 }}
 
 void Ultra7PrintMargin()
@@ -140,10 +165,16 @@ def audit(bundle, rows, deals):
     expected = [int(enabled), mask, policy["max_spread_points"], policy["leverage"]]
     if rows["ULTRA7_POLICY"] != [list(map(str, expected))]:
         errors.append("ultra7_policy")
+    spread_stop_max_bps = policy.get("spread_stop_max_bps")
+    cost_trace = [[str(spread_stop_max_bps)]] if spread_stop_max_bps is not None else []
+    if rows.get("ULTRA7_COST", []) != cost_trace:
+        errors.append("ultra7_spread_stop_policy")
     entries = [deal for deal in deals if deal["entry"] == "DEAL_ENTRY_IN"]
     if enabled and any(deal["msc"] // 3600000 % 24 not in policy["hours"] for deal in entries):
         errors.append("ultra7_entry_hours")
     vetoes = Counter(row[-1] for row in rows["ENTRY"] if row[-1].startswith("ultra7:"))
+    if spread_stop_max_bps is None and (vetoes["ultra7:spread_stop"] or vetoes["ultra7:stop_sem_distancia"]):
+        errors.append("ultra7_spread_stop_policy")
     if vetoes["ultra7:relogio"] or vetoes["ultra7:cotacao"] or (not enabled and vetoes["ultra7:horario"]):
         errors.append("ultra7_entry_clock_or_quote")
     peak, free = None, None

@@ -1,5 +1,16 @@
 # Retomar MT5X em um host limpo
 
+## 06/12/2026 — Teto de spread/stop na carteira (LAB-MULTI-01)
+
+O campo opcional está no diálogo da carteira de campeões e do Ultra
+experimental e na CLI `laboratory champion-portfolio --spread-stop-max-bps`.
+O limite declarado faz parte da identidade congelada e confirma-se pelo
+diário. Compra e venda usam a distância até o stop arredondado em preço,
+na mesma unidade do spread do tick. O plano sem limite preserva sua
+identidade anterior. Oito testes focados passaram em Linux no ambiente
+existente. O aceite em MetaEditor e Strategy Tester fica pendente.
+[Roadmap multimercado](docs/ROADMAP.md#laboratório-e-presets-multimercado--06122026).
+
 ## 06/12/2026 — Carregamento do Laboratório
 
 Os cartões aparecem a partir do livro conciliado, com o progresso de contextos restantes. A troca de
