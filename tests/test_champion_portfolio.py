@@ -73,6 +73,27 @@ def test_native_policy_without_spread_cap_checks_only_the_quote():
     assert "ultra7:spread" in ultra_market_ultra7.native_policy(dict(hours=[7], max_spread_points=21))
 
 
+@pytest.mark.parametrize("symbol", ["FUT-DEC", "FX.CROSS", "AÇÃO", "BTC-USD"])
+def test_spread_stop_is_optional_and_changes_the_frozen_portfolio_identity(env, tmp_path, symbol):
+    batch_id, _ = _champions(env)
+    report = campaign_presets.build(env.db, env.config, batch_id, "EURUSD")
+    report["asset"] = symbol
+    for variant in champions.VARIANTS:
+        report["groups"][0][champions.VARIANTS[variant]].pop("identity", None)
+        baseline = champions.freeze(report, variant)
+        chosen = champions.freeze(report, variant, spread_stop_max_bps=1250)
+        assert baseline == champions.freeze(report, variant, spread_stop_max_bps=None)
+        assert chosen["symbol"] == symbol and chosen["spread_stop_max_bps"] == 1250
+        assert chosen["routes"] == baseline["routes"] and "spread_stop_max_bps" not in baseline
+        assert chosen["identity"] != baseline["identity"] and chosen["plan_sha256"] != baseline["plan_sha256"]
+        path = tmp_path / "plano.json"
+        path.write_text(json.dumps(chosen), encoding="utf-8")
+        assert champions.frozen(path) == chosen
+        for bad in (False, 0, 1250.5, "1250", 10001):
+            with pytest.raises(ValueError, match="pontos-base"):
+                champions.freeze(report, variant, spread_stop_max_bps=bad)
+
+
 def _fake_native(plan, manifest, cash, status="portfolio_matches"):
     def run(config, snapshot, output, *, mode, timeout, ultra7, filter_hours, control):
         assert mode == "portfolio" and ultra7 == plan and filter_hours is False and control is None
@@ -274,7 +295,12 @@ def test_portfolio_bundle_sizes_the_lot_inside_the_budget_instead_of_refusing():
     assert guard.count("static bool BudgetRoom(") == 1 and guard.index("BudgetRoom(") < guard.index("bool ReserveRequest(")
     risk = portfolio._step_down_lot((include / portfolio._RISK).read_text(encoding="utf-8-sig"))
     assert "while(final_risk>budget" in risk and risk.count('reason="lote final excede o risco autorizado pelo preset"') == 1
-    engine = portfolio._engine((include / portfolio._ENGINE).read_text(encoding="utf-8-sig"), 3)
+    canonical = (include / portfolio._ENGINE).read_text(encoding="utf-8-sig")
+    engine = portfolio._engine(canonical, 3)
+    filtered = portfolio._engine(canonical, 3, entry_cost=True)
+    assert "Ultra7EntryCost" not in engine
+    assert filtered.index("double sent_stop = UltraSentStop(stop);") < filtered.index("Ultra7EntryCost(tick,buy,price,sent_stop)")
+    assert filtered.index("Ultra7EntryCost(tick,buy,price,sent_stop)") < filtered.index("g_risk.CalcLot(_Symbol")
     assert engine.count("UltraFitLot(owner_3, InpMagicNumber, type, price, sent_stop, lot, risk_money);") == 1
     # O risco do lote é medido com o stop arredondado que o executor envia, não com o stop cru do sinal.
     assert "g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason)" in engine

@@ -47,7 +47,7 @@ def _replace(source, old, new):
     return source.replace(old, new)
 
 
-def _engine(source, index, local_risk=False, timeframe=None):
+def _engine(source, index, local_risk=False, timeframe=None, *, entry_cost=False):
     admission = "   if(reason==\"\") reason=Ultra7Admission(tick);\n" if timeframe else ""
     if timeframe:
         if source.count("PERIOD_CURRENT") != 3:
@@ -95,6 +95,10 @@ def _engine(source, index, local_risk=False, timeframe=None):
                           "   string reason = g_risk.BlockReason();\n   if(reason==\"\") reason=individual;")
     for old, new in patches:
         source = _replace(source, old, new)
+    if entry_cost:
+        source = _replace(source, "      if(g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))",
+                          "      reason=Ultra7EntryCost(tick,buy,price,sent_stop);\n"
+                          '      if(reason=="" && g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))')
     return source
 
 
@@ -279,7 +283,7 @@ class _Sources:
             self.write(installed, self.includes(source, relative, installed))
         return installed
 
-    def owner(self, index, key, pattern, edits, frozen, *, portable=False, rule=None, route=None):
+    def owner(self, index, key, pattern, edits, frozen, *, portable=False, rule=None, route=None, entry_cost=False):
         origin = PurePosixPath(f"Experts/HADOUKEN/Estrategias/HDK_{MARKET_NATIVE.get(key, 'Pattern')}.mq5")
         if key == "s09_reference":
             origin = PurePosixPath("Experts/HADOUKEN/Estrategias/HDK_S09_Referencia.mq5")
@@ -357,7 +361,8 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
 }
 """
         self.write(observation, _qualified(obs, index))
-        engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index, bool(rule and rule.get("risk")), timeframe)
+        engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index,
+                              bool(rule and rule.get("risk")), timeframe, entry_cost=entry_cost)
         self.write(engine, _qualified(self.includes(engine_text, _ENGINE, engine), index))
         slot = PurePosixPath(f"owner_{index}.mqh")
         if key == "vwap_bands":
@@ -488,7 +493,8 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
                            rule=owner_rules.get(key)) for i, key in enumerate(keys)]
     if ultra7 is not None:
         # A régua de risco leva a parada individual de cada Expert como regra local da rota.
-        slots = [sources.owner(i, route["strategy"], None, {}, None, route=route, rule=route.get("owner_rules"))
+        slots = [sources.owner(i, route["strategy"], None, {}, None, route=route,
+                               rule=route.get("owner_rules"), entry_cost="spread_stop_max_bps" in ultra7)
                  for i, route in enumerate(ultra7["routes"])]
     if len({row["magic"] for row in slots}) != len(slots):
         raise ValueError("Há proprietários duplicados na carteira.")
@@ -630,6 +636,8 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
                                     max_spread_points=ultra7["max_spread_points"], plan_sha256=digest(ultra7),
                                     deposit_cents=ultra7.get("deposit_cents", 100000),
                                     leverage=manifest["account"]["leverage"]))
+        if "spread_stop_max_bps" in ultra7:
+            execution["ultra7"]["spread_stop_max_bps"] = ultra7["spread_stop_max_bps"]
     if delivery:
         helpers, declarations, ticks = delivery
         includes = [helpers, *includes, *declarations]

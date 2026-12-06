@@ -446,6 +446,11 @@ def open_champions(panel, source, symbol):
     note = ttk.Label(body, text="", wraplength=520, justify=tk.LEFT)
     note.pack(anchor="w", pady=8)
     state = dict(report=None, confirmation=None)
+    cost = ttk.Frame(body)
+    cost.pack(anchor="w", pady=(0, 4))
+    ttk.Label(cost, text="Teto de spread/stop (bps, opcional)").pack(side=tk.LEFT, padx=(0, 6))
+    spread_stop = ttk.Entry(cost, width=8)
+    spread_stop.pack(side=tk.LEFT)
 
     def build():
         if source.startswith("matrix:"):
@@ -501,15 +506,22 @@ def open_champions(panel, source, symbol):
         webbrowser.open((page if page.is_file() else receipt.with_name("report.htm")).as_uri())
 
     def run():
+        value = spread_stop.get().strip()
+        variant = variants[choice.get()]
+        try:
+            plan = champion_portfolio.freeze(state["report"], variant,
+                                               spread_stop_max_bps=int(value) if value else None)
+        except ValueError as problem:
+            note.configure(text=str(problem) if not value or value.isdecimal()
+                           else "Informe um número inteiro de pontos-base, entre 1 e 10.000.")
+            return
         snapshot = filedialog.askdirectory(parent=window, title="Escolher a fita DEMO da janela comum")
         if not snapshot:
             return
         output = filedialog.askdirectory(parent=window, title="Salvar o passe da carteira em")
         if not output:
             return
-        variant = variants[choice.get()]
         target = Path(output) / f"carteira-{variant}-{uuid4().hex[:12]}"
-        report = state["report"]
 
         def finished(result, error):
             if not window.winfo_exists():
@@ -520,7 +532,7 @@ def open_champions(panel, source, symbol):
 
         run_button.configure(state="disabled")
         note.configure(text="Rodando a carteira no Strategy Tester (conta DEMO, um passe)…")
-        panel.ui.run_bg(lambda: champion_portfolio.run(config, db, snapshot, report, target, variant=variant,
+        panel.ui.run_bg(lambda: champion_portfolio.run(config, db, snapshot, None, target, plan=plan,
                                                        timeout=6 * 3600), finished)
 
     run_button = ttk.Button(body, text="Rodar a carteira no Tester…", state="disabled", command=run)

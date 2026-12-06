@@ -23,6 +23,20 @@ Os saldos são calculados com pesos fixos e os valores completos dos backtests. 
 
 O painel também cruza intervalos de posições encerradas dos testes individuais. Para o mesmo relógio registrado, mostra entradas sobrepostas e o pico de posições abertas simultaneamente. Uma posição que fecha no mesmo instante de uma nova abertura libera sua vaga nessa leitura.
 
+## Teto de spread em relação ao stop da carteira
+
+Na janela da carteira, o campo opcional **Teto de spread/stop (bps)** atende
+tanto a carteira de campeões quanto o Ultra experimental. Na CLI
+`laboratory champion-portfolio`, a opção equivalente é `--spread-stop-max-bps`
+(1000 significa 10% da distância do stop). Deixe o campo vazio para usar o
+plano padrão. Declare o valor antes de avaliar uma hipótese.
+
+No passe, o Expert usa bid, ask e a distância até o stop arredondado à grade
+do instrumento antes do cálculo de lote. O plano congelado e o recibo
+identificam o valor, e o diário informa as recusas dessa política. A unidade é
+a mesma em mercados com preços e escalas diferentes. Cada passe continua
+sujeito ao contrato de conta, instrumento e fonte do executor nativo.
+
 ## Backtest conjunto do Ultra Preset no EURUSD
 
 O Laboratório recebe o JSON do painel e busca na base os 14 testes nativos que sustentam o perfil. Cada gatilho tem uma identidade por **ativo × tempo gráfico × estratégia**. A tabela fixa também dá a prioridade dentro de cada tempo gráfico. Os tempos são avaliados na ordem da tabela quando vários gatilhos disputam o mesmo saldo no mesmo tick.
