@@ -116,3 +116,45 @@ mt5x laboratory ultra-market-ultra7 \
 Use o perfil portátil autorizado da MetaQuotes-Demo e a mesma base que contém os testes exportados. A consulta de ticks para preparar uma reserva usa `mt5x laboratory ultra-market-capture`. O comando pareado tem acesso exclusivo ao Tester durante cada passe. O Expert exige que o ambiente esteja em modo Tester com conta hedge DEMO da MetaQuotes.
 
 O diretório novo guarda `ultra7-policy.json`, os recibos e relatórios originais do Strategy Tester e `comparativo.json`. O comparativo verifica a fita, a política, o binário, o saldo, a alavancagem e a janela. Mostra o retorno líquido por passe, a queda relativa máxima de patrimônio, o pico de posições simultâneas, o pico de margem usada, a menor margem livre observada, e as entradas executadas e recusadas por motivo e gatilho. A diferença é sempre **com filtro menos sem filtro**. O relatório confirma a comparação do período, e a decisão de aprovação econômica continua sendo uma etapa separada. A projeção de pesos fixos e a execução com uma conta comum têm resultados próprios.
+
+## Calibração e comparação de trajetórias
+
+`laboratory trajectory-prepare` lê um passe de treino conciliado e sua fita
+congelada. Para cada Expert e timeframe, mede duração, líquido, avanço e
+recuo máximos em múltiplos da distância até o stop inicial, minutos até os
+extremos e cruzamentos da entrada. As referências mostram médias, medianas
+e amostras para todas as operações, ganhos e perdas. Usa Bid em compras e
+Ask em vendas. Os extremos e cruzamentos usam apenas ticks estritamente
+entre os fills. Posições com entradas múltiplas ficam sem métricas de caminho.
+
+Escolha `giveback` para estudar devolução ou `duration` para estudar um teto
+de duração. A média geral da rota na janela de treino define a referência.
+`--scale-bps` declara a fração da referência, `--min-trades` fixa a amostra
+mínima da métrica e `--giveback-bps` declara a parte do avanço que pode ser
+devolvida após o disparo. Rota sem amostra fica com a gestão do controle.
+As demais métricas permanecem no diagnóstico. Uma janela posterior explícita
+e o mesmo contexto de mercado qualificam o par para medição. A preparação
+lê somente o manifesto da avaliação, sem abrir suas cotações.
+
+```sh
+mt5x laboratory trajectory-prepare --training-pass passe-gravado \
+  --training fita-treino --evaluation fita-posterior --out estudo \
+  --rule giveback --min-trades 30 --scale-bps 10000 --giveback-bps 5000
+mt5x laboratory champion-portfolio --plan estudo/controle.json \
+  --snapshot fita-posterior --out passe-controle
+mt5x laboratory champion-portfolio --plan estudo/candidato.json \
+  --snapshot fita-posterior --out passe-candidato
+mt5x laboratory trajectory-compare --study estudo/estudo.json \
+  --evaluation fita-posterior --control-pass passe-controle \
+  --candidate-pass passe-candidato --out comparativo.json
+```
+
+Os números acima ilustram a sintaxe. Congele os critérios do estudo antes
+da avaliação. O relatório mede diferença de líquido, fator de lucro por
+posição fechada, ganhos e perdas brutos, custos, drawdown de patrimônio,
+margem, entradas e lotes executados nos dois sentidos. O volume financeiro
+é o nocional bruto na moeda da cotação quando o modo do contrato permite
+`preço × tamanho do contrato × lotes`. Em modos sem conversão comprovada,
+o relatório conserva lotes e deixa o nocional ausente. O estudo não registra
+confirmação operacional da carteira. O aceite por instrumento, modo de
+conta e a reserva independente seguem os gates existentes.

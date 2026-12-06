@@ -1,4 +1,6 @@
 """Filtro opcional de admissão e saídas declaradas para o passe nativo de carteira."""
+import re
+
 from .. import combo_book
 from ..experiments.schema import digest
 
@@ -18,7 +20,8 @@ def _fields(value, expected, field, *, optional=False):
 def normalize(value):
     if value is None:
         return None
-    value = _fields(value, {"family_per_side", "regime", "hours", "session", "max_minutes", "giveback", "pause_days"}, "context_policy",
+    value = _fields(value, {"family_per_side", "regime", "hours", "session", "max_minutes", "giveback", "pause_days",
+                            "trajectory"}, "context_policy",
                     optional=True)
     policy = {}
     if "family_per_side" in value:
@@ -50,12 +53,49 @@ def normalize(value):
     if "max_minutes" in value:
         policy["max_minutes"] = _integer(value["max_minutes"], 1, 525600, "max_minutes")
     if "giveback" in value:
-        rule = _fields(value["giveback"], {"trigger_r_bps", "fraction_bps"}, "giveback")
-        policy["giveback"] = dict(trigger_r_bps=_integer(rule["trigger_r_bps"], 1, 1000000, "giveback.trigger_r_bps"),
-                                  fraction_bps=_integer(rule["fraction_bps"], 1, 10000, "giveback.fraction_bps"))
+        policy["giveback"] = _giveback(value["giveback"])
+    if "trajectory" in value:
+        policy["trajectory"] = _trajectory(value["trajectory"])
+        if any(set(rule) & policy.keys() for rule in policy["trajectory"]["routes"].values()):
+            raise ValueError("Trajetória: a regra calibrada conflita com uma regra global de saída.")
     if "pause_days" in value:
         policy["pause_days"] = _integer(value["pause_days"], 1, 60, "pause_days")
     return policy or None
+
+
+def _giveback(value):
+    rule = _fields(value, {"trigger_r_bps", "fraction_bps"}, "giveback")
+    return dict(trigger_r_bps=_integer(rule["trigger_r_bps"], 1, 1000000, "giveback.trigger_r_bps"),
+                fraction_bps=_integer(rule["fraction_bps"], 1, 10000, "giveback.fraction_bps"))
+
+
+def trajectory_binding(value):
+    value = _fields(value, {"calibration_sha256", "evaluation_manifest_sha256", "training_end_msc"}, "trajectory")
+    for key in ("calibration_sha256", "evaluation_manifest_sha256"):
+        if not isinstance(value[key], str) or not re.fullmatch(r"[0-9a-f]{64}", value[key]):
+            raise ValueError(f"trajectory.{key}: identidade SHA-256 inválida.")
+    _integer(value["training_end_msc"], 1, 2**63 - 1, "trajectory.training_end_msc")
+    return value
+
+
+def _trajectory(value):
+    if not isinstance(value, dict):
+        raise ValueError("Trajetória: informe a identidade do treino e as rotas calibradas.")
+    binding = trajectory_binding({key: item for key, item in value.items() if key != "routes"})
+    raw = value.get("routes")
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("Trajetória: informe pelo menos uma rota calibrada.")
+    routes = {}
+    for run_id, rule in raw.items():
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("Trajetória: identificador de rota inválido.")
+        if isinstance(rule, dict) and set(rule) == {"giveback"}:
+            routes[run_id] = {"giveback": _giveback(rule["giveback"])}
+        elif isinstance(rule, dict) and set(rule) == {"max_minutes"}:
+            routes[run_id] = {"max_minutes": _integer(rule["max_minutes"], 1, 525600, "trajectory.max_minutes")}
+        else:
+            raise ValueError("Trajetória: cada rota aceita uma política de devolução ou duração.")
+    return dict(binding, routes=routes)
 
 
 def family(strategy):
@@ -63,6 +103,9 @@ def family(strategy):
 
 
 def check_routes(policy, routes):
+    trajectory = (policy or {}).get("trajectory")
+    if trajectory and set(trajectory["routes"]) - {route["run_id"] for route in routes}:
+        raise ValueError("Trajetória: a referência contém uma rota fora do plano.")
     if policy and "regime" in policy:
         unclassified = sorted({route["strategy"] for route in routes if not family(route["strategy"])})
         if unclassified:
@@ -74,7 +117,8 @@ def has_admission(policy):
 
 
 def has_exit(policy):
-    return bool(policy and ("max_minutes" in policy or "giveback" in policy or policy.get("session", {}).get("flatten")))
+    return bool(policy and ({"max_minutes", "giveback", "trajectory"} & policy.keys()
+                            or policy.get("session", {}).get("flatten")))
 
 
 def native_policy(plan):
@@ -86,7 +130,7 @@ def native_policy(plan):
     if has_admission(policy):
         parts.append(_admission(policy, plan["routes"]))
     if has_exit(policy):
-        parts.append(_exits(policy, len(plan["routes"])))
+        parts.append(_exits(policy, plan["routes"]))
     return "".join(parts), f'\n   Print(UltraPrefix,"ULTRA7_CONTEXT|{digest(policy)}");'
 
 
@@ -145,8 +189,13 @@ string UltraContextAdmission(const long magic,const bool buy,const double &high[
 
 def _exits(policy, routes):
     checks = ""
+    calibrated = policy.get("trajectory", {}).get("routes", {})
+    calibrated_rules = [calibrated.get(route["run_id"], {}) for route in routes] if calibrated else []
     if policy.get("max_minutes"):
         checks += f'   if(ultra_msc-opened>={policy["max_minutes"]}*60000L) return "contexto:tempo";\n'
+    for index, rule in enumerate(calibrated_rules):
+        if duration := rule.get("max_minutes"):
+            checks += f'   if(slot=={index} && ultra_msc-opened>={duration}*60000L) return "contexto:tempo";\n'
     session = policy.get("session")
     if session and session["flatten"]:
         start, end = session["start_minute"], session["end_minute"]
@@ -155,10 +204,13 @@ def _exits(policy, routes):
    if(ultra_msc>=day+{end}*60000L) return "contexto:sessao";
 '''
     state = ""
-    if rule := policy.get("giveback"):
+    giveback = policy.get("giveback")
+    route_giveback = [rule.get("giveback", {}) for rule in calibrated_rules]
+    if giveback or any(route_giveback):
+        size = len(routes)
         state = f'''
-long UltraPathPosition[{routes}];
-double UltraPathRisk[{routes}],UltraPathPeak[{routes}];
+long UltraPathPosition[{size}];
+double UltraPathRisk[{size}],UltraPathPeak[{size}];
 
 double UltraInitialPriceRisk(const long identifier,const long magic,const int dir)
 {{
@@ -176,8 +228,17 @@ double UltraInitialPriceRisk(const long identifier,const long magic,const int di
 }}
 '''
         checks += f'''   long identifier=PositionGetInteger(POSITION_IDENTIFIER);
-   if(identifier<=0 || slot<0 || slot>={routes}) return "";
-   double entry=PositionGetDouble(POSITION_PRICE_OPEN);
+   if(identifier<=0 || slot<0 || slot>={size}) return "";
+'''
+        if route_giveback and not giveback:
+            triggers = ",".join(str(rule.get("trigger_r_bps", 0)) for rule in route_giveback)
+            fractions = ",".join(str(rule.get("fraction_bps", 0)) for rule in route_giveback)
+            state += (f"const int UltraPathTrigger[{size}]={{{triggers}}};\n"
+                      f"const int UltraPathFraction[{size}]={{{fractions}}};\n")
+            checks += '   if(UltraPathTrigger[slot]==0) return "";\n'
+        trigger = str(giveback["trigger_r_bps"]) if giveback else "UltraPathTrigger[slot]"
+        fraction = str(giveback["fraction_bps"]) if giveback else "UltraPathFraction[slot]"
+        checks += f'''   double entry=PositionGetDouble(POSITION_PRICE_OPEN);
    if(UltraPathPosition[slot]!=identifier)
    {{
       UltraPathPosition[slot]=identifier;
@@ -190,8 +251,8 @@ double UltraInitialPriceRisk(const long identifier,const long magic,const int di
    double advanced=dir*((dir>0 ? tick.bid : tick.ask)-entry),risk=UltraPathRisk[slot];
    UltraPathPeak[slot]=MathMax(UltraPathPeak[slot],advanced);
    double peak=UltraPathPeak[slot];
-   if(risk>0 && peak>=risk*{rule["trigger_r_bps"]}/10000.0 &&
-      advanced<=peak*(10000-{rule["fraction_bps"]})/10000.0) return "contexto:devolucao";
+   if(risk>0 && peak>=risk*{trigger}/10000.0 &&
+      advanced<=peak*(10000-{fraction})/10000.0) return "contexto:devolucao";
 '''
     return state + f'''
 string UltraContextExit(const int slot,const ulong ticket,const long magic,const int dir)
