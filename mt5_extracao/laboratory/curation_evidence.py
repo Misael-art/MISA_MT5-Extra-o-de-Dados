@@ -9,6 +9,8 @@ STAGES = ("search", "validation")
 COHORTS = ("closed", "active", "all")
 COLLINEAR_LIMIT = 0.85
 COLLINEAR_MIN = 20
+OPERATION_METRICS = ("duration_min", "pnl", "pre_mfe", "pre_mae", "mfe_min", "mae_min", "entry_crosses")
+MINUTE_NS = 60_000_000_000
 # Evita destacar como confluência condições que são a mesma medida espelhada.
 COMPLEMENTS = {frozenset(("body", "wick"))}
 
@@ -164,7 +166,54 @@ def _excursions(trade, prices, left, right, direction, entry, exit_):
     return mae if mae is not None else max(0, -moves.min()), mfe if mfe is not None else max(0, moves.max()), basis
 
 
-def operations(trades, index, entry_atr, prior_time, stages, period, visible_end, m1, point):
+def _operation_path(trade, times, prices, closes, direction, entry, point):
+    """Extremos do M1 completo e trocas de lado observadas nos fechamentos."""
+    fields = dict.fromkeys(OPERATION_METRICS[2:])
+    observed = dict(fields, path_bars=0, path_side=None)
+    if prices is None or entry is None or trade.right <= trade.left:
+        return observed
+    start = trade.entry_time.value
+    window = prices[trade.left:trade.right]
+    t = times[trade.left:trade.right]
+    valid = np.isfinite(window).all(axis=1) & (window[:, 0] <= window[:, 1])
+    if not valid.any():
+        return observed
+    observed.update(path_bars=int(valid.sum()), path_side="bid" if direction == 1 else "ask_estimado")
+    favorable, adverse = (1, 0) if direction == 1 else (0, 1)
+    for i, key, time_key, sign in ((favorable, "pre_mfe", "mfe_min", 1), (adverse, "pre_mae", "mae_min", -1)):
+        movement = direction * (window[:, i] - entry)
+        j = int(np.argmax(np.where(valid, movement * sign, -np.inf)))
+        observed[key] = float(sign * max(0, movement[j] * sign))
+        if observed[key] != 0:
+            # O ponto central é usado no gráfico de médias. A faixa original é de um minuto.
+            observed[time_key] = float((t[j] - start) / MINUTE_NS + .5)
+    close = closes[trade.left:trade.right]
+    valid_close = valid & np.isfinite(close) & (t + MINUTE_NS < trade.exit_time.value)
+    if not valid_close.any():
+        return observed
+    tolerance = point * .01 if point else 8 * np.finfo(float).eps * abs(entry)
+    signed = np.sign(close - entry)
+    non_touch = np.flatnonzero(valid_close & (np.abs(close - entry) > tolerance))
+    # Um toque mantém o último lado. Lacunas ou valores inválidos interrompem a sequência.
+    segments = np.r_[0, np.cumsum((np.diff(t) != MINUTE_NS) | ~valid_close[:-1] | ~valid_close[1:])]
+    observed["entry_crosses"] = int(np.count_nonzero(
+        (np.diff(signed[non_touch]) != 0) & (np.diff(segments[non_touch]) == 0)))
+    return observed
+
+
+def operation_references(operations):
+    """Referência fixa por operação comparável. Reserva sempre fora das médias."""
+    sample = [op for op in operations if op["entry_sample"]]
+    stats = {}
+    for key in OPERATION_METRICS:
+        values = [op[key] for op in sample if op.get(key) is not None]
+        stats[key] = dict(mean=math.fsum(values) / len(values) if values else None, n=len(values))
+    pnl = [op["pnl"] for op in sample]
+    stats["pnl"].update(gains=sum(v > 0 for v in pnl), losses=sum(v < 0 for v in pnl))
+    return stats
+
+
+def operations(trades, index, entry_atr, prior_time, stages, period, visible_end, m1, point, *, trade_metrics=False):
     """Operações fechadas e marcadores; anteriores à entrada usam somente o último candle completo."""
     if not len(index):
         return []
@@ -175,6 +224,12 @@ def operations(trades, index, entry_atr, prior_time, stages, period, visible_end
                               left=m1.index.searchsorted(closed.entry_time.dt.ceil("min")),
                               right=m1.index.searchsorted(closed.exit_time.dt.floor("min"))).sort_values("exit_time")
     envelopes = {side: _envelope(m1, side, point) for side in (1, -1)}
+    if trade_metrics:
+        times = m1.index.as_unit("ns").asi8
+        close = m1["close"].to_numpy(dtype=float)
+        ask = (close + m1["spread"].where(m1["spread"] >= 0).to_numpy(dtype=float) * point
+               if envelopes[-1] is not None else None)
+        closes = {1: close, -1: ask}
     pre_index = index.get_indexer(prior_time)
     result = []
     for trade in quantized.itertuples():
@@ -193,7 +248,7 @@ def operations(trades, index, entry_atr, prior_time, stages, period, visible_end
         direction = int(direction) if pd.notna(direction) and direction in (1, -1) else None
         mae, mfe, basis = _excursions(trade, envelopes.get(direction), trade.left, trade.right,
                                      direction, entry_price, exit_price)
-        result.append(dict(run_id=trade.run_id, entry_time=trade.entry_time.isoformat() if i >= 0 else None,
+        operation = dict(run_id=trade.run_id, entry_time=trade.entry_time.isoformat() if i >= 0 else None,
                            exit_time=trade.exit_time.isoformat(), entry=i if i >= 0 else None, exit=j,
                            previous=prev, panel_ready=bool(panel_ready), entry_same_stage=bool(same_stage),
                            entry_sample=bool(entry_sample), eligible=bool(entry_sample and panel_ready),
@@ -201,5 +256,14 @@ def operations(trades, index, entry_atr, prior_time, stages, period, visible_end
                            entry_price=entry_price, exit_price=exit_price,
                            mae=mae, mfe=mfe,
                            mae_atr=mae / atr if atr and mae is not None else None,
-                           mfe_atr=mfe / atr if atr and mfe is not None else None))
+                           mfe_atr=mfe / atr if atr and mfe is not None else None)
+        if trade_metrics:
+            operation.update(
+                seq=int(trade.seq),
+                lots=_number(getattr(trade, "volume", None)),
+                duration_min=(trade.exit_time - trade.entry_time).total_seconds() / 60
+                if pd.notna(trade.entry_time) and trade.entry_time <= trade.exit_time else None)
+            operation.update(_operation_path(trade, times, envelopes.get(direction), closes.get(direction),
+                                             direction, entry_price, point))
+        result.append(operation)
     return result

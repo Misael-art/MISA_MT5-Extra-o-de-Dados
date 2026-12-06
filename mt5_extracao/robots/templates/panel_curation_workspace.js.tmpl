@@ -213,6 +213,7 @@
     var favorites = el("div", {"class": "cu-study-favorites", role: "group", "aria-label": "Estudos favoritos"});
     var tree = el("details", {"class": "cu-study-tree"}, [el("summary", {text: "Árvore de estudos"})]);
     var treeList = el("ul", {"aria-label": "Estudos no gráfico"});
+    var operationControls = hasPrice ? cuOperationControls(D, view, draw) : null;
     tree.appendChild(treeList);
     tree.open = state.treeOpen;
     tree.addEventListener("toggle", function () { state.treeOpen = tree.open; });
@@ -472,6 +473,7 @@
         else {
           CU.pin = CU.pin == null ? (chart.current() ?? Math.floor(view.start)) : null;
           chart.inspect(CU.pin);
+          if (trackOperation(CU.pin)) draw();
         }
       } else if (key === "+" || key === "=" || key === "-" || key === "_") {
         event.preventDefault(); zoom(key === "-" || key === "_" ? 1.25 : .8, .5);
@@ -479,9 +481,11 @@
         event.preventDefault();
         if (CU.pin != null && state.mode === "cross") {
           CU.pin = cuClamp(CU.pin + (key === "ArrowRight" ? 1 : -1), 0, total - 1);
+          var operationChanged = trackOperation(CU.pin);
           if (CU.pin < view.start || CU.pin >= view.start + view.length) {
             cuWindow(view, CU.pin - Math.floor(view.length / 2), view.length, total); draw();
-          } else chart.inspect(CU.pin);
+          } else if (operationChanged) draw();
+          else chart.inspect(CU.pin);
         } else zoom(key === "ArrowRight" ? .8 : 1.25, .5);
       } else if ((down || key === "ArrowUp") && chart.price) {
         event.preventDefault();
@@ -489,6 +493,12 @@
         view.price = bounds.map(function (value) { return value + offset; });
         draw();
       }
+    }
+
+    function trackOperation(index) {
+      if (index == null || !operationControls || !CU.tradeMetrics || !D.operation_references) return false;
+      operationControls.choose(index);
+      return true;
     }
 
     canvas.addEventListener("contextmenu", function (event) {
@@ -606,6 +616,7 @@
         if (!active.moved) {
           CU.pin = CU.pin === a.index ? null : a.index;
           chart.inspect(a.index);
+          if (trackOperation(CU.pin)) draw();
           return;
         }
       } else if (active.type === "study" && active.moved) {
@@ -641,8 +652,12 @@
 
     state.favorites = cuStudyFavorites(state.favorites);
     updateTools(); updateTree(); draw();
-    return el("div", {}, [toolbar, favorites, status, editor, range, canvas, detail, tree, transfer,
+    var content = el("div", {}, [toolbar, favorites, status, editor, range, canvas, detail, tree, transfer,
       el("p", {"class": "hint", text: "Rodinha ou +/− aproxima e afasta. Arraste um eixo para ajustar sua escala. " +
         "Ctrl + arraste move o gráfico. ←/→ ajustam o zoom ou percorrem candles com a guia fixada. ↑/↓ deslocam o preço. " +
         "O financeiro da régua usa a especificação gravada e os lotes informados, sem custos."})]);
+    if (operationControls) content.insertBefore(operationControls.node, range);
+    var expanded = panelChartFrame("curation-timeline", "Linha do tempo da Curadoria", content, true);
+    expanded.addEventListener("panelchartresize", draw);
+    return expanded;
   }

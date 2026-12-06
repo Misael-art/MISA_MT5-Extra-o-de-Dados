@@ -1,7 +1,7 @@
   // Curadoria do painel vivo: leitura descritiva dos fechamentos e simulação de hipóteses de entrada.
   var CU = {data: null, form: null, symbol: "", choice: "carteira", memberIds: [], tf: "H4", threshold: "2", holdout: false, anchor: "entry",
     focus: "", group: "Todas", preset: "essencial", scale: "normalized", cohort: "closed", phase: "search",
-    lanes: null, pin: null, selection: null, hypothesis: null, scatter: "atr_ratio", anatomy: false,
+    lanes: null, pin: null, selection: null, hypothesis: null, scatter: "atr_ratio", anatomy: false, tradeMetrics: false,
     error: "", request: null, timer: 0, pickTimer: 0, listScroll: 0};
   var CU_PHASES = {search: "Procura", validation: "Validação", holdout: "Reserva"};
   var CU_MODES = [["closed", "Com fechamento"], ["active", "Com entrada ou posição"], ["all", "Todos os períodos"]];
@@ -24,6 +24,7 @@
       "&tf=" + CU.tf + "&threshold=" + encodeURIComponent(CU.threshold) + "&holdout=" + (CU.holdout ? "1" : "0") +
       "&anchor=" + CU.anchor;
     if (CU.choice === "selecionados") CU.memberIds.forEach(function (id) { path += "&instance=" + encodeURIComponent(id); });
+    if (CU.tradeMetrics) path += "&trade_metrics=1";
     if (CU.hypothesis) cuRuleKeys(CU.hypothesis).forEach(function (key, i) {
       if (CU.hypothesis.scales[i] === "native") path += "&native=" + encodeURIComponent(key);
     });
@@ -225,7 +226,9 @@
   }
 
   function cuChart(D, lanes, shown, view, detail) {
-    var width = 1080, left = 76, right = 106, top = 8, plot = width - left - right;
+    var expanded = panelChartOpen("curation-timeline");
+    var width = expanded ? Math.max(800, document.documentElement.clientWidth - 64) : 1080;
+    var left = 76, right = 106, top = 8, plot = width - left - right;
     var first = Math.floor(view.start), end = Math.min(Math.ceil(view.start + view.length), D.times.length);
     var unit = CU.choice === "vencedores" || CU.choice === "perdedores" ? " testes" : " instâncias";
     var anchorLabel = D.anchor === "entry" ? "Resultado por entrada" : "Resultado por fechamento";
@@ -233,7 +236,10 @@
       cuCount(D.result.wins) + " acertos · " + cuCount(D.result.losses) +
       " perdas", values: D.result.net, height: 93}];
     shown.forEach(function (lane) {
-      rows.push(Object.assign({height: lane.key === "price" ? 225 : 63}, cuLaneData(lane, D)));
+      var isPrice = lane.key === "price";
+      var height = isPrice ? (expanded ? cuClamp(Math.round(window.innerHeight * .43), 250, 500) : 225) : 63;
+      rows.push(Object.assign({height: height}, cuLaneData(lane, D)));
+      if (isPrice) rows.push(...cuOperationRows(D, view, first, end));
     });
     var step = plot / view.length, x = function (i) { return left + step * (i - view.start + .5); };
     var bottom = top + rows.reduce(function (a, row) { return a + row.height + 5; }, 0);
@@ -252,7 +258,8 @@
           return (op.entry != null && op.entry >= first && op.entry < end) || (op.exit >= first && op.exit < end);
         });
       } else if (row.q1) series.push(row.q1, row.q3);
-      var bounds = cuBounds(series.map(function (values) { return values.slice(first, end); }), row.key === "result");
+      var bounds = cuBounds(row.metric ? series : series.map(function (values) { return values.slice(first, end); }),
+        row.key === "result");
       if (row.key === "price") {
         operations.forEach(function (op) {
           if (op.exit >= first && op.exit < end && op.exit_price != null) bounds = cuInclude(bounds, [op.exit_price]);
@@ -296,9 +303,14 @@
         }};
         cuPrice(ink, D, x, y, step, first, end, operations);
         cuDrawStudies(ink, D, price, x, left, plot);
+        cuDrawOperationPrice(ink, D, view, x, y, first, end, left + plot);
+      } else if (row.metric) {
+        cuDrawOperationRow(ink, row, D, x, y, left, plot, first, end);
       } else cuSvg(ink, "path", {d: cuTrace(row.values, x, y, first, end), fill: "none", stroke: SB_COLORS[k % SB_COLORS.length], "stroke-width": 1.35});
+      var meanLabel = row.metric && row.reference.mean != null
+        ? " · média P/V " + cuOperationValue(row.metric, row.reference.mean, D, true) + " (n=" + row.reference.n + ")" : "";
       cuSvg(layer, "text", {x: left + 7, y: hi + 15, "font-size": 13, fill: "var(--text)"},
-        row.key === "price" ? "Preço · OHLC · EMA 50 · Bollinger" : row.label + (row.unit ? " · " + row.unit : ""));
+        row.key === "price" ? "Preço · OHLC · EMA 50 · Bollinger" : row.label + (row.unit ? " · " + row.unit : "") + meanLabel);
       if (row.key === "price") {
         cuSvg(layer, "rect", {x: left + plot, y: hi, width: right, height: row.height, fill: "transparent", "data-axis": "price"});
         for (var tick = 0; tick <= 4; tick++) {
@@ -307,7 +319,9 @@
             "data-axis": "price"}, cuPriceText(value, D));
         }
       } else bounds.forEach(function (v, i) {
-        cuSvg(layer, "text", {x: left - 6, y: i ? hi + 13 : lo - 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)"}, cuShow(v));
+        var label = row.metric === "pre_mfe" || row.metric === "pre_mae"
+          ? ((D.chart_contract || {}).point ? cuShow(v / D.chart_contract.point, 1) : cuPriceText(v, D)) : cuShow(v);
+        cuSvg(layer, "text", {x: left - 6, y: i ? hi + 13 : lo - 4, "text-anchor": "end", "font-size": 11, fill: "var(--muted)"}, label);
       });
       row.top = hi;
       at = lo + 5;
@@ -349,6 +363,7 @@
       marker.setAttribute("x1", x(i)); marker.setAttribute("x2", x(i));
       var d = "", signals = [];
       rows.slice(1).forEach(function (row) {
+        if (row.metric) return;
         var related = [row.before[i], row.score[i]].some(function (v) { return v != null && Math.abs(v) >= D.threshold; });
         var extreme = D.result.tails[i] || D.result.flags[i];
         row.layer.style.opacity = CU.pin === i && extreme && row.key !== "price" && !related ? ".2" : "";
@@ -520,7 +535,7 @@
     panel.appendChild(el("p", {"class": "hint", text: points.length + " operações com dados em " + CU_PHASES[CU.phase] +
       " · verde: lucro · vermelho: prejuízo · arraste para destacar as operações na linha do tempo."}));
     if (execution) panel.appendChild(el("p", {"class": "hint", text: "Fonte no ponto: livro ou envelope M1 durante a operação, com ask estimado pelo spread nas vendas."}));
-    return panel;
+    return panelChartFrame(execution ? "curation-excursions" : "curation-regime", title, panel);
   }
 
   function cuDescribe(clauses, lanes) {
@@ -681,7 +696,8 @@
     });
     cuSvg(svg, "path", {d: cuTrace(baseline, x, y), stroke: "var(--muted)", "stroke-dasharray": "4 3", fill: "none", "stroke-width": 2});
     cuSvg(svg, "path", {d: cuTrace(scenario, x, y), stroke: "var(--accent)", fill: "none", "stroke-width": 1.5});
-    return el("div", {}, [el("strong", {text: CU_PHASES[phase]}), svg]);
+    return panelChartFrame("curation-scenario-" + phase, "Cenário em " + CU_PHASES[phase],
+      el("div", {}, [el("strong", {text: CU_PHASES[phase]}), svg]));
   }
 
   function cuCorrelation(v) {

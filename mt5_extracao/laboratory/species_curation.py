@@ -444,7 +444,7 @@ def _native_context(m1, operations, members, keys, point, trades, start):
 
 
 def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD, holdout=False, cockpit=False,
-          anchor="close", native=()):
+          anchor="close", native=(), trade_metrics=False):
     """Faixas do estudo, com a reserva fora das relações e do universo de entrada."""
     if not members:
         raise ValueError("Nenhum Expert nesta escolha.")
@@ -481,7 +481,8 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     previous_index = values.index.get_indexer(prior_time)
     if cockpit:
         operations = curation_evidence.operations(trades, values.index, prior_atr,
-                                                  prior_time, stages, period, visible_end, m1, point)
+                                                  prior_time, stages, period, visible_end, m1, point,
+                                                  trade_metrics=trade_metrics)
     closed_table = table
     classic_previous = classic_price.shift(1)[keep]
     if anchor == "entry":
@@ -535,6 +536,8 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
                          limit=curation_evidence.COLLINEAR_LIMIT, minimum=curation_evidence.COLLINEAR_MIN),
         operations=operations,
     )
+    if trade_metrics:
+        data["operation_references"] = curation_evidence.operation_references(operations)
     window_trades = trades[trades.exit_time.ge(start) & trades.exit_time.lt(visible_end)]
     totals = window_trades.groupby("run_id").pnl.agg(["sum", "size"])
     data["instance_results"] = {ident: dict(net=float(row["sum"]), trades=int(row["size"]))
@@ -557,7 +560,7 @@ def choices(group, name=str):
 
 
 def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=False, name=str, *, selected=(),
-          anchor="close", native=()):
+          anchor="close", native=(), trade_metrics=False):
     """O JSON da visão Curadoria do painel HTML, a partir do retrato do ativo já calculado (strategy_board)."""
     if entry.get("state") != "pronto":
         return {key: value for key, value in entry.items() if key in ("symbol", "state", "note")}
@@ -581,7 +584,8 @@ def panel(db, entry, choice=None, timeframe="H4", threshold=THRESHOLD, holdout=F
     data = dict(times=[], members=[], instance_results={})
     if members:
         data = build(db, entry["symbol"], group, members, study_books(db, group, members), period=period,
-                     threshold=threshold, holdout=bool(holdout), cockpit=True, anchor=anchor, native=native)
+                     threshold=threshold, holdout=bool(holdout), cockpit=True, anchor=anchor, native=native,
+                     trade_metrics=trade_metrics)
     return dict(data, symbol=entry["symbol"], state="pronto", choice=choice,
                 choices=[dict(key=k, label=v) for k, v in keys],
                 available_instances=[instance(item, name) for item in pool],
