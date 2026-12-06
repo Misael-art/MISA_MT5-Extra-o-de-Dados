@@ -518,6 +518,11 @@ de presets exige conciliação nativa dos fills, volumes, proteções e pendente
 por modo de conta, além de avaliação econômica fora da amostra.
 [Sequência e aceites](PLANO_DE_TRABALHO.md#gradientes-execucao-e-aceites).
 
+As novas campanhas de preset conferem o recibo e os inputs do Expert. Ultra
+e Ultra experimental mantêm a revisão e as observações por método na
+carteira congelada. A confirmação da carteira exige os eventos que ainda
+faltarem para comprovar aplicação. [Evidência por candidato](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-17).
+
 ### Pesquisa futura — FRP, Fluxo Relativo do Preço
 
 Registrar grupos de 3/4 indicadores correlacionados entre si e com movimento do preço,

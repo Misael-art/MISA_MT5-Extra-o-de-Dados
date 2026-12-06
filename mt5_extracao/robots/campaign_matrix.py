@@ -352,6 +352,12 @@ def _identity(run):
             bool(metrics.get("cash_reconciled")), "entry_calendar" in metrics), received
 
 
+def native_input_differences(expected, received):
+    """O exportador da sessão é forçado pelo Tester. Os demais inputs exigem recibo."""
+    return sorted(name for name, value in expected.items() if name != "InpExportTrades"
+                  and (name not in received or controls._canonical(received[name]) != controls._canonical(value)))
+
+
 def _reused_jobs(combo):
     return {match["job_key"]: match for match in (combo.get("reused") or {}).values()}
 
@@ -562,8 +568,7 @@ def audit_inputs(db, matrix_id, robots):
         expected = {i.name: controls._input_value(robot, i, expected[i.name]) for i in robot.inputs}
         for run in store.load_runs(db, run_ids=run_ids, summary=True):
             _, received = _identity(run)
-            different = sorted(name for name, value in expected.items() if name != "InpExportTrades"
-                               and controls._canonical(received.get(name, "")) != controls._canonical(value))
+            different = native_input_differences(expected, received)
             checked += 1
             if different:
                 mismatches.append(dict(run_id=run["run_id"], combo=combo["id"], inputs=different))

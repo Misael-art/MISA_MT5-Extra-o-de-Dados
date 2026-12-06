@@ -54,6 +54,11 @@ def _group(report):
     return groups[0]
 
 
+def _operational_proofs(options, members):
+    return {run_id: options[run_id]["operational_proof"] for run_id in members
+            if "operational_proof" in options[run_id]}
+
+
 def robots(report, variant="campeoes"):
     """Experts da carteira, na ordem dos membros e sem repetição: as chaves da régua de risco."""
     group = _group(report)
@@ -76,6 +81,8 @@ def identity(source, symbol, group, members, risk, cap, variant="campeoes", poli
     extra = {} if variant == "campeoes" else dict(variant=variant)
     if policy is not None:
         extra["risk_policy"] = policy
+    if proofs := _operational_proofs(options, members):
+        extra["operational_proofs"] = proofs
     return digest(dict(**extra, source=source, symbol=symbol, start=group["start"], end=group["end"],
                        initial_equity=group["initial_equity"], leverage=group.get("leverage"),
                        currency=group["currency"], cap_pct=str(cap),
@@ -177,6 +184,9 @@ def freeze(report, variant="campeoes", policy=None, *, spread_stop_max_bps=None,
                                   {route["run_id"]: route["risk_pct"] for route in routes}, cap, variant, policy),
                 study=dict(status=portfolio["status"], full=portfolio["full"], measures=portfolio["measures"],
                            undersampled=portfolio.get("undersampled", [])))
+    proofs = _operational_proofs(options, members)
+    if proofs:
+        plan["study"]["operational_proofs"] = proofs
     if policy is not None:
         plan["risk_policy"] = policy
     elif portfolio.get("identity") not in (None, plan["identity"]):
@@ -261,7 +271,10 @@ def confirmation(result):
     keys = ("status", "pass_id", "variant", "reasons", "net", "return_pct", "equity_drawdown_pct", "filled_entries",
             "blocked_entries", "peak_simultaneous_positions", "study_net", "study_gap", "receipt_path", "report_path",
             "report_sha256", "result_path", "finished_at")
-    return {key: result.get(key) for key in keys}
+    summary = {key: result.get(key) for key in keys}
+    if "operational_proofs" in result:
+        summary["operational_proofs"] = result["operational_proofs"]
+    return summary
 
 
 def approved(value):
@@ -280,6 +293,11 @@ def _verdict(receipt, measures, plan):
         reasons.append("O passe nativo da carteira não teve resultado líquido positivo.")
     if plan["study"]["full"]["n"] and not measures["filled_entries"]:
         reasons.append("O passe nativo não abriu posições, embora o estudo tenha operado.")
+    unobserved = [f"{proof['arm']} ({', '.join(proof['pending'])})"
+                  for proof in plan["study"].get("operational_proofs", {}).values() if proof["pending"]]
+    if unobserved:
+        reasons.append("Falta evidência de aplicação por método em " + "; ".join(unobserved) + ".")
+        return INCOMPLETE, reasons
     return (APPROVED if not reasons else REPROVED), reasons
 
 
@@ -367,6 +385,8 @@ def _settle(db, plan, manifest_hash, receipt, output, variant, terminal, name="c
                   receipt_status=receipt["status"], receipt_path=receipt["receipt_path"],
                   study_net=plan["study"]["full"]["net"], result_path=str(output / name),
                   private_terminal=str(terminal) if terminal else None)
+    if proofs := plan["study"].get("operational_proofs"):
+        result["operational_proofs"] = proofs
     if "spread_stop_max_bps" in plan:
         result["spread_stop_max_bps"] = plan["spread_stop_max_bps"]
     if "context_policy" in plan:
