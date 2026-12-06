@@ -316,6 +316,44 @@ def test_m1_excursions_exclude_partial_minutes_and_need_a_point_for_short_positi
     assert changes[2] == "M1 ask estimado"
 
 
+def test_operation_path_counts_only_observed_side_changes_and_times_complete_minutes():
+    from types import SimpleNamespace
+    from mt5_extracao.laboratory import curation_evidence as evidence
+
+    start = pd.Timestamp("2026-08-03 09:00")
+    index = start + pd.to_timedelta([0, 1, 2, 3, 4, 5, 7, 8, 9], unit="min")
+    close = np.array([300., 101., 100., 99., 101., 100., 98., 99., 1.])
+    m1 = pd.DataFrame(dict(low=close - .5, high=close + .5, spread=2), index=index)
+    m1.loc[index[2], "high"] = 104
+    m1.loc[index[5], "low"] = 95
+    trade = SimpleNamespace(entry_time=start + pd.Timedelta(seconds=30),
+                            exit_time=start + pd.Timedelta(minutes=9), left=1, right=8)
+    times = index.as_unit("ns").asi8
+    measures = evidence._operation_path(trade, times, evidence._envelope(m1, 1, .1), close, 1, 100., .1)
+    assert measures == dict(pre_mfe=4., pre_mae=-5., mfe_min=2., mae_min=5., entry_crosses=2,
+                            path_bars=7, path_side="bid")
+    short = evidence._operation_path(trade, times, evidence._envelope(m1, -1, .1), close + .2, -1, 100., .1)
+    assert [short["pre_mfe"], short["pre_mae"], short["mfe_min"], short["mae_min"]] == pytest.approx([4.8, -4.2, 5, 2])
+    assert short["path_side"] == "ask_estimado"
+    missing = evidence._operation_path(trade, times, None, None, -1, 100., None)
+    assert missing["entry_crosses"] is None and missing["pre_mfe"] is None
+
+
+def test_operation_reference_keeps_holdout_out_and_counts_each_metric_sample():
+    from mt5_extracao.laboratory.curation_evidence import operation_references
+
+    means = operation_references([
+        dict(entry_sample=True, pnl=12., duration_min=10, pre_mfe=3, entry_crosses=0),
+        dict(entry_sample=True, pnl=-2., duration_min=30, pre_mfe=None, entry_crosses=2),
+        dict(entry_sample=False, pnl=1000., duration_min=500, pre_mfe=50, entry_crosses=100),
+    ])
+    assert means["duration_min"] == dict(mean=20, n=2)
+    assert means["pnl"] == dict(mean=5, n=2, gains=1, losses=1)
+    assert means["pre_mfe"] == dict(mean=3, n=1)
+    assert means["entry_crosses"] == dict(mean=1, n=2)
+    assert means["mae_min"] == dict(mean=None, n=0)
+
+
 def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path, monkeypatch):
     from mt5_extracao.robots import panel, panel_server
     from mt5_extracao.trade_analytics import ledger
@@ -399,6 +437,15 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
         tool('Cruz').click();
         tool('Janela inteira').click();
         steps.push(count() === total);
+        const shell = svg().closest('[data-panel-chart]');
+        const screen = shell.querySelector('[data-panel-screen]');
+        screen.click();
+        steps.push(shell.classList.contains('panel-chart-expanded') && tool('Mão').isConnected);
+        svg().dispatchEvent(new KeyboardEvent('keydown', {key: '+'}));
+        steps.push(count() < total);
+        screen.click();
+        steps.push(!shell.classList.contains('panel-chart-expanded'));
+        tool('Janela inteira').click();
       }
       function until(test, next) {
         const timer = setInterval(() => {
@@ -422,6 +469,14 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
         cell.click();
         steps.push(document.querySelector('.cu-heat button').getAttribute('aria-pressed') === 'true');
         steps.push(document.querySelectorAll('.cu-curves svg').length === 2);
+        const scenario = document.querySelector('[data-panel-chart="curation-scenario-search"]');
+        const scenarioButton = scenario.querySelector('[data-panel-screen]');
+        const originalBox = scenario.querySelector('svg').getAttribute('viewBox');
+        scenarioButton.click();
+        scenario.querySelector('.panel-chart-tools button[title="Aproximar"]').click();
+        steps.push(scenario.classList.contains('panel-chart-expanded') &&
+          scenario.querySelector('svg').getAttribute('viewBox') !== originalBox);
+        scenarioButton.click();
         steps.push(document.querySelector('.cu-analysis table').textContent.includes('Perdas retiradas'));
         const stats = document.querySelector('.cu-heat button');
         steps.push(stats.querySelectorAll('.cu-stage-signal').length === 2 && stats.textContent.includes('/'));
@@ -458,7 +513,19 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
             until(ready, () => {
               steps.push(counts().includes('1 instância necessária') && counts().includes('17,00'));
               steps.push(!pick('instance-a').checked && document.querySelector('.cu-instance-frames').textContent.includes('M2'));
-              document.documentElement.dataset.curationProbe = steps.join(',');
+              const group = document.querySelector('select[aria-label="Grupo de faixas"]');
+              group.value = 'Preço'; group.dispatchEvent(new Event('change'));
+              const compare = document.querySelector('.cu-operation-controls button');
+              compare.click();
+              until(() => document.querySelector('[data-cu-average="duration_min"]'), () => {
+                steps.push(document.querySelectorAll('[data-cu-metric]').length === 7);
+                steps.push(!!document.querySelector('[data-cu-operation-overlay]') &&
+                  document.querySelector('[data-cu-operation-readout="pnl"]').textContent.includes('Gain 17,00'));
+                const duration = document.querySelector('[data-cu-metric="duration_min"]');
+                duration.click();
+                steps.push(!document.querySelector('[data-cu-average="duration_min"]') && !!document.querySelector('[data-cu-average="pnl"]'));
+                document.documentElement.dataset.curationProbe = steps.join(',');
+              });
             });
           });
         });
@@ -474,4 +541,4 @@ def test_live_cockpit_links_heatmap_timeline_and_entry_hypothesis(env, tmp_path,
     finally:
         server.stop()
     assert reply.returncode == 0, reply.stderr[-700:]
-    assert 'data-curation-probe="' + ",".join(["true"] * 32) + '"' in reply.stdout, reply.stderr[-700:]
+    assert 'data-curation-probe="' + ",".join(["true"] * 39) + '"' in reply.stdout, reply.stderr[-700:]
