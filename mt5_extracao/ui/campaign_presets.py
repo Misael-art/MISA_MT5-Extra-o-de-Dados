@@ -352,6 +352,16 @@ class CampaignPresets:
             if route["order"]:
                 labels.append(f"Tipo de ordem {route['order']}")
             evidence = ("\nConfiguração operacional · " + " · ".join(labels)) if labels else ""
+            if proof := item.get("operational_proof"):
+                from mt5_extracao.robots import operational_methods
+                method_names = {**operational_methods.LABELS, "market_order": "Ordem a mercado"}
+                observed = ", ".join(f"{method_names.get(key, key)} ({count})" for key, count in proof["observed"].items())
+                pending = ", ".join(method_names.get(key, key) for key in proof["pending"])
+                evidence += f"\nExpert {proof['expert_revision']} · Recibo {proof['report_sha256'][:12]}"
+                if observed:
+                    evidence += f"\nAplicação observada · {observed}"
+                if pending:
+                    evidence += f"\nAplicação a comprovar · {pending}"
             self._detail_text(f"{self._name(item)} · {item['timeframe']} · {item['input_source']} · "
                               f"Queda histórica {dd}{evidence}\n"
                               + json.dumps(item["parameters"], indent=2, ensure_ascii=False))

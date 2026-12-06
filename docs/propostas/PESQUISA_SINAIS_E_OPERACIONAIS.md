@@ -482,6 +482,15 @@ reabrir e conferir o arquivo pelo leitor de presets de pesquisa.
 Aprovação econômica, equivalência a .set e ativação permanecem em falso.
 Geração e paridade por candidato e observação prospectiva seguem em seus gates.
 
+Campanhas operacionais conferem a revisão do Expert, os inputs recebidos e o
+hash do relatório antes de incluir o resultado nas visões de preset. O
+candidato e os planos do Ultra e do Ultra experimental preservam a assinatura
+da campanha, a revisão da combinação, o recibo e as observações por método.
+Ordem a mercado comprova o tipo da ordem. A confirmação de horário e de um
+método desativado depende dos eventos do executor. Quando falta evidência
+exigida, a carteira congelada pode ir ao Tester como estudo e a qualificação
+permanece inconclusiva.
+
 ## Regras de avaliação econômica e promoção
 
 - **Amostra e unidade.** Guardar oportunidades, ciclos e dias em camadas distintas. Calcular PF no conjunto de ciclos líquidos reconciliados, somando ganhos e dividindo pelo módulo da soma das perdas. Sem perdas, o PF fica indefinido. Separar PnL realizado e patrimônio marcado. Parciais de um ciclo pertencem ao mesmo risco. Comparar também expectativa por oportunidade/pregão, drawdown de patrimônio, pior perda do ciclo/dia, margem, exposição e concentração. Medir a correlação entre estratégias de abertura quando disputam o mesmo orçamento.
