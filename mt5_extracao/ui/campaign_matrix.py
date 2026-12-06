@@ -1,5 +1,6 @@
-"""Prévia, preparo e execução da matriz completa de Minha base."""
+"""Prévia, preparo e execução da campanha operacional de Minha base."""
 from collections import Counter
+from itertools import islice
 import threading
 import tkinter as tk
 from tkinter import ttk
@@ -14,7 +15,7 @@ class CampaignMatrixWindow:
         self.stop = threading.Event()
         self.worker = None
         self.window = tk.Toplevel(self.ui.root)
-        self.window.title(f"Matriz completa da campanha · {matrix_id}")
+        self.window.title(f"Campanha operacional · {matrix_id}")
         self.window.geometry("980x640")
         self.window.minsize(680, 480)
         self.window.transient(self.ui.root)
@@ -26,8 +27,9 @@ class CampaignMatrixWindow:
         self.detail.pack(anchor="w", pady=(6, 8))
         tabs = ttk.Notebook(body)
         tabs.pack(fill=tk.BOTH, expand=True)
-        frame, self.states = scrolled_tree(tabs, ("Expert", "Combinação", "Timeframe", "Estado", "Motivo"),
-                                           (130, 300, 80, 100, 330), height=12, xscroll=True)
+        frame, self.states = scrolled_tree(tabs, ("Ativo", "Expert", "Período", "Braço", "Entrada", "Saídas",
+                                                 "Parâmetros alterados", "Estado", "Motivo"),
+                                           (90, 125, 65, 130, 135, 185, 165, 95, 330), height=12, xscroll=True)
         tabs.add(frame, text="Estado por teste")
         frame, self.exclusions = scrolled_tree(tabs, ("Expert", "Dimensão", "Opção", "Motivo"),
                                                (130, 120, 180, 520), height=12, xscroll=True)
@@ -67,11 +69,13 @@ class CampaignMatrixWindow:
     def refresh(self, note=""):
         db, config = self.ui.app.db_manager, self.ui.app.config
         robots = self.ui.robots_panel.robots
-        account = self.panel.tester_account()
         offline = getattr(self.ui.app, "offline", False)
         manifest = campaign_matrix.load(db, self.matrix_id)
-        prepared = any(combo.get("batch_id") for combo in manifest["combinations"])
-        state = campaign_matrix.status(db, config, self.matrix_id, robots, account, offline=offline) if prepared else None
+        combos = manifest["combinations"]
+        started = any(combo.get("batch_id") for combo in combos)
+        prepared = bool(combos) and all(combo.get("batch_id") for combo in combos)
+        state = (campaign_matrix.status(db, config, self.matrix_id, robots, self.panel.tester_account(), offline=offline)
+                 if started else None)
         eligible = [e for e in manifest["experts"] if e["eligible"]]
         counts = state["counts"] if state else {}
         text = (f"{fmt_int(manifest['planned'])} teste(s) previstos · {len(manifest['series'])} série(s) nativas de "
@@ -79,21 +83,32 @@ class CampaignMatrixWindow:
                 f"{len(manifest['combinations'])} combinação(ões) · grade {manifest['grid']['source']}.")
         if state:
             text += " Estado: " + ", ".join(f"{k} {fmt_int(v)}" for k, v in sorted(counts.items())) + "."
+        if "design" in manifest:
+            progress = (state or {}).get("passes") or {"attempts": 0, "new_passes": manifest["planned"]}
+            text += (f" {progress['attempts']}/{manifest['max_attempts']} tentativa(s) · "
+                     f"{progress['new_passes']} passe(s) a executar · um worker.")
+        if manifest["planned"] > 2000:
+            text += " A tabela mostra as primeiras 2.000 linhas; exporte a prévia pela CLI para consultar todas."
         self.summary.configure(text=text)
         windows = manifest.get("windows") or []
         window = "; ".join(f"{w['start']} a {w['end']} ({w['combinations']} combinação(ões))" if w["start"] else
                            w.get("reason", "") for w in windows) or "definida ao preparar os lotes"
-        self.detail.configure(text=(note + " " if note else "") +
-                              f"Janela comum: {window}. Inelegíveis: " +
-                              "; ".join(f"{e['name']} — {e['reason']}" for e in manifest["experts"] if not e["eligible"]))
+        messages = [note, manifest.get("preparation_blocker"), f"Janela comum: {window}."]
+        if manifest.get("results_destination"):
+            messages.extend((f"Resultados em {manifest['results_destination']}.", manifest["reuse_reason"]))
+        messages.extend(f"{e['name']} — {e['reason']}" for e in manifest["experts"] if not e["eligible"])
+        self.detail.configure(text=" ".join(filter(None, messages)))
         self.states.delete(*self.states.get_children())
         names = {e["robot"]: e["name"] for e in manifest["experts"]}
-        rows = state["rows"] if state else [
-            dict(robot=c["robot"], description=c["description"], timeframe=s["timeframe"], state="prévia", reason="")
-            for c in manifest["combinations"] for s in manifest["series"]]
-        for index, row in enumerate(rows[:2000]):
-            self.states.insert("", tk.END, iid=str(index), values=(names.get(row["robot"], row["robot"]),
-                               row.get("description", ""), row["timeframe"], row["state"], row.get("reason", "")))
+        rows = state["rows"] if state else campaign_matrix.planned_rows(manifest)
+        by_combo = {(combo["robot"], combo["id"]): combo for combo in combos}
+        for index, row in enumerate(islice(rows, 2000)):
+            combo = by_combo[(row["robot"], row["combo"])]
+            exits = ", ".join(key for key, enabled in combo["exits"].items() if enabled)
+            params = ", ".join(f"{name}={value}" for name, value in combo["values"].items())
+            self.states.insert("", tk.END, iid=str(index), values=(
+                row["symbol"], names.get(row["robot"], row["robot"]), row["timeframe"], row.get("description", ""),
+                combo["entry"], exits, params, row["state"], row.get("reason", "")))
         self.exclusions.delete(*self.exclusions.get_children())
         for index, row in enumerate(manifest["excluded"]):
             self.exclusions.insert("", tk.END, iid=str(index), values=(names.get(row["robot"], row["robot"]),
@@ -103,8 +118,9 @@ class CampaignMatrixWindow:
             self.pending.insert("", tk.END, iid=str(index), values=(names.get(row["robot"], row["robot"]), row["label"],
                                 ", ".join(row.get("parameters", [])), row["reason"]))
         busy = self._busy()
-        self.prepare_button.state(["disabled"] if busy or prepared else ["!disabled"])
-        self.run_button.state(["disabled"] if busy or not prepared or offline else ["!disabled"])
+        blocked = manifest.get("preparation_blocker")
+        self.prepare_button.state(["disabled"] if busy or prepared or blocked else ["!disabled"])
+        self.run_button.state(["disabled"] if busy or not prepared or offline or blocked else ["!disabled"])
         self.pause_button.state(["!disabled"] if busy else ["disabled"])
 
     def _prepare(self):

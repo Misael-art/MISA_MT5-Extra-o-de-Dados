@@ -238,7 +238,7 @@ class Budget:
     def prepare(self, jobs, *, start=None, end=None, preset=None, resume_latest=False,
                 execution=None, context=None, manifest_ids=None, claim=True, aggregate_sources=None,
                 private_native=False, review_eligibility=False, require_checkpoint=False,
-                read_broker_calendar=None, same_native_window=False):
+                read_broker_calendar=None, same_native_window=False, native_reference=None):
         """Fixa o plano uma vez; retomada relê os mesmos manifests, não a base atual."""
         if type(claim) is not bool:
             raise ValueError("A posse do plano exige booleano explícito.")
@@ -291,6 +291,8 @@ class Budget:
             signature_data["same_native_window"] = True
         if manifest_ids is not None:
             signature_data["manifest_ids"] = manifest_ids
+        if native_reference is not None:
+            signature_data["native_reference"] = native_reference
         signature = hashlib.sha256(_json(signature_data).encode()).hexdigest()
         previous = checkpoint(self.db, self.batch_id) if self.db is not None else None
         if require_checkpoint and previous is None:
@@ -303,6 +305,18 @@ class Budget:
             self.begin(previous["plan"], claim=claim)
             by_key = {entry["key"]: entry for entry in previous["plan"]["jobs"]}
             return [by_key[entry["key"]] for entry in entries]
+        reference = {}
+        if native_reference is not None:
+            saved = checkpoint(self.db, native_reference)
+            if (not private_native or not same_native_window or saved is None
+                    or saved["plan"].get("context") != context):
+                raise ValueError("A campanha precisa do checkpoint nativo do controle.")
+            reference = {entry["key"]: entry for entry in saved["plan"]["jobs"]}
+            for entry in entries:
+                prior = reference.get(entry["key"])
+                if (entry["kind"] != catalog.MQL5 or prior is None or prior["kind"] != catalog.MQL5
+                        or prior.get("aggregate_from") != entry.get("aggregate_from")):
+                    raise ValueError("A série ou sua fonte diverge do controle da campanha.")
         native_end = end or datetime.now()
         native_start = start or native_end - timedelta(days=365)
         # Um plano compartilha a primeira revisão capturada de cada fonte.
@@ -313,6 +327,11 @@ class Budget:
         source_asset = None
         for entry, (robot, _, _) in zip(entries, jobs):
             self.check()
+            if reference:
+                prior = reference[entry["key"]]
+                entry.update({key: prior[key] for key in ("start", "end", "local_data_manifest_id",
+                             "broker_calendar", "preparation_error") if key in prior})
+                continue
             native = entry["kind"] == catalog.MQL5
             if private_native and native:
                 from ..presets import NATIVE_PRESET_KEYS
@@ -432,6 +451,8 @@ class Budget:
                 by_key = {entry["key"]: entry for entry in old["jobs"]}
                 return [by_key[entry["key"]] for entry in entries]
         plan = dict(version=1, signature=signature, jobs=entries)
+        if native_reference is not None:
+            plan["native_reference"] = native_reference
         if context is not None:
             plan["context"] = json.loads(_json(context))
         self.begin(plan, claim=claim)

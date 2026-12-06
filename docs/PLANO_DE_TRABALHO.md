@@ -53,6 +53,58 @@ EURUSD ficam vinculados ao símbolo e à fita da campanha.
 [Variantes e estado no roadmap](ROADMAP.md#gradientes-no-laboratorio-e-no-hadouken)
 · [Fila F19 com dependências](#fila-f19-pesquisa).
 
+<a id="campanha-operacional"></a>
+
+#### Campanha operacional — controle, variantes e retomada
+
+Em **Minha base → Preparar campanha**, marque **Campanha operacional com
+controle e variantes** e escolha o escopo. Sem arquivo JSON, a prévia usa
+somente o controle de cada Expert, com orçamento de 100 tentativas. Para
+variar uma saída, use a chave do método listada no catálogo da prévia. Os
+inputs aceitos são os parâmetros de método expostos ou aqueles declarados
+como ajustáveis pelo Expert. Os parâmetros de risco identificados pelo
+contrato permanecem os do controle.
+
+```json
+{
+  "campaign": "bb-rsi-eurusd-h4-01",
+  "max_attempts": 4,
+  "variants": [
+    {
+      "id": "sem-trailing",
+      "robot": "mql5:hdk_bbrsi",
+      "symbols": ["EURUSD"],
+      "timeframes": ["H4"],
+      "exits": {"trailing_atr": false}
+    }
+  ]
+}
+```
+
+Confirme no catálogo do Expert que o trailing é configurável e está ativo
+no controle. Os braços também podem especificar `params`. Uma interação
+entre métodos ou parâmetros exige `hypothesis`. Use um novo valor em
+`campaign` para congelar outra revisão dos dados com a mesma seleção.
+
+```sh
+mt5x robots campaign-matrix hdk_bbrsi --symbol EURUSD --tf H4 --campaign-plan plano.json --output previa.json
+mt5x robots campaign-matrix-prepare hdk_bbrsi --symbol EURUSD --tf H4 --campaign-plan plano.json --confirm-plan ASSINATURA
+mt5x robots campaign-matrix-status --matrix ID --output estado.json
+mt5x robots campaign-matrix-run --matrix ID
+```
+
+A assinatura completa está em `previa.json`. A preparação fixa a cobertura
+local, a janela comum e os presets e verifica o orçamento antes do passe.
+A execução nativa usa um worker em DEMO. O checkpoint conserva tentativas,
+recusas da preparação e resultados concluídos. A matriz antiga continua
+legível. A revisão local congelada demonstra cobertura local. Falta a
+identidade verificável da fita nativa, dos custos e do modo de conta para
+reutilizar automaticamente resultados de outra campanha.
+
+O incremento foi conferido no Linux com dados sintéticos e o executor de
+teste. O aceite em DEMO, a grade nativa, a paridade de execução, a promoção
+para preset e o aceite econômico em reserva independente seguem pendentes.
+
 ## EST-LAB — leitura do laboratório, 06/12/2026
 
 Avaliação não definitiva. O texto está em

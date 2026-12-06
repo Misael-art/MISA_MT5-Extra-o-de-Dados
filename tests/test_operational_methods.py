@@ -96,23 +96,86 @@ def test_experts_without_strategy_or_with_package_have_no_editable_methods(robot
     assert profile.engine == "pacote nativo" and "pacote de preset" in profile.get("market_next_open").reason
 
 
-def test_matrix_combines_categorical_options_with_official_grid(robot):
+def test_matrix_isolates_interventions_and_requires_an_interaction_hypothesis(robot):
     from mt5_extracao.robots import campaign_matrix
     robot.manifest = {"tunable": ["InpStopAtrMult", "InpTrailAtrMult"]}
-    combos, excluded, pending = campaign_matrix.combinations(robot)
-    # 2³ estados opcionais (alvo, trailing, tempo); a grade ±20% só varia o que está ligado.
-    descriptions = [c["description"] for c in combos]
-    assert len(set(c["id"] for c in combos)) == len(combos)
-    assert sum(c["default"] for c in combos) == 1 and next(c for c in combos if c["default"])["preset"] is None
-    assert any("InpTrailAtrMult=3" in d for d in descriptions)
-    assert not any("trailing stop off" in d and "InpTrailAtrMult" in d for d in descriptions)
-    off = next(c for c in combos if c["exits"]["trailing_atr"] is False and c["variation"] == "base")
-    assert off["values"]["InpTrailAtrMult"] == "0"
-    assert {row["option"] for row in excluded if row["dimension"] == "entrada"} == {"limit", "stop", "stop_limit",
-                                                                                     "linear_gradient"}
+    variants = [
+        dict(id="sem trailing", exits={"trailing_atr": False}),
+        dict(id="trailing diferente", params={"InpTrailAtrMult": 3}),
+        dict(id="interação sem hipótese", exits={"trailing_atr": False}, params={"InpMaxBars": 6}),
+        dict(id="interação declarada", exits={"trailing_atr": False}, params={"InpMaxBars": 6},
+             hypothesis="O tempo reduz devolução sem trailing."),
+        dict(id="pendente indisponível", entry="stop_limit"),
+        dict(id="alvo incompatível", params={"InpTakeProfitR": 1}),
+    ]
+    combos, excluded, pending = campaign_matrix.combinations(robot, variants)
+    assert [row["arm"] for row in combos] == ["controle", "sem trailing", "trailing diferente", "interação declarada"]
+    control = combos[0]
+    assert control["default"] and control["preset"] is None and control["effective_values"]["InpTrailAtrMult"] == "2.5"
+    assert all(row["control_id"] == control["id"] for row in combos[1:])
+    assert combos[1]["values"] == {"InpTrailAtrMult": "0"} and combos[1]["exits"]["trailing_atr"] is False
+    assert combos[2]["values"] == {"InpTrailAtrMult": "3"} and combos[2]["exits"] == control["exits"]
+    assert combos[3]["hypothesis"] == variants[3]["hypothesis"]
+    refused = {row["option"]: row["reason"] for row in excluded if row["dimension"] == "variante"}
+    assert "hypothesis" in refused["interação sem hipótese"]
+    assert "mercado" in refused["pendente indisponível"]
+    assert "acima da parcial" in refused["alvo incompatível"]
     assert any(row.get("research") for row in excluded)
     assert [row["option"] for row in pending] == ["entry_calendar"]
-    assert len(combos) == 8 * 3 + 4 * 2  # stop ±20% em todos; trailing ±20% só quando ligado
+
+
+def test_matrix_preview_reports_scope_budget_and_shares_frozen_control(env, robot):
+    from mt5_extracao.robots import budget, campaign_matrix
+    from tests.market_data import trend
+
+    offered = [
+        dict(symbol="EURUSD", timeframe="M10", aggregate_from="M1"),
+        dict(symbol="GBPUSD", timeframe="M10", aggregate_from="M1"),
+        dict(symbol="EURUSD", timeframe="M7", aggregate_from="M1"),
+    ]
+    for symbol, start in (("EURUSD", "2026-11-25"), ("GBPUSD", "2026-11-26")):
+        assert env.db.save_ohlcv_data(symbol, "1 minuto", trend(60 * 72, freq="min", start=start))
+    variant = dict(id="sem trailing", robot=robot.key, symbols=["EURUSD"], exits={"trailing_atr": False})
+    design = dict(max_attempts=2, variants=[variant])
+    preview = campaign_matrix.preview(env.db, env.config, [robot], design=design, selected_series=offered)
+    assert (preview["planned"], preview["max_workers"], preview["local_only"]["count"]) == (3, 1, 1)
+    assert [(c["arm"], c["passes"]) for c in preview["combinations"]] == [("controle", 2), ("sem trailing", 1)]
+    assert {(r["symbol"], r["description"]) for r in campaign_matrix.planned_rows(preview)} == {
+        ("EURUSD", "controle"), ("GBPUSD", "controle"), ("EURUSD", "sem trailing")}
+    assert campaign_matrix.recent(env.db) == [] and not robot.presets
+    with pytest.raises(ValueError, match="teto de 2"):
+        campaign_matrix.materialize(env.db, env.config, [robot], preview)
+    assert not robot.presets
+
+    design["max_attempts"] = 3
+    preview = campaign_matrix.preview(env.db, env.config, [robot], design=design, selected_series=offered)
+    matrix_id = campaign_matrix.save_preview(env.db, preview)
+    # Interrompe após a gravação do controle. Seu dataset precisa prevalecer ao retomar o preparo.
+    checks = iter([None])
+
+    def pause_after_control():
+        if next(checks, "pause") == "pause":
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        campaign_matrix.materialize(env.db, env.config, [robot], matrix_id=matrix_id, check=pause_after_control)
+    frames = env.db.load_ohlcv("EURUSD", "1 minuto")
+    frames.loc[0, "close"] += .001
+    assert env.db.save_ohlcv_data("EURUSD", "1 minuto", frames)
+    campaign_matrix.materialize(env.db, env.config, [robot], matrix_id=matrix_id)
+    stored = campaign_matrix.load(env.db, matrix_id)
+    first, second = [budget.checkpoint(env.db, c["batch_id"]) for c in stored["combinations"]]
+    frozen = [row for row in first["plan"]["jobs"] if row["symbol"] == "EURUSD"][0]
+    actual, = second["plan"]["jobs"]
+    for key in ("start", "end", "local_data_manifest_id"):
+        assert actual[key] == frozen[key]
+    assert second["plan"]["native_reference"] == first["batch_id"]
+
+    campaign_matrix.materialize(env.db, env.config, [robot], matrix_id=matrix_id)
+    assert campaign_matrix.load(env.db, matrix_id) == stored
+    assert campaign_matrix.preview(env.db, env.config, [robot], selected_series=offered, design=design)["checkpoint"] == {
+        "completed": 0, "reused": 0, "ineligible": 0, "attempts": 0, "new_passes": 3}
+    assert len(robot.presets) == 1
 
 
 def test_editor_saves_and_reopens_operational_combination(env, robot):

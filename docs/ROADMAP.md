@@ -490,6 +490,15 @@ Os três pilares convergem em uma campanha por candidato: dados com sessão e di
 
 ### Gradientes no Laboratório e no HADOUKEN
 
+As campanhas operacionais de **Minha base** partem dos parâmetros efetivos
+de cada Expert. Acrescente braços ao plano explicitamente e registre a
+hipótese para combinar intervenções. A prévia conta os passes por ativo,
+Expert, período e configuração, informa recusas, destino e teto de tentativas
+e mostra o progresso do checkpoint. A revisão da cobertura local e a janela
+do controle acompanham os braços pareados no preparo. A equivalência de fita
+e execução nativas entre campanhas exige evidência do Tester.
+[Configuração e estado](PLANO_DE_TRABALHO.md#campanha-operacional).
+
 | Variante | Estado atual | Direcionamento |
 |---|---|---|
 | **Linear fixo** | Re-simulação no Laboratório e comparação com entrada direta no Ultra de pesquisa. Executor e boleta já aceitam pendentes compatíveis. | Qualificar a gestão nativa da grade e do ciclo em T12.4 após o [contrato comum de risco](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-11). [Comparação existente](repasse/ULTRA_PRESET_20261124.md#entrada-direta-e-gradiente-linear-no-laboratório). |

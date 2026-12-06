@@ -469,7 +469,7 @@ class InventoryPanel:
             from mt5_extracao.robots import campaign_matrix
             from .campaign_matrix import CampaignMatrixWindow
             db, config = self.ui.app.db_manager, self.ui.app.config
-            symbols = {item["symbol"] for item in series}
+            path = scope.campaign_plan.get().strip()
             scope.set_preparing(True)
 
             def shown(matrix_id, error):
@@ -482,8 +482,12 @@ class InventoryPanel:
                 scope.window.destroy()
                 CampaignMatrixWindow(self, matrix_id)
 
-            self.ui.run_bg(lambda: campaign_matrix.save_preview(
-                db, campaign_matrix.preview(db, config, robots, symbols=symbols)), shown)
+            def preview():
+                design = campaign_matrix.read_design(path) if path else None
+                return campaign_matrix.save_preview(
+                    db, campaign_matrix.preview(db, config, robots, selected_series=series, design=design))
+
+            self.ui.run_bg(preview, shown)
             return
         pairs = BacktestDialog.pairs(robots, series, include_incompatible=True)
         db, config = self.ui.app.db_manager, self.ui.app.config
