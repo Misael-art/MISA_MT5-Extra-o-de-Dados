@@ -470,7 +470,36 @@ def _experimental(candidates, trades, robots, by_robot, minimum, capital):
                 undersampled=undersampled, minimum=minimum, activation_authorized=False)
 
 
-def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None, risk_levels=None):
+def _experimental_marginal(experimental, candidates, trades, capital, reserve):
+    """Retira uma rota experimental por vez, com os mesmos livros, custos e limites de risco."""
+    stages = PERIODS[:2]
+    additions = experimental["undersampled"]
+    result = dict(status="observed" if additions else "no_experimental_additions",
+                  basis=experimental["basis"],
+                  limitations=["closed_equity_only", "margin_not_simulated", "observed_entries_only"],
+                  reserve_evaluated=False, activation_authorized=False, arms=[])
+    if not additions:
+        return result
+    options = {item["run_id"]: item for item in candidates}
+    members = [options[run_id] for run_id in experimental["members"]]
+    books = [book.loc[book["entry_time"].lt(reserve)] for book in trades
+             if not book.empty and book["run_id"].iat[0] in experimental["members"]]
+    reference = {stage: experimental["measures"][stage] for stage in stages}
+    for run_id in additions:
+        without = _combine([item for item in members if item["run_id"] != run_id], books, capital)
+        comparison = {}
+        for stage in stages:
+            control, included = without["measures"][stage], reference[stage]
+            delta = {field: included[field] - control[field] for field in ("net", "max_drawdown_pct", "n")}
+            comparison[stage] = dict(with_route=included, without_route=control, delta=delta)
+        item = options[run_id]
+        result["arms"].append(dict(run_id=run_id, robot=item["robot"], timeframe=item["timeframe"],
+                                   without_members=without["members"], comparison=comparison))
+    return result
+
+
+def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None, risk_levels=None,
+          experimental_marginal=False):
     """Visões de uma campanha ou de todos os lotes de uma matriz (`batch_ids`).
 
     `reused` mapeia (lote, chave da série) ao par (lote original, run_id) comprovado por identidade.
@@ -541,6 +570,9 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
             ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
         portfolio = _portfolio(candidates, trades, by_robot, minimum, capital, complete)
         experimental = _experimental(candidates, trades, robots, by_robot, minimum, capital)
+        if experimental_marginal:
+            experimental["marginal"] = _experimental_marginal(experimental, candidates, trades, capital,
+                                                               _cuts(start, end)[1])
         if risk_levels is not None and experimental["members"]:
             # Régua de risco (níveis gravados na aba Risco) sobre os mesmos livros: efeito simulado, só estudo.
             options = {item["run_id"]: item for item in candidates}
@@ -586,7 +618,7 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
     return dict(report, sha256=digest(report))
 
 
-def build_matrix(db, config, matrix_id, symbol, *, risk_levels=None):
+def build_matrix(db, config, matrix_id, symbol, *, risk_levels=None, experimental_marginal=False):
     """As três visões sobre todos os lotes da matriz, com os resultados reaproveitados por identidade."""
     from ..robots import campaign_matrix
     manifest = campaign_matrix.load(db, matrix_id)
@@ -594,7 +626,7 @@ def build_matrix(db, config, matrix_id, symbol, *, risk_levels=None):
     if not ids:
         raise ValueError("A matriz ainda não tem lotes preparados.")
     report = build(db, config, ids[0], symbol, batch_ids=ids, reused=campaign_matrix.reused_map(manifest),
-                   matrix_id=matrix_id, risk_levels=risk_levels)
+                   matrix_id=matrix_id, risk_levels=risk_levels, experimental_marginal=experimental_marginal)
     report.pop("sha256")
     report.update(grid=manifest["grid"], windows=manifest.get("windows"), common_window=manifest.get("common_window"),
                   matrix_planned=manifest["planned"], matrix_excluded=len(manifest["excluded"]),

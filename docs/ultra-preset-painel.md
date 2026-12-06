@@ -37,6 +37,21 @@ identificam o valor, e o diário informa as recusas dessa política. A unidade �
 a mesma em mercados com preços e escalas diferentes. Cada passe continua
 sujeito ao contrato de conta, instrumento e fonte do executor nativo.
 
+## Contribuição marginal no Ultra experimental
+
+Em `laboratory campaign-presets --experimental-marginal`, o relatório
+compara o Ultra experimental completo com braços que retiram uma rota de
+amostra reduzida por vez. A diferença usa os mesmos livros, janela,
+capital, custos registrados e teto de risco aberto. Isso permite enxergar
+quando a inclusão desloca uma operação de outra rota.
+
+A seção marginal mostra procura e validação, com quantidade de operações,
+resultado líquido e queda sobre o resultado fechado. O estudo reaproveita
+fills de origem, com limites aproximados pelo saldo fechado da carteira.
+A margem e o patrimônio em aberto exigem evidência do passe nativo.
+A comparação mantém a reserva fora dos deltas e conserva a indicação de
+amostra reduzida.
+
 ## Backtest conjunto do Ultra Preset no EURUSD
 
 O Laboratório recebe o JSON do painel e busca na base os 14 testes nativos que sustentam o perfil. Cada gatilho tem uma identidade por **ativo × tempo gráfico × estratégia**. A tabela fixa também dá a prioridade dentro de cada tempo gráfico. Os tempos são avaliados na ordem da tabela quando vários gatilhos disputam o mesmo saldo no mesmo tick.
