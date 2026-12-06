@@ -354,7 +354,10 @@
         b.addEventListener("click", function () { SB.mode = m[0]; render(); });
         return b;
       })));
-    var chart = el("section", {"class": "card sb-section"}, [modes, sbChart(sbLines(D), SB.mode === "growth" ? D.capital : 0)]);
+    var chart = el("section", {"class": "card sb-section"}, [
+      panelChartFrame("strategies-curves", "Curvas da série escolhida",
+        el("div", {}, [modes, sbChart(sbLines(D), SB.mode === "growth" ? D.capital : 0)]))
+    ]);
     var instances = sbInstances(D);
     if (instances) chart.appendChild(instances);
     root.appendChild(chart);

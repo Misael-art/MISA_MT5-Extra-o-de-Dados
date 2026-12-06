@@ -169,7 +169,8 @@ class PanelApp:
             return dict(state="erro", symbol=entry["symbol"], note="Não foi possível consultar a evidência da campanha.")
 
     def curation(self, symbol: Optional[str] = None, choice: Optional[str] = None, timeframe: str = "H4",
-                 threshold: str = "2", holdout: str = "0", *, selected=(), anchor="close", native=()) -> dict:
+                 threshold: str = "2", holdout: str = "0", *, selected=(), anchor="close", native=(),
+                 trade_metrics=False) -> dict:
         """Curadoria do ativo sobre o mesmo retrato da visão Estratégias (calcula o retrato se ainda não houver)."""
         from ..laboratory import species_curation
         entry, available, updating = self._board_snapshot(symbol)
@@ -179,7 +180,7 @@ class PanelApp:
         try:
             result = species_curation.panel(self.db, entry, choice, timeframe, threshold, holdout == "1",
                                             lambda key: names.get(key, str(key).split(":", 1)[-1]),
-                                            selected=selected, anchor=anchor, native=native)
+                                            selected=selected, anchor=anchor, native=native, trade_metrics=trade_metrics)
         except ValueError as error:
             return dict(symbols=available, symbol=entry["symbol"], state="erro", note=str(error))
         except Exception:
@@ -483,7 +484,7 @@ def _handler(app: PanelApp, port_of: Callable[[], int]):
                 self._send(200, app.curation(first("symbol"), first("choice"), first("tf", "H4"),
                                              first("threshold", "2"), first("holdout", "0"),
                                              selected=query.get("instance", ()), anchor=first("anchor", "close"),
-                                             native=query.get("native", ())))
+                                             native=query.get("native", ()), trade_metrics=first("trade_metrics") == "1"))
             elif url.path == "/api/job":
                 self._send(200, {"job": app.job()})
             else:
