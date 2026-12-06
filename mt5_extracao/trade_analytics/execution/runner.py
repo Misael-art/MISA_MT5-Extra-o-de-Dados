@@ -155,6 +155,39 @@ def _frame(result):
     return pd.DataFrame([dict(vars(trade), seq=seq) for trade, seq in zip(result.trades, result.source_seqs)])
 
 
+def _execution_totals(result, spec):
+    from collections import Counter
+    from math import fsum, isclose
+
+    fields = ("traded_lots", "commission_cash", "swap_cash")
+    totals = {key: fsum(case[key] for case in result.cases) for key in fields}
+    notional_ok = (spec.known and spec.currency_profit and spec.contract_size > 0
+                   and isclose(spec.money_per_price_unit, spec.contract_size, rel_tol=1e-9))
+    before = [trade.pnl + case["commission_cash"] - case["swap_cash"]
+              for trade, case in zip(result.trades, result.cases, strict=True)]
+    return dict(totals, execution_events=sum(case["execution_events"] for case in result.cases),
+                max_position_lots=result.max_volume, turnover_currency=spec.currency_profit if notional_ok else None,
+                gains_before_commission_swap=fsum(value for value in before if value > 0),
+                losses_before_commission_swap=-fsum(value for value in before if value < 0),
+                turnover_cash=fsum(case["price_lots"] for case in result.cases) * spec.contract_size
+                if notional_ok else None, exits=dict(Counter(trade.exit_reason for trade in result.trades)),
+                margin_status="unassessed", basis="ohlc_model",
+                price_cost_basis="spread_and_slippage_in_fill_prices")
+
+
+def _control_delta(item, control):
+    if not item["frame"]["seq"].equals(control["frame"]["seq"]):
+        return dict(status="unavailable", reason="A ordem ou a amostra de operações diverge do controle.")
+    metric_keys = ("net", "n", "profit_factor", "gross_profit", "gross_loss", "max_floating_drawdown_pct")
+    execution_keys = ("traded_lots", "commission_cash", "swap_cash", "turnover_cash", "max_position_lots")
+    series = {**item["metrics"], **item["execution"]}
+    base = {**control["metrics"], **control["execution"]}
+    delta = {key: series[key] - base[key] if series[key] is not None and base[key] is not None else None
+             for key in (*metric_keys, *execution_keys)}
+    return dict(status="matched_entries", delta=delta, risk_budget="unverified",
+                partial_policy=item["valuation"].get("grid_partial_policy"))
+
+
 def compare(db, config, run_id: str, modes_wanted=None, params: Optional[dict] = None, save: bool = False,
             robot=None, preset: Optional[str] = None) -> dict:
     """
@@ -213,7 +246,13 @@ def compare(db, config, run_id: str, modes_wanted=None, params: Optional[dict] =
                                 **result.metrics},
                     "account_balance": result.account_balance, "floating_equity": result.floating_equity,
                     "performance_equity": result.performance_equity, "account_cashflows": result.account_cashflows,
-                    "valuation": result.valuation,
+                    "valuation": result.valuation, "execution": _execution_totals(result, data["spec"]),
+                    "data_provenance": data.get("data_provenance_status"), "data_manifest_id": data.get("data_manifest_id"),
                     "adds": result.adds, "capped": result.capped, "max_volume": result.max_volume,
                     "frame": frame[["seq", "pnl", "entry_time", "exit_time"]].assign(run_id=run_id)}
+    if "ponto_fixo" in out:
+        control = out["ponto_fixo"]
+        for key, item in out.items():
+            if key != "ponto_fixo" and item.get("execution") is not None:
+                item["control_comparison"] = _control_delta(item, control)
     return out

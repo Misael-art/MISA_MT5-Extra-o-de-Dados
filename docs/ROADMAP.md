@@ -499,6 +499,11 @@ do controle acompanham os braços pareados no preparo. A equivalência de fita
 e execução nativas entre campanhas exige evidência do Tester.
 [Configuração e estado](PLANO_DE_TRABALHO.md#campanha-operacional).
 
+Na re-simulação, o Laboratório mostra as diferenças contra a entrada direta
+e identifica a origem da fita, a precisão OHLC e as parciais suprimidas na
+grade. O catálogo distingue as re-simulações e projeções dos métodos que o
+Expert pode executar no Tester.
+
 | Variante | Estado atual | Direcionamento |
 |---|---|---|
 | **Linear fixo** | Re-simulação no Laboratório e comparação com entrada direta no Ultra de pesquisa. A projeção pareada calcula o risco total e, com taxas declaradas, a margem de posição e pendentes. Executor e boleta já aceitam pendentes compatíveis. | Qualificar a gestão nativa da grade e do ciclo em T12.4 após o [contrato comum de risco](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-11). [Comparação existente](repasse/ULTRA_PRESET_20261124.md#entrada-direta-e-gradiente-linear-no-laboratório). |

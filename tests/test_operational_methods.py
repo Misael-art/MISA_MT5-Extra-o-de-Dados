@@ -50,7 +50,9 @@ def test_profile_reads_engine_rules_and_explains_unavailable_entries(robot):
     assert status["market_next_open"] == methods.AVAILABLE
     assert {status[k] for k in ("limit", "stop", "stop_limit", "linear_gradient")} == {methods.UNAVAILABLE}
     assert "somente ordem a mercado" in profile.get("limit").reason
-    assert [m.key for m in profile.research] == ["linear_gradient"]
+    assert {m.key for m in profile.research} == {
+        "linear_gradient", "gradiente_dinamico", "gradiente_direcional", "gradient_lot_vector", "harmonic_cash"}
+    assert all(m.status == methods.RESEARCH for m in profile.research)
     assert status["trailing_atr"] == status["time_exit"] == status["target"] == methods.AVAILABLE
     assert status["partial"] == status["breakeven"] == status["signal_exit"] == methods.FIXED
     assert status["session_exit"] == methods.UNAVAILABLE

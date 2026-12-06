@@ -42,6 +42,10 @@ EXITS = (("initial_stop", "Stop inicial"), ("target", "Alvo"), ("trailing_atr", 
          ("signal_exit", "Saída por sinal"), ("time_exit", "Saída por tempo"), ("session_exit", "Saída no fim da sessão"))
 FILTERS = (("entry_calendar", "Calendário de entradas"),)
 LABELS = dict(ENTRIES + EXITS + FILTERS)
+LABELS.update(gradiente_dinamico="Gradiente com ATR fixado na entrada",
+              gradiente_direcional="Gradiente direcional",
+              gradient_lot_vector="Gradiente com vetor de lotes",
+              harmonic_cash="Gradiente harmônico à vista")
 
 
 @dataclass(frozen=True)
@@ -100,7 +104,21 @@ class Profile:
             dict(key=m.key, label=m.label, slot=m.slot, status=m.status, reason=m.reason, detail=m.detail,
                  toggle=m.toggle or None, params=[dict(input=p.input, label=p.label, type=p.type, default=p.default,
                                                        domain=p.domain) for p in m.params])
-            for m in self.methods], research=[dict(key=m.key, label=m.label, reason=m.reason) for m in self.research])
+            for m in self.methods], research=[dict(key=m.key, label=m.label, reason=m.reason, status=m.status)
+                                              for m in self.research])
+
+
+RESEARCH_METHODS = (
+    Method("linear_gradient", ENTRY, RESEARCH, GRADIENT_RESEARCH),
+    Method("gradiente_dinamico", ENTRY, RESEARCH,
+           "Re-simulação com ATR da barra anterior à entrada e espaçamento fixado no ciclo."),
+    Method("gradiente_direcional", ENTRY, RESEARCH,
+           "Re-simulação de adições a favor com stop móvel do conjunto."),
+    Method("gradient_lot_vector", ENTRY, RESEARCH,
+           "Projeção nominal de risco com volume declarado por nível."),
+    Method("harmonic_cash", ENTRY, RESEARCH,
+           "Projeção nominal de caixa, estoque e patrimônio para ações e ETFs da B3."),
+)
 
 
 def mql_ints():
@@ -163,7 +181,7 @@ def profile(robot):
     unavailable = lambda key, slot, reason: Method(key, slot, UNAVAILABLE, reason)
     if robot.kind != catalog.MQL5:
         reason = "Estratégias Python rodam na re-simulação; o preset do Expert vale para robôs MQL5."
-        return Profile(robot.key, "python", tuple(unavailable(k, ENTRY, reason) for k, _ in ENTRIES))
+        return Profile(robot.key, "python", tuple(unavailable(k, ENTRY, reason) for k, _ in ENTRIES), RESEARCH_METHODS)
     from . import agent_profile
     declared = agent_profile.as_operational(robot)
     if declared is not None:
@@ -172,7 +190,7 @@ def profile(robot):
     sources = _sources(robot) if robot.has_source else {}
     main = _strip_comments(sources.get(Path(robot.path).name, ""))
     engine = ENGINE_FILE in sources
-    research = (Method("linear_gradient", ENTRY, RESEARCH, GRADIENT_RESEARCH),)
+    research = RESEARCH_METHODS
     if not engine or "StrategySignal" not in main:
         reason = PACKAGE if robot.key in NATIVE_PRESET_KEYS else NO_STRATEGY
         methods = tuple(unavailable(key, ENTRY, reason) for key, _ in ENTRIES)

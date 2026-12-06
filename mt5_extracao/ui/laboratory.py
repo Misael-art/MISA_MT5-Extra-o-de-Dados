@@ -1369,6 +1369,22 @@ class LaboratoryPanel:
                     note.append("travas: " + fired)
             if item.get("adds"):
                 note.append(f"{item['adds']} entradas adicionais; exposição máx. {fmt_num(item['max_volume'], 2)}")
+            control = item.get("control_comparison", {})
+            if "delta" in control:
+                delta = control["delta"]
+                pf = f"{delta['profit_factor']:+.2f}" if delta["profit_factor"] is not None else "indefinido"
+                note.append(f"Ante o controle · líquido {delta['net']:+.2f} · PF {pf} · giro {delta['traded_lots']:+.2f} lotes")
+            elif control.get("reason"):
+                note.append(control["reason"])
+            if item["valuation"].get("grid_partial_policy") == "suppressed_when_grid_active":
+                note.append("A re-simulação suprime parciais na grade")
+            if "grid_fill_basis" in item["valuation"]:
+                note.append("Orçamento de risco sem conciliação")
+                without_spacing = item["valuation"]["grid_without_spacing"]
+                if without_spacing:
+                    note.append(f"{without_spacing} operações sem espaçamento")
+            if item.get("data_provenance") == "legacy_current_data":
+                note.append("Dados atuais para execução legada")
             tree.insert("", tk.END, values=(item["name"], fmt_int(m["n"]), fmt_num(m["win_rate"] * 100, 1, "%"),
                                             fmt_num(m["profit_factor"], 2), fmt_num(m["payoff"], 2),
                                             charts.money(m["expectancy"]), fmt_num(m["max_drawdown_pct"] * 100, 1, "%"),

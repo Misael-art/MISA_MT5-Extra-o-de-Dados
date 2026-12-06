@@ -45,6 +45,14 @@ def test_compare_insights_simulate_and_export(setup, capsys, tmp_path, monkeypat
     assert code == cli.EXIT_OK and set(out["data"]["modes"]) == {"ponto_fixo", "trailing_atr", "gradiente_fixo"}
     assert out["data"]["modes"]["ponto_fixo"]["metrics"]["net"] == pytest.approx(run["metrics"]["net_profit"])
     assert out["data"]["modes"]["gradiente_fixo"]["grid"]["fill_basis"] == "ohlc_order_assumed"
+    control, grid = (out["data"]["modes"][name] for name in ("ponto_fixo", "gradiente_fixo"))
+    comparison = grid["control_comparison"]
+    assert comparison["status"] == "matched_entries" and comparison["risk_budget"] == "unverified"
+    assert comparison["delta"]["net"] == pytest.approx(grid["metrics"]["net"] - control["metrics"]["net"])
+    assert comparison["delta"]["traded_lots"] == pytest.approx(
+        grid["execution"]["traded_lots"] - control["execution"]["traded_lots"])
+    assert control["data_manifest_id"] == grid["data_manifest_id"]
+    assert grid["execution"]["margin_status"] == "unassessed"
     assert cli.main(["--config", cfg, "trades", "compare", "--run", run["run_id"], "--modes", "martingale"]) \
         == cli.EXIT_USAGE                                                  # Python: sem martingale
     capsys.readouterr()
