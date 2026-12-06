@@ -357,6 +357,20 @@ a contagem em `grid.levels_excluded_by_stop`. O recibo identifica a sequência
 intrabarra assumida em OHLC e o estado da parcial durante a grade. A ordem real
 dos fills exige ticks ou eventos do executor.
 
+Em **Laboratório → Execução**, o modo Ponto fixo é o controle. A CLI
+`trades compare --modes ponto_fixo,gradiente_fixo` usa a mesma re-simulação.
+Quando as entradas são as mesmas, o comparativo mostra a diferença de
+líquido, fator de lucro, operações e giro. O JSON acrescenta ganhos e perdas,
+queda flutuante da série, lotes, exposição máxima, comissões, swap e motivos
+da saída. O giro financeiro aparece quando a especificação permite
+reconstituir o valor pelo preço, lote e contrato.
+
+Spread e escorregamento estão nos preços do modelo. O recibo distingue a
+revisão congelada dos dados legados consultados na base atual e conta
+operações sem espaçamento. O delta é descritivo. O orçamento do ciclo
+continua sem conciliação neste replay. Quando a grade suprime uma parcial,
+a diferença inclui esse efeito e não isola a montagem da posição.
+
 <a id="f19-pesq-12"></a>
 
 ### F19-PESQ-12 — Médio para frente e reposição

@@ -112,6 +112,22 @@ def test_grid_against_averages_down_and_takes_the_worst_case_with_the_stop():
     assert t.exit_reason == "stop" and t.pnl == pytest.approx(((95 - 100) + (95 - 99) + (95 - 98)) * PPU)
 
 
+def test_replay_accounts_for_partial_volume_commission_and_notional_without_duplicate_operations():
+    from mt5_extracao.trade_analytics.execution import runner
+    spec = SymbolSpec(symbol="QA", point=.01, tick_size=.01, tick_value=.01, contract_size=1, currency_profit="USD")
+    cfg = BacktestConfig(commission_per_lot=2, swap=False)
+    bars = _bars([100, 106, 110])
+    rows = _entry(bars, 95, 110).assign(volume=2)
+    result = engine.simulate(rows, bars, spec, cfg, engine.ExitPolicy(partial_r=1))
+    trade, = result.trades
+    totals = runner._execution_totals(result, spec)
+    assert totals["execution_events"] == 3 and totals["exits"] == {"alvo": 1}
+    assert totals["traded_lots"] == 4 and totals["commission_cash"] == 8 and totals["swap_cash"] == 0
+    assert totals["turnover_cash"] == 415 and totals["turnover_currency"] == "USD"
+    assert trade.pnl == 7 and totals["gains_before_commission_swap"] == 15
+    assert runner._execution_totals(result, SPEC)["turnover_cash"] is None
+
+
 @pytest.mark.parametrize("direction", (1, -1))
 def test_grid_rejects_levels_at_or_beyond_stop_even_when_range_reaches_them(direction):
     bars = _bars([100, 100 - .5 * direction, 100 - 3 * direction])
@@ -137,6 +153,18 @@ def test_grid_gap_through_stop_keeps_only_levels_that_precede_protection():
     assert sim.adds == 1 and trade.volume == 2
     assert trade.exit_price == 97 and trade.pnl == pytest.approx(-3 * PPU)
     assert sim.valuation["grid_levels_excluded_by_stop"] == 2
+
+
+def test_replay_resolves_an_ambiguous_stop_and_target_before_crediting_a_partial():
+    bars = _bars([100, 100])
+    bars.loc[1, ["low", "high"]] = [93, 113]
+    rows = _entry(bars, 95, 110).assign(volume=2)
+    result = engine.simulate(rows, bars, SPEC, ZERO, engine.ExitPolicy(partial_r=1))
+    trade, = result.trades
+    assert trade.exit_reason == "stop" and trade.exit_price == 95
+    assert result.cases[0]["execution_events"] == 2
+    no_atr = engine.simulate(rows, bars, SPEC, ZERO, engine.ExitPolicy(grid_levels=2, grid_spacing_atr=1))
+    assert no_atr.valuation["grid_without_spacing"] == 1 and no_atr.adds == 0
 
 
 def test_grid_exposure_cap():

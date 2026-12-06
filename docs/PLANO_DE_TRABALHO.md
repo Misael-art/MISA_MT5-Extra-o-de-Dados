@@ -71,18 +71,18 @@ contrato permanecem os do controle.
   "max_attempts": 4,
   "variants": [
     {
-      "id": "sem-trailing",
+      "id": "sem-limite-de-tempo",
       "robot": "mql5:hdk_bbrsi",
       "symbols": ["EURUSD"],
       "timeframes": ["H4"],
-      "exits": {"trailing_atr": false}
+      "exits": {"time_exit": false}
     }
   ]
 }
 ```
 
-Confirme no catálogo do Expert que o trailing é configurável e está ativo
-no controle. Os braços também podem especificar `params`. Uma interação
+Confirme no catálogo que a saída por tempo é configurável e está ativa no
+controle da revisão instalada. Os braços também podem especificar `params`. Uma interação
 entre métodos ou parâmetros exige `hypothesis`. Use um novo valor em
 `campaign` para congelar outra revisão dos dados com a mesma seleção.
 
@@ -836,7 +836,7 @@ outros itens do plano. O WIP e os dados/backups do proprietário foram preservad
 | T16.11a | Laboratório: aba (lentes por robô e por ativo; guias Visão geral, Tempo e calendário, Microestrutura e Comparativo) | T16.5 | ✅ concluída no Linux (tela virtual, temas claro e escuro); Windows não visto |
 | T16.6 | Laboratório: motor de re-simulação de execução com paridade com o backtester (seis estratégias) | T16.5 | ✅ concluída |
 | T16.7 | Laboratório: modos de saída (alvo em R, break-even, trailing por ATR e por barras) e comparação entre modos | T16.6 | ✅ concluída |
-| T16.8 | Laboratório: gradientes (fixo, dinâmico, direcional) e martingale só para robô que o suporta, com as travas dele | T16.7 | ✅ concluída |
+| T16.8 | Laboratório: gradientes (fixo, ATR na entrada, direcional) e martingale só para robô que o suporta, com as travas dele | T16.7 | Re-simulação disponível. O painel e a CLI mostram deltas ante o controle e identificam parciais suprimidas, a origem dos dados e o giro modelado. O orçamento comum e a execução nativa seguem na F19-PESQ-11. |
 | T16.9 | Laboratório: regras de filtro e simulador, validados em walk-forward com folga e reserva final | T16.8 | ✅ concluída |
 | T16.10 | Laboratório: insights automáticos (contexto e modo × contexto) validados na reserva final; ruído não gera insight validado | T16.9 | ✅ concluída |
 | T16.11b | Laboratório: guias Execução (comparar modos) e Insights (simulador e exportação da proposta) | T16.10 | ✅ concluída no Linux (tela virtual); Windows não visto |
