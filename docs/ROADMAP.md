@@ -48,6 +48,33 @@ comissão foi reproduzido aritmeticamente, com aceite nativo pendente.
 Configurador guiado e dashboard consolidado mantêm prioridade **Alta**, depois
 das correções aplicáveis e das operações funcionais do Expert.
 
+## Laboratório e presets multimercado — 06/12/2026
+
+A mesma cadeia de pesquisa, geração e verificação de presets atende futuros,
+forex, ações e índices, cripto e novos instrumentos. O EURUSD é um caso de
+regressão. Cada política lê metadados do instrumento, da fonte e da conta.
+Sessão e fuso, tick e ponto, moedas, tamanho do contrato, tipo de cotação,
+custos, calendário, vencimento e rolagem vêm do contexto efetivo. A pesquisa
+indica cobertura ausente e a execução exige as capacidades que a regra usa.
+As fichas abaixo aproveitam o dossiê, o contrato 2 e os executores existentes.
+A prioridade P0 continua valendo para código ou resultados em comum.
+
+| ID | Entrega | Aceite |
+|---|---|---|
+| LAB-MULTI-01 | Custo e qualidade da cotação. Mostrar spread/stop e spread/ATR, com distribuição por sessão, cobertura e fonte. Levar a decisão de custo de entrada às rotas nativas compatíveis. | Política por instrumento e estratégia, com spread bid/ask no instante da decisão nativa e stop efetivamente enviado. Comparar cotação observada e aproximação de barra. Tratar ticks e relógios ausentes, custos extras, mercado 24h e sessões que atravessam meia-noite. |
+| LAB-MULTI-02 | Regime e padrões causais. Reusar eficiência, Bollinger/Keltner, Donchian e atividade relativa para reconhecer compressão/expansão, rompimento falho e continuação no reteste. Persistir padrão e instante observável. | Aquecimento, barras fechadas, confirmação causal entre tempos gráficos e suporte explícito a volume de ticks ou de negócios. Amostra e efeito por regime nas fases de procura e validação. |
+| LAB-MULTI-03 | Concorrência por exposição. Medir sinais da mesma família e direção, coincidência nas piores sessões e impacto sobre risco, margem e ordens recusadas. Oferecer precedência declarada no Ultra. | Ordenar rotas de forma estável, conferir limites globais, testar simultaneidade e preservar a gestão de posições abertas. Comparação pareada da política de admissão com a referência. |
+| LAB-MULTI-04 | Trajetória e saídas. Complementar duração, MAE/MFE, tempo até extremos e cruzamentos com retenção e devolução do avanço. Estudar breakeven, devolução, tempo e fim de sessão. | Comparar por Expert, timeframe e motivo da saída. Registrar fonte, unidade, amostra e resolução temporal. Uma regra usa só a trajetória disponível no tick da decisão e tem precedência explícita com SL/TP, parciais e guardas. |
+| LAB-MULTI-05 | Preset individual. Mostrar método configurável, parâmetro nativo e evidência de aplicação no Tester. Comparar métodos com execuções já gravadas. | Pacotes antigos reabrem. Cada método declara capacidades e explica a falta de evidência. Paridade de inputs, ordens e eventos de risco com a extensão desligada. |
+| LAB-MULTI-06 | Ultrapreset. Ligar contextos qualificados ao Expert da carteira, incluindo custo, regime, prioridade, calendário e proteção. Ampliar a cobertura de moedas, fontes, modos de conta e instrumentos. | Validar a tríade Expert × símbolo × timeframe com fonte, modo de conta e custos efetivos. Comparar configuração desligada e ligada no mesmo executor. Usuário consegue inspecionar a causa dos vetos e a evidência de cada rota. |
+| LAB-MULTI-07 | Ultrapreset experimental. Medir contribuição marginal com e sem cada rota extra, sensibilidade a custos e exposição, e hipóteses de pausa. | Preservar a indicação de amostra insuficiente. Caixa, fita, custos, limites e margem iguais entre braços. Pausa com prazo exige paridade nativa e validação própria. |
+| LAB-MULTI-08 | Protocolo de seleção e proteção contra regressões. Reusar livros e fitas gravados para triagem e congelar os candidatos e critérios antes da avaliação. | Comparabilidade, embargo entre fases, estabilidade em blocos temporais, múltiplas tentativas registradas, custos completos e reserva intocada. Fixtures com escalas, moedas, horários, modos de negociação e fontes diferentes. |
+
+Cada incremento tem commit e PR próprios. O pacote de pesquisa mantém
+proveniência e identidade até o manifesto e o Strategy Tester. A ativação
+depende da evidência do caminho executável e da avaliação econômica
+fora da amostra. [Acompanhar execução e dependências](PLANO_DE_TRABALHO.md#lab-multi--laboratório-e-presets-multimercado).
+
 ## Preparação para qualquer ativo e qualquer agente — 05/12/2026
 
 Diagnóstico registrado em
