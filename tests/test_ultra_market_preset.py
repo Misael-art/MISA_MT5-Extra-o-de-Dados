@@ -47,6 +47,7 @@ def test_lab_versions_preserve_selection_and_export_uses_frozen_inputs(tmp_path,
     expert = tmp_path / "portfolio.mq5"
     execution = portfolio.export(None, None, expert, attempt="f" * 32, preset=tmp_path / "v2.json")
     assert execution["preset"] == version2
+    assert execution["symbol"] == version2["profile"]["market"]["symbol"]
     assert f'UltraPresetSha="{version2["preset_sha256"]}"' in expert.read_text()
     assert "UltraPresetVersion=2" in expert.read_text()
     with pytest.raises(ValueError, match="não combine"):

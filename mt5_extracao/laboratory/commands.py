@@ -543,7 +543,6 @@ def run(args, ctx):
         if (args.spread_stop_max_bps is not None or args.context_policy is not None) and (args.plan or args.conclude):
             raise ValueError("Declare as regras ao criar o plano, antes do passe.")
         if args.context_policy is not None:
-            import json
             context = json.loads(args.context_policy.read_text(encoding="utf-8"))
         else:
             context = None
