@@ -18,6 +18,10 @@ def test_global_options_are_skipped_before_the_command():
     assert not launch_policy.needs_bridge(["--db", "a.db", "-v", "laboratory", "catalog"])
     assert launch_policy.needs_bridge(["laboratory", "ultra-market-capture"])
     assert not launch_policy.needs_bridge(["laboratory", "ultra-market-verify"])
+    assert not launch_policy.needs_bridge(["--json", "robots", "campaign-matrix"])
+    assert not launch_policy.needs_bridge(["robots", "campaign-matrix-status"])
+    assert launch_policy.needs_bridge(["robots", "campaign-matrix-prepare"])
+    assert launch_policy.needs_bridge(["robots", "campaign-matrix-run"])
     assert launch_policy.needs_bridge(["extract", "--symbols", "X"])
     assert launch_policy.needs_bridge([]) and launch_policy.needs_bridge(["comando-novo"])
 

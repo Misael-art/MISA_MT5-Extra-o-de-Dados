@@ -300,6 +300,23 @@ o resultado. A projeção conta compras ou vendas em preços nominais e soma cus
 de ida e volta por lote. `adverse_stop_ticks` desloca o encerramento contra a
 posição no cenário de estresse. O teto é avaliado nesse cenário.
 
+O contrato versão 2 recebe `common` com os campos econômicos do plano
+(lado, âncora, stop, moeda, teto de risco, custos e estresse), `control_volume`
+com o volume da entrada direta e `variant` com `mode`, `spacing` e
+`volumes`. Os dois braços usam a mesma especificação congelada. O relatório
+mostra diferenças de perda no stop e no estresse, custo e lotes e informa
+quanto do teto cada braço ainda tem disponível.
+
+Para estimar margem bruta com taxas fixas, use `margin` com `evidence_id`,
+`account_mode` (`hedging`, `netting` ou `exchange`), `currency`, `cap_cash`,
+`open_per_lot_cash` e `pending_per_lot_cash`. A tabela simula os níveis
+preenchidos em ordem integral e soma posição aberta e volume pendente em
+cada estado. O pico pode ocorrer antes de a grade encher. Use `margin: null`
+quando as taxas faltarem ou o contrato exigir cálculo de margem por preço,
+compensação ou conversão. Esse cálculo nominal depende dos valores
+declarados. O aceite continua dependendo da margem e dos negócios observados
+no Tester com o modo de conta correspondente.
+
 ```json
 {
   "version": 1,

@@ -2714,6 +2714,15 @@ def cmd_grid_risk(args, ctx):
     plan = Path(args.file).read_text(encoding="utf-8-sig")
     result = sdk.grid_risk(ctx.db, args.manifest, plan, as_of=args.as_of)
     _data(grid_risk=result)
+    if result["version"] == 2:
+        for key, description in (("control", "Entrada direta"), ("variant", "Gradiente")):
+            arm = result["arms"][key]
+            peak = arm.get("peak_margin_cash")
+            margin = f"{peak:.2f} {result['currency']}" if peak is not None else "sem evidência"
+            _print(f"{result['symbol']} · {description} · {arm['total_volume']:g} lote(s) · "
+                   f"estresse {arm['loss_at_stress_cash']:.2f} {result['currency']} · {arm['risk_status']} · "
+                   f"margem bruta {margin} · {arm['margin_status']}.")
+        return 0
     _print(f"{result['symbol']} · perda modelada no estresse {result['loss_at_stress_cash']:.2f} {result['currency']}"
            f" · {result['risk_status']}.")
     return 0
