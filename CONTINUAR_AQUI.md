@@ -1,5 +1,15 @@
 # Retomar MT5X em um host limpo
 
+## 06/12/2026 — Tela cheia e comparação por operação
+
+O painel vivo oferece tela cheia nos gráficos de alocação, patrimônio, cenário, dispersão e preço.
+A barra de navegação acompanha o gráfico. Na linha do tempo, abra **Comparar operações no preço**
+e fixe um candle para escolher uma operação. As sete faixas exibem o valor individual, a média por
+candle de saída e a média de referência com amostra das operações abertas e fechadas na mesma etapa
+de Procura ou Validação. A Reserva fica fora das médias. Os extremos e seus tempos usam minutos
+completos e os cruzamentos usam fechamentos M1. Vendas usam Ask estimado pelo spread registrado.
+Verificação em Linux com três testes focados e uma sonda Chromium de 39 passos, em base controlada.
+
 ## 06/12/2026 — Navegação e estudos na Curadoria
 
 A linha do tempo tem zoom comum a todas as faixas, recorte por área, movimentação, escala de preços

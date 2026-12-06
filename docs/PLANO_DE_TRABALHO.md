@@ -4402,6 +4402,13 @@ usa a especificação gravada e os lotes escolhidos. A árvore administra marcad
 Fibonacci. A barra flutuante guarda favoritos na sessão da aba. O menu Imagem e backup salva ou copia
 o PNG e exporta ou importa o JSON de estudos do ativo.
 
+**Tela cheia e comparação por operação.** Os gráficos do painel vivo mantêm ferramentas acessíveis
+na janela expandida. A linha de preço mostra duração, gain/loss, extremos antes da saída, tempo até
+cada extremo e cruzamentos da entrada para a operação escolhida. As faixas alinham os valores à saída
+e mostram médias de referência da Procura e Validação, com a amostra de cada métrica. A Reserva fica
+fora da referência. O diagnóstico complementa o livro com minutos completos, Bid ou Ask estimado e
+mudanças de lado nos fechamentos M1. O cálculo detalhado só é solicitado ao ativar a comparação.
+
 **Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
 executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
 (`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)

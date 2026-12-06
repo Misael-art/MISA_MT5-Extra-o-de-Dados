@@ -1,0 +1,190 @@
+  var PANEL_SCREEN = {key: "", view: "", node: null, native: false, scroll: 0};
+  var PANEL_WAIT = el("section", {"class": "panel-chart panel-chart-wait", hidden: ""}, [
+    el("div", {"class": "panel-chart-actions"}, [cuButton("Sair da tela cheia", function () { panelLeaveChart(); })]),
+    el("p", {"class": "hint", role: "status", text: "Aguardando os dados do gráfico…"})
+  ]);
+  document.body.appendChild(PANEL_WAIT);
+
+  function panelChartOpen(key) { return PANEL_SCREEN.key === key; }
+
+  function panelSetChart(node, active) {
+    node.classList.toggle("panel-chart-expanded", active);
+    var toggle = node.querySelector("[data-panel-screen]");
+    toggle.textContent = active ? "Sair da tela cheia" : "Tela cheia";
+    toggle.setAttribute("aria-pressed", active);
+    node.dispatchEvent(new Event("panelchartresize"));
+  }
+
+  function panelSyncChart() {
+    if (!PANEL_SCREEN.key) return;
+    var next = document.querySelector('[data-panel-chart="' + PANEL_SCREEN.key + '"]');
+    if (!next && PANEL_SCREEN.view !== state.view) {
+      panelLeaveChart();
+      return;
+    }
+    if (!next) {
+      var status = $("view").querySelector(".blank");
+      PANEL_WAIT.querySelector("[role=status]").textContent = status ? status.textContent : "Aguardando os dados do gráfico…";
+    }
+    if (next === PANEL_SCREEN.node) return;
+    PANEL_WAIT.hidden = !!next;
+    PANEL_WAIT.classList.toggle("panel-chart-expanded", !next);
+    PANEL_SCREEN.node = next;
+    if (next) {
+      panelSetChart(next, true);
+      next.querySelector("[data-panel-screen]").focus({preventScroll: true});
+    } else PANEL_WAIT.querySelector("button").focus({preventScroll: true});
+  }
+
+  function panelEnterChart(key) {
+    if (PANEL_SCREEN.key) return;
+    PANEL_SCREEN.key = key;
+    PANEL_SCREEN.view = state.view;
+    PANEL_SCREEN.scroll = window.scrollY;
+    document.body.classList.add("panel-screen-open");
+    panelSyncChart();
+    var root = document.documentElement;
+    if (root.requestFullscreen && !document.fullscreenElement) {
+      root.requestFullscreen().then(function () {
+        if (panelChartOpen(key)) {
+          PANEL_SCREEN.native = true;
+          if (PANEL_SCREEN.node) PANEL_SCREEN.node.dispatchEvent(new Event("panelchartresize"));
+        } else if (document.fullscreenElement === root) document.exitFullscreen().catch(function () {});
+      }).catch(function () { /* ocupa a janela se o navegador recusar a tela cheia nativa */ });
+    }
+  }
+
+  function panelLeaveChart() {
+    if (!PANEL_SCREEN.key) return;
+    var node = PANEL_SCREEN.node, wasNative = PANEL_SCREEN.native;
+    PANEL_SCREEN.key = "";
+    PANEL_SCREEN.node = null;
+    PANEL_SCREEN.native = false;
+    PANEL_WAIT.hidden = true;
+    PANEL_WAIT.classList.remove("panel-chart-expanded");
+    document.body.classList.remove("panel-screen-open");
+    if (node && node.isConnected) {
+      panelSetChart(node, false);
+      node.querySelector("[data-panel-screen]").focus({preventScroll: true});
+    }
+    if (wasNative && document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(function () {});
+    window.scrollTo(0, PANEL_SCREEN.scroll);
+  }
+
+  document.addEventListener("fullscreenchange", function () {
+    if (PANEL_SCREEN.native && !document.fullscreenElement) panelLeaveChart();
+  });
+  document.addEventListener("keydown", function (event) {
+    if (!PANEL_SCREEN.key) return;
+    if (event.key === "Escape") {
+      panelLeaveChart();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    var container = PANEL_SCREEN.node || PANEL_WAIT;
+    var controls = Array.from(container.querySelectorAll("button, select, input, textarea, summary, [tabindex]"))
+      .filter(function (node) { return !node.disabled && node.tabIndex >= 0 && node.getClientRects().length; });
+    var first = controls[0], last = controls.at(-1), current = document.activeElement;
+    if (event.shiftKey ? current === first || !container.contains(current) : current === last || !container.contains(current)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  });
+
+  function panelChartFrame(key, title, content, ownTools) {
+    var toggle = cuButton("Tela cheia", function () {
+      if (panelChartOpen(key)) panelLeaveChart();
+      else panelEnterChart(key);
+    }, false, "Tela cheia · " + title);
+    toggle.setAttribute("data-panel-screen", "");
+    var actions = el("div", {"class": "panel-chart-actions"}, [toggle]);
+    var node = el("section", {"class": "panel-chart", "data-panel-chart": key, "aria-label": title}, [actions, content]);
+    if (!ownTools) panelChartZoom(node, actions, content, key);
+    return node;
+  }
+
+  function panelChartZoom(node, actions, content, key) {
+    var svg = content.matches("svg") ? content : content.querySelector("svg");
+    var box = svg ? svg.viewBox.baseVal : null;
+    if (box && (!box.width || !box.height)) return;
+    var home = box ? {x: box.x, y: box.y, w: box.width, h: box.height} : null;
+    var view = home ? {...home} : null, scale = 1, hand = false, drag = null;
+    function redraw() {
+      if (view) {
+        view.x = cuClamp(view.x, home.x, home.x + home.w - view.w);
+        view.y = cuClamp(view.y, home.y, home.y + home.h - view.h);
+        svg.setAttribute("viewBox", [view.x, view.y, view.w, view.h].join(" "));
+      } else content.style.zoom = scale;
+    }
+    function zoom(factor, point) {
+      if (view) {
+        var p = point || {x: view.x + view.w / 2, y: view.y + view.h / 2};
+        var w = cuClamp(view.w * factor, home.w / 16, home.w);
+        var h = w * home.h / home.w;
+        view.x += (p.x - view.x) * (1 - w / view.w);
+        view.y += (p.y - view.y) * (1 - h / view.h);
+        view.w = w; view.h = h;
+      } else scale = cuClamp(scale / factor, 1, 3);
+      redraw();
+    }
+    function reset() {
+      view = home ? {...home} : null;
+      scale = 1;
+      redraw();
+    }
+    var tools = el("div", {"class": "panel-chart-tools", role: "group", "aria-label": "Navegação do gráfico"}, [
+      cuButton("−", function () { zoom(1.25); }, undefined, "Afastar"),
+      cuButton("+", function () { zoom(.8); }, undefined, "Aproximar"),
+      cuButton("Enquadrar", reset)
+    ]);
+    actions.prepend(tools);
+    node.addEventListener("panelchartresize", function () { if (!panelChartOpen(key)) reset(); });
+    if (!svg) return;
+    svg.setAttribute("tabindex", "0");
+    var handButton = cuButton("Mão", function () {
+      hand = !hand;
+      handButton.setAttribute("aria-pressed", hand);
+      handButton.classList.toggle("primary", hand);
+      svg.classList.toggle("panel-chart-hand", hand);
+    }, false);
+    tools.appendChild(handButton);
+    svg.addEventListener("wheel", function (event) {
+      if (!panelChartOpen(key) || !event.deltaY) return;
+      event.preventDefault();
+      zoom(event.deltaY < 0 ? .8 : 1.25, new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM().inverse()));
+    }, {passive: false});
+    svg.addEventListener("keydown", function (event) {
+      if (!panelChartOpen(key)) return;
+      var shortcut = event.key;
+      if (["+", "=", "-", "_"].includes(shortcut)) zoom(shortcut === "+" || shortcut === "=" ? .8 : 1.25);
+      else if (shortcut.startsWith("Arrow")) {
+        if (shortcut === "ArrowLeft") view.x -= view.w / 8;
+        if (shortcut === "ArrowRight") view.x += view.w / 8;
+        if (shortcut === "ArrowUp") view.y -= view.h / 8;
+        if (shortcut === "ArrowDown") view.y += view.h / 8;
+        redraw();
+      } else return;
+      event.preventDefault();
+    });
+    svg.addEventListener("dblclick", function () { if (panelChartOpen(key)) reset(); });
+    node.addEventListener("pointerdown", function (event) {
+      if (!panelChartOpen(key) || !svg.contains(event.target) || event.button !== 0 ||
+          !(hand || event.ctrlKey || event.metaKey)) return;
+      var transform = svg.getScreenCTM();
+      drag = {id: event.pointerId, x: event.clientX, y: event.clientY, scale: transform.a};
+      svg.focus({preventScroll: true});
+      if (event.isTrusted) node.setPointerCapture(event.pointerId);
+      event.stopPropagation();
+      event.preventDefault();
+    }, true);
+    node.addEventListener("pointermove", function (event) {
+      if (!drag || event.pointerId !== drag.id) return;
+      view.x -= (event.clientX - drag.x) / drag.scale;
+      view.y -= (event.clientY - drag.y) / drag.scale;
+      drag.x = event.clientX; drag.y = event.clientY;
+      redraw();
+    });
+    node.addEventListener("lostpointercapture", function () { drag = null; });
+    node.addEventListener("pointerup", function () { drag = null; });
+    node.addEventListener("pointercancel", function () { drag = null; });
+  }
