@@ -175,7 +175,7 @@ def add_parser(sub):
                                    help="passe nativo da carteira de campeões no Strategy Tester (DEMO, fita da janela comum)")
     champions.add_argument("--matrix", help="identificador da matriz completa")
     champions.add_argument("--batch-id", help="campanha avulsa de Minha base")
-    champions.add_argument("--symbol", required=True)
+    champions.add_argument("--symbol", help="símbolo da campanha; opcional com --plan")
     champions.add_argument("--snapshot", type=Path, help="fita DEMO congelada da janela comum; sem ela, só congela o plano")
     champions.add_argument("--out", type=Path, required=True, help="diretório novo para plano, recibo e resultado")
     champions.add_argument("--timeout", type=int, default=1800,
@@ -195,6 +195,18 @@ def add_parser(sub):
     champions.add_argument("--context-policy", type=Path,
                            help="arquivo JSON de regras opcionais de regime, admissão, sessão e saída")
     champions.set_defaults(func=run)
+    trajectory = actions.add_parser("trajectory-prepare", help="calibra duração ou devolução por rota usando um passe gravado")
+    for flag in ("training-pass", "training", "evaluation", "out"):
+        trajectory.add_argument("--" + flag, type=Path, required=True)
+    trajectory.add_argument("--rule", choices=("giveback", "duration"), required=True)
+    trajectory.add_argument("--min-trades", type=int, required=True, help="cobertura mínima da métrica por rota no treino")
+    trajectory.add_argument("--scale-bps", type=int, required=True, help="fração da média de referência em pontos-base")
+    trajectory.add_argument("--giveback-bps", type=int, help="fração do avanço devolvida após disparo, exigida para giveback")
+    trajectory.set_defaults(func=run)
+    paired = actions.add_parser("trajectory-compare", help="mede dois passes conciliados da avaliação congelada")
+    for flag in ("study", "evaluation", "control-pass", "candidate-pass", "out"):
+        paired.add_argument("--" + flag, type=Path, required=True)
+    paired.set_defaults(func=run)
     actions.add_parser("pattern-sources", help="fontes locais para T13.4 com namespace da base").set_defaults(func=run)
     evaluations = actions.add_parser("pattern-evaluations", help="avaliações T13.4 persistidas, sem executar pesquisa")
     evaluations.add_argument("--protocol")
@@ -536,10 +548,18 @@ def run(args, ctx):
                        experimental_marginal=args.experimental_marginal)
         if args.out:
             campaign_presets.write(args.out, result)
+    elif args.laboratory_action == "trajectory-prepare":
+        from . import trajectory_study
+        result = trajectory_study.prepare(args.training_pass, args.training, args.evaluation, args.out, rule=args.rule,
+                                          minimum=args.min_trades, scale_bps=args.scale_bps, giveback_bps=args.giveback_bps)
+    elif args.laboratory_action == "trajectory-compare":
+        from . import trajectory_study
+        result = trajectory_study.compare(args.study, args.evaluation, args.control_pass, args.candidate_pass, args.out)
     elif args.laboratory_action == "champion-portfolio":
         from . import campaign_presets, champion_portfolio
-        if bool(args.matrix) == bool(args.batch_id):
-            raise ValueError("Informe --matrix ou --batch-id.")
+        if args.matrix and args.batch_id or (not (args.plan or args.conclude)
+                                             and (not (args.matrix or args.batch_id) or not args.symbol)):
+            raise ValueError("Informe --symbol e uma campanha (--matrix ou --batch-id), ou use --plan.")
         if (args.spread_stop_max_bps is not None or args.context_policy is not None) and (args.plan or args.conclude):
             raise ValueError("Declare as regras ao criar o plano, antes do passe.")
         if args.context_policy is not None:
@@ -547,6 +567,8 @@ def run(args, ctx):
         else:
             context = None
         plan = champion_portfolio.frozen(args.plan) if args.plan else None
+        if plan is not None and args.symbol is not None and args.symbol != plan["symbol"]:
+            raise ValueError("O símbolo informado diverge do plano congelado.")
         report = None if plan is not None or args.conclude else (
             campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
             campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
@@ -668,7 +690,7 @@ def run(args, ctx):
                 raise ValueError("Escolha um arquivo novo em diretório gravável: " + str(error)) from error
     cli._OUT["data"].update(result)
     if (args.laboratory_action == "champion-portfolio" and args.snapshot is not None
-            and result["status"] != "aprovado"):
+            and result["status"] not in ("aprovado", "estudo_pareado")):
         cli._print("O passe nativo da carteira não foi aprovado. Consulte " + result["result_path"])
         return cli.EXIT_FAIL
     if args.laboratory_action == "ultra-market-ultra7" and result["status"] != "compared":

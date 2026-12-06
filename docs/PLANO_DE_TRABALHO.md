@@ -15,6 +15,12 @@ usada para decidir o próximo filtro deixa de ser reserva para esse filtro.
 | LAB-MULTI-05 / LAB-MULTI-06 | Reusar adaptadores do `.set` e contrato do Expert da carteira. Conferir os métodos disponíveis por rota e a equivalência com as opções desligadas. |
 | LAB-MULTI-07 / LAB-MULTI-08 | Avaliar adições e pausas em braços pareados. Registrar intervalo de incerteza, amostra, custos, versão e causas de recusa antes de promover um candidato. |
 
+LAB-MULTI-04A calibra uma política por vez com o treino conciliado e gera
+planos de controle e candidato para uma fita posterior. A comparação assina
+as sete métricas por rota e mede resultado, perdas, risco e volume a partir
+dos dois recibos. O escopo nativo usa as contas e especificações já aceitas
+pelo executor. [Contrato e comandos](ultra-preset-painel.md#calibração-e-comparação-de-trajetórias).
+
 Na prévia de desenvolvimento, o painel apresenta os recortes por custo, regime,
 família, método do preset e contribuição marginal com os livros da campanha.
 O pacote da carteira oferece políticas opcionais com identidade própria e
