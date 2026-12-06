@@ -33,6 +33,26 @@ implementação e aceite como sinais nativos. Contas netting e de bolsa exigem
 validação específica de titularidade, margem e especificação. Os resultados do
 EURUSD ficam vinculados ao símbolo e à fita da campanha.
 
+<a id="gradientes-execucao-e-aceites"></a>
+
+### Gradientes — sequência de execução e aceites
+
+1. Fechar o contrato de risco do ciclo (F19-PESQ-11). Conferir a grade cheia,
+   margem, lote mínimo e passo, stop do conjunto, custos e execução em gaps.
+2. Usar a entrada direta como controle para a grade fixa, a grade por ATR
+   e a piramidação. Medir líquido, fator de lucro, queda de patrimônio,
+   perdas do ciclo, exposição máxima, entradas e volume negociado.
+   Isolar reposição, reancoragem e vetor de lotes em braços próprios.
+3. Qualificar o harmônico à vista pelo patrimônio marcado, considerando estoque,
+   caixa e custos. Usar o mesmo caixa e os mesmos fluxos nos controles.
+4. Vincular o candidato à revisão do Expert e validar no Strategy Tester as
+   ordens, os fills, as parciais, as proteções, o cancelamento e a retomada.
+   Autorizar presets por ativo, Expert, timeframe e modo de conta após a
+   conferência nativa e econômica em reserva independente (F19-PESQ-17).
+
+[Variantes e estado no roadmap](ROADMAP.md#gradientes-no-laboratorio-e-no-hadouken)
+· [Fila F19 com dependências](#fila-f19-pesquisa).
+
 ## EST-LAB — leitura do laboratório, 06/12/2026
 
 Avaliação não definitiva. O texto está em
