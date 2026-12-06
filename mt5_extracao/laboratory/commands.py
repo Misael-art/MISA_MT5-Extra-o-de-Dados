@@ -189,7 +189,7 @@ def add_parser(sub):
     champions.add_argument("--risk-policy", action="store_true",
                            help="aplica a régua de risco gravada na aba Risco (risco e paradas por Expert e da carteira)")
     champions.add_argument("--spread-stop-max-bps", type=int,
-                           help="teto de spread/stop para novas entradas (1000 = 10%); congele antes da avaliação")
+                           help="teto de spread/stop para novas entradas (1000 bps = um décimo do stop); congele antes da avaliação")
     champions.set_defaults(func=run)
     actions.add_parser("pattern-sources", help="fontes locais para T13.4 com namespace da base").set_defaults(func=run)
     evaluations = actions.add_parser("pattern-evaluations", help="avaliações T13.4 persistidas, sem executar pesquisa")
