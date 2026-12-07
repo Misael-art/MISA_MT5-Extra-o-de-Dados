@@ -462,6 +462,9 @@ e os contratos de capacidade e presets existentes.
 
 - Exibir as entradas disponíveis, como mercado, limite, stop, stop-limit ou
   gradiente, conforme as capacidades do Expert e do executor nativo.
+- Aceitar calendário de entradas declarado por variante da campanha. Congelar
+  as faixas e os dias no preset e manter a definição pendente nas séries sem
+  uma variante aprovada.
 - Exibir as saídas e proteções disponíveis, como alvo, stop, trailing,
   break-even, parciais e saídas por sinal, tempo ou sessão. Permitir combinar
   regras compatíveis e conservar os parâmetros no preset salvo.

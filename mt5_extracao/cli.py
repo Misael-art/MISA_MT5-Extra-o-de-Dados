@@ -1894,6 +1894,8 @@ def _robots_campaign_matrix(args, ctx, items):
             _print(f"  {combo['robot']} · {combo['arm']} · {combo['entry']} · {combo['passes']} passe(s)")
         for row in manifest["excluded"]:
             _print(f"  {row['robot']} · {row['label']}: {row['reason']}")
+        for row in manifest["pending"]:
+            _print(f"  Definição pendente · {row['robot']} · {row['label']}: {row['reason']}")
         if manifest["preparation_blocker"]:
             _print(manifest["preparation_blocker"])
         return EXIT_OK
@@ -1920,6 +1922,7 @@ def _robots_campaign_matrix(args, ctx, items):
     state = campaign_matrix.status(ctx.db, ctx.config, args.matrix, items, account() if args.action == "campaign-matrix-run"
                                    else None, offline=args.action != "campaign-matrix-run")
     state["inputs"] = campaign_matrix.audit_inputs(ctx.db, args.matrix, items)
+    state["complete"] = state["complete"] and not state["inputs"]["mismatches"]
     write(state)
     _data(matrix_status={k: v for k, v in state.items() if k != "rows"})
     _print(f"Inputs conferidos no relatório do Tester: {state['inputs']['checked']}; divergentes: "
@@ -1927,6 +1930,8 @@ def _robots_campaign_matrix(args, ctx, items):
     _print(f"Matriz {args.matrix}: {state['planned']} teste(s); " +
            ", ".join(f"{k}: {v}" for k, v in sorted(state["counts"].items())) +
            ("; cobertura completa." if state["complete"] else "; cobertura incompleta."))
+    if state["pending_definitions"]:
+        _print(f"Definições pendentes: {len(state['pending_definitions'])}.")
     return EXIT_OK
 
 

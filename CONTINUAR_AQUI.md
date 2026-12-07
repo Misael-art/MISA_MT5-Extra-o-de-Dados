@@ -1,5 +1,17 @@
 # Retomar MT5X em um host limpo
 
+## 06/12/2026 — Calendário e cobertura da campanha operacional
+
+A prévia recebe `entry_calendar` por variante e congela as faixas em horário
+do servidor, os dias da semana e os dias do mês na revisão do preset. O
+Laboratório confere a configuração da sessão e os horários do livro. O estado
+separa passes encerrados de cobertura completa. A campanha EURUSD
+`a647ffeb107d9e67` conserva seu manifesto anterior. A leitura do checkpoint
+encontrou 749 concluídos, 114 reaproveitados, 415 pendentes, 51 falhos e uma
+tentativa interrompida, de 1.330 passes.
+[Uso](docs/PLANO_DE_TRABALHO.md#campanha-operacional--controle-variantes-e-retomada).
+
+
 ## 06/12/2026 — Contribuição marginal do experimental (LAB-MULTI-07)
 
 `laboratory campaign-presets --experimental-marginal` acrescenta braços
