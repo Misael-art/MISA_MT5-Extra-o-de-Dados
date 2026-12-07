@@ -482,7 +482,7 @@ def build(db, symbol, group, members, books, *, period="1D", threshold=THRESHOLD
     if cockpit:
         operations = curation_evidence.operations(trades, values.index, prior_atr,
                                                   prior_time, stages, period, visible_end, m1, point,
-                                                  trade_metrics=trade_metrics)
+                                                  trade_metrics=trade_metrics, comparison=group.get("comparison"))
     closed_table = table
     classic_previous = classic_price.shift(1)[keep]
     if anchor == "entry":

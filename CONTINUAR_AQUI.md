@@ -89,6 +89,15 @@ de Procura ou Validação. A Reserva fica fora das médias. Os extremos e seus t
 completos e os cruzamentos usam fechamentos M1. Vendas usam Ask estimado pelo spread registrado.
 Verificação em Linux com três testes focados e uma sonda Chromium de 39 passos, em base controlada.
 
+## 06/12/2026 — Anotações e calendário da Curadoria
+
+Na linha do tempo, **Texto** abre um editor ancorado no preço e preserva o rascunho
+durante atualizações do painel. A barra de estudos tem seis setas e uma linha vertical
+que percorre as faixas sincronizadas. Em **Exibir tipos de operação e calendário**,
+marque um tipo ou todos os tipos de entrada e saída. Os tipos usam o livro e as ordens
+já conciliadas quando há identificação da operação. As quatro faixas de calendário são
+opcionais e seguem o servidor. As semanas cobrem dias 1–7, 8–14 e assim por diante.
+
 ## 06/12/2026 — Navegação e estudos na Curadoria
 
 A linha do tempo tem zoom comum a todas as faixas, recorte por área, movimentação, escala de preços
