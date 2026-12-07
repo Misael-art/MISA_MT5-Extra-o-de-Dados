@@ -22,6 +22,7 @@ GRID = dict(source="controle do Expert e variantes explícitas",
             rule="uma intervenção por braço; interações exigem hipótese")
 DEFAULT_ATTEMPTS = 100
 COMPLETED, PENDING, FAILED, INELIGIBLE, REUSED = "concluído", "pendente", "falhou", "inelegível", "reaproveitado"
+RUNNING = "em execução"
 
 
 def _json(value):
@@ -520,14 +521,26 @@ def status(db, config, matrix_id, robots, account, *, offline=False):
         reused_jobs = _reused_jobs(combo)
         for row in review["rows"]:
             reused = reused_jobs.get(row["key"], {}).get("run_id")
-            state = {"Concluído": COMPLETED, "Falhou": FAILED}.get(row["state"], PENDING)
-            if reused and state != COMPLETED:
-                state = REUSED
+            checkpoint = row["checkpoint_status"]
+            reason = row["reason"]
             if row.get("preparation_error") or not catalog.batch_eligible(row["robot"]):
                 state = INELIGIBLE
+            elif checkpoint == "completed":
+                state = COMPLETED
+            elif reused:
+                state, reason = REUSED, ""
+            elif checkpoint == "failed":
+                state, reason = FAILED, row["checkpoint_reason"]
+            elif row["state"] == "Em execução":
+                state = RUNNING
+            else:
+                state = PENDING
+                if checkpoint == "running":
+                    reason = "O passe anterior foi interrompido e está pendente de retomada."
             rows.append(dict(combo=combo["id"], robot=combo["robot"], symbol=row["symbol"], timeframe=row["timeframe"],
                              preset=combo["preset"], description=combo["description"], batch_id=combo["batch_id"],
-                             state=state, reason=row["reason"], reused_run=reused, runnable=row["state"]))
+                             state=state, reason=reason, reused_run=reused, runnable=row["state"],
+                             execution_blocker=row["reason"] if row["state"] == "Bloqueado" else ""))
     counts.update(row["state"] for row in rows)
     scope_complete = bool(rows) and all(row["state"] in (COMPLETED, REUSED, INELIGIBLE) for row in rows)
     return dict(matrix_id=matrix_id, planned=len(rows), counts=dict(counts), rows=rows,

@@ -290,3 +290,31 @@ def test_matrix_run_refuses_without_demo_account(env):
     with pytest.raises(ValueError, match="DEMO"):
         campaign_matrix.run(env.db, env.config, matrix_id, [], lambda: None)
     assert campaign_matrix.recent(env.db)[0]["matrix_id"] == matrix_id
+
+
+def test_matrix_status_preserves_failure_and_interruption_without_mt5(env, robot):
+    import json
+
+    from sqlalchemy import text
+    from mt5_extracao.robots import budget, campaign_matrix
+    from tests.market_data import trend
+
+    for symbol in ("EURUSD", "GBPUSD"):
+        assert env.db.save_ohlcv_data(symbol, "1 minuto", trend(60 * 72, freq="min", start="2026-11-25"))
+    routes = [dict(symbol=symbol, timeframe="M10", aggregate_from="M1") for symbol in ("EURUSD", "GBPUSD")]
+    preview = campaign_matrix.preview(env.db, env.config, [robot], selected_series=routes)
+    matrix_id = campaign_matrix.materialize(env.db, env.config, [robot], preview)
+    batch, = campaign_matrix.batch_ids(campaign_matrix.load(env.db, matrix_id))
+    jobs = budget.checkpoint(env.db, batch)["plan"]["jobs"]
+    with env.db.engine.begin() as connection:
+        for job, status in zip(jobs, ("failed", "running"), strict=True):
+            connection.execute(text("INSERT INTO _robot_batch_jobs (batch_id,job_key,run_id,status,history_json) "
+                                    "VALUES (:batch,:key,:run,:status,:history)"),
+                               dict(batch=batch, key=job["key"], run=job["symbol"], status=status,
+                                    history=json.dumps([dict(status=status, reason="Histórico incompleto")])))
+    result = campaign_matrix.status(env.db, env.config, matrix_id, [robot], None, offline=True)
+    assert result["counts"] == {"falhou": 1, "pendente": 1}
+    failure, pending = result["rows"]
+    assert failure["reason"] == "Histórico incompleto" and failure["runnable"] == "Bloqueado"
+    assert "Modo offline" in failure["execution_blocker"]
+    assert "interrompido" in pending["reason"] and not result["scope_complete"]
