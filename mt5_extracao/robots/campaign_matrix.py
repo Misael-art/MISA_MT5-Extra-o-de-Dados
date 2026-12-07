@@ -22,6 +22,7 @@ GRID = dict(source="controle do Expert e variantes explícitas",
             rule="uma intervenção por braço; interações exigem hipótese")
 DEFAULT_ATTEMPTS = 100
 COMPLETED, PENDING, FAILED, INELIGIBLE, REUSED = "concluído", "pendente", "falhou", "inelegível", "reaproveitado"
+RUNNING = "em execução"
 
 
 def _json(value):
@@ -93,7 +94,7 @@ def _design(raw):
     names = set()
     for row in variants:
         if (not isinstance(row, dict) or set(row) - {"id", "robot", "entry", "exits", "params", "hypothesis",
-                                                      "symbols", "timeframes"}
+                                                      "symbols", "timeframes", "entry_calendar"}
                 or any(not isinstance(row.get(key), str) or not row[key].strip() for key in ("id", "robot"))
                 or row["id"] in names or row["id"] == "controle"):
             raise ValueError("Cada variante exige id único, diferente de controle, e a chave do Expert em robot.")
@@ -114,7 +115,7 @@ def _scope(values, label, *, timeframe=False):
 
 
 def _variant(robot, prof, control, defaults, variant):
-    selection = dict(control, exits=dict(control["exits"]))
+    selection = dict(control, exits=dict(control["exits"]), filters=dict(control["filters"]))
     hypothesis = variant.get("hypothesis", "")
     exits, inputs = variant.get("exits", {}), variant.get("params", {})
     if (not isinstance(hypothesis, str) or not isinstance(exits, dict)
@@ -128,6 +129,19 @@ def _variant(robot, prof, control, defaults, variant):
         # O caminho privado executa o fonte congelado. O perfil 2 pode declarar outras entradas,
         # mas ainda não existe nele um binding para trocar a entrada pelo manifesto desta matriz.
         raise ValueError(reason or "O executor desta campanha ainda não aplica a troca desse método de entrada.")
+    calendar = None
+    if "entry_calendar" in variant:
+        method = prof.get("entry_calendar")
+        if method is None or method.status != methods.AVAILABLE or prof.engine != "HDK_StrategyRobot":
+            raise ValueError("O motor deste Expert não oferece calendário de entradas nesta campanha.")
+        raw = variant["entry_calendar"]
+        if not isinstance(raw, dict) or set(raw) != {"ranges", "weekdays", "month_days"}:
+            raise ValueError("O calendário exige ranges, weekdays e month_days.")
+        calendar = input_presets.EntryCalendar.from_dict(raw).to_dict()
+        if (len(calendar["ranges"]) == 1 and calendar["ranges"][0][0] == calendar["ranges"][0][1]
+                and len(calendar["weekdays"]) == 7 and len(calendar["month_days"]) == 31):
+            raise ValueError("O calendário permite todas as entradas e equivale ao controle sem filtro.")
+        selection["filters"]["entry_calendar"] = True
     for key in exits:
         method = prof.get(key)
         if method is None or method.slot != methods.EXIT or not method.optional:
@@ -159,14 +173,14 @@ def _variant(robot, prof, control, defaults, variant):
     switched = {key for key in exits if exits[key] != control["exits"][key]}
     governed = {param.input for key in switched for param in prof.get(key).params}
     governed.update(prof.get(key).toggle for key in switched)
-    factors = len(switched) + len(changed.keys() - governed)
-    if not changed:
+    factors = len(switched) + len(changed.keys() - governed) + (calendar is not None)
+    if not changed and calendar is None:
         raise ValueError("A variante tem os mesmos valores efetivos do controle.")
     if factors > 1 and not hypothesis.strip():
         raise ValueError("Registre em hypothesis a interação entre as intervenções desta variante.")
     scope = {key: _scope(variant[key], key, timeframe=key == "timeframes")
              for key in ("symbols", "timeframes") if key in variant}
-    return selection, changed, hypothesis.strip(), scope
+    return selection, changed, hypothesis.strip(), scope, calendar
 
 
 def combinations(robot, variants=(), *, profile=None):
@@ -178,25 +192,30 @@ def combinations(robot, variants=(), *, profile=None):
     excluded = [dict(dimension=methods.SLOT_LABELS[m.slot], option=m.key, label=m.label, reason=m.reason,
                      research=m.status == methods.RESEARCH)
                 for m in (*prof.methods, *prof.research) if m.status in (methods.UNAVAILABLE, methods.RESEARCH)]
+    calendar_method = prof.get("entry_calendar")
     pending = [dict(dimension="filtro", option="entry_calendar", label=methods.LABELS["entry_calendar"],
-                    parameters=["horários", "dias"], reason="A matriz ainda não vincula um calendário por variante.")]
+                    parameters=["horários", "dias"], reason="Declare o calendário aprovado em entry_calendar.")]
+    if calendar_method is None or calendar_method.status != methods.AVAILABLE or prof.engine != "HDK_StrategyRobot":
+        pending = []
     if control["entry"] is None:
         return [], excluded, pending
 
-    def arm(name, selection, changed, hypothesis="", scope=None):
-        revision = methods.revision(selection, changed)
+    def arm(name, selection, changed, hypothesis="", scope=None, calendar=None):
+        revision = methods.revision(selection, changed, calendar)
+        default = not changed and calendar is None
         return dict(id=revision, arm=name, robot=robot.key, entry=selection["entry"], exits=selection["exits"],
                     filters=selection["filters"], values=changed, effective_values={k: changed.get(k, defaults[k]) for k in input_presets.editable_inputs(robot)},
-                    variation=name, description=name, default=not changed, scope=scope or {},
-                    hypothesis=hypothesis, preset=f"Matriz {revision} · {name}"[:80] if changed else None)
+                    variation=name, description=name, default=default, scope=scope or {},
+                    hypothesis=hypothesis, preset=None if default else f"Matriz {revision} · {name}"[:80],
+                    **({"entry_calendar": calendar} if calendar is not None else {}))
 
     baseline = arm("controle", control, {})
     result = [baseline]
     for variant in variants:
         name = variant["id"]
         try:
-            selection, changed, hypothesis, scope = _variant(robot, prof, control, defaults, variant)
-            item = arm(name, selection, changed, hypothesis, scope)
+            selection, changed, hypothesis, scope, calendar = _variant(robot, prof, control, defaults, variant)
+            item = arm(name, selection, changed, hypothesis, scope, calendar)
             item["control_id"] = baseline["id"]
             if any(row["id"] == item["id"] for row in result):
                 raise ValueError("A mesma configuração efetiva já consta neste Expert; use um único escopo para ela.")
@@ -242,15 +261,21 @@ def preview(db, config, robots, *, symbols=None, selected_series=None, design=No
             continue
         choices = [row for row in design["variants"] if row["robot"] == robot.key]
         items, out, waiting = combinations(robot, choices, profile=prof)
+        covered_calendar = set()
         for item in items:
-            count = len(_combo_series(item, natives))
+            routes_for_arm = _combo_series(item, natives)
+            count = len(routes_for_arm)
             if count:
                 combos.append(dict(item, passes=count))
+                if item.get("entry_calendar"):
+                    covered_calendar.update((row["symbol"], row["timeframe"]) for row in routes_for_arm)
             elif not item["default"]:
                 out.append(dict(dimension="variante", option=item["arm"], label=item["arm"],
                                 reason="Nenhuma série nativa selecionada no escopo da variante."))
         excluded.extend(dict(row, robot=robot.key) for row in out)
-        pending.extend(dict(row, robot=robot.key) for row in waiting)
+        if len(covered_calendar) < len(natives):
+            pending.extend(dict(row, robot=robot.key, uncovered_series=len(natives) - len(covered_calendar))
+                           for row in waiting)
     reasons = {e["robot"]: e["reason"] for e in experts if not e["eligible"]}
     eligible = {e["robot"] for e in experts if e["eligible"]}
     for row in design["variants"]:
@@ -328,16 +353,18 @@ def _ensure_preset(db, robot, combo):
     if combo["preset"] is None:
         return None
     selection = dict(version=methods.VERSION, entry=combo["entry"], exits=combo["exits"], filters=combo["filters"])
+    raw_calendar = combo.get("entry_calendar")
+    calendar = input_presets.EntryCalendar.from_dict(raw_calendar) if raw_calendar is not None else None
     name = combo["preset"]
     current = robot.presets.get(name) or input_presets.load(db).get(robot.key, {}).get(name)
     if current is not None:
         if ({k: v for k, v in current.items() if not k.startswith("__")} != combo["values"]
-                or current.get(input_presets.CALENDAR)
+                or current.get(input_presets.CALENDAR) != raw_calendar
                 or (current.get(methods.KEY) or {}).get("revision") != combo["id"]):
             raise ValueError(f"O preset {name} já existe com outra revisão; confira-o antes da campanha.")
         robot.presets[name] = current
         return name
-    name, payload = input_presets.save(db, robot, name, combo["values"], None, selection)
+    name, payload = input_presets.save(db, robot, name, combo["values"], calendar, selection)
     robot.presets[name] = payload
     return name
 
@@ -350,6 +377,12 @@ def _identity(run):
             metrics.get("source_fingerprint"), str(run.get("data_start")), str(run.get("data_end")),
             str(metrics.get("tester_model_code")), _number(metrics.get("initial_equity")),
             bool(metrics.get("cash_reconciled")), "entry_calendar" in metrics), received
+
+
+def native_input_differences(expected, received):
+    """O exportador da sessão é forçado pelo Tester. Os demais inputs exigem recibo."""
+    return sorted(name for name, value in expected.items() if name != "InpExportTrades"
+                  and (name not in received or controls._canonical(received[name]) != controls._canonical(value)))
 
 
 def _reused_jobs(combo):
@@ -472,7 +505,8 @@ def planned_rows(manifest):
         for item in _combo_series(combo, manifest["series"]):
             yield dict(combo=combo["id"], robot=combo["robot"], symbol=item["symbol"], timeframe=item["timeframe"],
                        preset=combo["preset"], description=combo["description"], entry=combo["entry"],
-                       exits=combo["exits"], values=combo["values"], state=PENDING, reason="Lote ainda não preparado.")
+                       exits=combo["exits"], values=combo["values"], state=PENDING, reason="Lote ainda não preparado.",
+                       **({"entry_calendar": combo["entry_calendar"]} if combo.get("entry_calendar") else {}))
 
 
 def status(db, config, matrix_id, robots, account, *, offline=False):
@@ -487,20 +521,33 @@ def status(db, config, matrix_id, robots, account, *, offline=False):
         reused_jobs = _reused_jobs(combo)
         for row in review["rows"]:
             reused = reused_jobs.get(row["key"], {}).get("run_id")
-            state = {"Concluído": COMPLETED, "Falhou": FAILED}.get(row["state"], PENDING)
-            if reused and state != COMPLETED:
-                state = REUSED
+            checkpoint = row["checkpoint_status"]
+            reason = row["reason"]
             if row.get("preparation_error") or not catalog.batch_eligible(row["robot"]):
                 state = INELIGIBLE
+            elif checkpoint == "completed":
+                state = COMPLETED
+            elif reused:
+                state, reason = REUSED, ""
+            elif checkpoint == "failed":
+                state, reason = FAILED, row["checkpoint_reason"]
+            elif row["state"] == "Em execução":
+                state = RUNNING
+            else:
+                state = PENDING
+                if checkpoint == "running":
+                    reason = "O passe anterior foi interrompido e está pendente de retomada."
             rows.append(dict(combo=combo["id"], robot=combo["robot"], symbol=row["symbol"], timeframe=row["timeframe"],
                              preset=combo["preset"], description=combo["description"], batch_id=combo["batch_id"],
-                             state=state, reason=row["reason"], reused_run=reused, runnable=row["state"]))
+                             state=state, reason=reason, reused_run=reused, runnable=row["state"],
+                             execution_blocker=row["reason"] if row["state"] == "Bloqueado" else ""))
     counts.update(row["state"] for row in rows)
+    scope_complete = bool(rows) and all(row["state"] in (COMPLETED, REUSED, INELIGIBLE) for row in rows)
     return dict(matrix_id=matrix_id, planned=len(rows), counts=dict(counts), rows=rows,
                 passes=_pass_counts(db, manifest) if "design" in manifest else None,
                 excluded=len(manifest["excluded"]), pending_definitions=manifest["pending"],
-                windows=manifest.get("windows"), complete=bool(rows) and all(
-                    row["state"] in (COMPLETED, REUSED, INELIGIBLE) for row in rows))
+                windows=manifest.get("windows"), scope_complete=scope_complete,
+                complete=scope_complete and bool(counts[COMPLETED] or counts[REUSED]) and not manifest["pending"])
 
 
 def run(db, config, matrix_id, robots, read_account, *, offline=False, retry_failed=False, max_batches=None,
@@ -546,7 +593,7 @@ def run(db, config, matrix_id, robots, read_account, *, offline=False, retry_fai
 
 
 def audit_inputs(db, matrix_id, robots):
-    """Confere, por teste concluído ou reaproveitado, os inputs que o relatório do Tester declara ter recebido."""
+    """Confere os inputs do Tester e o calendário da sessão contra o braço congelado."""
     from . import budget
     manifest = load(db, matrix_id)
     by_key = {robot.key: robot for robot in robots}
@@ -554,17 +601,31 @@ def audit_inputs(db, matrix_id, robots):
     for combo in manifest["combinations"]:
         if not combo.get("batch_id"):
             continue
-        robot = by_key[combo["robot"]]
         saved = budget.checkpoint(db, combo["batch_id"])
         run_ids = [row["run_id"] for row in saved["jobs"] if row["status"] == "completed"]
         run_ids += [match["run_id"] for match in (combo.get("reused") or {}).values()]
-        expected = {**{i.name: str(i.default) for i in robot.inputs}, **combo["values"]}
-        expected = {i.name: controls._input_value(robot, i, expected[i.name]) for i in robot.inputs}
+        if not run_ids:
+            continue
+        expected = combo.get("effective_values")
+        if expected is None:
+            robot = by_key.get(combo["robot"])
+            if robot is None:
+                mismatches.extend(dict(run_id=run_id, combo=combo["id"], inputs=[],
+                                       reason="Expert ausente para conferir os inputs da matriz legada.") for run_id in run_ids)
+                continue
+            expected = {i.name: controls._input_value(robot, i, combo["values"].get(i.name, str(i.default)))
+                        for i in robot.inputs}
+        found = set()
         for run in store.load_runs(db, run_ids=run_ids, summary=True):
+            found.add(run["run_id"])
             _, received = _identity(run)
-            different = sorted(name for name, value in expected.items() if name != "InpExportTrades"
-                               and controls._canonical(received.get(name, "")) != controls._canonical(value))
+            different = native_input_differences(expected, received)
+            if combo.get("entry_calendar") != (run.get("metrics") or {}).get("entry_calendar"):
+                different.append("entry_calendar")
             checked += 1
             if different:
                 mismatches.append(dict(run_id=run["run_id"], combo=combo["id"], inputs=different))
+        mismatches.extend(dict(run_id=run_id, combo=combo["id"], inputs=[],
+                               reason="Resultado concluído ou reaproveitado ausente do livro de execuções.")
+                          for run_id in sorted(set(run_ids) - found))
     return dict(checked=checked, mismatches=mismatches)

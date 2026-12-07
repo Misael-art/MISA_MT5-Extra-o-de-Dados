@@ -98,6 +98,104 @@ def test_three_views_use_the_campaign_and_freeze_ultra_rules_before_the_reserve(
     assert [(r["weekday"], r["hour_start"]) for r in next_group["ultra"]["rules"]] == [(0, 8), (2, 12)]
 
 
+def test_operational_matrix_requires_the_frozen_expert_inputs_and_tester_receipt(env, tmp_path):
+    from mt5_extracao.laboratory import champion_portfolio
+    from mt5_extracao.robots import campaign_matrix
+
+    report_file = tmp_path / "tester.htm"
+    report_file.write_text("<table>Recibo sintético</table>", encoding="utf-8")
+    report_hash = hashlib.sha256(report_file.read_bytes()).hexdigest()
+    extra = dict(report=str(report_file), data_quality=dict(report_sha256=report_hash))
+    days = ("2026-08-10", "2026-09-14", "2026-09-21")
+    spec = [("mql5:hdk_squeeze", "M12", 8), ("mql5:hdk_bbrsi", "M10", 12)]
+    combinations, experts, ids = [], [], []
+    for robot, timeframe, hour in spec:
+        trades = _trades(days, hour, (20, -2, 15))
+        for row in trades:
+            row["exit_reason"] = "expert"
+        trades[0]["exit_reason"] = "tp"
+        batch, (run_id,) = _publish(env, [(robot, timeframe, trades, extra)])
+        ids.append(run_id)
+        experts.append(dict(robot=robot, fingerprint="revision", profile={"methods": []}))
+        combinations.append(dict(id=robot, arm="controle", robot=robot, batch_id=batch,
+                                 default=True, entry="market_next_open", exits={}, values={},
+                                 effective_values={"Risk": "0.50", "InpExportTrades": "false"}))
+    bad, (bad_id,) = _publish(env, [(spec[0][0], "M12", _trades(days, 8, (50, 50)), extra)])
+    combinations.append(dict(combinations[0], id="variante", arm="risco-divergente", batch_id=bad,
+                             default=False, effective_values={"Risk": "3"}))
+    matrix = dict(signature="a" * 64, design={"variants": []}, grid=campaign_matrix.GRID, planned=3,
+                  combinations=combinations, experts=experts, pending=[], excluded=[])
+    matrix_id = campaign_matrix.save_preview(env.db, matrix)
+    audit = campaign_matrix.audit_inputs(env.db, matrix_id, [])
+    assert audit == {"checked": 3, "mismatches": [{"run_id": bad_id, "combo": "variante", "inputs": ["Risk"]}]}
+    report = campaign_presets.build_matrix(env.db, env.config, matrix_id, "EURUSD")
+    group, = report["groups"]
+    assert [row["run_id"] for row in report["excluded"]] == [bad_id]
+    assert "Risk" in report["excluded"][0]["reason"]
+    for candidate in group["candidates"]:
+        proof = candidate["operational_proof"]
+        assert proof["report_sha256"] == report_hash and proof["expert_revision"] == "revision"
+        assert proof["campaign_signature"] == matrix["signature"]
+        assert proof["observed"] == {"target": 1} and proof["pending"] == ["market_order"]
+        assert proof["activation_authorized"] is False
+    for variant in champion_portfolio.VARIANTS:
+        plan = champion_portfolio.freeze(report, variant)
+        assert set(plan["study"]["operational_proofs"]) == set(ids)
+        receipt = dict(status="portfolio_matches")
+        measures = dict(net_cents=500, filled_entries=5)
+        verdict, reasons = champion_portfolio._verdict(receipt, measures, plan)
+        assert verdict == champion_portfolio.INCOMPLETE and "market_order" in reasons[-1]
+
+    report_file.write_text("Relatório alterado", encoding="utf-8")
+    after = campaign_presets.build_matrix(env.db, env.config, matrix_id, "EURUSD")
+    assert len(after["excluded"]) == 3 and all("hash gravado" in row["reason"] for row in after["excluded"])
+    assert after["groups"] == []
+
+
+def test_pending_matrix_definitions_prevent_confirmed_ultra(env):
+    from mt5_extracao.robots import campaign_matrix
+
+    trades = _trades(("2026-08-10", "2026-09-14", "2026-09-21"), 8, (20, -2, 15))
+    beta = _trades(("2026-08-12", "2026-09-16", "2026-09-23"), 12, (12, -1, 9), "rompimento")
+    batch, _ = _publish(env, [("mql5:alfa", "M1", trades, {}), ("mql5:beta", "H1", beta, {})])
+    assert campaign_presets.build(env.db, env.config, batch, "EURUSD")["groups"][0]["ultra"]["status"] == "pesquisa_confirmada"
+    manifest = dict(signature="b" * 64, grid=campaign_matrix.GRID, planned=2,
+                    combinations=[dict(id="c", robot="mql5:alfa", batch_id=batch, reused={},
+                                       preset=None, description="Controle")],
+                    pending=[dict(option="entry_calendar", reason="Grade pendente")], excluded=[])
+    matrix_id = campaign_matrix.save_preview(env.db, manifest)
+    state = campaign_matrix.status(env.db, env.config, matrix_id, [], None, offline=True)
+    assert state["counts"] == {"concluído": 2} and state["scope_complete"] and not state["complete"]
+    report = campaign_presets.build_matrix(env.db, env.config, matrix_id, "EURUSD")
+    assert report["groups"][0]["ultra"]["status"] == "sem_ultra_confirmado"
+    assert report["pending_definitions"] == manifest["pending"]
+
+
+def test_operational_proof_checks_the_calendar_and_entry_times(tmp_path):
+    import pandas as pd
+
+    report = tmp_path / "tester.htm"
+    report.write_text("recibo", encoding="utf-8")
+    calendar = dict(ranges=[[540, 720]], weekdays=[0], month_days=list(range(1, 32)))
+    arm = dict(arm="janela", id="preset", expert_revision="revision", campaign_signature="matriz",
+               effective_values={}, entry_calendar=calendar, evidence_required=["entry_calendar"], disabled_methods=[])
+    run = {"metrics": {"report": str(report), "entry_calendar": calendar}}
+    candidate = dict(code_sha256="revision", report_sha256=hashlib.sha256(report.read_bytes()).hexdigest(), parameters={})
+    trades = pd.DataFrame(dict(direct=["Sem registro"], stop_limit=["Sem registro"], gradient=["Sem registro"],
+                               trailing=["Sem registro"], exit=["expert"], entry_time=pd.to_datetime(["2026-08-10 10:00"])))
+    proof = campaign_presets._operational_proof(arm, run, candidate, trades)
+    assert proof["observed"] == {"entry_calendar": 1} and not proof["pending"]
+    trades.loc[0, "entry_time"] = pd.Timestamp("2026-08-10 12:00")
+    with pytest.raises(ValueError, match="fora do calendário"):
+        campaign_presets._operational_proof(arm, run, candidate, trades)
+    trades.loc[0, "entry_time"] = pd.NaT
+    proof = campaign_presets._operational_proof(arm, run, candidate, trades)
+    assert proof["pending"] == ["entry_calendar"]
+    run["metrics"].pop("entry_calendar")
+    with pytest.raises(ValueError, match="diverge do braço"):
+        campaign_presets._operational_proof(arm, run, candidate, trades)
+
+
 def test_experimental_marginal_uses_same_books_and_measures_displaced_routes(env):
     days = ("2026-08-10", "2026-09-14", "2026-09-21")
     leaders = [

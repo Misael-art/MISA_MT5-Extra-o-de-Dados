@@ -127,6 +127,51 @@ def _candidate(entry, run, trades):
                                     "pnl", "segment", *features]]
 
 
+def _operational_proof(arm, run, candidate, trades):
+    from ..robots import campaign_matrix, input_presets
+
+    if not arm["expert_revision"] or candidate["code_sha256"] != arm["expert_revision"]:
+        raise ValueError("A revisão do Expert no resultado diverge da campanha operacional.")
+    report_hash = candidate["report_sha256"]
+    if (not isinstance(report_hash, str) or len(report_hash) != 64
+            or any(char not in "0123456789abcdef" for char in report_hash)):
+        raise ValueError("O resultado não tem hash do recibo do Tester.")
+    path = run["metrics"].get("artifact_report") or run["metrics"].get("report")
+    if not path:
+        raise ValueError("O recibo do Tester não está disponível para conferência.")
+    if hashlib.sha256(mql.read_text(Path(path)).encode("utf-8")).hexdigest() != report_hash:
+        raise ValueError("O recibo disponível diverge do hash gravado pelo Tester.")
+    differences = campaign_matrix.native_input_differences(arm["effective_values"], candidate["parameters"])
+    if differences:
+        raise ValueError("Os inputs recebidos pelo Tester divergem do braço: " + ", ".join(differences))
+    calendar = arm.get("entry_calendar")
+    if calendar != run["metrics"].get("entry_calendar"):
+        raise ValueError("O calendário registrado na sessão diverge do braço congelado.")
+    observed = {
+        "market_order": int(trades["direct"].eq("A mercado").sum()),
+        "stop_limit": int(trades["stop_limit"].eq("Stop-limit").sum()),
+        "linear_gradient": int(trades["gradient"].eq("Aplicado").sum()),
+        "trailing_atr": int(trades["trailing"].eq("Aplicado").sum()),
+        "target": int(trades["exit"].isin(("tp", "target", "alvo")).sum()),
+        "signal_exit": int(trades["exit"].eq("sinal de saída").sum()),
+        "time_exit": int(trades["exit"].eq("tempo máximo").sum()),
+        "session_exit": int(trades["exit"].isin(("fim do dia", "fim da sessão")).sum()),
+    }
+    if calendar is not None:
+        gate = input_presets.EntryCalendar.from_dict(calendar)
+        entries = trades["entry_time"].dropna()
+        if any(not gate.allows(stamp) for stamp in entries):
+            raise ValueError("O livro contém entrada fora do calendário congelado.")
+        if len(entries) == len(trades):
+            observed["entry_calendar"] = len(entries)
+    return dict(arm=arm["arm"], campaign_signature=arm["campaign_signature"], combination_revision=arm["id"],
+                expert_revision=arm["expert_revision"], report_sha256=report_hash,
+                observed={key: count for key, count in observed.items() if count},
+                pending=sorted(set(arm["evidence_required"]) - {key for key, count in observed.items() if count}
+                               | set(arm["disabled_methods"])),
+                method_basis="positive_observations_only", activation_authorized=False)
+
+
 def _rank(metrics):
     return -metrics["net"], metrics["max_drawdown_pct"], -metrics["n"]
 
@@ -499,7 +544,7 @@ def _experimental_marginal(experimental, candidates, trades, capital, reserve):
 
 
 def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None, risk_levels=None,
-          experimental_marginal=False):
+          experimental_marginal=False, operational_arms=None, pending_definitions=()):
     """Visões de uma campanha ou de todos os lotes de uma matriz (`batch_ids`).
 
     `reused` mapeia (lote, chave da série) ao par (lote original, run_id) comprovado por identidade.
@@ -515,6 +560,8 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
     eligible = sum(not entry.get("preparation_error") for _, entry in entries)
     heads = {(ident, row["job_key"]): row for ident in ids for row in plans[ident]["jobs"]}
     reused = reused or {}
+    operational_arms = operational_arms or {}
+    arms_by_run = {}
     origin = {}
     coverage, populated, groups = Counter(), {}, defaultdict(list)
     excluded = []
@@ -531,6 +578,8 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
                 coverage["concluído"] += 1
                 coverage["reaproveitado"] += 1
                 populated[run_id] = dict(origin[source][run_id], execution=entry.get("execution", {}))
+                if ident in operational_arms:
+                    arms_by_run[run_id] = operational_arms[ident]
                 continue
         if entry.get("preparation_error") or head.get("status") != "completed":
             state = "bloqueado" if entry.get("preparation_error") else head.get("status", "pendente")
@@ -538,6 +587,8 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
             continue
         coverage["concluído"] += 1
         populated[head["run_id"]] = entry
+        if ident in operational_arms:
+            arms_by_run[head["run_id"]] = operational_arms[ident]
     minimum = max(1, aggregate.min_trades(config))
     run_ids = list(populated)
     for offset in range(0, len(run_ids), CHUNK_SIZE):
@@ -548,7 +599,10 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
         for ident in chunk:
             entry = populated[ident]
             try:
-                scope, candidate, trades = _candidate(entry, runs[ident], parts.get(ident, book.iloc[:0]))
+                run = runs[ident]
+                scope, candidate, trades = _candidate(entry, run, parts.get(ident, book.iloc[:0]))
+                if ident in arms_by_run:
+                    candidate["operational_proof"] = _operational_proof(arms_by_run[ident], run, candidate, trades)
             except (KeyError, OSError, TypeError, ValueError, OverflowError) as error:
                 excluded.append(dict(run_id=ident, robot=entry["robot"], timeframe=entry["timeframe"], reason=str(error)))
                 continue
@@ -563,11 +617,15 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
         asset = _static(candidates, minimum)
         by_robot = _robot_views(robots, minimum)
         ultra = _ultra(candidates, trades, asset["leader"], minimum, capital)
-        complete = not (currency == "Moeda não declarada" or coverage["concluído"] != eligible
+        complete = not (pending_definitions or currency == "Moeda não declarada" or coverage["concluído"] != eligible
                         or len(candidates) < coverage["concluído"])
         if not complete:
             ultra["status"] = "sem_ultra_confirmado"
-            ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
+            if pending_definitions:
+                ultra["reasons"].append("O manifesto ainda tem definições de cobertura pendentes.")
+            if (currency == "Moeda não declarada" or coverage["concluído"] != eligible
+                    or len(candidates) < coverage["concluído"]):
+                ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
         portfolio = _portfolio(candidates, trades, by_robot, minimum, capital, complete)
         experimental = _experimental(candidates, trades, robots, by_robot, minimum, capital)
         if experimental_marginal:
@@ -625,8 +683,30 @@ def build_matrix(db, config, matrix_id, symbol, *, risk_levels=None, experimenta
     ids = campaign_matrix.batch_ids(manifest)
     if not ids:
         raise ValueError("A matriz ainda não tem lotes preparados.")
+    arms = {}
+    if "design" in manifest:
+        experts = {item["robot"]: item for item in manifest["experts"]}
+        controls_by_robot = {combo["robot"]: combo for combo in manifest["combinations"] if combo["default"]}
+        for combo in manifest["combinations"]:
+            batch = combo.get("batch_id")
+            if not batch:
+                continue
+            robot = combo["robot"]
+            expert = experts[robot]
+            control = controls_by_robot[robot]
+            changed = {method["key"] for method in expert["profile"]["methods"] if method["slot"] == "exit"
+                       and (combo["exits"].get(method["key"]) != control["exits"].get(method["key"])
+                            or any(param["input"] in combo["values"] for param in method["params"]))}
+            disabled = {key for key in changed if combo["exits"].get(key) is False}
+            entry = "market_order" if combo["entry"] == "market_next_open" else combo["entry"]
+            required = {entry} | (changed - disabled)
+            if combo.get("entry_calendar"):
+                required.add("entry_calendar")
+            arms[batch] = dict(combo, expert_revision=expert["fingerprint"], campaign_signature=manifest["signature"],
+                               evidence_required=sorted(required), disabled_methods=sorted(disabled))
     report = build(db, config, ids[0], symbol, batch_ids=ids, reused=campaign_matrix.reused_map(manifest),
-                   matrix_id=matrix_id, risk_levels=risk_levels, experimental_marginal=experimental_marginal)
+                   matrix_id=matrix_id, risk_levels=risk_levels, experimental_marginal=experimental_marginal,
+                   operational_arms=arms, pending_definitions=manifest["pending"])
     report.pop("sha256")
     report.update(grid=manifest["grid"], windows=manifest.get("windows"), common_window=manifest.get("common_window"),
                   matrix_planned=manifest["planned"], matrix_excluded=len(manifest["excluded"]),

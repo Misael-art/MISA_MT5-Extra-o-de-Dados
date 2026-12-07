@@ -86,6 +86,15 @@ controle da revisão instalada. Os braços também podem especificar `params`. U
 entre métodos ou parâmetros exige `hypothesis`. Use um novo valor em
 `campaign` para congelar outra revisão dos dados com a mesma seleção.
 
+Para testar um calendário previamente escolhido, inclua `entry_calendar` na variante.
+Em `ranges`, cada par é início e fim em minutos no horário do servidor. A faixa
+`[540, 720]` permite entradas das 09:00 até antes das 12:00. Em `weekdays`, segunda é
+0 e domingo é 6. Em `month_days`, informe os dias de 1 a 31 habilitados. O controle
+continua sem filtro. Um calendário combinado com outra intervenção exige `hypothesis`.
+O plano congela o calendário no preset e registra as séries em que falta declarar
+uma variante. O Laboratório compara o calendário da sessão com o manifesto e
+confere se os horários de entrada do livro respeitam as faixas declaradas.
+
 ```sh
 mt5x robots campaign-matrix hdk_bbrsi --symbol EURUSD --tf H4 --campaign-plan plano.json --output previa.json
 mt5x robots campaign-matrix-prepare hdk_bbrsi --symbol EURUSD --tf H4 --campaign-plan plano.json --confirm-plan ASSINATURA
@@ -97,7 +106,10 @@ A assinatura completa está em `previa.json`. A preparação fixa a cobertura
 local, a janela comum e os presets e verifica o orçamento antes do passe.
 A execução nativa usa um worker em DEMO. O checkpoint conserva tentativas,
 recusas da preparação e resultados concluídos. A matriz antiga continua
-legível. A revisão local congelada demonstra cobertura local. Falta a
+legível. `scope_complete` indica que o checkpoint resolveu os passes da prévia.
+`complete` exige resultado e nenhuma definição pendente na matriz. Na CLI,
+também exige que a conferência dos inputs e do calendário não tenha divergências.
+A revisão local congelada demonstra cobertura local. Falta a
 identidade verificável da fita nativa, dos custos e do modo de conta para
 reutilizar automaticamente resultados de outra campanha.
 
@@ -4749,7 +4761,7 @@ A primeira ação executável é qualificar a janela de abertura do WIN. O estad
 | [F19-PESQ-14 — Gradiente assimétrico](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-14) | App/Composição, Laboratório e HADOUKEN | 11 | Planejada |
 | [F19-PESQ-15 — Hedge bidirecional](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-15) | HADOUKEN/Safety e Laboratório | 11 | Planejada |
 | [F19-PESQ-16 — Gradiente harmônico à vista](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-16) | App/Analytics de carteira e Laboratório | 01, 02, 03 | Parcial no Linux. Fronteiras geométricas, orçamento e patrimônio nominal para grade e dois controles. Replay, liquidez e ações corporativas seguem pendentes. |
-| [F19-PESQ-17 — Gerador, paridade e promoção por candidato](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-17) | App/Presets e HADOUKEN | 02, 03 e ficha candidata | Parcial no Linux. Preset reproduzível de pesquisa após quatro livros conciliados. Geração nativa, paridade e promoção dependem de candidato elegível. |
+| [F19-PESQ-17 — Gerador, paridade e promoção por candidato](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-17) | App/Presets e HADOUKEN | 02, 03 e ficha candidata | Parcial no Linux. As campanhas operacionais vinculam revisão, inputs e recibo no candidato; as duas carteiras preservam o vínculo e mantêm a qualificação inconclusiva quando falta evidência de método. Aceite nativo e promoção seguem pendentes. |
 
 ## Fase 20 — Robustez da pesquisa, execução e ciclo de estratégias
 

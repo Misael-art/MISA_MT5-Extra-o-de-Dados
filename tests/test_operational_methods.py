@@ -180,6 +180,41 @@ def test_matrix_preview_reports_scope_budget_and_shares_frozen_control(env, robo
     assert len(robot.presets) == 1
 
 
+def test_calendar_arm_freezes_the_filter_and_reuses_the_control_window(env, robot):
+    from mt5_extracao.robots import budget, campaign_matrix, input_presets
+    from tests.market_data import trend
+
+    for symbol in ("EURUSD", "GBPUSD"):
+        assert env.db.save_ohlcv_data(symbol, "1 minuto", trend(60 * 72, freq="min", start="2026-11-25"))
+    routes = [dict(symbol=symbol, timeframe="M10", aggregate_from="M1") for symbol in ("EURUSD", "GBPUSD")]
+    calendar = dict(ranges=[[540, 720]], weekdays=[0, 1, 2, 3, 4], month_days=list(range(1, 32)))
+    arm = dict(id="janela", robot=robot.key, entry_calendar=calendar, symbols=["EURUSD"])
+    variation = dict(arm, id="interação", exits={"trailing_atr": False})
+    preview = campaign_matrix.preview(env.db, env.config, [robot], design={"variants": [arm, variation]},
+                                     selected_series=routes)
+    control, limited = preview["combinations"]
+    assert not control["filters"]["entry_calendar"] and limited["filters"]["entry_calendar"]
+    assert not limited["values"] and not limited["default"] and limited["preset"]
+    assert limited["control_id"] == control["id"] and limited["id"] != control["id"]
+    assert preview["pending"][0]["uncovered_series"] == 1
+    assert "hypothesis" in next(row["reason"] for row in preview["excluded"] if row["option"] == "interação")
+    assert campaign_matrix.preview(env.db, env.config, [robot], design={"variants": [arm]},
+                                  selected_series=routes[:1])["pending"] == []
+    matrix = campaign_matrix.materialize(env.db, env.config, [robot], preview)
+    stored = campaign_matrix.load(env.db, matrix)
+    control, limited = stored["combinations"]
+    saved = input_presets.load(env.db)[robot.key][limited["preset"]]
+    assert saved[input_presets.CALENDAR] == calendar
+    assert saved[methods.KEY]["revision"] == limited["id"]
+    standard = budget.checkpoint(env.db, control["batch_id"])["plan"]
+    filtered = budget.checkpoint(env.db, limited["batch_id"])["plan"]
+    reference = next(job for job in standard["jobs"] if job["symbol"] == "EURUSD")
+    assert filtered["native_reference"] == control["batch_id"]
+    for field in ("start", "end", "local_data_manifest_id"):
+        assert filtered["jobs"][0][field] == reference[field]
+    assert campaign_matrix.materialize(env.db, env.config, [robot], matrix_id=matrix) == matrix
+
+
 def test_editor_saves_and_reopens_operational_combination(env, robot):
     import tkinter as tk
     from types import SimpleNamespace
@@ -255,3 +290,31 @@ def test_matrix_run_refuses_without_demo_account(env):
     with pytest.raises(ValueError, match="DEMO"):
         campaign_matrix.run(env.db, env.config, matrix_id, [], lambda: None)
     assert campaign_matrix.recent(env.db)[0]["matrix_id"] == matrix_id
+
+
+def test_matrix_status_preserves_failure_and_interruption_without_mt5(env, robot):
+    import json
+
+    from sqlalchemy import text
+    from mt5_extracao.robots import budget, campaign_matrix
+    from tests.market_data import trend
+
+    for symbol in ("EURUSD", "GBPUSD"):
+        assert env.db.save_ohlcv_data(symbol, "1 minuto", trend(60 * 72, freq="min", start="2026-11-25"))
+    routes = [dict(symbol=symbol, timeframe="M10", aggregate_from="M1") for symbol in ("EURUSD", "GBPUSD")]
+    preview = campaign_matrix.preview(env.db, env.config, [robot], selected_series=routes)
+    matrix_id = campaign_matrix.materialize(env.db, env.config, [robot], preview)
+    batch, = campaign_matrix.batch_ids(campaign_matrix.load(env.db, matrix_id))
+    jobs = budget.checkpoint(env.db, batch)["plan"]["jobs"]
+    with env.db.engine.begin() as connection:
+        for job, status in zip(jobs, ("failed", "running"), strict=True):
+            connection.execute(text("INSERT INTO _robot_batch_jobs (batch_id,job_key,run_id,status,history_json) "
+                                    "VALUES (:batch,:key,:run,:status,:history)"),
+                               dict(batch=batch, key=job["key"], run=job["symbol"], status=status,
+                                    history=json.dumps([dict(status=status, reason="Histórico incompleto")])))
+    result = campaign_matrix.status(env.db, env.config, matrix_id, [robot], None, offline=True)
+    assert result["counts"] == {"falhou": 1, "pendente": 1}
+    failure, pending = result["rows"]
+    assert failure["reason"] == "Histórico incompleto" and failure["runnable"] == "Bloqueado"
+    assert "Modo offline" in failure["execution_blocker"]
+    assert "interrompido" in pending["reason"] and not result["scope_complete"]

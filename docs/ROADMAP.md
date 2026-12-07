@@ -462,6 +462,9 @@ e os contratos de capacidade e presets existentes.
 
 - Exibir as entradas disponíveis, como mercado, limite, stop, stop-limit ou
   gradiente, conforme as capacidades do Expert e do executor nativo.
+- Aceitar calendário de entradas declarado por variante da campanha. Congelar
+  as faixas e os dias no preset e manter a definição pendente nas séries sem
+  uma variante aprovada.
 - Exibir as saídas e proteções disponíveis, como alvo, stop, trailing,
   break-even, parciais e saídas por sinal, tempo ou sessão. Permitir combinar
   regras compatíveis e conservar os parâmetros no preset salvo.
@@ -517,6 +520,11 @@ teto de risco, margem, métricas e janela de reserva. A passagem ao gerador
 de presets exige conciliação nativa dos fills, volumes, proteções e pendentes
 por modo de conta, além de avaliação econômica fora da amostra.
 [Sequência e aceites](PLANO_DE_TRABALHO.md#gradientes-execucao-e-aceites).
+
+As novas campanhas de preset conferem o recibo e os inputs do Expert. Ultra
+e Ultra experimental mantêm a revisão e as observações por método na
+carteira congelada. A confirmação da carteira exige os eventos que ainda
+faltarem para comprovar aplicação. [Evidência por candidato](propostas/PESQUISA_SINAIS_E_OPERACIONAIS.md#f19-pesq-17).
 
 ### Pesquisa futura — FRP, Fluxo Relativo do Preço
 

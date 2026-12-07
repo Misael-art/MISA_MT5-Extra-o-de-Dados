@@ -129,7 +129,8 @@ def review(db, config, batch_id, robots, account, *, offline=False):
         else:
             state = "Pendente" if last_status or saved["status"] != "pending" else "Elegível"
             reason = last_reason
-        rows.append(dict(entry, name=name, state=state, reason=reason, same_native_window=common_window))
+        rows.append(dict(entry, name=name, state=state, reason=reason, same_native_window=common_window,
+                         checkpoint_status=last_status, checkpoint_reason=last_reason))
     window = next(((entry["start"], entry["end"]) for entry in jobs if entry["kind"] == catalog.MQL5
                    and not entry.get("preparation_error")), None) if common_window else None
     return dict(rows=rows, active=active, reason=saved["reason"], window=window)
