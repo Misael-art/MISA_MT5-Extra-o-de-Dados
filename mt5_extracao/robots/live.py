@@ -12,6 +12,7 @@ lê posições e negócios e grava o arquivo de parada. Conta real é recusada a
 O início pelo terminal real NÃO foi validado: só com processos simulados (veja docs/PLANO_DE_TRABALHO.md, T8.7).
 """
 import logging
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -21,7 +22,11 @@ from . import battery, catalog, mt5_tools, store
 
 log = logging.getLogger(__name__)
 
-DEAL_ENTRY_IN = 0          # demais valores (out, inout, out by) fecham posição
+DEAL_ENTRY_IN, DEAL_ENTRY_OUT, DEAL_ENTRY_INOUT, DEAL_ENTRY_OUT_BY = range(4)
+DEAL_BUY, DEAL_SELL = 0, 1
+EXIT_ENTRIES = (DEAL_ENTRY_OUT, DEAL_ENTRY_INOUT, DEAL_ENTRY_OUT_BY)
+TRADE_ENTRIES = (DEAL_ENTRY_IN, *EXIT_ENTRIES)
+DEAL_AMOUNTS = ("profit", "swap", "commission", "fee")
 
 
 @dataclass
@@ -285,26 +290,75 @@ def mark_stopped(db, robot) -> None:
         _save_state(db, robot, catalog.COMPILED, state)
 
 
-def status(mt5, magic, since: Optional[datetime] = None) -> dict:
+class MonitorScopeError(RuntimeError):
+    """O terminal não está na conta à qual o acompanhamento pertence."""
+
+
+def require_monitor_account(state, account):
+    if not account or not account.get("login"):
+        raise MonitorScopeError("Não foi possível confirmar a conta conectada do acompanhamento.")
+    expected_server = str(state.get("server") or "").strip().casefold()
+    server = str(account.get("server") or "").strip().casefold()
+    if (str(account["login"]) != str(state.get("account")) or not expected_server or server != expected_server):
+        raise MonitorScopeError("A conta ou o servidor conectado não é o do início do robô. "
+                                "Conecte a conta registrada para acompanhar as operações.")
+    if not state.get("symbol"):
+        raise MonitorScopeError("O acompanhamento gravado não tem ativo definido.")
+    return account
+
+
+def _in_scope(item, magic, symbol):
+    return int(getattr(item, "magic", 0)) == magic and (not symbol or getattr(item, "symbol", "") == symbol)
+
+
+def _trade_deal(deal):
+    kind = getattr(deal, "type", None)
+    entry = getattr(deal, "entry", None)
+    return kind in (DEAL_BUY, DEAL_SELL) and entry in TRADE_ENTRIES
+
+
+def _deal_amount(deal):
+    return math.fsum(float(getattr(deal, field, 0.0)) for field in DEAL_AMOUNTS)
+
+
+def status(mt5, magic, since: Optional[datetime] = None, *, symbol=None, check_account=None) -> dict:
     """
-    Posições abertas e resultado fechado do robô (pelo magic number), somente leitura. `since` é o início do
-    acompanhamento (padrão: últimas 24 horas).
+    Posições e fills do robô no recorte solicitado. O caixa atribui cada custo
+    ao fill registrado. Os totais fechados usam os fills de saída, inclusive
+    parciais, sem tentar reconstruir ciclos com a janela cortada.
     """
     magic = int(magic)
     now = datetime.now()
     since = since or now - timedelta(days=1)
-    positions = [p for p in (mt5.positions_get() or ()) if int(getattr(p, "magic", 0)) == magic]
-    deals = [d for d in (mt5.history_deals_get(since, now + timedelta(days=1)) or ())
-             if int(getattr(d, "magic", 0)) == magic and int(getattr(d, "entry", DEAL_ENTRY_IN)) != DEAL_ENTRY_IN]
-    results = [float(getattr(d, "profit", 0.0)) + float(getattr(d, "swap", 0.0)) + float(getattr(d, "commission", 0.0))
-               for d in deals]
-    return {"magic": magic, "since": since.strftime("%Y-%m-%d %H:%M:%S"),
-            "open_positions": len(positions),
-            "open_volume": sum(float(getattr(p, "volume", 0.0)) for p in positions),
-            "open_profit": sum(float(getattr(p, "profit", 0.0)) + float(getattr(p, "swap", 0.0)) for p in positions),
-            "positions_without_stop": sum(1 for p in positions if not float(getattr(p, "sl", 0.0))),
-            "closed_trades": len(results), "closed_result": sum(results),
-            "wins": sum(1 for r in results if r > 0), "losses": sum(1 for r in results if r < 0)}
+    if check_account is not None:
+        check_account()
+    positions = mt5.positions_get()
+    deals = mt5.history_deals_get(since, now + timedelta(days=1))
+    if check_account is not None:
+        check_account()
+    result = dict(magic=magic, symbol=symbol, since=since.strftime("%Y-%m-%d %H:%M:%S"),
+                  positions_available=positions is not None, history_available=deals is not None,
+                  closed_basis="exit_fills",
+                  open_positions=None, open_volume=None, open_profit=None, positions_without_stop=None,
+                  closed_trades=None, closed_result=None, wins=None, losses=None, cash_result=None)
+    if positions is not None:
+        active = [p for p in positions if _in_scope(p, magic, symbol)]
+        result.update(open_positions=len(active),
+                      open_volume=math.fsum(float(getattr(p, "volume", 0.0)) for p in active),
+                      open_profit=math.fsum(float(getattr(p, "profit", 0.0)) + float(getattr(p, "swap", 0.0))
+                                           for p in active),
+                      positions_without_stop=sum(not float(getattr(p, "sl", 0.0)) for p in active))
+    if deals is not None:
+        amounts, exits = [], []
+        for deal in deals:
+            if _in_scope(deal, magic, symbol) and _trade_deal(deal):
+                amount = _deal_amount(deal)
+                amounts.append(amount)
+                if deal.entry in EXIT_ENTRIES:
+                    exits.append(amount)
+        result.update(closed_trades=len(exits), closed_result=math.fsum(exits), cash_result=math.fsum(amounts),
+                      wins=sum(value > 0 for value in exits), losses=sum(value < 0 for value in exits))
+    return result
 
 
 def stop_all(config, reason: str = "") -> str:
@@ -335,9 +389,6 @@ def stop_active(config) -> bool:
 
 # --- acompanhamento contínuo: um aviso por ação do robô ---------------------------------
 
-DEAL_BUY, DEAL_SELL = 0, 1
-
-
 def _money(value: float) -> str:
     return f"{value:+.2f}".replace(".", ",")
 
@@ -349,13 +400,13 @@ def describe_deal(deal) -> tuple:
     if int(getattr(deal, "entry", DEAL_ENTRY_IN)) == DEAL_ENTRY_IN:
         side = "COMPRA" if kind == DEAL_BUY else "VENDA" if kind == DEAL_SELL else "operação"
         return f"Robô abriu {side} em {symbol}", f"{volume:g} lote(s) a {price:g}"
-    result = float(getattr(deal, "profit", 0.0)) + float(getattr(deal, "swap", 0.0)) + \
-        float(getattr(deal, "commission", 0.0))
-    return f"Robô fechou posição em {symbol}", f"{volume:g} lote(s) a {price:g}; resultado {_money(result)}"
+    direction = "reversão" if deal.entry == DEAL_ENTRY_INOUT else "saída"
+    return f"Fill de {direction} em {symbol}", f"{volume:g} lote(s) a {price:g}; caixa {_money(_deal_amount(deal))}"
 
 
 def watch(mt5, magic, emit: Callable, since: Optional[datetime] = None, interval: float = 15.0,
-          cycles: Optional[int] = None, sleep: Optional[Callable] = None, kill_active: Optional[Callable] = None) -> int:
+          cycles: Optional[int] = None, sleep: Optional[Callable] = None, kill_active: Optional[Callable] = None,
+          *, symbol=None, check_account=None) -> int:
     """
     Consulta o MT5 de tempos em tempos (somente leitura) e chama `emit(título, texto, nível)` uma vez para cada
     ação nova do robô: negócio de abertura ou de fechamento, posição sem stop, PARAR TUDO ativo, e perda ou volta
@@ -378,18 +429,25 @@ def watch(mt5, magic, emit: Callable, since: Optional[datetime] = None, interval
     while cycles is None or done < cycles:
         done += 1
         try:
-            deals = [d for d in (mt5.history_deals_get(since, datetime.now() + timedelta(days=1)) or ())
-                     if int(getattr(d, "magic", 0)) == magic]
-            positions = [p for p in (mt5.positions_get() or ()) if int(getattr(p, "magic", 0)) == magic]
+            if check_account is not None:
+                check_account()
+            deals = mt5.history_deals_get(since, datetime.now() + timedelta(days=1))
+            positions = mt5.positions_get()
+            if check_account is not None:
+                check_account()
+            if deals is None or positions is None:
+                raise MonitorScopeError("O MetaTrader 5 não devolveu todas as posições e negócios da consulta.")
+            deals = [d for d in deals if _in_scope(d, magic, symbol) and _trade_deal(d)]
+            positions = [p for p in positions if _in_scope(p, magic, symbol)]
             if not connected:
                 connected = True
                 out("Acompanhamento do robô retomado", "A leitura do MetaTrader 5 voltou.")
         except Exception as e:
             if connected:
                 connected = False
-                out("Acompanhamento do robô interrompido",
-                    f"Não foi possível ler o MetaTrader 5 ({type(e).__name__}). O robô pode continuar operando: "
-                    "confira com 'mt5x mt5 status'.", notify.CRITICAL)
+                detail = str(e) if isinstance(e, MonitorScopeError) else f"Falha ao ler o MetaTrader 5 ({type(e).__name__})."
+                out("Acompanhamento do robô interrompido", detail +
+                    " O robô pode continuar operando. Confira com 'mt5x mt5 status'.", notify.CRITICAL)
             if cycles is None or done < cycles:
                 sleep(interval)
             continue

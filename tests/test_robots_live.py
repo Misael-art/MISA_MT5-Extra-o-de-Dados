@@ -190,8 +190,10 @@ def test_wine_spawn_does_not_wait_for_the_terminal(home, monkeypatch):
 # --- acompanhamento e PARAR TUDO ------------------------------------------------------
 
 def fake_mt5():
-    position = lambda magic, profit, sl: SimpleNamespace(magic=magic, volume=0.1, profit=profit, swap=-0.5, sl=sl)
-    deal = lambda magic, entry, profit: SimpleNamespace(magic=magic, entry=entry, profit=profit, swap=0.0, commission=-1.0)
+    position = lambda magic, profit, sl: SimpleNamespace(
+        magic=magic, volume=0.1, profit=profit, swap=-0.5, sl=sl, symbol="EURUSD")
+    deal = lambda magic, entry, profit: SimpleNamespace(
+        magic=magic, entry=entry, profit=profit, swap=0.0, commission=-1.0, type=0, symbol="EURUSD")
     calls = []
 
     def history(start, end):
@@ -210,8 +212,52 @@ def test_status_counts_only_this_robots_magic(home):
     assert numbers["open_volume"] == pytest.approx(0.2) and numbers["open_profit"] == pytest.approx(8.0)
     assert (numbers["closed_trades"], numbers["wins"], numbers["losses"]) == (2, 1, 1)
     assert numbers["closed_result"] == pytest.approx(28.0) and mt5.calls[0][0] == since
-    empty = SimpleNamespace(positions_get=lambda: None, history_deals_get=lambda a, b: None)
-    assert live.status(empty, 9001)["open_positions"] == 0
+    assert numbers["cash_result"] == pytest.approx(27.0)
+
+
+def test_status_keeps_fill_cash_separate_from_exits_and_filters_the_symbol():
+    from types import SimpleNamespace as Deal
+
+    def deal(entry, profit=0, commission=0, fee=0, swap=0, symbol="EURUSD", kind=0):
+        return Deal(magic=9001, entry=entry, type=kind, symbol=symbol, profit=profit,
+                    commission=commission, fee=fee, swap=swap)
+
+    history = (deal(0, commission=-2, fee=-0.25),
+               deal(1, profit=10, fee=-0.5),
+               deal(2, profit=20, commission=-1, fee=-0.25, swap=-0.5),
+               deal(3, profit=-5),
+               deal(1, profit=999, symbol="USDJPY"),
+               deal(1, profit=999, kind=2))
+    position = Deal(magic=9001, symbol="USDJPY", profit=999, volume=0.1, sl=0)
+    mt5 = Deal(positions_get=lambda: (position,), history_deals_get=lambda *_: history)
+    info = live.status(mt5, 9001, symbol="EURUSD")
+    assert info["open_positions"] == 0
+    assert info["closed_basis"] == "exit_fills"
+    assert (info["closed_trades"], info["wins"], info["losses"]) == (3, 2, 1)
+    assert info["closed_result"] == pytest.approx(22.75)
+    assert info["cash_result"] == pytest.approx(20.5)
+
+
+def test_status_distinguishes_available_empty_results_from_errors():
+    mt5 = SimpleNamespace(positions_get=lambda: (), history_deals_get=lambda *_: None)
+    info = live.status(mt5, 9001)
+    assert info["positions_available"] and info["open_positions"] == 0
+    assert not info["history_available"] and info["closed_trades"] is None and info["cash_result"] is None
+    mt5.positions_get = lambda: None
+    mt5.history_deals_get = lambda *_: ()
+    info = live.status(mt5, 9001)
+    assert not info["positions_available"] and info["open_positions"] is None
+    assert info["history_available"] and info["closed_trades"] == info["cash_result"] == 0
+
+
+def test_status_checks_account_again_after_reading():
+    terminal = fake_mt5()
+    state = dict(account=5001, server=DEMO["server"], symbol="EURUSD")
+    accounts = iter((DEMO, dict(DEMO, server="Outro servidor")))
+    with pytest.raises(live.MonitorScopeError, match="servidor"):
+        live.status(terminal, 9001, symbol="EURUSD",
+                    check_account=lambda: live.require_monitor_account(state, next(accounts)))
+    assert len(terminal.calls) == 1
 
 
 def test_stop_all_writes_the_kill_file_and_release_removes_it(home):
@@ -290,10 +336,17 @@ def test_cli_monitor_and_stop(home, connected, capsys):
     live.start_demo(home.db, home.config, home.robot(), DEMO, "EURUSD", "H1", spawn=fake_spawn([]), is_running=lambda: False)
     capsys.readouterr()
     connected.account = dict(DEMO, login=5002)
+    assert cli.main(home.args + ["robots", "monitor", "seguro"]) == cli.EXIT_FAIL
+    rejected = capsys.readouterr()
+    assert "não é o do início" in rejected.err and "Posições abertas" not in rejected.out
+    connected.account = dict(DEMO, server="Outro servidor")
+    assert cli.main(home.args + ["robots", "monitor", "seguro"]) == cli.EXIT_FAIL
+    assert "não é o do início" in capsys.readouterr().err
+    connected.account = DEMO
     assert cli.main(home.args + ["robots", "monitor", "seguro"]) == cli.EXIT_OK
     out = capsys.readouterr().out
     assert "Posições abertas: 2" in out and "1 posição(ões) sem stop" in out and "resultado 28,00" in out
-    assert "não é a do início" in out
+    assert "Caixa dos fills" in out and "27,00" in out
     connected.running = True
     assert cli.main(home.args + ["robots", "stop"]) == cli.EXIT_OK
     out = capsys.readouterr().out
