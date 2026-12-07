@@ -21,6 +21,7 @@ import json
 import logging
 import secrets
 import threading
+import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Dict, List, Optional
@@ -34,6 +35,7 @@ KEY_HEADER = "X-MT5X-Key"
 MAX_BODY = 64 * 1024
 MAX_ITEMS = 60                            # robôs, ativos ou timeframes por pedido
 RUNNING, DONE, FAILED = "em andamento", "concluído", "falhou"
+BOARD_TTL = 90                            # segundos até recalcular as visões de estratégia de um ativo
 
 
 class ActionError(ValueError):
@@ -80,12 +82,20 @@ class PanelApp:
         self._lock = threading.Lock()
         self._job: Optional[Job] = None
         self._notify = notifier
+        self._boards: Dict[str, tuple] = {}   # ativo -> (momento, retrato pesado da campanha)
+        self._board_lock = threading.Lock()
+        self._board_busy: set = set()
+        self._profiles: Dict[str, object] = {}
+        self._names: Dict[str, str] = {}
 
     # --- dados ------------------------------------------------------------------------
 
-    def catalog(self) -> List:
-        from . import catalog
-        return catalog.load_catalog(self.config, self.db)
+    def catalog(self, *, summaries=False) -> List:
+        from . import catalog, store
+        if not summaries:
+            return catalog.load_catalog(self.config, self.db)
+        runs = store.load_runs(self.db, summary=True, reconcile_pf=True)
+        return catalog._load_catalog(self.config, self.db, runs=runs)
 
     def matrix(self) -> dict:
         from . import matrix
@@ -95,6 +105,76 @@ class PanelApp:
         data["version"] = format(hash(json.dumps(stable, sort_keys=True, default=str)) & 0xFFFFFFFF, "08x")
         data["actions"] = sorted(ACTIONS)
         return data
+
+    def strategy_symbols(self) -> List[str]:
+        from ..laboratory import strategy_board
+        known = sorted({item["symbol"] for item in self.db.data_inventory() if item.get("rows")})
+        return strategy_board.symbols(self.db, known)
+
+    def _compute_board(self, symbol: str) -> None:
+        from ..laboratory import strategy_board
+        from . import operational_methods
+        try:
+            robots = self.catalog(summaries=True)
+            self._names = {robot.key: robot.name for robot in robots}
+            self._profiles = {robot.key: operational_methods.profile(robot) for robot in robots
+                              if robot.kind == "mql5"}
+            entry = strategy_board.compute(self.db, self.config, symbol)
+        except (ValueError, OSError, KeyError) as error:
+            entry = dict(symbol=symbol, state="erro", note=f"Não foi possível montar as visões: {error}")
+        except Exception:
+            log.exception("Falha ao montar o retrato da campanha de %s", symbol)
+            entry = dict(symbol=symbol, state="erro", note="Não foi possível montar a campanha. Consulte o log do programa.")
+        with self._board_lock:
+            self._boards[symbol] = (time.monotonic(), entry)
+            self._board_busy.discard(symbol)
+
+    def _board_snapshot(self, symbol):
+        """O mesmo retrato de campanha para as duas visões, sem montar os gráficos de Estratégias na Curadoria."""
+        available = self.strategy_symbols()
+        if not available:
+            return dict(state="sem_campanha",
+                        note="Nenhum ativo tem campanha ainda. Prepare uma em Minha base → Preparar campanha."), [], False
+        symbol = symbol if symbol in available else available[0]
+        with self._board_lock:
+            stamp, entry = self._boards.get(symbol, (None, None))
+            stale = stamp is None or time.monotonic() - stamp > BOARD_TTL
+            if stale and symbol not in self._board_busy:
+                self._board_busy.add(symbol)
+                threading.Thread(target=self._compute_board, args=(symbol,), daemon=True,
+                                 name="mt5x-panel-board").start()
+            updating = symbol in self._board_busy
+        if entry is None:
+            entry = dict(symbol=symbol, state="calculando", note="Calculando as visões do ativo a partir da campanha…")
+        return entry, available, updating
+
+    def strategies(self, symbol: Optional[str] = None, robot: Optional[str] = None) -> dict:
+        """Visões qualificadas do ativo, atualizadas em segundo plano a cada BOARD_TTL segundos."""
+        from ..laboratory import strategy_board
+        entry, available, updating = self._board_snapshot(symbol)
+        result = strategy_board.board(entry, robot, self._profiles.get, self._names)
+        return dict(result, symbols=available, updating=updating)
+
+    def curation(self, symbol: Optional[str] = None, choice: Optional[str] = None, timeframe: str = "H4",
+                 threshold: str = "2", holdout: str = "0", *, selected=(), anchor="close", native=(),
+                 trade_metrics=False) -> dict:
+        """Curadoria do ativo sobre o mesmo retrato da visão Estratégias (calcula o retrato se ainda não houver)."""
+        from ..laboratory import species_curation
+        entry, available, updating = self._board_snapshot(symbol)
+        if entry.get("state") != "pronto":
+            return dict(entry, symbols=available, updating=updating)
+        names = self._names
+        try:
+            result = species_curation.panel(self.db, entry, choice, timeframe, threshold, holdout == "1",
+                                            lambda key: names.get(key, str(key).split(":", 1)[-1]),
+                                            selected=selected, anchor=anchor, native=native, trade_metrics=trade_metrics)
+        except ValueError as error:
+            return dict(symbols=available, symbol=entry["symbol"], state="erro", note=str(error))
+        except Exception:
+            log.exception("Falha ao calcular a Curadoria de %s", entry["symbol"])
+            return dict(symbols=available, symbol=entry["symbol"], state="erro",
+                        note="Não foi possível calcular a Curadoria. Consulte o log do programa.")
+        return dict(result, symbols=available, updating=updating)
 
     def job(self) -> Optional[dict]:
         with self._lock:
@@ -350,9 +430,13 @@ def _handler(app: PanelApp, port_of: Callable[[], int]):
             self.send_header("Referrer-Policy", "no-referrer")       # a chave está no endereço: não vaza por link
             self.send_header("Content-Security-Policy",
                              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                             "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-            self.end_headers()
-            self.wfile.write(data)
+                             "connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+            try:
+                self.end_headers()
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                # A seleção do painel pode ser alterada enquanto esta resposta é calculada.
+                return
 
         def _allowed(self, query: dict) -> bool:
             host = (self.headers.get("Host") or "").rsplit(":", 1)
@@ -378,6 +462,14 @@ def _handler(app: PanelApp, port_of: Callable[[], int]):
                 self._send(200, panel.render(app.matrix(), live=True).encode("utf-8"), "text/html; charset=utf-8")
             elif url.path == "/api/matrix":
                 self._send(200, app.matrix())
+            elif url.path == "/api/strategies":
+                self._send(200, app.strategies((query.get("symbol") or [None])[0], (query.get("robot") or [None])[0]))
+            elif url.path == "/api/curation":
+                first = lambda name, default=None: (query.get(name) or [default])[0]
+                self._send(200, app.curation(first("symbol"), first("choice"), first("tf", "H4"),
+                                             first("threshold", "2"), first("holdout", "0"),
+                                             selected=query.get("instance", ()), anchor=first("anchor", "close"),
+                                             native=query.get("native", ()), trade_metrics=first("trade_metrics") == "1"))
             elif url.path == "/api/job":
                 self._send(200, {"job": app.job()})
             else:

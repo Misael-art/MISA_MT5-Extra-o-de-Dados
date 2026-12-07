@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import shutil
+from functools import partial
 import subprocess
 import threading
 import time
@@ -167,6 +168,23 @@ def prepare(config, robot, directory, symbol, *, require_source=True, check=None
     """Cópias privadas, sem links graváveis, senhas em INI ou argumentos de login."""
     if require_source and not robot.has_source:
         raise ValueError("Estes comandos precisam do fonte para conferir segurança e acompanhar o Expert.")
+    _copy_terminal(config, directory, symbol, check)
+    return _install_robot(config, robot, Path(directory), check, _child)
+
+
+def private_terminal(config, directory, symbol, *, check=None):
+    """Cópia privada do terminal (binários, conta DEMO salva, histórico do ativo e includes) sem Expert do
+    catálogo, para passes que instalam o próprio Expert. Devolve a configuração que aponta para a cópia."""
+    directory = Path(directory)
+    _copy_terminal(config, directory, symbol, check)
+    includes = mt5_tools.data_dir(config) / "MQL5" / "Include"
+    if includes.is_dir():
+        shutil.copytree(includes, directory / "MQL5" / "Include", dirs_exist_ok=True,
+                        copy_function=partial(_copy_file, check=check))
+    return _private_config(config, directory)
+
+
+def _copy_terminal(config, directory, symbol, check=None):
     from pathlib import PurePosixPath, PureWindowsPath
     symbol = str(symbol)
     components = (PurePosixPath(symbol), PureWindowsPath(symbol))
@@ -176,7 +194,6 @@ def prepare(config, robot, directory, symbol, *, require_source=True, check=None
     directory = Path(directory)
     if check is not None:
         check(path=directory, reserve_bytes=1024)
-    from functools import partial
     copy_file = partial(_copy_file, check=check)
     directory.mkdir(parents=True, exist_ok=False, mode=0o700)
     (directory / "relatorio.json").write_text(json.dumps({"artifact_owner": "mt5x-session", "artifact_version": 1,
@@ -218,6 +235,11 @@ def prepare(config, robot, directory, symbol, *, require_source=True, check=None
         for file in server.glob("*"):
             if file.is_file():
                 _copy_market_data(lambda file=file: copy_file(file, directory / bases.name / server.name / file.name))
+
+
+def _install_robot(config, robot, directory, check, _child):
+    copy_file = partial(_copy_file, check=check)
+    data = mt5_tools.data_dir(config)
     target = mt5_tools.install_plan(robot, directory)
     for item in target:
         if not item.target.resolve().is_relative_to(directory.resolve()):
@@ -651,6 +673,8 @@ class Session:
                 args = ["wine", "explorer", f"/desktop=MT5X_{self.id},{m.width}x{m.height}",
                         "cmd", "/c", paths.linux_to_wine_path(bat, prefix)]
             startup = None
+        from .. import launch_policy
+        launch_policy.require_mt5("rodar uma sessão do MetaTrader 5")
         with (self.directory / ("compile-process.log" if compiling else "process.log")).open("wb") as output:
             if self.mode == "play" and not compiling:
                 self._write_lease()

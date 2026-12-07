@@ -92,6 +92,9 @@ def check_reserve(plan, manifest):
 
 def native_policy(plan):
     hour_mask = sum(1 << h for h in plan["hours"])
+    # Sem teto declarado (carteira de campeões), a admissão confere só a cotação; o Tester não veta spread.
+    spread = ('   if(MathRound((tick.ask-tick.bid)/_Point)>Ultra7MaxSpread) return "ultra7:spread";'
+              if plan["max_spread_points"] else "")
     return f'''input bool Ultra7FilterHours=false;
 const uint Ultra7HourMask={hour_mask};
 const int Ultra7MaxSpread={plan["max_spread_points"]};
@@ -100,7 +103,7 @@ double ultra7_max_margin=0.0, ultra7_free_margin=DBL_MAX;
 string Ultra7Admission(const MqlTick &tick)
 {{
    if(tick.bid<=0 || tick.ask<tick.bid || tick.time_msc!=ultra_msc) return "ultra7:cotacao";
-   if(MathRound((tick.ask-tick.bid)/_Point)>Ultra7MaxSpread) return "ultra7:spread";
+{spread}
    if(Ultra7FilterHours)
    {{
       MqlDateTime wall;

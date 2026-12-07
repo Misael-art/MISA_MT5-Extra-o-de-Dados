@@ -19,7 +19,8 @@ _WIDTHS = {"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK":
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
            "PRESET": 5, "INPUTS": 3, "RAW": 14, "RATE": 7, "LOCAL": 8, "ROTATE": 6, "RECOVER": 4, "DELIVERY": 5,
-           "ULTRA7_POLICY": 4, "ULTRA7_MARGIN": 3}
+           "ULTRA7_POLICY": 4, "ULTRA7_MARGIN": 3,
+           "FIT": 7}  # lote reduzido para caber na folga do orçamento: dono, msc, lote, lote final, riscos e folga
 
 
 def _records(journal, *, management_order=None):
@@ -242,7 +243,7 @@ def _report_orders(html, orders, symbol, tick, step):
 
 def _local_expected(history, magic, day, cursor, policy):
     owners, sizes, cycle_net, orders = {}, Counter(), Counter(), set()
-    daily, losses, reason = 0, 0, ""
+    daily, losses, reason, total, top = 0, 0, "", 0, 0
     for d in history:
         if d["ticket"] > cursor:
             break
@@ -255,6 +256,11 @@ def _local_expected(history, magic, day, cursor, policy):
         cash = sum(d[k] for k in ("commission", "fee", "swap", "profit"))
         cycle_net[position] += cash
         sizes[position] += d["steps"] if opening else -d["steps"]
+        # Queda máxima do próprio Expert sobre o resultado fechado acumulado (espelho de UltraReadOwnerRisk).
+        total += cash
+        top = max(top, total)
+        if not reason and policy.get("max_drawdown_cents", 0) > 0 and top - total >= policy["max_drawdown_cents"]:
+            reason = "local_drawdown"
         if d["msc"] // 1000 < day:
             continue
         daily += cash
@@ -374,7 +380,7 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, snapsho
     state_file = _journal(common, output, journal, checksum) if final["audit_confirmed"] else None
     check(state_file and state_file["matches"], "portfolio_journal")
     check(tape["quotes_exact"] and tape["account_margin_mode"] == 2, "real_tick_stream")
-    check(symbol == bundle["symbol"] and _atoms(deposit, cent) == 100000 and tick > 0 and step > 0, "account_contract")
+    check(symbol == bundle["symbol"] and _atoms(deposit, cent) == bundle.get("ultra7", {}).get("deposit_cents", 100000) and tick > 0 and step > 0, "account_contract")
     expected = {str(row["magic"]): row["key"] for row in bundle["slots"]}
     if "preset_sha256" in bundle:
         check(rows["PRESET"] == [[bundle["preset_sha256"], str(bundle["preset_version"]), bundle["manifest_hash"],

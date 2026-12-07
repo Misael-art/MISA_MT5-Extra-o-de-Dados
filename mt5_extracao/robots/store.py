@@ -176,8 +176,9 @@ def run_index(db,*,limit=50,offset=0,robot_key=None):
         return [dict(r) for r in conn.execute(text('SELECT run_id,robot_key,symbol,timeframe,source,data_start,data_end,created_at FROM _robot_runs'+where+' ORDER BY created_at DESC,run_id DESC LIMIT :n OFFSET :o'),params).mappings()]
 
 
-def load_runs(db, robot_key: str = None, *, run_id: str = None, run_ids=None, summary=False) -> list:
-    """Execuções gravadas, a mais recente primeiro (lista vazia se a tabela ainda não existir)."""
+def load_runs(db, robot_key: str = None, *, run_id: str = None, run_ids=None, summary=False,
+              reconcile_pf=False) -> list:
+    """Execuções gravadas, a mais recente primeiro. O resumo pode conciliar o PF sem carregar curvas."""
     from sqlalchemy import bindparam, inspect, text
     if db is None or getattr(db, "engine", None) is None or not inspect(db.engine).has_table("_robot_runs"):
         return []
@@ -185,6 +186,8 @@ def load_runs(db, robot_key: str = None, *, run_id: str = None, run_ids=None, su
     with db.engine.connect() as conn:
         if summary:
             columns = tuple(c for c in _RUN_COLUMNS if c != "equity_json")
+            if reconcile_pf and _has_trades_column(conn):
+                columns += ("trades_json",)
         else:
             existing = {c["name"] for c in inspect(conn).get_columns("_robot_runs")}
             columns = (_RUN_COLUMNS + (("trades_json",) if _has_trades_column(conn) else ()) +
@@ -218,15 +221,18 @@ def load_runs(db, robot_key: str = None, *, run_id: str = None, run_ids=None, su
         row["metrics"] = json.loads(row.pop("metrics_json") or "{}")
         row["data_manifest_id"] = row["metrics"].get("data_manifest_id")
         row["data_provenance_status"] = "frozen_reference" if row["data_manifest_id"] else "legacy_current_data"
-        if summary:
+        if summary and not reconcile_pf:
             continue
-        row["trades"] = json.loads(row.pop("trades_json", None) or "[]")      # [[horário, resultado, volume], ...]
+        trades = json.loads(row.pop("trades_json", None) or "[]")      # [[horário, resultado, volume], ...]
         from mt5_extracao import profit_factor
         try:
-            pnl = [t[1] for t in row["trades"]]
+            pnl = [t[1] for t in trades]
         except (TypeError, IndexError):
             pnl = None
         row["metrics"].update(profit_factor.read_fields(row["metrics"], pnl, row["metrics"].get("trades")))
+        if summary:
+            continue
+        row["trades"] = trades
         row["equity"] = json.loads(row.pop("equity_json") or "[]")
         row["account_balance"] = json.loads(row.pop("account_balance_json", None) or "null")
         row["floating_equity"] = json.loads(row.pop("floating_equity_json", None) or "null")

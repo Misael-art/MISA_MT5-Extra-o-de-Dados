@@ -14,7 +14,7 @@ PORTABLE = "mt5x-ultra-market-preset/2"
 _HASH = re.compile(r"[a-f0-9]{64}")
 _FIELDS = {"schema", "version", "parent_sha256", "purpose", "profile", "parameters", "preset_sha256"}
 _PROFILE = {"market", "modules", "source_closure_sha256", "canonical_files", "portfolio_cap_pct"}
-_RISK = {"daily_loss_cents", "daily_profit_cents", "max_attempts", "max_losses"}
+_RISK = {"daily_loss_cents", "daily_profit_cents", "max_attempts", "max_losses", "max_drawdown_cents"}
 _MANAGEMENT = {"partial_r", "partial_fraction", "breakeven_after_partial", "trailing_atr"}
 
 

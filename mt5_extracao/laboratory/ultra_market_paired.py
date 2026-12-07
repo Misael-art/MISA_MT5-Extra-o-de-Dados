@@ -75,11 +75,15 @@ def arms(config, manifest, plan):
     return policies
 
 
+DRAWDOWN_LABELS = ("Equity Drawdown Relative:", "Rebaixamento Relativo do Capital Líquido:")
+
+
 def drawdown(html):
     for row in _ROW.findall(html):
         cells = [unescape(_TAG.sub("", c)).strip() for c in _CELL.findall(row)]
         for label, value in zip(cells, cells[1:]):
-            if label == "Equity Drawdown Relative:":
+            # O relatório sai no idioma do terminal (cópias privadas herdam o português do usuário).
+            if label in DRAWDOWN_LABELS:
                 match = re.fullmatch(r"([\d.,]+)%\s*\(([\d .,]+)\)", value)
                 if match:
                     pct = float(match[1].replace(",", "."))

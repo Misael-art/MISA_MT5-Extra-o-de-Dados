@@ -26,13 +26,14 @@ AXES = {
     "target": "Alvo de gain", "stop_limit": "Ordem stop-limit", "exit": "Motivo da saída",
 }
 OPERATIONAL = ("gradient", "trailing", "direct", "target", "stop_limit")
-_SETTINGS = ("Aplicado", "Configurado sem aplicação", "Não aplicado", "Configurado", "Desativado no preset", UNKNOWN)
+# Aplicado exige evidência por operação; configuração sem registro por operação não vira aplicação.
+_SETTINGS = ("Aplicado", "Configurado sem aplicação", "Não aplicado", "Desativado no preset", UNKNOWN)
 _ROWS = {
     "hour": tuple(f"{hour:02d}h–{hour + 1:02d}h" for hour in range(24)),
     "period": tuple(f"{hour:02d}h–{hour + HOURS:02d}h" for hour in range(0, 24, HOURS)),
     "side": ("Compra", "Venda"), "gradient": _SETTINGS, "trailing": _SETTINGS,
     "direct": ("A mercado", "Pendente", UNKNOWN),
-    "target": ("Saída no alvo", "Alvo na entrada", "Configurado", "Desativado no preset", UNKNOWN),
+    "target": ("Saída no alvo", "Alvo na entrada", "Desativado no preset", UNKNOWN),
     "stop_limit": ("Stop-limit", "Outro tipo de ordem", UNKNOWN), "pattern": (UNKNOWN,),
 }
 _ORDERS = {"buy", "sell", "buy limit", "sell limit", "buy stop", "sell stop", "buy stop limit", "sell stop limit"}
@@ -155,9 +156,7 @@ def _setting(observed, configured):
         return "Aplicado"
     if observed is False:
         return "Configurado sem aplicação" if configured else "Não aplicado"
-    if configured is not None:
-        return "Configurado" if configured else "Desativado no preset"
-    return UNKNOWN
+    return "Desativado no preset" if configured is False else UNKNOWN
 
 
 def describe(run, trades, route, *, native):

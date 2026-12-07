@@ -11,6 +11,7 @@ from mt5_extracao.robots import budget, campaign, catalog, runner
 from mt5_extracao.ui.components import configure_result_tags, FilterBar
 from mt5_extracao.ui.backtest_dialog import BacktestDialog
 from mt5_extracao.ui.campaign import CampaignPreview, RUNNABLE
+from mt5_extracao.ui.journey import AssetJourney
 from mt5_extracao.ui.visual_tokens import SPACING, result_attention_role
 from mt5_extracao.ui.theme import Tooltip, card, fmt_int, fmt_num, scrolled_tree
 
@@ -39,6 +40,8 @@ class InventoryPanel:
 
         body = card(self.frame, "Minha base de dados", "séries gravadas · confira qualidade e cobertura antes do estudo")
         body.master.pack(fill=tk.BOTH, expand=True)
+        self.journey = AssetJourney(body, self)
+        self.journey.frame.pack(fill=tk.X, pady=(0, 10))
         self.summary = ttk.Label(body, text="Lendo a base...", style="Muted.TLabel")
         self.summary.pack(anchor="w", pady=(0, 8))
         Tooltip(self.summary, "Ticks gravados: registros da extração de ticks. "
@@ -140,6 +143,7 @@ class InventoryPanel:
         self.show(self._inventory)
 
     def show(self, inventory):
+        fresh = inventory is not self._inventory   # ordenar ou expandir colunas reaproveita a mesma lista
         self._inventory = list(inventory)
         ui = self.ui
         self.series_by_symbol = {}
@@ -169,6 +173,7 @@ class InventoryPanel:
             self._update_expert_cells(row.symbol)
         if selection and selection[0] in self.rows:
             self.tree.selection_set(selection[0])
+        self.journey.show(self.journey_symbol(), reload=fresh)
         self.tree.xview_moveto(horizontal)
         self.tree.yview_moveto(vertical)
         if inventory:
@@ -186,8 +191,13 @@ class InventoryPanel:
         value = timeframes.parse_local(item["timeframe"])
         return value.name if value else item["timeframe"]
 
+    def journey_symbol(self):
+        """Ativo da jornada: o selecionado na tabela ou, sem seleção, o primeiro da lista."""
+        return next(iter(self.tree.selection()), None) or next(iter(self.tree.get_children()), None)
+
     def _choose_series(self, _event=None):
         symbol = next(iter(self.tree.selection()), None)
+        self.journey.show(self.journey_symbol())
         periods = [self._timeframe(item) for item in self.series_by_symbol.get(symbol, ())]
         current = self.series_choice.get()
         self.series_choice.configure(values=periods, state="readonly" if periods else "disabled")
@@ -273,7 +283,54 @@ class InventoryPanel:
         if column == COL_SELECTED:
             self.toggle_checked([iid])
             return "break"
+        robot, timeframe = self._expert_at(column)
+        if column == asset_table.COL_SYMBOL or robot:
+            # A seleção da linha acontece primeiro; o menu abre logo depois, no ponto do clique.
+            self.tree.after_idle(lambda: self._cell_menu(iid, robot, timeframe, event.x_root, event.y_root))
         return None
+
+    def _expert_at(self, column):
+        if column in self.expert_columns:
+            return column, None
+        key, _, timeframe = str(column or "").rpartition("/")
+        return (key, timeframe) if key in self.expert_columns else (None, None)
+
+    def _cell_menu(self, symbol, robot=None, timeframe=None, x=0, y=0):
+        """Menu do clique no ativo ou no Expert: backtest dali, com o Expert e o timeframe já escolhidos."""
+        names = {item.key: item.name for item in self.ui.robots_panel.robots}
+        menu = self.cell_menu = tk.Menu(self.tree, tearoff=0)
+        self.ui.theme.style_menu(menu)
+        where = f"{symbol} {timeframe}" if timeframe else symbol
+        if robot:
+            name = names.get(robot, robot.split(":", 1)[-1])
+            eligible = catalog.batch_eligible(robot) and robot in names
+            menu.add_command(label=f"Backtest de {name} em {where}…" if eligible else f"{name}: operação manual",
+                             state="normal" if eligible else "disabled",
+                             command=lambda: self.backtest_from(symbol, robot, timeframe))
+        menu.add_command(label=f"Backtest de {symbol}…", command=lambda: self.backtest_from(symbol))
+        menu.add_separator()
+        menu.add_command(label="Analisar", command=self.analyze)
+        menu.add_command(label="Dashboard do ativo", command=self.open_dashboard)
+        menu.tk_popup(x, y)
+        return menu
+
+    def backtest_from(self, symbol, robot=None, timeframe=None):
+        """Abre o diálogo de backtest só com as séries do ativo, o Expert marcado e os timeframes para escolher."""
+        series = [item for item in self.series_by_symbol.get(symbol, ()) if item["rows"]]
+        if self.backtests_running:
+            self.ui.update_status("Já há uma bateria de backtests rodando; aguarde ou cancele antes de iniciar outra.")
+            return None
+        if not series:
+            self.ui.update_status(f"{symbol} não tem série gravada para o backtest.")
+            return None
+        dialog = getattr(self, "dialog", None)
+        if dialog and dialog.window.winfo_exists():
+            dialog.window.destroy()
+        self.dialog = BacktestDialog(self.ui, series, self.ui.robots_panel.robots,
+                                     lambda chosen, scope, expanded: self.run_backtests(scope, chosen, expanded=expanded),
+                                     inventory=self._inventory, robot_keys=(robot,) if robot else (),
+                                     timeframe=timeframe)
+        return self.dialog
 
     def _column_at(self, x):
         index = int(self.tree.identify_column(x).lstrip("#") or 0) - 1
@@ -408,6 +465,26 @@ class InventoryPanel:
         from mt5_extracao.broker_daily import from_connector
 
         scope = self.campaign_scope
+        if scope.operational_matrix.get():
+            from mt5_extracao.robots import campaign_matrix
+            from .campaign_matrix import CampaignMatrixWindow
+            db, config = self.ui.app.db_manager, self.ui.app.config
+            symbols = {item["symbol"] for item in series}
+            scope.set_preparing(True)
+
+            def shown(matrix_id, error):
+                if not scope.window.winfo_exists():
+                    return
+                scope.set_preparing(False)
+                if error:
+                    scope.note.configure(text=str(error))
+                    return
+                scope.window.destroy()
+                CampaignMatrixWindow(self, matrix_id)
+
+            self.ui.run_bg(lambda: campaign_matrix.save_preview(
+                db, campaign_matrix.preview(db, config, robots, symbols=symbols)), shown)
+            return
         pairs = BacktestDialog.pairs(robots, series, include_incompatible=True)
         db, config = self.ui.app.db_manager, self.ui.app.config
         read_calendar = from_connector(getattr(self.ui.app, "mt5_connector", None))

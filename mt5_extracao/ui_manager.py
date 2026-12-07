@@ -486,6 +486,8 @@ class UIManager:
         self.notebook.bind("<<NotebookTabChanged>>", lambda e: self.notebook.select() == str(
             self.resources_panel.frame) and self.resources_panel.on_show(), add="+")
 
+        # A jornada do ativo (dados → teste amplo → resultados → decisão) começa em Minha base.
+        self.notebook.select(self.inventory_panel.frame)
         from mt5_extracao.ui.components import AreaNavigation
         self.area_navigation = AreaNavigation(outer, self.notebook, self.theme)
 

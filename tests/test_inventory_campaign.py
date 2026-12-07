@@ -203,3 +203,140 @@ def test_inventory_expands_only_the_chosen_expert_and_selects_all_asset_series()
         assert dialog.chosen() == [expert]
     finally:
         root.destroy()
+
+
+def test_campaign_batch_freezes_preset_and_resume_keeps_the_same_signature(env):
+    from mt5_extracao.robots import controls, input_presets
+    expert = env.robots("alfa")[0]
+    name = next(item.name for item in expert.inputs if item.type in ("double", "int"))
+    value = "7" if next(i for i in expert.inputs if i.name == name).type == "int" else "0.7"
+    preset, _ = input_presets.save(env.db, expert, "Matriz teste", {name: value}, None)
+    expert.presets.update(input_presets.load(env.db)[expert.key])
+    assert env.db.save_ohlcv_data("EURUSD", "1 minuto", trend(60, freq="min", start="2026-11-25"))
+    pair = (expert, {"symbol": "EURUSD", "timeframe": "M10", "aggregate_from": "M1"})
+    batch_id = campaign.prepare(env.db, env.config, [pair], same_native_window=True, preset=preset)
+    entry = budget.checkpoint(env.db, batch_id)["plan"]["jobs"][0]
+    assert entry["execution"]["preset"] == preset and entry["execution"]["params"] == controls.native_values(expert, preset)
+    rows = campaign.review(env.db, env.config, batch_id, [expert], None, offline=True)["rows"]
+    executor = campaign.executor(env.db, env.config, batch_id, rows, [expert], lambda: None,
+                                 offline=True, on_event=lambda event: None)
+    assert executor._prepare_options["preset"] == preset
+    again = budget.Budget(env.db, env.config, batch_id=batch_id)
+    again.prepare([(expert, "EURUSD", "M10")], claim=False, **executor._prepare_options)
+    other = campaign.prepare(env.db, env.config, [pair], same_native_window=True)
+    assert other != batch_id
+
+
+def test_matrix_run_resumes_partially_completed_batch_with_the_same_signature(local):
+    from mt5_extracao.robots import campaign_matrix
+    db, robot = local
+    config = configparser.ConfigParser()
+    assert db.save_ohlcv_data("QB", "1 hora", trend(350, freq="h"))
+    pairs = [(robot, {"symbol": symbol, "timeframe": "H1"}) for symbol in ("QA", "QB")]
+    batch_id = campaign.prepare(db, config, pairs)
+    rows = campaign.review(db, config, batch_id, [robot], None)["rows"]
+
+    def stop_after_first_result(event):
+        if event["kind"] == runner.DONE:
+            first.cancel()
+
+    first = campaign.executor(db, config, batch_id, rows, [robot], lambda: None,
+                              offline=True, on_event=stop_after_first_result)
+    first.start()
+    assert first.join(20) and len(store.load_runs(db)) == 1
+    manifest = dict(signature="d" * 64, combinations=[dict(id="c", robot=robot.key, batch_id=batch_id, reused={})])
+    matrix_id = campaign_matrix.save_preview(db, manifest)
+    assert campaign_matrix.run(db, config, matrix_id, [robot], lambda: None, offline=True) == {"lotes": 1}
+    assert [row["state"] for row in campaign.review(db, config, batch_id, [robot], None)["rows"]] == [
+        "Concluído", "Concluído"]
+    assert len(store.load_runs(db)) == 2
+    assert campaign_matrix.run(db, config, matrix_id, [robot], lambda: None, offline=True) == {}
+
+
+def test_backtest_starts_from_the_asset_or_expert_cell_with_the_timeframes_to_choose():
+    import tkinter as tk
+    from mt5_extracao.ui.inventory import InventoryPanel
+    from mt5_extracao.ui.theme import Theme
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(str(error))
+    try:
+        expert = catalog.Robot("mql5:alfa", catalog.MQL5, "Alfa")
+        panel = catalog.Robot(catalog.MANUAL_PANEL, catalog.MQL5, "Painel")
+        ran = []
+        ui = SimpleNamespace(root=root, theme=Theme(root), refresh_inventory=lambda: None, update_status=ran.append,
+                             robots_panel=SimpleNamespace(robots=[expert, panel]), favorite_symbols=set(),
+                             volumes={}, profit_cells={}, benchmarks={},
+                             inventory_runs={"EURUSD": {expert.key: {"M12": {"metrics": {"return_pct": .05}}}}},
+                             inventory_ticks={}, laboratory_panel=SimpleNamespace(open_campaign_presets=lambda **x: None))
+        ui.cell_texts = lambda row: tuple(ui.theme.glyphs(value) for value in asset_table.display(row))
+        inventory = InventoryPanel(root, ui)
+        series = [dict(table=tf, timeframe=tf, symbol="EURUSD", rows=20, end=pd.Timestamp("2026-11-26"))
+                  for tf in ("M1", "M12", "H1")]
+        inventory.show(series)
+        inventory.run_backtests = lambda scope, chosen, expanded=False: ran.append((scope, chosen, expanded))
+        assert inventory._expert_at(expert.key) == (expert.key, None)
+        assert inventory._expert_at(expert.key + "/M12") == (expert.key, "M12")
+        assert inventory._expert_at(asset_table.COL_SYMBOL) == (None, None)
+        menu = inventory._cell_menu("EURUSD", expert.key, "M12")
+        labels = [menu.entrycget(index, "label") for index in range(menu.index("end") + 1)
+                  if menu.type(index) == "command"]
+        menu.unpost()
+        assert labels[:2] == ["Backtest de Alfa em EURUSD M12…", "Backtest de EURUSD…"]
+        manual = inventory._cell_menu("EURUSD", panel.key)
+        manual.unpost()
+        assert manual.entrycget(0, "state") == "disabled"
+        # Timeframe que não está gravado (M3, montado do M1): entra como adicional e é derivado na hora.
+        derived = inventory.backtest_from("EURUSD", expert.key, "M3")
+        assert derived.extra_timeframes.get() == "M3" and not any(var.get() for var in derived.timeframe_vars.values())
+        assert derived.scoped_series() == [dict(symbol="EURUSD", timeframe="M3", aggregate_from="M1")]
+        derived.window.destroy()
+        # Do Expert na coluna M12: o Expert vem marcado e só o M12 entre os timeframes do ativo.
+        dialog = inventory.backtest_from("EURUSD", expert.key, "M12")
+        assert dialog.chosen() == [expert] and sorted(dialog.timeframe_vars) == ["H1", "M1", "M12"]
+        assert [item["timeframe"] for item in dialog.scoped_series()] == ["M12"]
+        dialog.timeframe_vars["H1"].set(True)
+        dialog._update()
+        dialog.confirm()
+        scope, chosen, _ = ran[-1]
+        assert chosen == [expert] and sorted(item["timeframe"] for item in scope) == ["H1", "M12"]
+        # Do ativo: nenhum Expert marcado e todos os timeframes gravados.
+        dialog = inventory.backtest_from("EURUSD")
+        assert dialog.chosen() == [] and len(dialog.scoped_series()) == 3
+        dialog.window.destroy()
+    finally:
+        root.destroy()
+
+
+def test_robots_tab_puts_the_panel_expert_first_with_a_yellow_card():
+    import tkinter as tk
+    from tkinter import ttk
+    from mt5_extracao.ui.robots import RobotsPanel
+    from mt5_extracao.ui.theme import Theme
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(str(error))
+    try:
+        robots = [catalog.Robot("python:ema", catalog.PYTHON, "Ema"), catalog.Robot("mql5:alfa", catalog.MQL5, "Alfa"),
+                  catalog.Robot(catalog.MANUAL_PANEL, catalog.MQL5, "Painel")]
+        view = RobotsPanel.__new__(RobotsPanel)
+        view.ui, view.theme, view.render = SimpleNamespace(), Theme(root), lambda: None
+        view.filters = {"regime": (None, ttk.Combobox(root))}
+        view._loaded(robots, None)
+        assert [robot.key for robot in view.robots] == [catalog.MANUAL_PANEL, "mql5:alfa", "python:ema"]
+        view.inner = ttk.Frame(root)
+        card = ttk.Frame(view.inner, style="Card.TFrame")
+        label = ttk.Label(card, text="Painel", style="Heading.TLabel")
+        label.pack()
+        view._spotlight(card)
+        assert card.cget("style") == "Spotlight.Card.TFrame" and label.cget("style") == "Spotlight.Heading.TLabel"
+        assert ttk.Style(root).lookup("Spotlight.Card.TFrame", "background").lower() == "#fff3c4"
+        view.cards, view.selected_key = {catalog.MANUAL_PANEL: card}, catalog.MANUAL_PANEL
+        view._mark_selected()
+        assert card.cget("style") == "Spotlight.Selected.Card.TFrame"
+    finally:
+        root.destroy()

@@ -152,6 +152,10 @@ class LaboratoryPanel:
         from .ultra_portfolio import open_receipts
         open_receipts(self)
 
+    def open_champion_portfolio(self, source, symbol):
+        from .ultra_portfolio import open_champions
+        return open_champions(self, source, symbol)
+
     def open_campaign_presets(self, batch_id=None, *, symbol=None, heatmap=False):
         current = getattr(self, "campaign_presets", None)
         if current is not None and current.alive():

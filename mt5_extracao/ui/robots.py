@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from mt5_extracao import robots as robots_core
-from mt5_extracao.robots import catalog, risk
+from mt5_extracao.robots import catalog, manual_panel, risk
 from mt5_extracao.ui import icons
 from mt5_extracao.ui.components import FilterBar, DetailsPanel, ScrollableContent
 from mt5_extracao.ui.robot_detail import RISK_STYLES, RobotDetail, draw_equity
@@ -240,8 +240,8 @@ class RobotsPanel:
         if error:
             self.summary.config(text=f"Não foi possível ler o catálogo de robôs: {error}")
             return
-        # Robôs do MT5 primeiro (são os que operam); a ordem de leitura é mantida dentro de cada tipo
-        self.robots = sorted(items, key=lambda robot: robot.kind != catalog.MQL5)
+        # O Expert do painel HADOUKEN primeiro, depois os do MT5 (são os que operam); a ordem de leitura é mantida
+        self.robots = sorted(items, key=lambda robot: (robot.key != manual_panel.ROBOT_KEY, robot.kind != catalog.MQL5))
         regimes = sorted({r.regime for r in items if r.regime})
         self.filters["regime"][1].configure(values=(ALL,) + tuple(regimes))
         self.render()
@@ -379,7 +379,32 @@ class RobotsPanel:
                    and int(str(w.cget("wraplength")) or 0) > 0]
         outer.bind("<Configure>", lambda e: [w.configure(wraplength=max(120, e.width - 30)) for w in wrapped], add="+")
         self._bind_tree(outer, lambda e, key=robot.key: self.select(key))
+        if robot.key == manual_panel.ROBOT_KEY:
+            self._spotlight(outer)
         return outer
+
+    def _spotlight(self, outer):
+        """Fundo amarelo no card do Expert do painel: cada estilo do card ganha a variante "Spotlight.*"."""
+        style, yellow = ttk.Style(self.inner), "#3d3416" if self.theme.dark else "#fff3c4"
+        outer.spotlight = True
+        pending = [outer]
+        while pending:
+            widget = pending.pop()
+            pending.extend(widget.winfo_children())
+            if isinstance(widget, tk.Canvas):
+                widget.configure(background=yellow)
+                continue
+            if widget.winfo_class() not in ("TFrame", "TLabel", "TCheckbutton", "TSeparator", "TButton"):
+                continue
+            if widget.winfo_class() == "TLabel" and str(widget.cget("background")):
+                continue       # cor de resultado própria (positivo/negativo) é preservada
+            base = str(widget.cget("style")) or widget.winfo_class()
+            if base.startswith("Spotlight.") or widget.winfo_class() == "TButton":
+                continue
+            style.configure(f"Spotlight.{base}", background=yellow)
+            widget.configure(style=f"Spotlight.{base}")
+        for base in ("Card.TFrame", "Selected.Card.TFrame"):
+            style.configure(f"Spotlight.{base}", background=yellow)
 
     def _asset_summary(self, parent, robot, wrap):
         summary = robot.backtest_summary
@@ -508,7 +533,8 @@ class RobotsPanel:
 
     def _mark_selected(self):
         for key, frame in self.cards.items():
-            frame.configure(style="Selected.Card.TFrame" if key == self.selected_key else "Card.TFrame")
+            name = "Selected.Card.TFrame" if key == self.selected_key else "Card.TFrame"
+            frame.configure(style=f"Spotlight.{name}" if getattr(frame, "spotlight", False) else name)
 
     def _theme_changed(self):
         self.canvas.configure(background=self.theme.colors["page"])

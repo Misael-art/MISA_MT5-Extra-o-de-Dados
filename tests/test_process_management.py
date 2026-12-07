@@ -132,6 +132,14 @@ def test_terminal_owner_tells_installations_apart(monkeypatch, tmp_path):
     def denied():
         raise PermissionError
     assert paths.terminal_owner(SimpleNamespace(environ=denied), None, tmp_path) == paths.UNKNOWN
+    # No mesmo prefixo, outra instalação (a cópia privada de uma sessão) não bloqueia; a mesma bloqueia.
+    ours = tmp_path / "drive_c" / "mt5x_sessions" / "copia" / "terminal64.exe"
+    ours.parent.mkdir(parents=True)
+    running = lambda line: SimpleNamespace(environ=lambda: {"WINEPREFIX": str(tmp_path)}, cmdline=lambda: line)
+    assert paths.terminal_owner(running(["C:\\UltraQA\\terminal64.exe", "/portable"]), ours, tmp_path) == paths.OTHER
+    assert paths.terminal_owner(running(["C:\\mt5x_sessions\\copia\\terminal64.exe"]), ours, tmp_path) == paths.OURS
+    assert paths.terminal_owner(running([]), ours, tmp_path) == paths.OURS             # sem linha de comando: nosso
+    assert paths.terminal_owner(running(["terminal64.exe"]), ours, tmp_path) == paths.OURS
     monkeypatch.setattr(paths, "is_windows", lambda: True)
     exe = "C:\\Program Files\\MetaTrader 5\\terminal64.exe"
     assert paths.terminal_owner(SimpleNamespace(exe=lambda: exe.upper()), exe, None) == paths.OURS

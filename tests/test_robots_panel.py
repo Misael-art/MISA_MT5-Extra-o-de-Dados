@@ -35,10 +35,19 @@ def embedded(html):
     return json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S).group(1))
 
 
-def test_panel_is_one_self_contained_file(env):
+def test_panel_is_one_self_contained_file(env, monkeypatch):
     db, cfg, tmp_path = env
     config = cli.services.load_config(str(cfg))
+    load = store.load_runs
+    calls = []
+
+    def read_runs(*args, summary=False, reconcile_pf=False, **kwargs):
+        calls.append((summary, reconcile_pf))
+        return load(*args, summary=summary, reconcile_pf=reconcile_pf, **kwargs)
+
+    monkeypatch.setattr(store, "load_runs", read_runs)
     html = panel.render(matrix.build(db, config))
+    assert calls == [(True, True)]
     assert html.startswith("<!doctype html>") and 'lang="pt-BR"' in html
     assert not re.search(r'(src|href)\s*=\s*["\']https?:', html) and "http" not in html      # nada da internet
     assert "@import" not in html and "<link" not in html
@@ -46,6 +55,7 @@ def test_panel_is_one_self_contained_file(env):
     assert data["symbols"] == ["EURUSD"] and data["timeframes"] == ["H1"]
     cell = data["cells"][0]
     assert (cell["robot"], cell["status"], cell["trades"]) == ("mql5:painel", matrix.PROMISING, 80)
+    assert cell["profit_factor"] == 1.4 and cell["profit_factor_status"] == "legacy_reported"
     assert cell["origin"] == "Strategy Tester, cada tick com ticks reais" and cell["preset"] == "Painel_Conservador"
     for word in ("Por ativo", "Por robô", "O que cada situação significa", "mais recente", "otimistas em custo"):
         assert word in html

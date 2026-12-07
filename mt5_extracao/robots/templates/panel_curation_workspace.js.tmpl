@@ -1,0 +1,729 @@
+  var CU_TOOLS = {
+    buy: ["Compra", "▲"], sell: ["Venda", "▼"], circle: ["Círculo", "●"], star: ["Estrela", "★"],
+    flag: ["Bandeira", "⚑"], text: ["Texto", "T"], level: ["Linha horizontal", "―"], fib: ["Fibonacci", "Fib"],
+    arrowUp: ["Seta para cima", "↑"], arrowDown: ["Seta para baixo", "↓"],
+    arrowLeft: ["Seta para esquerda", "←"], arrowRight: ["Seta para direita", "→"],
+    arrowRise: ["Seta diagonal de alta", "↗"], arrowFall: ["Seta diagonal de baixa", "↘"],
+    vertical: ["Linha vertical", "│"]
+  };
+  var CU_WORKSPACE = {mode: "cross", views: new Map(), books: new Map(), lots: 1, treeOpen: false,
+    nextStudy: 0, displayOpen: false, calendar: new Set(), tradeTypes: {
+      entry: {all: false, values: new Set()}, exit: {all: false, values: new Set()}
+    },
+    favorites: cuReadStudySettings("mt5x-curadoria-favoritos", ["arrowRise", "arrowFall", "vertical", "level", "fib", "text"])};
+  var CU_STUDY_LIMIT = 200;
+
+  function cuClamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+
+  function cuInclude(bounds, points) {
+    return [Math.min(bounds[0], ...points), Math.max(bounds[1], ...points)];
+  }
+
+  function cuClip(defs, id, x, y, width, height) {
+    var clip = cuSvg(defs, "clipPath", {id: id});
+    cuSvg(clip, "rect", {x: x, y: y, width: width, height: height});
+  }
+
+  function cuPriceText(price, D) {
+    var point = (D.chart_contract || {}).point;
+    var digits = point ? cuClamp(Math.ceil(-Math.log10(point)) + 1, 2, 10) : 7;
+    return price.toLocaleString("pt-BR", {maximumFractionDigits: digits});
+  }
+
+  function cuReadStudySettings(key, fallback) {
+    try { return JSON.parse(sessionStorage.getItem(key)) || fallback; }
+    catch (_error) { return fallback; }
+  }
+
+  function cuWriteStudySettings(key, value) {
+    try { sessionStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch (_error) { return false; }
+  }
+
+  function cuStudyFavorites(values) {
+    return Array.isArray(values) ? Array.from(new Set(values.filter(function (key) {
+      return typeof key === "string" && Object.hasOwn(CU_TOOLS, key);
+    }))) : [];
+  }
+
+  function cuStudyPoint(point, timeOnly) {
+    return point && typeof point.time === "string" &&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(point.time) &&
+      Number.isFinite(Date.parse(point.time + "Z")) && (timeOnly || Number.isFinite(point.price));
+  }
+
+  function cuStudyValid(study) {
+    return study && typeof study.kind === "string" && Object.hasOwn(CU_TOOLS, study.kind) &&
+      cuStudyPoint(study.a, study.kind === "vertical") && (study.kind !== "fib" || cuStudyPoint(study.b)) &&
+      typeof study.text === "string" && study.text.length <= 240 &&
+      (study.kind !== "text" || study.text.trim().length > 0);
+  }
+
+  function cuStudyRecord(study, id) {
+    var copy = function (point) { return {time: point.time, price: point.price}; };
+    return {id: id, kind: study.kind, a: study.kind === "vertical" ? {time: study.a.time, price: null} : copy(study.a),
+      b: study.kind === "fib" ? copy(study.b) : null,
+      text: study.text, hidden: study.hidden === true, locked: study.locked === true};
+  }
+
+  function cuStudyId() { return "study-" + (++CU_WORKSPACE.nextStudy); }
+
+  function cuStudyKey(D) { return "mt5x-curadoria-estudos:" + D.symbol; }
+
+  function cuStudies(D) {
+    if (!CU_WORKSPACE.books.has(D.symbol)) {
+      var saved = cuReadStudySettings(cuStudyKey(D), []);
+      var valid = Array.isArray(saved) ? saved.filter(cuStudyValid).slice(0, CU_STUDY_LIMIT) : [];
+      CU_WORKSPACE.books.set(D.symbol, valid.map(function (study) { return cuStudyRecord(study, cuStudyId()); }));
+    }
+    return CU_WORKSPACE.books.get(D.symbol);
+  }
+
+  function cuStudyIndex(D, time) {
+    var low = 0, high = D.times.length;
+    while (low < high) {
+      var mid = (low + high) >>> 1;
+      if (D.times[mid] <= time) low = mid + 1; else high = mid;
+    }
+    if (!low) return -1;
+    var span = {H1: 3600000, H4: 14400000, D1: 86400000}[D.timeframe];
+    return Date.parse(time + "Z") - Date.parse(D.times[low - 1] + "Z") < span ? low - 1 : -1;
+  }
+
+  function cuStudyInk(layer, study) {
+    var attrs = {"data-cu-study": study.id, "data-cu-study-kind": study.kind, "aria-label": CU_TOOLS[study.kind][0]};
+    if (study.locked) attrs["data-locked"] = "";
+    var ink = cuSvg(layer, "g", attrs);
+    cuSvg(ink, "title", {}, study.text || CU_TOOLS[study.kind][0]);
+    return ink;
+  }
+
+  function cuDrawVerticalStudies(layer, D, x, left, right, top, bottom) {
+    cuStudies(D).forEach(function (study) {
+      if (study.kind !== "vertical" || study.hidden) return;
+      var i = cuStudyIndex(D, study.a.time);
+      if (i < 0 || x(i) < left || x(i) > right) return;
+      var ink = cuStudyInk(layer, study), at = x(i);
+      cuSvg(ink, "line", {x1: at, x2: at, y1: top, y2: bottom, stroke: "transparent", "stroke-width": 10});
+      cuSvg(ink, "line", {x1: at, x2: at, y1: top, y2: bottom, stroke: "var(--accent)",
+        "stroke-width": 1.7, "stroke-dasharray": "7 3", "data-cu-vertical": ""});
+    });
+  }
+
+  function cuDrawStudies(layer, D, price, x, left, plot) {
+    cuStudies(D).forEach(function (study) {
+      if (study.kind === "vertical" || study.hidden) return;
+      var i = cuStudyIndex(D, study.a.time);
+      if (i < 0) return;
+      var j = study.b && cuStudyIndex(D, study.b.time);
+      if (j < 0) return;
+      var px = x(i), py = price.y(study.a.price);
+      var fill = {buy: CU_COLORS.gain, sell: CU_COLORS.loss, arrowUp: CU_COLORS.gain, arrowRise: CU_COLORS.gain,
+        arrowDown: CU_COLORS.loss, arrowFall: CU_COLORS.loss}[study.kind] || "var(--accent)";
+      if (study.kind !== "level" && study.kind !== "fib" && (px < left || px > left + plot)) return;
+      var ink = cuStudyInk(layer, study);
+      if (study.kind === "level" || study.kind === "fib") {
+        var start = study.kind === "level" ? left : Math.max(left, Math.min(px, x(j)));
+        var end = study.kind === "level" ? left + plot : Math.min(left + plot, Math.max(px, x(j)));
+        if (end < start) return;
+        var levels = study.kind === "level" ? [0] : [0, .236, .382, .5, .618, .786, 1];
+        levels.forEach(function (level) {
+          var value = study.a.price + (study.b ? level * (study.b.price - study.a.price) : 0);
+          var yy = price.y(value);
+          cuSvg(ink, "line", {x1: start, x2: end, y1: yy, y2: yy, stroke: "transparent", "stroke-width": 12});
+          cuSvg(ink, "line", {x1: start, x2: end, y1: yy, y2: yy, stroke: fill, "stroke-dasharray": "6 3"});
+          var label = (study.b ? cuShow(level * 100, 1) + "% · " : "") + cuPriceText(value, D);
+          cuSvg(ink, "text", {x: end - 4, y: yy - 3, fill: fill, "text-anchor": "end", "font-size": 11}, label);
+        });
+      } else if (study.kind === "text") {
+        var lines = study.text.split("\n").flatMap(function (line) { return line.match(/.{1,29}/gu) || [""]; });
+        if (lines.length > 8) lines = lines.slice(0, 7).concat(["…"]);
+        var boxX = px + 206 < left + plot ? px + 10 : Math.max(left, px - 204);
+        var height = 10 + 15 * lines.length;
+        var boxY = cuClamp(py - height - 6, price.top + 3, Math.max(price.top + 3, price.bottom - height - 3));
+        cuSvg(ink, "line", {x1: px, x2: boxX + 8, y1: py, y2: boxY + 8, stroke: fill});
+        cuSvg(ink, "circle", {cx: px, cy: py, r: 3, fill: fill});
+        cuSvg(ink, "rect", {x: boxX, y: boxY, width: 194, height: height, rx: 6,
+          fill: "var(--surface)", stroke: fill});
+        lines.forEach(function (line, k) {
+          cuSvg(ink, "text", {x: boxX + 8, y: boxY + 17 + k * 15, "font-size": 12, fill: "var(--text)"}, line);
+        });
+      } else {
+        cuSvg(ink, "circle", {cx: px, cy: py, r: 11, fill: "transparent"});
+        cuSvg(ink, "text", {x: px, y: py + 6, "text-anchor": "middle", "font-size": study.kind.startsWith("arrow") ? 24 : 17,
+          "font-weight": 700, fill: fill}, CU_TOOLS[study.kind][1]);
+      }
+    });
+  }
+
+  function cuChartView(D) {
+    var key = D.symbol + "/" + D.timeframe;
+    var signature = [D.times.length, D.times[0], D.times.at(-1)].join("/");
+    var view = CU_WORKSPACE.views.get(key);
+    if (!view || view.signature !== signature) {
+      view = {start: 0, length: D.times.length, price: null, signature: signature};
+      CU_WORKSPACE.views.set(key, view);
+    }
+    return view;
+  }
+
+  function cuWindow(view, start, length, total) {
+    view.length = cuClamp(length, 1, total);
+    view.start = cuClamp(start, 0, total - view.length);
+  }
+
+  function cuZoom(view, total, factor, fraction) {
+    var size = cuClamp(view.length * factor, 1, total);
+    cuWindow(view, view.start + (view.length - size) * fraction, size, total);
+  }
+
+  function cuChartPoint(chart, event) {
+    return new DOMPoint(event.clientX, event.clientY).matrixTransform(chart.svg.getScreenCTM().inverse());
+  }
+
+  function cuInPrice(chart, y) { return chart.price && y >= chart.price.top && y <= chart.price.bottom; }
+
+  function cuRuler(D, start, end) {
+    var change = end.price - start.price, spec = D.chart_contract || {};
+    var pctText = start.price ? cuShow(100 * change / Math.abs(start.price), 3) + "%" : "—";
+    var points = spec.point ? cuShow(change / spec.point, 1) + " pontos" : "pontos indisponíveis";
+    var bars = Math.abs(end.index - start.index);
+    var cash = spec.tick_size && spec.tick_value && spec.currency
+      ? "estimativa " + cuShow(change / spec.tick_size * spec.tick_value * CU_WORKSPACE.lots) + " " + spec.currency
+      : "financeiro indisponível";
+    return cuPriceText(change, D) + " · " + points + " · " + pctText + " · " +
+      bars + (bars === 1 ? " candle" : " candles") + " · " + cash;
+  }
+
+  function cuDownload(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var link = el("a", {href: url, download: filename});
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+  }
+
+  function cuChartPng(svg) {
+    var copy = svg.cloneNode(true), sheet = getComputedStyle(svg);
+    var style = ["--bg", "--surface", "--line", "--muted", "--text", "--accent", "--ok", "--bad",
+      "--cu-upper", "--cu-lower"].map(function (name) { return name + ":" + sheet.getPropertyValue(name); }).join(";");
+    copy.setAttribute("style", style + ";font-family:" + sheet.fontFamily);
+    copy.querySelectorAll(".cu-chart-overlay,.cu-guide").forEach(function (node) { node.remove(); });
+    copy.querySelectorAll("g").forEach(function (node) { node.style.opacity = ""; });
+    var box = svg.viewBox.baseVal, canvas = document.createElement("canvas");
+    var factor = Math.min(2, 4096 / Math.max(box.width, box.height));
+    canvas.width = Math.round(box.width * factor);
+    canvas.height = Math.round(box.height * factor);
+    copy.setAttribute("width", box.width); copy.setAttribute("height", box.height);
+    var url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], {type: "image/svg+xml"}));
+    return new Promise(function (resolve, reject) {
+      var image = new Image();
+      image.onload = function () {
+        URL.revokeObjectURL(url);
+        var ctx = canvas.getContext("2d");
+        ctx.fillStyle = sheet.getPropertyValue("--surface").trim();
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(function (blob) { if (blob) resolve(blob); else reject(new Error("PNG indisponível.")); }, "image/png");
+      };
+      image.onerror = function () { URL.revokeObjectURL(url); reject(new Error("Imagem indisponível.")); };
+      image.src = url;
+    });
+  }
+
+  function cuChartWorkspace(D, lanes, shown) {
+    var state = CU_WORKSPACE, view = cuChartView(D), studies = cuStudies(D), total = D.times.length;
+    var hasPrice = shown.some(function (lane) { return lane.key === "price"; });
+    var chart, overlay, drag = null, area = null, frame = 0, rulerText = "", lastClick = null;
+    var canvas = el("div", {"class": "scroll cu-chart-canvas"});
+    var detail = el("p", {"class": "hint cu-readout", "aria-live": "polite"});
+    var status = el("p", {"class": "cu-chart-status", role: "status"});
+    var range = el("p", {"class": "cu-chart-status"});
+    var editor = el("div", {"class": "cu-study-editor", hidden: ""});
+    var toolbar = el("div", {"class": "cu-chart-toolbar", role: "group", "aria-label": "Controles da linha do tempo"});
+    var favorites = el("div", {"class": "cu-study-favorites", role: "group", "aria-label": "Estudos favoritos"});
+    var tree = el("details", {"class": "cu-study-tree"}, [el("summary", {text: "Árvore de estudos"})]);
+    var treeList = el("ul", {"aria-label": "Estudos no gráfico"});
+    var operationControls = hasPrice ? cuOperationControls(D, view, draw) : null;
+    var displayControls = cuChartDisplay(D, hasPrice, draw);
+    tree.appendChild(treeList);
+    tree.open = state.treeOpen;
+    tree.addEventListener("toggle", function () { state.treeOpen = tree.open; });
+    function message(text) { status.textContent = text; }
+    function button(label, action, tip) { return cuButton(label, action, undefined, tip); }
+
+    function saveStudies() {
+      if (!cuWriteStudySettings(cuStudyKey(D), studies)) message("Armazenamento do navegador indisponível. Use Exportar estudos para guardar as marcações.");
+      updateTree();
+      draw();
+    }
+
+    function addStudy(kind, a, b, text) {
+      if (studies.length >= CU_STUDY_LIMIT) {
+        message("Limite de " + CU_STUDY_LIMIT + " estudos neste ativo. Exclua um item na árvore para adicionar outro.");
+        return false;
+      }
+      var point = function (mark) { return {time: D.times[mark.index], price: mark.price}; };
+      studies.push({id: cuStudyId(), kind: kind, a: point(a), b: b ? point(b) : null,
+        text: text || "", hidden: false, locked: false});
+      message(CU_TOOLS[kind][0] + " no candle de " + cuDate(D.times[a.index]) + ".");
+      saveStudies();
+      return true;
+    }
+
+    function editText(mark, study) {
+      var draft = view.textDraft;
+      view.textDraft = {mark: mark, id: study && study.id, value: study ? study.text : draft && !draft.id ? draft.value : ""};
+      showTextEditor(true);
+    }
+
+    function showTextEditor(focus) {
+      var draft = view.textDraft;
+      if (!draft) return;
+      var field = el("textarea", {id: "cu-study-text", maxlength: "240", rows: "3", required: ""});
+      field.value = draft.value;
+      field.addEventListener("input", function () { draft.value = field.value; });
+      function close() {
+        view.textDraft = null;
+        editor.hidden = true;
+        chart.svg.focus({preventScroll: true});
+      }
+      var form = el("form", {}, [el("label", {for: "cu-study-text", text: "Texto do estudo"}), field,
+        el("button", {type: "submit", "class": "btn primary", text: "Salvar texto"}), button("Cancelar", close)]);
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var text = field.value.trim();
+        if (!text) { message("Digite o texto da anotação."); field.focus(); return; }
+        if (draft.id) {
+          var original = studies.find(function (study) { return study.id === draft.id && !study.locked; });
+          if (original) { original.text = text; saveStudies(); }
+          else message("O estudo está bloqueado ou foi removido.");
+        } else if (!addStudy("text", draft.mark, null, text)) return;
+        close();
+      });
+      form.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") { event.stopPropagation(); close(); }
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault(); form.requestSubmit();
+        }
+      });
+      editor.replaceChildren(form);
+      editor.hidden = false;
+      if (focus) field.focus();
+    }
+
+    function updateTree() {
+      tree.querySelector("summary").textContent = "Árvore de estudos · " + studies.length;
+      treeList.replaceChildren();
+      if (!studies.length) treeList.appendChild(el("li", {text: "Nenhum estudo neste ativo."}));
+      studies.forEach(function (study) {
+        var label = CU_TOOLS[study.kind][0] + (study.text ? " · " + study.text : "");
+        var visibility = study.hidden ? "Mostrar" : "Ocultar";
+        var locking = study.locked ? "Desbloquear" : "Bloquear";
+        var item = el("li", {}, [el("span", {text: label + " · " + cuDate(study.a.time)}),
+          button(visibility, function () { study.hidden = !study.hidden; saveStudies(); }, visibility + " " + label),
+          button(locking, function () { study.locked = !study.locked; saveStudies(); }, locking + " " + label)]);
+        if (study.kind === "text" && !study.locked) item.appendChild(button("Editar texto", function () { editText(null, study); }));
+        item.appendChild(button("Excluir", function () {
+          studies.splice(studies.indexOf(study), 1);
+          saveStudies();
+        }, "Excluir " + label));
+        treeList.appendChild(item);
+      });
+    }
+
+    var tools = el("select", {"aria-label": "Ferramenta de estudo"},
+      [el("option", {value: "", text: "Adicionar estudo"})].concat(Object.keys(CU_TOOLS).map(function (key) {
+        return el("option", {value: key, text: CU_TOOLS[key][0], ...(!hasPrice && key !== "vertical" ? {disabled: ""} : {})});
+      })));
+    var favorite = button("Fixar ferramenta", function () {
+      var key = tools.value;
+      if (!key) return;
+      var pinned = state.favorites.includes(key);
+      state.favorites = pinned ? state.favorites.filter(function (tool) { return tool !== key; }) : state.favorites.concat(key);
+      cuWriteStudySettings("mt5x-curadoria-favoritos", state.favorites);
+      updateTools();
+    });
+    var cross = button("Cruz", function () { setMode("cross"); }, "Cruz · arraste sobre os candles para medir");
+    var hand = button("Mão", function () { setMode("hand"); }, "Mão · arraste para mover o tempo e a escala de preço");
+    var zoomArea = button("Zoom por área", function () {
+      if (area) {
+        cuWindow(view, area.start, area.length, total);
+        if (area.price) view.price = area.price;
+        setMode("cross");
+      } else setMode(state.mode === "area" ? "cross" : "area");
+    }, "Arraste um retângulo, com o botão direito ou no modo Área, e aplique o recorte");
+    tools.addEventListener("change", function () { setMode(tools.value || "cross"); });
+    function updateTools() {
+      var mode = state.mode;
+      [[cross, mode === "cross"], [hand, mode === "hand"], [zoomArea, mode === "area" || area !== null]].forEach(function (pair) {
+        pair[0].setAttribute("aria-pressed", pair[1]);
+        pair[0].classList.toggle("primary", pair[1]);
+      });
+      zoomArea.textContent = area ? "Aplicar zoom por área" : "Zoom por área";
+      tools.value = (hasPrice || mode === "vertical") && Object.hasOwn(CU_TOOLS, mode) ? mode : "";
+      favorite.disabled = !tools.value;
+      favorite.textContent = state.favorites.includes(tools.value) ? "Desafixar ferramenta" : "Fixar ferramenta";
+      favorites.replaceChildren(...state.favorites.map(function (key) {
+        var shortcut = cuButton(CU_TOOLS[key][1] + (key === "fib" ? "" : " " + CU_TOOLS[key][0]),
+          function () { setMode(key); }, mode === key, CU_TOOLS[key][0]);
+        shortcut.disabled = !hasPrice && key !== "vertical";
+        return shortcut;
+      }));
+      favorites.hidden = !state.favorites.length;
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      area = null;
+      rulerText = "";
+      lastClick = null;
+      updateTools();
+      draw();
+      var instructions = {cross: "Clique para fixar a guia. Arraste sobre os candles para medir.",
+        hand: "Arraste para mover. Dê dois cliques para reenquadrar os preços.",
+        area: "Arraste um retângulo. Depois, aplique o zoom por área.",
+        fib: "Arraste entre os dois extremos para traçar os níveis de Fibonacci.",
+        vertical: "Clique em qualquer faixa no horário que deseja marcar."};
+      message(instructions[mode] || "Clique no candle e no preço onde deseja marcar " + CU_TOOLS[mode][0] + ".");
+    }
+
+    var lots = el("input", {"class": "cu-chart-lot", type: "number", min: "0.001", step: "any",
+      value: String(state.lots), "aria-label": "Lotes para estimar o financeiro da régua"});
+    lots.addEventListener("change", function () {
+      if (Number.isFinite(lots.valueAsNumber) && lots.valueAsNumber > 0) state.lots = lots.valueAsNumber;
+      else lots.value = state.lots;
+    });
+    var reset = button("Janela inteira", function () {
+      cuWindow(view, 0, total, total); view.price = null; area = null; rulerText = ""; updateTools(); draw();
+    });
+    toolbar.append(button("−", function () { zoom(1.25, .5); }, "Afastar candles"),
+      button("+", function () { zoom(.8, .5); }, "Aproximar candles"), zoomArea, hand, cross, reset, tools, favorite);
+    if (hasPrice) toolbar.appendChild(el("label", {}, ["Régua · lotes ", lots]));
+
+    var transfer = el("details", {"class": "cu-study-tree"}, [el("summary", {text: "Imagem e backup"})]);
+    var file = el("input", {type: "file", accept: ".json,application/json", hidden: ""});
+    transfer.append(button("Salvar PNG", function () {
+      cuChartPng(chart.svg).then(function (blob) { cuDownload(blob, "curadoria-" + D.symbol + "-" + D.timeframe + ".png"); })
+        .catch(function () { message("O navegador não conseguiu gerar a imagem."); });
+    }), button("Copiar PNG", function () {
+      if (!navigator.clipboard || !navigator.clipboard.write || !window.ClipboardItem) {
+        message("Cópia de imagem indisponível. Use Salvar PNG.");
+        return;
+      }
+      try {
+        navigator.clipboard.write([new ClipboardItem({"image/png": cuChartPng(chart.svg)})])
+          .then(function () { message("Imagem copiada para a área de transferência."); })
+          .catch(function () { message("O navegador recusou a cópia. Use Salvar PNG."); });
+      } catch (_error) { message("Cópia de imagem indisponível. Use Salvar PNG."); }
+    }), button("Exportar estudos", function () {
+      var data = {version: 1, symbol: D.symbol, studies: studies, favorites: state.favorites};
+      cuDownload(new Blob([JSON.stringify(data, null, 2)], {type: "application/json"}), "estudos-curadoria-" + D.symbol + ".json");
+    }, "Guarde este JSON para restaurar os estudos em outra sessão do painel"),
+    button("Importar estudos", function () { file.click(); }), file);
+    file.addEventListener("change", async function () {
+      var selected = file.files[0];
+      file.value = "";
+      if (!selected) return;
+      try {
+        if (selected.size > 512000) throw new Error("Arquivo acima de 500 KB.");
+        var data = JSON.parse(await selected.text());
+        if (data.version !== 1 || data.symbol !== D.symbol || !Array.isArray(data.studies) || !data.studies.every(cuStudyValid)) {
+          throw new Error("Use um backup de estudos deste ativo.");
+        }
+        var known = new Set(studies.map(function (study) { return JSON.stringify(cuStudyRecord(study, "")); }));
+        var added = [];
+        data.studies.forEach(function (study) {
+          var signature = JSON.stringify(cuStudyRecord(study, ""));
+          if (known.has(signature)) return;
+          known.add(signature);
+          added.push(cuStudyRecord(study, cuStudyId()));
+        });
+        if (studies.length + added.length > CU_STUDY_LIMIT) throw new Error("A importação excede o limite de estudos.");
+        studies.push(...added);
+        state.favorites = cuStudyFavorites(state.favorites.concat(cuStudyFavorites(data.favorites)));
+        cuWriteStudySettings("mt5x-curadoria-favoritos", state.favorites);
+        updateTools();
+        tree.open = true;
+        message(added.length + " estudos importados.");
+        saveStudies();
+      } catch (error) { message(error instanceof SyntaxError ? "Arquivo JSON inválido." : error.message); }
+    });
+
+    function makeOverlay() {
+      var group = cuSvg(chart.svg, "g", {"class": "cu-chart-overlay", "pointer-events": "none"});
+      return {
+        line: cuSvg(group, "line", {stroke: "var(--text)", "stroke-dasharray": "4 4", visibility: "hidden"}),
+        price: cuSvg(group, "text", {fill: "var(--text)", "font-size": 13}),
+        time: cuSvg(group, "text", {fill: "var(--text)", "font-size": 12, "text-anchor": "middle"}),
+        shape: cuSvg(group, "path", {fill: "var(--accent)", "fill-opacity": .10, stroke: "var(--accent)", "stroke-width": 1.5}),
+      };
+    }
+
+    function draw() {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      var focused = chart && document.activeElement === chart.svg;
+      chart = cuChart(D, lanes, shown, view, detail);
+      chart.svg.addEventListener("keydown", keyboard);
+      canvas.replaceChildren(chart.svg);
+      overlay = makeOverlay();
+      range.textContent = chart.svg.dataset.count + " de " + total + " candles · " + cuDate(D.times[Number(chart.svg.dataset.first)]) +
+        " — " + cuDate(D.times[Math.min(total - 1, Math.ceil(view.start + view.length) - 1)]);
+      if (focused) chart.svg.focus({preventScroll: true});
+      if (rulerText) detail.textContent = rulerText;
+    }
+
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(function () { frame = 0; if (canvas.isConnected) draw(); });
+    }
+
+    function zoom(factor, fraction) {
+      area = null; rulerText = "";
+      cuZoom(view, total, factor, fraction);
+      updateTools(); draw();
+    }
+
+    function fraction(x, selectedChart = chart) {
+      return cuClamp((x - selectedChart.left) / selectedChart.plot, 0, 1);
+    }
+
+    function mark(point, selectedChart = chart, selectedView = view) {
+      var price = selectedChart.price;
+      return {index: cuClamp(Math.floor(selectedView.start + fraction(point.x, selectedChart) * selectedView.length),
+        Math.floor(selectedView.start), Math.min(total - 1, Math.ceil(selectedView.start + selectedView.length) - 1)),
+        price: price ? price.value(cuClamp(point.y, price.top + 21, price.bottom - 5)) : null};
+    }
+
+    function showCross(point, item) {
+      if (state.mode !== "cross") return;
+      var price = chart.price, showPrice = cuInPrice(chart, point.y);
+      var y = showPrice ? price.y(item.price) : 0;
+      overlay.line.setAttribute("visibility", showPrice ? "visible" : "hidden");
+      overlay.line.setAttribute("x1", chart.left);
+      overlay.line.setAttribute("x2", chart.right);
+      overlay.line.setAttribute("y1", y); overlay.line.setAttribute("y2", y);
+      overlay.price.setAttribute("x", chart.right + 6); overlay.price.setAttribute("y", y + 4);
+      overlay.price.textContent = showPrice ? cuPriceText(item.price, D) : "";
+      overlay.time.setAttribute("x", cuClamp(chart.x(item.index), chart.left + 61, chart.right - 61));
+      overlay.time.setAttribute("y", chart.bottom + 13);
+      overlay.time.textContent = cuDate(D.times[item.index]);
+    }
+
+    function showSegment(a, b, rectangle) {
+      var x = cuClamp(a.x, chart.left, chart.right), endX = cuClamp(b.x, chart.left, chart.right);
+      var y = cuClamp(a.y, chart.top, chart.bottom), endY = cuClamp(b.y, chart.top, chart.bottom);
+      overlay.shape.setAttribute("d", rectangle
+        ? "M" + x + " " + y + "H" + endX + "V" + endY + "H" + x + "Z"
+        : "M" + x + " " + y + "L" + endX + " " + endY);
+    }
+
+    function keyboard(event) {
+      var key = event.key, down = key === "ArrowDown";
+      if (key === "Escape") {
+        if (drag) finish(event, true);
+        CU.pin = null; area = null; rulerText = ""; updateTools(); draw();
+      } else if (key === "Enter") {
+        event.preventDefault();
+        if (area) zoomArea.click();
+        else {
+          CU.pin = CU.pin == null ? (chart.current() ?? Math.floor(view.start)) : null;
+          chart.inspect(CU.pin);
+          if (trackOperation(CU.pin)) draw();
+        }
+      } else if (key === "+" || key === "=" || key === "-" || key === "_") {
+        event.preventDefault(); zoom(key === "-" || key === "_" ? 1.25 : .8, .5);
+      } else if (key === "ArrowLeft" || key === "ArrowRight") {
+        event.preventDefault();
+        if (CU.pin != null && state.mode === "cross") {
+          CU.pin = cuClamp(CU.pin + (key === "ArrowRight" ? 1 : -1), 0, total - 1);
+          var operationChanged = trackOperation(CU.pin);
+          if (CU.pin < view.start || CU.pin >= view.start + view.length) {
+            cuWindow(view, CU.pin - Math.floor(view.length / 2), view.length, total); draw();
+          } else if (operationChanged) draw();
+          else chart.inspect(CU.pin);
+        } else zoom(key === "ArrowRight" ? .8 : 1.25, .5);
+      } else if ((down || key === "ArrowUp") && chart.price) {
+        event.preventDefault();
+        var bounds = chart.price.bounds, offset = (bounds[1] - bounds[0]) * (down ? .1 : -.1);
+        view.price = bounds.map(function (value) { return value + offset; });
+        draw();
+      }
+    }
+
+    function trackOperation(index) {
+      if (index == null || !operationControls || !CU.tradeMetrics || !D.operation_references) return false;
+      operationControls.choose(index);
+      return true;
+    }
+
+    canvas.addEventListener("contextmenu", function (event) {
+      if (event.target.closest(".cu-timeline")) event.preventDefault();
+    });
+    canvas.addEventListener("wheel", function (event) {
+      var p = cuChartPoint(chart, event);
+      if (p.x < chart.left || p.x > chart.right || p.y > chart.bottom || p.y < chart.top || drag) return;
+      event.preventDefault();
+      var delta = event.deltaY * (event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? 120 : 1);
+      if (delta) zoom(Math.exp(cuClamp(delta, -180, 180) * .00225), fraction(p.x));
+    }, {passive: false});
+    function reframePrice() {
+      view.price = null;
+      draw();
+      message("Escala de preços ajustada aos candles visíveis.");
+    }
+    canvas.addEventListener("dblclick", function (event) {
+      if (state.mode === "hand" || event.target.closest('[data-axis="price"]')) reframePrice();
+      else {
+        var target = event.target.closest('[data-cu-study-kind="text"]:not([data-locked])');
+        if (target) editText(null, studies.find(function (study) { return study.id === target.dataset.cuStudy; }));
+      }
+    });
+
+    canvas.addEventListener("pointerdown", function (event) {
+      if (drag || (event.button !== 0 && event.button !== 2)) return;
+      var p = cuChartPoint(chart, event), axis = event.target.closest("[data-axis]");
+      var mode = !hasPrice && state.mode !== "vertical" && Object.hasOwn(CU_TOOLS, state.mode) ? "cross" : state.mode;
+      var type = event.button === 2 ? "area" : axis ? axis.dataset.axis
+        : event.ctrlKey || event.metaKey ? "hand" : mode;
+      var element = event.target.closest("[data-cu-study]:not([data-locked])");
+      var study = type === "cross" && element && studies.find(function (item) { return item.id === element.dataset.cuStudy; });
+      if (type !== "price" && (p.x < chart.left || p.x > chart.right)) return;
+      if (type === "vertical" && (p.y < chart.top || p.y >= chart.bottom)) return;
+      if (type !== "vertical" && Object.hasOwn(CU_TOOLS, type) && !cuInPrice(chart, p.y)) {
+        if (type === "text") message("Clique dentro da faixa de preço para posicionar o texto.");
+        return;
+      }
+      if (type === "cross" && p.y >= chart.bottom) return;
+      if (area) { area = null; updateTools(); overlay.shape.removeAttribute("d"); }
+      rulerText = "";
+      drag = {id: event.pointerId, p: p, chart: chart, view: {...view}, type: study ? "study" : type,
+        start: mark(p), study: study, moved: false};
+      chart.svg.focus({preventScroll: true});
+      if (event.isTrusted) canvas.setPointerCapture(event.pointerId);
+      if (event.pointerType !== "touch") event.preventDefault();
+    });
+
+    canvas.addEventListener("pointermove", function (event) {
+      var p = cuChartPoint(chart, event);
+      if (!drag) {
+        if (state.mode === "cross" && p.x >= chart.left && p.x <= chart.right && p.y <= chart.bottom) {
+          var here = mark(p);
+          showCross(p, here);
+          if (CU.pin == null && !rulerText) chart.inspect(here.index);
+        }
+        return;
+      }
+      if (event.pointerId !== drag.id) return;
+      var dx = p.x - drag.p.x, dy = p.y - drag.p.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+      drag.moved = true;
+      var original = drag.chart, base = drag.view, price = original.price;
+      var item = mark(p, original, base);
+      if (drag.type === "hand") {
+        cuWindow(view, base.start - dx / original.step, base.length, total);
+        if (price && Math.abs(dy) >= 4) {
+          var delta = price.value(drag.p.y) - price.value(p.y);
+          view.price = price.bounds.map(function (value) { return value + delta; });
+        } else view.price = base.price;
+        schedule();
+      } else if (drag.type === "time") {
+        view.start = base.start; view.length = base.length;
+        cuZoom(view, total, Math.exp(cuClamp(-dx / original.plot * 4, -5, 5)), fraction(drag.p.x, original));
+        schedule();
+      } else if (drag.type === "price" && price) {
+        var factor = Math.exp(cuClamp(dy / (price.bottom - price.top) * 3, -5, 5));
+        var center = price.value(drag.p.y);
+        view.price = price.bounds.map(function (value) { return center + (value - center) * factor; });
+        schedule();
+      } else if (drag.type === "area") showSegment(drag.p, p, true);
+      else if (drag.study && drag.study.kind === "vertical") {
+        showSegment({x: chart.x(item.index), y: chart.top}, {x: chart.x(item.index), y: chart.bottom}, false);
+      } else if (drag.type === "fib" || drag.type === "study" || (drag.type === "cross" && cuInPrice(original, drag.p.y))) {
+        showSegment(drag.p, p, false);
+        if (drag.type === "cross") {
+          showCross(p, item);
+          detail.textContent = cuRuler(D, drag.start, item);
+        }
+      }
+    });
+
+    function finish(event, canceled) {
+      if (!drag || (!canceled && event.pointerId !== drag.id)) return;
+      var active = drag; drag = null;
+      if (canvas.hasPointerCapture(active.id)) canvas.releasePointerCapture(active.id);
+      if (canceled) { Object.assign(view, active.view); draw(); return; }
+      var p = cuChartPoint(chart, event), last = mark(p, active.chart, active.view), a = active.start;
+      if (!active.moved && (active.type === "price" || active.type === "hand")) {
+        var recent = lastClick && lastClick.type === active.type && event.timeStamp - lastClick.time <= 350 &&
+          Math.hypot(p.x - lastClick.x, p.y - lastClick.y) < 8;
+        lastClick = recent ? null : {type: active.type, time: event.timeStamp, x: p.x, y: p.y};
+        if (recent) reframePrice();
+        return;
+      }
+      lastClick = null;
+      if (active.type === "area" && active.moved) {
+        var end = Math.max(a.index, last.index), price = null;
+        if (cuInPrice(active.chart, active.p.y) && cuInPrice(active.chart, p.y) && Math.abs(p.y - active.p.y) >= 5) {
+          price = [Math.min(a.price, last.price), Math.max(a.price, last.price)];
+          if (price[0] === price[1]) price = null;
+        }
+        area = {start: Math.min(a.index, last.index), length: end - Math.min(a.index, last.index) + 1, price: price};
+        updateTools();
+        message("Área com " + area.length + " candles selecionada. Aplique o zoom ou pressione Enter.");
+        return;
+      }
+      if (active.type === "cross") {
+        if (active.moved && cuInPrice(active.chart, active.p.y)) {
+          rulerText = cuRuler(D, a, last);
+          detail.textContent = rulerText;
+          return;
+        }
+        if (!active.moved) {
+          CU.pin = CU.pin === a.index ? null : a.index;
+          chart.inspect(a.index);
+          if (trackOperation(CU.pin)) draw();
+          return;
+        }
+      } else if (active.type === "study" && active.moved) {
+        var study = active.study, offset = last.index - a.index, shift = last.price - a.price;
+        [study.a, study.b].filter(Boolean).forEach(function (point) {
+          var i = cuStudyIndex(D, point.time);
+          if (i >= 0) point.time = D.times[cuClamp(i + offset, 0, total - 1)];
+          if (study.kind !== "vertical") point.price += shift;
+        });
+        saveStudies();
+        return;
+      } else if (active.type === "fib" && active.moved && a.price !== last.price) {
+        addStudy("fib", a, last);
+        return;
+      } else if (active.type === "text" && !active.moved) {
+        editText(a, null);
+        return;
+      } else if (Object.hasOwn(CU_TOOLS, active.type) && active.type !== "fib" && !active.moved) {
+        if (active.type === "vertical") a.price = null;
+        addStudy(active.type, a, null);
+        return;
+      }
+      if (active.moved) draw();
+    }
+
+    canvas.addEventListener("pointerup", function (event) { finish(event, false); });
+    canvas.addEventListener("pointercancel", function (event) { finish(event, true); });
+    canvas.addEventListener("pointerleave", function () {
+      if (drag || area || rulerText) return;
+      overlay.time.textContent = overlay.price.textContent = "";
+      overlay.line.setAttribute("visibility", "hidden");
+      chart.inspect(CU.pin);
+    });
+
+    state.favorites = cuStudyFavorites(state.favorites);
+    updateTools(); updateTree(); draw();
+    var content = el("div", {}, [toolbar, favorites, status, editor, displayControls, range, canvas, detail, tree, transfer,
+      el("p", {"class": "hint", text: "Rodinha ou +/− aproxima e afasta. Arraste um eixo para ajustar sua escala. " +
+        "Ctrl + arraste move o gráfico. ←/→ ajustam o zoom ou percorrem candles com a guia fixada. ↑/↓ deslocam o preço. " +
+        "O financeiro da régua usa a especificação gravada e os lotes informados, sem custos."})]);
+    if (operationControls) content.insertBefore(operationControls.node, range);
+    showTextEditor(false);
+    var expanded = panelChartFrame("curation-timeline", "Linha do tempo da Curadoria", content, true);
+    expanded.addEventListener("panelchartresize", draw);
+    return expanded;
+  }

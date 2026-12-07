@@ -276,6 +276,10 @@ class RobotDetail:
                          self.result_context, self.execution_status)
         self.theme.on_change(self._theme_changed)
         for label in self._wrapped:
+            # A quebra segue a largura alocada; o pedido de largura fica fixo (width=1),
+            # senão o rótulo devolve à grade uniforme do painel uma largura que depende
+            # da própria quebra e o arredondamento oscila 1 px para sempre (1340x880).
+            label.configure(width=1)
             label.pack_configure(fill=tk.X)
             label.bind("<Configure>", self._rewrap, add="+")
         for variable in (self.symbol_var, self.timeframe_var, self.period_var):

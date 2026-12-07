@@ -24,6 +24,10 @@ def add_parser(sub):
     market = actions.add_parser("ultra-market-verify", help="verifica o manifesto e os blocos congelados")
     market.add_argument("--snapshot", required=True)
     market.set_defaults(func=run)
+    market = actions.add_parser("ultra-market-quality",
+                                help="perfil diário de ticks e spread da fita e os dias anômalos (lê toda a fita)")
+    market.add_argument("--snapshot", required=True)
+    market.set_defaults(func=run)
     market = actions.add_parser("ultra-market-export", help="exporta o Expert passivo que grava ticks do Tester")
     for option in ("snapshot", "out", "attempt"):
         market.add_argument("--" + option, required=True)
@@ -159,6 +163,32 @@ def add_parser(sub):
     inventory.add_argument("--cursor")
     inventory.set_defaults(func=run)
     actions.add_parser("sources", help="tabelas OHLCV em TFs nativos; somente leitura").set_defaults(func=run)
+    presets = actions.add_parser("campaign-presets", help="três visões de presets de uma matriz ou campanha de Minha base")
+    presets.add_argument("--matrix", help="identificador da matriz completa")
+    presets.add_argument("--batch-id", help="campanha avulsa de Minha base")
+    presets.add_argument("--symbol", required=True)
+    presets.add_argument("--out", type=Path, help="JSON novo com o relatório (não sobrescreve)")
+    presets.set_defaults(func=run)
+    champions = actions.add_parser("champion-portfolio",
+                                   help="passe nativo da carteira de campeões no Strategy Tester (DEMO, fita da janela comum)")
+    champions.add_argument("--matrix", help="identificador da matriz completa")
+    champions.add_argument("--batch-id", help="campanha avulsa de Minha base")
+    champions.add_argument("--symbol", required=True)
+    champions.add_argument("--snapshot", type=Path, help="fita DEMO congelada da janela comum; sem ela, só congela o plano")
+    champions.add_argument("--out", type=Path, required=True, help="diretório novo para plano, recibo e resultado")
+    champions.add_argument("--timeout", type=int, default=1800,
+                           help="segundos de espera pelo Tester (passes de carteira aceitam até 6 h)")
+    champions.add_argument("--conclude", action="store_true",
+                           help="refaz as medidas do passe já executado em --out, sem rodar o Tester")
+    champions.add_argument("--plan", type=Path,
+                           help="carteira-plano.json de um passe anterior: repete a mesma carteira congelada")
+    champions.add_argument("--private-root", type=Path,
+                           help="roda o Tester numa cópia privada do terminal criada nesta pasta")
+    champions.add_argument("--variant", choices=("campeoes", "experimental"), default="campeoes",
+                           help="carteira de campeões ou Ultra experimental (inclui presets sem amostra mínima)")
+    champions.add_argument("--risk-policy", action="store_true",
+                           help="aplica a régua de risco gravada na aba Risco (risco e paradas por Expert e da carteira)")
+    champions.set_defaults(func=run)
     actions.add_parser("pattern-sources", help="fontes locais para T13.4 com namespace da base").set_defaults(func=run)
     evaluations = actions.add_parser("pattern-evaluations", help="avaliações T13.4 persistidas, sem executar pesquisa")
     evaluations.add_argument("--protocol")
@@ -282,6 +312,9 @@ def run(args, ctx):
                     args.end, args.out, expected_server=args.server, chunk_minutes=args.chunk_minutes)
             elif action == "ultra-market-verify":
                 result = ultra_market.verify(args.snapshot)
+            elif action == "ultra-market-quality":
+                coverage = ultra_market.diagnostics(args.snapshot)["coverage"]
+                result = dict(daily=coverage["daily"], anomalous_days=coverage["anomalous_days"])
             elif action == "ultra-market-export":
                 result = ultra_market.export_probe(args.snapshot, args.out, attempt=args.attempt)
             elif action == "ultra-market-tester-run":
@@ -488,6 +521,47 @@ def run(args, ctx):
     elif args.laboratory_action == "preset-assets":
         from . import preset_assets
         result = preset_assets.compare(ctx.db, args.robot)
+    elif args.laboratory_action == "campaign-presets":
+        from . import campaign_presets
+        if bool(args.matrix) == bool(args.batch_id):
+            raise ValueError("Informe --matrix ou --batch-id.")
+        result = (campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
+                  campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
+        if args.out:
+            campaign_presets.write(args.out, result)
+    elif args.laboratory_action == "champion-portfolio":
+        from . import campaign_presets, champion_portfolio
+        if bool(args.matrix) == bool(args.batch_id):
+            raise ValueError("Informe --matrix ou --batch-id.")
+        plan = champion_portfolio.frozen(args.plan) if args.plan else None
+        report = None if plan is not None or args.conclude else (
+            campaign_presets.build_matrix(ctx.db, ctx.config, args.matrix, args.symbol) if args.matrix else
+            campaign_presets.build(ctx.db, ctx.config, args.batch_id, args.symbol))
+        if args.conclude:
+            if args.snapshot is not None:
+                # Passe cujo Tester terminou mas cuja conciliação parou: refaz a conciliação com os logs guardados.
+                import json as _json
+                from ..robots.ultra_market_runner import settle_saved
+                saved = _json.loads((args.out / "carteira-nativa.json").read_text(encoding="utf-8"))
+                receipt = Path(saved["receipt_path"])
+                if (not (receipt.parent / "reconciled").exists()
+                        and _json.loads(receipt.read_text(encoding="utf-8")).get("last_completed") == "report_saved"):
+                    settle_saved(ctx.config, args.snapshot, receipt)
+            result = champion_portfolio.conclude(ctx.db, args.out)
+        elif args.snapshot is None:
+            policy = None
+            if args.risk_policy:
+                policy = champion_portfolio.policy_for(ctx.db, report, args.variant)
+                if policy is None:
+                    raise ValueError("Nenhuma régua de risco gravada: ajuste e grave na aba Risco.")
+            result = champion_portfolio.freeze(report, args.variant, policy)
+            args.out.mkdir(parents=True, exist_ok=False, mode=0o700)
+            campaign_presets.write(args.out / "carteira-plano.json", result)
+        else:
+            result = champion_portfolio.run(ctx.config, ctx.db, args.snapshot, report, args.out, timeout=args.timeout,
+                                            variant=args.variant, private_root=args.private_root, plan=plan,
+                                            policy=(champion_portfolio.policy_for(ctx.db, report, args.variant)
+                                                    if args.risk_policy and plan is None else None))
     elif args.laboratory_action == "sources":
         result = dict(sources=service.sources(ctx.db),
             source_scope="OHLCV tables supported by datasets.capture and timeframes.Timeframe; derived facts use Analytics")
@@ -578,6 +652,10 @@ def run(args, ctx):
             except OSError as error:
                 raise ValueError("Escolha um arquivo novo em diretório gravável: " + str(error)) from error
     cli._OUT["data"].update(result)
+    if (args.laboratory_action == "champion-portfolio" and args.snapshot is not None
+            and result["status"] != "aprovado"):
+        cli._print("O passe nativo da carteira não foi aprovado. Consulte " + result["result_path"])
+        return cli.EXIT_FAIL
     if args.laboratory_action == "ultra-market-ultra7" and result["status"] != "compared":
         cli._print("A comparação do Ultra Preset ficou incompleta. Consulte " + result["comparison_path"])
         return cli.EXIT_FAIL

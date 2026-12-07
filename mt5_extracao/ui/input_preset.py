@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-from mt5_extracao.robots import controls, input_presets
+from mt5_extracao.robots import controls, input_presets, operational_methods as methods
 from .components import ScrollableContent
 
 
@@ -12,7 +12,9 @@ class InputPresetEditor:
         self.saved_inputs = robot.presets.get(preset, {})
         self.initial = controls.effective_values(robot, preset)
         self.window = tk.Toplevel(parent)
-        self.window.title(f"Novo preset · {robot.name}")
+        saved = methods.saved(robot, preset)
+        revision = f" · reaberto de {preset} (revisão {saved['revision']})" if saved and saved.get("revision") else ""
+        self.window.title(f"Novo preset · {robot.name}{revision}")
         self.window.transient(parent)
         self.window.geometry("760x690")
         self.window.minsize(540, 450)
@@ -37,8 +39,13 @@ class InputPresetEditor:
         self._parameters(deck)
         tab = ttk.Frame(deck, padding=14)
         deck.add(tab, text="Calendário de entradas")
-        self.calendar = EntryCalendarFields(tab)
+        self.calendar = EntryCalendarFields(tab, changed=lambda: getattr(self, "methods", None) and self.methods.refresh())
         self.calendar.set(input_presets.calendar_for(robot, preset))
+        scroll = ScrollableContent(deck, self.controller.ui.theme)
+        deck.insert(0, scroll, text="Métodos de entrada e saída")
+        deck.select(0)
+        self.methods = OperationalMethodsFields(scroll.content, robot, self.values, self.calendar,
+                                                saved or methods.default_selection(robot, self.initial))
 
     def _parameters(self, deck):
         scroll = ScrollableContent(deck, self.controller.ui.theme)
@@ -77,7 +84,8 @@ class InputPresetEditor:
                       if key in input_presets.editable_inputs(self.robot)}
             values.update(changes)
             db = self.controller.ui.app.db_manager
-            name, payload = input_presets.save(db, self.robot, self.name.get(), values, self.calendar.get())
+            name, payload = input_presets.save(db, self.robot, self.name.get(), values, self.calendar.get(),
+                                               self.methods.selection())
         except (TypeError, ValueError) as error:
             self.status.configure(text=str(error))
             return
@@ -87,6 +95,99 @@ class InputPresetEditor:
         self.robot.presets[name] = payload
         self.window.destroy()
         self.controller._select(self.robot, "SELETOR · preset", name)
+
+
+class OperationalMethodsFields:
+    """Combinação de entrada, saídas/proteções e filtros que o Expert executa no Strategy Tester."""
+
+    def __init__(self, box, robot, values, calendar, selection):
+        self.robot, self.values, self.calendar = robot, values, calendar
+        self.profile = methods.profile(robot)
+        self.entry = tk.StringVar(value=selection.get("entry") or "")
+        self.exits = {}
+        ttk.Label(box, text=f"Motor do Expert: {self.profile.engine}. Cada método mostra o estado no executor "
+                            "nativo; o motivo explica o que está indisponível.", wraplength=640,
+                  justify="left").pack(anchor="w")
+        body = ttk.Frame(box)
+        body.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
+        entries = ttk.LabelFrame(body, text="Entrada", padding=8)
+        entries.pack(fill=tk.X, pady=4)
+        for method in self.profile.slot(methods.ENTRY):
+            button = ttk.Radiobutton(entries, text=method.label, value=method.key, variable=self.entry,
+                                     command=self.refresh)
+            button.grid(row=entries.grid_size()[1], column=0, sticky="w")
+            if method.status != methods.AVAILABLE:
+                button.state(["disabled"])
+            self._note(entries, method, button.grid_info()["row"])
+        exits = ttk.LabelFrame(body, text="Saídas e proteções", padding=8)
+        exits.pack(fill=tk.X, pady=4)
+        for method in self.profile.slot(methods.EXIT):
+            row = exits.grid_size()[1]
+            if method.optional:
+                var = tk.BooleanVar(value=bool(selection.get("exits", {}).get(method.key)))
+                self.exits[method.key] = var
+                widget = ttk.Checkbutton(exits, text=method.label, variable=var, command=self.refresh)
+            else:
+                widget = ttk.Label(exits, text=("✓ " if method.status == methods.FIXED else "— ") + method.label)
+            widget.grid(row=row, column=0, sticky="w")
+            self._note(exits, method, row)
+        filters = ttk.LabelFrame(body, text="Filtros", padding=8)
+        filters.pack(fill=tk.X, pady=4)
+        for method in self.profile.slot(methods.FILTER):
+            widget = ttk.Checkbutton(filters, text=method.label, variable=calendar.active, command=self.refresh)
+            widget.grid(row=0, column=0, sticky="w")
+            if method.status != methods.AVAILABLE:
+                widget.state(["disabled"])
+            self._note(filters, method, 0, extra="Configure as faixas na aba Calendário de entradas.")
+        if self.profile.research:
+            research = ttk.LabelFrame(body, text="Capacidades de pesquisa (fora do Strategy Tester)", padding=8)
+            research.pack(fill=tk.X, pady=4)
+            for method in self.profile.research:
+                ttk.Label(research, text=f"{method.label}: {method.reason}", wraplength=600,
+                          justify="left", style="Muted.TLabel").pack(anchor="w")
+        self.status = ttk.Label(body, wraplength=640, justify="left")
+        self.status.pack(anchor="w", pady=(8, 0))
+        for name in {p.input for m in self.profile.methods for p in m.params} | {
+                m.toggle for m in self.profile.methods if m.toggle}:
+            if name in values:
+                values[name].trace_add("write", lambda *_: self.refresh())
+        self.refresh()
+
+    def _note(self, parent, method, row, extra=""):
+        parent.columnconfigure(1, weight=1)
+        if method.status == methods.UNAVAILABLE:
+            text = method.reason
+        else:
+            names = [f"{p.input} ({p.domain})" for p in method.params]
+            text = " ".join(filter(None, (method.detail, method.reason if method.status == methods.FIXED else "",
+                                          ("Parâmetros: " + ", ".join(names) + ".") if names else "", extra)))
+        ttk.Label(parent, text=text, style="Muted.TLabel", wraplength=430, justify="left").grid(
+            row=row, column=1, sticky="w", padx=(10, 0), pady=2)
+
+    def selection(self):
+        """None quando o Expert não executa entradas automáticas: o preset guarda só os inputs."""
+        if not any(m.status == methods.AVAILABLE for m in self.profile.slot(methods.ENTRY)):
+            return None
+        exits = {key: var.get() for key, var in self.exits.items()}
+        exits.update({m.key: True for m in self.profile.slot(methods.EXIT) if m.status == methods.FIXED})
+        return dict(version=methods.VERSION, entry=self.entry.get() or None, exits=exits,
+                    filters={"entry_calendar": bool(self.calendar.active.get())})
+
+    def current_values(self):
+        values = {i.name: str(i.default) for i in self.robot.inputs}
+        values.update({name: var.get() for name, var in self.values.items()})
+        return values
+
+    def refresh(self):
+        selection = self.selection()
+        if selection is None:
+            self.status.configure(text="Este Expert não oferece métodos operacionais neste editor; "
+                                       "o preset guarda somente os parâmetros.")
+            return
+        problems = methods.validate(self.robot, selection, self.current_values())
+        text = ("Combinação indisponível: " + " ".join(problems) if problems else
+                "Combinação válida: " + methods.describe(self.robot, selection) + ".")
+        self.status.configure(text=text, style="Muted.TLabel" if not problems else "TLabel")
 
 
 class EntryCalendarFields:

@@ -1,0 +1,264 @@
+  // ----- Estratégias: Expert padrão, preset otimizado, Ultra e Ultra experimental (painel vivo) -----
+  var SB = {data: null, symbol: "", robot: "", series: "optimized", mode: "growth", timer: null, error: ""};
+  var SB_GROUPS = [["Por Expert", ["default", "optimized"]], ["Carteira do ativo", ["ultra", "experimental"]]];
+  var SB_MODES = [["growth", "Só o patrimônio"], ["robot", "Robôs"], ["timeframe", "Timeframe de execução"], ["method", "Método operacional"],
+                  ["entry", "Tipo de entrada"], ["exit", "Tipo de saída"]];
+  var SB_COLORS = ["#1f5fd6", "#d9622b", "#0f8a6a", "#8a5a00", "#7b4bc4", "#c2185b", "#00838f", "#5d6b7e"];
+  // espaço de nomes do SVG lido do próprio navegador (a página não carrega nem cita endereços externos)
+  var SB_NS = (function () { var box = document.createElement("div"); box.innerHTML = "<svg></svg>"; return box.firstChild.namespaceURI; })();
+
+  function sbSigned(x) { return x == null ? "—" : (x > 0 ? "+" : "") + num(x, 2); }
+  function sbPct(x) { return x == null ? "—" : num(x * 100, 1) + "%"; }
+  function sbMeasure(m) { return num(m.net, 2) + " (" + m.n + ")"; }
+
+  function sbLoad() {
+    if (!LIVE) return;
+    clearTimeout(SB.timer);
+    var path = "/api/strategies?symbol=" + encodeURIComponent(SB.symbol) + "&robot=" + encodeURIComponent(SB.robot);
+    api("GET", path).then(function (r) {
+      if (!r.ok) { SB.error = r.data.error || "Sem acesso ao programa."; }
+      else {
+        SB.error = ""; SB.data = r.data; SB.symbol = r.data.symbol || SB.symbol; SB.robot = r.data.robot || SB.robot;
+        SB.data.loadedAt = new Date().toLocaleTimeString("pt-BR");
+      }
+      if (state.view === "strategies") render();
+      // enquanto recalcula, volta logo; depois, acompanha a campanha a cada minuto
+      SB.timer = setTimeout(sbLoad, SB.data && (SB.data.updating || SB.data.state === "calculando") ? 4000 : 60000);
+    }).catch(function () { SB.error = "O programa não está respondendo."; SB.timer = setTimeout(sbLoad, 15000); });
+  }
+
+  function sbSelect(label, options, value, change) {
+    var select = el("select", {"aria-label": label}, options.map(function (o) { return el("option", {value: o[0], text: o[1]}); }));
+    select.value = value;
+    select.addEventListener("change", function () { change(select.value); });
+    return el("div", {"class": "field"}, [el("label", {text: label}), select]);
+  }
+
+  function sbCard(card) {
+    var box = el("button", {type: "button", "class": "sb-card" + (card.key === SB.series ? " sel" : ""), "aria-pressed": String(card.key === SB.series)});
+    box.appendChild(el("div", {"class": "sb-head"}, [el("b", {text: card.label}), el("span", {"class": "sb-tag tone-" + card.tone, text: card.tag})]));
+    box.appendChild(el("div", {"class": "sb-concept", text: card.concept}));
+    if (card.instances.length) {
+      var counts = new Map();
+      card.instances.forEach(function (i) { counts.set(i.timeframe, (counts.get(i.timeframe) || 0) + 1); });
+      var parts = Array.from(counts).map(function (pair) { return pair[0] + " × " + pair[1]; });
+      box.appendChild(el("div", {"class": "sb-line", text: card.instances.length +
+        (card.instances.length === 1 ? " instância" : " instâncias") + " · " + parts.join(" · ")}));
+    }
+    var s = card.stats;
+    if (!s) {
+      box.appendChild(el("div", {"class": "sb-value", text: "—"}));
+      box.appendChild(el("div", {"class": "sb-line", text: card.empty}));
+    } else {
+      box.appendChild(el("div", {"class": "sb-value" + (s.net < 0 ? " neg" : ""), text: sbSigned(s.net)}));
+      box.appendChild(el("div", {"class": "sb-line", text: s.n + " trades · acerto " + sbPct(s.win_rate) + " · FL " + num(s.profit_factor, 2)}));
+      box.appendChild(el("div", {"class": "sb-line", text: "Queda " + sbPct(s.max_drawdown_pct) + " · reserva " + sbSigned(s.holdout_net) + " (" + s.holdout_n + ")"}));
+    }
+    card.notes.forEach(function (n) { box.appendChild(el("div", {"class": "sb-line note", text: n})); });
+    box.addEventListener("click", function () { SB.series = card.key; render(); });
+    return box;
+  }
+
+  function sbInstances(D) {
+    var card = D.series.find(function (c) { return c.key === SB.series; });
+    if (!card || !card.instances.length) return null;
+    var details = el("details", {"class": "sb-instance-details"}, [
+      el("summary", {text: "Composição de " + card.label + " · " + card.instances.length +
+        (card.instances.length === 1 ? " instância" : " instâncias")}),
+      el("ul", {}, card.instances.map(function (i) {
+        return el("li", {text: i.label + " · " + i.timeframe + (i.preset ? " · " + i.preset : "")});
+      }))
+    ]);
+    if (card.key === "ultra" || card.key === "experimental") {
+      var open = el("button", {type: "button", "class": "btn", text: "Comparar instâncias na Curadoria"});
+      open.addEventListener("click", function () {
+        if (CU.symbol !== D.symbol) { CU.form = null; CU.listScroll = 0; }
+        CU.symbol = D.symbol;
+        CU.choice = card.key === "ultra" ? "ultra" : "carteira";
+        CU.memberIds = [];
+        state.view = "curation";
+        cuReload();
+      });
+      details.appendChild(open);
+      details.appendChild(el("small", {"class": "sb-line note",
+        text: "A Curadoria soma os livros testados. Esta simulação de carteira também considera as regras de risco compartilhado."}));
+    }
+    return details;
+  }
+
+  function sbSvg(tag, attrs) {
+    var node = document.createElementNS(SB_NS, tag);
+    Object.keys(attrs).forEach(function (k) { node.setAttribute(k, attrs[k]); });
+    return node;
+  }
+
+  function sbChart(lines, baseline) {
+    // lines: [{label, points:[[ms, valor]], color, width, dash}]
+    var W = 960, H = 260, L = 64, R = 12, T = 10, B = 26;
+    var xs = [], ys = [baseline];
+    lines.forEach(function (l) { l.points.forEach(function (p) { xs.push(p[0]); ys.push(p[1]); }); });
+    if (!xs.length) return el("div", {"class": "blank", text: "A série escolhida não tem operações conciliadas."});
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    if (x1 === x0) x1 = x0 + 1; if (y1 === y0) { y1 += 1; y0 -= 1; }
+    var pad = (y1 - y0) * 0.06; y0 -= pad; y1 += pad;
+    var X = function (v) { return L + (v - x0) / (x1 - x0) * (W - L - R); };
+    var Y = function (v) { return T + (y1 - v) / (y1 - y0) * (H - T - B); };
+    var svg = sbSvg("svg", {viewBox: "0 0 " + W + " " + H, "class": "sb-chart", role: "img", "aria-label": "Curvas da série escolhida"});
+    for (var i = 0; i <= 4; i++) {
+      var v = y0 + (y1 - y0) * i / 4, y = Y(v);
+      svg.appendChild(sbSvg("line", {x1: L, x2: W - R, y1: y, y2: y, "class": "sb-grid"}));
+      var t = sbSvg("text", {x: L - 6, y: y + 4, "text-anchor": "end", "class": "sb-axis"}); t.textContent = num(v, 0); svg.appendChild(t);
+    }
+    for (var j = 0; j <= 5; j++) {
+      var ms = x0 + (x1 - x0) * j / 5, d = new Date(ms);
+      var tx = sbSvg("text", {x: X(ms), y: H - 6, "text-anchor": j === 0 ? "start" : j === 5 ? "end" : "middle", "class": "sb-axis"});
+      tx.textContent = ("0" + d.getDate()).slice(-2) + "/" + ("0" + (d.getMonth() + 1)).slice(-2); svg.appendChild(tx);
+    }
+    svg.appendChild(sbSvg("line", {x1: L, x2: W - R, y1: Y(baseline), y2: Y(baseline), "class": "sb-base"}));
+    lines.forEach(function (l) {
+      if (!l.points.length) return;
+      var path = l.points.map(function (p, k) { return (k ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1); }).join(" ");
+      var attrs = {d: path, fill: "none", stroke: l.color, "stroke-width": l.width || 1.6, "stroke-linejoin": "round"};
+      if (l.dash) attrs["stroke-dasharray"] = "7 4";
+      if (l.opacity) attrs["stroke-opacity"] = l.opacity;
+      var line = sbSvg("path", attrs);
+      var title = sbSvg("title", {}); title.textContent = l.label; line.appendChild(title);
+      svg.appendChild(line);
+    });
+    var legend = el("div", {"class": "sb-legend"}, lines.map(function (l) {
+      return el("span", {}, [el("i", {style: "background:" + l.color + (l.dash ? ";background-image:repeating-linear-gradient(90deg," + l.color + " 0 6px,transparent 6px 9px);background-color:transparent" : "")}), l.label]);
+    }));
+    return el("div", {}, [legend, svg]);
+  }
+
+  function sbLines(D) {
+    var view = D.views[SB.series];
+    if (SB.mode === "growth") {
+      return D.series.map(function (card, i) {
+        var last = card.curve.length ? card.curve[card.curve.length - 1][1] : null;
+        var chosen = card.key === SB.series;
+        return {label: card.label + (last == null ? "" : " (" + num(last, 2) + ")"), points: card.curve, color: SB_COLORS[i],
+                width: chosen ? 2.6 : 1.3, opacity: chosen ? 1 : 0.55, dash: card.key === "experimental"};
+      });
+    }
+    if (!view) return [];
+    var mode = view.modes[SB.mode], total = mode.total;
+    var lines = [{label: "Total (" + num(total.length ? total[total.length - 1][1] : 0, 2) + ")", points: total, color: "currentColor", width: 2.6}];
+    mode.parts.forEach(function (part, i) {
+      var last = part.points.length ? part.points[part.points.length - 1][1] : 0;
+      lines.push({label: part.label + " (" + num(last, 2) + ")", points: part.points, color: SB_COLORS[i % SB_COLORS.length]});
+    });
+    return lines;
+  }
+
+  function sbTable(D) {
+    var view = D.views[SB.series];
+    var dimension = SB.mode === "growth" ? "entry" : SB.mode;
+    var label = D.series.filter(function (c) { return c.key === SB.series; })[0].label;
+    var card = el("section", {"class": "card sb-section"});
+    card.appendChild(el("h2", {text: "Abertura qualitativa por " + D.dimensions[dimension].toLowerCase() + " · " + label}));
+    if (!view) { card.appendChild(el("p", {"class": "hint", text: "Sem operações conciliadas nesta série."})); return card; }
+    var table = view.modes[dimension].table, ev = table.evidence;
+    if (ev) {
+      var parts = dimension === "entry" ? [["order", "ordem"], ["gradient", "gradiente"], ["trailing", "trailing"]] : [["reason", "motivo"], ["trailing", "trailing"]];
+      card.appendChild(el("p", {"class": "hint", text: "Registro por operação: " + parts.map(function (p) { return p[1] + " " + sbPct(ev[p[0]]); }).join(", ") +
+        ". Métodos sem operação aparecem apagados, com a situação lida do perfil do Expert e do preset."}));
+    }
+    var h = view.highlights, notes = [];
+    if (h.entry) notes.push("Entrada que mais contribuiu: " + h.entry.label + " (" + sbSigned(h.entry.net) + ", " + h.entry.n + " trades).");
+    if (h.exit) notes.push("Saída de maior impacto: " + h.exit.label + " (" + sbSigned(h.exit.net) + ", " + sbPct(h.exit.impact) + " do movimento bruto).");
+    if (notes.length) card.appendChild(el("p", {"class": "sb-high", text: notes.join("  ")}));
+    var head = el("tr", {}, ["Categoria", "Trades", "Acerto", "Resultado", "Fator de lucro", "Peso no resultado", "Reserva", "Situação"].map(function (t, i) {
+      return el("th", {scope: "col", "class": i && i < 7 ? "num" : "", text: t});
+    }));
+    var body = el("tbody", {}, table.rows.map(function (row) {
+      var empty = row.empty, cells = empty ? ["0", "—", "—", "—", "—", "—"] :
+        [String(row.n), sbPct(row.win_rate), sbSigned(row.net), num(row.profit_factor, 2), (row.weight >= 0 ? "+" : "−") + sbPct(Math.abs(row.weight)), sbSigned(row.holdout)];
+      return el("tr", {"class": empty ? "sb-empty" : ""}, [el("th", {scope: "row", text: row.label})].concat(
+        cells.map(function (c) { return el("td", {"class": "num", text: c}); }), [el("td", {text: row.state || ""})]));
+    }));
+    card.appendChild(el("div", {"class": "scroll"}, [el("table", {}, [el("thead", {}, [head]), body])]));
+    return card;
+  }
+
+  function sbBestRow(row, extra) {
+    return el("tr", {"class": "sb-" + (row.tag || "plain") + (extra ? " " + extra : "")}, [
+      el("th", {scope: "row", text: row.robot}), el("td", {text: row.timeframe}), el("td", {"class": "sb-preset", text: row.preset}),
+      el("td", {"class": "num", text: sbMeasure(row.full)}), el("td", {"class": "num", text: sbMeasure(row.search)}),
+      el("td", {"class": "num", text: sbMeasure(row.validation)}), el("td", {"class": "num", text: sbMeasure(row.holdout)}),
+      el("td", {text: row.status})]);
+  }
+
+  function sbBest(D) {
+    var head = function () { return el("thead", {}, [el("tr", {}, ["Robô", "TF", "Preset", "Histórico", "Procura", "Validação", "Reserva", "Estado"].map(function (t, i) {
+      return el("th", {scope: "col", "class": i >= 3 && i < 7 ? "num" : "", text: t});
+    }))]); };
+    var card = el("section", {"class": "card sb-section"});
+    card.appendChild(el("h2", {text: "Melhor preset por robô"}));
+    card.appendChild(el("p", {"class": "hint", text: "Do melhor para o pior. Verde forte: melhor do ativo · verde: preset escolhido do robô · azul: melhor do timeframe · cinza: sem operações. Clique no robô para ver os demais testes."}));
+    var body = el("tbody");
+    D.best.robots.forEach(function (robot) {
+      if (!robot.head) return;
+      var main = sbBestRow(robot.head, "pick");
+      var count = robot.tests + (robot.tests === 1 ? " teste" : " testes");
+      main.firstChild.textContent = "▸ " + robot.head.robot + " · " + count;
+      body.appendChild(main);
+      var rows = robot.rows.map(function (row) { var tr = sbBestRow(row, "sb-child"); tr.hidden = true; body.appendChild(tr); return tr; });
+      main.addEventListener("click", function () {
+        var open = rows.length && rows[0].hidden;
+        rows.forEach(function (tr) { tr.hidden = !open; });
+        main.firstChild.textContent = (open ? "▾ " : "▸ ") + robot.head.robot + " · " + count;
+      });
+    });
+    card.appendChild(el("div", {"class": "scroll"}, [el("table", {}, [head(), body])]));
+    var asset = el("section", {"class": "card sb-section"});
+    asset.appendChild(el("h2", {text: "Melhor preset do ativo"}));
+    asset.appendChild(el("p", {"class": "hint", text: D.best.status + ". Os " + D.best.asset.length + " primeiros, do melhor para o pior."}));
+    asset.appendChild(el("div", {"class": "scroll"}, [el("table", {}, [head(), el("tbody", {}, D.best.asset.map(function (row) { return sbBestRow(row); }))])]));
+    return [card, asset];
+  }
+
+  function renderStrategies(root) {
+    if (!LIVE) {
+      root.appendChild(el("div", {"class": "card blank", text: "As visões de estratégia são calculadas pelo programa: abra o painel pelo botão Painel de resultados."}));
+      return;
+    }
+    if (!SB.data) {
+      root.appendChild(el("div", {"class": "card blank", text: SB.error || "Carregando as visões de estratégia…"}));
+      if (!SB.timer) sbLoad();
+      return;
+    }
+    var D = SB.data;
+    var bar = el("div", {"class": "bar"});
+    if (D.symbols && D.symbols.length) bar.appendChild(sbSelect("Ativo", D.symbols.map(function (s) { return [s, s]; }), D.symbol, function (v) { SB.symbol = v; SB.data = null; render(); sbLoad(); }));
+    if (D.robots) bar.appendChild(sbSelect("Expert", D.robots.map(function (r) { return [r.key, r.name]; }), D.robot, function (v) { SB.robot = v; sbLoad(); }));
+    var status = D.state === "pronto"
+      ? D.coverage.done + " de " + D.coverage.planned + " testes concluídos" + (D.coverage.done < D.coverage.planned ? " · leitura parcial, cresce com a campanha" : "") +
+        " · janela " + D.start.slice(0, 10) + " a " + D.end.slice(0, 10) + " · mínimo de " + D.min_trades + " operações por etapa"
+      : D.note;
+    bar.appendChild(el("div", {"class": "sb-status"}, [el("span", {text: status}),
+      el("small", {text: (D.updating ? "Recalculando… " : "") + "lido às " + D.loadedAt})]));
+    root.appendChild(bar);
+    if (D.state !== "pronto") return;
+    var groups = el("div", {"class": "sb-groups"});
+    SB_GROUPS.forEach(function (g) {
+      var cards = D.series.filter(function (c) { return g[1].indexOf(c.key) >= 0; });
+      groups.appendChild(el("section", {"class": "sb-group"}, [el("h2", {text: g[0]}), el("div", {"class": "sb-cards"}, cards.map(sbCard))]));
+    });
+    root.appendChild(groups);
+    var modes = el("div", {"class": "sb-modes", role: "group", "aria-label": "Participação no crescimento"}, [el("span", {text: "Participação no crescimento:"})].concat(
+      SB_MODES.map(function (m) {
+        var b = el("button", {type: "button", "class": "btn" + (SB.mode === m[0] ? " primary" : ""), "aria-pressed": String(SB.mode === m[0]), text: m[1]});
+        b.addEventListener("click", function () { SB.mode = m[0]; render(); });
+        return b;
+      })));
+    var chart = el("section", {"class": "card sb-section"}, [
+      panelChartFrame("strategies-curves", "Curvas da série escolhida",
+        el("div", {}, [modes, sbChart(sbLines(D), SB.mode === "growth" ? D.capital : 0)]))
+    ]);
+    var instances = sbInstances(D);
+    if (instances) chart.appendChild(instances);
+    root.appendChild(chart);
+    root.appendChild(sbTable(D));
+    sbBest(D).forEach(function (node) { root.appendChild(node); });
+  }

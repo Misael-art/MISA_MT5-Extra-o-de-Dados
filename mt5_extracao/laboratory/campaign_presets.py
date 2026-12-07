@@ -12,7 +12,7 @@ from ..presets import conditional_policy
 from ..robots import backtest, budget, campaign, catalog, mql, store
 from ..trade_analytics import aggregate, ledger
 from ..trade_analytics.trajectories.clocks import bar_end_in_source
-from . import campaign_heatmap, ultra_market_preset
+from . import campaign_comparison, campaign_heatmap, champion_portfolio, ultra_market_preset
 
 
 SCHEMA = "mt5x-campaign-presets/1"
@@ -228,18 +228,281 @@ def _ultra(candidates, trades, baseline, minimum, capital):
                 max_open_positions=1, activation_authorized=False)
 
 
-def build(db, config, batch_id, symbol):
-    saved = _plan(db, batch_id)
-    asset_entries = [entry for entry in saved["plan"]["jobs"] if entry["symbol"] == symbol]
-    entries = [entry for entry in asset_entries if catalog.batch_eligible(entry["robot"])]
+def _risk_pct(candidate, default):
+    try:
+        value = float(candidate["parameters"].get("InpRiskPct", default))
+    except (TypeError, ValueError):
+        value = float(default)
+    return value if math.isfinite(value) and value > 0 else float(default)
+
+
+_LIMITS = (("InpDailyLossPct", "diário"), ("InpWeeklyLossPct", "semanal"), ("InpMaxDrawdownPct", "queda máxima"))
+
+
+def _limit_pct(candidate, name):
+    try:
+        value = float(candidate["parameters"].get(name, 0))
+    except (TypeError, ValueError):
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
+def _combine(members, trades, capital, policy=None):
+    """Os livros dos membros somados na mesma conta, em ordem de entrada, com o teto de risco aberto da carteira e os
+    limites de perda que o HDK_RiskGuard mede sobre o patrimônio da conta inteira.
+
+    Cada Expert do HADOUKEN bloqueia o dia ao perder o limite diário, a semana ao perder o semanal e trava ao atingir
+    a queda máxima, sempre medidos no patrimônio da CONTA (perdas de um Expert bloqueiam os outros), e só abre uma
+    ordem cujo risco cabe no que resta do dia. Aqui o patrimônio é o resultado fechado dos livros: perdas ainda em
+    aberto não entram, então os bloqueios são uma aproximação por baixo dos do MT5.
+
+    Com `policy` (risk_policy.interpret, chaves = Experts), vale a régua de risco: o risco por operação de cada Expert
+    vem da régua (o resultado do livro escala na proporção do risco original), os limites da conta viram os da
+    carteira e cada Expert para sozinho ao perder a sua queda máxima ou a sua perda do dia, medidas no próprio
+    resultado fechado; os outros seguem. Expert com nível 0 sai da carteira.
+    """
+    import heapq
+    from ..robots import ultra_market_portfolio
+
+    cap = float(ultra_market_portfolio.CAP_PCT)
+    members = list(members)
+    if policy is not None:
+        members = [item for item in members if policy["experts"][item["robot"]]["level"] > 0]
+    members.sort(key=lambda item: (_rank(item["metrics"]["search"]), item["run_id"]))
+    order = {item["run_id"]: index for index, item in enumerate(members)}
+    risk = {item["run_id"]: _risk_pct(item, ultra_market_portfolio.RISK_PCT) for item in members}
+    limits = {item["run_id"]: tuple(_limit_pct(item, name) for name, _ in _LIMITS) for item in members}
+    scale, own_limits = {}, {}
+    if policy is not None:
+        account_limits = tuple(policy["portfolio"][name] for name in ("daily_pct", "weekly_pct", "drawdown_pct"))
+        for item in members:
+            expert = policy["experts"][item["robot"]]
+            scale[item["run_id"]] = expert["risk_pct"] / risk[item["run_id"]]
+            risk[item["run_id"]] = expert["risk_pct"]
+            limits[item["run_id"]] = account_limits
+            own_limits[item["run_id"]] = (capital * expert["daily_pct"] / 100, capital * expert["drawdown_pct"] / 100)
+    books = [book for book in trades if not book.empty and book["run_id"].iloc[0] in order]
+    frame = pd.concat(books, ignore_index=True) if books else pd.DataFrame(
+        columns=["run_id", "seq", "entry_time", "exit_time", "pnl", "segment"])
+    if scale:
+        frame = frame.assign(pnl=frame["pnl"] * frame["run_id"].map(scale))
+    frame = frame.assign(_order=frame["run_id"].map(order)).sort_values(["entry_time", "_order", "seq"], kind="stable")
+    taken, opened, blocked, together, peak = [], [], 0, 0, 0
+    limited = Counter()
+    account = dict(equity=float(capital), top=float(capital), day=None, week=None, day_start=float(capital),
+                   week_start=float(capital), day_low=0.0, week_low=0.0, drawdown=0.0)
+    closing = []   # (saída, ordem, resultado, robô, risco em dinheiro) das operações aceitas e ainda abertas
+    own = {run_id: dict(total=0.0, top=0.0, day=None, net=0.0, stopped=None, paused_until=None, pauses=[])
+           for run_id in own_limits}
+    pause = pd.Timedelta(days=policy["pause_days"]) if policy is not None and policy.get("pause_days") else None
+
+    def period(when):
+        day = pd.Timestamp(when).normalize()
+        week = day - pd.Timedelta(days=day.weekday())
+        if day != account["day"]:
+            account.update(day=day, day_start=account["equity"], day_low=0.0)
+        if week != account["week"]:
+            account.update(week=week, week_start=account["equity"], week_low=0.0)
+
+    def settle(until):
+        while closing and closing[0][0] <= until:
+            when, _, pnl, run_id, _ = heapq.heappop(closing)
+            period(when)
+            if run_id in own:
+                book = own[run_id]
+                day = pd.Timestamp(when).normalize()
+                book.update(net=(book["net"] if book["day"] == day else 0.0) + pnl, day=day, total=book["total"] + pnl)
+                book["top"] = max(book["top"], book["total"])
+                if book["stopped"] is None and book["top"] - book["total"] >= own_limits[run_id][1] - 1e-6:
+                    if pause is None:
+                        book["stopped"] = pd.Timestamp(when).isoformat()
+                    else:
+                        # Pausa com prazo: volta depois de `pause` com a queda medida a partir do resultado atual.
+                        book["paused_until"] = pd.Timestamp(when) + pause
+                        book["top"] = book["total"]
+                        book["pauses"].append(pd.Timestamp(when).isoformat())
+            account["equity"] += pnl
+            account["top"] = max(account["top"], account["equity"])
+            account["day_low"] = min(account["day_low"], (account["equity"] / account["day_start"] - 1) * 100)
+            account["week_low"] = min(account["week_low"], (account["equity"] / account["week_start"] - 1) * 100)
+            account["drawdown"] = max(account["drawdown"], (1 - account["equity"] / account["top"]) * 100)
+
+    for row in frame.itertuples():
+        settle(row.entry_time)
+        period(row.entry_time)
+        opened = [(end, used) for end, used in opened if end > row.entry_time]
+        need = risk[row.run_id]
+        if sum(used for _, used in opened) + need > cap + 1e-9:
+            blocked += 1
+            continue
+        daily, weekly, max_drawdown = limits[row.run_id]
+        money = account["equity"] * need / 100
+        pending = sum(item[4] for item in closing if item[3] == row.run_id)
+        mine = own.get(row.run_id)
+        cause = ("parada do Expert" if mine and mine["stopped"] else
+                 "pausa do Expert" if mine and mine["paused_until"] is not None
+                 and row.entry_time < mine["paused_until"] else
+                 "Expert no dia" if mine and mine["day"] == pd.Timestamp(row.entry_time).normalize()
+                 and -mine["net"] >= own_limits[row.run_id][0] - 1e-6 else
+                 "queda máxima" if max_drawdown and account["drawdown"] >= max_drawdown else
+                 "semanal" if weekly and -account["week_low"] >= weekly else
+                 "diário" if daily and -account["day_low"] >= daily else
+                 "folga do dia" if daily and money > account["day_start"] * daily / 100
+                 + account["equity"] - account["day_start"] - pending + 1e-6 else None)
+        if cause:
+            limited[cause] += 1
+            continue
+        together += bool(opened)
+        opened.append((row.exit_time, need))
+        peak = max(peak, len(opened))
+        taken.append(row.Index)
+        heapq.heappush(closing, (row.exit_time, row.Index, float(row.pnl), row.run_id, money))
+    book = frame.loc[taken]
+    measures = {name: conditional_policy._metrics(book[book["segment"].eq(name)], capital) for name in PERIODS}
+    contribution = {item["run_id"]: {name: round(float(book[book["run_id"].eq(item["run_id"]) &
+                                                          book["segment"].eq(name)]["pnl"].sum()), 2)
+                                     for name in PERIODS} for item in members}
+    stopped = {run_id: book["stopped"] for run_id, book in sorted(own.items()) if book["stopped"]}
+    return dict(members=[item["run_id"] for item in members], risk_pct=risk, cap_pct=cap,
+                **({"stopped_experts": list(stopped), "stopped_at": stopped} if policy is not None else {}),
+                **({"paused_at": {run_id: book["pauses"] for run_id, book in sorted(own.items()) if book["pauses"]}}
+                   if pause is not None else {}),
+                full=conditional_policy._metrics(book, capital), measures=measures, contribution=contribution,
+                accepted=int(len(book)), blocked_by_cap=int(blocked), blocked_by_account_limits=dict(limited),
+                book_keys=[[run_id, int(seq)] for run_id, seq in zip(book["run_id"], book["seq"], strict=True)],
+                opened_together=int(together), max_open_positions=int(peak),
+                basis="livros conciliados somados na mesma conta, em ordem de entrada, com teto de risco aberto e "
+                      "limites de perda da conta (diário, semanal e queda máxima) aproximados pelo resultado fechado")
+
+
+def _curve(result, members, trades, capital):
+    """Patrimônio fechado da carteira simulada, operação a operação (saída, patrimônio)."""
+    from ..robots import ultra_market_portfolio
+    scale = {item["run_id"]: result["risk_pct"][item["run_id"]] / _risk_pct(item, ultra_market_portfolio.RISK_PCT)
+             for item in members if item["run_id"] in result["risk_pct"]}
+    taken = {(run_id, seq) for run_id, seq in result["book_keys"]}
+    rows = sorted((row.exit_time, float(row.pnl) * scale[row.run_id]) for book in trades if not book.empty
+                  for row in book.itertuples() if (row.run_id, int(row.seq)) in taken)
+    equity, points = float(capital), []
+    for when, pnl in rows:
+        equity += pnl
+        points.append((pd.Timestamp(when).isoformat(), round(equity, 2)))
+    return points
+
+
+def simulate(members, trades, capital, levels=None):
+    """Régua de risco sobre os livros da carteira: `levels` = {portfolio, experts} como a aba Risco grava; sem
+    `levels`, a carteira como está hoje (a referência da régua). Inclui a curva de patrimônio fechado."""
+    from . import risk_policy
+    if levels is None:
+        result = _combine(members, trades, capital)
+        return dict(result, curve=_curve(result, members, trades, capital))
+    keys = list(dict.fromkeys(item["robot"] for item in members))
+    policy = risk_policy.interpret(levels["portfolio"], keys, levels.get("experts"), levels.get("pause_days"))
+    explanation = risk_policy.explain(policy, capital)
+    if policy["portfolio"]["level"] <= 0 or not any(row["level"] > 0 for row in policy["experts"].values()):
+        result = dict(_combine([], trades, capital), stopped_experts=[], stopped_at={})
+    else:
+        result = _combine(members, trades, capital, policy)
+    return dict(result, policy=policy, explanation=explanation, curve=_curve(result, members, trades, capital))
+
+
+def ruler_books(db, group, variant="experimental"):
+    """Membros e livros da carteira de um grupo do relatório, para a régua recalcular sem refazer o relatório."""
+    options = {item["run_id"]: item for item in group["candidates"]}
+    members = [options[ident] for ident in group[variant]["members"]]
+    book = ledger.load(db, run_ids=[item["run_id"] for item in members])
+    cut = _cuts(pd.Timestamp(group["start"]), pd.Timestamp(group["end"]))
+    books = []
+    for ident, trades in (book.groupby("run_id") if not book.empty else ()):
+        books.append(trades.assign(segment=conditional_policy._label(trades, *cut)))
+    return members, books, float(group["initial_equity"])
+
+
+def _portfolio(candidates, trades, by_robot, minimum, capital, complete):
+    """Carteira parcial: os líderes por robô operando juntos na mesma conta, com teto de risco aberto.
+
+    Os membros vêm da seleção por robô (procura e validação); a reserva só mede. A carteira é recalculada a cada
+    leitura, então cresce à medida que a campanha conclui testes, e fica parcial até a cobertura fechar.
+    """
+    options = {item["run_id"]: item for item in candidates}
+    members = [options[view["leader"]] for view in by_robot.values() if view["leader"] in options]
+    combined = _combine(members, trades, capital)
+    measures = combined["measures"]
+    members = [options[ident] for ident in combined["members"]]
+    best = max((item["metrics"]["holdout"]["net"] for item in members), default=None)
+    reasons = []
+    if len(members) < 2:
+        reasons.append("A carteira precisa de pelo menos dois robôs com líder positivo na procura e na validação.")
+    if not complete:
+        reasons.append("Carteira parcial: a cobertura da campanha ainda não fechou; os membros podem mudar.")
+    if not all(_positive(measures[name], minimum) for name in PERIODS[1:]):
+        reasons.append("A carteira precisa de amostra e lucro na validação e na reserva.")
+    if best is not None and measures["holdout"]["net"] <= best:
+        reasons.append("Na reserva a carteira precisa superar o melhor membro isolado.")
+    status = ("sem_carteira" if len(members) < 2 else "carteira_parcial" if not complete else
+              "carteira_confirmada_no_estudo" if not reasons else "carteira_reprovada")
+    return dict(combined, status=status, reasons=reasons, tester_confirmation=champion_portfolio.PENDING,
+                activation_authorized=False)
+
+
+def _experimental(candidates, trades, robots, by_robot, minimum, capital):
+    """Ultra experimental: a carteira de campeões mais o melhor preset otimizado de cada Expert sem líder seguro.
+
+    O Expert sem amostra mínima entra com o preset que a procura escolheria e que também foi positivo na validação,
+    com qualquer quantidade de operações. Mesma conta e mesmo teto de risco da carteira; maior risco, só estudo.
+    """
+    options = {item["run_id"]: item for item in candidates}
+    members, undersampled = [], []
+    for robot, items in sorted(robots.items()):
+        leader = by_robot.get(robot, {}).get("leader")
+        if leader in options:
+            members.append(options[leader])
+            continue
+        loose = _static(items, 1)["leader"]
+        if loose in options:
+            members.append(options[loose])
+            undersampled.append(loose)
+    combined = _combine(members, trades, capital)
+    reasons = ["Inclui presets sem a amostra mínima de operações por etapa; o resultado ainda não é seguro."] \
+        if undersampled else []
+    return dict(combined, status="experimental" if undersampled else "igual_a_carteira", reasons=reasons,
+                undersampled=undersampled, minimum=minimum, activation_authorized=False)
+
+
+def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None, risk_levels=None):
+    """Visões de uma campanha ou de todos os lotes de uma matriz (`batch_ids`).
+
+    `reused` mapeia (lote, chave da série) ao par (lote original, run_id) comprovado por identidade.
+    """
+    ids = list(batch_ids or [batch_id])
+    plans = {ident: _plan(db, ident) for ident in ids}
+    saved = plans[ids[0]]
+    asset_entries = [(ident, entry) for ident in ids for entry in plans[ident]["plan"]["jobs"]
+                     if entry["symbol"] == symbol]
+    entries = [(ident, entry) for ident, entry in asset_entries if catalog.batch_eligible(entry["robot"])]
     if not entries:
         raise ValueError("Este ativo não consta na campanha selecionada.")
-    eligible = sum(not entry.get("preparation_error") for entry in entries)
-    heads = {row["job_key"]: row for row in saved["jobs"]}
+    eligible = sum(not entry.get("preparation_error") for _, entry in entries)
+    heads = {(ident, row["job_key"]): row for ident in ids for row in plans[ident]["jobs"]}
+    reused = reused or {}
+    origin = {}
     coverage, populated, groups = Counter(), {}, defaultdict(list)
     excluded = []
-    for entry in entries:
-        head = heads.get(entry["key"], {})
+    for ident, entry in entries:
+        head = heads.get((ident, entry["key"]), {})
+        if not entry.get("preparation_error") and head.get("status") != "completed" and (ident, entry["key"]) in reused:
+            source, run_id = reused[ident, entry["key"]]
+            if source not in origin:
+                prior = _plan(db, source)
+                by_key = {item["key"]: item for item in prior["plan"]["jobs"]}
+                origin[source] = {row["run_id"]: by_key[row["job_key"]] for row in prior["jobs"]
+                                  if row["status"] == "completed" and row["job_key"] in by_key}
+            if run_id in origin[source]:
+                coverage["concluído"] += 1
+                coverage["reaproveitado"] += 1
+                populated[run_id] = dict(origin[source][run_id], execution=entry.get("execution", {}))
+                continue
         if entry.get("preparation_error") or head.get("status") != "completed":
             state = "bloqueado" if entry.get("preparation_error") else head.get("status", "pendente")
             coverage[state] += 1
@@ -247,9 +510,9 @@ def build(db, config, batch_id, symbol):
         coverage["concluído"] += 1
         populated[head["run_id"]] = entry
     minimum = max(1, aggregate.min_trades(config))
-    ids = list(populated)
-    for offset in range(0, len(ids), CHUNK_SIZE):
-        chunk = ids[offset:offset + CHUNK_SIZE]
+    run_ids = list(populated)
+    for offset in range(0, len(run_ids), CHUNK_SIZE):
+        chunk = run_ids[offset:offset + CHUNK_SIZE]
         runs = {run["run_id"]: run for run in store.load_runs(db, run_ids=chunk, summary=True)}
         book = ledger.load(db, run_ids=chunk)
         parts = dict(tuple(book.groupby("run_id"))) if not book.empty else {}
@@ -269,24 +532,138 @@ def build(db, config, batch_id, symbol):
         for candidate in candidates:
             robots[candidate["robot"]].append(candidate)
         asset = _static(candidates, minimum)
+        by_robot = _robot_views(robots, minimum)
         ultra = _ultra(candidates, trades, asset["leader"], minimum, capital)
-        if (currency == "Moeda não declarada" or coverage["concluído"] != eligible
-                or len(candidates) < coverage["concluído"]):
+        complete = not (currency == "Moeda não declarada" or coverage["concluído"] != eligible
+                        or len(candidates) < coverage["concluído"])
+        if not complete:
             ultra["status"] = "sem_ultra_confirmado"
             ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
+        portfolio = _portfolio(candidates, trades, by_robot, minimum, capital, complete)
+        experimental = _experimental(candidates, trades, robots, by_robot, minimum, capital)
+        if risk_levels is not None and experimental["members"]:
+            # Régua de risco (níveis gravados na aba Risco) sobre os mesmos livros: efeito simulado, só estudo.
+            options = {item["run_id"]: item for item in candidates}
+            ruled = simulate([options[ident] for ident in experimental["members"]], trades, capital, risk_levels)
+            experimental["risk_ruler"] = {key: value for key, value in ruled.items() if key != "curve"}
+        if engine == "Strategy Tester" and len(portfolio["members"]) >= 2:
+            # O passe nativo só vale para a mesma carteira: membros, riscos, teto, janela e capital.
+            source = f"matrix:{matrix_id}" if matrix_id else batch_id
+            portfolio["identity"] = champion_portfolio.identity(
+                source, symbol, dict(candidates=candidates, start=start.isoformat(), end=end.isoformat(),
+                                     initial_equity=capital, leverage=economic[0], currency=currency),
+                portfolio["members"], portfolio["risk_pct"], portfolio["cap_pct"])
+            native = champion_portfolio.lookup(db, source, symbol, portfolio["identity"])
+            if native is not None:
+                portfolio["tester_confirmation"] = champion_portfolio.confirmation(native)
+        if engine == "Strategy Tester" and len(experimental["members"]) >= 2:
+            # O Ultra experimental tem passe nativo próprio, com a identidade dos seus membros.
+            source = f"matrix:{matrix_id}" if matrix_id else batch_id
+            experimental["identity"] = champion_portfolio.identity(
+                source, symbol, dict(candidates=candidates, start=start.isoformat(), end=end.isoformat(),
+                                     initial_equity=capital, leverage=economic[0], currency=currency),
+                experimental["members"], experimental["risk_pct"], experimental["cap_pct"], "experimental")
+            native = champion_portfolio.lookup(db, source, symbol, experimental["identity"])
+            experimental["tester_confirmation"] = (champion_portfolio.confirmation(native) if native is not None
+                                                   else champion_portfolio.PENDING)
         views.append(dict(engine=engine, model=model, start=start.isoformat(), end=end.isoformat(),
                           cut_points=[point.isoformat() for point in _cuts(start, end)], currency=currency,
                           initial_equity=capital, leverage=economic[0] if engine == "Strategy Tester" else None,
                           candidates=list(candidates),
                           heatmaps=campaign_heatmap.build(candidates, trades, minimum),
-                          by_robot=_robot_views(robots, minimum),
-                          by_asset=asset, ultra=ultra))
+                          by_robot=by_robot, by_asset=asset, ultra=ultra, portfolio=portfolio,
+                          experimental=experimental,
+                          comparison=campaign_comparison.build(candidates, trades, by_robot, asset, portfolio, ultra,
+                                                               experimental)))
     report = dict(schema=SCHEMA, batch_id=batch_id, plan_signature=saved["plan"]["signature"], asset=symbol,
-                  coverage=dict(coverage), planned=len(entries), planned_robots=sorted({row["robot"] for row in entries}),
+                  coverage=dict(coverage), planned=len(entries), planned_robots=sorted({row["robot"] for _, row in entries}),
                   min_trades_per_segment=minimum, selection_basis="resultado líquido e queda na procura",
                   eligible=eligible, excluded_manual=len(asset_entries) - len(entries),
+                  **({"matrix_id": matrix_id, "batch_ids": ids,
+                      "plan_signatures": {ident: plans[ident]["plan"]["signature"] for ident in ids}}
+                     if matrix_id else {}),
                   excluded=excluded, groups=views, activation_authorized=False)
     return dict(report, sha256=digest(report))
+
+
+def build_matrix(db, config, matrix_id, symbol, *, risk_levels=None):
+    """As três visões sobre todos os lotes da matriz, com os resultados reaproveitados por identidade."""
+    from ..robots import campaign_matrix
+    manifest = campaign_matrix.load(db, matrix_id)
+    ids = campaign_matrix.batch_ids(manifest)
+    if not ids:
+        raise ValueError("A matriz ainda não tem lotes preparados.")
+    report = build(db, config, ids[0], symbol, batch_ids=ids, reused=campaign_matrix.reused_map(manifest),
+                   matrix_id=matrix_id, risk_levels=risk_levels)
+    report.pop("sha256")
+    report.update(grid=manifest["grid"], windows=manifest.get("windows"), common_window=manifest.get("common_window"),
+                  matrix_planned=manifest["planned"], matrix_excluded=len(manifest["excluded"]),
+                  pending_definitions=manifest["pending"])
+    return dict(report, sha256=digest(report))
+
+
+STATUSES = {
+    "confirmado_na_reserva": "Confirmado na reserva",
+    "reprovado_na_reserva": "Reprovado na reserva",
+    "sem_candidato": "Sem candidato com amostra e lucro",
+    "pesquisa_confirmada": "Carteira confirmada no estudo",
+    "sem_ultra_confirmado": "Sem Ultra Preset confirmado",
+    "carteira_parcial": "Carteira parcial em construção",
+    "carteira_confirmada_no_estudo": "Carteira confirmada no estudo",
+    "carteira_reprovada": "Carteira reprovada",
+    "sem_carteira": "Sem carteira: faltam dois robôs validados",
+}
+
+
+# Ordem do melhor para o pior nas visões de melhor preset (dashboard e painel de resultados).
+TIERS = {"confirmado_na_reserva": 0, "reprovado_na_reserva": 1, "sem_candidato": 2}
+
+
+def ordered(view, options, chosen=()):
+    """O escolhido, os escolhidos dos robôs e líderes confirmados por timeframe, os demais líderes e o resto pela
+    procura (o critério de seleção)."""
+    ranking = {ident: index for index, ident in enumerate(view["ranking"])}
+    leaders = {item["leader"]: item["status"] for item in view.get("by_timeframe", {}).values() if item.get("leader")}
+
+    def order(ident):
+        tier = (0 if ident == view["leader"] else 1 if ident in chosen or
+                leaders.get(ident) == "confirmado_na_reserva" else
+                2 if ident in leaders else 3 if options[ident]["trades"] else 4)
+        return tier, ranking[ident]
+    return sorted(view["ranking"], key=order)
+
+
+def row_status(ident, view, options, best=None, chosen=()):
+    """Estado e destaque de uma linha de melhor preset: best (melhor do ativo), leader (escolhido do robô),
+    timeframe (melhor do timeframe), empty (sem operações) ou "" (demais)."""
+    item = options[ident]
+    frame = view.get("by_timeframe", {}).get(item["timeframe"], {})
+    status, tag = ("Avaliado", "") if item["trades"] else ("Sem operações", "empty")
+    if ident == view["leader"]:
+        status, tag = STATUSES[view["status"]], "leader"
+    elif ident == frame.get("leader"):
+        status = "TF confirmado" if frame["status"] == "confirmado_na_reserva" else "TF reprovado na reserva"
+        tag = "timeframe"
+    elif ident == frame.get("historical_leader"):
+        status = "Líder histórico do TF"
+    elif ident == view["historical_leader"]:
+        status = "Líder histórico"
+    if ident in chosen and ident != view["leader"]:
+        status, tag = "Escolhido do robô", "leader"
+    if ident == best:
+        status, tag = f"Melhor do ativo · {status[0].lower()}{status[1:]}", "best"
+    return status, tag
+
+
+def robot_order(group):
+    """Robôs do melhor para o pior: estado da seleção e, depois, a procura da linha que resume cada robô."""
+    options = {item["run_id"]: item for item in group["candidates"]}
+
+    def strength(item):
+        _, view = item
+        top = options[ordered(view, options)[0]] if view["ranking"] else None
+        return TIERS.get(view["status"], 3), -(top["metrics"]["search"]["net"] if top else float("-inf"))
+    return [robot for robot, _ in sorted(group["by_robot"].items(), key=strength)]
 
 
 def write(output, report):

@@ -61,6 +61,13 @@ def _engine(source, index, local_risk=False, timeframe=None):
          '      g_exec.EntryIntent(g_episode>0 ? "consensus:"+IntegerToString(g_episode) : '
          'IntegerToString(g_last_bar)+":"+side,g_last_bar,reason);\n'
          '   if(reason != "")\n   {\n#ifdef HDK_STRATEGY_OBSERVE_ENTRIES'),
+        ("      if(g_risk.CalcLot(_Symbol, type, price, stop, lot, risk_money, reason))\n"
+         "         g_risk.CheckEntry(_Symbol, type, risk_money, reason);",
+         "      // O risco do lote usa o stop arredondado ao tick, o mesmo que o executor envia e o guarda mede.\n"
+         "      double sent_stop = UltraSentStop(stop);\n"
+         "      if(g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))\n      {\n"
+         f"         UltraFitLot(owner_{index}, InpMagicNumber, type, price, sent_stop, lot, risk_money);\n"
+         "         g_risk.CheckEntry(_Symbol, type, risk_money, reason);\n      }"),
         ("   HDKExecutionResultV1 observed;", "   UltraPlan(InpMagicNumber,type,lot,price,stop,tp_dist,risk_money);\n"
          "   HDKExecutionResultV1 observed;"),
         ("   StrategySignal(g_bars, s);", "   StrategySignal(g_bars, s);\n"
@@ -121,6 +128,106 @@ def _squeeze_momentum(source):
                     "   if(MathAbs(before)<=MathAbs(mid[i-1])*InpMomentumRelTolerance) before=0;")
 
 
+_GUARD = _NATIVE / "Safety/HDK_PortfolioRiskGuard.mqh"
+# Compactação do diário de reservas, aplicada só na cópia do guarda dentro do pacote da carteira. O arquivo do
+# HADOUKEN fica intacto: as impressões digitais dos Experts da campanha (e seus checkpoints) não mudam.
+_COMPACT_JOURNAL = """   // Compactação aplicada pelo gerador do Expert de carteira Ultra (passes de meses no Tester). Sem ela, cada entrada encerrada e cada ação de gestão (todo ajuste de
+   // trailing) viram tombstones permanentes: o diário é relido e regravado inteiro a cada ação e esbarra nos
+   // limites de 65536 linhas e 8 MB, o que bloquearia novas entradas.
+   // Remove apenas o grupo de uma entrada em estado terminal (SETTLED/REJECTED) junto com TODAS as suas ações de
+   // gestão, também terminais, quando a entrada e as ações têm mais de um dia. O contador _SEQ é preservado:
+   // números de intenção continuam sem reutilização. Entrada com posição aberta (REFLECTED), envio pendente ou
+   // ação ainda não conciliada nunca é tocada. Ação com pai ilegível suspende a compactação inteira.
+   static bool CompactJournal()
+   {
+      double horizon=(double)TimeCurrent()-86400.0;
+      ulong done[],keep[],parents[];string actions[];int nd=0,nk=0,na=0;
+      for(int i=0;i<GlobalVariablesTotal();i++)
+      {
+         string name=GlobalVariableName(i);if(!SuffixIs(name,".S"))continue;
+         bool management=HasPrefix(name,ManagementPrefix());
+         if(!management && !HasPrefix(name,ReservePrefix()))continue;
+         string base=StringSubstr(name,0,StringLen(name)-2);double state=GlobalVariableGet(name);
+         bool terminal=(state==HDK_RESERVATION_SETTLED || state==HDK_RESERVATION_REJECTED) &&
+            GlobalVariableCheck(base+".C") && GlobalVariableGet(base+".C")<horizon;
+         if(management)
+         {
+            ulong parent=0;if(!GetId(base+".E",parent) || parent==0)return true;
+            if(!terminal){if(ArrayResize(keep,nk+1)!=nk+1)return false;keep[nk++]=parent;continue;}
+            if(ArrayResize(actions,na+1)!=na+1 || ArrayResize(parents,na+1)!=na+1)return false;
+            actions[na]=base;parents[na++]=parent;continue;
+         }
+         if(!terminal)continue;
+         long id=StringToInteger(StringSubstr(base,StringLen(ReservePrefix())));
+         if(id<=0)continue;
+         if(ArrayResize(done,nd+1)!=nd+1)return false;done[nd++]=(ulong)id;
+      }
+      for(int i=0;i<nd;i++)
+      {
+         bool held=false;
+         for(int k=0;k<nk && !held;k++)held=keep[k]==done[i];
+         if(held)continue;
+         for(int j=0;j<na;j++)if(parents[j]==done[i])DeleteReservation(actions[j]);
+         DeleteReservation(ReserveBase(done[i]));
+      }
+      return true;
+   }
+"""
+
+
+_BUDGET_ROOM = """   // Folga do orçamento do robô e da carteira para dimensionar o lote antes do envio. Mesma exposição, reservas e
+   // percentuais que WithinBudgets usa na reserva; a reserva continua sendo a decisão final.
+   static bool BudgetRoom(const long magic,const string symbol,double &robot_room,double &global_room,string &reason)
+   {
+      robot_room=EMPTY_VALUE;global_room=EMPTY_VALUE;reason="";double lease=0;
+      if(!AcquireLock(lease)){reason="journal/trava indisponível para medir a folga";return false;}
+      double balance=0,current_global=0,current_robot=0,reserved_global=0,reserved_robot=0;
+      bool complete=false,hedging=false,occupied=false,conflict=false,reservations=true;int count=0;
+      bool ok=ReadLiveExposure(magic,symbol,current_global,current_robot,balance,complete,hedging,occupied,conflict);
+      if(ok && complete)CollectReservations(magic,reserved_global,reserved_robot,reservations,count);
+      ReleaseLock(lease);
+      if(!ok || !complete || !reservations || !Number(balance) || balance<=0)
+      {reason="exposição ou reservas indisponíveis";return false;}
+      double global_pct=GlobalVariableCheck(GlobalCapKey()) ? GlobalVariableGet(GlobalCapKey()) : 0,robot_pct=0;
+      bool has_robot=false;if(!ReadBudget(magic,robot_pct,has_robot,reason))return false;
+      if(global_pct>0)global_room=balance*global_pct/100.0-current_global-reserved_global;
+      if(has_robot)robot_room=balance*robot_pct/100.0-current_robot-reserved_robot;
+      return true;
+   }
+
+"""
+
+
+def _compact_guard(source):
+    """Liga, no guarda copiado para o pacote, a compactação do diário e a leitura da folga do orçamento; falha se o
+    contrato do HADOUKEN mudar."""
+    source = _replace(source, "   bool ReserveRequest(const MqlTradeRequest &request,", _BUDGET_ROOM +
+                      "   bool ReserveRequest(const MqlTradeRequest &request,")
+    source = _replace(source, "   static bool PersistJournal()\n   {", _COMPACT_JOURNAL + "\n   static bool PersistJournal()\n   {")
+    return _replace(source, '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;',
+                    '      if(!CompactJournal())return false;\n'
+                    '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;')
+
+
+_RISK = _NATIVE / "Safety/HDK_RiskGuard.mqh"
+
+
+def _step_down_lot(source):
+    """CalcLot do pacote desce passos de volume quando o lote arredondado passa do risco do preset, em vez de recusar."""
+    old = ('      double final_risk=-profit,budget=m_cfg.lot_mode==HDK_LOT_FIXED ? ceiling : MathMin(money,ceiling);\n'
+           '      if(final_risk>budget+MathMax(1e-10,budget*1e-10))\n')
+    return _replace(source, old,
+                    '      double final_risk=-profit,budget=m_cfg.lot_mode==HDK_LOT_FIXED ? ceiling : MathMin(money,ceiling);\n'
+                    '      while(final_risk>budget+MathMax(1e-10,budget*1e-10) && candidate-step>=vmin-1e-9)\n'
+                    '      {\n'
+                    '         candidate=NormalizeDouble(candidate-step,8);\n'
+                    '         if(!OrderCalcProfit(type,symbol,candidate,price,sl,profit) || !Number(profit) || profit>=0)\n'
+                    '         {reason="risco do lote final indisponível";return false;}\n'
+                    '         final_risk=-profit;\n'
+                    '      }\n'
+                    '      if(final_risk>budget+MathMax(1e-10,budget*1e-10))\n')
+
+
 class _Sources:
     def __init__(self, root, workspace, seed, tick):
         self.root = root
@@ -165,6 +272,10 @@ class _Sources:
         installed = PurePosixPath("refs") / relative
         if str(installed) not in self.files:
             source = self.read(PurePosixPath("Include") / relative)
+            if relative == _GUARD:
+                source = _compact_guard(source)
+            elif relative == _RISK:
+                source = _step_down_lot(source)
             self.write(installed, self.includes(source, relative, installed))
         return installed
 
@@ -329,7 +440,8 @@ def _local_source(slots, sources):
     for row in slots:
         if risk := row.get("owner_rules", {}).get("risk"):
             limits = ",".join(str(risk.get(field, 0)) for field in
-                              ("daily_loss_cents", "daily_profit_cents", "max_attempts", "max_losses"))
+                              ("daily_loss_cents", "daily_profit_cents", "max_attempts", "max_losses",
+                               "max_drawdown_cents"))
             cases.append(f'   if(magic=={row["magic"]}) return UltraReadOwnerRisk(magic,{limits});')
     template = Template((_TEMPLATES / "UltraMarketOwnerRisk.mqh.tmpl").read_text(encoding="utf-8"))
     sources.write(PurePosixPath("owner_risk.mqh"), template.substitute(cases="\n".join(cases)))
@@ -375,7 +487,8 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
                            frozen[i]["inputs"] if frozen is not None else None, portable=portable,
                            rule=owner_rules.get(key)) for i, key in enumerate(keys)]
     if ultra7 is not None:
-        slots = [sources.owner(i, route["strategy"], None, {}, None, route=route)
+        # A régua de risco leva a parada individual de cada Expert como regra local da rota.
+        slots = [sources.owner(i, route["strategy"], None, {}, None, route=route, rule=route.get("owner_rules"))
                  for i, route in enumerate(ultra7["routes"])]
     if len({row["magic"] for row in slots}) != len(slots):
         raise ValueError("Há proprietários duplicados na carteira.")
@@ -383,6 +496,8 @@ def resolve(config, manifest, *, strategies, pattern, edits, workspace=None, fro
     if portable:
         _local_source(slots, sources)
         market = compatibility(market)
+    elif ultra7 is not None and any(row.get("owner_rules", {}).get("risk") for row in slots):
+        _local_source(slots, sources)
     closure = digest({"reference": sources.originals, "generated": sources.files, "host_template": _sha(template_path)})
     profile = dict(market=market, modules=slots, source_closure_sha256=closure,
                    canonical_files=sources.originals, portfolio_cap_pct=CAP_PCT if ultra7 is None else ultra7["cap_pct"])
@@ -398,10 +513,13 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
     if not re.fullmatch(r"[a-f0-9]{32}", attempt):
         raise ValueError("attempt: identificador inválido para a carteira.")
     if ultra7 is not None:
-        from ..laboratory import ultra_market_ultra7
+        from ..laboratory import champion_portfolio, ultra_market_ultra7
         if any(arg is not None for arg in (strategies, pattern, preset, successor, switch_at, restore_at)) or policy_inbox:
             raise ValueError("Ultra 7 usa somente sua política congelada para os dois passes.")
-        ultra_market_ultra7.check_reserve(ultra7, manifest)
+        if ultra7.get("schema") == champion_portfolio.SCHEMA:
+            champion_portfolio.check_window(ultra7, manifest)
+        else:
+            ultra_market_ultra7.check_reserve(ultra7, manifest)
     if preset is not None and (strategies is not None or pattern is not None):
         raise ValueError("preset: não combine preset congelado com seleção de módulos ou hipótese.")
     if ((successor is None) != (switch_at is None)) or (successor is not None and preset is None) or (
@@ -477,7 +595,7 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
     budgets = ";".join(f"{row['magic']}={row['inputs']['InpRiskPct']}" for row in slots)
     includes, init, ticks, settlement = [], [], [], []
     for i, row in enumerate(slots):
-        includes.append(f'#include "{row["include"]}"\nCHDKPortfolioRiskGuard owner_{i};')
+        includes.append(f'CHDKPortfolioRiskGuard owner_{i};\n#include "{row["include"]}"')
         management = row.get("owner_rules", {}).get("management", {})
         rules = ultra_market_revision.management_code(i, management)
         init.append(f'''   if(U{i}_OnInit()!=INIT_SUCCEEDED ||
@@ -510,7 +628,8 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
         host = _replace(host, '   PrintFormat("%sFINAL|', '   Ultra7PrintMargin();\n   PrintFormat("%sFINAL|')
         execution.update(ultra7=dict(filter_hours=filter_hours, hours=ultra7["hours"],
                                     max_spread_points=ultra7["max_spread_points"], plan_sha256=digest(ultra7),
-                                    deposit_cents=100000, leverage=manifest["account"]["leverage"]))
+                                    deposit_cents=ultra7.get("deposit_cents", 100000),
+                                    leverage=manifest["account"]["leverage"]))
     if delivery:
         helpers, declarations, ticks = delivery
         includes = [helpers, *includes, *declarations]
@@ -526,6 +645,8 @@ def export(config, snapshot, destination, *, attempt, strategies=None, pattern=N
                         + '   Print(UltraPrefix,"PRESET|"')
         execution["execution_market"] = observed
         execution["execution_seed_broker_s"] = seed
+    elif ultra7 is not None and any(row.get("owner_rules", {}).get("risk") for row in slots):
+        host = _replace(host, "bool UltraReconcile", '#include "owner_risk.mqh"\n\nbool UltraReconcile')
     template = Template(host)
     sources.write(PurePosixPath(destination.name), template.substitute(
         manifest=manifest["manifest_hash"], binding=binding, start=manifest["time"]["start_msc"],
