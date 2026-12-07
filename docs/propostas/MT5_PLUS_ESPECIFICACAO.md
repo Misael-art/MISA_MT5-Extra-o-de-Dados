@@ -1,0 +1,1115 @@
+# MT5 Plus — especificação do centro de controle
+
+**Registro:** 07/12/2026, a pedido do proprietário. **Estado:** especificação e planejamento.
+Nada aqui foi implementado por causa deste documento. Cada requisito começa em `PROPOSTO` e só muda
+de estado com evidência verificável, como no restante do [roadmap](../ROADMAP.md).
+
+**Vínculo com o plano existente.** Este documento é a realização do marco já registrado de
+"avaliação da arquitetura gráfica" ([LAB-10, LAB-05/06, T20.22/23](LAB_SUPER_ATR_PENDENCIAS_20261024.md#prioridade-e-sequência-solicitadas)),
+do "configurador guiado" (LAB-09) e do "dashboard consolidado"
+([DASH](../../mt5_extracao/dashboard/PROMPT_DASHBOARD.md)). Não cria fila concorrente: os IDs `MP-*`
+abaixo são requisitos e marcos do produto; as correções P0 de 13/11/2026 continuam na frente sempre
+que o mesmo arquivo ou o mesmo resultado for tocado (decisão D1).
+
+**Referência externa.** Vídeo público de demonstração de um painel comercial para MT5
+(`youtube.com/watch?v=VFXgbDGnL7g`), transcrito por outro agente a pedido do proprietário. Ele serve
+como inventário de capacidades e de pontos de atrito. O MT5 Plus não copia nome, marca, layout
+nem identidade visual daquele produto; usa a própria identidade e os contratos deste projeto.
+
+---
+
+## Sumário
+
+1. [Visão e objetivos](#1-visão-e-objetivos)
+2. [O que já existe e não pode ser perdido](#2-o-que-já-existe-e-não-pode-ser-perdido)
+3. [Invariantes do projeto que o MT5 Plus herda](#3-invariantes-do-projeto-que-o-mt5-plus-herda)
+4. [Análise de lacunas: referência × MT5X atual](#4-análise-de-lacunas-referência--mt5x-atual)
+5. [Arquitetura alvo](#5-arquitetura-alvo)
+6. [Contrato de execução de ordens](#6-contrato-de-execução-de-ordens)
+7. [Fluxo de dados em tempo real](#7-fluxo-de-dados-em-tempo-real)
+8. [Modelo de dados](#8-modelo-de-dados)
+9. [Arquitetura de informação e telas](#9-arquitetura-de-informação-e-telas)
+10. [Catálogo de requisitos funcionais](#10-catálogo-de-requisitos-funcionais)
+11. [Requisitos não funcionais e orçamentos](#11-requisitos-não-funcionais-e-orçamentos)
+12. [Definições de métricas](#12-definições-de-métricas)
+13. [Stack tecnológica e decisões de arquitetura](#13-stack-tecnológica-e-decisões-de-arquitetura)
+14. [Estrutura no repositório](#14-estrutura-no-repositório)
+15. [Migração a partir do Tkinter](#15-migração-a-partir-do-tkinter)
+16. [Fases, entregas e aceites](#16-fases-entregas-e-aceites)
+17. [Estratégia de verificação](#17-estratégia-de-verificação)
+18. [Riscos](#18-riscos)
+19. [Decisões pendentes do proprietário](#19-decisões-pendentes-do-proprietário)
+20. [Glossário](#20-glossário)
+
+---
+
+## 1. Visão e objetivos
+
+O MT5X nasceu como extrator de dados do MetaTrader 5 e cresceu em quatro pilares: **Dados**
+(extração, qualidade, base), **Estratégias** (catálogo, presets, HADOUKEN), **Operacional**
+(execução dos Experts com a biblioteca Safety) e **Laboratório** (pesquisa, campanhas, validação
+temporal, Ultra). A interface Tkinter acompanhou esse crescimento, mas não oferece a fluidez, a
+densidade visual nem a interação em tempo real necessárias para operar.
+
+**MT5 Plus** é o nome do produto reformulado: um centro de controle único, rápido e organizado,
+que reúne tudo o que a interface atual faz e acrescenta operação manual assistida, analytics da
+conta em tempo real, gráfico interativo e gestão de várias instâncias do MT5.
+
+### 1.1 Objetivos mensuráveis
+
+| ID | Objetivo | Medida de sucesso |
+|---|---|---|
+| OBJ-1 | Paridade funcional | Toda ação alcançável hoje no Tkinter, na CLI de uso interativo e nos painéis HTML tem caminho no MT5 Plus (matriz da seção 15.2 100% verde) |
+| OBJ-2 | Fluidez | Orçamentos da seção 11.1 atendidos no host Jupiter e em um Windows real |
+| OBJ-3 | Operar com segurança | Ordens manuais passam pelo mesmo executor com Safety dos Experts, com intenção durável, auditoria e reconciliação; zero ordem enviada sem trava |
+| OBJ-4 | Números fiéis | Resultado, custos e métricas da tela batem com o histórico do MT5 (conferência da seção 12.4) |
+| OBJ-5 | Um só lugar | Laboratório, backtests, robôs, dados, operação e analytics acessíveis no mesmo app, com contexto compartilhado (instância, ativo, período, carteira) |
+
+### 1.2 Fora do escopo
+
+- Licenciamento comercial, chave por máquina e período de teste. O produto é de uso do
+  proprietário; reabrir só por decisão explícita (D8).
+- Acesso remoto pela internet, nuvem própria ou multiusuário (D6).
+- Substituir o MT5 como roteador de ordens. O MT5 continua sendo a ponte com a corretora.
+- Alterar critérios estatísticos, custos ou regras de integridade para melhorar números.
+
+---
+
+## 2. O que já existe e não pode ser perdido
+
+Inventário do checkout `tarefa/pilar-operacional-evidencia-presets` em 07/12/2026 (`831f8ba`).
+Fonte: [arquitetura](../arquitetura.md), código em `mt5_extracao/`.
+
+| Pilar | Capacidade atual | Onde está |
+|---|---|---|
+| Acesso ao MT5 | Backend único do pacote `MetaTrader5`; no Linux, ponte RPyC somente leitura para o MT5 no Wine | `mt5_backend.py`, `mt5_connector.py`, `scripts/mt5_bridge_server.py` |
+| Instalação | Instaladores idempotentes Windows/Linux, `doctor`, localização do terminal | `bootstrap/`, `install.*`, `scripts/install/` |
+| Dados | Extração em blocos com retomada, atualização incremental, ticks, book, qualidade, resample, B3 e cripto públicos, exportação CSV/Excel/Parquet/DuckDB, SQLite/PostgreSQL | `historical_extractor.py`, `tick_extractor.py`, `book_collector.py`, `data_quality.py`, `resample.py`, `b3_public.py`, `data_exporter.py`, `database_manager.py` |
+| Instrumentos | Dossiê do instrumento (sessão, filling, margem, moedas, vencimento, rolagem) | `instrument_dossier.py` |
+| Analytics de mercado | Feature store, regimes, perfis de volume, sessão, padrões causais, Super ATR, FVG, CHoCH, ORB, relações | `analytics/` |
+| Estratégias | 15+ estratégias Python, backtester com custos, validação (walk-forward, robustez, Monte Carlo), triagem A/B/C | `strategies/` |
+| Presets | Default, Manual, Defensivo, Maximalista, Ultra; compilador e protocolo | `presets/`, `composition/` |
+| Robôs | Catálogo MQL5, contrato v1/v2, perfil do agente, bateria de segurança, pipeline, paridade, Strategy Tester, demo com travas, PARAR TUDO | `robots/` |
+| Laboratório | Campanhas, heatmaps, comparação, carteira de campeões, curadoria, Ultra, trajetórias, risco | `laboratory/` |
+| Analytics de operações | Ledger, MFE/MAE, ciclos, trajetórias, execução simulada, calendário com exportador MQL5 | `trade_analytics/` |
+| Estudo no gráfico | Séries, snapshots e automação de gráficos nativos do MT5 | `chart_study/`, `automation/` |
+| Recursos | Backup no Drive cifrado, armazenamento, higiene, guarda | `resources/` |
+| Interface | Tkinter: Ativos, Minha base (Jornada do ativo), Análise, Robôs, Laboratório, Recursos, Atividade; menus Arquivo/Exibir/Estratégias/Ajuda | `ui_manager.py`, `ui/` (cerca de 40 módulos) |
+| Painéis HTML | Painel vivo com ações (loopback, chave por sessão, catálogo fechado de ações); Dashboard Flask somente leitura | `robots/panel_server.py`, `dashboard/` |
+| CLI | `mt5x` com dados, estratégias, robôs, laboratório, trades | `cli.py` |
+| MQL5 | HADOUKEN (Experts, painel manual `HDK_HADOUKEN_Painel`, AccountGuardian) e Safety (`HDK_SafeExecutor`, `HDK_RiskGuard`, `HDK_PortfolioRiskGuard`) | `repos/hadouken`, `repos/safety` |
+| Testes | 474 arquivos de teste, `FakeMT5`, CI Linux e Windows | `tests/`, `.github/` |
+
+**Conclusão:** o MT5 Plus é sobretudo uma nova camada de apresentação e de serviço em tempo real
+sobre motores maduros. A maior parte do valor já está nos serviços; o trabalho novo concentra-se em
+API, streaming, gráfico, boleta, coletor residente e no executor MQL5 de ordens manuais.
+
+---
+
+## 3. Invariantes do projeto que o MT5 Plus herda
+
+Estas regras vêm do [AGENTS.md](../../AGENTS.md) e da política do proprietário. Valem para todo
+requisito deste documento.
+
+| ID | Invariante | Consequência no MT5 Plus |
+|---|---|---|
+| INV-1 | **O Python nunca envia ordens** (`tests/test_no_order_send.py`) | A boleta grava uma *intenção*; quem envia é um executor MQL5 sobre a Safety (seção 6) |
+| INV-2 | `MetaTrader5` só é importado em `mt5_backend.py` | A API e o coletor usam o backend existente |
+| INV-3 | A ponte Linux é restrita a funções de leitura | Nenhuma função de ordem entra na ponte |
+| INV-4 | Integridade dos resultados: o número é o que o código fará na conta | Telas mostram custos, amostra, fase (procura/validação/reserva) e o ruim com o mesmo destaque |
+| INV-5 | Conta real desligada de fábrica; liberação por T8.8 | Boleta opera DEMO até as travas T8.8 serem cumpridas (D3) |
+| INV-6 | Schema aditivo; bases antigas continuam abrindo | Tabelas novas com prefixo `_mt5p_`; nada é renomeado |
+| INV-7 | Segredos só no `.env` | Nenhuma senha na API, nos logs ou no frontend |
+| INV-8 | Windows e Linux de primeira classe | Toda fase valida Linux (Wine) e registra a pendência Windows real |
+| INV-9 | Uma fonte de verdade por cálculo | O frontend não recalcula indicadores, métricas ou custos; recebe valores dos serviços |
+| INV-10 | Recursos do host | Coletor, API e app respeitam orçamento de RAM/CPU (seção 11.3) |
+
+---
+
+## 4. Análise de lacunas: referência × MT5X atual
+
+Legenda: **Tem** = existe e é reutilizável; **Parcial** = existe motor, falta interface ou tempo
+real; **Falta** = capacidade nova. "Ref." aponta a seção da transcrição do vídeo.
+
+### 4.1 Gestão e infraestrutura
+
+| Capacidade da referência | Ref. | MT5X | Lacuna e direção |
+|---|---|---|---|
+| Detecção automática do terminal | §1, 01:55 | **Tem** (`mt5_locator.py`) | Expor no assistente de primeira execução |
+| Várias instâncias (corretoras) com nome amigável | §1, 13:12 | **Falta** | Hoje há um terminal por config. Criar cadastro de instâncias, um worker de leitura por terminal e uma ponte por prefixo/porta no Linux (MP-INS) |
+| Coletor residente segundo a segundo | §1, 08:55 | **Falta** | Novo daemon com retenção e pausa global/por instância (MP-COL) |
+| Persistência local, backup e importação | §1, 15:13 | **Parcial** (ledger, Drive cifrado) | Juntar histórico de deals por instância e exportar/importar pacote local (MP-BKP) |
+| Rótulo por Magic Number | §1, 10:46 | **Parcial** (catálogo conhece magic dos robôs próprios) | Tabela de rótulos para qualquer magic, inclusive de robôs de terceiros (MP-TAG) |
+| Custos por mercado (fixo por contrato ou percentual) | §1, 12:25 | **Parcial** (`[STRATEGY]`, especificações) | Estender a fonte de custos existente; não criar outra (MP-CST) |
+| Licença por máquina | §1, 15:36 | — | Fora do escopo (D8) |
+
+### 4.2 Organização
+
+| Capacidade | Ref. | MT5X | Lacuna e direção |
+|---|---|---|---|
+| Carteiras por instância (nome, cor, capital inicial) | §2, 17:17 | **Falta** para operação manual; carteira de campeões existe no Laboratório | Carteira operacional com magic próprio (MP-CAR). Não confundir com a carteira de campeões |
+| Carimbo na ordem (magic + comentário) | §2, 19:29 | **Tem** o padrão nos Experts | Executor manual usa faixa de magic reservada e comentário `MT5P:<carteira>` (seção 6.6) |
+| Biblioteca de presets OCO/BE/trailing | §2, 21:38 | **Falta** para ordens manuais; presets de Expert existem | Presets de ordem separados dos presets de estratégia (MP-POR) |
+| Configurações em seções | §2, 15:13 | **Parcial** (`ui/settings.py`) | Tela de Configurações com seções da seção 9.12 |
+
+### 4.3 Execução
+
+| Capacidade | Ref. | MT5X | Lacuna e direção |
+|---|---|---|---|
+| Boleta: comprar/vender a mercado, zerar, pendentes | §3, 19:23 | **Parcial** (painel MQL5 `HDK_HADOUKEN_Painel` dentro do MT5) | Boleta no MT5 Plus → intenção → executor MQL5 (MP-BOL) |
+| Retorno imediato (aceita/recusada) | §3 | **Parcial** (`HDK_ExecutionResult`) | Eventos de intenção transmitidos à UI (seção 6.4) |
+| Shift+clique no gráfico para ordem limite/stop | §3, 19:00 | **Falta** | MP-CHT-T |
+| OCO com até 5 saídas parciais | §3, 20:17 | **Parcial** (T19.57 parciais nos Experts) | Planejador de pernas reutilizando o contrato de parciais (MP-OCO) |
+| BE e trailing independentes por parcial | §3, 21:52 | **Parcial** (gestão nos Experts) | Gestão por perna no executor (MP-OCO) |
+| Travas pré-envio (lote × parciais, 1ª ordem real) | §3, 19:14 | **Parcial** (Safety, travas demo) | Validação na UI **e** no executor (MP-BOL-07..10) |
+| Arrastar ordens, SL e alvos no gráfico | §3, 23:55 | **Falta** | MP-CHT-T |
+
+### 4.4 Analytics e visualização
+
+| Capacidade | Ref. | MT5X | Lacuna e direção |
+|---|---|---|---|
+| Curva de patrimônio intradiária (segundo a segundo) | §4A, 03:14 | **Falta** (depende do coletor) | MP-PERF-01 |
+| Curva consolidada × comparação por robô | §4A, 04:37 | **Parcial** (curvas no Laboratório para backtests) | Mesma visão para a conta real/demo (MP-PERF-02) |
+| Resultado diário e taxa de acerto | §4A, 03:23 | **Parcial** (`trade_analytics`) | MP-PERF-03 |
+| Cards de status (melhor/pior robô, abertas, pendentes) | §4A, 05:46 | **Falta** ao vivo | MP-PERF-04 |
+| Ranking ordenável, colunas, tela cheia, CSV | §4A, 06:01 | **Parcial** (tabelas Tk) | MP-PERF-05 |
+| Lucro × prejuízo e matriz estatística | §4A, 06:49 | **Parcial** (`trade_analytics/stats.py`, `profit_factor.py`) | MP-PERF-06 |
+| MFE/MAE por operação e conferência no formato MT5 | §4A, 07:35 | **Tem** MFE/MAE (`trade_analytics`) | Tabela + conferência (MP-PERF-07/08) |
+| Calendário mensal/anual com detalhe por dia | §4A, 09:25 | **Parcial** (`trade_analytics/calendar`) | MP-CAL |
+| TF por digitação, Renko | §4B, 24:49 | **Parcial** (Renko proposto em T19.41) | Renko só após o contrato T19.41 (MP-CHT-05) |
+| Indicadores no gráfico | §4B, 25:44 | **Tem** registro de indicadores (atenção a IND-CCI-01) | Indicadores vêm do registro Python, não de código JS (INV-9) |
+| Ferramentas de desenho, modo cruz | §4B, 27:07 | **Parcial** (`HDK_StudyPencil`, `chart_study`) | MP-CHT-D |
+
+### 4.5 Atritos da referência que o MT5 Plus deve evitar
+
+| Atrito observado | Ref. | Requisito de resposta |
+|---|---|---|
+| "Pensando" ao filtrar muitos robôs | §5, 04:08 | Agregados pré-calculados e incrementais; meta de 300 ms para refiltro (NFR-P6) |
+| Arraste exige segurar antes de soltar | §5, 23:55 | Arraste imediato com linha fantasma, preço com *snap* ao tick e confirmação ao soltar (MP-CHT-T-04) |
+| Troca de corretora pelo seletor do cabeçalho | §5, 32:08 | Visões multi-instância e boleta presa à instância do gráfico; cor e rótulo da instância em toda tela operacional (MP-INS-06) |
+| Digitar número muda TF e pode colidir com campos | §5 | Atalho só com o gráfico em foco, com sobreposição visível do valor digitado e Esc para cancelar (MP-CHT-03) |
+
+### 4.6 O que é "Plus" (além da referência)
+
+| ID | Capacidade | Por que |
+|---|---|---|
+| PLUS-1 | Laboratório, backtests, campanhas, Ultra e robôs no mesmo app | Já existe no MT5X; a referência não tem |
+| PLUS-2 | Painel de risco ao vivo: exposição por ativo/carteira, limite diário, margem, distância ao stop global | Safety já calcula; falta mostrar |
+| PLUS-3 | Trilha de auditoria da ordem: intenção → pedido → resposta → fills → posição | Integridade e diagnóstico (LAB-08) |
+| PLUS-4 | Divergência projeção × MT5 com causa medida | Regra de integridade INV-4 |
+| PLUS-5 | Selos de integridade: amostra, fase, custos incluídos, cobertura | Evita leitura otimista |
+| PLUS-6 | Layouts salvos, painéis acopláveis, várias janelas e monitores | Fluidez |
+| PLUS-7 | Paleta de comandos (Ctrl+K) e atalhos configuráveis | Velocidade |
+| PLUS-8 | Alertas (preço, indicador, eventos de robô, travas) com notificação do sistema | `notify.py` existente |
+| PLUS-9 | Diário de operações: notas e etiquetas por trade | `laboratory/annotations.py` |
+| PLUS-10 | Replay do dia no gráfico, a partir de ticks gravados | Estudo e revisão |
+| PLUS-11 | Dossiê de ativo ou robô (narrativa DASH) | Plano DASH existente |
+| PLUS-12 | PARAR TUDO sempre visível, por instância e global | `HDK_KILL.txt` existente |
+
+---
+
+## 5. Arquitetura alvo
+
+### 5.1 Visão geral
+
+```mermaid
+graph LR
+    subgraph Cliente["Cliente (MT5 Plus)"]
+        SHELL["Shell desktop<br/>(janelas, bandeja, atalhos)"]
+        WEB["Frontend web<br/>TypeScript + React"]
+    end
+
+    subgraph Local["Serviço local (Python)"]
+        API["API MT5 Plus<br/>HTTP + WebSocket, 127.0.0.1"]
+        SVC["Serviços existentes<br/>services · analytics · laboratory · robots · trade_analytics"]
+        BUS["Barramento interno<br/>(eventos por tópico)"]
+        JOBS["Fila de trabalhos<br/>(runner existente)"]
+    end
+
+    subgraph Daemon["Coletor residente"]
+        COL["Coletor por instância<br/>conta · posições · deals · patrimônio"]
+    end
+
+    subgraph Dados["Armazenamento"]
+        DB[("SQLite/PostgreSQL<br/>base existente + _mt5p_*")]
+    end
+
+    subgraph MT5["Cada instância MT5"]
+        TERM["terminal64.exe"]
+        GW["Executor MT5 Plus (MQL5)<br/>sobre HDK_SafeExecutor"]
+        EA["Experts HADOUKEN"]
+    end
+
+    SHELL --- WEB
+    WEB <-->|HTTP/WS + chave de sessão| API
+    API --> SVC
+    API --> BUS
+    API --> JOBS
+    SVC --> DB
+    COL --> DB
+    COL --> BUS
+    COL -->|leitura: mt5_backend / ponte| TERM
+    API -->|intenções| CMD[["Canal de comandos<br/>(arquivo comum ou socket)"]]
+    CMD --> GW
+    GW -->|eventos de execução| EVT[["Canal de eventos"]]
+    EVT --> COL
+    GW --> TERM
+    EA --> TERM
+```
+
+### 5.2 Componentes
+
+| Componente | Responsabilidade | Não faz |
+|---|---|---|
+| **Shell desktop** | Janela principal, janelas destacadas, bandeja, início com o sistema (opcional), atalhos globais, ciclo de vida da API | Lógica de negócio |
+| **Frontend** | Renderização, interação, estado de tela, cache de visualização | Cálculo financeiro, indicadores, custos (INV-9) |
+| **API MT5 Plus** | Contratos tipados, autenticação de sessão, consultas, comandos, streaming, orquestração de trabalhos | Enviar ordens (INV-1) |
+| **Serviços existentes** | Todos os cálculos atuais | Conhecer HTTP |
+| **Coletor residente** | Ler cada instância (conta, posições, ordens, deals, patrimônio), gravar e publicar eventos; ingerir eventos do executor | Decidir ou enviar ordens |
+| **Executor MT5 Plus (MQL5)** | Ler intenções, validar com Safety, enviar, gerir pernas (OCO, BE, trailing), emitir eventos | Aceitar comando sem chave/conta/servidor corretos |
+| **Canais** | Transporte de intenções e eventos com envelope versionado | — |
+
+### 5.3 Princípios
+
+1. **Serviços primeiro.** Cada tela consome uma operação da API, que chama um serviço existente.
+   Capacidade nova nasce no serviço, com teste, antes de ganhar tela (LAB-10: "todas as capacidades
+   por serviço/SDK/CLI e UI cliente").
+2. **UI descartável, proteção residente.** Fechar o app não afeta posições, stops, parciais, BE,
+   trailing ou PARAR TUDO. A gestão vive no executor MQL5.
+3. **Leitura e escrita separadas.** Consultas e streaming pelo coletor/backend; escrita na conta
+   só pelo executor.
+4. **Estado observado vence estado presumido.** A tela mostra o que o MT5 confirmou; intenções
+   pendentes aparecem como pendentes.
+5. **Um servidor local.** A API absorve o Dashboard Flask e o painel vivo (seção 15.3); nada de três
+   servidores concorrentes.
+
+---
+
+## 6. Contrato de execução de ordens
+
+### 6.1 Por que um executor MQL5
+
+O invariante INV-1 proíbe `order_send` no Python, e a ponte Linux só lê. Além disso, gestão de
+parciais, BE e trailing precisa continuar quando a interface fecha ou cai. Um Expert (ou Serviço
+MQL5, a confirmar no spike S4) dentro de cada terminal, construído sobre `HDK_SafeExecutor` e
+`HDK_RiskGuard`, cumpre os dois requisitos e reaproveita a Safety já auditada.
+
+### 6.2 Ciclo de vida da intenção
+
+```mermaid
+stateDiagram-v2
+    [*] --> CRIADA: boleta/gráfico
+    CRIADA --> RECUSADA_UI: validação local falhou
+    CRIADA --> GRAVADA: persistida em _mt5p_intents
+    GRAVADA --> ENTREGUE: publicada no canal
+    ENTREGUE --> RECUSADA_SAFETY: trava Safety
+    ENTREGUE --> EXPIRADA: prazo de validade vencido
+    ENTREGUE --> ENVIADA: OrderSend chamado
+    ENVIADA --> ACEITA: retcode de sucesso
+    ENVIADA --> RECUSADA_CORRETORA: retcode de recusa
+    ENVIADA --> INCERTA: sem resposta / contraditória
+    INCERTA --> ACEITA: reconciliação encontrou ordem/deal
+    INCERTA --> RECUSADA_CORRETORA: reconciliação confirmou ausência
+    ACEITA --> PARCIAL: fill parcial
+    ACEITA --> EXECUTADA: fill total
+    PARCIAL --> EXECUTADA
+    ACEITA --> CANCELADA
+    EXECUTADA --> [*]
+```
+
+Regras:
+
+- **Idempotência.** Cada intenção tem `intent_id` (UUID) e `seq` monotônico por instância. O
+  executor grava os IDs processados; reentrega não gera segunda ordem.
+- **Validade.** `expires_at` curto (padrão 5 s para mercado, configurável). Intenção vencida não é
+  enviada, mesmo se chegar depois.
+- **Vínculo.** Cada intenção traz `login`, `server`, `instance_id` e `chave_da_sessão`. O executor
+  recusa divergência (mesma regra da Safety 1.12 para troca de conta/servidor).
+- **Resultado incerto** é estado próprio (E14-EXEC-01). A UI nunca o mostra como sucesso.
+- **Reinício.** Ao subir, o executor reconcilia intenções `ENTREGUE/ENVIADA/INCERTA` com ordens,
+  deals e posições antes de aceitar novas.
+
+### 6.3 Tipos de intenção
+
+| Tipo | Campos principais |
+|---|---|
+| `market` | símbolo, lado, volume, `oco_preset_id?`, `sl?`, `tp?`, desvio máximo, carteira |
+| `pending` | símbolo, lado, tipo (limit/stop/stop-limit), preço, volume, validade, `oco_preset_id?`, carteira |
+| `modify` | ticket ou `leg_id`, novo preço/SL/TP |
+| `cancel` | ticket(s) ou `leg_id` |
+| `flatten` | escopo: posição, símbolo, carteira, instância |
+| `cancel_all` | escopo: símbolo, carteira, instância |
+| `kill` | instância ou global (grava o PARAR TUDO existente e cancela pendentes do escopo) |
+| `attach_protection` | posição sem OCO: cria SL/TP ou plano de pernas |
+
+### 6.4 Eventos emitidos pelo executor
+
+`intent.received`, `intent.rejected{motivo, trava}`, `order.sent{request}`, `order.result{retcode,
+order, deal?}`, `order.uncertain`, `fill{deal, volume, price, commission, fee}`, `leg.update{BE,
+trailing, novo_sl}`, `position.closed`, `guard.triggered{trava}`, `kill.applied`, `heartbeat{t,
+seq_processado, saúde}`. Todos com `instance_id`, `intent_id` quando houver, relógio do servidor e
+relógio local.
+
+### 6.5 Plano de pernas (OCO com até 5 parciais)
+
+- O usuário escolhe um preset de ordem: N saídas (1–5), percentuais, distâncias de alvo, stop, e
+  regras de BE e trailing **por perna**.
+- **Distribuição de volume** (validada na UI e no executor):
+  `volume_perna_i = arredondar_para_baixo(V × p_i, volume_step)`; a última perna recebe o saldo
+  `V − Σ volume_perna_1..N−1`. Recusa se qualquer perna ficar abaixo de `volume_min`, se
+  `V < N × volume_min`, ou se o saldo final não for múltiplo de `volume_step`. A mensagem explica
+  o menor lote viável para o preset escolhido.
+- **Contas hedging.** Cada perna pode ser posição ou TP próprio; SL por posição.
+- **Contas netting/exchange (B3).** Saídas parciais viram ordens limite opostas; o stop protege o
+  volume remanescente e é **reajustado a cada fill** de alvo. Há corrida entre fill do alvo e
+  disparo do stop: o executor trata a sequência por eventos de trade e nunca deixa volume
+  descoberto ou sobreprotegido além de um tick de processamento. **Dependência crítica:** a Safety
+  bloqueia hoje netting/exchange sem qualificação (E14-SCOPE-01, E14-EXEC-01). Operar WIN/WDO pelo
+  MT5 Plus exige essa qualificação antes.
+- **BE por perna:** gatilho (pontos ou R), trava (pontos além da entrada, incluindo custos se
+  configurado).
+- **Trailing por perna:** disparo, distância e passo (em ticks); nunca afrouxa o SL (regra da
+  Safety 1.11).
+- **Persistência:** o plano fica gravado no terminal (arquivo do executor ou variáveis globais) e
+  na base, para sobreviver a reinício do terminal e da UI.
+
+### 6.6 Identidade das ordens manuais
+
+- Faixa de magic reservada ao MT5 Plus, uma por carteira (ex.: `MT5P_BASE + id_carteira`),
+  registrada em `_mt5p_portfolios`. Não colide com magics dos Experts (verificação na criação).
+- Comentário: `MT5P:<sigla_carteira>:<leg>` dentro do limite de 31 caracteres do MT5.
+- Ordens de Experts continuam com seus magics; analytics separa manual × automático por magic.
+
+### 6.7 Travas (camadas)
+
+| Camada | Exemplos |
+|---|---|
+| UI | Campos obrigatórios, lote × pernas, preço do lado certo do mercado, confirmação na primeira ordem da sessão em conta real, modo "um clique" desligado por padrão |
+| API | Sessão autenticada, instância conectada, conta conferida, carteira existente, tipo de conta permitido (DEMO até T8.8), limite de taxa de intenções |
+| Executor + Safety | Stop obrigatório (política configurável por carteira), perda diária/semanal, drawdown, exposição agregada, margem, filtros de mercado, PARAR TUDO, conta/servidor |
+
+### 6.8 Canal de comandos
+
+Spike S3 decide entre:
+
+| Opção | Prós | Contras |
+|---|---|---|
+| **Arquivo em `Common\Files`** (jornal com append + rename atômico; executor lê no `OnTimer` 20–50 ms) | Funciona no Wine e no Windows, sem allowlist, auditável, simples | Latência de 1 ciclo de timer; cuidado com escrita parcial |
+| **Socket TCP local** (executor como cliente de `SocketConnect` para a API) | Latência menor, eventos em push | Endereço precisa estar liberado nas opções do terminal; reconexão; mais estados de erro |
+
+O envelope é o mesmo nas duas opções: `{v, instance_id, seq, intent_id, type, payload, created_at,
+expires_at, mac}`, com `mac` HMAC-SHA256 pela chave da instância guardada fora do Git. Meta de
+latência na seção 11.1.
+
+---
+
+## 7. Fluxo de dados em tempo real
+
+### 7.1 Fontes
+
+| Dado | Fonte | Frequência alvo |
+|---|---|---|
+| Ticks do símbolo do gráfico | `copy_ticks_from` incremental ou `symbol_info_tick` | 50–100 ms de varredura, só para símbolos com tela aberta |
+| Barra em formação | Montada a partir dos ticks no backend, conferida com `copy_rates_from_pos` a cada fechamento | por tick |
+| Conta (saldo, patrimônio, margem) | `account_info` | 1 s (coletor), configurável 1–60 s |
+| Posições e ordens | `positions_get`, `orders_get` | 250 ms com tela operacional aberta; 1 s sem tela |
+| Deals | `history_deals_get` incremental por `time_msc` | 1 s + evento do executor |
+| Book (opcional) | `market_book_get` | sob demanda (componente existente) |
+| Eventos de execução | Executor MQL5 | push / timer |
+
+### 7.2 Streaming para a UI
+
+- WebSocket único por janela, com assinaturas por tópico: `ticks:<inst>:<sym>`,
+  `bars:<inst>:<sym>:<tf>`, `account:<inst>`, `positions:<inst>`, `orders:<inst>`,
+  `intents:<inst>`, `equity:<inst>`, `jobs`, `alerts`.
+- **Conflação.** Para cada tópico, a UI recebe no máximo o último estado a cada quadro
+  (16 ms) ou a cada 100 ms para tabelas; ticks antigos não enfileiram.
+- **Retomada.** Cada mensagem tem `seq` por tópico; ao reconectar, a UI pede o estado completo
+  (*snapshot*) e depois os deltas.
+- **Formato.** JSON com números em tipos nativos; MessagePack fica como otimização se o perfil
+  medido mostrar gargalo de serialização.
+- **Backpressure.** Se o cliente atrasar, o servidor descarta deltas intermediários do tópico e
+  envia o último estado com indicação de salto.
+
+### 7.3 Várias instâncias
+
+- O pacote `MetaTrader5` conecta um terminal por processo. O coletor roda **um processo de leitura
+  por instância**, supervisionado.
+- No Linux, cada terminal no Wine precisa da própria ponte (porta e prefixo próprios). A ponte
+  atual usa uma porta fixa (`[BRIDGE] port`); o cadastro de instâncias passa a definir porta,
+  prefixo e Python do Wine por instância, com a porta atual como padrão da primeira.
+- Orçamento: cada worker de leitura conta no orçamento de RAM (seção 11.3). Limite configurável de
+  instâncias ativas.
+
+---
+
+## 8. Modelo de dados
+
+Todas as tabelas são novas, com prefixo `_mt5p_`, criadas sob demanda e aditivas (INV-6). Onde já
+existe tabela equivalente, ela é estendida em vez de duplicada.
+
+| Tabela | Conteúdo | Observação |
+|---|---|---|
+| `_mt5p_instances` | id, nome, cor, caminho do terminal, prefixo Wine, porta da ponte, login, servidor, tipo de conta observado, ativo, coletor ligado | Sem senha (INV-7) |
+| `_mt5p_equity_samples` | instance_id, t (ms UTC), t_servidor, saldo, patrimônio, margem, margem livre, lucro flutuante | Retenção na 8.1 |
+| `_mt5p_equity_rollup` | instance_id, intervalo (1 min, 1 h, 1 d), OHLC do patrimônio, mínimo de margem livre | Gerado pelo coletor |
+| `_mt5p_magic_tags` | instance_id?, magic, rótulo, cor, origem (Expert, manual, terceiro), notas | Índice por texto para filtros |
+| `_mt5p_portfolios` | id, instance_id, nome, sigla, cor, capital inicial, magic, política de stop, criada_em, arquivada | Carteira operacional |
+| `_mt5p_order_presets` | id, nome, tipo (OCO/BE/trailing), JSON versionado das pernas, revisão | Revisões imutáveis; editar cria revisão |
+| `_mt5p_intents` | intent_id, instance_id, seq, tipo, payload, estado, timestamps, motivo | Jornal durável |
+| `_mt5p_intent_events` | intent_id, evento, dados, t_servidor, t_local | Auditoria |
+| `_mt5p_layouts` | id, nome, JSON do layout, padrão | Janelas, painéis, abas |
+| `_mt5p_drawings` | instance_id?, símbolo, tf, tipo, pontos, estilo | Desenhos por ativo |
+| `_mt5p_alerts` | id, condição, escopo, ação, estado, última disparada | — |
+| Deals e ordens históricas | **Reutilizar o ledger de `trade_analytics`**, acrescentando `instance_id` | Base para Performance e Calendário |
+| Custos | **Estender a fonte de custos existente** (`[STRATEGY]` + especificações do símbolo) com regras por mercado/contrato | Uma fonte (INV-9) |
+
+### 8.1 Retenção do patrimônio
+
+Uma amostra por segundo gera 86.400 linhas por instância por dia (≈ 3–4 MB/dia em SQLite com
+índice). Política proposta, configurável:
+
+| Faixa | Resolução |
+|---|---|
+| Últimos 30 dias | 1 s |
+| 30 dias – 2 anos | 1 min (OHLC) |
+| Mais de 2 anos | 1 h (OHLC) |
+
+Com essa política, uma instância ocupa algo da ordem de 150 MB no primeiro ano. Fora do pregão e
+sem posição, o coletor grava só quando o valor muda (com batimento a cada 60 s) para não acumular
+linhas idênticas. A compactação é idempotente e retomável.
+
+### 8.2 Backup e migração (MP-BKP)
+
+- Exportar: pacote único com as tabelas `_mt5p_*`, ledger, rótulos, carteiras, presets e layouts,
+  com manifesto (versão do schema, contagens, hash). Reaproveita o mecanismo de pacotes de
+  `resources/` e o Drive cifrado existentes.
+- Importar: validar manifesto, mesclar sem duplicar (chaves naturais: `deal ticket + login +
+  servidor`), relatar conflitos.
+
+---
+
+## 9. Arquitetura de informação e telas
+
+### 9.1 Estrutura da janela
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ Barra global: [Instância ● DEMO XP ▾] [Conta] [Período ▾] [Ctrl+K]  [Coletor●] [⚠] [PARAR TUDO] │
+├────┬─────────────────────────────────────────────────────────────────────────┤
+│Nav │ Área de trabalho (abas e painéis acopláveis)                            │
+│    │                                                                         │
+│ ◉  │                                                                         │
+│ ▤  │                                                                         │
+│ ▦  │                                                                         │
+│ …  │                                                                         │
+├────┴─────────────────────────────────────────────────────────────────────────┤
+│ Rodapé: latência MT5 · relógio do servidor · trabalhos em andamento · uso de RAM/CPU do app │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Instância** mostra cor, nome, tipo de conta (DEMO em azul, REAL em vermelho com texto, não só
+  cor), estado da conexão e latência.
+- **Período** global com atalhos (hoje, 7 d, 30 d, mês, ano, tudo, personalizado), aplicado sem
+  botão "Aplicar" quando a consulta for barata; consultas caras mostram progresso.
+- **PARAR TUDO** abre confirmação com escopo (instância/global) e lista o que será feito.
+
+### 9.2 Navegação principal
+
+| Seção | Conteúdo | Origem atual |
+|---|---|---|
+| **Visão geral** | Cockpit: patrimônio do dia, risco ao vivo, posições, robôs ativos, alertas, trabalhos, próximo passo da Jornada | Novo + Minha base |
+| **Operar** | Gráfico + boleta + posições/ordens + trilha de auditoria | Novo (substitui painel MQL5 para uso pelo app) |
+| **Performance** | Analytics da conta e dos robôs (seção 9.5) | Novo + `trade_analytics` |
+| **Calendário** | Resultado por dia/mês/ano, detalhe por robô/ativo | `trade_analytics/calendar` |
+| **Dados** | Ativos, Minha base, extração, atualização, qualidade, ticks, book, exportação, dossiê do instrumento | Abas Ativos e Minha base |
+| **Laboratório** | Séries, relações, padrões, campanhas, heatmaps, comparação, carteira de campeões, curadoria, Ultra, trajetórias | Aba Laboratório + Análise |
+| **Backtests** | Fila, execução Python e Strategy Tester, resultados, comparação, paridade, relatórios | Robôs/Minha base/menus |
+| **Robôs** | Catálogo, detalhe, contrato, pipeline, bateria, presets, demo, controles, monitor | Aba Robôs |
+| **Dossiê** | Narrativa contínua de um ativo ou robô (plano DASH) | `dashboard/` |
+| **Atividade** | Trabalhos, logs, eventos de execução, notificações | Aba Atividade |
+| **Configurações** | Seção 9.12 | `ui/settings.py`, `config.ini` |
+
+### 9.3 Visão geral (cockpit)
+
+Faixas, de cima para baixo: (1) patrimônio do dia por instância com curva de 1 s; (2) cartões de
+risco (perda do dia × limite, exposição, margem livre, distância ao stop global); (3) posições e
+ordens abertas por carteira/robô; (4) robôs: estado, último sinal, resultado do dia; (5) alertas e
+travas disparadas; (6) Jornada do ativo selecionado (Dados → Teste amplo → Resultados → Decidir).
+
+### 9.4 Operar
+
+Layout padrão assimétrico, com painéis redimensionáveis e salváveis:
+
+- **Gráfico (≈ 75–80%)**: barra superior (ativo com busca, TF, quantidade de candles, indicadores,
+  tipo de gráfico, destacar, captura), paleta de estudos (linha, linha horizontal, raio, seta,
+  Fibonacci, caneta, texto, retângulo, medir), canvas com ordens, SL, alvos e posição como linhas
+  interativas; painéis inferiores de indicadores.
+- **Boleta (≈ 20–25%)**: instância (travada à do gráfico), carteira com cor, preset de ordem,
+  lote com validação, SL/TP rápidos (em pontos, preço ou R), botões Comprar, Vender, Zerar,
+  Cancelar pendentes, Inverter (opcional, com confirmação), resumo de risco da ordem em moeda e em
+  % do capital da carteira **antes** do envio.
+- **Faixa inferior**: Posições, Ordens, Intenções (com estado), Histórico do dia, Trilha de
+  auditoria.
+
+### 9.5 Performance
+
+Blocos (ordem sugerida, todos colapsáveis e reordenáveis):
+
+1. Filtros multisseleção: instâncias, carteiras, robôs/magic (rótulo + número), ativos, manual ×
+   automático; seleção rápida e limpeza.
+2. Curva intradiária de 1 s (janela 24 h ou período).
+3. Resultado diário (barras) + distribuição ganho/perda/zero (rosca) + maiores sequências.
+4. Curva consolidada × comparação por robô (alternância), com eixo em moeda e em % do capital.
+5. Cartões: melhor robô, pior robô, abertas, pendentes, resultado do dia, drawdown atual.
+6. Ranking por robô: resultado líquido, bruto, custos, DD, nº trades, acerto, fator de lucro,
+   payoff, expectativa, último trade; colunas escolhíveis, tela cheia, CSV.
+7. Lucro × prejuízo por robô (contribuição).
+8. Matriz estatística (seção 12).
+9. Operações com MFE/MAE, duração, custos, motivo de saída; CSV.
+10. Conferência no formato do relatório do MT5 (seção 12.4).
+
+Cada bloco mostra o recorte efetivo, a amostra e se custos estão incluídos (PLUS-5).
+
+### 9.6 Calendário
+
+Grade mensal e visão anual, navegação por ano, valor e cor por dia (escala divergente com texto,
+não só cor). Clique abre o dia: resultado por robô/ativo, número de execuções, curva do dia e
+operações. Dia de pregão definido pelo calendário do instrumento/servidor (decisão de fuso na
+seção 11.6).
+
+### 9.7 Dados, Laboratório, Backtests e Robôs
+
+Reproduzem as capacidades das abas atuais (matriz da seção 15.2), reorganizadas pelos modos
+já aprovados em [UI-A01](UI_ORGANIZACAO_GRAFICOS_PRIORIDADES.md#2-o-que-entra-agora-no-contexto-das-implementações)
+(Analisar, Compor, Validar e comparar). Requisitos específicos já registrados (F19, F20, UI-A/P,
+LAB-05/06/08/09, DASH) continuam válidos e são atendidos nessas telas, sem renumerar.
+
+### 9.8 Dossiê
+
+Implementa o plano DASH sem alterar seu contrato: página contínua por ativo ou robô, com
+surpresa, contexto, evidência, validação e validade, e exportação HTML reabrível.
+
+### 9.9 Atividade
+
+Trabalhos com progresso e cancelamento, logs filtráveis por módulo e nível, eventos de execução
+por instância, notificações recentes.
+
+### 9.10 Janelas destacadas
+
+Qualquer painel (gráfico, boleta, posições, curva) pode ser destacado para janela própria. Fechar a
+janela devolve o painel à posição de origem. A posição de cada janela é salva no layout, com
+tratamento de monitor desconectado (coordenadas fora da área visível voltam para o monitor
+principal; requisito LAB-10).
+
+### 9.11 Atalhos padrão (configuráveis)
+
+| Atalho | Ação | Contexto |
+|---|---|---|
+| Ctrl+K | Paleta de comandos | Global |
+| Dígitos + Enter | Trocar TF (`5`, `15`, `60`, `D`, `20R` para Renko quando houver) | Gráfico em foco |
+| Shift+clique | Ordem pendente no preço (limit/stop pelo lado do mercado) | Gráfico, modo trading |
+| Botão do meio | Modo cruz com distância em pontos e % | Gráfico |
+| Esc | Sai da ferramenta / cancela digitação | Gráfico |
+| Alt+B / Alt+S | Comprar / Vender a mercado (desligado por padrão; liga por carteira) | Operar |
+| Alt+Z | Zerar posição do ativo | Operar |
+| Ctrl+Shift+K | PARAR TUDO (abre confirmação) | Global |
+| Ctrl+1..9 | Seções da navegação | Global |
+
+### 9.12 Configurações
+
+Seções: **Instâncias** (cadastro, detecção, teste de conexão, coletor por instância), **Robôs e
+Magic** (rótulos), **Custos** (por mercado/contrato), **Carteiras**, **Presets de ordem**,
+**Coletor** (intervalo, pausa global, início com o sistema), **Dados locais** (base, retenção,
+backup/importação, Drive), **Aparência** (tema claro/escuro, escala, densidade, fonte), **Atalhos**,
+**Segurança** (modo um clique, confirmações, contas reais permitidas, limites), **Diagnóstico**
+(`doctor`, versões, logs).
+
+### 9.13 Identidade visual
+
+- Tokens próprios (cor, tipografia, espaçamento, raio, elevação) derivados de
+  `ui/visual_tokens.py`, para manter coerência na transição.
+- Tema escuro e claro desde o início, contraste 4,5:1 para texto e 3:1 para elementos gráficos
+  (mesmos aceites da F17).
+- Cores semânticas: ganho, perda, neutro, alerta, DEMO, REAL. Estado nunca comunicado só por cor.
+- Densidade "confortável" e "compacta". Números em fonte tabular.
+- Animações curtas (≤ 150 ms) e desligáveis; nada que atrase dado.
+
+---
+
+## 10. Catálogo de requisitos funcionais
+
+Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o percurso básico;
+**P3** = experimento. Origem: **R** = referência (vídeo), **A** = MT5X atual, **+** = Plus.
+
+### 10.1 Instâncias (MP-INS)
+
+| ID | Requisito | Pri. | Orig. | Aceite |
+|---|---|---|---|---|
+| MP-INS-01 | Detectar terminais instalados (Windows e prefixos Wine) e sugerir cadastro | P1 | R/A | Lista com caminho, corretora e versão; nada é cadastrado sem confirmação |
+| MP-INS-02 | Cadastrar instância com nome, cor, caminho, prefixo e porta da ponte | P1 | R | Validação de caminho; porta única; edição sem perder histórico |
+| MP-INS-03 | Testar conexão e mostrar conta, servidor, tipo (DEMO/REAL), modo (netting/hedging/exchange) | P1 | + | Dados vindos do terminal, não digitados |
+| MP-INS-04 | Várias instâncias conectadas ao mesmo tempo | P1 | R | Dois terminais lidos em paralelo sem misturar dados (teste com FakeMT5 duplo e Wine real) |
+| MP-INS-05 | Visão consolidada entre instâncias em Performance e Visão geral | P2 | + | Somas apenas na mesma moeda; moedas diferentes ficam separadas ou convertidas com fonte declarada |
+| MP-INS-06 | Boleta e gráfico presos a uma instância, com cor e rótulo visíveis | P1 | + | Impossível enviar para instância diferente da exibida |
+| MP-INS-07 | Ponte Linux por instância (porta/prefixo) | P1 | A | Duas pontes simultâneas no Wine; `doctor` verifica cada uma |
+
+### 10.2 Coletor residente (MP-COL)
+
+| ID | Requisito | Pri. | Orig. | Aceite |
+|---|---|---|---|---|
+| MP-COL-01 | Processo independente da UI, um worker por instância, supervisionado | P1 | R | Fechar a UI não interrompe; worker caído reinicia com recuo exponencial |
+| MP-COL-02 | Amostra de patrimônio com intervalo configurável (1–60 s) | P1 | R | Intervalo efetivo medido e exibido |
+| MP-COL-03 | Pausa global, pausa por instância | P1 | R | Estado persistido; retomada sem duplicar |
+| MP-COL-04 | Início com o sistema opcional (unidade systemd de usuário no Linux, tarefa agendada no Windows) | P2 | R | Desligado por padrão; instalação/remoção pela tela; idempotente |
+| MP-COL-05 | Ingestão incremental de deals e ordens no ledger | P1 | R/A | Sem duplicata por `ticket+login+servidor`; lacuna de conexão recuperada pelo histórico |
+| MP-COL-06 | Compactação e retenção (seção 8.1) | P1 | + | Retomável; consultas antes/depois dão o mesmo resultado na resolução agregada |
+| MP-COL-07 | Saúde: último dado, atraso, erros, uso de RAM/CPU | P1 | + | Visível no rodapé e em Atividade |
+| MP-COL-08 | Respeitar orçamento de recursos (seção 11.3) | P1 | + | Teste de consumo em 8 h com 2 instâncias |
+
+### 10.3 Rótulos, custos e carteiras
+
+| ID | Requisito | Pri. | Orig. | Aceite |
+|---|---|---|---|---|
+| MP-TAG-01 | Listar todo magic com operação registrada, por instância | P1 | R | Inclui magics de terceiros |
+| MP-TAG-02 | Rótulo, cor e notas por magic; busca por texto nos filtros | P1 | R | Filtro mostra `Rótulo (magic)` |
+| MP-TAG-03 | Magics de Experts do catálogo rotulados automaticamente pelo contrato | P2 | A | Sem sobrescrever rótulo manual |
+| MP-CST-01 | Regras de custo por mercado: fixo por contrato, percentual do financeiro, por série contínua ou vencimento | P1 | R | Estende a fonte existente; backtest e analytics leem a mesma regra |
+| MP-CST-02 | Indicar por operação se o custo veio do broker (deal) ou da regra | P1 | + | Coluna de origem; divergência destacada |
+| MP-CAR-01 | Criar carteira: instância, nome, sigla, cor, capital inicial opcional, magic reservado | P1 | R | Magic único verificado |
+| MP-CAR-02 | Retorno em % sobre capital inicial quando informado | P1 | R | Sem capital, só valores em moeda |
+| MP-CAR-03 | Arquivar carteira sem apagar histórico | P2 | + | Histórico consultável |
+| MP-CAR-04 | Limites por carteira (perda diária, lote máximo, stop obrigatório) aplicados no executor | P1 | + | Teste no Strategy Tester e DEMO |
+
+### 10.4 Boleta e execução (MP-BOL)
+
+| ID | Requisito | Pri. | Orig. | Aceite |
+|---|---|---|---|---|
+| MP-BOL-01 | Comprar/Vender a mercado | P1 | R | Intenção → executor → resultado em ≤ orçamento; auditoria completa |
+| MP-BOL-02 | Ordens pendentes limit/stop/stop-limit com validade | P1 | R | Lado do mercado validado |
+| MP-BOL-03 | Zerar posição, símbolo, carteira ou instância | P1 | R | Escopo explícito na confirmação |
+| MP-BOL-04 | Cancelar pendentes por escopo | P1 | R | — |
+| MP-BOL-05 | Notificação do retorno (aceita, recusada com motivo, incerta) | P1 | R | Motivo em português com retcode |
+| MP-BOL-06 | Resumo de risco antes do envio (moeda, % da carteira, distância do stop) | P1 | + | Calculado pelo serviço de risco existente |
+| MP-BOL-07 | Recusar lote incompatível com o preset de pernas | P1 | R | Mensagem com o menor lote viável |
+| MP-BOL-08 | Confirmação explícita na primeira ordem da sessão em conta real por carteira | P1 | R | Só após T8.8 |
+| MP-BOL-09 | Modo um clique desligado por padrão, ligável por carteira | P1 | + | Estado visível na boleta |
+| MP-BOL-10 | Validade curta e idempotência da intenção | P1 | + | Reentrega não duplica (teste de injeção) |
+| MP-BOL-11 | Inverter posição (opcional) | P3 | + | Em netting, uma ordem de 2× com confirmação; em hedging, fechar + abrir |
+
+### 10.5 OCO, BE, trailing e presets de ordem (MP-OCO, MP-POR)
+
+| ID | Requisito | Pri. | Orig. | Aceite |
+|---|---|---|---|---|
+| MP-OCO-01 | Até 5 saídas parciais por percentual; saldo na última | P1 | R | Regra da seção 6.5; testes com `volume_step` 1, 0,01 e 5 |
+| MP-OCO-02 | Stop único ou por perna | P1 | R | — |
+| MP-OCO-03 | BE por perna: gatilho e trava | P1 | R | Executado no MQL5; sobrevive ao fechamento da UI |
+| MP-OCO-04 | Trailing por perna: disparo, distância, passo | P1 | R | Nunca afrouxa SL |
+| MP-OCO-05 | Netting/exchange: ajuste do stop a cada fill de alvo | P1 | + | Depende de E14-SCOPE/EXEC; teste de corrida no Tester |
+| MP-OCO-06 | Proteção posterior: posição sem OCO recebe SL/TP ou plano por arraste ou formulário | P1 | R | — |
+| MP-POR-01 | Biblioteca nomeada de presets de ordem com revisões | P1 | R | Editar cria revisão; ordens antigas apontam a revisão usada |
+| MP-POR-02 | Presets em unidades de pontos, ticks, preço ou R | P2 | + | Conversão pelo dossiê do instrumento |
+| MP-POR-03 | Pré-visualizar o plano no gráfico antes do envio | P2 | + | Linhas fantasmas com volumes |
+
+### 10.6 Gráfico (MP-CHT)
+
+| ID | Requisito | Pri. | Orig. | Aceite |
+|---|---|---|---|---|
+| MP-CHT-01 | Candles, barras e linha; 1.000 candles padrão, ajustável | P1 | R | Orçamento NFR-P2 |
+| MP-CHT-02 | Rolagem para trás carrega histórico da base e do terminal | P1 | + | Sem travar a UI |
+| MP-CHT-03 | Troca de TF por digitação e por menu | P1 | R | Seção 4.5 |
+| MP-CHT-04 | Barra em formação atualizada por tick | P1 | R | Orçamento NFR-P1 |
+| MP-CHT-05 | Renko derivado de ticks | P2 | R/A | Só após contrato T19.41 (box, reversão, seed, gaps) |
+| MP-CHT-06 | Indicadores do registro Python: Bollinger, Keltner, ATR, Donchian, ADX, volume de agressão (quando o feed tiver), e os do catálogo F19 | P1 | R/A | Paridade numérica com o registro e com o MQL5 de referência; CCI só após IND-CCI-01 |
+| MP-CHT-07 | Parâmetros e cores com prévia ao vivo antes de confirmar | P1 | R | — |
+| MP-CHT-08 | Painéis inferiores para osciladores | P1 | + | — |
+| MP-CHT-09 | Destacar o gráfico para janela; voltar ao fechar | P1 | R | Seção 9.10 |
+| MP-CHT-10 | Vários gráficos em grade (2, 4, 6) sincronizáveis por ativo/TF/cruz | P2 | + | — |
+| MP-CHT-11 | Marcas de operações históricas (entrada, saída, motivo) | P1 | + | Da base de deals |
+| MP-CHT-12 | Replay do dia a partir de ticks gravados | P3 | + | Sem enviar ordens no replay |
+| MP-CHT-D-01 | Desenho: linha, horizontal, raio, seta, Fibonacci, caneta, texto, retângulo, régua | P1 | R | Modo contínuo; Esc encerra |
+| MP-CHT-D-02 | Editar cor, espessura, tamanho do texto | P1 | R | — |
+| MP-CHT-D-03 | Limpar todos os estudos (com desfazer) | P1 | R | Ctrl+Z |
+| MP-CHT-D-04 | Modo cruz com distância em pontos e % | P1 | R | — |
+| MP-CHT-D-05 | Desenhos persistidos por ativo e opcionalmente por TF | P1 | + | `_mt5p_drawings` |
+| MP-CHT-T-01 | Ordens, SL, alvos e posição como linhas interativas | P1 | R | Estado observado; pendente diferenciado de confirmado |
+| MP-CHT-T-02 | Shift+clique cria pendente no preço | P1 | R | Tipo inferido e mostrado antes de confirmar |
+| MP-CHT-T-03 | Arrastar linha para modificar | P1 | R | Intenção `modify`; linha volta se recusada |
+| MP-CHT-T-04 | Arraste imediato com fantasma e *snap* ao tick | P1 | + | Seção 4.5 |
+| MP-CHT-T-05 | Arrastar da linha da posição para criar SL/TP | P1 | R | Lado define SL ou TP |
+
+### 10.7 Performance, calendário e auditoria
+
+| ID | Requisito | Pri. | Orig. | Aceite |
+|---|---|---|---|---|
+| MP-PERF-01 | Curva intradiária de 1 s, janela 24 h ou período | P1 | R | Amostras do coletor; lacunas visíveis |
+| MP-PERF-02 | Consolidada × comparação por robô | P1 | R | Curvas por magic somam a consolidada (teste) |
+| MP-PERF-03 | Resultado diário, distribuição ganho/perda/zero, sequências | P1 | R | Definições da seção 12 |
+| MP-PERF-04 | Cartões ao vivo | P1 | R | Atualização ≤ 1 s |
+| MP-PERF-05 | Ranking com colunas escolhíveis, tela cheia e CSV | P1 | R | CSV com cabeçalho e unidade |
+| MP-PERF-06 | Lucro × prejuízo e matriz estatística | P1 | R | Seção 12 |
+| MP-PERF-07 | Operações com MFE/MAE, duração, custos, motivo | P1 | R/A | Fonte e resolução do MFE/MAE declaradas (tick, M1) |
+| MP-PERF-08 | Conferência no formato do relatório do MT5 | P1 | R | Seção 12.4 |
+| MP-PERF-09 | Manual × automático separados | P1 | + | Por magic |
+| MP-CAL-01 | Calendário mensal e anual com navegação por ano | P1 | R | — |
+| MP-CAL-02 | Detalhe do dia por robô e ativo | P1 | R | — |
+| MP-AUD-01 | Trilha de auditoria por intenção | P1 | + | Todos os eventos da seção 6.4 |
+| MP-AUD-02 | Divergência projeção × MT5 com causa | P2 | A | Regra INV-4 |
+
+### 10.8 Paridade com o app atual (MP-PAR)
+
+| ID | Requisito | Pri. | Aceite |
+|---|---|---|---|
+| MP-PAR-01 | Dados: extrair, atualizar, ticks, book, qualidade, resample, exportar, dossiê | P1 | Matriz 15.2 |
+| MP-PAR-02 | Jornada do ativo | P1 | Quatro passos com próximo passo destacado |
+| MP-PAR-03 | Análise e Laboratório | P1 | Matriz 15.2 |
+| MP-PAR-04 | Backtests Python e Strategy Tester, campanhas, retomada por checkpoint | P1 | Matriz 15.2 |
+| MP-PAR-05 | Robôs: catálogo, importação, contrato, pipeline, bateria, presets, demo, monitor, controles | P1 | Matriz 15.2 |
+| MP-PAR-06 | Recursos: Drive, backup, armazenamento, higiene | P1 | Matriz 15.2 |
+| MP-PAR-07 | Atividade e notificações | P1 | Matriz 15.2 |
+| MP-PAR-08 | Dossiê (DASH) | P2 | Aceites do plano DASH |
+| MP-PAR-09 | Configurador guiado de presets (LAB-09) | P2 | Aceites LAB-09 |
+
+### 10.9 Plus transversal
+
+| ID | Requisito | Pri. | Aceite |
+|---|---|---|---|
+| MP-RSK-01 | Painel de risco ao vivo (PLUS-2) | P1 | Valores vindos da Safety/serviço de risco |
+| MP-LAY-01 | Layouts salvos e restaurados (PLUS-6) | P1 | Restaura janelas, painéis, abas e filtros |
+| MP-CMD-01 | Paleta de comandos (PLUS-7) | P2 | Todas as navegações e ações seguras |
+| MP-ALR-01 | Alertas com notificação do sistema (PLUS-8) | P2 | Disparo ≤ 1 s após a condição |
+| MP-JRN-01 | Notas e etiquetas por operação (PLUS-9) | P2 | — |
+| MP-KIL-01 | PARAR TUDO global e por instância (PLUS-12) | P1 | Aplica sem a UI depender do executor responder |
+
+---
+
+## 11. Requisitos não funcionais e orçamentos
+
+Os números abaixo são metas a medir nos spikes e confirmar no aceite. Medição no host Jupiter
+(Linux, MT5 no Wine) e em um Windows real; cada resultado registra host, carga e versão.
+
+### 11.1 Desempenho e latência
+
+| ID | Métrica | Meta (p95) | Limite (p99) |
+|---|---|---|---|
+| NFR-P1 | Tick no terminal → pixel no gráfico | 100 ms | 250 ms |
+| NFR-P2 | Pan/zoom com 5.000 candles e 3 indicadores | 60 fps | ≥ 45 fps |
+| NFR-P3 | Troca de TF com dados em cache | 150 ms | 300 ms |
+| NFR-P4 | Clique em Comprar → intenção entregue ao executor | 100 ms | 200 ms |
+| NFR-P5 | Intenção entregue → `order.sent` | 50 ms + ciclo do timer | 150 ms |
+| NFR-P6 | Refiltrar Performance com 50 robôs × 10.000 trades | 300 ms | 800 ms |
+| NFR-P7 | Abrir o app até cockpit utilizável (API já ativa) | 1,5 s | 3 s |
+| NFR-P8 | Curva de 1 s de 30 dias (2,6 M pontos) visível | 500 ms (com redução LTTB no servidor) | 1 s |
+| NFR-P9 | Tabelas com 100.000 linhas roláveis | 60 fps (virtualização) | — |
+
+### 11.2 Confiabilidade
+
+- Nenhuma intenção perdida ou duplicada (teste de injeção de falha: queda da API, do terminal, da
+  rede da corretora, reinício do executor).
+- Coletor reinicia sozinho; lacunas de amostra são registradas, nunca interpoladas como dado.
+- UI tolera desconexão: indica estado "desatualizado" com idade do dado.
+- Gravação em SQLite com WAL; escritor único por base; leituras concorrentes.
+
+### 11.3 Recursos do host
+
+Conforme a política de recursos do projeto e do host:
+
+| Processo | RAM alvo | CPU ocioso |
+|---|---|---|
+| Frontend + shell | ≤ 500 MB | < 2% |
+| API | ≤ 400 MB (sem trabalhos pesados) | < 2% |
+| Coletor (por instância) | ≤ 120 MB | < 1% |
+
+Trabalhos pesados (backtests, campanhas) continuam no runner existente, que regula concorrência
+por CPU e memória (`[ROBOTS] batch_max_*`). O app mostra o próprio consumo no rodapé.
+
+### 11.4 Segurança
+
+- API só em `127.0.0.1`, chave aleatória por sessão, verificação de `Host` e `Origin` (mesmas
+  regras do painel vivo, cobertas por teste).
+- Comandos por catálogo fechado e parâmetros validados contra base/catálogo (padrão do painel
+  vivo); nada de caminho de arquivo livre nem texto interpretado.
+- Ações destrutivas ou de conta (zerar, PARAR TUDO, liberar REAL) exigem confirmação explícita
+  (HTTP 428 + reenvio confirmado).
+- Envelope de intenção com HMAC por instância; chave fora do Git.
+- Logs sem segredo e sem a chave de sessão (o painel já não grava URLs).
+- Frontend com CSP restritiva, sem scripts remotos em execução.
+
+### 11.5 Acessibilidade e ergonomia
+
+Contraste da F17, foco visível, navegação por teclado em toda tela, rótulos para leitor de tela nos
+controles, estados nunca só por cor, escala de fonte, testes em 1280×800 (handheld) e monitor
+amplo, DPI alto (LAB-10).
+
+### 11.6 Tempo, fuso e números
+
+- Três relógios explícitos: servidor (corretora), local e UTC. Gráfico e calendário em horário do
+  servidor por padrão; base em `time_basis` configurado. O relógio usado aparece no eixo.
+- "Dia" do calendário = sessão de negociação do instrumento (dossiê), não meia-noite local.
+- Formatos pt-BR (vírgula decimal, R$), com moeda da conta em cada valor monetário.
+
+### 11.7 Observabilidade
+
+Logs estruturados (JSON) por componente, com `instance_id`, `intent_id`, `job_id`; métricas
+internas (latências NFR-P1/P4/P5, filas, quedas de WebSocket); tela de diagnóstico.
+
+### 11.8 Manutenibilidade
+
+Contratos da API tipados no servidor (Pydantic) e tipos TypeScript gerados a partir do esquema
+OpenAPI, verificados no CI (sem divergência manual). Componentes de UI documentados com exemplos.
+
+---
+
+## 12. Definições de métricas
+
+Todas calculadas nos serviços existentes (`trade_analytics/stats.py`, `profit_factor.py`), por
+operação fechada, com custos incluídos e explicitados. Uma "operação" segue a definição de ciclo
+do ledger (entrada até zerar), corrigida por E14-CALC-01.
+
+| Métrica | Definição |
+|---|---|
+| Resultado bruto | Σ lucro das operações sem comissão, taxa e swap |
+| Resultado líquido | Σ (lucro + swap − comissão − taxa) |
+| Taxa de acerto | ganhadoras / (ganhadoras + perdedoras); zeradas (|líquido| < 1 tick de valor) contadas à parte |
+| Fator de lucro | Σ ganhos líquidos / |Σ perdas líquidas|; indefinido sem perdas (exibir "—", não ∞) |
+| Payoff | média de ganho / |média de perda| |
+| Expectativa | resultado líquido / nº de operações |
+| Drawdown topo a fundo | maior queda da curva de patrimônio (amostras do coletor) desde o topo anterior |
+| Drawdown trade a trade | maior queda da curva de resultado acumulado por operação fechada |
+| Tempo médio posicionado | média de (saída − entrada) para ganhadoras, perdedoras e total |
+| Exposição de tempo | tempo com posição aberta / tempo de pregão do período |
+| Maiores sequências | maior número consecutivo de ganhadoras e de perdedoras |
+| MFE / MAE | maior excursão favorável e adversa durante a operação, com fonte (tick ou M1) declarada |
+
+### 12.1 Consolidação
+
+Curva consolidada = soma das curvas por magic **na mesma moeda**. Instâncias com moedas distintas
+não se somam sem conversão declarada (fonte e horário da taxa).
+
+### 12.2 Capital e percentuais
+
+Percentuais só com capital inicial informado (carteira) ou saldo de referência explícito.
+
+### 12.3 Amostra
+
+Métricas com menos operações que o mínimo configurado recebem selo "amostra insuficiente"
+(regra existente do Laboratório).
+
+### 12.4 Conferência com o MT5
+
+Quadro com os mesmos rótulos do relatório nativo (resultado, fator de lucro, nº de negociações,
+ganhos/perdas, maiores, médias, sequências). Cada linha mostra valor MT5 Plus, valor do relatório
+MT5 importado ou lido do terminal, e diferença. Diferença ≠ 0 exige causa medida (INV-4).
+
+---
+
+## 13. Stack tecnológica e decisões de arquitetura
+
+Cada decisão abaixo vira um registro (ADR) no próprio documento ou em seção dedicada do plano,
+com critério, spike e resultado medido.
+
+### 13.1 Recomendação
+
+| Camada | Escolha recomendada | Alternativas | Critério de decisão |
+|---|---|---|---|
+| Frontend | **TypeScript + React + Vite** | Svelte, Solid | Ecossistema de gráficos, tabelas e acoplamento; manutenção por agentes |
+| Estado | **Zustand** (tela) + **TanStack Query** (dados do servidor) | Redux Toolkit | Simplicidade, assinaturas granulares |
+| Gráfico de preço | **TradingView Lightweight Charts v5** (Apache-2.0, exige atribuição) com primitivas próprias para ordens e desenhos | KLineChart (Apache-2.0, desenhos prontos) | Spike S2: fps, primitivas de arraste, desenho |
+| Gráficos analíticos | **Apache ECharts** (barras, rosca, calendário, curvas com LTTB) | uPlot para séries muito densas | NFR-P8 |
+| Tabelas | **TanStack Table + TanStack Virtual** | AG Grid Community | NFR-P9, colunas escolhíveis, CSV |
+| Layout acoplável | **Dockview** ou FlexLayout | golden-layout | Destacar/reacoplar, salvar layout |
+| Componentes base | Radix UI (acessível) + CSS próprio com tokens | MUI, Mantine | Acessibilidade, identidade própria |
+| Shell desktop | **Decidir no spike S1** entre **Tauri 2** e **Electron** | PySide6 + QtWebEngine | Ver 13.2 |
+| API | **FastAPI + Uvicorn** (ASGI, WebSocket, Pydantic) | Flask + flask-sock; Starlette pura | WebSocket nativo, contratos tipados, OpenAPI |
+| Tipos | `openapi-typescript` no build | — | Sem tipos à mão |
+| Executor | **MQL5** em HADOUKEN, sobre Safety | — | INV-1 |
+| Testes frontend | Vitest, Testing Library, Playwright (E2E e componente), axe | — | — |
+
+### 13.2 Shell desktop (spike S1)
+
+| Critério | Tauri 2 | Electron |
+|---|---|---|
+| Renderização no Linux | WebKitGTK (desempenho de canvas/WebGL varia por versão e GPU) | Chromium embutido, previsível |
+| Renderização no Windows | WebView2 (Chromium) | Chromium |
+| RAM típica | Menor | Maior (≈ 150–300 MB a mais) |
+| Janelas múltiplas, bandeja, atalhos globais | Sim | Sim |
+| Toolchain | Rust (rustup, cargo) | Node |
+| Tamanho dos downloads de toolchain | Rust > 70 MB (download manual pela política) | Binário Electron ≈ 100 MB (download manual pela política) |
+
+**Medir no Jupiter:** NFR-P1, P2, P8 e P9 com o mesmo frontend nas duas cascas, RAM em 1 h e
+estabilidade com dois monitores. Escolher a de melhor resultado dentro dos orçamentos; empate
+favorece Tauri pelo consumo. O frontend fica independente da casca (só fala HTTP/WS com a API),
+então a casca pode ser trocada sem reescrever telas. Na F0, o frontend roda também no navegador
+do sistema apontando para a API, o que permite desenvolver antes da decisão.
+
+### 13.3 Por que não continuar no Tkinter ou ir para Qt
+
+- Tkinter não tem aceleração de renderização para gráficos de preço com dezenas de milhares de
+  pontos e arraste interativo; Matplotlib não é motor de tempo real.
+- PySide6/Qt resolveria desempenho, mas o ecossistema de gráficos financeiros interativos,
+  tabelas virtualizadas e layouts acopláveis é mais maduro na web, e o projeto já tem painéis HTML
+  e servidor local com o modelo de segurança pronto. Qt fica como alternativa registrada.
+
+### 13.4 Dependências novas
+
+- Python (`requirements.txt`, só quando o código usar): `fastapi`, `uvicorn`, `pydantic` (já
+  transitiva), `websockets` ou `uvicorn[standard]`. Flask permanece até a consolidação (15.3).
+- Frontend: lockfile próprio do gerenciador escolhido (pnpm recomendado) na pasta do frontend.
+- **Downloads acima de 70 MB** (Node, Rust ou Electron, caches de pacotes) seguem a regra manual da
+  coleção: origem, versão, tamanho, hash e destino registrados antes; executados pelo proprietário.
+- Nada instalado globalmente; toolchains em local gerenciado do projeto ou do usuário, registrados.
+
+---
+
+## 14. Estrutura no repositório
+
+Proposta mínima, a confirmar na F0 e registrar no README:
+
+| Caminho | Conteúdo |
+|---|---|
+| `mt5_extracao/api/` | Aplicação FastAPI: rotas por domínio, WebSocket, sessão, esquemas Pydantic |
+| `mt5_extracao/collector/` | Coletor residente: supervisor, worker por instância, compactação |
+| `mt5_extracao/execution_intents/` | Jornal de intenções, envelope, canal, reconciliação (sem `order_send`) |
+| `frontend/` | Aplicação TypeScript (Vite), com `src/`, testes e lockfile |
+| `desktop/` | Casca escolhida (Tauri ou Electron) e empacotamento |
+| `repos/hadouken/Experts/HADOUKEN/MT5Plus/` | Executor MQL5 e includes de pernas, no repositório HADOUKEN |
+| `docs/propostas/MT5_PLUS_ESPECIFICACAO.md` | Este documento |
+
+Regras: `tkinter` continua proibido no núcleo; `api/` e `collector/` não importam `ui/`;
+`MetaTrader5` só via `mt5_backend.py`. Builds do frontend (`frontend/dist`, `node_modules`) e da
+casca ficam fora do Git.
+
+**Nome do produto.** "MT5 Plus" no app, launcher, atalho e documentação. Renomear o pacote Python
+(`mt5_extracao`), o comando `mt5x` ou o repositório GitHub é mudança de contrato público com custo
+alto e fica para decisão própria (D5).
+
+---
+
+## 15. Migração a partir do Tkinter
+
+### 15.1 Estratégia
+
+Substituição gradual (*strangler*): o Tkinter continua sendo a interface oficial até cada área
+atingir paridade comprovada no MT5 Plus. As duas interfaces usam os mesmos serviços e a mesma base;
+nenhuma lógica é copiada. Durante a convivência, o launcher oferece as duas, com o MT5 Plus marcado
+como prévia.
+
+### 15.2 Matriz de paridade (a preencher na F0)
+
+Cada linha é uma ação alcançável hoje. Colunas: ação, módulo Tk atual, serviço chamado, rota da API,
+tela MT5 Plus, teste E2E, estado. Fontes do levantamento: `ui_manager.py` (abas Ativos e Atividade,
+menus), `ui/*.py` (cerca de 40 módulos), comandos interativos da CLI, ações do painel vivo
+(`robots/panel_server.py: ACTIONS`) e seções do Dashboard. A F0 gera a lista automaticamente
+(varredura de callbacks e de `ACTIONS`) e a completa à mão.
+
+### 15.3 Consolidação de servidores locais
+
+| Hoje | Destino | Critério de remoção |
+|---|---|---|
+| `robots/panel_server.py` (painel vivo, stdlib) | Rotas de ação da API com o mesmo catálogo fechado | Todas as ações com teste equivalente na API |
+| `dashboard/server.py` (Flask, somente leitura) | Seção Dossiê da API/frontend | Aceites DASH atendidos |
+| Templates HTML/JS dos painéis | Telas do frontend | Paridade visual e funcional |
+
+A remoção segue a regra de compatibilidade: motivo, comportamento e critério documentados; até lá,
+os servidores antigos continuam funcionando.
+
+### 15.4 Desativação do Tkinter
+
+Só com: matriz 100% verde, uso do MT5 Plus como interface principal por período definido pelo
+proprietário, Windows real validado e decisão explícita (D9). Até lá, mudanças nos serviços
+continuam testadas pelos dois clientes.
+
+---
+
+## 16. Fases, entregas e aceites
+
+Cada fase é dividida em PRs pequenos (uma tarefa por PR, regra do projeto). Ordem condicionada à
+fila P0 (D1).
+
+| Fase | Entrega | Depende de | Aceite |
+|---|---|---|---|
+| **F0 · Fundação e decisões** | ADRs; spikes S1 (casca), S2 (gráfico), S3 (canal de comandos), S4 (Serviço MQL5 pode operar?), S5 (duas pontes no Wine); matriz de paridade; esqueleto de `api/` com sessão e saúde; frontend mínimo no navegador | — | Relatório de spikes com números medidos no Jupiter; decisões registradas; nenhuma mudança de comportamento do app atual |
+| **F1 · API de leitura e streaming** | Rotas de instâncias, símbolos, barras, ticks, conta, posições, ordens, deals, robôs, resultados do Laboratório; WebSocket com tópicos; tipos gerados | F0 | Testes de contrato; NFR-P1 no navegador com FakeMT5 e com Wine real |
+| **F2 · Casca, design system e cockpit** | Casca escolhida, tokens, componentes, navegação, barra global, Visão geral, Atividade, Configurações básicas | F1 | Acessibilidade (axe sem violações sérias), temas, 1280×800, layouts salvos |
+| **F3 · Coletor e multi-instância** | MP-INS, MP-COL, retenção, backup/importação | F1 | 8 h com 2 instâncias dentro do orçamento; reinícios sem perda; pacote importado igual ao exportado |
+| **F4 · Performance e Calendário** | MP-PERF, MP-CAL, MP-TAG, MP-CST, conferência MT5 | F3, E14-CALC-01, E14-METRIC-01 | Conferência com relatório MT5 sem diferença não explicada em conta DEMO com operações reais de teste |
+| **F5 · Gráfico** | MP-CHT (sem trading), indicadores do registro, desenhos, destacar, grade | F1 | NFR-P2/P3; paridade de indicadores; IND-CCI-01 antes do CCI |
+| **F6 · Executor e boleta (DEMO)** | Executor MQL5, jornal de intenções, canal, MP-BOL-01..10, MP-AUD, MP-KIL, carteiras | F3, F5, Safety qualificada para o modo da conta | Strategy Tester com intenções simuladas; DEMO com injeção de falhas; zero duplicata; NFR-P4/P5 |
+| **F7 · OCO, BE, trailing e chart trading** | MP-OCO, MP-POR, MP-CHT-T | F6, E14-SCOPE-01, E14-EXEC-01 (netting) | Testes de corrida no Tester; DEMO hedging e netting; proteções seguem com UI fechada |
+| **F8 · Paridade do Laboratório, Backtests e Robôs** | MP-PAR-01..09 | F2 | Matriz de paridade verde nessas áreas |
+| **F9 · Conta real, endurecimento e decisão sobre o Tkinter** | Gates T8.8 na boleta, Windows real, desempenho final, desativação proposta | F4–F8, período DEMO definido | Checklist T8.8; aceite Windows; decisão D9 |
+
+Paralelismo possível (sem conflito de arquivos): F4 e F5 depois de F3/F1; F8 a partir de F2.
+Cada fase atualiza o [plano de trabalho](../PLANO_DE_TRABALHO.md) e a continuidade quando for
+iniciada; este documento não altera o painel de status.
+
+---
+
+## 17. Estratégia de verificação
+
+| Nível | O que cobre | Ferramenta |
+|---|---|---|
+| Unidade Python | Serviços novos, envelope, jornal, distribuição de pernas, retenção | pytest, `FakeMT5` |
+| Contrato | Esquemas da API, tipos gerados sem divergência, versões do envelope | pytest + verificação no CI |
+| Unidade frontend | Componentes, formatação, estado | Vitest, Testing Library |
+| E2E sem MT5 | Fluxos completos com API + FakeMT5 + executor simulado | Playwright |
+| Executor MQL5 | Intenções, pernas, BE, trailing, corrida netting, reinício | Strategy Tester (visual e não visual), Expert de sonda como os `Ultra*Probe` existentes |
+| DEMO | Ordens reais em conta demo, injeção de falha (matar API, terminal, desconectar rede) | Sessão de teste própria, nunca conta real |
+| Desempenho | NFR-P1..P9 | Scripts de medição registrados em `scripts/`, com host e carga |
+| Acessibilidade | Contraste, teclado, leitor de tela | axe, revisão manual |
+| Plataforma | Linux (Wine) e Windows real | Checklist de `docs/validacao_instaladores.md` |
+
+Regras do projeto valem: teste para todo comportamento novo; nenhum teste exige o MT5 real;
+nenhum gate é afrouxado; níveis de evidência (mock, Tester, DEMO, Windows) registrados
+separadamente; suítes pesadas em sequência, respeitando os recursos do host.
+
+---
+
+## 18. Riscos
+
+| Risco | Impacto | Mitigação |
+|---|---|---|
+| Netting/exchange sem qualificação na Safety | Boleta inutilizável em B3 | Dependência explícita de E14-SCOPE/EXEC antes da F7; DEMO hedging primeiro |
+| Latência da ponte RPyC no Wine | NFR-P1 não atingido | Spike S5; conflação; leitura em lote; se necessário, eventos de tick pelo executor |
+| WebKitGTK lento no Linux | Gráfico travando | Spike S1 com alternativa Electron |
+| Serviço MQL5 sem permissão de operar | Executor precisa de gráfico | Spike S4; alternativa: Expert num gráfico dedicado (prática atual do `live.py`) |
+| Escopo grande competindo com P0 | Atraso das correções | D1; fases F0–F2 são leitura e não tocam cálculos |
+| Downloads grandes de toolchain | Bloqueio de ambiente | Plano de download manual na F0 |
+| Duas UIs divergindo | Comportamentos diferentes | Serviços únicos; testes por serviço; matriz de paridade |
+| Crescimento da base com 1 s | Disco e lentidão | Retenção 8.1, rollups, índices |
+| Corrida de arraste × fill | Ordem modificada após execução | Intenção `modify` com versão da ordem; executor recusa versão vencida |
+| Fuso/sessão errados no calendário | Resultado diário errado | Dossiê do instrumento; testes com sessões que cruzam meia-noite |
+| Uso acidental em conta real | Perda financeira | INV-5, cor/rótulo REAL, confirmações, T8.8 |
+
+---
+
+## 19. Decisões pendentes do proprietário
+
+| ID | Decisão | Recomendação |
+|---|---|---|
+| D1 | Posição do MT5 Plus em relação à fila P0 | F0–F3 podem seguir em paralelo por serem leitura e infraestrutura; F4 em diante espera E14-CALC/METRIC; F6–F7 esperam E14-SCOPE/EXEC |
+| D2 | Manter "o Python nunca envia ordens" | Manter; executor MQL5 sobre Safety |
+| D3 | Conta real pela boleta | Só após T8.8, com período DEMO mínimo definido pelo proprietário |
+| D4 | Casca desktop | Decidir pelo spike S1; frontend independente da casca |
+| D5 | Renomear pacote, comando e repositório | Não renomear agora; "MT5 Plus" como nome do produto |
+| D6 | Acesso fora do computador (celular, rede local) | Não; somente loopback |
+| D7 | Coletor iniciando com o sistema | Opcional, desligado por padrão, ligado pela tela |
+| D8 | Licenciamento | Fora do escopo |
+| D9 | Quando desativar o Tkinter | Após matriz verde, Windows real e período de uso definido |
+| D10 | Período padrão do gráfico e do coletor | 1.000 candles; amostra de 1 s com retenção da seção 8.1 |
+
+---
+
+## 20. Glossário
+
+| Termo | Significado |
+|---|---|
+| Instância | Um terminal MT5 instalado (uma corretora/conta) cadastrado no MT5 Plus |
+| Carteira | Agrupamento operacional de ordens manuais com magic próprio, cor e capital opcional |
+| Intenção | Pedido de ação gravado pelo MT5 Plus e executado pelo executor MQL5 |
+| Executor | Programa MQL5 que lê intenções, aplica a Safety, envia e gere ordens |
+| Perna | Uma das saídas parciais de um plano OCO, com alvo, BE e trailing próprios |
+| Coletor | Processo residente que lê as instâncias e grava patrimônio, deals e eventos |
+| MFE / MAE | Maior excursão favorável / adversa durante a operação |
+| Procura / validação / reserva | Fases da regra de integridade para escolher e confirmar estratégias |
+| Paridade | Mesma capacidade alcançável na interface nova, com teste |

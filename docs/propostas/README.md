@@ -8,6 +8,17 @@ Objetivo: evoluir o HADOUKEN (robôs MQL5) e o mt5x (dados, pesquisa e validaç�
 modular de pesquisa, desenvolvimento, validação e operação de robôs, **sem mudar o comportamento atual** enquanto
 cada passo não for validado.
 
+## Extensão — MT5 Plus, centro de controle (07/12/2026)
+
+Especificação da reformulação da interface em um centro de controle único:
+[MT5_PLUS_ESPECIFICACAO](MT5_PLUS_ESPECIFICACAO.md). Realiza o marco já
+registrado de avaliação da arquitetura gráfica (LAB-10, LAB-05/06), com o
+configurador guiado (LAB-09) e o dashboard consolidado (DASH). Inclui lacunas
+frente a uma referência pública, arquitetura, contrato de execução por
+executor MQL5 sobre a Safety, requisitos `MP-*`, orçamentos, fases F0–F9 e
+decisões pendentes D1–D10. Só documentação; a fila P0 de 13/11/2026 continua
+na frente quando compartilhar arquivo ou resultado.
+
 ## Extensão Fase 18 — relações e aderência dos setups
 
 Planejada a pedido do dono em 2026-10-15: indicadores entre si, com movimentos futuros e com ganhos/perdas dos
