@@ -27,20 +27,21 @@ nem identidade visual daquele produto; usa a própria identidade e os contratos 
 5. [Arquitetura alvo](#5-arquitetura-alvo)
 6. [Contrato de execução: planos de posição](#6-contrato-de-execução-planos-de-posição)
 7. [Extensibilidade: manifesto de capacidades](#7-extensibilidade-manifesto-de-capacidades)
-8. [Fluxo de dados em tempo real](#8-fluxo-de-dados-em-tempo-real)
-9. [Modelo de dados](#9-modelo-de-dados)
-10. [Arquitetura de informação e telas](#10-arquitetura-de-informação-e-telas)
-11. [Catálogo de requisitos funcionais](#11-catálogo-de-requisitos-funcionais)
-12. [Requisitos não funcionais e orçamentos](#12-requisitos-não-funcionais-e-orçamentos)
-13. [Definições de métricas](#13-definições-de-métricas)
-14. [Stack tecnológica e decisões de arquitetura](#14-stack-tecnológica-e-decisões-de-arquitetura)
-15. [Estrutura no repositório](#15-estrutura-no-repositório)
-16. [Migração a partir do Tkinter](#16-migração-a-partir-do-tkinter)
-17. [Fases, entregas e aceites](#17-fases-entregas-e-aceites)
-18. [Estratégia de verificação](#18-estratégia-de-verificação)
-19. [Riscos](#19-riscos)
-20. [Decisões pendentes do proprietário](#20-decisões-pendentes-do-proprietário)
-21. [Glossário](#21-glossário)
+8. [Operação dos robôs](#8-operação-dos-robôs)
+9. [Fluxo de dados em tempo real](#9-fluxo-de-dados-em-tempo-real)
+10. [Modelo de dados](#10-modelo-de-dados)
+11. [Arquitetura de informação e telas](#11-arquitetura-de-informação-e-telas)
+12. [Catálogo de requisitos funcionais](#12-catálogo-de-requisitos-funcionais)
+13. [Requisitos não funcionais e orçamentos](#13-requisitos-não-funcionais-e-orçamentos)
+14. [Definições de métricas](#14-definições-de-métricas)
+15. [Stack tecnológica e decisões de arquitetura](#15-stack-tecnológica-e-decisões-de-arquitetura)
+16. [Estrutura no repositório](#16-estrutura-no-repositório)
+17. [Migração a partir do Tkinter](#17-migração-a-partir-do-tkinter)
+18. [Fases, entregas e aceites](#18-fases-entregas-e-aceites)
+19. [Estratégia de verificação](#19-estratégia-de-verificação)
+20. [Riscos](#20-riscos)
+21. [Decisões pendentes do proprietário](#21-decisões-pendentes-do-proprietário)
+22. [Glossário](#22-glossário)
 
 ---
 
@@ -60,12 +61,13 @@ conta em tempo real, gráfico interativo e gestão de várias instâncias do MT5
 
 | ID | Objetivo | Medida de sucesso |
 |---|---|---|
-| OBJ-1 | Paridade funcional | Toda ação alcançável hoje no Tkinter, na CLI de uso interativo e nos painéis HTML tem caminho no MT5 Plus (matriz da seção 16.2 100% verde) |
-| OBJ-2 | Fluidez | Orçamentos da seção 12.1 atendidos no host Jupiter e em um Windows real |
+| OBJ-1 | Paridade funcional | Toda ação alcançável hoje no Tkinter, na CLI de uso interativo e nos painéis HTML tem caminho no MT5 Plus (matriz da seção 17.2 100% verde) |
+| OBJ-2 | Fluidez | Orçamentos da seção 13.1 atendidos no host Jupiter e em um Windows real |
 | OBJ-3 | Operar com segurança | Ordens manuais passam pelo mesmo executor com Safety dos Experts, com intenção durável, auditoria e reconciliação; zero ordem enviada sem trava |
-| OBJ-4 | Números fiéis | Resultado, custos e métricas da tela batem com o histórico do MT5 (conferência da seção 13.4) |
+| OBJ-4 | Números fiéis | Resultado, custos e métricas da tela batem com o histórico do MT5 (conferência da seção 14.4) |
 | OBJ-5 | Um só lugar | Laboratório, backtests, robôs, dados, operação e analytics acessíveis no mesmo app, com contexto compartilhado (instância, ativo, período, carteira) |
 | OBJ-6 | Extensível | Método novo (gradiente, saída, filtro, agente) entra pelo manifesto sem tela nova nem mudança do contrato do executor (seção 7), verificado no CI |
+| OBJ-7 | Robôs sob controle | Iniciar, pausar, zerar, parar e acompanhar cada robô de cada instância pelo MT5 Plus, sem reiniciar o terminal e com as travas existentes (seção 8) |
 
 ### 1.2 Fora do escopo
 
@@ -124,7 +126,7 @@ requisito deste documento.
 | INV-7 | Segredos só no `.env` | Nenhuma senha na API, nos logs ou no frontend |
 | INV-8 | Windows e Linux de primeira classe | Toda fase valida Linux (Wine) e registra a pendência Windows real |
 | INV-9 | Uma fonte de verdade por cálculo | O frontend não recalcula indicadores, métricas ou custos; recebe valores dos serviços |
-| INV-10 | Recursos do host | Coletor, API e app respeitam orçamento de RAM/CPU (seção 12.3) |
+| INV-10 | Recursos do host | Coletor, API e app respeitam orçamento de RAM/CPU (seção 13.3) |
 
 ---
 
@@ -152,7 +154,7 @@ real; **Falta** = capacidade nova. "Ref." aponta a seção da transcrição do v
 | Carteiras por instância (nome, cor, capital inicial) | §2, 17:17 | **Falta** para operação manual; carteira de campeões existe no Laboratório | Carteira operacional com magic próprio (MP-CAR). Não confundir com a carteira de campeões |
 | Carimbo na ordem (magic + comentário) | §2, 19:29 | **Tem** o padrão nos Experts | Executor manual usa faixa de magic reservada e comentário `MT5P:<carteira>` (seção 6.6) |
 | Biblioteca de presets OCO/BE/trailing | §2, 21:38 | **Falta** para ordens manuais; presets de Expert existem | Presets de plano de posição, de qualquer método, separados dos presets de estratégia (MP-POR) |
-| Configurações em seções | §2, 15:13 | **Parcial** (`ui/settings.py`) | Tela de Configurações com seções da seção 10.12 |
+| Configurações em seções | §2, 15:13 | **Parcial** (`ui/settings.py`) | Tela de Configurações com seções da seção 11.12 |
 
 ### 4.3 Execução
 
@@ -284,7 +286,7 @@ graph LR
    só pelo executor.
 4. **Estado observado vence estado presumido.** A tela mostra o que o MT5 confirmou; intenções
    pendentes aparecem como pendentes.
-5. **Um servidor local.** A API absorve o Dashboard Flask e o painel vivo (seção 16.3); nada de três
+5. **Um servidor local.** A API absorve o Dashboard Flask e o painel vivo (seção 17.3); nada de três
    servidores concorrentes.
 
 ---
@@ -351,6 +353,7 @@ envelope; o que muda é o método declarado e as pernas.
 | `cancel_all` | escopo: símbolo, carteira, instância |
 | `kill` | instância ou global (grava o PARAR TUDO existente e cancela pendentes do escopo) |
 | `attach_protection` | posição sem plano: cria SL/TP ou adota um plano de saída |
+| `robot.*` | start, pause, resume, flatten, stop, kill, status de uma implantação (seção 8.5) |
 
 ### 6.4 Eventos emitidos pelo executor
 
@@ -473,7 +476,7 @@ intenções. Planos de vários pregões (harmônico) sobrevivem a fechamento do 
 |---|---|
 | UI | Campos do método validados pelo esquema do manifesto, distribuição de volume, preço do lado certo do mercado, prévia do envelope, confirmação na primeira ordem da sessão em conta real, modo "um clique" desligado por padrão |
 | API | Sessão autenticada, instância conectada, conta conferida, carteira existente, tipo de conta permitido (DEMO até T8.8), estágio do método compatível com o destino (seção 7.4), capacidades da conta exigidas pelo método, limite de taxa de intenções |
-| Executor + Safety | Envelope do conjunto, stop obrigatório (política por carteira), perda diária/semanal, drawdown, exposição agregada, margem, filtros de mercado, PARAR TUDO, conta/servidor, versão do manipulador igual à do método |
+| Executor + Safety | Envelope do conjunto, stop obrigatório (política por carteira), perda diária/semanal, drawdown, exposição agregada, margem, filtros de mercado, PARAR TUDO, conta/servidor, versão do manipulador igual à do método, orçamento agregado de robôs e manual (seção 8.8) |
 
 ### 6.8 Canal de comandos
 
@@ -486,7 +489,7 @@ Spike S3 decide entre:
 
 O envelope é o mesmo nas duas opções: `{v, instance_id, seq, intent_id, type, payload, created_at,
 expires_at, mac}`, com `mac` HMAC-SHA256 pela chave da instância guardada fora do Git. Meta de
-latência na seção 12.1.
+latência na seção 13.1.
 
 ---
 
@@ -618,9 +621,189 @@ permite reabrir e consultar.
 
 ---
 
-## 8. Fluxo de dados em tempo real
+## 8. Operação dos robôs
 
-### 8.1 Fontes
+Esta seção define como os Experts (HADOUKEN e outros com contrato) são iniciados, controlados,
+exibidos e encerrados pelo MT5 Plus. Ela reaproveita as salvaguardas que o código já tem e
+fecha as lacunas que impediriam operar vários robôs ao vivo com desempenho e segurança.
+
+### 8.1 O que já existe e é reaproveitado
+
+| Aspecto | Fonte | Comportamento mantido |
+|---|---|---|
+| Travas de início (PLAY) | `robots/controls.py` (`play_issues`) | Stop obrigatório comprovado, limites de risco, bateria estática, PARAR TUDO, e para REAL: `allow_real`, bateria completa aprovada, teto de risco e dias comprovados em DEMO |
+| Consentimento | `controls.Consent` | Preso ao resumo do contexto (robô, ativo, TF, preset, conta), expira em 180 s; REAL exige autorização por lançamento |
+| Sessão isolada | `robots/sessions.py` (`Session`) | Terminal portátil próprio para play, replay e backtest; telemetria, fills, recibo de inputs e lease de posse; STOP não alcança outros terminais |
+| Controle em execução | `robots/session_control.py` | PAUSE, RESUME, FLATTEN (só exposição própria; ambígua nunca tocada), STATUS, com confirmação |
+| Parada de emergência | `HDK_KILL.txt`, variáveis `HDK_KILL_ALL` e `HDK_KILL_<magic>` lidas pelo `HDK_RiskGuard` | Independe da interface e do Python |
+| Acompanhamento | `live.status/watch`, `controls.activity_state` | Leitura por magic com conferência de conta; sem telemetria atual o estado é "aguardando telemetria" |
+| Orçamento de execução | `robots/budget.py`, `[ROBOTS] batch_max_*` | Limita sessões simultâneas pelo uso de CPU e memória |
+| Sentinela da conta | `HDK_AccountGuardian.mq5` | Leitura de todas as posições e do risco; o bloqueio global é etapa posterior |
+| Janelas de atividade | Filtro `entry_calendar` do Pilar Operacional | Faixas e dias congelados no preset |
+
+### 8.2 Modos de hospedagem
+
+| Modo | Uso | Como funciona | Custo |
+|---|---|---|---|
+| **Anfitrião na instância** (padrão para DEMO e REAL) | Robôs ao vivo na conta da instância | O executor do MT5 Plus abre um gráfico do ativo/TF e aplica um template gerado com o Expert e os inputs da revisão do preset; para remover, retira o Expert do gráfico ou fecha o gráfico. O terminal não reinicia | Vários robôs num só terminal: o custo é o do Expert, não de um terminal |
+| **Sessão portátil** (existente) | Tester, replay e PLAY experimental isolado | Cópia do terminal por sessão, como hoje | Um terminal inteiro por sessão; limitado pelo orçamento |
+| **Reinício com `.ini`** (existente em `live.start_demo`) | Somente reserva, quando o anfitrião não estiver disponível | Fecha e reabre o terminal com o Expert no gráfico | Interrompe tudo que roda no terminal; exige confirmação explícita e lista do que será interrompido |
+
+**Spike S6** (F0) confirma o anfitrião antes de qualquer implementação: aplicar template com
+Expert num gráfico aberto pelo próprio executor, carga dos inputs do template, permissão de
+negociação algorítmica (global do terminal e por Expert), tempo de anexação, comportamento no Wine
+e no Windows, e detecção de falha (Expert não carregou). Se o anfitrião falhar, a sessão portátil
+fica como modo ao vivo, com limite menor de robôs por orçamento.
+
+### 8.3 Implantação
+
+Uma **implantação** é um robô em execução numa instância. Fica em `_mt5p_deployments` com:
+instância, conta e servidor, robô e assinatura (`catalog.fingerprint`), arquivo compilado e seu
+hash, ativo, TF, revisão do preset e recibo dos inputs recebidos, magic, modo de hospedagem, gráfico
+(id), janela de atividade, orçamento de risco, estado e instante do último sinal de vida.
+
+Regras:
+
+- **Magic único** por conta entre implantações ativas e carteiras manuais; colisão recusa o início.
+- **Assinatura conferida.** O código no terminal precisa bater com a assinatura avaliada pela
+  bateria; mudou o fonte, a implantação não inicia (mesma regra do painel manual reconhecido).
+- **Parâmetros imutáveis em execução.** Trocar parâmetro cria nova revisão do preset; aplicar a
+  revisão é parar e iniciar de novo (8.6), com novo recibo de inputs.
+- **Um dono por posição.** A posse segue o lease e as regras de `session_control`: próprio,
+  ambíguo ou alheio. Ambíguo nunca é tocado e bloqueia o estado "zerado".
+
+### 8.4 Estados
+
+```mermaid
+stateDiagram-v2
+    [*] --> PARADO
+    PARADO --> INICIANDO: robot.start (travas + consentimento)
+    INICIANDO --> ATIVO: Expert carregado + recibo de inputs + 1º sinal de vida
+    INICIANDO --> ERRO: não carregou / inputs divergentes / prazo
+    ATIVO --> PAUSADO: robot.pause
+    PAUSADO --> ATIVO: robot.resume
+    ATIVO --> FORA_DA_JANELA: janela de atividade fechou
+    FORA_DA_JANELA --> ATIVO: janela abriu
+    ATIVO --> ZERANDO: robot.flatten
+    PAUSADO --> ZERANDO: robot.flatten
+    ZERANDO --> PAUSADO: exposição própria zerada
+    ATIVO --> TRAVADO: trava da Safety / PARAR TUDO
+    PAUSADO --> TRAVADO: PARAR TUDO
+    TRAVADO --> PAUSADO: liberação explícita
+    ATIVO --> DESCONHECIDO: sem sinal de vida no prazo
+    DESCONHECIDO --> ATIVO: sinal de vida volta e conta confere
+    ATIVO --> PARANDO: robot.stop
+    PAUSADO --> PARANDO: robot.stop
+    PARANDO --> PARADO: Expert removido e política de posições aplicada
+    ERRO --> PARADO
+```
+
+- **DESCONHECIDO** nunca aparece como ativo. Gera alerta; as ações oferecidas são pausar, zerar
+  ou acionar a parada do magic. O Expert continua protegido pela Safety mesmo sem a interface.
+- **TRAVADO** mostra a trava e a fonte (`m_kill_source`). Liberar exige decisão explícita, como
+  hoje no PARAR TUDO.
+- **FORA_DA_JANELA** recusa novas entradas e mantém a gestão, igual à pausa.
+
+### 8.5 Comandos
+
+Os comandos de robô usam **o mesmo canal e o mesmo envelope** das intenções da boleta (seção 6.8):
+versão, sequência, `intent_id`, validade, conta, servidor e assinatura HMAC. O canal de controle de
+sessão atual (`session_control`) passa a ser uma forma desse envelope, sem dois protocolos ativos;
+a compatibilidade com sessões antigas fica documentada até a migração.
+
+| Comando | Efeito | Confirmação |
+|---|---|---|
+| `robot.start` | Implanta com a revisão do preset e o modo de hospedagem | Travas `play_issues` + consentimento preso ao contexto; REAL com autorização do lançamento |
+| `robot.pause` / `robot.resume` | Bloqueia/libera novas entradas; a gestão continua | Simples |
+| `robot.flatten` | Pausa, remove pendentes e fecha só a exposição própria | Mostra o que será fechado |
+| `robot.stop` | Remove o Expert, aplicando a política de posições (8.6) | Mostra a política escolhida |
+| `robot.kill` | Liga `HDK_KILL_<magic>` | Simples; liberar exige decisão explícita |
+| `kill` (global ou instância) | `HDK_KILL_ALL` / PARAR TUDO | Lista robôs e planos afetados |
+| `robot.status` | Pede publicação imediata da exposição | — |
+
+Eventos do Expert para o MT5 Plus: `robot.loaded{inputs_recibo}`, `robot.heartbeat{t, posições,
+ordens, estado}`, `robot.decision{sinal, filtros, resultado}` (base do inspetor LAB-08),
+`robot.guard{trava}`, `robot.paused`, `robot.flat`, `robot.unloaded`. O wrapper de telemetria
+de `sessions.telemetry_source` é o ponto de partida.
+
+### 8.6 Encerrar e trocar de revisão
+
+Ao parar, o usuário escolhe uma política, mostrada antes da confirmação:
+
+| Política | Efeito |
+|---|---|
+| **Manter gestão** (padrão) | O robô pausa e continua gerindo as posições até zerarem; depois é removido |
+| **Zerar e parar** | FLATTEN da exposição própria; removido quando zerado |
+| **Parar e deixar a posição** | Só com stop no servidor confirmado; a posição passa a "sem dono" e aparece em destaque na Visão geral |
+
+Trocar de revisão = parar com a política escolhida + iniciar com a revisão nova. Nada de mudar
+inputs de um Expert em execução.
+
+### 8.7 Reinício do terminal e da interface
+
+- O executor grava as implantações ativas. Ao reiniciar o terminal, reaplica cada implantação
+  no estado em que estava (pausada continua pausada), confere assinatura e inputs, e reconcilia a
+  posse antes de liberar entradas.
+- Fechar ou reiniciar a interface não altera nada nos robôs.
+- O coletor lê `terminal_info().trade_allowed`. Com a negociação algorítmica desligada no
+  terminal, todas as implantações da instância aparecem como bloqueadas pela plataforma, com a
+  ação para religar no MT5.
+
+### 8.8 Risco agregado
+
+Robôs e ordens manuais dividem a mesma conta. Antes de operar os dois juntos:
+
+- O `HDK_PortfolioRiskGuard` precisa estar integrado ao executor e aos Experts (hoje não está,
+  segundo a Safety 1.12), com orçamento por implantação, por carteira e por conta.
+- O painel de risco ao vivo (MP-RSK-01) soma robôs e manual por ativo e por conta, na moeda da
+  conta.
+- Um início (`robot.start` ou `plan.submit`) que estoure o orçamento agregado é recusado, com o
+  valor e o limite.
+
+### 8.9 Exibição
+
+**Robôs em operação** (dentro de Robôs e resumida na Visão geral): grade de cartões, um por
+implantação, com:
+
+- estado (texto, ícone e cor) e idade do sinal de vida;
+- instância, conta e o selo DEMO/REAL;
+- robô, ativo, TF, revisão do preset e assinatura curta; estágio da evidência (bateria, Tester,
+  DEMO);
+- posição, ordens, resultado do dia e exposição em relação ao orçamento;
+- última decisão e última trava;
+- somente as ações válidas para o estado atual.
+
+Detalhe da implantação: linha do tempo de comandos e eventos, diário do Expert (log do terminal
+filtrado), recibo dos inputs, decisões (LAB-08), operações e curva da implantação. Filtros por
+instância, estado, carteira e robô. Ações em lote (pausar todos da instância, zerar todos) com a
+mesma confirmação dos comandos individuais.
+
+### 8.10 Desempenho
+
+- Robôs ao vivo no anfitrião da instância, não um terminal por robô.
+- Uma leitura de posições, ordens e deals por instância (coletor), filtrada por magic para cada
+  implantação; nenhum leitor por robô.
+- Sinal de vida a cada 1 s por arquivo comum ou pelo canal escolhido no spike S3; a interface
+  recebe só mudanças.
+- Orçamento de implantações por instância (padrão configurável, inicialmente 10) e de sessões
+  portáteis pelo `budget.py`; acima do limite, o início é recusado com o motivo.
+- Medir no Jupiter: CPU e RAM do terminal com 1, 5 e 10 implantações, latência do sinal de vida e
+  tempo de anexação (registrado no spike S6 e no aceite da fase F8).
+
+### 8.11 Segurança
+
+- O Python continua sem enviar ordens (INV-1); comandos de robô só pausam, zeram a exposição
+  própria, removem ou acionam travas, sempre pelo Expert/Safety.
+- Início depende das travas e do consentimento preso ao contexto; REAL tem trava própria (T8.8).
+- Comandos autenticados e presos à conta e ao servidor; ação vencida não executa.
+- A parada de emergência funciona com a interface, a API e o coletor desligados.
+- Toda ação fica na trilha de auditoria com quem pediu, o que foi feito e o resultado.
+
+---
+
+## 9. Fluxo de dados em tempo real
+
+### 9.1 Fontes
 
 | Dado | Fonte | Frequência alvo |
 |---|---|---|
@@ -632,7 +815,7 @@ permite reabrir e consultar.
 | Book (opcional) | `market_book_get` | sob demanda (componente existente) |
 | Eventos de execução | Executor MQL5 | push / timer |
 
-### 8.2 Streaming para a UI
+### 9.2 Streaming para a UI
 
 - WebSocket único por janela, com assinaturas por tópico: `ticks:<inst>:<sym>`,
   `bars:<inst>:<sym>:<tf>`, `account:<inst>`, `positions:<inst>`, `orders:<inst>`,
@@ -646,19 +829,19 @@ permite reabrir e consultar.
 - **Backpressure.** Se o cliente atrasar, o servidor descarta deltas intermediários do tópico e
   envia o último estado com indicação de salto.
 
-### 8.3 Várias instâncias
+### 9.3 Várias instâncias
 
 - O pacote `MetaTrader5` conecta um terminal por processo. O coletor roda **um processo de leitura
   por instância**, supervisionado.
 - No Linux, cada terminal no Wine precisa da própria ponte (porta e prefixo próprios). A ponte
   atual usa uma porta fixa (`[BRIDGE] port`); o cadastro de instâncias passa a definir porta,
   prefixo e Python do Wine por instância, com a porta atual como padrão da primeira.
-- Orçamento: cada worker de leitura conta no orçamento de RAM (seção 12.3). Limite configurável de
+- Orçamento: cada worker de leitura conta no orçamento de RAM (seção 13.3). Limite configurável de
   instâncias ativas.
 
 ---
 
-## 9. Modelo de dados
+## 10. Modelo de dados
 
 Todas as tabelas são novas, com prefixo `_mt5p_`, criadas sob demanda e aditivas (INV-6). Onde já
 existe tabela equivalente, ela é estendida em vez de duplicada.
@@ -666,7 +849,7 @@ existe tabela equivalente, ela é estendida em vez de duplicada.
 | Tabela | Conteúdo | Observação |
 |---|---|---|
 | `_mt5p_instances` | id, nome, cor, caminho do terminal, prefixo Wine, porta da ponte, login, servidor, tipo de conta observado, ativo, coletor ligado | Sem senha (INV-7) |
-| `_mt5p_equity_samples` | instance_id, t (ms UTC), t_servidor, saldo, patrimônio, margem, margem livre, lucro flutuante | Retenção na 9.1 |
+| `_mt5p_equity_samples` | instance_id, t (ms UTC), t_servidor, saldo, patrimônio, margem, margem livre, lucro flutuante | Retenção na 10.1 |
 | `_mt5p_equity_rollup` | instance_id, intervalo (1 min, 1 h, 1 d), OHLC do patrimônio, mínimo de margem livre | Gerado pelo coletor |
 | `_mt5p_magic_tags` | instance_id?, magic, rótulo, cor, origem (Expert, manual, terceiro), notas | Índice por texto para filtros |
 | `_mt5p_portfolios` | id, instance_id, nome, sigla, cor, capital inicial, magic, política de stop, criada_em, arquivada | Carteira operacional |
@@ -678,10 +861,12 @@ existe tabela equivalente, ela é estendida em vez de duplicada.
 | `_mt5p_layouts` | id, nome, JSON do layout, padrão | Janelas, painéis, abas |
 | `_mt5p_drawings` | instance_id?, símbolo, tf, tipo, pontos, estilo | Desenhos por ativo |
 | `_mt5p_alerts` | id, condição, escopo, ação, estado, última disparada | — |
+| `_mt5p_deployments` | Implantação de robô (seção 8.3): instância, conta, robô, assinatura, hash do compilado, ativo, TF, revisão do preset, recibo de inputs, magic, hospedagem, gráfico, janela, orçamento, estado, último sinal de vida | Complementa `_robots`/`_robot_runs` do `robots/store.py`, sem duplicá-los |
+| `_mt5p_deployment_events` | implantação, comando ou evento, dados, t_servidor, t_local | Linha do tempo e auditoria |
 | Deals e ordens históricas | **Reutilizar o ledger de `trade_analytics`**, acrescentando `instance_id` | Base para Performance e Calendário |
 | Custos | **Estender a fonte de custos existente** (`[STRATEGY]` + especificações do símbolo) com regras por mercado/contrato | Uma fonte (INV-9) |
 
-### 9.1 Retenção do patrimônio
+### 10.1 Retenção do patrimônio
 
 Uma amostra por segundo gera 86.400 linhas por instância por dia (≈ 3–4 MB/dia em SQLite com
 índice). Política proposta, configurável:
@@ -696,7 +881,7 @@ Com essa política, uma instância ocupa algo da ordem de 150 MB no primeiro ano
 sem posição, o coletor grava só quando o valor muda (com batimento a cada 60 s) para não acumular
 linhas idênticas. A compactação é idempotente e retomável.
 
-### 9.2 Backup e migração (MP-BKP)
+### 10.2 Backup e migração (MP-BKP)
 
 - Exportar: pacote único com as tabelas `_mt5p_*`, ledger, rótulos, carteiras, presets e layouts,
   com manifesto (versão do schema, contagens, hash). Reaproveita o mecanismo de pacotes de
@@ -706,9 +891,9 @@ linhas idênticas. A compactação é idempotente e retomável.
 
 ---
 
-## 10. Arquitetura de informação e telas
+## 11. Arquitetura de informação e telas
 
-### 10.1 Estrutura da janela
+### 11.1 Estrutura da janela
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -731,30 +916,30 @@ linhas idênticas. A compactação é idempotente e retomável.
   botão "Aplicar" quando a consulta for barata; consultas caras mostram progresso.
 - **PARAR TUDO** abre confirmação com escopo (instância/global) e lista o que será feito.
 
-### 10.2 Navegação principal
+### 11.2 Navegação principal
 
 | Seção | Conteúdo | Origem atual |
 |---|---|---|
 | **Visão geral** | Cockpit: patrimônio do dia, risco ao vivo, posições, robôs ativos, alertas, trabalhos, próximo passo da Jornada | Novo + Minha base |
 | **Operar** | Gráfico + boleta + posições/ordens + trilha de auditoria | Novo (substitui painel MQL5 para uso pelo app) |
-| **Performance** | Analytics da conta e dos robôs (seção 10.5) | Novo + `trade_analytics` |
+| **Performance** | Analytics da conta e dos robôs (seção 11.5) | Novo + `trade_analytics` |
 | **Calendário** | Resultado por dia/mês/ano, detalhe por robô/ativo | `trade_analytics/calendar` |
 | **Dados** | Ativos, Minha base, extração, atualização, qualidade, ticks, book, exportação, dossiê do instrumento | Abas Ativos e Minha base |
 | **Laboratório** | Séries, relações, padrões, campanhas, heatmaps, comparação, carteira de campeões, curadoria, Ultra, trajetórias | Aba Laboratório + Análise |
 | **Backtests** | Fila, execução Python e Strategy Tester, resultados, comparação, paridade, relatórios | Robôs/Minha base/menus |
-| **Robôs** | Catálogo, detalhe, contrato, pipeline, bateria, presets, demo, controles, monitor | Aba Robôs |
+| **Robôs** | Catálogo, detalhe, contrato, pipeline, bateria, presets, Robôs em operação (seção 8.9), monitor | Aba Robôs |
 | **Dossiê** | Narrativa contínua de um ativo ou robô (plano DASH) | `dashboard/` |
 | **Atividade** | Trabalhos, logs, eventos de execução, notificações | Aba Atividade |
-| **Configurações** | Seção 10.12 | `ui/settings.py`, `config.ini` |
+| **Configurações** | Seção 11.12 | `ui/settings.py`, `config.ini` |
 
-### 10.3 Visão geral (cockpit)
+### 11.3 Visão geral (cockpit)
 
 Faixas, de cima para baixo: (1) patrimônio do dia por instância com curva de 1 s; (2) cartões de
 risco (perda do dia × limite, exposição, margem livre, distância ao stop global); (3) posições e
 ordens abertas por carteira/robô; (4) robôs: estado, último sinal, resultado do dia; (5) alertas e
 travas disparadas; (6) Jornada do ativo selecionado (Dados → Teste amplo → Resultados → Decidir).
 
-### 10.4 Operar
+### 11.4 Operar
 
 Layout padrão assimétrico, com painéis redimensionáveis e salváveis:
 
@@ -769,7 +954,7 @@ Layout padrão assimétrico, com painéis redimensionáveis e salváveis:
 - **Faixa inferior**: Posições, Ordens, Intenções (com estado), Histórico do dia, Trilha de
   auditoria.
 
-### 10.5 Performance
+### 11.5 Performance
 
 Blocos (ordem sugerida, todos colapsáveis e reordenáveis):
 
@@ -782,44 +967,44 @@ Blocos (ordem sugerida, todos colapsáveis e reordenáveis):
 6. Ranking por robô: resultado líquido, bruto, custos, DD, nº trades, acerto, fator de lucro,
    payoff, expectativa, último trade; colunas escolhíveis, tela cheia, CSV.
 7. Lucro × prejuízo por robô (contribuição).
-8. Matriz estatística (seção 13).
+8. Matriz estatística (seção 14).
 9. Operações com MFE/MAE, duração, custos, motivo de saída; CSV.
-10. Conferência no formato do relatório do MT5 (seção 13.4).
+10. Conferência no formato do relatório do MT5 (seção 14.4).
 
 Cada bloco mostra o recorte efetivo, a amostra e se custos estão incluídos (PLUS-5).
 
-### 10.6 Calendário
+### 11.6 Calendário
 
 Grade mensal e visão anual, navegação por ano, valor e cor por dia (escala divergente com texto,
 não só cor). Clique abre o dia: resultado por robô/ativo, número de execuções, curva do dia e
 operações. Dia de pregão definido pelo calendário do instrumento/servidor (decisão de fuso na
-seção 12.6).
+seção 13.6).
 
-### 10.7 Dados, Laboratório, Backtests e Robôs
+### 11.7 Dados, Laboratório, Backtests e Robôs
 
-Reproduzem as capacidades das abas atuais (matriz da seção 16.2), reorganizadas pelos modos
+Reproduzem as capacidades das abas atuais (matriz da seção 17.2), reorganizadas pelos modos
 já aprovados em [UI-A01](UI_ORGANIZACAO_GRAFICOS_PRIORIDADES.md#2-o-que-entra-agora-no-contexto-das-implementações)
 (Analisar, Compor, Validar e comparar). Requisitos específicos já registrados (F19, F20, UI-A/P,
 LAB-05/06/08/09, DASH) continuam válidos e são atendidos nessas telas, sem renumerar.
 
-### 10.8 Dossiê
+### 11.8 Dossiê
 
 Implementa o plano DASH sem alterar seu contrato: página contínua por ativo ou robô, com
 surpresa, contexto, evidência, validação e validade, e exportação HTML reabrível.
 
-### 10.9 Atividade
+### 11.9 Atividade
 
 Trabalhos com progresso e cancelamento, logs filtráveis por módulo e nível, eventos de execução
 por instância, notificações recentes.
 
-### 10.10 Janelas destacadas
+### 11.10 Janelas destacadas
 
 Qualquer painel (gráfico, boleta, posições, curva) pode ser destacado para janela própria. Fechar a
 janela devolve o painel à posição de origem. A posição de cada janela é salva no layout, com
 tratamento de monitor desconectado (coordenadas fora da área visível voltam para o monitor
 principal; requisito LAB-10).
 
-### 10.11 Atalhos padrão (configuráveis)
+### 11.11 Atalhos padrão (configuráveis)
 
 | Atalho | Ação | Contexto |
 |---|---|---|
@@ -833,7 +1018,7 @@ principal; requisito LAB-10).
 | Ctrl+Shift+K | PARAR TUDO (abre confirmação) | Global |
 | Ctrl+1..9 | Seções da navegação | Global |
 
-### 10.12 Configurações
+### 11.12 Configurações
 
 Seções: **Instâncias** (cadastro, detecção, teste de conexão, coletor por instância), **Robôs e
 Magic** (rótulos), **Custos** (por mercado/contrato), **Carteiras**, **Presets de plano**,
@@ -842,7 +1027,7 @@ backup/importação, Drive), **Aparência** (tema claro/escuro, escala, densidad
 **Segurança** (modo um clique, confirmações, contas reais permitidas, limites), **Diagnóstico**
 (`doctor`, versões, logs).
 
-### 10.13 Identidade visual
+### 11.13 Identidade visual
 
 - Tokens próprios (cor, tipografia, espaçamento, raio, elevação) derivados de
   `ui/visual_tokens.py`, para manter coerência na transição.
@@ -854,12 +1039,12 @@ backup/importação, Drive), **Aparência** (tema claro/escuro, escala, densidad
 
 ---
 
-## 11. Catálogo de requisitos funcionais
+## 12. Catálogo de requisitos funcionais
 
 Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o percurso básico;
 **P3** = experimento. Origem: **R** = referência (vídeo), **A** = MT5X atual, **+** = Plus.
 
-### 11.1 Instâncias (MP-INS)
+### 12.1 Instâncias (MP-INS)
 
 | ID | Requisito | Pri. | Orig. | Aceite |
 |---|---|---|---|---|
@@ -871,7 +1056,7 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-INS-06 | Boleta e gráfico presos a uma instância, com cor e rótulo visíveis | P1 | + | Impossível enviar para instância diferente da exibida |
 | MP-INS-07 | Ponte Linux por instância (porta/prefixo) | P1 | A | Duas pontes simultâneas no Wine; `doctor` verifica cada uma |
 
-### 11.2 Coletor residente (MP-COL)
+### 12.2 Coletor residente (MP-COL)
 
 | ID | Requisito | Pri. | Orig. | Aceite |
 |---|---|---|---|---|
@@ -880,11 +1065,11 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-COL-03 | Pausa global, pausa por instância | P1 | R | Estado persistido; retomada sem duplicar |
 | MP-COL-04 | Início com o sistema opcional (unidade systemd de usuário no Linux, tarefa agendada no Windows) | P2 | R | Desligado por padrão; instalação/remoção pela tela; idempotente |
 | MP-COL-05 | Ingestão incremental de deals e ordens no ledger | P1 | R/A | Sem duplicata por `ticket+login+servidor`; lacuna de conexão recuperada pelo histórico |
-| MP-COL-06 | Compactação e retenção (seção 9.1) | P1 | + | Retomável; consultas antes/depois dão o mesmo resultado na resolução agregada |
+| MP-COL-06 | Compactação e retenção (seção 10.1) | P1 | + | Retomável; consultas antes/depois dão o mesmo resultado na resolução agregada |
 | MP-COL-07 | Saúde: último dado, atraso, erros, uso de RAM/CPU | P1 | + | Visível no rodapé e em Atividade |
-| MP-COL-08 | Respeitar orçamento de recursos (seção 12.3) | P1 | + | Teste de consumo em 8 h com 2 instâncias |
+| MP-COL-08 | Respeitar orçamento de recursos (seção 13.3) | P1 | + | Teste de consumo em 8 h com 2 instâncias |
 
-### 11.3 Rótulos, custos e carteiras
+### 12.3 Rótulos, custos e carteiras
 
 | ID | Requisito | Pri. | Orig. | Aceite |
 |---|---|---|---|---|
@@ -898,7 +1083,7 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-CAR-03 | Arquivar carteira sem apagar histórico | P2 | + | Histórico consultável |
 | MP-CAR-04 | Limites por carteira (perda diária, lote máximo, stop obrigatório) aplicados no executor | P1 | + | Teste no Strategy Tester e DEMO |
 
-### 11.4 Boleta e execução (MP-BOL)
+### 12.4 Boleta e execução (MP-BOL)
 
 | ID | Requisito | Pri. | Orig. | Aceite |
 |---|---|---|---|---|
@@ -914,7 +1099,7 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-BOL-10 | Validade curta e idempotência da intenção | P1 | + | Reentrega não duplica (teste de injeção) |
 | MP-BOL-11 | Inverter posição (opcional) | P3 | + | Em netting, uma ordem de 2× com confirmação; em hedging, fechar + abrir |
 
-### 11.5 Planos de posição, OCO, gradientes e presets de plano (MP-PLN, MP-OCO, MP-POR)
+### 12.5 Planos de posição, OCO, gradientes e presets de plano (MP-PLN, MP-OCO, MP-POR)
 
 | ID | Requisito | Pri. | Orig. | Aceite |
 |---|---|---|---|---|
@@ -938,7 +1123,7 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-POR-02 | Presets em unidades de pontos, ticks, preço ou R | P2 | + | Conversão pelo dossiê do instrumento |
 | MP-POR-03 | Pré-visualizar o plano no gráfico antes do envio | P2 | + | Linhas fantasmas com volumes |
 
-### 11.6 Gráfico (MP-CHT)
+### 12.6 Gráfico (MP-CHT)
 
 | ID | Requisito | Pri. | Orig. | Aceite |
 |---|---|---|---|---|
@@ -950,7 +1135,7 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-CHT-06 | Indicadores do registro Python: Bollinger, Keltner, ATR, Donchian, ADX, volume de agressão (quando o feed tiver), e os do catálogo F19 | P1 | R/A | Paridade numérica com o registro e com o MQL5 de referência; CCI só após IND-CCI-01 |
 | MP-CHT-07 | Parâmetros e cores com prévia ao vivo antes de confirmar | P1 | R | — |
 | MP-CHT-08 | Painéis inferiores para osciladores | P1 | + | — |
-| MP-CHT-09 | Destacar o gráfico para janela; voltar ao fechar | P1 | R | Seção 10.10 |
+| MP-CHT-09 | Destacar o gráfico para janela; voltar ao fechar | P1 | R | Seção 11.10 |
 | MP-CHT-10 | Vários gráficos em grade (2, 4, 6) sincronizáveis por ativo/TF/cruz | P2 | + | — |
 | MP-CHT-11 | Marcas de operações históricas (entrada, saída, motivo) | P1 | + | Da base de deals |
 | MP-CHT-12 | Replay do dia a partir de ticks gravados | P3 | + | Sem enviar ordens no replay |
@@ -965,39 +1150,39 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-CHT-T-04 | Arraste imediato com fantasma e *snap* ao tick | P1 | + | Seção 4.5 |
 | MP-CHT-T-05 | Arrastar da linha da posição para criar SL/TP | P1 | R | Lado define SL ou TP |
 
-### 11.7 Performance, calendário e auditoria
+### 12.7 Performance, calendário e auditoria
 
 | ID | Requisito | Pri. | Orig. | Aceite |
 |---|---|---|---|---|
 | MP-PERF-01 | Curva intradiária de 1 s, janela 24 h ou período | P1 | R | Amostras do coletor; lacunas visíveis |
 | MP-PERF-02 | Consolidada × comparação por robô | P1 | R | Curvas por magic somam a consolidada (teste) |
-| MP-PERF-03 | Resultado diário, distribuição ganho/perda/zero, sequências | P1 | R | Definições da seção 13 |
+| MP-PERF-03 | Resultado diário, distribuição ganho/perda/zero, sequências | P1 | R | Definições da seção 14 |
 | MP-PERF-04 | Cartões ao vivo | P1 | R | Atualização ≤ 1 s |
 | MP-PERF-05 | Ranking com colunas escolhíveis, tela cheia e CSV | P1 | R | CSV com cabeçalho e unidade |
-| MP-PERF-06 | Lucro × prejuízo e matriz estatística | P1 | R | Seção 13 |
+| MP-PERF-06 | Lucro × prejuízo e matriz estatística | P1 | R | Seção 14 |
 | MP-PERF-07 | Operações com MFE/MAE, duração, custos, motivo | P1 | R/A | Fonte e resolução do MFE/MAE declaradas (tick, M1) |
-| MP-PERF-08 | Conferência no formato do relatório do MT5 | P1 | R | Seção 13.4 |
+| MP-PERF-08 | Conferência no formato do relatório do MT5 | P1 | R | Seção 14.4 |
 | MP-PERF-09 | Manual × automático separados | P1 | + | Por magic |
 | MP-CAL-01 | Calendário mensal e anual com navegação por ano | P1 | R | — |
 | MP-CAL-02 | Detalhe do dia por robô e ativo | P1 | R | — |
 | MP-AUD-01 | Trilha de auditoria por intenção | P1 | + | Todos os eventos da seção 6.4 |
 | MP-AUD-02 | Divergência projeção × MT5 com causa | P2 | A | Regra INV-4 |
 
-### 11.8 Paridade com o app atual (MP-PAR)
+### 12.8 Paridade com o app atual (MP-PAR)
 
 | ID | Requisito | Pri. | Aceite |
 |---|---|---|---|
-| MP-PAR-01 | Dados: extrair, atualizar, ticks, book, qualidade, resample, exportar, dossiê | P1 | Matriz 16.2 |
+| MP-PAR-01 | Dados: extrair, atualizar, ticks, book, qualidade, resample, exportar, dossiê | P1 | Matriz 17.2 |
 | MP-PAR-02 | Jornada do ativo | P1 | Quatro passos com próximo passo destacado |
-| MP-PAR-03 | Análise e Laboratório | P1 | Matriz 16.2 |
-| MP-PAR-04 | Backtests Python e Strategy Tester, campanhas, retomada por checkpoint | P1 | Matriz 16.2 |
-| MP-PAR-05 | Robôs: catálogo, importação, contrato, pipeline, bateria, presets, demo, monitor, controles | P1 | Matriz 16.2 |
-| MP-PAR-06 | Recursos: Drive, backup, armazenamento, higiene | P1 | Matriz 16.2 |
-| MP-PAR-07 | Atividade e notificações | P1 | Matriz 16.2 |
+| MP-PAR-03 | Análise e Laboratório | P1 | Matriz 17.2 |
+| MP-PAR-04 | Backtests Python e Strategy Tester, campanhas, retomada por checkpoint | P1 | Matriz 17.2 |
+| MP-PAR-05 | Robôs: catálogo, importação, contrato, pipeline, bateria, presets, demo, monitor, controles | P1 | Matriz 17.2 |
+| MP-PAR-06 | Recursos: Drive, backup, armazenamento, higiene | P1 | Matriz 17.2 |
+| MP-PAR-07 | Atividade e notificações | P1 | Matriz 17.2 |
 | MP-PAR-08 | Dossiê (DASH) | P2 | Aceites do plano DASH |
 | MP-PAR-09 | Configurador guiado de presets (LAB-09) | P2 | Aceites LAB-09 |
 
-### 11.9 Plus transversal
+### 12.9 Plus transversal
 
 | ID | Requisito | Pri. | Aceite |
 |---|---|---|---|
@@ -1008,7 +1193,7 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-JRN-01 | Notas e etiquetas por operação (PLUS-9) | P2 | — |
 | MP-KIL-01 | PARAR TUDO global e por instância (PLUS-12) | P1 | Aplica sem a UI depender do executor responder |
 
-### 11.10 Extensibilidade (MP-EXT)
+### 12.10 Extensibilidade (MP-EXT)
 
 | ID | Requisito | Pri. | Aceite |
 |---|---|---|---|
@@ -1021,14 +1206,35 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-EXT-07 | Versão do método no plano e no preset; revisões antigas reabrem | P1 | Fixture com revisão anterior |
 | MP-EXT-08 | Componente especializado como exceção registrada por chave | P2 | Listado no manifesto, com teste próprio |
 
+### 12.11 Operação dos robôs (MP-ROB)
+
+| ID | Requisito | Pri. | Aceite |
+|---|---|---|---|
+| MP-ROB-01 | Anfitrião na instância: anexar e remover Expert sem reiniciar o terminal | P1 | Spike S6 aprovado; teste no Wine e no Windows; falha de carga detectada |
+| MP-ROB-02 | Implantação registrada com assinatura, hash, revisão do preset, recibo de inputs e magic | P1 | Seção 8.3; assinatura divergente recusa o início |
+| MP-ROB-03 | Magic único por conta entre implantações e carteiras | P1 | Colisão recusa com o nome do conflito |
+| MP-ROB-04 | Máquina de estados da seção 8.4 com sinal de vida | P1 | Sem sinal no prazo → DESCONHECIDO e alerta; nunca exibido como ativo |
+| MP-ROB-05 | Comandos `robot.*` no envelope único das intenções | P1 | `session_control` migrado sem dois protocolos ativos; testes de reentrega e validade |
+| MP-ROB-06 | Início com `play_issues` e consentimento preso ao contexto | P1 | Mesmo resultado das travas atuais; REAL só com T8.8 |
+| MP-ROB-07 | Política de posições ao parar (manter gestão, zerar, deixar com stop no servidor) | P1 | Seção 8.6; testada no Tester e em DEMO |
+| MP-ROB-08 | Trocar revisão = parar + iniciar, nunca inputs a quente | P1 | Novo recibo de inputs registrado |
+| MP-ROB-09 | Reaplicar implantações após reinício do terminal e reconciliar posse | P1 | Pausada continua pausada; ambígua nunca tocada |
+| MP-ROB-10 | Janela de atividade pelo `entry_calendar` | P2 | Fora da janela recusa entradas e mantém gestão |
+| MP-ROB-11 | Negociação algorítmica desligada no terminal visível como bloqueio da plataforma | P1 | Leitura de `trade_allowed` pelo coletor |
+| MP-ROB-12 | Orçamento agregado de risco entre robôs e manual | P1 | `HDK_PortfolioRiskGuard` integrado; início que estoura é recusado |
+| MP-ROB-13 | Tela Robôs em operação e detalhe da implantação | P1 | Seção 8.9; só ações válidas para o estado |
+| MP-ROB-14 | Ações em lote por instância | P2 | Mesma confirmação dos comandos individuais |
+| MP-ROB-15 | Limite de implantações por instância e de sessões portáteis | P1 | Acima do limite, recusa com o motivo; consumo medido com 1, 5 e 10 robôs |
+| MP-ROB-16 | Inspetor de decisões (LAB-08) a partir de `robot.decision` | P2 | Distingue decisão, pedido, fills e posição |
+
 ---
 
-## 12. Requisitos não funcionais e orçamentos
+## 13. Requisitos não funcionais e orçamentos
 
 Os números abaixo são metas a medir nos spikes e confirmar no aceite. Medição no host Jupiter
 (Linux, MT5 no Wine) e em um Windows real; cada resultado registra host, carga e versão.
 
-### 12.1 Desempenho e latência
+### 13.1 Desempenho e latência
 
 | ID | Métrica | Meta (p95) | Limite (p99) |
 |---|---|---|---|
@@ -1042,7 +1248,7 @@ Os números abaixo são metas a medir nos spikes e confirmar no aceite. Mediçã
 | NFR-P8 | Curva de 1 s de 30 dias (2,6 M pontos) visível | 500 ms (com redução LTTB no servidor) | 1 s |
 | NFR-P9 | Tabelas com 100.000 linhas roláveis | 60 fps (virtualização) | — |
 
-### 12.2 Confiabilidade
+### 13.2 Confiabilidade
 
 - Nenhuma intenção perdida ou duplicada (teste de injeção de falha: queda da API, do terminal, da
   rede da corretora, reinício do executor).
@@ -1050,7 +1256,7 @@ Os números abaixo são metas a medir nos spikes e confirmar no aceite. Mediçã
 - UI tolera desconexão: indica estado "desatualizado" com idade do dado.
 - Gravação em SQLite com WAL; escritor único por base; leituras concorrentes.
 
-### 12.3 Recursos do host
+### 13.3 Recursos do host
 
 Conforme a política de recursos do projeto e do host:
 
@@ -1063,7 +1269,7 @@ Conforme a política de recursos do projeto e do host:
 Trabalhos pesados (backtests, campanhas) continuam no runner existente, que regula concorrência
 por CPU e memória (`[ROBOTS] batch_max_*`). O app mostra o próprio consumo no rodapé.
 
-### 12.4 Segurança
+### 13.4 Segurança
 
 - API só em `127.0.0.1`, chave aleatória por sessão, verificação de `Host` e `Origin` (mesmas
   regras do painel vivo, cobertas por teste).
@@ -1075,32 +1281,32 @@ por CPU e memória (`[ROBOTS] batch_max_*`). O app mostra o próprio consumo no 
 - Logs sem segredo e sem a chave de sessão (o painel já não grava URLs).
 - Frontend com CSP restritiva, sem scripts remotos em execução.
 
-### 12.5 Acessibilidade e ergonomia
+### 13.5 Acessibilidade e ergonomia
 
 Contraste da F17, foco visível, navegação por teclado em toda tela, rótulos para leitor de tela nos
 controles, estados nunca só por cor, escala de fonte, testes em 1280×800 (handheld) e monitor
 amplo, DPI alto (LAB-10).
 
-### 12.6 Tempo, fuso e números
+### 13.6 Tempo, fuso e números
 
 - Três relógios explícitos: servidor (corretora), local e UTC. Gráfico e calendário em horário do
   servidor por padrão; base em `time_basis` configurado. O relógio usado aparece no eixo.
 - "Dia" do calendário = sessão de negociação do instrumento (dossiê), não meia-noite local.
 - Formatos pt-BR (vírgula decimal, R$), com moeda da conta em cada valor monetário.
 
-### 12.7 Observabilidade
+### 13.7 Observabilidade
 
 Logs estruturados (JSON) por componente, com `instance_id`, `intent_id`, `job_id`; métricas
 internas (latências NFR-P1/P4/P5, filas, quedas de WebSocket); tela de diagnóstico.
 
-### 12.8 Manutenibilidade
+### 13.8 Manutenibilidade
 
 Contratos da API tipados no servidor (Pydantic) e tipos TypeScript gerados a partir do esquema
 OpenAPI, verificados no CI (sem divergência manual). Componentes de UI documentados com exemplos.
 
 ---
 
-## 13. Definições de métricas
+## 14. Definições de métricas
 
 Todas calculadas nos serviços existentes (`trade_analytics/stats.py`, `profit_factor.py`), por
 operação fechada, com custos incluídos e explicitados. Uma "operação" segue a definição de ciclo
@@ -1121,21 +1327,21 @@ do ledger (entrada até zerar), corrigida por E14-CALC-01.
 | Maiores sequências | maior número consecutivo de ganhadoras e de perdedoras |
 | MFE / MAE | maior excursão favorável e adversa durante a operação, com fonte (tick ou M1) declarada |
 
-### 13.1 Consolidação
+### 14.1 Consolidação
 
 Curva consolidada = soma das curvas por magic **na mesma moeda**. Instâncias com moedas distintas
 não se somam sem conversão declarada (fonte e horário da taxa).
 
-### 13.2 Capital e percentuais
+### 14.2 Capital e percentuais
 
 Percentuais só com capital inicial informado (carteira) ou saldo de referência explícito.
 
-### 13.3 Amostra
+### 14.3 Amostra
 
 Métricas com menos operações que o mínimo configurado recebem selo "amostra insuficiente"
 (regra existente do Laboratório).
 
-### 13.4 Conferência com o MT5
+### 14.4 Conferência com o MT5
 
 Quadro com os mesmos rótulos do relatório nativo (resultado, fator de lucro, nº de negociações,
 ganhos/perdas, maiores, médias, sequências). Cada linha mostra valor MT5 Plus, valor do relatório
@@ -1143,12 +1349,12 @@ MT5 importado ou lido do terminal, e diferença. Diferença ≠ 0 exige causa me
 
 ---
 
-## 14. Stack tecnológica e decisões de arquitetura
+## 15. Stack tecnológica e decisões de arquitetura
 
 Cada decisão abaixo vira um registro (ADR) no próprio documento ou em seção dedicada do plano,
 com critério, spike e resultado medido.
 
-### 14.1 Recomendação
+### 15.1 Recomendação
 
 | Camada | Escolha recomendada | Alternativas | Critério de decisão |
 |---|---|---|---|
@@ -1159,13 +1365,13 @@ com critério, spike e resultado medido.
 | Tabelas | **TanStack Table + TanStack Virtual** | AG Grid Community | NFR-P9, colunas escolhíveis, CSV |
 | Layout acoplável | **Dockview** ou FlexLayout | golden-layout | Destacar/reacoplar, salvar layout |
 | Componentes base | Radix UI (acessível) + CSS próprio com tokens | MUI, Mantine | Acessibilidade, identidade própria |
-| Shell desktop | **Decidir no spike S1** entre **Tauri 2** e **Electron** | PySide6 + QtWebEngine | Ver 14.2 |
+| Shell desktop | **Decidir no spike S1** entre **Tauri 2** e **Electron** | PySide6 + QtWebEngine | Ver 15.2 |
 | API | **FastAPI + Uvicorn** (ASGI, WebSocket, Pydantic) | Flask + flask-sock; Starlette pura | WebSocket nativo, contratos tipados, OpenAPI |
 | Tipos | `openapi-typescript` no build | — | Sem tipos à mão |
 | Executor | **MQL5** em HADOUKEN, sobre Safety | — | INV-1 |
 | Testes frontend | Vitest, Testing Library, Playwright (E2E e componente), axe | — | — |
 
-### 14.2 Shell desktop (spike S1)
+### 15.2 Shell desktop (spike S1)
 
 | Critério | Tauri 2 | Electron |
 |---|---|---|
@@ -1182,7 +1388,7 @@ favorece Tauri pelo consumo. O frontend fica independente da casca (só fala HTT
 então a casca pode ser trocada sem reescrever telas. Na F0, o frontend roda também no navegador
 do sistema apontando para a API, o que permite desenvolver antes da decisão.
 
-### 14.3 Por que não continuar no Tkinter ou ir para Qt
+### 15.3 Por que não continuar no Tkinter ou ir para Qt
 
 - Tkinter não tem aceleração de renderização para gráficos de preço com dezenas de milhares de
   pontos e arraste interativo; Matplotlib não é motor de tempo real.
@@ -1190,7 +1396,7 @@ do sistema apontando para a API, o que permite desenvolver antes da decisão.
   tabelas virtualizadas e layouts acopláveis é mais maduro na web, e o projeto já tem painéis HTML
   e servidor local com o modelo de segurança pronto. Qt fica como alternativa registrada.
 
-### 14.4 Dependências novas
+### 15.4 Dependências novas
 
 - Python (`requirements.txt`, só quando o código usar): `fastapi`, `uvicorn`, `pydantic` (já
   transitiva), `websockets` ou `uvicorn[standard]`. Flask permanece até a consolidação (15.3).
@@ -1201,7 +1407,7 @@ do sistema apontando para a API, o que permite desenvolver antes da decisão.
 
 ---
 
-## 15. Estrutura no repositório
+## 16. Estrutura no repositório
 
 Proposta mínima, a confirmar na F0 e registrar no README:
 
@@ -1226,16 +1432,16 @@ alto e fica para decisão própria (D5).
 
 ---
 
-## 16. Migração a partir do Tkinter
+## 17. Migração a partir do Tkinter
 
-### 16.1 Estratégia
+### 17.1 Estratégia
 
 Substituição gradual (*strangler*): o Tkinter continua sendo a interface oficial até cada área
 atingir paridade comprovada no MT5 Plus. As duas interfaces usam os mesmos serviços e a mesma base;
 nenhuma lógica é copiada. Durante a convivência, o launcher oferece as duas, com o MT5 Plus marcado
 como prévia.
 
-### 16.2 Matriz de paridade (a preencher na F0)
+### 17.2 Matriz de paridade (a preencher na F0)
 
 Cada linha é uma ação alcançável hoje. Colunas: ação, módulo Tk atual, serviço chamado, rota da API,
 tela MT5 Plus, teste E2E, estado. Fontes do levantamento: `ui_manager.py` (abas Ativos e Atividade,
@@ -1243,7 +1449,7 @@ menus), `ui/*.py` (cerca de 40 módulos), comandos interativos da CLI, ações d
 (`robots/panel_server.py: ACTIONS`) e seções do Dashboard. A F0 gera a lista automaticamente
 (varredura de callbacks e de `ACTIONS`) e a completa à mão.
 
-### 16.3 Consolidação de servidores locais
+### 17.3 Consolidação de servidores locais
 
 | Hoje | Destino | Critério de remoção |
 |---|---|---|
@@ -1254,7 +1460,7 @@ menus), `ui/*.py` (cerca de 40 módulos), comandos interativos da CLI, ações d
 A remoção segue a regra de compatibilidade: motivo, comportamento e critério documentados; até lá,
 os servidores antigos continuam funcionando.
 
-### 16.4 Desativação do Tkinter
+### 17.4 Desativação do Tkinter
 
 Só com: matriz 100% verde, uso do MT5 Plus como interface principal por período definido pelo
 proprietário, Windows real validado e decisão explícita (D9). Até lá, mudanças nos serviços
@@ -1262,14 +1468,14 @@ continuam testadas pelos dois clientes.
 
 ---
 
-## 17. Fases, entregas e aceites
+## 18. Fases, entregas e aceites
 
 Cada fase é dividida em PRs pequenos (uma tarefa por PR, regra do projeto). Ordem condicionada à
 fila P0 (D1).
 
 | Fase | Entrega | Depende de | Aceite |
 |---|---|---|---|
-| **F0 · Fundação e decisões** | ADRs; spikes S1 (casca), S2 (gráfico), S3 (canal de comandos), S4 (Serviço MQL5 pode operar?), S5 (duas pontes no Wine); matriz de paridade; tabela de correspondência de chaves e esquema do manifesto (MP-EXT-01/02); esqueleto de `api/` com sessão e saúde; frontend mínimo no navegador | — | Relatório de spikes com números medidos no Jupiter; decisões registradas; nenhuma mudança de comportamento do app atual |
+| **F0 · Fundação e decisões** | ADRs; spikes S1 (casca), S2 (gráfico), S3 (canal de comandos), S4 (Serviço MQL5 pode operar?), S5 (duas pontes no Wine), S6 (anfitrião de robôs sem reiniciar o terminal); matriz de paridade; tabela de correspondência de chaves e esquema do manifesto (MP-EXT-01/02); esqueleto de `api/` com sessão e saúde; frontend mínimo no navegador | — | Relatório de spikes com números medidos no Jupiter; decisões registradas; nenhuma mudança de comportamento do app atual |
 | **F1 · API de leitura e streaming** | Rotas de instâncias, símbolos, barras, ticks, conta, posições, ordens, deals, robôs, resultados do Laboratório, manifesto de capacidades; WebSocket com tópicos; tipos gerados; testes de consistência do manifesto no CI (MP-EXT-05) | F0 | Testes de contrato; NFR-P1 no navegador com FakeMT5 e com Wine real |
 | **F2 · Casca, design system e cockpit** | Casca escolhida, tokens, componentes, navegação, barra global, Visão geral, Atividade, Configurações básicas | F1 | Acessibilidade (axe sem violações sérias), temas, 1280×800, layouts salvos |
 | **F3 · Coletor e multi-instância** | MP-INS, MP-COL, retenção, backup/importação | F1 | 8 h com 2 instâncias dentro do orçamento; reinícios sem perda; pacote importado igual ao exportado |
@@ -1277,16 +1483,17 @@ fila P0 (D1).
 | **F5 · Gráfico** | MP-CHT (sem trading), indicadores do registro, desenhos, destacar, grade | F1 | NFR-P2/P3; paridade de indicadores; IND-CCI-01 antes do CCI |
 | **F6 · Executor e boleta (DEMO)** | Executor MQL5 com as primitivas e a máquina de estados de pernas completas (seção 6.5), jornal de intenções, canal, planos de uma perna, MP-BOL-01..10, MP-PLN-01..06, MP-AUD, MP-KIL, carteiras, formulários gerados (MP-EXT-03) | F3, F5, Safety qualificada para o modo da conta | Strategy Tester com intenções simuladas; DEMO com injeção de falhas; zero duplicata; NFR-P4/P5 |
 | **F7 · OCO, BE, trailing, gradientes e chart trading** | MP-OCO, MP-POR, MP-CHT-T, MP-PLN-07; gradientes estáticos e reativos (MP-PLN-08..10) à medida que cada método atinge o estágio DEMO | F6, E14-SCOPE-01, E14-EXEC-01 (netting); por gradiente: T12.4, T12.5, F19-PESQ-11..16 | Testes de corrida no Tester; DEMO hedging e netting; proteções seguem com UI fechada; cada gradiente entra sem mudar o contrato do executor |
-| **F8 · Paridade do Laboratório, Backtests e Robôs** | MP-PAR-01..09 | F2 | Matriz de paridade verde nessas áreas |
-| **F9 · Conta real, endurecimento e decisão sobre o Tkinter** | Gates T8.8 na boleta, Windows real, desempenho final, desativação proposta | F4–F8, período DEMO definido | Checklist T8.8; aceite Windows; decisão D9 |
+| **F8 · Robôs em operação (DEMO)** | MP-ROB-01..16: anfitrião, implantações, estados, comandos no envelope único, políticas de parada, reinício, risco agregado, tela Robôs em operação | F3, F6, spike S6, `HDK_PortfolioRiskGuard` integrado | Tester e DEMO com 1, 5 e 10 implantações dentro do orçamento; reinício do terminal reaplica e reconcilia; DESCONHECIDO detectado; parada de emergência com a interface desligada |
+| **F9 · Paridade do Laboratório, Backtests e Robôs** | MP-PAR-01..09 | F2 | Matriz de paridade verde nessas áreas |
+| **F10 · Conta real, endurecimento e decisão sobre o Tkinter** | Gates T8.8 na boleta e nos robôs, Windows real, desempenho final, desativação proposta | F4–F9, período DEMO definido | Checklist T8.8; aceite Windows; decisão D9 |
 
-Paralelismo possível (sem conflito de arquivos): F4 e F5 depois de F3/F1; F8 a partir de F2.
+Paralelismo possível (sem conflito de arquivos): F4 e F5 depois de F3/F1; F9 a partir de F2; F8 depois de F6, em paralelo com F7 quando não tocarem os mesmos arquivos do executor.
 Cada fase atualiza o [plano de trabalho](../PLANO_DE_TRABALHO.md) e a continuidade quando for
 iniciada; este documento não altera o painel de status.
 
 ---
 
-## 18. Estratégia de verificação
+## 19. Estratégia de verificação
 
 | Nível | O que cobre | Ferramenta |
 |---|---|---|
@@ -1296,6 +1503,7 @@ iniciada; este documento não altera o painel de status.
 | E2E sem MT5 | Fluxos completos com API + FakeMT5 + executor simulado | Playwright |
 | Manifesto | Correspondência de chaves, esquemas iguais entre registros, estágios com evidência, formulário por método (seção 7.7) | pytest + teste de componente |
 | Compiladores de plano | O mesmo plano na re-simulação e na boleta; paridade com a composição nativa | pytest com fixtures por método |
+| Implantações de robôs | Anfitrião, estados, sinal de vida, comandos, políticas de parada, reinício, orçamento | Tester, sessão DEMO própria e medição de consumo com 1, 5 e 10 robôs |
 | Executor MQL5 | Intenções, planos, pernas, envelope, BE, trailing, posse virtual em netting, corridas, reinício, paridade dos manipuladores | Strategy Tester (visual e não visual), Expert de sonda como os `Ultra*Probe` existentes |
 | DEMO | Ordens reais em conta demo, injeção de falha (matar API, terminal, desconectar rede) | Sessão de teste própria, nunca conta real |
 | Desempenho | NFR-P1..P9 | Scripts de medição registrados em `scripts/`, com host e carga |
@@ -1308,7 +1516,7 @@ separadamente; suítes pesadas em sequência, respeitando os recursos do host.
 
 ---
 
-## 19. Riscos
+## 20. Riscos
 
 | Risco | Impacto | Mitigação |
 |---|---|---|
@@ -1319,22 +1527,26 @@ separadamente; suítes pesadas em sequência, respeitando os recursos do host.
 | Escopo grande competindo com P0 | Atraso das correções | D1; fases F0–F2 são leitura e não tocam cálculos |
 | Downloads grandes de toolchain | Bloqueio de ambiente | Plano de download manual na F0 |
 | Duas UIs divergindo | Comportamentos diferentes | Serviços únicos; testes por serviço; matriz de paridade |
-| Crescimento da base com 1 s | Disco e lentidão | Retenção 9.1, rollups, índices |
+| Crescimento da base com 1 s | Disco e lentidão | Retenção 10.1, rollups, índices |
 | Corrida de arraste × fill | Ordem modificada após execução | Intenção `modify` com versão da ordem; executor recusa versão vencida |
 | Três registros de métodos com chaves divergentes | Telas com mapeamentos à mão; métodos fantasmas | Manifesto federado e tabela de correspondência testada (MP-EXT-01/02) |
 | Safety bloqueia aumento de posição perdedora | Gradientes contra o movimento não executam | Política de grade com teto do conjunto (F19-PESQ-11, T12.4/T12.5) antes do estágio DEMO |
 | Método reativo sem paridade nativa | Boleta faz algo diferente do Laboratório | Estágio preso em Pesquisa até o teste de paridade existir (seção 7.4) |
 | Esquema do manifesto insuficiente para um método | Tela especial ad hoc | Exceção registrada por chave, com teste (MP-EXT-08) |
+| Anfitrião de robôs não funciona como esperado no Wine | Robôs ao vivo exigem terminal por robô ou reinício | Spike S6 antes da F8; sessão portátil com limite menor como alternativa |
+| Robô silencioso exibido como ativo | Operação sem acompanhamento | Estado DESCONHECIDO por sinal de vida; alerta e ações de pausa/parada |
+| Robôs e manual somam risco sem controle | Perda além do orçamento da conta | `HDK_PortfolioRiskGuard` integrado antes da F8 (MP-ROB-12) |
+| Dois protocolos de comando em paralelo | Divergência de comportamento | Envelope único; `session_control` migrado com critério de remoção (MP-ROB-05) |
 | Fuso/sessão errados no calendário | Resultado diário errado | Dossiê do instrumento; testes com sessões que cruzam meia-noite |
 | Uso acidental em conta real | Perda financeira | INV-5, cor/rótulo REAL, confirmações, T8.8 |
 
 ---
 
-## 20. Decisões pendentes do proprietário
+## 21. Decisões pendentes do proprietário
 
 | ID | Decisão | Recomendação |
 |---|---|---|
-| D1 | Posição do MT5 Plus em relação à fila P0 | F0–F3 podem seguir em paralelo por serem leitura e infraestrutura; F4 em diante espera E14-CALC/METRIC; F6–F7 esperam E14-SCOPE/EXEC |
+| D1 | Posição do MT5 Plus em relação à fila P0 | F0–F3 podem seguir em paralelo por serem leitura e infraestrutura; F4 em diante espera E14-CALC/METRIC; F6–F8 esperam E14-SCOPE/EXEC |
 | D2 | Manter "o Python nunca envia ordens" | Manter; executor MQL5 sobre Safety |
 | D3 | Conta real pela boleta | Só após T8.8, com período DEMO mínimo definido pelo proprietário |
 | D4 | Casca desktop | Decidir pelo spike S1; frontend independente da casca |
@@ -1343,13 +1555,16 @@ separadamente; suítes pesadas em sequência, respeitando os recursos do host.
 | D7 | Coletor iniciando com o sistema | Opcional, desligado por padrão, ligado pela tela |
 | D8 | Licenciamento | Fora do escopo |
 | D9 | Quando desativar o Tkinter | Após matriz verde, Windows real e período de uso definido |
-| D10 | Período padrão do gráfico e do coletor | 1.000 candles; amostra de 1 s com retenção da seção 9.1 |
+| D10 | Período padrão do gráfico e do coletor | 1.000 candles; amostra de 1 s com retenção da seção 10.1 |
 | D11 | Gradientes contra o movimento na boleta manual | Só com a política de grade qualificada e envelope do conjunto; martingale e recuperações de estudo nunca na boleta |
 | D12 | Chave canônica quando os registros divergem | Usar a chave do perfil do Expert (`operational_methods`) como canônica e as demais como aliases, sem renomear as existentes |
+| D13 | Hospedagem padrão dos robôs ao vivo | Anfitrião na instância, se o spike S6 aprovar; sessão portátil como alternativa; reinício com `.ini` só com confirmação |
+| D14 | Política padrão ao parar um robô | Manter gestão até zerar; zerar ou deixar a posição exigem escolha explícita |
+| D15 | Limite inicial de implantações por instância | 10, revisto pela medição da F8 |
 
 ---
 
-## 21. Glossário
+## 22. Glossário
 
 | Termo | Significado |
 |---|---|
@@ -1365,6 +1580,10 @@ separadamente; suítes pesadas em sequência, respeitando os recursos do host.
 | Estágio de maturidade | Proposto, Pesquisa, Tester, DEMO ou Real; define onde o método aparece |
 | Primitiva | Operação elementar do executor (enviar, pendente, modificar…) ou do gráfico (nível, zona, grade…) |
 | Método estático / reativo | Plano conhecido inteiro no armamento / plano que muda com o mercado depois da entrada |
+| Implantação | Um robô em execução numa instância, com revisão do preset, magic e estado próprios |
+| Anfitrião | Modo em que o executor anexa e remove Experts em gráficos do terminal da instância, sem reiniciá-lo |
+| Sinal de vida | Batimento periódico do Expert; sem ele, a implantação fica DESCONHECIDA |
+| Política de parada | O que acontece com as posições quando um robô é parado |
 | Coletor | Processo residente que lê as instâncias e grava patrimônio, deals e eventos |
 | MFE / MAE | Maior excursão favorável / adversa durante a operação |
 | Procura / validação / reserva | Fases da regra de integridade para escolher e confirmar estratégias |

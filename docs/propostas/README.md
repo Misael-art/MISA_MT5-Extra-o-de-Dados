@@ -16,8 +16,9 @@ registrado de avaliação da arquitetura gráfica (LAB-10, LAB-05/06), com o
 configurador guiado (LAB-09) e o dashboard consolidado (DASH). Inclui lacunas
 frente a uma referência pública, arquitetura, planos de posição executados
 por executor MQL5 sobre a Safety (OCO e gradientes no mesmo contrato),
-manifesto de capacidades para métodos futuros, requisitos `MP-*`, orçamentos,
-fases F0–F9 e decisões pendentes D1–D12. Só documentação; a fila P0 de 13/11/2026 continua
+manifesto de capacidades para métodos futuros, operação dos robôs
+(hospedagem, estados, comandos e risco agregado), requisitos `MP-*`,
+orçamentos, fases F0–F10 e decisões pendentes D1–D15. Só documentação; a fila P0 de 13/11/2026 continua
 na frente quando compartilhar arquivo ou resultado.
 
 ## Extensão Fase 18 — relações e aderência dos setups
