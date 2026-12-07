@@ -8,6 +8,11 @@ colunas enquanto houver largura para ambas. Os painéis roláveis oferecem
 Home, End, Page Up e Page Down com foco no gráfico de rolagem.
 
 
+O teste do menu do Inventário verifica as coordenadas de abertura, aciona os
+comandos Tk e confere a seleção do diálogo. A abertura nativa que aguarda
+interação fica fora da bancada automatizada. O teste do relatório de presets
+lê o JSON em UTF-8, como gravado pelo exportador.
+
 ## LAB-MULTI — Laboratório e presets multimercado
 
 Escopo e aceites no [roadmap multimercado](ROADMAP.md#laboratório-e-presets-multimercado--06122026).

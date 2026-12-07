@@ -1,5 +1,12 @@
 # Retomar MT5X em um host limpo
 
+## 07/12/2026 — Regressões do Inventário e dos presets no Windows
+
+O teste do Inventário aciona os comandos reais do menu por código e confere
+os Experts e timeframes do diálogo. A abertura nativa do menu aguarda clique
+ou Escape no Windows e antes impedia o teste de alcançar essas verificações.
+O teste do relatório de presets usa o UTF-8 declarado pelo exportador.
+
 ## 07/12/2026 — Contexto causal por operação (LAB-MULTI-02)
 
 O Laboratório qualifica o candle completo anterior à entrada no timeframe
