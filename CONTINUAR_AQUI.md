@@ -1,5 +1,13 @@
 # Retomar MT5X em um host limpo
 
+## 07/12/2026 — Área de Robôs com fonte ampliada
+
+Com escala máxima, o cabeçalho mantém as ações legíveis em duas colunas
+quando elas excedem a largura de uma linha. Nos painéis roláveis, Home e End
+levam diretamente ao primeiro e ao último trecho. Em Linux/Xvfb passaram os
+testes dirigidos de distribuição das ações e acesso por teclado à aba Robôs.
+
+
 ## 06/12/2026 — Calendário e cobertura da campanha operacional
 
 A prévia recebe `entry_calendar` por variante e congela as faixas em horário

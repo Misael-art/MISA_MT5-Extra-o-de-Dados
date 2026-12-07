@@ -1,5 +1,13 @@
 # Plano de trabalho detalhado
 
+## Acesso à aba Robôs com fonte ampliada
+
+O cenário de 900×620 com fonte ampliada mantém o acesso ao corpo da aba pelo
+teclado. Quando as ações do cabeçalho excedem uma linha, elas ocupam duas
+colunas enquanto houver largura para ambas. Os painéis roláveis oferecem
+Home, End, Page Up e Page Down com foco no gráfico de rolagem.
+
+
 ## LAB-MULTI — Laboratório e presets multimercado
 
 Escopo e aceites no [roadmap multimercado](ROADMAP.md#laboratório-e-presets-multimercado--06122026).
