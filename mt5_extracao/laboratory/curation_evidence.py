@@ -1,9 +1,12 @@
 """Evidência descritiva das caudas e contexto de entrada da Curadoria."""
 import math
 from itertools import combinations
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+
+from . import campaign_comparison
 
 STAGES = ("search", "validation")
 COHORTS = ("closed", "active", "all")
@@ -213,7 +216,45 @@ def operation_references(operations):
     return stats
 
 
-def operations(trades, index, entry_atr, prior_time, stages, period, visible_end, m1, point, *, trade_metrics=False):
+def _recorded_entries(comparison, run_ids):
+    """Tipos de ordem do comparativo já conciliado, identificados pela operação."""
+    columns = comparison.get("columns", ())
+    keys = ("seq", "exit_time", "pnl", "entry", "order", "gradient")
+    if not all(key in columns for key in keys):
+        return {}
+    seq, exit_time, pnl, label, order, gradient = (columns.index(key) for key in keys)
+    required = max(seq, exit_time, pnl, label, order, gradient) + 1
+    entries = {}
+    books = comparison.get("books", {})
+    for run in run_ids:
+        for row in books.get(run, ()):
+            if len(row) >= required and (
+                row[order] in {"A mercado", "Pendente"} or row[gradient] == campaign_comparison.APPLIED
+            ):
+                entries[run, row[seq], row[exit_time], row[pnl]] = row[label]
+    return entries
+
+
+def _operation_types(trade, direction, entry_type=None):
+    side = {1: "Compra", -1: "Venda"}.get(direction)
+    pattern = getattr(trade, "entry_pattern", None)
+    gradient = getattr(trade, "linear_gradient_applied", None)
+    flags = [entry_type or side or "Direção não registrada"]
+    if isinstance(pattern, str) and pattern.strip():
+        flags.append(pattern.strip())
+    gradient_label = campaign_comparison.methods.LABELS["linear_gradient"]
+    if pd.notna(gradient) and gradient == 1 and gradient_label not in flags[0]:
+        flags.append(gradient_label)
+    reason = getattr(trade, "exit_reason", None)
+    trailing = getattr(trade, "trailing_stop_applied", None)
+    exit_ = campaign_comparison.exit_kind(SimpleNamespace(
+        exit=reason if isinstance(reason, str) else None,
+        trailing=campaign_comparison.APPLIED if pd.notna(trailing) and trailing == 1 else None))
+    return " · ".join(flags), exit_
+
+
+def operations(trades, index, entry_atr, prior_time, stages, period, visible_end, m1, point, *, trade_metrics=False,
+               comparison=None):
     """Operações fechadas e marcadores; anteriores à entrada usam somente o último candle completo."""
     if not len(index):
         return []
@@ -224,6 +265,7 @@ def operations(trades, index, entry_atr, prior_time, stages, period, visible_end
                               left=m1.index.searchsorted(closed.entry_time.dt.ceil("min")),
                               right=m1.index.searchsorted(closed.exit_time.dt.floor("min"))).sort_values("exit_time")
     envelopes = {side: _envelope(m1, side, point) for side in (1, -1)}
+    entry_types = _recorded_entries(comparison, closed.run_id.unique()) if comparison else {}
     if trade_metrics:
         times = m1.index.as_unit("ns").asi8
         close = m1["close"].to_numpy(dtype=float)
@@ -248,8 +290,12 @@ def operations(trades, index, entry_atr, prior_time, stages, period, visible_end
         direction = int(direction) if pd.notna(direction) and direction in (1, -1) else None
         mae, mfe, basis = _excursions(trade, envelopes.get(direction), trade.left, trade.right,
                                      direction, entry_price, exit_price)
+        exit_time = trade.exit_time.isoformat()
+        kind = entry_types.get((trade.run_id, getattr(trade, "seq", None), exit_time, round(float(trade.pnl), 2)))
+        entry_kind, exit_kind = _operation_types(trade, direction, kind)
         operation = dict(run_id=trade.run_id, entry_time=trade.entry_time.isoformat() if i >= 0 else None,
-                           exit_time=trade.exit_time.isoformat(), entry=i if i >= 0 else None, exit=j,
+                           exit_time=exit_time, entry=i if i >= 0 else None, exit=j,
+                           entry_kind=entry_kind, exit_kind=exit_kind,
                            previous=prev, panel_ready=bool(panel_ready), entry_same_stage=bool(same_stage),
                            entry_sample=bool(entry_sample), eligible=bool(entry_sample and panel_ready),
                            pnl=pnl, direction=direction, excursion_basis=basis,

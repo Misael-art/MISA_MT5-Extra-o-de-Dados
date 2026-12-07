@@ -4409,6 +4409,14 @@ e mostram médias de referência da Procura e Validação, com a amostra de cada
 fora da referência. O diagnóstico complementa o livro com minutos completos, Bid ou Ask estimado e
 mudanças de lado nos fechamentos M1. O cálculo detalhado só é solicitado ao ativar a comparação.
 
+**Marcações manuais e calendário na linha do tempo.** Texto ancorado suporta edição
+e conserva o rascunho durante renderizações do painel. Setas direcionais e linhas
+verticais são estudos administrados pela árvore e pelo backup JSON. Tipos de entrada
+e de saída podem ser selecionados no preço. A entrada usa lado, padrão e método
+registrado no comparativo quando a identidade coincide. A saída usa o motivo do
+livro. As faixas de calendário usam horas, dias, semanas do mês e meses do ano
+do servidor. A faixa de horas é disponível no agrupamento H1/H4.
+
 **Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
 executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos
 (`anomalous_days`) por regra fixada antes de medir: spread mediano acima de 3 × o p90 típico dos dias (mínimo 1 tick)
