@@ -1,5 +1,12 @@
 # Retomar MT5X em um host limpo
 
+## 07/12/2026 — Caixa e disponibilidade no monitor do robô
+
+O monitor CLI verifica conta, servidor, ativo e magic e confere a conta
+novamente após a leitura. Exibe o caixa dos fills de entrada e saída, com
+comissão e taxa, e conserva a contagem separada de fills de saída. Uma falha
+de leitura aparece como indisponível. Passaram 26 testes locais sem MT5 real.
+
 ## 07/12/2026 — Área de Robôs com fonte ampliada
 
 Com escala máxima, o cabeçalho mantém as ações legíveis em duas colunas

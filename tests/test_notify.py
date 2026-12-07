@@ -89,10 +89,10 @@ class FakeMt5:
         return self.states[min(self.i, len(self.states) - 1)]["positions"]
 
 
-def run_watch(states, cycles, kill=lambda: False):
+def run_watch(states, cycles, kill=lambda: False, **scope):
     notices = []
     count = live.watch(FakeMt5(states), "9001", lambda *a: notices.append(a), dt.datetime(2026, 1, 1), 0, cycles,
-                       sleep=lambda s: None, kill_active=kill)
+                       sleep=lambda s: None, kill_active=kill, **scope)
     assert count == len(notices)
     return notices
 
@@ -104,8 +104,8 @@ def test_each_new_deal_gives_exactly_one_notice():
               {"deals": [old, deal(2, 0, kind=1)], "positions": [position(2, 1.2)]},  # nada novo
               {"deals": [old, deal(2, 0, kind=1), deal(3, 1, profit=12.8), deal(4, 0, magic=7)], "positions": []}]
     notices = run_watch(states, 6)
-    assert [n[0] for n in notices] == ["Robô abriu VENDA em EURUSD", "Robô fechou posição em EURUSD"]
-    assert notices[0][1] == "0.1 lote(s) a 1.1" and notices[1][1] == "0.1 lote(s) a 1.1; resultado +12,30"
+    assert [n[0] for n in notices] == ["Robô abriu VENDA em EURUSD", "Fill de saída em EURUSD"]
+    assert notices[0][1] == "0.1 lote(s) a 1.1" and notices[1][1] == "0.1 lote(s) a 1.1; caixa +12,30"
     assert run_watch([{"deals": [old], "positions": []}], 3) == []
 
 
@@ -121,6 +121,17 @@ def test_lost_and_recovered_connection_are_reported_once_each():
     notices = run_watch([ok, ConnectionError("ponte caiu"), ConnectionError("ainda"), ok, ok], 5)
     assert [n[0] for n in notices] == ["Acompanhamento do robô interrompido", "Acompanhamento do robô retomado"]
     assert "pode continuar operando" in notices[0][1] and notices[0][2] == notify.CRITICAL
+
+
+def test_watch_recovers_missing_history_and_respects_the_selected_symbol():
+    state = {"deals": [], "positions": []}
+    reversal = deal(2, live.DEAL_ENTRY_INOUT, profit=2)
+    reversal.fee = -0.2
+    after = dict(state, deals=[deal(1, 1, symbol="USDJPY"), reversal])
+    notices = run_watch([state, dict(state, deals=None), after], 3, symbol="EURUSD")
+    assert [n[0] for n in notices] == ["Acompanhamento do robô interrompido",
+                                       "Acompanhamento do robô retomado", "Fill de reversão em EURUSD"]
+    assert notices[-1][1].endswith("caixa +1,30")
 
 
 # --- ações do programa ------------------------------------------------------------------
