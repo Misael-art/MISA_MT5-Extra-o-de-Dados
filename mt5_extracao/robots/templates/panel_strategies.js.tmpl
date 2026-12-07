@@ -221,7 +221,7 @@
   var SB_STUDY = {open: false, key: "", body: null};
   var SB_PHASE_LABELS = {search: "Procura", validation: "Validação"};
   var SB_COST_LABELS = {spread_points: "Spread em pontos", spread_stop: "Spread ÷ stop registrado",
-    spread_atr: "Spread ÷ ATR"};
+    spread_atr: "Spread ÷ ATR", tick_volume: "Volume relativo de ticks", real_volume: "Volume relativo de negócios"};
   function sbStudyTable(headers, rows) {
     return el("table", {}, [
       el("thead", {}, [el("tr", {}, headers.map(function (h) { return el("th", {scope: "col", text: h}); }))]),
@@ -268,8 +268,7 @@
       return panel;
     }
     panel.appendChild(el("p", {text: study.symbol + " · " +
-      (study.session ? "Sessão " + study.session.join("–") : "Faixas por hora do livro") +
-      (study.volume_source ? " · “" + study.volume_source + "”" : "")}));
+      (study.session ? "Sessão " + study.session.join("–") : "Faixas por hora do livro")}));
     Object.keys(study.phase).forEach(function (stage) {
       var phase = study.phase[stage], overlap = phase.exposure;
       var section = el("details", {"data-study-phase": stage});
@@ -278,11 +277,11 @@
       section.appendChild(el("p", {text: overlap.overlapping_entries + " entradas sobrepostas na mesma família e direção · " +
         overlap.tail_sessions_with_redundancy + " de " + overlap.tail_sessions + " dias da cauda com perdas agrupadas"}));
       section.appendChild(el("h3", {text: "Regime e padrões antes da entrada"}));
-      section.appendChild(sbStudyTable(["Contexto", "Ocorrências", "Líquido"], phase.regimes.concat(phase.patterns).map(function (r) {
-        return [r.label, r.coverage == null ? r.n : r.n + " / " + r.coverage, sbSigned(r.net)];
+      section.appendChild(sbStudyTable(["Contexto", "Ocorrências", "Amostra válida", "Líquido"], phase.regimes.concat(phase.patterns).map(function (r) {
+        return [r.label, r.n, r.coverage, sbSigned(r.net)];
       })));
-      section.appendChild(el("h3", {text: "Custo de cotação e excursões do livro"}));
-      var quantities = Object.assign({}, phase.costs, phase.excursions);
+      section.appendChild(el("h3", {text: "Custo de cotação, atividade relativa e excursões do livro"}));
+      var quantities = Object.assign({}, phase.costs, phase.activity, phase.excursions);
       ["spread_points", "spread_stop", "spread_atr"].forEach(function (id) {
         if (!quantities[id]) quantities[id] = {n: 0};
       });

@@ -1,5 +1,15 @@
 # Retomar MT5X em um host limpo
 
+## 07/12/2026 — Contexto causal por operação (LAB-MULTI-02)
+
+O Laboratório qualifica o candle completo anterior à entrada no timeframe
+da instância. Retorno ao canal e reteste mantêm os níveis conhecidos antes
+do rompimento. O painel mostra ocorrências e amostra válida por padrão,
+com volume relativo de ticks e volume real em linhas próprias. O exportador
+vincula as observações de Procura e Validação à campanha e registra quando
+o candle usado ficou disponível. A Reserva fica fora da consulta.
+[Comando e contrato](docs/PLANO_DE_TRABALHO.md#contexto-causal-por-operação).
+
 ## 07/12/2026 — Caixa e disponibilidade no monitor do robô
 
 O monitor CLI verifica conta, servidor, ativo e magic e confere a conta

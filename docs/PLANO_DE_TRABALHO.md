@@ -41,6 +41,26 @@ implementação e aceite como sinais nativos. Contas netting e de bolsa exigem
 validação específica de titularidade, margem e especificação. Os resultados do
 EURUSD ficam vinculados ao símbolo e à fita da campanha.
 
+### Contexto causal por operação
+
+Em **Estratégias → Evidências do Laboratório**, compare ocorrências e amostra
+válida por padrão entre Procura e Validação. O retorno e o reteste usam o
+canal anterior ao rompimento. Cada entrada usa o candle fechado imediatamente
+anterior, construído com todos os minutos do timeframe da instância. Uma lacuna
+entre candles invalida a sequência de rompimento e reteste. O volume relativo
+de ticks e o volume real usam separadamente a mediana das últimas observações
+do mesmo horário em até 30 dias, exigindo pelo menos cinco amostras válidas.
+
+Para auditar a seleção por operação, use um arquivo de saída novo.
+
+```sh
+./run.sh --cli laboratory multimarket-study --symbol EURUSD --matrix a647ffeb107d9e67 --out contexto-eurusd.json
+```
+
+O JSON inclui a origem, a etapa, o timeframe, a abertura da operação e o
+horário em que seu candle de contexto fechou, quando disponível. O relatório
+exclui a Reserva e pode ser verificado pelo SHA-256 do conteúdo canônico.
+
 <a id="gradientes-execucao-e-aceites"></a>
 
 ### Gradientes — sequência de execução e aceites
