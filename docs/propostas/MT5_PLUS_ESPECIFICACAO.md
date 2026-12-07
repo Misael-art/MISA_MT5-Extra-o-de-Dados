@@ -16,6 +16,10 @@ que o mesmo arquivo ou o mesmo resultado for tocado (decisão D1).
 como inventário de capacidades e de pontos de atrito. O MT5 Plus não copia nome, marca, layout
 nem identidade visual daquele produto; usa a própria identidade e os contratos deste projeto.
 
+**Revisão técnica.** Um parecer de 07/12/2026 sobre esta especificação foi conferido no código e
+incorporado na [seção 18.1](#181-revisão-técnica-implementação-do-código-e-das-ações). Ele acrescenta
+Profit Pro e BlackArrow como segunda referência, por edição e feed (18.1.9), e reordena a F0.
+
 ---
 
 ## Sumário
@@ -91,7 +95,7 @@ Fonte: [arquitetura](../arquitetura.md), código em `mt5_extracao/`.
 | Dados | Extração em blocos com retomada, atualização incremental, ticks, book, qualidade, resample, B3 e cripto públicos, exportação CSV/Excel/Parquet/DuckDB, SQLite/PostgreSQL | `historical_extractor.py`, `tick_extractor.py`, `book_collector.py`, `data_quality.py`, `resample.py`, `b3_public.py`, `data_exporter.py`, `database_manager.py` |
 | Instrumentos | Dossiê do instrumento (sessão, filling, margem, moedas, vencimento, rolagem) | `instrument_dossier.py` |
 | Analytics de mercado | Feature store, regimes, perfis de volume, sessão, padrões causais, Super ATR, FVG, CHoCH, ORB, relações | `analytics/` |
-| Estratégias | 15+ estratégias Python, backtester com custos, validação (walk-forward, robustez, Monte Carlo), triagem A/B/C | `strategies/` |
+| Estratégias | 12 estratégias Python no `REGISTRY`, backtester com custos, validação (walk-forward, robustez, Monte Carlo), triagem A/B/C | `strategies/` |
 | Presets | Default, Manual, Defensivo, Maximalista, Ultra; compilador e protocolo | `presets/`, `composition/` |
 | Robôs | Catálogo MQL5, contrato v1/v2, perfil do agente, bateria de segurança, pipeline, paridade, Strategy Tester, demo com travas, PARAR TUDO | `robots/` |
 | Laboratório | Campanhas, heatmaps, comparação, carteira de campeões, curadoria, Ultra, trajetórias, risco | `laboratory/` |
@@ -139,7 +143,7 @@ real; **Falta** = capacidade nova. "Ref." aponta a seção da transcrição do v
 
 | Capacidade da referência | Ref. | MT5X | Lacuna e direção |
 |---|---|---|---|
-| Detecção automática do terminal | §1, 01:55 | **Tem** (`mt5_locator.py`) | Expor no assistente de primeira execução |
+| Detecção automática do terminal | §1, 01:55 | **Tem** (`bootstrap/mt5_locator.py`) | Expor no assistente de primeira execução |
 | Várias instâncias (corretoras) com nome amigável | §1, 13:12 | **Falta** | Hoje há um terminal por config. Criar cadastro de instâncias, um worker de leitura por terminal e uma ponte por prefixo/porta no Linux (MP-INS) |
 | Coletor residente segundo a segundo | §1, 08:55 | **Falta** | Novo daemon com retenção e pausa global/por instância (MP-COL) |
 | Persistência local, backup e importação | §1, 15:13 | **Parcial** (ledger, Drive cifrado) | Juntar histórico de deals por instância e exportar/importar pacote local (MP-BKP) |
@@ -180,7 +184,7 @@ real; **Falta** = capacidade nova. "Ref." aponta a seção da transcrição do v
 | Ranking ordenável, colunas, tela cheia, CSV | §4A, 06:01 | **Parcial** (tabelas Tk) | MP-PERF-05 |
 | Lucro × prejuízo e matriz estatística | §4A, 06:49 | **Parcial** (`trade_analytics/stats.py`, `profit_factor.py`) | MP-PERF-06 |
 | MFE/MAE por operação e conferência no formato MT5 | §4A, 07:35 | **Tem** MFE/MAE (`trade_analytics`) | Tabela + conferência (MP-PERF-07/08) |
-| Calendário mensal/anual com detalhe por dia | §4A, 09:25 | **Parcial** (`trade_analytics/calendar`) | MP-CAL |
+| Calendário mensal/anual com detalhe por dia | §4A, 09:25 | **Falta** (`trade_analytics/calendar` é o calendário econômico) | MP-CAL, com as definições da 18.1.7 |
 | TF por digitação, Renko | §4B, 24:49 | **Parcial** (Renko proposto em T19.41) | Renko só após o contrato T19.41 (MP-CHT-05) |
 | Indicadores no gráfico | §4B, 25:44 | **Tem** registro de indicadores (atenção a IND-CCI-01) | Indicadores vêm do registro Python, não de código JS (INV-9) |
 | Ferramentas de desenho, modo cruz | §4B, 27:07 | **Parcial** (`HDK_StudyPencil`, `chart_study`) | MP-CHT-D |
@@ -315,7 +319,7 @@ stateDiagram-v2
     ENVIADA --> RECUSADA_CORRETORA: retcode de recusa
     ENVIADA --> INCERTA: sem resposta / contraditória
     INCERTA --> ACEITA: reconciliação encontrou ordem/deal
-    INCERTA --> RECUSADA_CORRETORA: reconciliação confirmou ausência
+    INCERTA --> RECUSADA_CORRETORA: evidência conclusiva de recusa
     ACEITA --> PARCIAL: fill parcial
     ACEITA --> EXECUTADA: fill total
     PARCIAL --> EXECUTADA
@@ -331,7 +335,9 @@ Regras:
   enviada, mesmo se chegar depois.
 - **Vínculo.** Cada intenção traz `login`, `server`, `instance_id` e `chave_da_sessão`. O executor
   recusa divergência (mesma regra da Safety 1.12 para troca de conta/servidor).
-- **Resultado incerto** é estado próprio (E14-EXEC-01). A UI nunca o mostra como sucesso.
+- **Resultado incerto** é estado próprio (E14-EXEC-01). A UI nunca o mostra como sucesso. Ausência
+  numa leitura de histórico não é evidência conclusiva: INCERTA persiste e nunca autoriza novo envio
+  automático (18.1.5).
 - **Reinício.** Ao subir, o executor reconcilia intenções `ENTREGUE/ENVIADA/INCERTA` com ordens,
   deals e posições antes de aceitar novas.
 
@@ -424,9 +430,10 @@ paridade entre o compilador Python e a composição nativa é teste obrigatório
 - **Netting/exchange (B3).** As pernas se fundem numa posição única. O executor mantém a **posse
   virtual** de cada perna (quanto volume e a que preço pertence a cada uma) para aplicar saídas,
   BE e trailing por perna. Saídas parciais viram ordens limite opostas; o stop do conjunto é
-  reajustado a cada fill. Há corrida entre fill de alvo, fill de nova entrada e disparo do stop: o
-  executor processa pelos eventos de trade, na ordem do servidor, e nunca deixa volume descoberto
-  ou sobreprotegido além de um ciclo de processamento.
+  reajustado a cada fill. Há corrida entre fill de alvo, fill de nova entrada e disparo do stop, e a
+  ordem de chegada de `OnTradeTransaction` não é garantida: o executor reconcilia pelo estado
+  (posições, ordens e deals) depois de cada evento, e posse ambígua bloqueia ação automática. A
+  primeira qualificação em B3 é a de ordem simples (18.1.5).
 - **Dependência crítica:** a Safety bloqueia hoje netting/exchange sem qualificação (E14-SCOPE-01,
   E14-EXEC-01). Planos com mais de uma perna em B3 só entram depois dessa qualificação.
 
@@ -652,7 +659,8 @@ fecha as lacunas que impediriam operar vários robôs ao vivo com desempenho e s
 **Spike S6** (F0) confirma o anfitrião antes de qualquer implementação: aplicar template com
 Expert num gráfico aberto pelo próprio executor, carga dos inputs do template, permissão de
 negociação algorítmica (global do terminal e por Expert), tempo de anexação, comportamento no Wine
-e no Windows, e detecção de falha (Expert não carregou). Se o anfitrião falhar, a sessão portátil
+e no Windows, e detecção de falha (Expert não carregou). `ChartApplyTemplate` só enfileira a
+aplicação: o estado ATIVO exige o recibo `robot.loaded` e a permissão conferida. Se o anfitrião falhar, a sessão portátil
 fica como modo ao vivo, com limite menor de robôs por orçamento.
 
 ### 8.3 Implantação
@@ -758,7 +766,8 @@ Robôs e ordens manuais dividem a mesma conta. Antes de operar os dois juntos:
 - O painel de risco ao vivo (MP-RSK-01) soma robôs e manual por ativo e por conta, na moeda da
   conta.
 - Um início (`robot.start` ou `plan.submit`) que estoure o orçamento agregado é recusado, com o
-  valor e o limite.
+  valor e o limite. A recusa vem de uma reserva atômica antes da admissão, não da soma depois do
+  fill, para que duas admissões concorrentes não passem juntas (18.1.5, D19).
 
 ### 8.9 Exibição
 
@@ -807,7 +816,7 @@ mesma confirmação dos comandos individuais.
 
 | Dado | Fonte | Frequência alvo |
 |---|---|---|
-| Ticks do símbolo do gráfico | `copy_ticks_from` incremental ou `symbol_info_tick` | 50–100 ms de varredura, só para símbolos com tela aberta |
+| Ticks do símbolo do gráfico | `copy_ticks_from` incremental (sequência) e `symbol_info_tick` (último estado) | 50–100 ms de varredura, só para símbolos com tela aberta |
 | Barra em formação | Montada a partir dos ticks no backend, conferida com `copy_rates_from_pos` a cada fechamento | por tick |
 | Conta (saldo, patrimônio, margem) | `account_info` | 1 s (coletor), configurável 1–60 s |
 | Posições e ordens | `positions_get`, `orders_get` | 250 ms com tela operacional aberta; 1 s sem tela |
@@ -820,7 +829,9 @@ mesma confirmação dos comandos individuais.
 - WebSocket único por janela, com assinaturas por tópico: `ticks:<inst>:<sym>`,
   `bars:<inst>:<sym>:<tf>`, `account:<inst>`, `positions:<inst>`, `orders:<inst>`,
   `intents:<inst>`, `equity:<inst>`, `jobs`, `alerts`.
-- **Conflação.** Para cada tópico, a UI recebe no máximo o último estado a cada quadro
+- **Classes de tópico.** Conflação e descarte valem só para tópicos de estado conflável;
+  sequência de mercado e trilha durável seguem a seção 18.1.3.
+- **Conflação.** Para cada tópico conflável, a UI recebe no máximo o último estado a cada quadro
   (16 ms) ou a cada 100 ms para tabelas; ticks antigos não enfileiram.
 - **Retomada.** Cada mensagem tem `seq` por tópico; ao reconectar, a UI pede o estado completo
   (*snapshot*) e depois os deltas.
@@ -863,7 +874,7 @@ existe tabela equivalente, ela é estendida em vez de duplicada.
 | `_mt5p_alerts` | id, condição, escopo, ação, estado, última disparada | — |
 | `_mt5p_deployments` | Implantação de robô (seção 8.3): instância, conta, robô, assinatura, hash do compilado, ativo, TF, revisão do preset, recibo de inputs, magic, hospedagem, gráfico, janela, orçamento, estado, último sinal de vida | Complementa `_robots`/`_robot_runs` do `robots/store.py`, sem duplicá-los |
 | `_mt5p_deployment_events` | implantação, comando ou evento, dados, t_servidor, t_local | Linha do tempo e auditoria |
-| Deals e ordens históricas | **Reutilizar o ledger de `trade_analytics`**, acrescentando `instance_id` | Base para Performance e Calendário |
+| `_mt5p_account_deals`, `_mt5p_account_orders`, `_mt5p_cash_flows` | Fatos nativos da conta com chave `login + servidor + ticket`, campos originais e proveniência; operações e ciclos projetados a partir deles (18.1.4) | O `_trade_ledger` é chaveado por execução e continua só para pesquisa |
 | Custos | **Estender a fonte de custos existente** (`[STRATEGY]` + especificações do símbolo) com regras por mercado/contrato | Uma fonte (INV-9) |
 
 ### 10.1 Retenção do patrimônio
@@ -923,7 +934,7 @@ linhas idênticas. A compactação é idempotente e retomável.
 | **Visão geral** | Cockpit: patrimônio do dia, risco ao vivo, posições, robôs ativos, alertas, trabalhos, próximo passo da Jornada | Novo + Minha base |
 | **Operar** | Gráfico + boleta + posições/ordens + trilha de auditoria | Novo (substitui painel MQL5 para uso pelo app) |
 | **Performance** | Analytics da conta e dos robôs (seção 11.5) | Novo + `trade_analytics` |
-| **Calendário** | Resultado por dia/mês/ano, detalhe por robô/ativo | `trade_analytics/calendar` |
+| **Calendário** | Resultado por dia/mês/ano, detalhe por robô/ativo | Novo (o `trade_analytics/calendar` atual é o calendário econômico) |
 | **Dados** | Ativos, Minha base, extração, atualização, qualidade, ticks, book, exportação, dossiê do instrumento | Abas Ativos e Minha base |
 | **Laboratório** | Séries, relações, padrões, campanhas, heatmaps, comparação, carteira de campeões, curadoria, Ultra, trajetórias | Aba Laboratório + Análise |
 | **Backtests** | Fila, execução Python e Strategy Tester, resultados, comparação, paridade, relatórios | Robôs/Minha base/menus |
@@ -1041,6 +1052,9 @@ backup/importação, Drive), **Aparência** (tema claro/escuro, escala, densidad
 
 ## 12. Catálogo de requisitos funcionais
 
+Requisitos acrescentados pela revisão técnica (MP-FLX, MP-WL, MP-RPL, MP-CHT-13, MP-DAT) estão na
+seção 18.1.6, com código e aceite.
+
 Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o percurso básico;
 **P3** = experimento. Origem: **R** = referência (vídeo), **A** = MT5X atual, **+** = Plus.
 
@@ -1097,7 +1111,7 @@ Prioridade: **P1** = necessário à fase indicada; **P2** = refinamento após o 
 | MP-BOL-08 | Confirmação explícita na primeira ordem da sessão em conta real por carteira | P1 | R | Só após T8.8 |
 | MP-BOL-09 | Modo um clique desligado por padrão, ligável por carteira | P1 | + | Estado visível na boleta |
 | MP-BOL-10 | Validade curta e idempotência da intenção | P1 | + | Reentrega não duplica (teste de injeção) |
-| MP-BOL-11 | Inverter posição (opcional) | P3 | + | Em netting, uma ordem de 2× com confirmação; em hedging, fechar + abrir |
+| MP-BOL-11 | Inverter posição (opcional) | P3 | + | Volume calculado da posição reconciliada e do alvo desejado; em hedging, fechar + abrir (18.1.5) |
 
 ### 12.5 Planos de posição, OCO, gradientes e presets de plano (MP-PLN, MP-OCO, MP-POR)
 
@@ -1238,15 +1252,20 @@ Os números abaixo são metas a medir nos spikes e confirmar no aceite. Mediçã
 
 | ID | Métrica | Meta (p95) | Limite (p99) |
 |---|---|---|---|
-| NFR-P1 | Tick no terminal → pixel no gráfico | 100 ms | 250 ms |
-| NFR-P2 | Pan/zoom com 5.000 candles e 3 indicadores | 60 fps | ≥ 45 fps |
+| NFR-P1 | Tick no terminal → pixel no gráfico, medido por parcelas (18.1.3) | 100 ms | 250 ms |
+| NFR-P2 | Tempo de quadro em pan/zoom com 5.000 candles e 3 indicadores | 16,7 ms | 33 ms |
 | NFR-P3 | Troca de TF com dados em cache | 150 ms | 300 ms |
-| NFR-P4 | Clique em Comprar → intenção entregue ao executor | 100 ms | 200 ms |
-| NFR-P5 | Intenção entregue → `order.sent` | 50 ms + ciclo do timer | 150 ms |
+| NFR-P4 | Clique em Comprar → intenção gravada e entregue ao executor | 100 ms | 200 ms |
+| NFR-P5 | Intenção entregue → `OrderSend` chamado, com o ciclo real do timer medido inclusive com fila ocupada | 50 ms + ciclo medido | 150 ms |
 | NFR-P6 | Refiltrar Performance com 50 robôs × 10.000 trades | 300 ms | 800 ms |
 | NFR-P7 | Abrir o app até cockpit utilizável (API já ativa) | 1,5 s | 3 s |
 | NFR-P8 | Curva de 1 s de 30 dias (2,6 M pontos) visível | 500 ms (com redução LTTB no servidor) | 1 s |
-| NFR-P9 | Tabelas com 100.000 linhas roláveis | 60 fps (virtualização) | — |
+| NFR-P9 | Tabelas com 100.000 linhas roláveis | quadro ≤ 16,7 ms (virtualização) | — |
+| NFR-P10 | Gesto (cruz, zoom, pan, foco, linha fantasma) → resposta visual | próximo quadro | 2 quadros |
+| NFR-P11 | `OrderSend` → retcode e retcode → fill | medido e registrado | — |
+
+Quadros perdidos e travamentos acima de 50 ms são registrados junto com o tempo de quadro.
+NFR-P11 não tem meta: depende do feed, da corretora, da rede e do mercado.
 
 ### 13.2 Confiabilidade
 
@@ -1309,15 +1328,16 @@ OpenAPI, verificados no CI (sem divergência manual). Componentes de UI document
 ## 14. Definições de métricas
 
 Todas calculadas nos serviços existentes (`trade_analytics/stats.py`, `profit_factor.py`), por
-operação fechada, com custos incluídos e explicitados. Uma "operação" segue a definição de ciclo
-do ledger (entrada até zerar), corrigida por E14-CALC-01.
+operação fechada, com custos incluídos e explicitados. Uma "operação" é projetada dos fatos nativos
+da conta (entrada até zerar, seção 18.1.4), corrigida por E14-CALC-01. Cada resultado traz a
+versão das fórmulas (`METRIC_VERSION`, 18.1.7).
 
 | Métrica | Definição |
 |---|---|
 | Resultado bruto | Σ lucro das operações sem comissão, taxa e swap |
 | Resultado líquido | Σ (lucro + swap − comissão − taxa) |
-| Taxa de acerto | ganhadoras / (ganhadoras + perdedoras); zeradas (|líquido| < 1 tick de valor) contadas à parte |
-| Fator de lucro | Σ ganhos líquidos / |Σ perdas líquidas|; indefinido sem perdas (exibir "—", não ∞) |
+| Taxa de acerto | `win_rate` = ganhadoras / total (contrato atual do código); `win_rate_decided` = ganhadoras / (ganhadoras + perdedoras). Zero pelo sinal do PnL; limiar de 1 tick só como classificação nova versionada (D16) |
+| Fator de lucro | Σ ganhos líquidos / |Σ perdas líquidas|, com o status de `profit_factor.fields` exibido (sem perdas, sem operações, PnL inválido, legado sem denominador), nunca só "—" |
 | Payoff | média de ganho / |média de perda| |
 | Expectativa | resultado líquido / nº de operações |
 | Drawdown topo a fundo | maior queda da curva de patrimônio (amostras do coletor) desde o topo anterior |
@@ -1377,7 +1397,7 @@ com critério, spike e resultado medido.
 |---|---|---|
 | Renderização no Linux | WebKitGTK (desempenho de canvas/WebGL varia por versão e GPU) | Chromium embutido, previsível |
 | Renderização no Windows | WebView2 (Chromium) | Chromium |
-| RAM típica | Menor | Maior (≈ 150–300 MB a mais) |
+| RAM típica | Menor | Maior (≈ 150–300 MB a mais; hipótese a medir) |
 | Janelas múltiplas, bandeja, atalhos globais | Sim | Sim |
 | Toolchain | Rust (rustup, cargo) | Node |
 | Tamanho dos downloads de toolchain | Rust > 70 MB (download manual pela política) | Binário Electron ≈ 100 MB (download manual pela política) |
@@ -1463,7 +1483,7 @@ os servidores antigos continuam funcionando.
 ### 17.4 Desativação do Tkinter
 
 Só com: matriz 100% verde, uso do MT5 Plus como interface principal por período definido pelo
-proprietário, Windows real validado e decisão explícita (D9). Até lá, mudanças nos serviços
+proprietário, Windows real validado, as condições adicionais da seção 18.1.10 e decisão explícita (D9). Até lá, mudanças nos serviços
 continuam testadas pelos dois clientes.
 
 ---
@@ -1475,21 +1495,214 @@ fila P0 (D1).
 
 | Fase | Entrega | Depende de | Aceite |
 |---|---|---|---|
-| **F0 · Fundação e decisões** | ADRs; spikes S1 (casca), S2 (gráfico), S3 (canal de comandos), S4 (Serviço MQL5 pode operar?), S5 (duas pontes no Wine), S6 (anfitrião de robôs sem reiniciar o terminal); matriz de paridade; tabela de correspondência de chaves e esquema do manifesto (MP-EXT-01/02); esqueleto de `api/` com sessão e saúde; frontend mínimo no navegador | — | Relatório de spikes com números medidos no Jupiter; decisões registradas; nenhuma mudança de comportamento do app atual |
+| **F0 · Fundação e decisões** | ADRs; spikes S1 (casca), S2 (gráfico), S3 (canal de comandos), S4 (Serviço MQL5 pode operar?), S5 (duas pontes no Wine), S6 (anfitrião de robôs sem reiniciar o terminal); matriz de paridade; tabela de correspondência de chaves e esquema do manifesto (MP-EXT-01/02); esqueleto de `api/` com sessão e saúde; frontend mínimo no navegador; matriz de paridade verificável no CI, catálogo competitivo e marco profissional (18.1.2) | — | Relatório de spikes com números medidos no Jupiter; as três provas do marco; decisões registradas; nenhuma mudança de comportamento do app atual |
 | **F1 · API de leitura e streaming** | Rotas de instâncias, símbolos, barras, ticks, conta, posições, ordens, deals, robôs, resultados do Laboratório, manifesto de capacidades; WebSocket com tópicos; tipos gerados; testes de consistência do manifesto no CI (MP-EXT-05) | F0 | Testes de contrato; NFR-P1 no navegador com FakeMT5 e com Wine real |
 | **F2 · Casca, design system e cockpit** | Casca escolhida, tokens, componentes, navegação, barra global, Visão geral, Atividade, Configurações básicas | F1 | Acessibilidade (axe sem violações sérias), temas, 1280×800, layouts salvos |
-| **F3 · Coletor e multi-instância** | MP-INS, MP-COL, retenção, backup/importação | F1 | 8 h com 2 instâncias dentro do orçamento; reinícios sem perda; pacote importado igual ao exportado |
-| **F4 · Performance e Calendário** | MP-PERF, MP-CAL, MP-TAG, MP-CST, conferência MT5 | F3, E14-CALC-01, E14-METRIC-01 | Conferência com relatório MT5 sem diferença não explicada em conta DEMO com operações reais de teste |
-| **F5 · Gráfico** | MP-CHT (sem trading), indicadores do registro, desenhos, destacar, grade | F1 | NFR-P2/P3; paridade de indicadores; IND-CCI-01 antes do CCI |
-| **F6 · Executor e boleta (DEMO)** | Executor MQL5 com as primitivas e a máquina de estados de pernas completas (seção 6.5), jornal de intenções, canal, planos de uma perna, MP-BOL-01..10, MP-PLN-01..06, MP-AUD, MP-KIL, carteiras, formulários gerados (MP-EXT-03) | F3, F5, Safety qualificada para o modo da conta | Strategy Tester com intenções simuladas; DEMO com injeção de falhas; zero duplicata; NFR-P4/P5 |
-| **F7 · OCO, BE, trailing, gradientes e chart trading** | MP-OCO, MP-POR, MP-CHT-T, MP-PLN-07; gradientes estáticos e reativos (MP-PLN-08..10) à medida que cada método atinge o estágio DEMO | F6, E14-SCOPE-01, E14-EXEC-01 (netting); por gradiente: T12.4, T12.5, F19-PESQ-11..16 | Testes de corrida no Tester; DEMO hedging e netting; proteções seguem com UI fechada; cada gradiente entra sem mudar o contrato do executor |
+| **F3 · Coletor e multi-instância** | MP-INS, MP-COL, retenção, backup/importação, chave multi-instância até a base (MP-DAT-01), fatos nativos da conta (18.1.4) | F1 | 8 h com 2 instâncias dentro do orçamento; reinícios sem perda; pacote importado igual ao exportado |
+| **F4 · Performance e Calendário** | MP-PERF, MP-CAL, MP-TAG, MP-CST, conferência MT5, métricas versionadas (18.1.7) | F3, E14-CALC-01, E14-METRIC-01 | Conferência com relatório MT5 sem diferença não explicada em conta DEMO com operações reais de teste |
+| **F5 · Gráfico** | MP-CHT (sem trading) e MP-CHT-13, inventário de indicadores (18.1.8), desenhos, destacar, grade, grade de cotações (MP-WL), fita e fluxo de leitura (MP-FLX-02, 03, 05) | F1 | NFR-P2/P3; paridade de indicadores; IND-CCI-01 antes do CCI |
+| **F6 · Executor e boleta (DEMO)** | Ordem simples em DEMO nos modos de conta alvo antes de planos de várias pernas (18.1.5); executor MQL5 com as primitivas e a máquina de estados de pernas completas (seção 6.5), jornal de intenções, canal, planos de uma perna, MP-BOL-01..10, MP-PLN-01..06, MP-AUD, MP-KIL, carteiras, formulários gerados (MP-EXT-03) | F3, F4 (fatos da conta e métricas), F5, Safety qualificada para o modo da conta; em netting/exchange, E14-SCOPE/EXEC já no primeiro envio | Strategy Tester com intenções simuladas; DEMO com injeção de falhas; zero duplicata; NFR-P4/P5 |
+| **F7 · OCO, BE, trailing, gradientes e chart trading** | MP-OCO, MP-POR, MP-CHT-T, DOM negociável (MP-FLX-01), MP-PLN-07; gradientes estáticos e reativos (MP-PLN-08..10) à medida que cada método atinge o estágio DEMO | F6, E14-SCOPE-01, E14-EXEC-01 (netting); por gradiente: T12.4, T12.5, F19-PESQ-11..16 | Testes de corrida no Tester; DEMO hedging e netting; proteções seguem com UI fechada; cada gradiente entra sem mudar o contrato do executor |
 | **F8 · Robôs em operação (DEMO)** | MP-ROB-01..16: anfitrião, implantações, estados, comandos no envelope único, políticas de parada, reinício, risco agregado, tela Robôs em operação | F3, F6, spike S6, `HDK_PortfolioRiskGuard` integrado | Tester e DEMO com 1, 5 e 10 implantações dentro do orçamento; reinício do terminal reaplica e reconcilia; DESCONHECIDO detectado; parada de emergência com a interface desligada |
-| **F9 · Paridade do Laboratório, Backtests e Robôs** | MP-PAR-01..09 | F2 | Matriz de paridade verde nessas áreas |
-| **F10 · Conta real, endurecimento e decisão sobre o Tkinter** | Gates T8.8 na boleta e nos robôs, Windows real, desempenho final, desativação proposta | F4–F9, período DEMO definido | Checklist T8.8; aceite Windows; decisão D9 |
+| **F9 · Paridade do Laboratório, Backtests e Robôs** | MP-PAR-01..09, quatro percursos do Laboratório (18.1.8), MP-DAT-02/03, replay de mesa (MP-RPL, após D18) | F2; MP-RPL-02 após F7 | Matriz de paridade verde nessas áreas; percursos de ponta a ponta |
+| **F10 · Conta real, endurecimento e decisão sobre o Tkinter** | Gates T8.8 na boleta e nos robôs, Windows real, desempenho final, desativação proposta | F4–F9, período DEMO definido | Benchmark de tarefas registrado (18.1.9); checklist T8.8; aceite Windows; decisão D9 |
 
 Paralelismo possível (sem conflito de arquivos): F4 e F5 depois de F3/F1; F9 a partir de F2; F8 depois de F6, em paralelo com F7 quando não tocarem os mesmos arquivos do executor.
 Cada fase atualiza o [plano de trabalho](../PLANO_DE_TRABALHO.md) e a continuidade quando for
 iniciada; este documento não altera o painel de status.
+
+### 18.1 Revisão técnica: implementação do código e das ações
+
+Parecer técnico de 07/12/2026, feito por outro agente a pedido do proprietário, sobre o commit
+`ce6fbb2` desta especificação contra o App em `831f8ba`, HADOUKEN e Safety locais. A avaliação foi
+estática. A conclusão: aprovar uma **F0 revisada** e devolver o restante para revisão. Esta
+subseção converte o parecer em código, ações e aceites. Onde ela muda um ponto do corpo, o corpo
+foi corrigido e aponta para cá.
+
+#### 18.1.1 Conferência das afirmações
+
+Cada afirmação factual foi conferida no código antes de entrar aqui.
+
+| Afirmação do parecer | Evidência | Resultado |
+|---|---|---|
+| `_trade_ledger` é chaveado por execução e regravado por inteiro | `trade_analytics/ledger.py`: `PRIMARY KEY (run_id, seq)`; `save_trades` apaga as linhas do `run_id` antes de inserir | Confirmado; a seção 10 foi corrigida (18.1.4) |
+| Taxa de acerto do código difere da seção 14 | `trade_analytics/stats.metrics`: `len(wins) / n`, com ganho/perda pelo sinal do PnL; a seção 14 excluía zeradas do denominador e usava limiar de 1 tick | Confirmado; 4 ganhos, 4 perdas e 2 zeros dão 40% no código e 50% na seção 14 (18.1.7) |
+| São 12 estratégias Python, não "15+" | `strategies/__init__.py`: `REGISTRY` com 12 classes | Confirmado; a seção 2 foi corrigida |
+| O dossiê usa o símbolo como chave | `instrument_dossier.py`: `symbol TEXT PRIMARY KEY` | Confirmado; dois servidores com o mesmo símbolo se sobrescrevem (18.1.6) |
+| O book é amostrado com relógio local | `book_collector.py`: "O MT5 não informa o horário do book: usa-se o relógio do computador" | Confirmado (18.1.6) |
+| A re-simulação tem 15 modos | `trade_analytics/execution/modes.py`: 15 `Mode(` | Confirmado (18.1.8) |
+| ADX fica fora do registro de indicadores | `strategies/indicators.py: adx` | Confirmado (18.1.8) |
+| Interação manual no Tester visual é lacuna documentada | [replay_painel_manual](../sdk/replay_painel_manual.md#lacuna-manual-comprovada-e-preservada) | Confirmado (18.1.6) |
+| Ordem de chegada de `OnTradeTransaction` não é garantida; `ChartApplyTemplate` só enfileira | Documentação oficial do MQL5 | Aceito como premissa; a seção 6.5.5 e a 8.2 foram corrigidas |
+
+Correção encontrada na mesma conferência: `trade_analytics/calendar` é o **calendário econômico**
+(eventos e notícias), não um calendário de resultados. O Calendário de resultados é capacidade nova
+(seções 4.4 e 11.2 corrigidas).
+
+#### 18.1.2 F0 revisada e marco profissional
+
+A F0 passa a terminar num **marco profissional** com três provas na mesma prévia:
+
+1. **Gráfico responsivo sob carga.** Uma e duas instâncias, grade de até seis gráficos, book e
+   fita em rajada, janela destacada, base sendo gravada e uma campanha concorrente dentro do
+   orçamento do host.
+2. **Ordem simulada rastreável do clique ao fill.** Jornada cotação → boleta → evento de execução →
+   posição → Performance, primeiro com dados gravados e executor simulado.
+3. **Estudo real do MT5X reaberto.** Jornada Dados → gráfico → estudo → campanha ou resultado →
+   preset com evidência, com os mesmos dados, filtros e resultados do app atual.
+
+| Item | Código | Ações | Aceite |
+|---|---|---|---|
+| Matriz de paridade verificável | Gerador em `mt5_extracao/api/parity.py`, que varre callbacks do Tk (`ui_manager.py`, `ui/*.py`), `robots/panel_server.py: ACTIONS` e comandos da CLI; dados em `tests/fixtures/mt5_plus_parity.json` | Uma linha por ação, modo, indicador ou métrica, com dependência, origem de dados, tela, estados de erro e evidência | Teste no CI falha com ação existente sem linha ou linha sem destino; inclui favoritos, benchmark, Registro de estudos, exportação múltipla, restauro do estudo, presets antigos e ações do painel HTML |
+| Jornada de pesquisa | `api/` rotas de leitura do Laboratório; `frontend/` gráfico + estudo | Abrir ativo → estudo → campanha → preset | Resultados e filtros iguais aos do Tk na mesma base |
+| Jornada operacional | `execution_intents/` com executor simulado; `collector/` reproduzindo fatos gravados | Clique em Comprar → evento → posição → linha em Performance | Os quatro instantes da 18.1.3 medidos e registrados |
+| Prova de carga | `scripts/mt5_plus_bench.py` (medição, sem estresse) | Cenários da prova 1 | Tempo de quadro e RAM da composição inteira (terminal, Wine, WebView, GPU, workers) registrados com host e versão |
+| Catálogo competitivo | Documento de referência na F0 (18.1.9) | Levantamento por produto, edição, mercado e feed com fonte oficial | Cada item da mesa escolhida tem origem; nada é atribuído a concorrente sem fonte |
+| Casca desktop | Mesmo protótipo nas duas cascas (spike S1) | Monitores, escala, Wine, consumo total | A diferença de RAM da seção 15.2 é tratada como hipótese até a medição |
+
+#### 18.1.3 Streaming e medição de latência
+
+O descarte de deltas intermediários da seção 9.2 vale só para estado de tela. Os tópicos passam a
+ter **classe**, declarada num registro único em `mt5_extracao/api/topics.py`:
+
+| Classe | Tópicos | Regra |
+|---|---|---|
+| **Estado conflável** | cotação corrente, conta, preço visível, cartões | Último estado por quadro, depois de atualizar os cálculos que dependem da sequência |
+| **Sequência de mercado** | ticks, barras em formação, fita, volume, extremos de candle, indicadores dependentes da sequência | O backend consome toda a sequência disponível; a redução acontece só no desenho. `symbol_info_tick` dá o último estado; `copy_ticks_from` é o histórico incremental, com contrato próprio |
+| **Trilha durável** | intenções, ordens, fills, decisões, travas, eventos de robô, auditoria | Sequência por tópico, gravação antes da publicação e retomada por `seq` sem lacuna; nunca descartada |
+
+Medição em parcelas, cada uma com instrumento próprio (`api/metrics.py` e eventos do executor):
+
+| Percurso | Instantes medidos | Aceite |
+|---|---|---|
+| Gesto → resposta visual (NFR-P10) | evento de entrada → quadro desenhado | Próximo quadro; tempo de quadro p95/p99, quadros perdidos e travamentos durante interação |
+| Tick → pixel (NFR-P1) | tick no terminal → leitura → ponte → cálculo → transporte → quadro | Cada parcela registrada. Com varredura de 100 ms e chegada uniforme, só a espera consome ≈ 95 ms no p95; a meta de 100 ms exige varredura mais curta ou eventos empurrados pelo executor, provado no spike S5 |
+| Clique → fill (NFR-P4, P5, P11) | UI reconhece → intenção gravada → `OrderSend` chamado → retcode → fill | Ciclo real do timer medido inclusive com a fila do executor ocupada; aceite e fill são estados diferentes |
+| Filtros e histórico (NFR-P6, P8) | consulta fria e quente; troca rápida de filtro | Consultas antigas canceladas; a redução da série preserva extremos; estatísticas vêm da resolução contratada, não da série reduzida |
+
+#### 18.1.4 Fatos nativos da conta
+
+Acrescentar `instance_id` ao `_trade_ledger` não o transforma em diário vivo. A conta passa a ter
+fatos próprios, com identidade e proveniência, e as operações são **projetadas** a partir deles:
+
+| Item | Código | Ações | Aceite |
+|---|---|---|---|
+| Fatos da conta | `collector/account_facts.py`; tabelas `_mt5p_account_deals`, `_mt5p_account_orders`, `_mt5p_cash_flows` (depósito, saque, correção, crédito), chave natural `login + servidor + ticket`, campos originais do MT5 preservados | Ingestão incremental por `time_msc`; recuperação de lacuna pelo histórico | Reingestão idempotente; nenhum campo original descartado |
+| Projeção de operações e ciclos | `collector/projection.py`, usando os reconciliadores e cálculos comuns de `trade_analytics` | Recalcular quando chega deal atrasado ou correção | Cada operação aponta para os deals que a compõem; Performance explica o resultado até o fill |
+| Separação da pesquisa | `_trade_ledger` intocado | — | Histórico de pesquisa legível como hoje |
+| Mesma conta vista por dois terminais | Deduplicação por `login + servidor` no coletor | Segundo terminal marcado como leitor da mesma conta | Sem dupla contagem (teste com FakeMT5 duplo) |
+| Restauro de backup | `MP-BKP` | Importar histórico | Implantações e intenções restauradas ficam inativas até nova decisão operacional |
+
+#### 18.1.5 Execução: casos que decidem a operação em B3
+
+| Item | Código | Ações | Aceite |
+|---|---|---|---|
+| **Ordem simples primeiro em netting/exchange** | Executor (`MT5Plus/`), estado por símbolo | Primeira demonstração em B3 só com ordem simples | Qualificação por corretora × instrumento × modo de conta antes de OCO, gradientes e concorrência manual × robô |
+| **Reconciliação por estado** | `execution_intents/reconcile.py` e manipulador no executor | Após cada evento, ler posições, ordens e deals e recalcular a posse | Teste com eventos fora de ordem, saída limite × stop × nova entrada concorrentes e ordem residual que reabriria ou inverteria a posição; posse ambígua bloqueia ação automática e alerta |
+| **Resultado incerto** | Executor + `reconcile.py` | Queda do terminal entre `OrderSend` e a gravação do desfecho | Recuperação por ordens, deals e posições; INCERTA persiste quando a evidência é inconclusiva; ausência numa leitura de histórico nunca autoriza novo envio |
+| **Reserva de risco antes da admissão** | `HDK_PortfolioRiskGuard` com reserva atômica por conta (arquivo com trava ou variável global do terminal), consultada pela boleta e pelos Experts | `plan.submit` e `robot.start` reservam; fill consome; cancelamento libera | Duas admissões concorrentes não ultrapassam o orçamento; com dois terminais na mesma conta vale a decisão D19 |
+| **PARAR TUDO verificável** | Executor + `HDK_RiskGuard` + coletor | Bloquear entradas, cancelar pendentes, zerar o escopo | Três resultados mostrados separadamente, cada um confirmado no terminal; o alcance do arquivo comum por instância e prefixo Wine é testado |
+| **Stop obrigatório na ordem simples** | Validação da intenção (API) e executor | Comprar sem SL numa carteira com stop obrigatório | Recusa com a política efetiva, mesmo que o formulário aceite SL/TP opcionais |
+| **Pendentes por instrumento** | Executor e dossiê | Mercado, limite, stop, stop-limit | Aceite por instrumento com validade, tick de preço, passo de lote, política de preenchimento e restrições vigentes |
+| **Arraste com versão observada** | `plan.modify`/`modify` com versão; gráfico | Arrastar SL, alvo ou pendente | Recusa volta ao preço confirmado; fill durante o gesto cancela a modificação e mostra o novo estado |
+| **Gestão da posição** | Primitivas do executor (6.5.2) | Aumentar, reduzir, fechar parcial, cancelar saldo, zerar por escopo, anexar proteção, BE, trailing por ATR ou barras, stop guiado, saída por sinal, tempo ou fim de sessão | Cada ação disponível conforme o manifesto e o modo da conta |
+| **Inverter** | Executor | Inverter posição | Volume calculado da posição reconciliada e do alvo desejado; "2×" só na inversão simétrica de volume conhecido |
+| **OCO e parciais** | Plano de posição | Entrada parcial, meta parcial, recusa do broker, reinício | Origem do volume definida em cada momento; ordens irmãs canceladas; saldo residual e ajuste de stop provados; a tela distingue proteção **confirmada no servidor** de proteção que **depende do terminal em execução** |
+| **Gradientes** | Compiladores e manipuladores (6.5.3) | Linear fixo, ATR congelado, direcional com reposição, vetor de lotes, harmônico; reancoragem como política própria; hedge bidirecional com destino na matriz | Pior caso considera sequência de fills, exposição, margem, custos e gap; limite projetado e perda realizada em gap aparecem como valores distintos |
+| **Anfitrião de robôs** | Executor | `robot.start` | `ChartApplyTemplate` só enfileira: ATIVO exige `robot.loaded` com recibo de inputs e permissão de negociação conferida |
+| **Robôs ao vivo** | `robot.*` (8.5) | PLAY, PAUSE, RESUME, STATUS, FLATTEN, STOP | Bloquear entradas, manter gestão, cancelar pendentes, zerar e remover o Expert são ações distintas, cada uma com resultado observado |
+
+#### 18.1.6 Mesa de operação, dados e multi-instância
+
+Requisitos novos. Fluxo de mercado é a maior lacuna competitiva; cada item declara a capacidade do
+feed conectado (feed atrasado, volume de ticks ou real, agressor informado, estimado ou ausente,
+profundidade efetiva).
+
+| ID | Requisito | Código | Ações | Aceite |
+|---|---|---|---|---|
+| MP-FLX-01 | Escada negociável (DOM) com ordens próprias, clique para enviar e arrastar | Componente do frontend + intenções existentes | Clique por lado, arraste de ordem | Mesmos aceites da boleta e do arraste (18.1.5) |
+| MP-FLX-02 | Times & Trades com filtros por lado e lote | `collector/` leitura de ticks com flags | Filtrar, pausar, destacar grandes negócios | Sequência completa (classe "sequência de mercado") |
+| MP-FLX-03 | Volume at Price, delta, CVD e velocidade da fita | Serviço Python novo, não JS (INV-9) | Ativar no gráfico | Unidade e cobertura declaradas; proxy por candle rotulado como exploratório |
+| MP-FLX-04 | Footprint e identificação de agentes | — | — | Só se a edição e o feed fornecerem; decisão D17 |
+| MP-FLX-05 | Histórico de book com resolução declarada | `book_collector.py` (relógio local hoje) | — | A tela informa que é amostra periódica com relógio local; histórico de cada alteração exige fonte própria |
+| MP-WL-01 | Grade de cotações ao vivo com listas, colunas, ordenação e alertas | `frontend/` + tópico de estado conflável | Vincular à seleção do gráfico e da boleta | Troca de ativo propaga aos painéis vinculados |
+| MP-WL-02 | Triagem A/B/C acessível pela lista | Serviço de triagem existente | Abrir triagem do ativo | Mesmo resultado da triagem atual |
+| MP-RPL-01 | Replay de mesa com relógio virtual, pausa, passo e velocidade | Serviço de replay novo sobre ticks gravados | Controles de replay | Isolamento: nenhuma intenção real sai durante o replay |
+| MP-RPL-02 | Boleta simulada isolada no replay | Simulador de ordens (decisão D18) | Operar no replay | Fidelidade declarada: ticks, negócios ou book; liquidez do livro ao vivo não é reproduzida |
+| MP-CHT-13 | Presets de gráfico, vínculo configurável entre painéis, restauração por monitor e DPI, múltiplas escalas, navegação histórica contínua, volume por preço | `frontend/` + `_mt5p_layouts` | Salvar e aplicar preset; vincular painéis | Restauração correta com monitor removido e DPI diferente |
+| MP-DAT-01 | Chave multi-instância até a base | Dossiê com chave `(servidor ou origem do feed, símbolo)`; caches, streaming, filtros e exportações com `instance_id` | — | Dois servidores com EURUSD mantêm calendário, margem e preenchimento próprios (migração aditiva) |
+| MP-DAT-02 | Percursos de dados recuperáveis | Serviços de extração existentes | Primeira carga, incremental, retomada por bloco, cancelamento, lacunas e duplicidades, fallback M1, resample, ticks, book, fontes públicas B3/cripto, especificações | Origem, relógio, intervalo, qualidade e motivo de cobertura parcial exibidos; Jornada funciona com terminal indisponível |
+| MP-DAT-03 | Exportação e gestão local | `data_exporter.py`, `resources/` | CSV, XLSX, Parquet, DuckDB, exportação múltipla, destino, backup cifrado, restauro e mesclagem | SQLite e PostgreSQL; leitura durante escrita; trabalhos reabertos entre versões |
+
+#### 18.1.7 Métricas versionadas
+
+| Item | Código | Aceite |
+|---|---|---|
+| Versão das fórmulas | `trade_analytics/stats.py` ganha `METRIC_VERSION`; cada resultado exibido traz a versão | Mudança de fórmula muda a versão e nunca reescreve resultado antigo |
+| Taxa de acerto | Manter `win_rate` = ganhadoras ÷ total (contrato atual) e acrescentar `win_rate_decided` = ganhadoras ÷ (ganhadoras + perdedoras); zero pelo sinal do PnL, e o limiar de 1 tick só como classificação nova, versionada | As duas aparecem com nome distinto; decisão D16 |
+| Sequências | Ordenação por saída e depois por ticket; empate documentado | Teste com saídas no mesmo milissegundo |
+| Fator de lucro | `profit_factor.fields` com status | A tela mostra o status (sem perdas, sem operações, PnL inválido, legado sem denominador) em vez de "—" |
+| Payoff e expectativa | `stats.py` | Declaram vazio, unidade, população e custos; a expectativa do Laboratório mantém intervalo por blocos de dias e amostra |
+| Custos | Normalização única dos sinais de comissão, taxa e swap, com os campos originais | Rateio nas parciais e reversões, inclusive com entrada anterior ao filtro; valor do broker, estimado e divergência separados |
+| Patrimônio e drawdown | Projeção de 18.1.4 | Saldo realizado, flutuante, aportes, retiradas e margem separados; drawdown intradiário observado, por operação fechada e percentual com bases declaradas; amostra de 1 s marcada como sujeita a perder extremos |
+| Consolidação | Projeção de 18.1.4 | Soma por magic mostra resíduo: manual, terceiros e parcela sem atribuição comprovada; atribuição parcial em netting declarada |
+| MFE/MAE e duração | Reaproveita as métricas de trajetória do Laboratório | Instante dos extremos, tempo até limiares, cruzamentos da entrada, retenção e devolução; fonte (tick, M1 ou ausente) e preço executável declarados; operações abertas tratadas como censura; exposição de carteira pela união dos intervalos |
+| Calendário | Serviço novo | Sessão do instrumento, dia contábil e fuso exibido distintos; agrupamento por entrada ou saída declarado; célula com n, resultado, custo, dispersão e cobertura; conferência com o MT5 desce da diferença total às operações que a explicam |
+
+#### 18.1.8 Indicadores, estratégias e Laboratório
+
+| Item | Código | Aceite |
+|---|---|---|
+| Inventário de indicadores | Manifesto (seção 7) ganha família "indicador" lida de `analytics/indicator_registry.py`, `strategies/indicators.py` e do catálogo F19 | Uma linha por indicador e variante: produtor, parâmetros, aquecimento, fonte, barra em formação, valor confirmado, painel e evidência por destino |
+| Medida × nível | Registro expõe séries de nível quando o gráfico desenha | Largura de banda é medida de contexto; desenhar a banda exige a série de níveis |
+| Causalidade | Campo `available_at` por valor | Pivô visual desenhado no candle de origem; sinal causal só a partir da confirmação (fractais, ZigZag, Fibonacci, CHoCH, FVG, Super ATR simples e triplo) |
+| Estágio individual | Manifesto | Envelopes, Regressão Linear, McGinley, Ultimate Oscillator, TRIX e KST com estágio próprio; CCI e agressão presos às correções registradas |
+| Estratégias | Inventário lido do `REGISTRY` (12 hoje) | Cada chave aponta para parâmetros, relatório, preset, Expert correspondente e evidência em Python, Tester e DEMO |
+| Modos da re-simulação e do Expert | Manifesto | Os 15 modos da re-simulação e os tipos de entrada, saídas e calendário do perfil do Expert aparecem com estado (disponível, regra do Expert, indisponível, somente pesquisa) |
+
+Quatro percursos do Laboratório entram no aceite, com casos de ponta a ponta:
+
+1. **Analisar.** Lentes por robô e por ativo, período, exclusão de notícias de alto impacto, execuções
+   repetidas, horários, calendário, microestrutura, comparativo, execução, insights, relações e
+   séries; no gráfico, seleção coordenada, confluências, defasagens, cobertura, regiões e notas;
+   exportar e reabrir estudo. O recorte temporário da tela se distingue da janela gravada no preset.
+2. **Compor.** Presets Default, Manual, Defensivo, Maximalista e Ultra, pacote e revisão, comparação
+   antes de aplicar e elegibilidade por Expert; o configurador preserva composição, filtros e
+   evidência até o preset aplicado.
+3. **Validar e comparar.** Triagem A/B/C, registro de experimentos, campanhas com prévia e checkpoint,
+   matriz ativo × TF × robô, resultados com falha e bloqueio, comparação entre Expert padrão, preset
+   otimizado, Ultra e Ultra experimental, carteira de campeões e curadoria, com fonte e revisão
+   congeladas, custo, amostra, walk-forward, robustez, Monte Carlo e lacunas. A seleção é congelada
+   antes da reserva, com embargo e registro de tentativas.
+4. **Qualificar para execução.** Ultra rastreável por Expert × símbolo × TF, fonte, modo de conta,
+   custo e revisão; separar configurado, aplicado no Tester e exploratório; filtro horário candidato
+   passa por procura → validação → reserva antes de virar política.
+
+#### 18.1.9 Referência competitiva e critério de "superior"
+
+- O vídeo continua como inventário de gestos. A segunda referência é um catálogo de Profit Pro e
+  BlackArrow com **produto, edição, mercado e feed por item**, a partir da documentação oficial,
+  preparado na F0.
+- "Paridade" com um concorrente exige a cobertura de mesa escolhida por edição e feed, a
+  qualificação das operações em B3 e a comparação medida.
+- "Superior" só com comparação de **tarefas inteiras** nas mesmas condições (Windows, monitor,
+  instrumento, horário, dados): abrir e sincronizar gráficos, trocar ativo/TF, enviar ou alterar
+  ordem em ambiente de teste, achar um fill e reconstruir uma operação. Mede latência, cliques,
+  perda de foco e esforço para confirmar o estado. O benchmark entra no aceite da F10.
+- O diferencial a provar é o percurso completo: encontrar uma condição de mercado, testá-la fora da
+  amostra, materializá-la num preset e explicar o que o robô fez.
+- Editores de automação, ecossistema de extensões, controle remoto e aplicativo móvel dos
+  concorrentes ficam fora do escopo até decisão explícita (D6, D17).
+
+#### 18.1.10 Nova ordem das fases
+
+| Mudança | Antes | Agora |
+|---|---|---|
+| Matriz de paridade | Preenchida na F0 e cobrada na F9 | Verificável no CI desde a F0 e usada no desenho de cada tela |
+| Marco da F0 | Spikes e esqueleto | Marco profissional com as três provas de 18.1.2 |
+| Dados e conta antes da boleta | F6 após F3 e F5 | DOM, fita e fluxo ligados à capacidade do feed; fatos da conta, métricas versionadas e correções E14 aplicáveis antes do aceite financeiro (F4) |
+| Gate de netting/exchange | D1 citava F6–F8; a tabela citava F7 | Gate por capacidade: o primeiro envio em netting/exchange já exige a qualificação daquele modo; ordem simples em DEMO nos modos alvo antes de OCO, gradientes e concorrência manual × robô |
+| Substituição do Tkinter | Matriz verde e Windows real | Também bases e presets anteriores, escrita concorrente controlada, restauração de contexto, Linux/Wine e a mesma composição de App, HADOUKEN e Safety identificada por versão |
 
 ---
 
@@ -1509,6 +1722,8 @@ iniciada; este documento não altera o painel de status.
 | Desempenho | NFR-P1..P9 | Scripts de medição registrados em `scripts/`, com host e carga |
 | Acessibilidade | Contraste, teclado, leitor de tela | axe, revisão manual |
 | Plataforma | Linux (Wine) e Windows real | Checklist de `docs/validacao_instaladores.md` |
+| Fatos da conta e métricas | Reingestão idempotente, projeção até o fill, `METRIC_VERSION`, conferência com o MT5 (18.1.4, 18.1.7) | pytest com fixtures de deals reais anonimizados e FakeMT5 |
+| Benchmark de tarefas | Tarefas inteiras nas mesmas condições contra a referência competitiva (18.1.9) | Roteiro registrado com host, monitor, instrumento e horário |
 
 Regras do projeto valem: teste para todo comportamento novo; nenhum teste exige o MT5 real;
 nenhum gate é afrouxado; níveis de evidência (mock, Tester, DEMO, Windows) registrados
@@ -1539,6 +1754,12 @@ separadamente; suítes pesadas em sequência, respeitando os recursos do host.
 | Dois protocolos de comando em paralelo | Divergência de comportamento | Envelope único; `session_control` migrado com critério de remoção (MP-ROB-05) |
 | Fuso/sessão errados no calendário | Resultado diário errado | Dossiê do instrumento; testes com sessões que cruzam meia-noite |
 | Uso acidental em conta real | Perda financeira | INV-5, cor/rótulo REAL, confirmações, T8.8 |
+| Eventos de trade fora de ordem em netting | Ordem residual reabre ou inverte a posição | Reconciliação por estado; posse ambígua bloqueia; ordem simples qualificada antes de OCO (18.1.5) |
+| Terminal cai entre envio e gravação do desfecho | Reenvio duplica a ordem | INCERTA persistente; recuperação por ordens, deals e posições (18.1.5) |
+| Duas admissões concorrentes de risco | Orçamento da conta ultrapassado | Reserva atômica antes da admissão; um escritor por conta (D19) |
+| Fórmulas de métricas divergentes entre código e tela | Números diferentes para a mesma amostra | `METRIC_VERSION` e nomes distintos (18.1.7, D16) |
+| Mesa aquém dos concorrentes em fluxo de mercado | Paridade não alcançada | Requisitos MP-FLX com capacidade do feed declarada; catálogo competitivo por edição (18.1.6, 18.1.9) |
+| Funções do MT5X perdidas na troca de UI | Regressão de capacidades | Matriz de paridade verificável no CI desde a F0 (18.1.2) |
 
 ---
 
@@ -1546,7 +1767,7 @@ separadamente; suítes pesadas em sequência, respeitando os recursos do host.
 
 | ID | Decisão | Recomendação |
 |---|---|---|
-| D1 | Posição do MT5 Plus em relação à fila P0 | F0–F3 podem seguir em paralelo por serem leitura e infraestrutura; F4 em diante espera E14-CALC/METRIC; F6–F8 esperam E14-SCOPE/EXEC |
+| D1 | Posição do MT5 Plus em relação à fila P0 | F0–F3 podem seguir em paralelo por serem leitura e infraestrutura; F4 em diante espera E14-CALC/METRIC; o gate E14-SCOPE/EXEC vale por capacidade e já se aplica ao primeiro envio em netting/exchange (18.1.10) |
 | D2 | Manter "o Python nunca envia ordens" | Manter; executor MQL5 sobre Safety |
 | D3 | Conta real pela boleta | Só após T8.8, com período DEMO mínimo definido pelo proprietário |
 | D4 | Casca desktop | Decidir pelo spike S1; frontend independente da casca |
@@ -1561,6 +1782,10 @@ separadamente; suítes pesadas em sequência, respeitando os recursos do host.
 | D13 | Hospedagem padrão dos robôs ao vivo | Anfitrião na instância, se o spike S6 aprovar; sessão portátil como alternativa; reinício com `.ini` só com confirmação |
 | D14 | Política padrão ao parar um robô | Manter gestão até zerar; zerar ou deixar a posição exigem escolha explícita |
 | D15 | Limite inicial de implantações por instância | 10, revisto pela medição da F8 |
+| D16 | Definição da taxa de acerto e do zero | Manter `win_rate` (sobre o total) e acrescentar `win_rate_decided`, com nomes distintos e `METRIC_VERSION`; o limiar de 1 tick só como classificação nova |
+| D17 | Escopo de mesa e de ecossistema | DOM negociável, Times & Trades, Volume at Price, delta e CVD com a capacidade do feed declarada; footprint e agentes só com feed que forneça; editores, extensões, controle remoto e móvel fora |
+| D18 | Simulador de ordens no replay de mesa | Simulador próprio isolado, com fidelidade declarada, depois da F7; até lá, replay só visual |
+| D19 | Dois terminais na mesma conta | Um terminal escritor por conta; os demais só leitura até existir reserva de risco compartilhada e qualificada |
 
 ---
 
@@ -1588,3 +1813,7 @@ separadamente; suítes pesadas em sequência, respeitando os recursos do host.
 | MFE / MAE | Maior excursão favorável / adversa durante a operação |
 | Procura / validação / reserva | Fases da regra de integridade para escolher e confirmar estratégias |
 | Paridade | Mesma capacidade alcançável na interface nova, com teste |
+| Fato nativo da conta | Deal, ordem ou fluxo de caixa como o MT5 registrou, com chave e proveniência próprias; operações são projeções |
+| Classe de tópico | Estado conflável, sequência de mercado ou trilha durável; define se o streaming pode descartar deltas |
+| Reserva de risco | Parcela do orçamento travada antes de admitir uma ordem ou robô, liberada ao cancelar |
+| Proteção confirmada no servidor | SL/TP ou pendente que existe na corretora, ao contrário de regra que depende do terminal em execução |
