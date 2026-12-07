@@ -19,9 +19,9 @@ def symbols(db, candidates):
     return [symbol for symbol in candidates if asset_journey.source(db, symbol)]
 
 
-def compute(db, config, symbol):
+def compute(db, config, symbol, *, matrix_id=None):
     """A parte cara: o relatório da campanha ou matriz do ativo e o primeiro grupo comparável."""
-    origin = asset_journey.source(db, symbol)
+    origin = dict(kind="matrix", id=matrix_id) if matrix_id else asset_journey.source(db, symbol)
     if origin is None:
         return dict(symbol=symbol, state="sem_campanha",
                     note=f"{symbol} ainda não tem campanha. Prepare uma em Minha base → Preparar campanha.")
