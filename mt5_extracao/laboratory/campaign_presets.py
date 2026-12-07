@@ -128,7 +128,7 @@ def _candidate(entry, run, trades):
 
 
 def _operational_proof(arm, run, candidate, trades):
-    from ..robots import campaign_matrix
+    from ..robots import campaign_matrix, input_presets
 
     if not arm["expert_revision"] or candidate["code_sha256"] != arm["expert_revision"]:
         raise ValueError("A revisão do Expert no resultado diverge da campanha operacional.")
@@ -144,6 +144,9 @@ def _operational_proof(arm, run, candidate, trades):
     differences = campaign_matrix.native_input_differences(arm["effective_values"], candidate["parameters"])
     if differences:
         raise ValueError("Os inputs recebidos pelo Tester divergem do braço: " + ", ".join(differences))
+    calendar = arm.get("entry_calendar")
+    if calendar != run["metrics"].get("entry_calendar"):
+        raise ValueError("O calendário registrado na sessão diverge do braço congelado.")
     observed = {
         "market_order": int(trades["direct"].eq("A mercado").sum()),
         "stop_limit": int(trades["stop_limit"].eq("Stop-limit").sum()),
@@ -154,6 +157,13 @@ def _operational_proof(arm, run, candidate, trades):
         "time_exit": int(trades["exit"].eq("tempo máximo").sum()),
         "session_exit": int(trades["exit"].isin(("fim do dia", "fim da sessão")).sum()),
     }
+    if calendar is not None:
+        gate = input_presets.EntryCalendar.from_dict(calendar)
+        entries = trades["entry_time"].dropna()
+        if any(not gate.allows(stamp) for stamp in entries):
+            raise ValueError("O livro contém entrada fora do calendário congelado.")
+        if len(entries) == len(trades):
+            observed["entry_calendar"] = len(entries)
     return dict(arm=arm["arm"], campaign_signature=arm["campaign_signature"], combination_revision=arm["id"],
                 expert_revision=arm["expert_revision"], report_sha256=report_hash,
                 observed={key: count for key, count in observed.items() if count},
@@ -534,7 +544,7 @@ def _experimental_marginal(experimental, candidates, trades, capital, reserve):
 
 
 def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_id=None, risk_levels=None,
-          experimental_marginal=False, operational_arms=None):
+          experimental_marginal=False, operational_arms=None, pending_definitions=()):
     """Visões de uma campanha ou de todos os lotes de uma matriz (`batch_ids`).
 
     `reused` mapeia (lote, chave da série) ao par (lote original, run_id) comprovado por identidade.
@@ -607,11 +617,15 @@ def build(db, config, batch_id, symbol, *, batch_ids=None, reused=None, matrix_i
         asset = _static(candidates, minimum)
         by_robot = _robot_views(robots, minimum)
         ultra = _ultra(candidates, trades, asset["leader"], minimum, capital)
-        complete = not (currency == "Moeda não declarada" or coverage["concluído"] != eligible
+        complete = not (pending_definitions or currency == "Moeda não declarada" or coverage["concluído"] != eligible
                         or len(candidates) < coverage["concluído"])
         if not complete:
             ultra["status"] = "sem_ultra_confirmado"
-            ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
+            if pending_definitions:
+                ultra["reasons"].append("O manifesto ainda tem definições de cobertura pendentes.")
+            if (currency == "Moeda não declarada" or coverage["concluído"] != eligible
+                    or len(candidates) < coverage["concluído"]):
+                ultra["reasons"].append("A cobertura comparável ou a moeda do lote está incompleta.")
         portfolio = _portfolio(candidates, trades, by_robot, minimum, capital, complete)
         experimental = _experimental(candidates, trades, robots, by_robot, minimum, capital)
         if experimental_marginal:
@@ -685,11 +699,14 @@ def build_matrix(db, config, matrix_id, symbol, *, risk_levels=None, experimenta
                             or any(param["input"] in combo["values"] for param in method["params"]))}
             disabled = {key for key in changed if combo["exits"].get(key) is False}
             entry = "market_order" if combo["entry"] == "market_next_open" else combo["entry"]
+            required = {entry} | (changed - disabled)
+            if combo.get("entry_calendar"):
+                required.add("entry_calendar")
             arms[batch] = dict(combo, expert_revision=expert["fingerprint"], campaign_signature=manifest["signature"],
-                               evidence_required=sorted({entry} | (changed - disabled)), disabled_methods=sorted(disabled))
+                               evidence_required=sorted(required), disabled_methods=sorted(disabled))
     report = build(db, config, ids[0], symbol, batch_ids=ids, reused=campaign_matrix.reused_map(manifest),
                    matrix_id=matrix_id, risk_levels=risk_levels, experimental_marginal=experimental_marginal,
-                   operational_arms=arms)
+                   operational_arms=arms, pending_definitions=manifest["pending"])
     report.pop("sha256")
     report.update(grid=manifest["grid"], windows=manifest.get("windows"), common_window=manifest.get("common_window"),
                   matrix_planned=manifest["planned"], matrix_excluded=len(manifest["excluded"]),

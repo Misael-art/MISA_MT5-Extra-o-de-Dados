@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
-from mt5_extracao.robots import campaign_matrix
+from mt5_extracao.robots import campaign_matrix, input_presets
 from mt5_extracao.ui.theme import fmt_int, scrolled_tree
 
 
@@ -83,6 +83,8 @@ class CampaignMatrixWindow:
                 f"{len(manifest['combinations'])} combinação(ões) · grade {manifest['grid']['source']}.")
         if state:
             text += " Estado: " + ", ".join(f"{k} {fmt_int(v)}" for k, v in sorted(counts.items())) + "."
+            if state["scope_complete"] and manifest["pending"]:
+                text += " Lotes encerrados. Ainda há definições de cobertura pendentes."
         if "design" in manifest:
             progress = (state or {}).get("passes") or {"attempts": 0, "new_passes": manifest["planned"]}
             text += (f" {progress['attempts']}/{manifest['max_attempts']} tentativa(s) · "
@@ -106,6 +108,13 @@ class CampaignMatrixWindow:
             combo = by_combo[(row["robot"], row["combo"])]
             exits = ", ".join(key for key, enabled in combo["exits"].items() if enabled)
             params = ", ".join(f"{name}={value}" for name, value in combo["values"].items())
+            if combo.get("entry_calendar"):
+                cal = input_presets.EntryCalendar.from_dict(combo["entry_calendar"])
+                hours = cal.ranges_text() or "Dia inteiro"
+                weekdays = "/".join(("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")[day] for day in cal.weekdays)
+                month_days = "todos" if len(cal.month_days) == 31 else ", ".join(map(str, cal.month_days))
+                calendar = f"Calendário · {hours} · {weekdays} · dias {month_days}"
+                params = f"{params} · {calendar}" if params else calendar
             self.states.insert("", tk.END, iid=str(index), values=(
                 row["symbol"], names.get(row["robot"], row["robot"]), row["timeframe"], row.get("description", ""),
                 combo["entry"], exits, params, row["state"], row.get("reason", "")))
@@ -115,8 +124,10 @@ class CampaignMatrixWindow:
                                    row["dimension"], row["label"], row["reason"]))
         self.pending.delete(*self.pending.get_children())
         for index, row in enumerate(manifest["pending"]):
+            missing = row.get("uncovered_series")
+            reason = row["reason"] + (f" Séries sem variante aprovada: {fmt_int(missing)}." if missing else "")
             self.pending.insert("", tk.END, iid=str(index), values=(names.get(row["robot"], row["robot"]), row["label"],
-                                ", ".join(row.get("parameters", [])), row["reason"]))
+                                ", ".join(row.get("parameters", [])), reason))
         busy = self._busy()
         blocked = manifest.get("preparation_blocker")
         self.prepare_button.state(["disabled"] if busy or prepared or blocked else ["!disabled"])
