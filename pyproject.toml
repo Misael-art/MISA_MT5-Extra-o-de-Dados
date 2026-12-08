@@ -28,6 +28,9 @@ dependencies = [
     "tzlocal>=5.0",
     "requests>=2.31",
     "Flask>=3.1,<4",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "websockets>=12",
     "vaderSentiment==3.3.2",
     "langdetect==1.0.9",
 ]
@@ -46,4 +49,4 @@ mt5x = "mt5_extracao.cli:main"
 include = ["mt5_extracao*"]
 
 [tool.setuptools.package-data]
-mt5_extracao = ["assets/*", "robots/*.json", "robots/templates/*.tmpl", "trade_analytics/mql5/*.mq5", "automation/*.mqh", "dashboard/templates/*.html", "dashboard/templates/sections/*.html", "dashboard/static/css/*.css", "dashboard/static/js/*.js", "dashboard/static/js/charts/*.js", "dashboard/static/vendor/*"]
+mt5_extracao = ["assets/*", "robots/*.json", "robots/templates/*.tmpl", "trade_analytics/mql5/*.mq5", "automation/*.mqh", "dashboard/templates/*.html", "dashboard/templates/sections/*.html", "dashboard/static/css/*.css", "dashboard/static/js/*.js", "dashboard/static/js/charts/*.js", "dashboard/static/vendor/*", "capabilities/*.json", "api/web/*.html", "api/web/css/*.css", "api/web/js/*.js", "api/web/js/views/*.js", "api/web/vendor/*"]

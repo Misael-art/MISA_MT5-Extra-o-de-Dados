@@ -1,0 +1,21 @@
+{
+  "about": "Bibliotecas de terceiros servidas pela API do MT5 Plus sem etapa de build (ADR MP-ADR-01 na especificação). Conferir o hash antes de atualizar; nada é carregado de rede em execução (CSP script-src 'self').",
+  "libraries": [
+    {
+      "name": "lightweight-charts",
+      "version": "5.3.0",
+      "license": "Apache-2.0",
+      "attribution": "TradingView Lightweight Charts™, Copyright (c) 2025 TradingView, Inc. https://www.tradingview.com/ (NOTICE + attributionLogo no gráfico)",
+      "source": "https://registry.npmjs.org/lightweight-charts/-/lightweight-charts-5.3.0.tgz",
+      "source_integrity": "sha512-w16fu2/FteUkIJdgc9G2tOCKs1fwFSqnqF8+kMgHGv0uGIfcfpEJhziSaQbML1yrkbeg4nQXV3msjmhBzhLNhw==",
+      "source_bytes": 626949,
+      "retrieved": "2026-12-07",
+      "files": {
+        "lightweight-charts.standalone.production.js": "338a625ece52c5b85fb026e222dad5d0f365f745060afbfae96bda91636142e9",
+        "lightweight-charts.LICENSE.txt": "70c9d5382506dd184465425c08a99ad9bd6d9ac1313c252968ba0b585e5ef823",
+        "lightweight-charts.NOTICE.txt": "f76c6afab94884448f0426e30d6e9d555ca7247894cd3484e477d2f87513036e"
+      },
+      "extracted_from": "package/dist/lightweight-charts.standalone.production.js, package/LICENSE"
+    }
+  ]
+}

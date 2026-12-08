@@ -1,5 +1,19 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — prévia sem negociação (PR441), 08/12/2026
+
+[PR441](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/441), **rascunho** para `master`, branch `tarefa/mt5-plus-leitura` sobre `eff10e3` (merge da especificação, PR440). Código revisado na ponta `ab8414240adba2b04a978b7775e40cf24907c21a`; este registro é um commit só de documentação sobre ela. Escopo sem negociação: nenhuma rota envia, altera ou cancela ordens; a sincronização grava deals em `_mt5p_account_deals`. Boleta, executor, controle de robôs e conta real ficam para etapas próprias. Registro detalhado: §18.2.1 e §18.2.1a de `docs/propostas/MT5_PLUS_ESPECIFICACAO.md`.
+
+CI do run 48013544768 em `ab84142`, consultado às 07:54 UTC de 08/12: PostgreSQL, lint dos instaladores e instaladores Linux e Windows **passaram**; `Testes (ubuntu-latest)` e `Testes (windows-latest)` ainda **rodavam** o pytest (no PR440 levaram cerca de 50 min e 2h10). Só declarar a suíte aprovada com o resultado associado ao SHA da ponta. CI Windows não é Windows físico.
+
+Local: 56 testes focados (`test_mt5_plus_*`, `test_no_order_send`) passaram num snapshot limpo de `ab84142`. A suíte completa não rodou no Jupiter: o Fôlego respondeu "wait" (RAM abaixo da reserva e paginação). As 22 falhas da tentativa anterior foram classificadas como de ambiente (carga) ou do checkout misturado com outra tarefa; nenhuma em arquivo tocado pela branch. QA pelo `run.sh --plus` da release, com base e configuração sintéticas: terminal indisponível, troca de ativo/TF com resposta atrasada descartada, Performance e Calendário com histórico completo e incompleto, 11 telas, temas, Dados → gráfico → estudo mantido após recarregar, encerramento.
+
+Prévia: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-ab8414240adb`; retorno `releases/plus-7cb1e55b8b28` preservado. Checkout do App segue em `tarefa/pilar-operacional-evidencia-presets`/`831f8ba` com o WIP dessa tarefa intacto (36 rastreados alterados). Os 43 arquivos não rastreados do Plus que tinham ficado nele foram removidos por caminho, cada um conferido byte a byte com `ab84142` antes da remoção; nenhum divergia. Diretórios que ficaram só com caches ignorados não foram apagados.
+
+Evidência pendente: leitura e sincronização com terminal MT5 real (só FakeMT5 até aqui); conferência do relógio do Calendário (`time` do deal tratado como relógio do servidor) num terminal real; conferência com o relatório do MT5 (§14.4); Windows físico; benchmark. Paridade: 3 de 538 linhas verdes, todas com evidência E2E; as demais seguem pendentes e só sobem com percurso ponta a ponta.
+
+Próximo incremento: percurso **Dados → gráfico → estudo persistido → resultado verificável**, reaproveitando os serviços atuais (inventário, registro de indicadores, Laboratório/`trade_analytics`), com resultado comparável ao do app atual e marcação na matriz de paridade só das linhas cobertas.
+
 ## PR302 — corretivo do CI em 08/11/2026
 
 Owner: **Recursos/Dados**, tarefa **T20.30-HOST1-DRIVE**, limitada a SQLite/uma conta. Na ponta remota `9d55fb50b00861f35e0617c9ccd2273ade471a52`, o CI 42400089570 falhou em `Testes (ubuntu-latest)` e `Testes (windows-latest)`; PostgreSQL, lint e os dois instaladores passaram. Logs confirmam: Ubuntu não tinha `.venv` ao chamar `run.sh`; Windows tentou executar `run.sh` e usou nome SQLite com `?` (inválido no Windows).

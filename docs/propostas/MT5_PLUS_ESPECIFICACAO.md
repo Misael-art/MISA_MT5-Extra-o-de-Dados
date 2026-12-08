@@ -1706,6 +1706,65 @@ Quatro percursos do Laboratório entram no aceite, com casos de ponta a ponta:
 
 ---
 
+### 18.2 Registro de implementação
+
+#### 18.2.1 Primeira entrega utilizável (07/12/2026), somente leitura
+
+Avanço de F0–F5 sem gate do proprietário, em leitura. Nada envia, altera ou cancela ordens; robôs não são
+controlados; conta real continua desligada. Atalho: `mt5-plus.desktop` → `run.sh --plus`.
+
+| Item | Onde | Estado |
+|---|---|---|
+| API local (FastAPI + Uvicorn, 127.0.0.1, chave por sessão, Host/Origin, CSP, cookie HttpOnly) | `mt5_extracao/api/session.py`, `server.py`, `__main__.py` | Feito, com teste |
+| Registro de tópicos com classe (18.1.3) | `mt5_extracao/api/topics.py` | Feito; publicados: `health`, `terminal`, `account`, `positions`, `orders`, `activity` |
+| Leitura do terminal sem abrir o terminal; conectar só com confirmação (HTTP 428) | `mt5_extracao/api/terminal.py` | Feito; FakeMT5 e "terminal indisponível" testados |
+| Manifesto federado e tabela de correspondência (MP-EXT-01/02/05) | `mt5_extracao/capabilities/` | Feito; consistência no teste. Estágio acima de Pesquisa exige recibos ainda não lidos |
+| Matriz de paridade verificável (18.1.2) | `mt5_extracao/api/parity.py`, `tests/fixtures/mt5_plus_parity.json` | Feito; linhas com destino e estado "pendente" geradas automaticamente, a completar à mão |
+| Fatos nativos da conta (18.1.4) | `mt5_extracao/collector/account_facts.py` (`_mt5p_account_deals`) | Deals feitos (sincronização explícita); ordens e fluxos de caixa como tabelas próprias pendentes |
+| Projeção, Performance e Calendário com `METRIC_VERSION` | `mt5_extracao/collector/projection.py`, `trade_analytics/stats.py` | Feito em leitura; `win_rate` inalterado (D16); conferência com relatório MT5 pendente |
+| Gráfico com indicadores do registro Python | `api/context.py`, `web/js/views/operate.js` | Feito; CCI bloqueado (IND-CCI-01); pivôs e códigos de estado pendentes (F5) |
+| Frontend: navegação 11.2, barra global, Visão geral, Atividade, Configurações, temas a partir de `ui/visual_tokens.py` | `mt5_extracao/api/web/` | Feito; demais telas mostram "em breve" sem botões de ação |
+| Coletor residente, multi-instância, executor, boleta, robôs em operação, conta real | — | Fora desta entrega (F3 residente, F6+) |
+| Spikes S1–S6, catálogo competitivo, benchmark | — | Dependem do proprietário ou de ambiente; não iniciados |
+
+#### 18.2.1a Correções da auditoria da prévia (08/12/2026)
+
+A prévia não é somente leitura: a sincronização grava deals na base local. Passa a ser descrita como **sem
+negociação**.
+
+- **Projeção (P0).** Cada posição é percorrida com o saldo de volume assinado e classificada como `fechada`,
+  `aberta` ou `incompleta` com motivo: saída sem entrada na janela, saída maior que a entrada, reversão INOUT
+  com saldo novo aberto, lucro ou custo ausente (nunca somado como zero), magics distintos. Só `fechada` entra
+  em totais, ranking, curva, sequências e Calendário; o resto fica contado à parte. Reversão completa é uma
+  operação com duas pernas. `METRIC_VERSION` e `win_rate` inalterados (D16).
+- **Base temporal do dia.** O Calendário usa o `time` do deal como o MT5 entrega. Pela convenção do projeto
+  (`robots.layout.server_offset_hours`) é o relógio do servidor escrito como UTC; isso não foi conferido num
+  terminal real e a sessão do instrumento não é usada. A tela diz as duas coisas.
+- **Proveniência (P0).** A sincronização lê login e servidor antes e depois do histórico e não grava se a
+  identidade mudar ou ficar indeterminada. Estados: `falha`, `indisponivel` (None do terminal, com
+  `last_error`), `vazio`, `parcial` (saídas sem entrada na janela) e `ok`. Campos nativos extras do MT5 vão
+  para `raw_json`; sincronizações simultâneas são serializadas; `days` validado (422).
+- **Gráfico (P1).** Resposta antiga é descartada e a instância do gráfico é única por tela.
+- **Paridade.** Estados `pendente` e `verde`; `verde` exige rota, caminho no MT5 Plus e evidência E2E na
+  linha. Verdes: "Atualizar lista", "Atualizar a base (F5)" e "Sair", pelo QA do `run.sh --plus` com base
+  sintética. O relatório roda da release (`tests/fixtures/` vai junto); de um pacote instalado por pip, não.
+- **Pendente.** Conferência com o relatório do MT5 (14.4), base temporal num terminal real, PostgreSQL (CI).
+
+#### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
+
+- **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
+  70 MB e, pela regra da coleção, o download é manual pelo proprietário. A casca desktop (S1) ainda não foi
+  decidida.
+- **Decisão.** Até o proprietário baixar a toolchain, o frontend é feito de módulos ES estáticos (sem build)
+  servidos pela própria API em `mt5_extracao/api/web/`. Bibliotecas de terceiros ficam vendorizadas em
+  `web/vendor/` com manifesto (`VENDOR.json`: origem, versão, licença, integridade do pacote e SHA-256 de cada
+  arquivo). Hoje: TradingView Lightweight Charts 5.3.0 (Apache-2.0, 627 KB de pacote, 199 KB usados), com NOTICE
+  e o logotipo de atribuição no gráfico. CSP `script-src 'self'`: nada carregado da rede em execução.
+- **Consequências.** Sem tipos gerados do OpenAPI (13.8) nem testes de componente (Vitest) até a migração; os
+  contratos ficam cobertos pelos testes Python da API. A migração para `frontend/` (Vite) reaproveita a API e as
+  telas como referência; a pasta `web/` sai quando a nova build cobrir as mesmas telas.
+- **Reverter quando.** Toolchain Node baixada e registrada pelo proprietário, ou decisão do spike S1.
+
 ## 19. Estratégia de verificação
 
 | Nível | O que cobre | Ferramenta |

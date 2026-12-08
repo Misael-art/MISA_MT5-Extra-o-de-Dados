@@ -1,0 +1,264 @@
+"""Leitura do terminal MT5 para o MT5 Plus, somente leitura (INV-1, INV-2, INV-3).
+
+O acesso passa pelo backend único (`mt5_backend.get_mt5`): no Windows, o pacote MetaTrader5; no Linux, a ponte
+RPyC restrita. Esta camada **não inicializa** o terminal por conta própria: ela só anexa à sessão que a ponte já
+tem. Conectar (que pode abrir o terminal) é ação explícita do usuário, delegada ao `MT5Connector` existente.
+
+Estados devolvidos por `status()`:
+
+- ``backend_ausente``: pacote MetaTrader5 ou ponte não configurados/indisponíveis;
+- ``terminal_desconectado``: a ponte responde, mas nenhum terminal está inicializado nela;
+- ``conectado``: terminal e conta lidos agora.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import logging
+import threading
+import time
+from typing import Callable, Optional
+
+log = logging.getLogger(__name__)
+
+UNAVAILABLE, DISCONNECTED, CONNECTED = "backend_ausente", "terminal_desconectado", "conectado"
+READ_OK, READ_EMPTY, READ_UNAVAILABLE, READ_FAILED = "ok", "vazio", "indisponivel", "falha"
+TRADE_MODES = {0: "DEMO", 1: "CONCURSO", 2: "REAL"}
+MARGIN_MODES = {0: "netting", 1: "exchange", 2: "hedging"}
+DEAL_TYPES = {0: "compra", 1: "venda", 2: "saldo", 3: "crédito", 4: "cobrança", 5: "correção", 6: "bônus",
+              7: "comissão", 8: "comissão diária", 9: "comissão mensal", 10: "comissão de agente diária",
+              11: "comissão de agente mensal", 12: "juros", 13: "compra cancelada", 14: "venda cancelada",
+              15: "dividendo", 16: "dividendo franqueado", 17: "imposto"}
+DEAL_ENTRIES = {0: "entrada", 1: "saída", 2: "reversão", 3: "saída por posição oposta"}
+ACCOUNT_FIELDS = ("login", "server", "name", "company", "currency", "leverage", "balance", "equity", "margin",
+                  "margin_free", "margin_level", "profit", "credit")
+POSITION_FIELDS = ("ticket", "time", "time_msc", "type", "magic", "identifier", "volume", "price_open", "sl", "tp",
+                   "price_current", "swap", "profit", "symbol", "comment")
+ORDER_FIELDS = ("ticket", "time_setup", "time_setup_msc", "type", "state", "magic", "volume_initial",
+                "volume_current", "price_open", "sl", "tp", "price_current", "price_stoplimit", "symbol", "comment",
+                "type_time", "time_expiration")
+DEAL_FIELDS = ("ticket", "order", "time", "time_msc", "type", "entry", "magic", "position_id", "reason", "volume",
+               "price", "commission", "swap", "profit", "fee", "symbol", "comment", "external_id")
+
+
+def _plain(value):
+    if hasattr(value, "item") and not isinstance(value, (int, float, str, bool)):
+        return value.item()
+    return value
+
+
+def _fields(obj, names) -> dict:
+    return {name: _plain(getattr(obj, name, None)) for name in names}
+
+
+def _native(obj, names) -> dict:
+    """Todos os campos que o MT5 entregou (``_asdict`` da namedtuple), com os conhecidos garantidos.
+    Campo conhecido ausente fica None (nunca zero)."""
+    out = _fields(obj, names)
+    asdict = getattr(obj, "_asdict", None)
+    extra = None
+    if callable(asdict):
+        try:
+            extra = dict(asdict())
+        except Exception:       # netref da ponte sem _asdict utilizável: ficam os campos conhecidos
+            extra = None
+    elif hasattr(obj, "__dict__"):
+        extra = dict(vars(obj))
+    for key, value in (extra or {}).items():
+        if isinstance(key, str) and not key.startswith("_"):
+            out[key] = _plain(value)
+    return out
+
+
+def _plain_error(value):
+    try:
+        return tuple(_plain(v) for v in value)
+    except TypeError:
+        return _plain(value)
+
+
+class TerminalGateway:
+    """Leitor do terminal com estado em cache curto, seguro para várias conexões da API."""
+
+    def __init__(self, config_path: str, provider: Optional[Callable] = None,
+                 connector_factory: Optional[Callable] = None, cache_seconds: float = 0.5):
+        self.config_path = config_path
+        self._provider = provider
+        self._connector_factory = connector_factory
+        self._lock = threading.RLock()
+        self._cache_seconds = cache_seconds
+        self._status_cache = (0.0, None)
+        self.last_error: Optional[str] = None
+
+    # --- backend ------------------------------------------------------------------------------------
+
+    def _mt5(self):
+        if self._provider is not None:
+            return self._provider()
+        if not self._backend_reachable():
+            return None
+        from mt5_extracao import mt5_backend
+        return mt5_backend.get_mt5(self.config_path)
+
+    def _backend_reachable(self) -> bool:
+        """Confere, sem log, se vale chamar o backend (evita um erro no log por segundo enquanto ele falta):
+        com a ponte ligada no config, a porta precisa responder; sem ponte, o pacote MetaTrader5 precisa existir."""
+        import configparser
+        import importlib.util
+        import socket
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(self.config_path, encoding="utf-8")
+        if not config.getboolean("BRIDGE", "enabled", fallback=False):
+            return importlib.util.find_spec("MetaTrader5") is not None
+        host = config.get("BRIDGE", "host", fallback="127.0.0.1")
+        port = config.getint("BRIDGE", "port", fallback=18812)
+        try:
+            with socket.create_connection((host, port), timeout=0.3):
+                return True
+        except OSError:
+            return False
+
+    def _forget_backend(self):
+        if self._provider is None:
+            from mt5_extracao import mt5_backend
+            mt5_backend.reset()
+
+    def _call(self, name, *args, **kwargs):
+        """Chama uma função de leitura; queda da ponte vira estado, não exceção para a rota."""
+        mt5 = self._mt5()
+        if mt5 is None:
+            return None, UNAVAILABLE
+        try:
+            with self._lock:
+                return getattr(mt5, name)(*args, **kwargs), None
+        except Exception as error:      # ponte caiu no meio: esquece a conexão e informa
+            self.last_error = f"{name}: {error}"
+            log.warning("Leitura %s do MT5 falhou: %s", name, error)
+            self._forget_backend()
+            return None, UNAVAILABLE
+
+    # --- estado --------------------------------------------------------------------------------------
+
+    def status(self, fresh: bool = False) -> dict:
+        now = time.monotonic()
+        cached_at, cached = self._status_cache
+        if not fresh and cached is not None and now - cached_at < self._cache_seconds:
+            return cached
+        result = self._read_status()
+        self._status_cache = (now, result)
+        return result
+
+    def _read_status(self) -> dict:
+        checked = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+        info, problem = self._call("terminal_info")
+        if problem == UNAVAILABLE:
+            return {"state": UNAVAILABLE, "checked_at": checked, "terminal": None, "account": None,
+                    "message": "Terminal indisponível: a ponte do MT5 (ou o pacote MetaTrader5) não respondeu. "
+                               "No Linux, inicie o MT5 Extração ou ./scripts/mt5-bridge.sh start."}
+        if info is None:
+            return {"state": DISCONNECTED, "checked_at": checked, "terminal": None, "account": None,
+                    "message": "Terminal indisponível: a ponte responde, mas nenhum terminal está conectado a ela."}
+        account_raw, problem = self._call("account_info")
+        account = None
+        if account_raw is not None:
+            account = _fields(account_raw, ACCOUNT_FIELDS)
+            mode = _plain(getattr(account_raw, "trade_mode", None))
+            margin = _plain(getattr(account_raw, "margin_mode", None))
+            account["trade_mode"] = TRADE_MODES.get(mode, "desconhecido")
+            account["margin_mode"] = MARGIN_MODES.get(margin, "desconhecido")
+            account["trade_allowed"] = _plain(getattr(account_raw, "trade_allowed", None))
+        terminal = {name: _plain(getattr(info, name, None)) for name in
+                    ("name", "company", "connected", "trade_allowed", "build", "ping_last", "community_account")}
+        return {"state": CONNECTED, "checked_at": checked, "terminal": terminal, "account": account,
+                "message": "Conectado (somente leitura)." if account else "Terminal sem conta conectada."}
+
+    def connected(self) -> bool:
+        return self.status()["state"] == CONNECTED
+
+    # --- leituras ------------------------------------------------------------------------------------
+
+    def _rows(self, name, fields, *args, **kwargs):
+        """Lista de linhas, ou None quando o terminal não devolveu dado (queda ou None do MT5): None nunca vira []."""
+        result = self.read(name, fields, *args, **kwargs)
+        return result["rows"] if result["state"] in (READ_OK, READ_EMPTY) else None
+
+    def read(self, name, fields, *args, **kwargs) -> dict:
+        """Leitura com estado explícito:
+
+        - ``ok`` / ``vazio``: o terminal respondeu com linhas / com uma coleção vazia (consulta saudável);
+        - ``indisponivel``: o terminal não está conectado ou devolveu None (``last_error`` do MT5 anexado);
+        - ``falha``: a chamada levantou erro (ponte caiu no meio).
+        """
+        if not self.connected():
+            return {"state": READ_UNAVAILABLE, "rows": None, "error": "terminal não conectado"}
+        rows, problem = self._call(name, *args, **kwargs)
+        if problem:
+            return {"state": READ_FAILED, "rows": None, "error": self.last_error or "a ponte do MT5 não respondeu"}
+        if rows is None:
+            code = self._last_error()
+            return {"state": READ_UNAVAILABLE, "rows": None,
+                    "error": f"o terminal devolveu None em {name} (last_error={_plain_error(code)})"}
+        out = [_native(row, fields) for row in rows]
+        return {"state": READ_OK if out else READ_EMPTY, "rows": out, "error": None}
+
+    def positions(self):
+        return self._rows("positions_get", POSITION_FIELDS)
+
+    def orders(self):
+        return self._rows("orders_get", ORDER_FIELDS)
+
+    def deals(self, date_from: _dt.datetime, date_to: _dt.datetime) -> dict:
+        """Histórico de deals com estado (ver `read`) e todos os campos nativos que o MT5 entregou."""
+        return self.read("history_deals_get", DEAL_FIELDS, date_from, date_to)
+
+    def _last_error(self):
+        mt5 = self._mt5()
+        try:
+            with self._lock:
+                return mt5.last_error() if mt5 is not None and hasattr(mt5, "last_error") else None
+        except Exception:
+            return None
+
+    def account_identity(self):
+        """(login, servidor) lidos agora do terminal, ou None se indeterminado."""
+        account = (self.status(fresh=True).get("account") or {})
+        login, server = account.get("login"), account.get("server")
+        if login in (None, 0, "") or not server:
+            return None
+        return int(login), str(server)
+
+    def symbols(self, visible_only: bool = True):
+        if not self.connected():
+            return None
+        rows, problem = self._call("symbols_get")
+        if problem or rows is None:
+            return None
+        out = []
+        for row in rows:
+            if visible_only and getattr(row, "visible", True) is False:
+                continue
+            out.append({"name": row.name, "description": _plain(getattr(row, "description", "")),
+                        "path": _plain(getattr(row, "path", "")), "digits": _plain(getattr(row, "digits", None))})
+        return out
+
+    def rates(self, symbol: str, timeframe_value: int, count: int):
+        if not self.connected():
+            return None
+        _, problem = self._call("symbol_select", symbol, True)
+        data, problem = self._call("copy_rates_from_pos", symbol, timeframe_value, 0, int(count))
+        if problem or data is None:
+            return None
+        return data
+
+    # --- conexão explícita ---------------------------------------------------------------------------
+
+    def connect(self) -> dict:
+        """Conecta com o `MT5Connector` existente (pode abrir o terminal no Wine). Sem ordens."""
+        if self._connector_factory is not None:
+            connector = self._connector_factory()
+        else:
+            from mt5_extracao.mt5_connector import MT5Connector
+            connector = MT5Connector(config_path=self.config_path)
+        ok = bool(connector.initialize())
+        self._status_cache = (0.0, None)
+        mode = getattr(connector, "connection_mode", "")
+        return {"connected": ok, "mode": mode, "status": self.status(fresh=True)}
