@@ -43,16 +43,24 @@ export function createNotes({ chartBox }) {
   function changed(message) { dirty = true; status.textContent = (message ? message + " · " : "") + "anotações não salvas"; draw(); renderList(); }
   function nextId() { return Math.max(0, ...study.items.map((i) => i.id)) + 1; }
 
-  // A biblioteca do gráfico entrega o segundo de dois cliques rápidos só como duplo clique: ouvir os dois e
-  // descartar apenas a repetição no mesmo ponto evita perder o fim de uma região marcada depressa.
+  // Clique do DOM, não o do gráfico: a biblioteca descarta o segundo de dois cliques próximos (vira duplo
+  // clique), o que perdia o fim de uma região marcada depressa. Converte pela própria escala do gráfico e só
+  // aceita o painel de preço; a repetição exata no mesmo ponto (duplo clique) é ignorada.
   let lastClick = null;
-  function onClick(param) {
-    if (!mode || !study || !param.point || param.time === undefined) return;
+  function onClick(event) {
+    if (!mode || !study || !chart) return;
+    const box = chartBox.getBoundingClientRect();
+    const px = event.clientX - box.left, py = event.clientY - box.top;
+    if (px < 0 || px > chart.timeScale().width() || py < 0 || py > chart.panes()[0].getHeight()) {
+      status.textContent = "Clique dentro do painel de preço."; return;
+    }
     const now = performance.now();
-    if (lastClick && now - lastClick.t < 600 && Math.abs(lastClick.x - param.point.x) < 3 && Math.abs(lastClick.y - param.point.y) < 3) return;
-    lastClick = { t: now, x: param.point.x, y: param.point.y };
-    const x = Number(param.time) / DAY;
-    const y = candles.coordinateToPrice(param.point.y);
+    if (lastClick && now - lastClick.t < 600 && Math.abs(lastClick.x - px) < 3 && Math.abs(lastClick.y - py) < 3) return;
+    lastClick = { t: now, x: px, y: py };
+    const time = chart.timeScale().coordinateToTime(px);
+    if (time === null || time === undefined) { status.textContent = "Clique sobre as barras do estudo."; return; }
+    const x = Number(time) / DAY;
+    const y = candles.coordinateToPrice(py);
     if (mode === "region" && pendingX === null) { pendingX = x; status.textContent = "Agora clique no fim da região."; return; }
     let item;
     const text = textInput.value.trim().slice(0, 500);
@@ -152,12 +160,11 @@ export function createNotes({ chartBox }) {
       study.hidden_series = study.hidden_series || []; study.removed_series = study.removed_series || []; study.items = study.items || [];
       enabled(true);
       status.textContent = saved.state === "gravadas" ? `${study.items.length} anotação(ões) gravada(s) nesta revisão.` : "Sem anotações gravadas nesta revisão.";
-      chart.subscribeClick(onClick);
-      chart.subscribeDblClick(onClick);
+      chartBox.addEventListener("click", onClick);
       const redraw = () => requestAnimationFrame(draw);
       chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
       const observer = new ResizeObserver(redraw); observer.observe(chartBox);
-      unsubscribe = [() => chart.unsubscribeClick(onClick), () => chart.unsubscribeDblClick(onClick), () => chart.timeScale().unsubscribeVisibleLogicalRangeChange(redraw), () => observer.disconnect()];
+      unsubscribe = [() => chartBox.removeEventListener("click", onClick), () => chart.timeScale().unsubscribeVisibleLogicalRangeChange(redraw), () => observer.disconnect()];
       draw(); renderList();
     },
     detach(reason) {
