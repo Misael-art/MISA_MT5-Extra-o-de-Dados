@@ -906,13 +906,13 @@
    "target": "analyze",
    "function": "add_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.studies → laboratory.service.capture_selection + service.analyze (mesmo serviço do Tk, CLI e SDK)",
+   "route": "POST /api/studies/jobs; POST /api/studies/{id}/verify",
+   "mt5_plus_now": "Laboratório › Analisar › Calcular estudo / Conferir com o serviço canônico",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): mesmo analysis_id e181088915e8 e relatório idêntico ao da CLI com o mesmo manifesto, indicadores e corte; Conferir recalculou pelo serviço canônico e deu igual (0,25 s). Teste: test_full_path_compute_save_reopen_after_restart_and_canonical_match.",
+   "notes": "--strategy/--compare/--links/--stored-feature continuam na CLI e no Tk."
   },
   {
    "id": "cli:laboratory campaign-presets",
@@ -1050,13 +1050,13 @@
    "target": "freeze",
    "function": "add_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.service.capture_selection (via api.studies.compute)",
+   "route": "POST /api/studies/jobs",
+   "mt5_plus_now": "Laboratório › Analisar › Calcular estudo (congela a janela das últimas N barras)",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): snapshot 906c1d6c… gravado no store _dataset_manifests e reaberto após reiniciar; conferência de base: igual/ampliada/revisada/removida (6 barras novas → 'fonte ampliada').",
+   "notes": "Uma série/TF por estudo; --stored-feature e vários --tf continuam na CLI e no Tk."
   },
   {
    "id": "cli:laboratory inventory",
@@ -3914,13 +3914,13 @@
    "target": "analyze",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "ui: Dados › Estudar no Laboratório → Laboratório › Analisar (contexto ativo/TF)",
+   "route": "GET /api/data/inventory; GET /api/chart/bars?source=base",
+   "mt5_plus_now": "Dados › Estudar no Laboratório",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): Dados › Estudar QAWIN M5 abriu Laboratório › Analisar com a série, cobertura (1.500 barras, início/fim), tabela e relógio, e o gráfico da base no mesmo contexto; a URL é limpa para a reabertura lembrada. Série lembrada ausente → aviso explícito.",
+   "notes": "Abre o Analisar do Laboratório (Tk abre a mesma tela de análise)."
   },
   {
    "id": "tk:ui/inventory:__init__:cancel_backtest:Cancelar",
@@ -4090,13 +4090,13 @@
    "target": "analyze",
    "function": "_cell_menu",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "ui: Dados › Estudar no Laboratório",
+   "route": "GET /api/data/inventory",
+   "mt5_plus_now": "Dados › Estudar no Laboratório",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): mesma evidência do botão Analisar do inventário (mesmo callback analyze no Tk).",
+   "notes": "Sem menu de contexto por célula; a ação fica na coluna Estudo."
   },
   {
    "id": "tk:ui/inventory:_cell_menu:lambda→backtest_from",
@@ -4794,13 +4794,13 @@
    "target": "analyze",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.studies → laboratory.service.capture_selection + service.analyze (mesmo serviço do Tk, CLI e SDK)",
+   "route": "POST /api/studies/jobs → GET /api/studies/jobs/{id}[?report=true]",
+   "mt5_plus_now": "Laboratório › Analisar › Calcular estudo",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): QAWIN M5, 500 barras, RSI(14)+ATR/close(14) → analysis_id e181088915e8 em 0,44 s no servidor; estados WARMUP 14/AVAILABLE 486 e 13/487 mostrados por canal e por barra; cobertura insuficiente (QACURTO, 10 barras < aquecimento 15) recusada com estado próprio; troca rápida de série descarta respostas antigas. Testes: tests/test_mt5_plus_studies.py.",
+   "notes": "Escopo coberto: uma série/TF da base e indicadores do registro. Vários TFs, estratégias, fatos persistidos e fontes vinculadas continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:command",
@@ -4826,13 +4826,13 @@
    "target": "export",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.studies.load → relatório gravado em _mt5p_studies",
+   "route": "GET /api/studies/{id}/report.json?revision=n",
+   "mt5_plus_now": "Laboratório › Analisar › Exportar JSON (analyze --out)",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): relatório exportado do estudo est_6db543a97eeab95f r1 é byte a byte igual ao de 'laboratory analyze --manifest 906c1d6c… --feature momentum.rsi_14 --feature volatility.atr_pct_14 --as-of 2026-12-08T16:19:33+00:00 --out' (mesmo analysis_id e SHA-256 canônico e2571c68…).",
+   "notes": "Exporta o estudo salvo; o Tk exporta a análise em memória."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:lambda→set:Cancelar análise",
@@ -4842,12 +4842,12 @@
    "target": "lambda→set",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.studies.Jobs",
+   "route": "DELETE /api/studies/jobs/{id}",
+   "mt5_plus_now": "Laboratório › Analisar › Interromper",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): mesma evidência de Cancelar análise (mesmo Event no Tk).",
    "notes": ""
   },
   {
@@ -4954,13 +4954,13 @@
    "target": "set",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.studies.Jobs (cancel_check do service.analyze/guard do capture_selection)",
+   "route": "DELETE /api/studies/jobs/{id}",
+   "mt5_plus_now": "Laboratório › Analisar › Interromper",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): Interromper durante o cálculo de 1.500 barras → 'Cálculo interrompido a pedido; nada foi gravado como estudo', estudo aberto preservado. Teste: test_new_request_cancels_the_previous_one.",
+   "notes": "Trocar de série também interrompe o cálculo anterior."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:xview",

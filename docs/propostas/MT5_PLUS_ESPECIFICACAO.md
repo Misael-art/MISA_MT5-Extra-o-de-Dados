@@ -1750,6 +1750,36 @@ negociação**.
   sintética. O relatório roda da release (`tests/fixtures/` vai junto); de um pacote instalado por pip, não.
 - **Pendente.** Conferência com o relatório do MT5 (14.4), base temporal num terminal real, PostgreSQL (CI).
 
+#### 18.2.1b Analisar: estudo persistido e verificável (08/12/2026)
+
+Percurso **Dados → gráfico → estudo persistido → resultado verificável → reabertura**, sem negociação. Estudo
+escolhido: **Analisar** do Laboratório (T20.22-LAB1, §18.1.8 item 1), servido por `laboratory.service`
+(`capture_selection` + `analyze`), o mesmo do MT5 Extração (`ui/laboratory_series.py`), da CLI
+(`laboratory freeze/analyze`) e do SDK (`sdk.analyze_laboratory`). Nenhum indicador é calculado na API nem no
+navegador.
+
+| Item | Onde | Estado |
+|---|---|---|
+| Pedido validado, janela explícita das últimas N barras da série gravada, cálculo em segundo plano com etapa e cancelamento; pedido novo interrompe o anterior | `mt5_extracao/api/studies.py` (`validate_request`, `plan_window`, `compute`, `Jobs`) | Feito, com teste |
+| Persistência: tabela aditiva `_mt5p_studies` (`study_id` + revisão); relatório gravado exatamente como `analyze --out`; snapshot no store existente (`_dataset_manifests`) | `api/studies.py` (`save`, `load`) | Feito; mesmo `analysis_id` não cria revisão; resultado diferente vira a revisão seguinte; outro ativo/TF é recusado (409) |
+| Reabertura sem recalcular por `service.load_report`, com estado explícito: `integro`, `fonte_ampliada`, `fonte_revisada`, `fonte_removida`, `formulas_alteradas`, `incompativel` | `api/studies.py` (`reopen`), `analytics/datasets.py` (`bars_revision`, leitura sem gravar) | Feito, com teste |
+| Conferência: recalcula pelo serviço canônico com os mesmos snapshots, indicadores e corte e compara relatório e valores | `POST /api/studies/{id}/verify` | Feito |
+| Interface: Dados › Estudar no Laboratório; Laboratório › Analisar com série, cobertura, parâmetros, versão, aquecimento, fonte, relógio, qualidade, estados por canal e faixa por barra (confirmado, aquecimento, falta de dado, inelegível; barras depois do corte fora) | `web/js/views/study.js`, `data.js`, `laboratory.js` | Feito; preferências (série, indicadores, último estudo aberto) no navegador, estudo na base |
+
+Evidência (08/12/2026). Testes focados: 117 aprovados (Plus, guarda sem ordens, snapshots, séries e anotações do
+Laboratório). QA pelo `run.sh --plus` da release `plus-2caf42b4f331` com configuração e SQLite sintéticas
+privadas e terminal ausente: estudo QAWIN M5 (500 barras, RSI 14 e ATR/close 14) calculado em 0,44 s no
+servidor, salvo (`est_6db543a97eeab95f`), reaberto após recarregar e após encerrar e relançar a API; seis barras
+novas gravadas com a API parada → `fonte_ampliada`. A conferência pela tela deu igual, e o relatório exportado é
+byte a byte igual ao de `laboratory analyze --out` com o mesmo manifesto e o mesmo corte (`analysis_id`
+`e181088915e8…`, SHA-256 canônico `e2571c68…`). Cobertura insuficiente, série lembrada ausente, troca rápida
+de série e Interromper verificados. Matriz: 11 de 538 linhas verdes.
+
+Limites. Uma série/TF e indicadores do registro por estudo; vários TFs, estratégias, fatos persistidos, vínculos,
+notas e regiões (LAB-08) seguem no MT5 Extração. O eixo do estudo é o fechamento nominal em UTC; o da prévia da
+base é a abertura no relógio da base. Tempo de quadro e clique até pixel não foram medidos (painel do navegador
+oculto durante o QA). PostgreSQL só pelo CI; Windows físico, terminal real e benchmark pendentes.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
