@@ -150,8 +150,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return {"available": rows is not None, "items": rows or []}
 
     @app.get("/api/data/inventory")
-    def inventory():
-        return ctx.inventory()
+    def inventory(fresh: bool = False):
+        return ctx.inventory(fresh)
 
     @app.get("/api/chart/catalog")
     def chart_catalog():

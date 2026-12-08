@@ -168,13 +168,20 @@ class ApiContext:
 
     # --- dados -------------------------------------------------------------------------------------------
 
-    def inventory(self) -> dict:
+    def inventory(self, fresh: bool = False) -> dict:
+        """Séries da base (cache de 30 s; ``fresh`` relê agora, como o "Atualizar lista" do MT5 Extração)."""
+        from mt5_extracao import timeframes
         db = self.db
         if db is None:
             return {"available": False, "message": self.db_error or "Base indisponível.", "items": []}
+        if fresh:
+            with self._cache_lock:
+                self._cache.pop("inventory", None)
         items = self.cached("inventory", 30, db.data_inventory)
+        by_label = {tf.label: tf.name for tf in timeframes.Timeframe}
         return {"available": True, "time_basis": getattr(db, "time_basis", "broker"),
-                "items": [{k: _plain(v) for k, v in item.items()} for item in items]}
+                "items": [{**{k: _plain(v) for k, v in item.items()},
+                           "timeframe_name": by_label.get(item.get("timeframe"))} for item in items]}
 
     # --- gráfico -----------------------------------------------------------------------------------------
 

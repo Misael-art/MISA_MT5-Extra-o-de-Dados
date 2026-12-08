@@ -327,3 +327,22 @@ def test_stopped_bridge_is_detected_without_calling_the_backend(tmp_path, monkey
     from mt5_extracao import mt5_backend
     monkeypatch.setattr(mt5_backend, "get_mt5", lambda *a, **k: pytest.fail("backend chamado com a ponte parada"))
     assert TerminalGateway(str(config)).status()["state"] == "backend_ausente"
+
+
+def test_inventory_refresh_rereads_and_names_the_timeframe(tmp_path):
+    class Db:
+        time_basis = "broker"
+
+        def __init__(self):
+            self.calls = 0
+
+        def data_inventory(self):
+            self.calls += 1
+            return [{"symbol": "SYN.A", "timeframe": "5 minutos", "rows": 10 * self.calls, "table": "syn_a_5_minutos"}]
+
+    db = Db()
+    ctx = ApiContext(str(tmp_path / "config.ini"), gateway=TerminalGateway(str(tmp_path / "x.ini"), provider=lambda: None),
+                     db=db, log_dir=tmp_path)
+    first = ctx.inventory()
+    assert first["items"][0]["timeframe_name"] == "M5" and ctx.inventory()["items"][0]["rows"] == 10   # cache
+    assert ctx.inventory(fresh=True)["items"][0]["rows"] == 20 and db.calls == 2

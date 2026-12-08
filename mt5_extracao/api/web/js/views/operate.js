@@ -133,6 +133,8 @@ export function render(main, { store }) {
     const savedSymbol = localStorage.getItem("mt5p.symbol");
     if (savedSymbol && data.symbols.find((s) => s.name === savedSymbol)) symbol.value = savedSymbol;
     timeframe.value = localStorage.getItem("mt5p.tf") || "M5";
+    const savedSource = localStorage.getItem("mt5p.source");      // "Abrir no gráfico" em Dados pede a base
+    if (savedSource) { source.value = savedSource; localStorage.removeItem("mt5p.source"); }
     // Sem terminal, só existem as séries da base: escolhe um timeframe gravado para o ativo.
     const fitBase = () => {
       if (data.symbols_source !== "base") return;

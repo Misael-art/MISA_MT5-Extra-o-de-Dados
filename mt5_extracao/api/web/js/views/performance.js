@@ -2,7 +2,7 @@
 // trade_analytics.stats com METRIC_VERSION. A tela só formata; nenhum número é recalculado aqui (INV-9).
 import { api, card, clear, cssVar, downloadCsv, errorBox, fmt, h, metric, soonCard, table, toast, viewHeader } from "../core.js";
 
-const PF_STATUS = { ok: "", no_losses: "sem perdas", no_trades: "sem operações", invalid_pnl: "PnL inválido", legacy: "legado sem denominador" };
+const PF_STATUS = { ok: "", defined: "", no_losses: "sem perdas", no_trades: "sem operações", invalid_pnl: "PnL inválido", legacy: "legado sem denominador" };
 
 export function accountPicker(onChange) {
   const select = h("select", { "aria-label": "Conta", onchange: () => onChange(select.value) });
