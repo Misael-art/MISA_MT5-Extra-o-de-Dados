@@ -103,7 +103,7 @@ function sobre(panel) {
     catch (error) { toast(error.message, "bad"); }
   } }, "Encerrar o MT5 Plus");
   clear(panel,
-    card("MT5 Plus · prévia somente leitura", h("p", {}, "Centro de controle do MT5X (especificação docs/propostas/MT5_PLUS_ESPECIFICACAO.md). Esta prévia lê o terminal, a base e os registros do projeto; não envia, altera nem cancela ordens e não controla robôs."),
+    card("MT5 Plus · prévia sem negociação", h("p", {}, "Centro de controle do MT5X (especificação docs/propostas/MT5_PLUS_ESPECIFICACAO.md). Esta prévia lê o terminal, a base e os registros do projeto; não envia, altera nem cancela ordens e não controla robôs. A sincronização do histórico da conta grava deals na base local."),
       h("p", { class: "muted" }, "Gráficos: TradingView Lightweight Charts™, Copyright (c) 2025 TradingView, Inc. — ", h("a", { href: "https://www.tradingview.com/", target: "_blank", rel: "noopener noreferrer" }, "tradingview.com"), " (Apache-2.0).")),
     h("div", { class: "section" }, card("Sessão", h("p", { class: "muted" }, "A API fica em 127.0.0.1 com chave por sessão e encerra sozinha depois de um tempo sem janela aberta."), stop)));
 }

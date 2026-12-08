@@ -70,7 +70,7 @@ function renderTopbar() {
   const period = h("select", { "aria-label": "Período global", onchange: (e) => { localStorage.setItem("mt5p.period", e.target.value); store.set({ period: e.target.value }); } },
     PERIODS.map(([value, label]) => h("option", { value, selected: value === store.period }, label)));
   clear(bar,
-    h("span", { class: "brand" }, "MT5 Plus", h("small", {}, "prévia · somente leitura")),
+    h("span", { class: "brand" }, "MT5 Plus", h("small", {}, "prévia · sem negociação")),
     h("span", { class: "chip", title: t ? t.message : "" }, h("span", { class: `dot ${dotClass}`, "aria-hidden": "true" }),
       h("strong", {}, "Instância principal"), stateText, modeBadge),
     account ? h("span", { class: "chip", title: "Conta lida do terminal" },
@@ -120,7 +120,7 @@ function renderFooter() {
     h("span", {}, `Relógio local: ${now.toLocaleTimeString("pt-BR")}`),
     h("span", {}, `API: ${footerState.rss ? fmt.num(footerState.rss, 0) + " MiB" : "—"}`),
     h("span", { class: "spacer" }),
-    h("span", {}, h("span", { class: "badge ro" }, "SOMENTE LEITURA"), " nenhuma ordem é enviada pelo MT5 Plus"));
+    h("span", {}, h("span", { class: "badge ro" }, "SEM NEGOCIAÇÃO"), " nenhuma ordem é enviada pelo MT5 Plus"));
 }
 
 // --- início ---------------------------------------------------------------------------------------------

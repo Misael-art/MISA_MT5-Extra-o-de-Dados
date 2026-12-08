@@ -49,7 +49,7 @@ if [[ "${1:-}" == "--cli" ]]; then
     done
 fi
 
-# MT5 Plus (prévia somente leitura): sobe a API local e abre o navegador. Não inicia a ponte nem o
+# MT5 Plus (prévia sem negociação): sobe a API local e abre o navegador. Não inicia a ponte nem o
 # terminal; conectar é ação explícita na própria janela.
 if [[ "${1:-}" == "--plus" ]]; then
     shift

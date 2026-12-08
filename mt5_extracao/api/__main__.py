@@ -74,7 +74,7 @@ def _open(url: str, browser: bool):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="mt5-plus", description="MT5 Plus: centro de controle (somente leitura).")
+    parser = argparse.ArgumentParser(prog="mt5-plus", description="MT5 Plus: centro de controle (sem negociação).")
     parser.add_argument("--config", default=os.path.join("config", "config.ini"))
     parser.add_argument("--port", type=int, default=0, help="porta em 127.0.0.1 (0 = livre)")
     parser.add_argument("--no-browser", action="store_true", help="não abre o navegador; imprime o endereço")
@@ -117,7 +117,7 @@ def main(argv=None) -> int:
         if server.should_exit:
             return
         _write_state(port, guard.key)
-        ctx.events.add("sessão", f"API do MT5 Plus em 127.0.0.1:{port} (somente leitura).")
+        ctx.events.add("sessão", f"API do MT5 Plus em 127.0.0.1:{port} (sem negociação).")
         _open(guard.entry_url(), not args.no_browser)
 
     def idle_watch():
