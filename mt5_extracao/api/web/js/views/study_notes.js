@@ -43,8 +43,14 @@ export function createNotes({ chartBox }) {
   function changed(message) { dirty = true; status.textContent = (message ? message + " · " : "") + "anotações não salvas"; draw(); renderList(); }
   function nextId() { return Math.max(0, ...study.items.map((i) => i.id)) + 1; }
 
+  // A biblioteca do gráfico entrega o segundo de dois cliques rápidos só como duplo clique: ouvir os dois e
+  // descartar apenas a repetição no mesmo ponto evita perder o fim de uma região marcada depressa.
+  let lastClick = null;
   function onClick(param) {
     if (!mode || !study || !param.point || param.time === undefined) return;
+    const now = performance.now();
+    if (lastClick && now - lastClick.t < 600 && Math.abs(lastClick.x - param.point.x) < 3 && Math.abs(lastClick.y - param.point.y) < 3) return;
+    lastClick = { t: now, x: param.point.x, y: param.point.y };
     const x = Number(param.time) / DAY;
     const y = candles.coordinateToPrice(param.point.y);
     if (mode === "region" && pendingX === null) { pendingX = x; status.textContent = "Agora clique no fim da região."; return; }
@@ -147,10 +153,11 @@ export function createNotes({ chartBox }) {
       enabled(true);
       status.textContent = saved.state === "gravadas" ? `${study.items.length} anotação(ões) gravada(s) nesta revisão.` : "Sem anotações gravadas nesta revisão.";
       chart.subscribeClick(onClick);
+      chart.subscribeDblClick(onClick);
       const redraw = () => requestAnimationFrame(draw);
       chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
       const observer = new ResizeObserver(redraw); observer.observe(chartBox);
-      unsubscribe = [() => chart.unsubscribeClick(onClick), () => chart.timeScale().unsubscribeVisibleLogicalRangeChange(redraw), () => observer.disconnect()];
+      unsubscribe = [() => chart.unsubscribeClick(onClick), () => chart.unsubscribeDblClick(onClick), () => chart.timeScale().unsubscribeVisibleLogicalRangeChange(redraw), () => observer.disconnect()];
       draw(); renderList();
     },
     detach(reason) {
