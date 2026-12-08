@@ -952,6 +952,35 @@ def for_run(db, run_id):
     return load(db, ident) if ident is not None else None
 
 
+def bars_revision(db, manifest):
+    """Compara, sem gravar, as barras congeladas de um manifesto com a base atual.
+
+    Relê a mesma janela (início da seleção até a última barra congelada) pelo leitor de ``capture`` e confere os
+    blocos. Estados: ``igual``, ``ampliada`` (janela intacta e barras novas depois dela), ``revisada`` (alguma barra
+    da janela mudou ou sumiu) e ``removida`` (série ausente). Snapshots só de séries não têm barras: ``sem_barras``.
+    """
+    if manifest.get("schema_version") == FEATURE_ONLY_VERSION:
+        return {"state": "sem_barras", "message": "Snapshot só de séries persistidas; não há barras a conferir."}
+    tf = timeframes.parse(manifest["timeframe"])
+    period = manifest["period"]
+    frozen = manifest["frames"]["bars"]
+    bars = db.load_ohlcv(manifest["symbol"], tf.label, manifest["selection"]["start"], period["last"])
+    if bars.empty:
+        return {"state": "removida", "rows": 0, "frozen_rows": period["rows"],
+                "message": f"A base não tem mais barras de {manifest['symbol']} {tf.name} na janela congelada."}
+    if _blocks(bars, "time", {}) != frozen:
+        return {"state": "revisada", "rows": len(bars), "frozen_rows": period["rows"],
+                "message": f"A janela congelada mudou na base ({period['rows']} barras congeladas, {len(bars)} agora); "
+                           "o estudo mostra os valores congelados."}
+    newer = db.load_ohlcv(manifest["symbol"], tf.label, pd.Timestamp(period["last"]) + pd.Timedelta(seconds=1), None)
+    if len(newer):
+        return {"state": "ampliada", "rows": len(bars), "frozen_rows": period["rows"], "newer_rows": len(newer),
+                "newer_last": str(newer.time.iloc[-1]),
+                "message": f"Janela congelada intacta; a base tem {len(newer)} barra(s) depois dela."}
+    return {"state": "igual", "rows": len(bars), "frozen_rows": period["rows"],
+            "message": "A base ainda tem exatamente as barras congeladas."}
+
+
 def export_snapshot(db, manifest_id, destination):
     bundle = _bundle(db, manifest_id)
     _validated(bundle)
