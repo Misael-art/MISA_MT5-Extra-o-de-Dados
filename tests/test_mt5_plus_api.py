@@ -140,8 +140,9 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     client, _ = make_client()
     routes = client.app.app.routes
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
-    assert writes == ["/api/facts/sync", "/api/session", "/api/shutdown", "/api/studies", "/api/studies/jobs",
-                      "/api/studies/jobs/{job_id}", "/api/studies/{study_id}/verify", "/api/terminal/connect"]
+    assert writes == ["/api/facts/sync", "/api/session", "/api/shutdown", "/api/studies", "/api/studies/import",
+                      "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/{study_id}/annotations",
+                      "/api/studies/{study_id}/verify", "/api/terminal/connect"]
     verbs = ("send", "envi", "kill", "flatten", "zerar", "close", "fechar", "modify", "cancel", "start", "stop_all")
     assert not any(word in r.path for r in routes for word in verbs)
 

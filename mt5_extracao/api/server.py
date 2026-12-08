@@ -86,6 +86,14 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     app.mount("/assets", StaticFiles(directory=str(WEB_DIR)), name="assets")
 
+    # Módulos JS e CSS revalidam a cada carga (ETag): uma prévia nova não roda com módulos velhos do cache.
+    @app.middleware("http")
+    async def assets_revalidate(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path.startswith("/assets/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
     # --- leitura ----------------------------------------------------------------------------------------
 
     @app.get("/api/health")
@@ -310,6 +318,44 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except studies_mod.StudyError as error:
             return _study_error(error)
         ctx.events.add("estudo", f"{result['message']} ({result['study_id']} · {result['analysis_id'][:12]}).")
+        return result
+
+    @app.post("/api/studies/import")
+    async def study_import(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            result = await run_in_threadpool(studies_mod.import_report, db.engine, body.get("report"),
+                                             title=str(body.get("title") or ""), filename=str(body.get("filename") or ""))
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("estudo", f"Análise importada: {result['message']} ({result['study_id']} · "
+                                 f"{result['analysis_id'][:12]}).")
+        return result
+
+    @app.post("/api/studies/{study_id}/annotations")
+    async def study_annotations(study_id: str, request: Request, revision: Optional[int] = Query(None, ge=1)):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        if not isinstance(body, dict) or "study" not in body:
+            return JSONResponse({"ok": False, "state": "parametro_invalido",
+                                 "message": "Envie {\"study\": <estudo LAB-08>}."}, status_code=422)
+        try:
+            result = await run_in_threadpool(studies_mod.save_annotations, db.engine, study_id, revision, body["study"])
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("estudo", f"{study_id}: {result['message']}")
         return result
 
     @app.get("/api/studies/{study_id}")

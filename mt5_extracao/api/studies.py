@@ -6,7 +6,8 @@ O cálculo é o do Laboratório (Analisar, T20.22-LAB1), o mesmo de Tkinter, CLI
 serviço em segundo plano com cancelamento, grava o relatório **exatamente** como ``analyze --out`` o escreveria e o
 reabre por ``service.load_report``. Nenhum indicador é calculado aqui nem no navegador (INV-9).
 
-Tabela nova e aditiva ``_mt5p_studies`` (INV-6): ``study_id + revision``. A primeira gravação cria a revisão 1;
+Tabelas novas e aditivas (INV-6): ``_mt5p_studies`` (``study_id + revision``) e ``_mt5p_study_annotations``
+(notas, linhas e regiões do modelo LAB-08 ``laboratory.annotations.Study``, amarradas ao ``analysis_id`` da revisão). A primeira gravação cria a revisão 1;
 salvar de novo o mesmo ``analysis_id`` não cria revisão; um resultado diferente (outros parâmetros, janela ou corte)
 vira a revisão seguinte, com o pedido e o ``analysis_id`` próprios. Preferências de tela continuam no navegador.
 """
@@ -29,6 +30,7 @@ STUDIES_TABLE = "_mt5p_studies"
 SCHEMA_VERSION = 1
 KIND = "laboratory.analyze"
 MAX_FEATURES = 8
+MAX_IMPORT_BYTES = 32 * 1024 * 1024
 MIN_BARS, DEFAULT_BARS = 50, 500
 MAX_JOBS = 4
 
@@ -40,6 +42,13 @@ studies = Table(
     Column("kind", String(32)), Column("title", String(200)), Column("symbol", String(64)),
     Column("timeframe", String(8)), Column("analysis_id", String(64)), Column("formula_source_sha256", String(64)),
     Column("request_json", Text), Column("report_json", Text), Column("created_at", String(32)),
+    Column("schema_version", Integer),
+)
+annotations = Table(
+    "_mt5p_study_annotations", _metadata,
+    Column("study_id", String(32), primary_key=True),
+    Column("revision", Integer, primary_key=True, autoincrement=False),
+    Column("analysis_id", String(64)), Column("study_json", Text), Column("updated_at", String(32)),
     Column("schema_version", Integer),
 )
 _schema_lock = threading.Lock()
@@ -63,7 +72,7 @@ def _now() -> str:
 
 def ensure_schema(engine) -> None:
     with _schema_lock:
-        _metadata.create_all(engine, tables=[studies])
+        _metadata.create_all(engine, tables=[studies, annotations])
 
 
 # --- catálogo e validação ----------------------------------------------------------------------------------
@@ -76,10 +85,13 @@ def catalog() -> dict:
               "algorithm_version": d["algorithm_version"], "formula": d["formula"], "parameters": d["parameters"],
               "warmup": d["warmup_count"], "warmup_unit": d["warmup_unit"], "availability": d["availability_rule"],
               "source": d["source_id"]} for d in indicator_registry.definitions()]
+    strategies = [{"key": item["key"], "name": item["name"], "params": item["params"], "warmup": item["warmup"],
+                   "parameters": item["parameters"], "basis": item["basis"]} for item in service.catalog()["strategies"]]
     return {"kind": KIND, "laboratory_version": service.VERSION, "formula_source_sha256": service.formula_source_hash(),
-            "indicators": items, "default_features": list(service.DEFAULT_FEATURES),
+            "indicators": items, "strategies": strategies, "default_features": list(service.DEFAULT_FEATURES),
             "limits": {"features": MAX_FEATURES, "min_bars": MIN_BARS, "default_bars": DEFAULT_BARS,
-                       "max_bars": service.MAX_BARS}}
+                       "max_bars": service.MAX_BARS, "timeframes": service.MAX_TIMEFRAMES,
+                       "channels": service.MAX_CHANNELS}}
 
 
 def validate_request(body) -> dict:
@@ -97,10 +109,31 @@ def validate_request(body) -> dict:
     bars = body.get("bars", DEFAULT_BARS)
     if isinstance(bars, bool) or not isinstance(bars, int) or not MIN_BARS <= bars <= service.MAX_BARS:
         raise StudyError("parametro_invalido", f"bars deve ser um inteiro entre {MIN_BARS} e {service.MAX_BARS}.")
-    features = body.get("features")
-    if (not isinstance(features, list) or not 1 <= len(features) <= MAX_FEATURES
+    extra = body.get("timeframes", [tf.name])
+    if not isinstance(extra, list) or not all(isinstance(item, str) for item in extra):
+        raise StudyError("parametro_invalido", "timeframes precisa ser uma lista de nomes (ex.: [\"M5\", \"M15\"]).")
+    parsed = [timeframes.parse(item) for item in [tf.name, *extra]]
+    if any(item is None or item.minutes is None for item in parsed):
+        raise StudyError("parametro_invalido", "Timeframe desconhecido para o Laboratório.")
+    names = sorted({item.name for item in parsed}, key=lambda name: timeframes.parse(name).minutes)
+    if len(names) > service.MAX_TIMEFRAMES:
+        raise StudyError("parametro_invalido", f"Escolha até {service.MAX_TIMEFRAMES} timeframes do mesmo ativo.")
+    strategy = body.get("strategy")
+    if strategy is not None:
+        if (not isinstance(strategy, dict) or not isinstance(strategy.get("key"), str)
+                or not isinstance(strategy.get("params", {}), dict)):
+            raise StudyError("parametro_invalido", "strategy precisa ser {\"key\": chave registrada, \"params\": {...}}.")
+        if strategy["key"] not in service.REGISTRY:
+            raise StudyError("parametro_invalido", f"Estratégia fora do registro: {strategy['key'][:60]}")
+        strategy = {"key": strategy["key"], "params": strategy.get("params") or {}}
+    features = body.get("features", [])
+    if (not isinstance(features, list) or len(features) > MAX_FEATURES or (not features and strategy is None)
             or not all(isinstance(f, str) for f in features) or len(set(features)) != len(features)):
-        raise StudyError("parametro_invalido", f"Escolha de 1 a {MAX_FEATURES} indicadores distintos.")
+        raise StudyError("parametro_invalido", f"Escolha até {MAX_FEATURES} indicadores distintos ou uma estratégia.")
+    channels = (len(features) + (strategy is not None)) * len(names)
+    if channels > service.MAX_CHANNELS:
+        raise StudyError("parametro_invalido", f"{channels} canais; o limite do Laboratório é {service.MAX_CHANNELS}. "
+                         "Retire indicadores ou timeframes.")
     for ident in features:
         try:
             indicator_registry.get_definition(ident)
@@ -111,33 +144,48 @@ def validate_request(body) -> dict:
         as_of = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
     elif not isinstance(as_of, str) or len(as_of) > 40:
         raise StudyError("parametro_invalido", "as_of precisa ser uma data ISO com fuso explícito.")
-    return {"symbol": symbol, "timeframe": tf.name, "bars": bars, "features": features, "as_of": as_of}
+    return {"symbol": symbol, "timeframe": names[0], "timeframes": names, "bars": bars, "features": features,
+            "strategy": strategy, "as_of": as_of}
 
 
 def plan_window(db, request: dict) -> dict:
-    """Janela explícita (início e fim no relógio da base) das últimas ``bars`` barras da série gravada."""
+    """Janela explícita (início e fim no relógio da base): as últimas ``bars`` barras do menor timeframe.
+
+    Os demais timeframes do mesmo ativo usam a mesma janela; quem tem menos barras que o aquecimento aparece com o
+    diagnóstico do próprio Laboratório (``WARMUP_EXCEEDS_WINDOW``), sem ser escondido.
+    """
     from mt5_extracao import timeframes
     from mt5_extracao.analytics import indicator_registry
-    from mt5_extracao.laboratory import derived
-    tf = timeframes.parse(request["timeframe"])
-    row = next((item for item in db.data_inventory() if item["symbol"] == request["symbol"]
-                and item["timeframe"] == tf.label), None)
-    if row is None or not row["rows"]:
-        raise StudyError("serie_ausente", f"Não há barras de {request['symbol']} {tf.name} na base. Extraia a série "
-                         "em Dados (MT5 Extração) ou escolha outra do inventário.", 404)
-    warmup = max(indicator_registry.get_definition(f)["warmup_count"] for f in request["features"])
+    from mt5_extracao.laboratory import derived, service
+    names = request.get("timeframes") or [request["timeframe"]]
+    inventory = {item["timeframe"]: item for item in db.data_inventory() if item["symbol"] == request["symbol"]}
+    rows = {}
+    for name in names:
+        row = inventory.get(timeframes.parse(name).label)
+        if row is None or not row["rows"]:
+            raise StudyError("serie_ausente", f"Não há barras de {request['symbol']} {name} na base. Extraia a série "
+                             "em Dados (MT5 Extração) ou retire este timeframe.", 404, timeframe=name)
+        rows[name] = row
+    grid, row = names[0], rows[names[0]]
+    warmups = [indicator_registry.get_definition(f)["warmup_count"] for f in request["features"]]
+    if request.get("strategy"):
+        warmups.append(service.get_strategy(request["strategy"]["key"], **request["strategy"]["params"]).min_bars)
+    warmup = max(warmups)
     if row["rows"] <= warmup:
-        raise StudyError("cobertura_insuficiente", f"{request['symbol']} {tf.name} tem {row['rows']} barra(s); os "
-                         f"indicadores escolhidos exigem aquecimento de {warmup}. Extraia mais histórico ou escolha "
-                         "indicadores com aquecimento menor.", 422, rows=row["rows"], warmup=warmup)
-    start = derived.earliest_of_last(db, request["symbol"], tf.name, limit=request["bars"])
+        raise StudyError("cobertura_insuficiente", f"{request['symbol']} {grid} tem {row['rows']} barra(s); a seleção "
+                         f"exige aquecimento de {warmup}. Extraia mais histórico ou escolha indicadores com aquecimento "
+                         "menor.", 422, rows=row["rows"], warmup=warmup, timeframe=grid)
+    start = derived.earliest_of_last(db, request["symbol"], grid, limit=request["bars"])
     reduced = start is None
+    text = lambda value: value.isoformat() if hasattr(value, "isoformat") else str(value)
     if reduced:
-        start = row["start"].isoformat() if hasattr(row["start"], "isoformat") else str(row["start"])
-    end = row["end"].isoformat() if hasattr(row["end"], "isoformat") else str(row["end"])
+        start = text(row["start"])
+    end = text(row["end"])
     return {"start": start, "end": end, "requested_bars": request["bars"], "series_rows": row["rows"],
             "series_start": str(row["start"]), "series_end": end, "reduced": reduced, "warmup": warmup,
-            "table": row.get("table")}
+            "table": row.get("table"), "grid_timeframe": grid,
+            "series": {name: {"rows": rows[name]["rows"], "start": text(rows[name]["start"]),
+                              "end": text(rows[name]["end"]), "table": rows[name].get("table")} for name in names}}
 
 
 def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) -> dict:
@@ -153,11 +201,14 @@ def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) ->
     window = plan_window(db, request)
     guard()
     stage("congelando")
-    snapshots = service.capture_selection(db, symbol=request["symbol"], timeframes_selected=[request["timeframe"]],
+    snapshots = service.capture_selection(db, symbol=request["symbol"],
+                                          timeframes_selected=request.get("timeframes") or [request["timeframe"]],
                                           start=window["start"], end=window["end"], guard=guard)
     guard()
     stage("calculando")
+    strategy = request.get("strategy") or {}
     report = service.analyze(snapshots, feature_ids=request["features"], as_of=request["as_of"],
+                             strategy_key=strategy.get("key"), strategy_params=strategy.get("params") or None,
                              cancel_check=cancel_check)
     return {"request": {**request, "window": window}, "report": report}
 
@@ -248,7 +299,12 @@ def save(engine, result: dict, *, title: str = "", study_id: Optional[str] = Non
     report, request = result["report"], result["request"]
     text = json.dumps(report, ensure_ascii=False, allow_nan=False)
     given = (title or "").strip()[:200]
-    default = f"{report['symbol']} {report['grid_timeframe']} · " + ", ".join(request["features"])
+    parts = list(request.get("features") or report["selection"]["feature_ids"])
+    chosen = report["selection"].get("strategy") or {}
+    if chosen.get("key"):
+        parts.append("estratégia " + chosen["key"])
+    tfs = "+".join(p["timeframe"] for p in report["populations"])
+    default = f"{report['symbol']} {tfs} · " + ", ".join(parts)
     ensure_schema(engine)
     with _write_lock:
         for _attempt in range(2):
@@ -353,6 +409,7 @@ def reopen(db, study_id: str, revision: Optional[int] = None) -> dict:
         checks.append({"check": "snapshot", "manifest_id": manifest_id, "state": "presente",
                        "message": "Snapshot íntegro no store (hash do manifesto conferido)."})
         checks.append({"check": "base", "manifest_id": manifest_id, **datasets.bars_revision(db, snapshot.manifest)})
+    base["annotations"] = load_annotations(db.engine, study_id, row["revision"], report)
     states = {c["state"] for c in checks}
     status = ("incompativel" if "incompativel" in states else "fonte_removida" if states & {"removido", "removida"}
               else "fonte_revisada" if "revisada" in states else "formulas_alteradas" if "alteradas" in states
@@ -367,10 +424,23 @@ def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=No
     loaded = load(db.engine, study_id, revision)
     stored = service.load_report(loaded["row"]["report_json"])
     selection = stored["selection"]
-    snapshots = [datasets.load(db, ident) for ident in selection["manifests"]]
+    if selection.get("linked_sources"):
+        raise StudyError("nao_verificavel", "Análise com fontes vinculadas: confira pela CLI (laboratory analyze --links) "
+                         "com os mesmos vínculos congelados; a prévia ainda não refaz esse percurso.", 409)
+    try:
+        snapshots = [datasets.load(db, ident) for ident in selection["manifests"]]
+    except ValueError as error:
+        raise StudyError("fonte_removida", f"Snapshot ausente nesta base: {error} Sem ele não há como recalcular; os "
+                         "valores gravados continuam legíveis.", 409)
+    kwargs = {"feature_ids": selection["feature_ids"], "as_of": selection["as_of"], "cancel_check": cancel_check}
+    if selection.get("strategy"):
+        kwargs.update(strategy_key=selection["strategy"]["key"], strategy_params=selection["strategy"]["params"] or None)
+    if selection.get("strategies"):
+        kwargs["strategies"] = [{"key": item["key"], "params": item["params"]} for item in selection["strategies"]]
+    if selection.get("stored_features"):
+        kwargs["stored_features"] = [tuple(pair) for pair in selection["stored_features"]]
     started = time.monotonic()
-    again = service.analyze(snapshots, feature_ids=selection["feature_ids"], as_of=selection["as_of"],
-                            cancel_check=cancel_check)
+    again = service.analyze(snapshots, **kwargs)
     elapsed = round(time.monotonic() - started, 3)
     differing = sorted(key for key in set(stored) | set(again) if stored.get(key) != again.get(key))
     channels = []
@@ -384,3 +454,85 @@ def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=No
             "formula_source_sha256": {"stored": stored["formula_source_sha256"],
                                       "current": again["formula_source_sha256"]},
             "elapsed_s": elapsed, "checked_at": _now()}
+
+
+# --- anotações (LAB-08) e importação ------------------------------------------------------------------------
+
+def _annotations_exist(engine) -> bool:
+    return inspect(engine).has_table("_mt5p_study_annotations")
+
+
+def load_annotations(engine, study_id: str, revision: int, report: dict) -> dict:
+    """Notas, linhas, regiões e séries ocultas/removidas da revisão; vazio quando nada foi gravado."""
+    from mt5_extracao.laboratory.annotations import Study
+    series = [channel["id"] for channel in report["channels"]]
+    if _annotations_exist(engine):
+        with engine.connect() as conn:
+            text = conn.execute(select(annotations.c.study_json).where(and_(
+                annotations.c.study_id == study_id, annotations.c.revision == revision))).scalar()
+        if text:
+            try:
+                study = Study.from_json(text, report["analysis_id"], series)
+            except ValueError as error:
+                return {"state": "incompativel", "message": str(error), "study": None}
+            return {"state": "gravadas", "study": json.loads(study.to_json())}
+    return {"state": "vazio", "study": json.loads(Study.for_report(report).to_json())}
+
+
+def save_annotations(engine, study_id: str, revision: int, payload) -> dict:
+    """Valida pelo modelo do Tk (``Study.from_json``) contra a análise da revisão e grava; idempotente."""
+    from mt5_extracao.laboratory import service
+    from mt5_extracao.laboratory.annotations import MAX_ITEMS, Study
+    row = load(engine, study_id, revision)["row"]
+    report = service.load_report(row["report_json"])
+    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    if len(text) > 2 * 1024 * 1024:
+        raise StudyError("parametro_invalido", "Anotações acima de 2 MiB.")
+    try:
+        study = Study.from_json(text, report["analysis_id"], [c["id"] for c in report["channels"]])
+    except (ValueError, TypeError, KeyError) as error:
+        raise StudyError("anotacoes_invalidas", str(error))
+    if len(study.items) > MAX_ITEMS:
+        raise StudyError("anotacoes_invalidas", f"Limite de {MAX_ITEMS} anotações por estudo.")
+    if study.identity is None:
+        from mt5_extracao.laboratory.annotations import identity_from_report
+        study.identity = identity_from_report(report)
+    clean = study.to_json()
+    ensure_schema(engine)
+    with _write_lock, engine.begin() as conn:
+        key = and_(annotations.c.study_id == study_id, annotations.c.revision == row["revision"])
+        current = conn.execute(select(annotations.c.study_json).where(key)).scalar()
+        if current == clean:
+            return {"ok": True, "state": "sem_mudanca", "items": len(study.items),
+                    "message": "Anotações iguais às gravadas."}
+        values = dict(analysis_id=report["analysis_id"], study_json=clean, updated_at=_now(),
+                      schema_version=SCHEMA_VERSION)
+        if current is None:
+            conn.execute(insert(annotations).values(study_id=study_id, revision=row["revision"], **values))
+        else:
+            conn.execute(annotations.update().where(key).values(**values))
+    return {"ok": True, "state": "gravadas", "items": len(study.items), "analysis_id": report["analysis_id"],
+            "message": f"{len(study.items)} anotação(ões) gravada(s) na revisão {row['revision']}."}
+
+
+def import_report(engine, text: str, *, title: str = "", filename: str = "") -> dict:
+    """"Abrir análise…": aceita o JSON exportado pelo Tk, pela CLI ou pela prévia e o grava como estudo novo.
+
+    A identidade é conferida por ``service.load_report``; nada é recalculado. Se os snapshots não estiverem nesta
+    base, a reabertura diz isso (``fonte_removida``) e mostra os valores congelados do arquivo.
+    """
+    from mt5_extracao.laboratory import service
+    if not isinstance(text, str) or not text.strip():
+        raise StudyError("parametro_invalido", "Envie o conteúdo JSON da análise.")
+    if len(text.encode("utf-8")) > MAX_IMPORT_BYTES:
+        raise StudyError("parametro_invalido", "Arquivo acima de 32 MiB.")
+    try:
+        report = service.load_report(text)
+    except ValueError as error:
+        raise StudyError("incompativel", str(error))
+    selection = report["selection"]
+    request = {"imported": True, "filename": str(filename)[:200], "symbol": report["symbol"],
+               "timeframe": report["grid_timeframe"], "timeframes": [p["timeframe"] for p in report["populations"]],
+               "features": list(selection.get("feature_ids") or []), "strategy": selection.get("strategy"),
+               "as_of": selection.get("as_of"), "bars": len(report["times"]), "window": None}
+    return save(engine, {"request": request, "report": report}, title=title or f"Importado · {filename}"[:200])

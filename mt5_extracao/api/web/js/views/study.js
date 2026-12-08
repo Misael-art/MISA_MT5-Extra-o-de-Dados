@@ -4,6 +4,7 @@
 // calculado aqui. O estado de cada barra vem do relatório (contagem WARMUP do registro, valor nulo, corte).
 // Preferências de tela (série, indicadores, último estudo aberto) ficam no navegador; o estudo fica na base.
 import { api, card, clear, cssVar, errorBox, fmt, h, table, toast } from "../core.js";
+import { createNotes } from "./study_notes.js";
 
 const COLORS = ["series0", "series1", "series2", "accent", "warn", "good"];
 const PREF = "mt5p.study.context";
@@ -12,7 +13,7 @@ const STATUS = {
   integro: ["info", "Íntegro: relatório, snapshot e base conferem com o congelamento."],
   fonte_ampliada: ["info", "Fonte ampliada: a janela congelada está intacta e a base tem barras mais novas. O estudo continua o mesmo."],
   fonte_revisada: ["", "Fonte revisada: a base mudou dentro da janela congelada. Os valores abaixo são os congelados; calcule de novo para uma revisão nova."],
-  fonte_removida: ["bad", "Fonte removida: o snapshot ou a série não existe mais na base. Os valores abaixo são os congelados e não podem ser recalculados."],
+  fonte_removida: ["bad", "Fonte ausente: o snapshot ou a série não está (mais) nesta base — removida ou análise importada de outra base. Os valores abaixo são os congelados e não podem ser recalculados aqui."],
   formulas_alteradas: ["", "Fórmulas alteradas desde o congelamento: os valores exibidos são os congelados."],
   incompativel: ["bad", "Incompatível: o relatório gravado não confere com a própria identidade e não foi aberto."],
 };
@@ -51,6 +52,11 @@ export function renderStudy(container) {
   const progress = h("p", { class: "chart-meta", role: "status", "aria-live": "polite" });
   const seriesInfo = h("div", { class: "seal", "aria-label": "Série selecionada" });
   const featureList = h("div", { class: "ind-list" });
+  const tfList = h("div", { class: "ind-list", "aria-label": "Timeframes adicionais" });
+  const strategySel = h("select", { "aria-label": "Estratégia (intenções do gerador)" }, h("option", { value: "" }, "Sem estratégia"));
+  const paramsInput = h("input", { type: "text", value: "{}", "aria-label": "Parâmetros da estratégia (JSON)", title: "Objeto JSON; vazio = padrão do registro. O Laboratório valida pelo schema da estratégia.", style: "width:100%" });
+  const fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de análise do Laboratório" });
+  const importButton = h("button", { onclick: () => fileInput.click(), title: "Reabre um JSON exportado pelo MT5 Extração, pela CLI (analyze --out) ou por esta tela; a identidade é conferida, nada é recalculado" }, "Abrir análise…");
   const chartBox = h("div", { class: "chart-box", role: "img", "aria-label": "Gráfico do estudo" });
   const chartMsg = h("div", { class: "empty chart-msg", hidden: true });
   chartBox.append(chartMsg);
@@ -61,6 +67,7 @@ export function renderStudy(container) {
   const savedBox = h("div");
   const revisionsBox = h("div");
   const verifyBox = h("div");
+  const notes = createNotes({ chartBox });
 
   clear(container,
     h("section", { class: "card", "aria-label": "Analisar" },
@@ -69,15 +76,20 @@ export function renderStudy(container) {
       seriesInfo, progress,
       h("div", { class: "chart-layout section" },
         h("div", {}, chartBox, chartMeta),
-        h("div", { class: "grid" }, card("Indicadores do Laboratório", h("p", { class: "hint muted" }, "Registro Python: fórmula, versão, unidade e aquecimento por indicador. Até 8."), featureList))),
+        h("div", { class: "grid" },
+          card("Indicadores do Laboratório", h("p", { class: "hint muted" }, "Registro Python: fórmula, versão, unidade e aquecimento por indicador. Até 8."), featureList),
+          card("Timeframes e estratégia", h("p", { class: "hint muted" }, "Outros TFs gravados do mesmo ativo, na mesma janela; a grade é o menor TF. A estratégia gera intenções (compra/neutro/venda), não trades."), tfList,
+            h("label", { class: "chip section" }, "Estratégia", strategySel), paramsInput))),
       banner,
-      h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink),
-      verifyBox, identity, channelsBox, revisionsBox),
+      h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink, importButton, fileInput),
+      verifyBox, identity, channelsBox, notes.element, revisionsBox),
     h("section", { class: "card section", "aria-label": "Estudos salvos" }, h("h2", {}, "Estudos salvos nesta base"), savedBox));
 
   let inventory = [];
   let catalog = null;
   const selected = new Set(context.features || []);
+  const extraTfs = new Set(context.extra_timeframes || []);
+  let strategyPref = context.strategy || null;
   let seq = 0;                 // toda ação assíncrona leva um número; respostas de ações antigas são descartadas
   let job = null;              // trabalho em execução {job_id}
   let lastJob = null;          // último trabalho concluído (o que "Salvar" grava)
@@ -102,9 +114,20 @@ export function renderStudy(container) {
       h("span", {}, `fonte: base local · tabela ${row.table}`),
       h("span", {}, `relógio: ${basis === "utc" ? "UTC" : "servidor (broker)"}`));
   }
+  function renderTfs() {
+    const row = current();
+    const others = row ? inventory.filter((r) => r.symbol === row.symbol && r.timeframe_name !== row.timeframe_name) : [];
+    for (const tf of [...extraTfs]) if (!others.find((r) => r.timeframe_name === tf)) extraTfs.delete(tf);
+    clear(tfList, others.length ? others.map((r) => h("label", { title: `${fmt.int(r.rows)} barras · ${fmt.dateTime(r.start)} → ${fmt.dateTime(r.end)}` },
+      h("input", { type: "checkbox", checked: extraTfs.has(r.timeframe_name), onchange: (e) => {
+        if (e.target.checked) extraTfs.add(r.timeframe_name); else extraTfs.delete(r.timeframe_name);
+        writePref({ extra_timeframes: [...extraTfs] });
+      } }), `${r.timeframe_name} · ${fmt.int(r.rows)} barras`)) : h("p", { class: "hint muted" }, "Nenhum outro timeframe gravado para este ativo."));
+  }
   function onSeriesChange() {
     const row = current();
     if (!row) return;
+    renderTfs();
     writePref({ symbol: row.symbol, timeframe: row.timeframe_name });
     describeSeries(row, inventory.basis);
     abandon("Série trocada: o cálculo anterior foi interrompido e o resultado dele não será mostrado.");
@@ -112,6 +135,20 @@ export function renderStudy(container) {
   }
   series.addEventListener("change", onSeriesChange);
   bars.addEventListener("change", () => writePref({ bars: Number(bars.value) }));
+  const strategyChoice = () => {
+    if (!strategySel.value) return null;
+    let params;
+    try { params = JSON.parse(paramsInput.value.trim() || "{}"); } catch { throw new Error("Parâmetros da estratégia: JSON inválido."); }
+    if (!params || typeof params !== "object" || Array.isArray(params)) throw new Error("Parâmetros da estratégia: use um objeto JSON.");
+    return { key: strategySel.value, params };
+  };
+  strategySel.addEventListener("change", () => {
+    const item = catalog && catalog.strategies.find((x) => x.key === strategySel.value);
+    paramsInput.value = "{}";
+    paramsInput.placeholder = item ? `padrão: ${JSON.stringify(item.params)}` : "";
+    writePref({ strategy: strategySel.value ? { key: strategySel.value, params: {} } : null });
+  });
+  paramsInput.addEventListener("change", () => { try { writePref({ strategy: strategyChoice() }); } catch { /* mensagem ao calcular */ } });
 
   function renderFeatures() {
     clear(featureList, catalog.indicators.map((ind) => h("label", { title: `${ind.id} · ${ind.formula} · unidade ${ind.unit} · v${ind.algorithm_version} · aquecimento ${ind.warmup} ${ind.warmup_unit}` },
@@ -152,7 +189,8 @@ export function renderStudy(container) {
       const params = new URLSearchParams({ symbol: row.symbol, timeframe: row.timeframe_name, count: String(Math.min(5000, Number(bars.value) || 500)), source: "base" });
       const data = await api(`/api/chart/bars?${params}`, { signal: preview.signal });
       if (mine !== seq) return;
-      ensureChart(); resetLines(); message("");
+      ensureChart(); notes.detach("Prévia da base: calcule e salve um estudo para anotar."); resetLines(); message("");
+      chartBox.style.height = "";
       candles.setData(data.bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
       chart.timeScale().fitContent();
       chartMeta.textContent = `Prévia: ${data.symbol} · ${data.timeframe} · ${data.bars.length} barras da base · eixo: abertura no relógio ${data.clock}. Nada foi congelado; calcule para criar o estudo.`;
@@ -171,17 +209,25 @@ export function renderStudy(container) {
     const times = report.times.map(epoch);
     candles.setData(report.prices.map(([open, high, low, close], i) => (open === null ? { time: times[i] } : { time: times[i], open, high, low, close })));
     let pane = 0;
+    const several = report.populations.length > 1;
+    const map = new Map();
     report.channels.forEach((ch, i) => {
       const overlay = ch.unit === "price_units";
-      const s = chart.addSeries(L.LineSeries, { color: cssVar(COLORS[i % COLORS.length]), lineWidth: 1.5, title: ch.name, priceLineVisible: false, lastValueVisible: true }, overlay ? 0 : ++pane);
+      const s = chart.addSeries(L.LineSeries, { color: cssVar(COLORS[i % COLORS.length]), lineWidth: 1.5, title: several ? `${ch.timeframe} ${ch.name}` : ch.name, priceLineVisible: false, lastValueVisible: true }, overlay ? 0 : ++pane);
+      map.set(ch.id, s);
       // Valor nulo vira lacuna (sem linha contínua sobre aquecimento ou falta de dado).
       s.setData(ch.values.map((v, k) => (v === null ? { time: times[k] } : { time: times[k], value: v })));
       lines.push(s);
     });
+    // Cada painel de indicador ganha altura própria; o de preço fica com a maior parte.
+    const height = Math.max(560, 380 + pane * 120);
+    chartBox.style.height = `${height}px`;
+    if (pane) chart.panes()[0].setHeight(Math.round(height * 0.45));
     chart.timeScale().fitContent();
     const pop = report.populations[0];
-    chartMeta.textContent = `${label}: ${report.symbol} · ${report.grid_timeframe} · ${report.times.length} barras fechadas até o corte · eixo: fechamento nominal em UTC (relógio da base ${pop.clock.storage_basis}, offset ${pop.clock.broker_utc_offset_hours} h).`;
+    chartMeta.textContent = `${label}: ${report.symbol} · grade ${report.grid_timeframe}${several ? " (" + report.populations.map((p) => p.timeframe).join(", ") + ")" : ""} · ${report.times.length} barras fechadas até o corte · eixo: fechamento nominal em UTC (relógio da base ${pop.clock.storage_basis}, offset ${pop.clock.broker_utc_offset_hours} h).`;
     chartBox.dataset.loaded = `study|${report.analysis_id}`;
+    return { times, map };
   }
 
   // --- estado por barra: da contagem WARMUP do registro, dos nulos e do corte -------------------------------
@@ -195,9 +241,7 @@ export function renderStudy(container) {
       runs.map((r) => h("span", { title: `${r.kind.replace("_", " ")}: ${r.n} barra(s)`, style: `flex:${r.n};background:var(--${fill[r.kind]})` })));
   }
 
-  let lastRender = null;
   function renderResult(report, extra = {}) {
-    lastRender = [report, extra];
     const pop = report.populations[0];
     const quality = pop.quality && pop.quality.capabilities ? Object.entries(pop.quality.capabilities).map(([k, v]) => `${k}: ${v.state}`) : [];
     const forming = pop.selected_rows - pop.closed_rows;
@@ -205,6 +249,8 @@ export function renderStudy(container) {
       h("dt", {}, "analysis_id"), h("dd", { class: "mono" }, report.analysis_id),
       extra.study ? [h("dt", {}, "Estudo"), h("dd", {}, `${extra.study.title} · ${extra.study.study_id} · revisão ${extra.study.revision} · salvo ${fmt.dateTime(extra.study.created_at)}`)] : [],
       h("dt", {}, "Produtor"), h("dd", {}, `laboratory.service.analyze · laboratório v${report.laboratory_version} · fórmulas ${short(report.formula_source_sha256)}`),
+      h("dt", {}, "Timeframes"), h("dd", {}, report.populations.map((p) => `${p.timeframe}: ${p.closed_rows} barras fechadas`).join(" · ") + ` · grade ${report.grid_timeframe}`),
+      h("dt", {}, "Estratégia"), h("dd", {}, report.selection.strategy ? `${report.selection.strategy.key} ${JSON.stringify(report.selection.strategy.params)} · intenções do gerador, não trades, fills nem PnL` : "nenhuma"),
       h("dt", {}, "Snapshot (store)"), h("dd", { class: "mono" }, report.selection.manifests.join(", ")),
       h("dt", {}, "Corte (as_of)"), h("dd", {}, report.selection.as_of),
       h("dt", {}, "Janela congelada"), h("dd", {}, `${pop.first_open_utc} → ${pop.last_close_utc} (UTC) · ${pop.closed_rows} barras fechadas` + (forming > 0 ? ` · ${forming} barra(s) depois do corte ou em formação excluída(s)` : "")),
@@ -214,7 +260,7 @@ export function renderStudy(container) {
       h("dt", {}, "Qualidade da fonte"), h("dd", {}, quality.join(" · ") || "—"),
       h("dt", {}, "Qualificação"), h("dd", {}, "Exploratório: disponibilidade histórica não comprovada, observações não independentes, sem aceite operacional.")));
     const columns = [
-      { label: "Canal", value: (c) => c.name }, { label: "Parâmetros", value: (c) => Object.entries(c.parameters).map(([k, v]) => `${k}=${v}`).join(", ") },
+      { label: "TF", value: (c) => c.timeframe }, { label: "Canal", value: (c) => c.name }, { label: "Parâmetros", value: (c) => Object.entries(c.parameters).map(([k, v]) => `${k}=${v}`).join(", ") },
       { label: "Unidade", value: (c) => c.unit }, { label: "Versão", value: (c) => c.algorithm_version },
       { label: "Aquec.", num: true, value: (c) => fmt.int(c.warmup) },
       { label: "Estados", value: (c) => Object.entries(c.states).map(([k, v]) => `${k} ${v}`).join(", ") },
@@ -222,11 +268,12 @@ export function renderStudy(container) {
       { label: "Elegibilidade", value: (c) => `${c.eligibility.status}${c.eligibility.eligible ? "" : " (inelegível)"}` },
       { label: "Estado por barra", value: (c) => strip(c) },
       { label: "Diagnóstico", wrap: true, value: (c) => (c.diagnosis ? `${c.diagnosis.message} ${c.diagnosis.action}` : "—") },
+      { label: "Desenho", value: (c) => (extra.study ? h("button", { class: "link", "aria-label": `Alternar ${c.id} no desenho`, onclick: (e) => { notes.toggleSeries(c.id); e.target.textContent = notes.isHidden(c.id) ? "mostrar" : "ocultar"; } }, notes.isHidden(c.id) ? "mostrar" : "ocultar") : "—") },
     ];
     clear(channelsBox, h("h3", { class: "section" }, "Canais"),
       h("p", { class: "hint muted" }, "Faixa por barra: verde = valor confirmado (barra fechada até o corte), amarelo = aquecimento do indicador, vermelho = falta de dado, cinza = série inelegível. Barras depois do corte não entram no estudo."),
       table(columns, report.channels));
-    drawReport(report, extra.study ? `Estudo ${extra.study.study_id} r${extra.study.revision}` : "Resultado calculado (não salvo)");
+    return drawReport(report, extra.study ? `Estudo ${extra.study.study_id} r${extra.study.revision}` : "Resultado calculado (não salvo)");
   }
 
   function setButtons() {
@@ -250,10 +297,12 @@ export function renderStudy(container) {
   async function compute() {
     const row = current();
     if (!row) { progress.textContent = "Escolha uma série gravada."; return; }
-    if (!selected.size) { progress.textContent = "Escolha ao menos um indicador."; return; }
     abandon();
     const mine = seq;
-    const body = { symbol: row.symbol, timeframe: row.timeframe_name, bars: Number(bars.value), features: [...selected] };
+    let strategy;
+    try { strategy = strategyChoice(); } catch (error) { progress.textContent = error.message; return; }
+    if (!selected.size && !strategy) { progress.textContent = "Escolha ao menos um indicador ou uma estratégia."; return; }
+    const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], strategy };
     progress.textContent = "Enviando o pedido…";
     try {
       const created = await api("/api/studies/jobs", { method: "POST", body });
@@ -287,6 +336,7 @@ export function renderStudy(container) {
       progress.textContent = `Calculado em ${full.elapsed_s} s no servidor · analysis_id ${short(full.analysis_id)} · ainda não salvo.`;
       clear(banner, h("div", { class: "notice info" }, "Resultado calculado e ainda não salvo. Salve para reabrir depois com a mesma identidade."));
       clear(verifyBox); clear(revisionsBox);
+      notes.detach("Resultado não salvo: salve o estudo para anotar (as anotações pertencem à revisão gravada).");
       renderResult(full.report, { window: full.window });
       setButtons();
     } catch (error) {
@@ -326,7 +376,11 @@ export function renderStudy(container) {
         h("ul", {}, data.checks.map((c) => h("li", {}, `${c.check}${c.manifest_id ? " " + short(c.manifest_id) : ""}: ${c.state} — ${c.message}`)))));
       clear(revisionsBox, h("h3", { class: "section" }, "Revisões"), table([
         { label: "Rev.", num: true, value: (r) => r.revision }, { label: "analysis_id", value: (r) => short(r.analysis_id) },
-        { label: "Indicadores", value: (r) => r.request.features.join(", ") }, { label: "Barras", num: true, value: (r) => r.request.bars },
+        { label: "TFs", value: (r) => (r.request.timeframes || [r.request.timeframe]).join(", ") },
+        { label: "Indicadores", value: (r) => (r.request.features || []).join(", ") || "—" },
+        { label: "Estratégia", value: (r) => (r.request.strategy ? r.request.strategy.key : "—") },
+        { label: "Barras", num: true, value: (r) => r.request.bars ?? "—" },
+        { label: "Origem", value: (r) => (r.request.imported ? `importado (${r.request.filename || "arquivo"})` : "calculado") },
         { label: "Corte", value: (r) => r.request.as_of }, { label: "Salvo", value: (r) => fmt.dateTime(r.created_at) },
         { label: "", value: (r) => (r.revision === data.revision ? h("strong", {}, "aberta") : h("button", { class: "link", onclick: () => reopen(data.study_id, r.revision) }, "Abrir")) },
       ], data.revisions));
@@ -335,12 +389,21 @@ export function renderStudy(container) {
       if (data.report) {
         const row = inventory.find((r) => r.symbol === data.report.symbol && r.timeframe_name === data.report.grid_timeframe);
         if (row) { series.value = `${row.symbol}|${row.timeframe_name}`; describeSeries(row, inventory.basis); }
-        selected.clear(); data.request.features.forEach((f) => selected.add(f)); bars.value = String(data.request.bars);
+        selected.clear(); (data.request.features || []).forEach((f) => selected.add(f)); bars.value = String(data.request.bars || bars.value);
+        extraTfs.clear(); (data.request.timeframes || []).slice(1).forEach((tf) => extraTfs.add(tf)); renderTfs();
+        strategySel.value = data.request.strategy ? data.request.strategy.key : "";
+        paramsInput.value = JSON.stringify(data.request.strategy ? data.request.strategy.params || {} : {});
         if (catalog) renderFeatures();
-        renderResult(data.report, { study: { ...data, revision: data.revision }, window: data.request.window });
+        notes.detach();
+        const drawn = renderResult(data.report, { study: { ...data, revision: data.revision }, window: data.request.window });
+        notes.attach({ study_id: data.study_id, revision: data.revision }, { chart, candles, times: drawn.times, series: drawn.map, saved: data.annotations });
+        for (const [id] of drawn.map) {            // a tabela foi desenhada antes de as séries ocultas chegarem
+          const toggle = channelsBox.querySelector(`button[aria-label="Alternar ${CSS.escape(id)} no desenho"]`);
+          if (toggle) toggle.textContent = notes.isHidden(id) ? "mostrar" : "ocultar";
+        }
         progress.textContent = `Estudo ${data.study_id} revisão ${data.revision} reaberto sem recalcular · analysis_id ${short(data.report.analysis_id)}.`;
       } else {
-        clear(identity); clear(channelsBox);
+        clear(identity); clear(channelsBox); notes.detach("Relatório incompatível: nada a anotar.");
         if (chart) { candles.setData([]); resetLines(); }
         message("Relatório incompatível: nada a desenhar.");
         progress.textContent = "";
@@ -389,6 +452,8 @@ export function renderStudy(container) {
     if (!selected.size) cat.default_features.slice(0, 2).forEach((f) => selected.add(f));
     for (const id of [...selected]) if (!cat.indicators.find((i) => i.id === id)) selected.delete(id);
     renderFeatures();
+    for (const item of cat.strategies) strategySel.append(h("option", { value: item.key, title: `aquecimento ${item.warmup} barras · ${JSON.stringify(item.params)}` }, `${item.name} (${item.key})`));
+    if (strategyPref && cat.strategies.find((x) => x.key === strategyPref.key)) { strategySel.value = strategyPref.key; paramsInput.value = JSON.stringify(strategyPref.params || {}); }
     if (!inv.available) { clear(series, h("option", { value: "" }, "Base indisponível")); message(inv.message || "Base indisponível."); return; }
     inventory = inv.items.filter((r) => r.timeframe_name);
     inventory.basis = inv.time_basis;
@@ -398,13 +463,35 @@ export function renderStudy(container) {
     if (context.symbol && !want) progress.textContent = `A série lembrada (${context.symbol} ${context.timeframe}) não está mais na base; escolha outra.`;
     if (want) series.value = `${want.symbol}|${want.timeframe_name}`;
     describeSeries(current(), inv.time_basis);
+    renderTfs();
     const remembered = (() => { try { return JSON.parse(localStorage.getItem(OPEN) || "null"); } catch { return null; } })();
     if (remembered && !fromData) reopen(remembered.study_id, remembered.revision);
     else drawPreview(current());
   }).catch((e) => container.prepend(errorBox(e)));
   loadSaved();
 
-  const onTheme = () => { if (lastRender) renderResult(...lastRender); };
+  // Tema: só recolore o que já está desenhado (redesenhar perderia anotações ainda não salvas).
+  const onTheme = () => {
+    if (!chart) return;
+    const c = colors();
+    chart.applyOptions({ layout: { background: { color: c.bg }, textColor: c.ink, panes: { separatorColor: c.border } }, grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } } });
+    candles.applyOptions({ upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down });
+    lines.forEach((line, i) => line.applyOptions({ color: cssVar(COLORS[i % COLORS.length]) }));
+  };
   document.addEventListener("mt5p:theme", onTheme);
-  return () => { abandon(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (chart) chart.remove(); };
+  // "Abrir análise…": o arquivo vira estudo novo; a API confere a identidade e não recalcula nada.
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = "";
+    if (!file) return;
+    if (file.size > 32 * 1024 * 1024) { toast("Arquivo acima de 32 MiB.", "bad"); return; }
+    progress.textContent = `Conferindo ${file.name}…`;
+    try {
+      const result = await api("/api/studies/import", { method: "POST", body: { report: await file.text(), filename: file.name } });
+      toast(result.message);
+      await reopen(result.study_id, result.revision);
+      loadSaved();
+    } catch (error) { progress.textContent = `Análise não aberta: ${error.message}`; toast(`Análise não aberta: ${error.message}`, "bad"); }
+  });
+  return () => { abandon(); notes.detach(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (chart) chart.remove(); };
 }

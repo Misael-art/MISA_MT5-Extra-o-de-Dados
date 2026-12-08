@@ -21,7 +21,7 @@ export function h(tag, attrs = {}, ...children) {
 export function clear(el, ...children) { el.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false)); return el; }
 
 export class ApiError extends Error {
-  constructor(status, data) { super((data && (data.error || data.detail)) || `Erro ${status}`); this.status = status; this.data = data; }
+  constructor(status, data) { super((data && (data.error || data.detail || data.message)) || `Erro ${status}`); this.status = status; this.data = data; }
 }
 
 export async function api(path, { method = "GET", body, signal } = {}) {
