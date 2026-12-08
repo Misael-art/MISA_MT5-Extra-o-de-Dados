@@ -346,3 +346,16 @@ def test_inventory_refresh_rereads_and_names_the_timeframe(tmp_path):
     first = ctx.inventory()
     assert first["items"][0]["timeframe_name"] == "M5" and ctx.inventory()["items"][0]["rows"] == 10   # cache
     assert ctx.inventory(fresh=True)["items"][0]["rows"] == 20 and db.calls == 2
+
+
+def test_backend_absent_without_bridge_is_quiet(tmp_path, monkeypatch, caplog):
+    import importlib.util
+    from mt5_extracao import mt5_backend
+    config = tmp_path / "config.ini"
+    config.write_text("[BRIDGE]\nenabled = false\n")
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "MetaTrader5" else object())
+    monkeypatch.setattr(mt5_backend, "get_mt5", lambda *a, **k: pytest.fail("backend chamado sem o pacote"))
+    gateway = TerminalGateway(str(config), cache_seconds=0)
+    with caplog.at_level("WARNING"):
+        assert all(gateway.status()["state"] == "backend_ausente" for _ in range(3))
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]

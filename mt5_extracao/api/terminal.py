@@ -94,20 +94,21 @@ class TerminalGateway:
     def _mt5(self):
         if self._provider is not None:
             return self._provider()
-        if not self._bridge_listening():
+        if not self._backend_reachable():
             return None
         from mt5_extracao import mt5_backend
         return mt5_backend.get_mt5(self.config_path)
 
-    def _bridge_listening(self) -> bool:
-        """Com a ponte ligada no config, confere a porta antes de chamar o backend (evita um erro no log por
-        segundo enquanto a ponte está parada). Sem ponte (Windows), o backend decide."""
+    def _backend_reachable(self) -> bool:
+        """Confere, sem log, se vale chamar o backend (evita um erro no log por segundo enquanto ele falta):
+        com a ponte ligada no config, a porta precisa responder; sem ponte, o pacote MetaTrader5 precisa existir."""
         import configparser
+        import importlib.util
         import socket
         config = configparser.ConfigParser(interpolation=None)
         config.read(self.config_path, encoding="utf-8")
         if not config.getboolean("BRIDGE", "enabled", fallback=False):
-            return True
+            return importlib.util.find_spec("MetaTrader5") is not None
         host = config.get("BRIDGE", "host", fallback="127.0.0.1")
         port = config.getint("BRIDGE", "port", fallback=18812)
         try:
