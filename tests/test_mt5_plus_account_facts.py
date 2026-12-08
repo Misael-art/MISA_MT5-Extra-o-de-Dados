@@ -66,13 +66,13 @@ def test_netting_reversal_is_marked_and_calendar_uses_server_exit_date():
     assert ops[0]["reversal"] is True and ops[0]["status"] == "fechada"
     cal = projection.calendar(ops)
     assert [d["date"] for d in cal["days"]] == ["2024-06-28"]
-    assert cal["grouping"] == "saída" and "sessão do instrumento" in cal["session_note"]
+    assert cal["grouping"] == "saída" and "sessão do instrumento" in cal["clock"]["note"]
 
 
 def test_invalid_pnl_stays_out_of_metrics():
     deals = [deal(1, 9, 0, 0), deal(2, 9, 1, 1, profit=None)]
     data = projection.performance(projection.operations(deals))
-    assert data["invalid"] == [9] and data["summary"]["n"] == 0
+    assert [i["position_id"] for i in data["incomplete"]] == [9] and data["summary"]["n"] == 0
 
 
 def test_reading_never_creates_the_table(tmp_path):
@@ -80,3 +80,110 @@ def test_reading_never_creates_the_table(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'r.db'}")
     assert account_facts.load_deals(engine, 1, "x") == [] and account_facts.accounts(engine) == []
     assert not inspect(engine).has_table(account_facts.DEALS_TABLE)
+
+
+# --- cobertura e atribuição (auditoria da prévia 7cb1e55): incompleto nunca entra como fechado ----------------
+
+BUY, SELL, IN, OUT, INOUT, OUT_BY = 0, 1, 0, 1, 2, 3
+
+
+def _by_id(deals):
+    return {o["position_id"]: o for o in projection.operations(deals)}
+
+
+def _codes(op):
+    return [r["code"] for r in op["reasons"]]
+
+
+def test_exit_whose_entry_is_outside_the_window_is_incomplete_and_excluded():
+    deals = [deal(1, 7, SELL, OUT, profit=40, time=1719403600),                      # entrada antes da janela
+             deal(2, 8, BUY, IN, time=1719400000), deal(3, 8, SELL, OUT, profit=10, time=1719403600)]
+    ops = _by_id(deals)
+    assert ops[7]["status"] == "incompleta" and _codes(ops[7]) == ["entrada_fora_da_janela"]
+    assert ops[7]["exit_time"] is None and ops[7]["net"] is None
+    data = projection.performance(list(ops.values()))
+    assert data["summary"]["n"] == 1 and data["summary"]["net"] == pytest.approx(10)
+    assert data["incomplete_count"] == 1 and data["incomplete_reasons"] == {"entrada_fora_da_janela": 1}
+    assert [r["n"] for r in data["ranking"]] == [1] and [c["position_id"] for c in data["curve"]] == [8]
+    cal = projection.calendar(list(ops.values()))
+    assert sum(d["n"] for d in cal["days"]) == 1 and cal["excluded"]["incompleta"] == 1
+
+
+def test_reversal_with_new_balance_still_open_is_incomplete():
+    deals = [deal(1, 50, BUY, IN, volume=1.0), deal(2, 50, SELL, INOUT, profit=15, volume=3.0, time=1719446400)]
+    op = _by_id(deals)[50]
+    assert op["status"] == "incompleta" and _codes(op) == ["reversao_com_saldo_aberto"]
+    assert op["reversal"] is True and op["open_volume"] == pytest.approx(2.0)
+    data = projection.performance([op])
+    assert data["summary"]["n"] == 0 and data["curve"] == [] and data["incomplete_count"] == 1
+    assert projection.calendar([op])["days"] == []
+
+
+def test_complete_reversal_is_one_closed_operation_with_both_legs():
+    deals = [deal(1, 50, BUY, IN, commission=-1), deal(2, 50, SELL, INOUT, profit=15, volume=2.0, commission=-2,
+                                                        time=1719446400),
+             deal(3, 50, BUY, OUT, profit=-4, commission=-1, time=1719532800)]
+    op = _by_id(deals)[50]
+    assert op["status"] == "fechada" and op["reversal"] is True and op["legs"] == 2
+    assert op["net"] == pytest.approx(7.0) and op["open_volume"] == 0
+
+
+def test_missing_commission_is_never_summed_as_zero():
+    deals = [deal(1, 9, BUY, IN), deal(2, 9, SELL, OUT, profit=10, commission=None, time=1719403600)]
+    op = _by_id(deals)[9]
+    assert op["status"] == "incompleta" and _codes(op) == ["custo_ausente"]
+    assert "commission" in op["reasons"][0]["message"] and op["net"] is None and op["pnl_valid"] is False
+    assert projection.performance([op])["summary"]["n"] == 0
+
+
+def test_missing_profit_and_missing_swap_or_fee_are_incomplete():
+    deals = [deal(1, 9, BUY, IN, swap=None), deal(2, 9, SELL, OUT, profit=None, fee=None, time=1719403600)]
+    op = _by_id(deals)[9]
+    assert set(_codes(op)) == {"lucro_ausente", "custo_ausente"} and op["net"] is None
+
+
+def test_partial_exits_close_only_when_the_volume_is_covered():
+    partial = [deal(1, 9, BUY, IN, volume=2.0), deal(2, 9, SELL, OUT, profit=5, volume=1.0, time=1719403600)]
+    op = _by_id(partial)[9]
+    assert op["status"] == "aberta" and op["partial"] is True and op["open_volume"] == pytest.approx(1.0)
+    assert projection.performance([op])["summary"]["n"] == 0
+    full = partial + [deal(3, 9, SELL, OUT, profit=7, volume=1.0, time=1719407200)]
+    op = _by_id(full)[9]
+    assert op["status"] == "fechada" and op["net"] == pytest.approx(12) and op["exit_time"] == 1719407200
+    scaled = [deal(1, 9, BUY, IN, volume=1.0), deal(2, 9, BUY, IN, volume=1.0, time=1719401000),
+              deal(3, 9, SELL, OUT, profit=3, volume=2.0, time=1719403600)]
+    assert _by_id(scaled)[9]["status"] == "fechada" and _by_id(scaled)[9]["volume"] == pytest.approx(2.0)
+
+
+def test_exit_larger_than_the_covered_entry_is_incomplete():
+    deals = [deal(1, 9, BUY, IN, volume=1.0), deal(2, 9, SELL, OUT, profit=10, volume=2.0, time=1719403600)]
+    op = _by_id(deals)[9]
+    assert op["status"] == "incompleta" and _codes(op) == ["saida_maior_que_entrada"]
+
+
+def test_position_with_distinct_origins_is_not_attributed_to_one_magic():
+    deals = [deal(1, 9, BUY, IN, magic=77), deal(2, 9, SELL, OUT, profit=10, magic=0, time=1719403600)]
+    op = _by_id(deals)[9]
+    assert op["status"] == "incompleta" and _codes(op) == ["origens_distintas"] and op["magics"] == [0, 77]
+    data = projection.performance([op])
+    assert data["ranking"] == [] and data["incomplete"][0]["position_id"] == 9
+
+
+def test_close_by_opposite_position_counts_as_exit():
+    deals = [deal(1, 9, BUY, IN), deal(2, 9, SELL, OUT_BY, profit=3, time=1719403600)]
+    assert _by_id(deals)[9]["status"] == "fechada"
+
+
+def test_incomplete_cases_stay_out_of_streaks():
+    deals = [deal(1, 1, BUY, IN, time=1719400000), deal(2, 1, SELL, OUT, profit=-5, time=1719400100),
+             deal(3, 2, SELL, OUT, profit=-5, time=1719400200),                       # sem entrada: fora
+             deal(4, 3, BUY, IN, time=1719400300), deal(5, 3, SELL, OUT, profit=-5, time=1719400400)]
+    summary = projection.performance(projection.operations(deals))["summary"]
+    assert summary["n"] == 2 and summary["streaks"]["losses"] == 2
+
+
+def test_calendar_declares_the_assumed_clock_and_does_not_claim_the_instrument_session():
+    deals = [deal(1, 9, BUY, IN), deal(2, 9, SELL, OUT, profit=1, time=1719446400)]
+    cal = projection.calendar(projection.operations(deals))
+    assert cal["clock"]["basis"] == "time do deal como o MT5 entrega"
+    assert cal["clock"]["verified_on_terminal"] is False and cal["clock"]["instrument_session"] is False

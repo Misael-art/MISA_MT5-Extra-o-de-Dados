@@ -21,7 +21,7 @@ export function syncButton(after) {
       button.disabled = true;
       try {
         const result = await api("/api/facts/sync", { method: "POST", body: { days: 3650 } });
-        toast(result.message, result.ok ? "" : "bad");
+        toast(result.message, !result.ok ? "bad" : result.state === "parcial" ? "warn" : "");
         if (after) after();
       } catch (error) { toast(error.message, "bad"); }
       button.disabled = false;
@@ -59,8 +59,14 @@ export function render(main, { store }) {
       h("span", {}, `Conta ${data.account.login} · ${data.account.server}`), h("span", {}, `${data.deals} deals`), h("span", {}, `${s.n} operações fechadas`),
       h("span", {}, "custos incluídos (comissão, taxa, swap)"), h("span", {}, `métricas v${s.metric_version ?? "?"}`),
       s.small_sample ? h("span", { class: "warn" }, `amostra insuficiente (< ${s.min_trades})`) : null,
-      data.reversals ? h("span", { class: "warn" }, `${data.reversals} reversão(ões) em netting: atribuição parcial`) : null,
-      data.invalid.length ? h("span", { class: "bad" }, `${data.invalid.length} operação(ões) com PnL inválido fora das métricas`) : null);
+      data.reversals ? h("span", { class: "warn" }, `${data.reversals} reversão(ões) completa(s) em netting: uma operação com duas pernas`) : null,
+      data.incomplete_count ? h("span", { class: "bad" }, `${data.incomplete_count} operação(ões) incompleta(s) fora dos totais, do ranking, das sequências e do Calendário`) : null);
+    const incompleteColumns = [
+      { label: "Posição", value: (r) => String(r.position_id) }, { label: "Ativo", value: (r) => r.symbol },
+      { label: "Magics", value: (r) => r.magics.join(", ") },
+      { label: "Motivo", wrap: true, value: (r) => r.reasons.map((x) => x.message).join("; ") },
+      { label: "Deals", value: (r) => r.deals.join(", ") }];
+    const reasonCounts = Object.entries(data.incomplete_reasons || {}).map(([code, n]) => `${code}: ${n}`).join(" · ");
     const curveBox = h("div", { class: "chart-box small", role: "img", "aria-label": "Resultado acumulado por operação fechada" });
     const rankingColumns = [
       { label: "Robô / magic", value: (r) => r.label },
@@ -89,7 +95,8 @@ export function render(main, { store }) {
       { label: "Custos", num: true, value: (r) => fmt.num(r.costs) },
       { label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net) },
       { label: "Deals", value: (r) => r.deals.join(", ") },
-      { label: "Obs.", value: (r) => [r.reversal ? "reversão" : "", r.pnl_valid ? "" : "PnL inválido"].filter(Boolean).join(", ") },
+      { label: "Estado", value: (r) => r.status + (r.partial ? " (saída parcial)" : ""), cls: (r) => (r.status === "incompleta" ? "bad" : r.status === "aberta" ? "warn" : "") },
+      { label: "Obs.", wrap: true, value: (r) => [r.reversal ? `reversão (${r.legs} pernas)` : "", ...r.reasons.map((x) => x.message)].filter(Boolean).join("; ") },
     ];
     clear(body,
       seal,
@@ -103,12 +110,14 @@ export function render(main, { store }) {
         metric("Payoff · expectativa", `${fmt.num(s.payoff)} · ${fmt.signed(s.expectancy)}`, "por operação"),
         metric("Drawdown por operação", fmt.num(s.drawdown_trade_money ?? 0), "em moeda, curva de operações fechadas", s.drawdown_trade_money ? "bad" : ""),
         metric("Maiores sequências", `${s.streaks ? s.streaks.wins : 0} ganhos · ${s.streaks ? s.streaks.losses : 0} perdas`, "ordem: saída, depois ticket"),
-        metric("Abertas", fmt.int(data.open.length), "posições sem saída completa")),
+        metric("Abertas", fmt.int(data.open.length), "saldo restante; saídas parciais fora dos totais"),
+        metric("Incompletas", fmt.int(data.incomplete_count), reasonCounts || "sem casos", data.incomplete_count ? "bad" : "")),
       h("div", { class: "grid two section" },
         card("Resultado acumulado por operação fechada", curveBox),
         soonCard("Curva intradiária de 1 s", "Patrimônio segundo a segundo, consolidada × por robô, depende do coletor residente (MP-PERF-01/02).", "F3/F4")),
       h("section", { class: "card section" }, h("h2", {}, "Ranking por robô / magic", h("span", { class: "right" },
         h("button", { onclick: () => downloadCsv("mt5plus-ranking.csv", rankingColumns, data.ranking) }, "Exportar CSV"))), table(rankingColumns, data.ranking)),
+      data.incomplete_count ? h("section", { class: "card section" }, h("h2", {}, "Incompletas (fora das métricas)"), table(incompleteColumns, data.incomplete)) : null,
       h("section", { class: "card section" }, h("h2", {}, "Operações", h("span", { class: "right" }, `${data.operations.length} mais recentes`)), table(opColumns, data.operations)),
       soonCard("Conferência com o relatório do MT5", "Quadro com os rótulos do relatório nativo, valor MT5 Plus × MT5 e causa medida de cada diferença (§14.4).", "F4"));
     if (chart) chart.remove();

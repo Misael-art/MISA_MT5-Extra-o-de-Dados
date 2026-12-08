@@ -13,7 +13,7 @@ export function render(main) {
   const body = h("div");
   const detail = h("div");
   const picker = accountPicker((value) => { account = value; load(); });
-  clear(main, viewHeader("Calendário", "Resultado líquido por dia, agrupado pela saída da operação, na data do relógio do servidor. A sessão do instrumento (dossiê) ainda não define o dia; isso aparece no recorte."),
+  clear(main, viewHeader("Calendário", "Resultado líquido por dia das operações fechadas, agrupado pela saída, na data do relógio que o MT5 grava no deal (servidor, pela convenção do projeto; não conferido em terminal real). A sessão do instrumento ainda não define o dia."),
     h("div", { class: "toolbar" }, picker, syncButton(() => load())), body, h("div", { class: "section" }, detail));
 
   async function load() {
@@ -49,7 +49,9 @@ export function render(main) {
     }
     const monthCell = data.months.find((m) => m.month === `${year}-${String(month + 1).padStart(2, "0")}`);
     clear(body,
-      h("div", { class: "seal" }, h("span", {}, `Conta ${data.account.login} · ${data.account.server}`), h("span", {}, `agrupado pela ${data.grouping}`), h("span", {}, `relógio: ${data.clock}`), h("span", { class: "warn" }, data.session_note)),
+      h("div", { class: "seal" }, h("span", {}, `Conta ${data.account.login} · ${data.account.server}`), h("span", {}, `agrupado pela ${data.grouping}`), h("span", {}, `relógio: ${data.clock.basis}`), h("span", { class: "warn" }, data.clock.note),
+        data.excluded.incompleta ? h("span", { class: "bad" }, `${data.excluded.incompleta} incompleta(s) fora`) : null,
+        data.excluded.aberta ? h("span", {}, `${data.excluded.aberta} aberta(s) fora`) : null),
       h("div", { class: "toolbar section" },
         h("button", { "aria-label": "Mês anterior", onclick: () => { month -= 1; if (month < 0) { month = 11; year -= 1; } draw(); } }, "◀"),
         h("strong", {}, `${MONTHS[month]} de ${year}`),
