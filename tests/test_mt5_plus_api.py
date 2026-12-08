@@ -179,6 +179,115 @@ def test_facts_sync_and_performance_from_terminal(make_client):
     assert calendar["days"][0]["date"] == "2024-06-26" and calendar["grouping"] == "saída"
 
 
+class SwitchingFake(LiveFake):
+    """Terminal cuja conta é trocável, com deals por conta, None do MT5 e campos nativos extras."""
+
+    def __init__(self, login=123456, server="Fake-Demo"):
+        super().__init__()
+        self.login, self.server, self.deals_result, self.switch_during_read, self.raise_on_read = login, server, "default", None, False
+
+    def account_info(self):
+        base = super().account_info()
+        base.login, base.server = self.login, self.server
+        return base
+
+    def last_error(self):
+        return (-1, "Terminal: Call failed")
+
+    def history_deals_get(self, date_from, date_to):
+        if self.raise_on_read:
+            raise ConnectionError("ponte caiu")
+        if self.switch_during_read is not None:
+            self.login, self.server = self.switch_during_read
+        if self.deals_result != "default":
+            return self.deals_result
+        rows = super().history_deals_get(date_from, date_to)
+        for row in rows:
+            row.campo_nativo_novo = f"preservado-{self.login}"
+        return rows
+
+
+def _stored(client):
+    return client.get("/api/facts/accounts").json()["accounts"]
+
+
+def test_sync_refuses_to_write_when_the_account_changes_or_is_unknown(make_client):
+    fake = SwitchingFake()
+    client = authed(*make_client(backend=fake))
+    fake.switch_during_read = (999, "Outro-Server")
+    result = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert result["ok"] is False and result["state"] == "identidade_alterada" and result["added"] == 0
+    assert _stored(client) == []
+    fake.switch_during_read, fake.login = None, 0                     # conta indeterminada
+    result = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert result["state"] == "indisponivel" and _stored(client) == []
+
+
+def test_sync_distinguishes_failure_unavailable_empty_and_partial(make_client):
+    fake = SwitchingFake()
+    client = authed(*make_client(backend=fake))
+    fake.deals_result = None
+    result = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert (result["ok"], result["state"]) == (False, "indisponivel") and "last_error" in result["message"]
+    fake.deals_result = ()
+    result = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert (result["ok"], result["state"], result["read"]) == (True, "vazio", 0)
+    fake.deals_result, fake.raise_on_read = "default", True
+    result = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert (result["ok"], result["state"]) == (False, "falha") and "ponte caiu" in result["message"]
+    fake.raise_on_read = False
+    only_exit = SwitchingFake().history_deals_get(None, None)[1:]
+    fake.deals_result = only_exit
+    result = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert (result["ok"], result["state"], result["uncovered_positions"]) == (True, "parcial", [30])
+    perf = client.get("/api/performance").json()
+    assert perf["summary"]["n"] == 0 and perf["incomplete_count"] == 1
+    assert client.get("/api/positions").json()["available"] is True
+
+
+def test_sync_is_idempotent_concurrent_preserves_native_fields_and_isolates_accounts(make_client, tmp_path):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    fake = SwitchingFake()
+    client = authed(*make_client(backend=fake))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: client.post("/api/facts/sync", json={"days": 30}).json(), range(4)))
+    assert sorted(r["added"] for r in results) == [0, 0, 0, 2] and all(r["ok"] for r in results)
+    fake.login, fake.server = 777, "Outra-Demo"
+    assert client.post("/api/facts/sync", json={"days": 30}).json()["added"] == 2
+    assert {(a["login"], a["server"], a["deals"]) for a in _stored(client)} == {(123456, "Fake-Demo", 2), (777, "Outra-Demo", 2)}
+    from sqlalchemy import create_engine
+    from mt5_extracao.collector import account_facts
+    engine = create_engine(f"sqlite:///{tmp_path / 'base.db'}")
+    first = account_facts.load_deals(engine, 123456, "Fake-Demo")
+    assert json.loads(first[0]["raw_json"])["campo_nativo_novo"] == "preservado-123456"
+    assert json.loads(account_facts.load_deals(engine, 777, "Outra-Demo")[0]["raw_json"])["campo_nativo_novo"] == "preservado-777"
+    perf = client.get("/api/performance", params={"login": 777, "server": "Outra-Demo"}).json()
+    assert perf["account"] == {"login": 777, "server": "Outra-Demo"} and perf["summary"]["n"] == 1
+
+
+@pytest.mark.parametrize("body", [{"days": "abc"}, {"days": 0}, {"days": 99999}, {"days": True}, {"days": 1.5}, [1, 2]])
+def test_sync_validates_its_parameters(make_client, body):
+    client = authed(*make_client(backend=SwitchingFake()))
+    response = client.post("/api/facts/sync", json=body)
+    if isinstance(body, list):                      # corpo que não é objeto: usa o padrão documentado
+        assert response.status_code == 200
+    else:
+        assert response.status_code == 422 and response.json()["state"] == "parametro_invalido"
+    assert _stored(client) == [] or isinstance(body, list)
+
+
+def test_missing_native_cost_field_stays_none_not_zero(make_client, tmp_path):
+    fake = SwitchingFake()
+    rows = SwitchingFake().history_deals_get(None, None)
+    del rows[1].commission
+    fake.deals_result = rows
+    client = authed(*make_client(backend=fake))
+    assert client.post("/api/facts/sync", json={"days": 30}).json()["added"] == 2
+    perf = client.get("/api/performance").json()
+    assert perf["summary"]["n"] == 0 and perf["incomplete_reasons"] == {"custo_ausente": 1}
+
+
 def test_websocket_requires_key_and_streams_topics(make_client):
     client, guard = make_client(backend=None)
     with pytest.raises(Exception):

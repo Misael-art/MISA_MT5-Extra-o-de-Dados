@@ -21,6 +21,7 @@ from typing import Callable, Optional
 log = logging.getLogger(__name__)
 
 UNAVAILABLE, DISCONNECTED, CONNECTED = "backend_ausente", "terminal_desconectado", "conectado"
+READ_OK, READ_EMPTY, READ_UNAVAILABLE, READ_FAILED = "ok", "vazio", "indisponivel", "falha"
 TRADE_MODES = {0: "DEMO", 1: "CONCURSO", 2: "REAL"}
 MARGIN_MODES = {0: "netting", 1: "exchange", 2: "hedging"}
 DEAL_TYPES = {0: "compra", 1: "venda", 2: "saldo", 3: "crédito", 4: "cobrança", 5: "correção", 6: "bônus",
@@ -47,6 +48,32 @@ def _plain(value):
 
 def _fields(obj, names) -> dict:
     return {name: _plain(getattr(obj, name, None)) for name in names}
+
+
+def _native(obj, names) -> dict:
+    """Todos os campos que o MT5 entregou (``_asdict`` da namedtuple), com os conhecidos garantidos.
+    Campo conhecido ausente fica None (nunca zero)."""
+    out = _fields(obj, names)
+    asdict = getattr(obj, "_asdict", None)
+    extra = None
+    if callable(asdict):
+        try:
+            extra = dict(asdict())
+        except Exception:       # netref da ponte sem _asdict utilizável: ficam os campos conhecidos
+            extra = None
+    elif hasattr(obj, "__dict__"):
+        extra = dict(vars(obj))
+    for key, value in (extra or {}).items():
+        if isinstance(key, str) and not key.startswith("_"):
+            out[key] = _plain(value)
+    return out
+
+
+def _plain_error(value):
+    try:
+        return tuple(_plain(v) for v in value)
+    except TypeError:
+        return _plain(value)
 
 
 class TerminalGateway:
@@ -149,12 +176,28 @@ class TerminalGateway:
     # --- leituras ------------------------------------------------------------------------------------
 
     def _rows(self, name, fields, *args, **kwargs):
+        """Lista de linhas, ou None quando o terminal não devolveu dado (queda ou None do MT5): None nunca vira []."""
+        result = self.read(name, fields, *args, **kwargs)
+        return result["rows"] if result["state"] in (READ_OK, READ_EMPTY) else None
+
+    def read(self, name, fields, *args, **kwargs) -> dict:
+        """Leitura com estado explícito:
+
+        - ``ok`` / ``vazio``: o terminal respondeu com linhas / com uma coleção vazia (consulta saudável);
+        - ``indisponivel``: o terminal não está conectado ou devolveu None (``last_error`` do MT5 anexado);
+        - ``falha``: a chamada levantou erro (ponte caiu no meio).
+        """
         if not self.connected():
-            return None
+            return {"state": READ_UNAVAILABLE, "rows": None, "error": "terminal não conectado"}
         rows, problem = self._call(name, *args, **kwargs)
-        if problem or rows is None:
-            return None if problem else []
-        return [_fields(row, fields) for row in rows]
+        if problem:
+            return {"state": READ_FAILED, "rows": None, "error": self.last_error or "a ponte do MT5 não respondeu"}
+        if rows is None:
+            code = self._last_error()
+            return {"state": READ_UNAVAILABLE, "rows": None,
+                    "error": f"o terminal devolveu None em {name} (last_error={_plain_error(code)})"}
+        out = [_native(row, fields) for row in rows]
+        return {"state": READ_OK if out else READ_EMPTY, "rows": out, "error": None}
 
     def positions(self):
         return self._rows("positions_get", POSITION_FIELDS)
@@ -162,9 +205,25 @@ class TerminalGateway:
     def orders(self):
         return self._rows("orders_get", ORDER_FIELDS)
 
-    def deals(self, date_from: _dt.datetime, date_to: _dt.datetime):
-        rows = self._rows("history_deals_get", DEAL_FIELDS, date_from, date_to)
-        return rows
+    def deals(self, date_from: _dt.datetime, date_to: _dt.datetime) -> dict:
+        """Histórico de deals com estado (ver `read`) e todos os campos nativos que o MT5 entregou."""
+        return self.read("history_deals_get", DEAL_FIELDS, date_from, date_to)
+
+    def _last_error(self):
+        mt5 = self._mt5()
+        try:
+            with self._lock:
+                return mt5.last_error() if mt5 is not None and hasattr(mt5, "last_error") else None
+        except Exception:
+            return None
+
+    def account_identity(self):
+        """(login, servidor) lidos agora do terminal, ou None se indeterminado."""
+        account = (self.status(fresh=True).get("account") or {})
+        login, server = account.get("login"), account.get("server")
+        if login in (None, 0, "") or not server:
+            return None
+        return int(login), str(server)
 
     def symbols(self, visible_only: bool = True):
         if not self.connected():

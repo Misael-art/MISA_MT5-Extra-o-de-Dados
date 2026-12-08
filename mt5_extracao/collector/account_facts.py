@@ -15,6 +15,7 @@ import json
 import logging
 import threading
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import (BigInteger, Column, Float, Integer, MetaData, String, Table, Text, and_, insert, inspect,
                         select)
 
@@ -39,6 +40,7 @@ deals = Table(
 
 
 _schema_lock = threading.Lock()
+_write_lock = threading.Lock()
 
 
 def ensure_schema(engine) -> None:
@@ -65,6 +67,15 @@ def ingest_deals(engine, login, server, rows, source: str = "terminal") -> int:
     if not rows:
         return 0
     ensure_schema(engine)
+    with _write_lock:
+        try:
+            return _ingest(engine, login, server, rows, source)
+        except IntegrityError:          # outro processo gravou os mesmos tickets entre a leitura e a gravação
+            log.info("Fatos da conta %s@%s: corrida com outra gravação; relendo os tickets conhecidos.", login, server)
+            return _ingest(engine, login, server, rows, source)
+
+
+def _ingest(engine, login, server, rows, source) -> int:
     now = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
     with engine.begin() as connection:
         known = {value for (value,) in connection.execute(

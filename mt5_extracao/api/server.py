@@ -1,6 +1,6 @@
 """Aplicação FastAPI do MT5 Plus: rotas de leitura, sessão e WebSocket por tópicos (§9.2, §13.4, §18.1.3).
 
-Somente leitura nesta entrega. As únicas rotas POST são: trocar a chave da sessão por cookie, sincronizar os
+Sem negociação nesta entrega. As únicas rotas POST são: trocar a chave da sessão por cookie, sincronizar os
 fatos da conta na base (`_mt5p_account_deals`, aditiva), conectar ao terminal (confirmação explícita, HTTP 428)
 e encerrar a própria API. Nenhuma rota toca ordens, posições ou robôs.
 """
@@ -11,6 +11,7 @@ import datetime as _dt
 import hashlib
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -196,8 +197,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             body = await request.json()
         except ValueError:
             body = {}
-        days = int((body or {}).get("days") or 365)
-        days = max(1, min(days, 3650))
+        if not isinstance(body, dict):
+            body = {}
+        days = body.get("days", 365)
+        if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650:
+            return JSONResponse({"ok": False, "state": "parametro_invalido",
+                                 "message": "days deve ser um inteiro entre 1 e 3650."}, status_code=422)
         result = await run_in_threadpool(_sync_facts, ctx, days)
         ctx.events.add("fatos da conta", result["message"], "INFO" if result["ok"] else "WARNING")
         return result
@@ -360,22 +365,58 @@ def _connect(ctx):
         return {"connected": False, "error": str(error), "status": ctx.gateway.status(True)}
 
 
+_sync_lock = threading.Lock()
+
+
 def _sync_facts(ctx, days):
-    from mt5_extracao.collector import account_facts
-    status = ctx.gateway.status(True)
-    if status["state"] != "conectado" or not status.get("account"):
-        return {"ok": False, "added": 0, "message": "Terminal indisponível: os fatos já gravados continuam legíveis."}
+    """Lê o histórico de deals e grava só com proveniência confirmada.
+
+    A identidade (login + servidor) é lida antes e depois da leitura; se mudar ou ficar indeterminada, nada é
+    gravado. Estados: ``falha`` (erro na leitura), ``indisponivel`` (terminal sem conexão ou None do MT5),
+    ``vazio`` (consulta saudável sem deals), ``parcial`` (há saídas cuja entrada ficou antes da janela) e ``ok``.
+    Sincronizações simultâneas são serializadas; a gravação é idempotente por login + servidor + ticket.
+    """
+    from mt5_extracao.collector import account_facts, projection
     db = ctx.db
     if db is None:
-        return {"ok": False, "added": 0, "message": ctx.db_error or "Base indisponível."}
-    account = status["account"]
-    now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
-    deals = ctx.gateway.deals(now - _dt.timedelta(days=days), now + _dt.timedelta(days=1))
-    if deals is None:
-        return {"ok": False, "added": 0, "message": "O terminal não devolveu o histórico de deals."}
-    added = account_facts.ingest_deals(db.engine, account["login"], account["server"], deals)
-    return {"ok": True, "added": added, "read": len(deals), "days": days,
-            "message": f"{added} deal(s) novo(s) de {len(deals)} lido(s) em {days} dia(s)."}
+        return {"ok": False, "state": "falha", "added": 0, "message": ctx.db_error or "Base indisponível."}
+    with _sync_lock:
+        before = ctx.gateway.account_identity()
+        if before is None:
+            return {"ok": False, "state": "indisponivel", "added": 0,
+                    "message": "Terminal indisponível ou conta indeterminada: nada foi gravado; os fatos já "
+                               "gravados continuam legíveis."}
+        now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
+        date_from, date_to = now - _dt.timedelta(days=days), now + _dt.timedelta(days=1)
+        read = ctx.gateway.deals(date_from, date_to)
+        after = ctx.gateway.account_identity()
+        window = {"from": date_from.isoformat(timespec="seconds"), "to": date_to.isoformat(timespec="seconds"),
+                  "days": days}
+        base = {"added": 0, "days": days, "window": window, "account": {"login": before[0], "server": before[1]}}
+        if after != before:
+            detail = "indeterminada" if after is None else f"{after[0]}@{after[1]}"
+            log.warning("Sincronização recusada: a conta mudou durante a leitura (%s@%s → %s).", *before, detail)
+            return {**base, "ok": False, "state": "identidade_alterada",
+                    "message": f"A conta mudou ou ficou indeterminada durante a leitura ({before[0]}@{before[1]} → "
+                               f"{detail}): nada foi gravado."}
+        if read["state"] in ("falha", "indisponivel"):
+            return {**base, "ok": False, "state": read["state"], "read": None,
+                    "message": ("A leitura do histórico falhou: " if read["state"] == "falha" else
+                                "O terminal não devolveu o histórico: ") + str(read["error"]) + ". Nada foi gravado."}
+        rows = read["rows"]
+        if not rows:
+            return {**base, "ok": True, "state": "vazio", "read": 0,
+                    "message": f"Consulta saudável sem deals em {days} dia(s); nada a gravar."}
+        added = account_facts.ingest_deals(db.engine, before[0], before[1], rows)
+        uncovered = sorted(o["position_id"] for o in projection.operations(rows)
+                           if any(r["code"] == "entrada_fora_da_janela" for r in o["reasons"]))
+        state = "parcial" if uncovered else "ok"
+        message = f"{added} deal(s) novo(s) de {len(rows)} lido(s) em {days} dia(s)."
+        if uncovered:
+            message += (f" Histórico parcial: {len(uncovered)} posição(ões) com entrada antes da janela; amplie o "
+                        "período para cobri-las.")
+        return {**base, "ok": True, "state": state, "added": added, "read": len(rows),
+                "uncovered_positions": uncovered[:200], "message": message}
 
 
 def _facts_for(ctx, login, server):
