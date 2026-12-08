@@ -16,7 +16,12 @@ export function render(main) {
     { label: "Início", value: (r) => fmt.dateTime(r.start) }, { label: "Fim", value: (r) => fmt.dateTime(r.end) },
     { label: "Tabela", value: (r) => r.table },
     { label: "Gráfico", value: (r) => (r.timeframe_name ? h("button", { class: "link", "aria-label": `Abrir ${r.symbol} ${r.timeframe} no gráfico`, onclick: () => openChart(r) }, "Abrir no gráfico") : "—") },
+    { label: "Estudo", value: (r) => (r.timeframe_name ? h("button", { class: "link", "aria-label": `Estudar ${r.symbol} ${r.timeframe} no Laboratório`, onclick: () => openStudy(r) }, "Estudar no Laboratório") : "—") },
   ];
+  // Leva a série ao Analisar do Laboratório: o gráfico abre no mesmo contexto e o estudo usa a mesma série.
+  function openStudy(r) {
+    location.hash = `#/laboratorio?symbol=${encodeURIComponent(r.symbol)}&tf=${encodeURIComponent(r.timeframe_name)}`;
+  }
   // Leva a série ao gráfico de Operar (barras da base), mantendo os estudos já escolhidos lá.
   function openChart(r) {
     localStorage.setItem("mt5p.symbol", r.symbol);

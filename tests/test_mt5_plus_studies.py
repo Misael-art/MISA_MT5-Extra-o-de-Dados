@@ -1,0 +1,221 @@
+"""MT5 Plus: estudo do Laboratório (Analisar) calculado, salvo, reaberto e conferido pelo serviço canônico.
+
+Base SQLite sintética com relógio declarado; terminal ausente. Nada é simulado no cálculo: a API chama
+``laboratory.service.capture_selection`` e ``service.analyze``, os mesmos de Tkinter, CLI e SDK.
+"""
+import json
+import time
+
+import numpy as np
+import pandas as pd
+import pytest
+
+pytest.importorskip("fastapi")
+from fastapi.testclient import TestClient  # noqa: E402
+
+from mt5_extracao import timeframes  # noqa: E402
+from mt5_extracao.analytics import datasets  # noqa: E402
+from mt5_extracao.api import session as session_mod  # noqa: E402
+from mt5_extracao.api import studies  # noqa: E402
+from mt5_extracao.api.context import ApiContext  # noqa: E402
+from mt5_extracao.api.server import create_app  # noqa: E402
+from mt5_extracao.api.terminal import TerminalGateway  # noqa: E402
+from mt5_extracao.database_manager import DatabaseManager  # noqa: E402
+from mt5_extracao.laboratory import service  # noqa: E402
+
+PORT = 18766
+FEATURES = ["momentum.rsi_14", "volatility.atr_pct_14"]
+
+
+def _bars(count, freq="5min", start="2025-01-06", drift=0.0):
+    t = np.arange(count)
+    close = 100 + np.sin(t / 5) * 3 + t / 300 + drift
+    return pd.DataFrame(dict(time=pd.date_range(start, periods=count, freq=freq), open=close - .1, high=close + .5,
+                             low=close - .5, close=close, tick_volume=10 + t % 7, real_volume=0, spread=1))
+
+
+@pytest.fixture
+def env(tmp_path):
+    path = tmp_path / "base.db"
+    db = DatabaseManager(db_path=str(path), broker_utc_offset=0)
+    db.save_ohlcv_data("X", timeframes.parse("M5").label, _bars(800))
+    db.save_ohlcv_data("X", timeframes.parse("M15").label, _bars(12, "15min"))
+    db.save_ohlcv_data("Y", timeframes.parse("M5").label, _bars(600, drift=5))
+    db.close()
+    config = tmp_path / "config.ini"
+    config.write_text("[DATABASE]\ntype = sqlite\npath = %s\n[APP]\nbroker_utc_offset = 0\n"
+                      "[BRIDGE]\nenabled = false\n[MT5]\npath = \n" % path)
+
+    def build():
+        gateway = TerminalGateway(str(config), provider=lambda: None, cache_seconds=0)
+        ctx = ApiContext(str(config), gateway=gateway, log_dir=tmp_path)
+        guard = session_mod.SessionGuard(key="chave", port=PORT)
+        app = session_mod.GuardMiddleware(create_app(ctx, guard), guard,
+                                          session_mod.content_security_policy(guard.origins()))
+        client = TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
+        client.headers[session_mod.KEY_HEADER] = guard.key
+        return client, ctx
+    return build
+
+
+def _wait(client, job_id, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/studies/jobs/{job_id}").json()
+        if job["state"] not in ("na_fila", "executando"):
+            return job
+        time.sleep(0.05)
+    raise AssertionError("cálculo não terminou")
+
+
+def _compute(client, **overrides):
+    body = {"symbol": "X", "timeframe": "M5", "bars": 300, "features": FEATURES,
+            "as_of": "2025-02-01T00:00:00Z", **overrides}
+    response = client.post("/api/studies/jobs", json=body)
+    assert response.status_code == 202, response.text
+    return _wait(client, response.json()["job_id"])
+
+
+def test_full_path_compute_save_reopen_after_restart_and_canonical_match(env):
+    client, ctx = env()
+    catalog = client.get("/api/studies/catalog").json()
+    assert {"momentum.rsi_14", "volatility.atr_pct_14"} <= {i["id"] for i in catalog["indicators"]}
+    rsi = next(i for i in catalog["indicators"] if i["id"] == "momentum.rsi_14")
+    assert rsi["warmup"] == 15 and rsi["algorithm_version"] and rsi["parameters"]["period"] == 14
+
+    job = _compute(client)
+    assert job["state"] == "concluido", job
+    assert job["window"]["requested_bars"] == 300 and not job["window"]["reduced"]
+    full = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    assert full["analysis_id"] == job["analysis_id"] and len(full["times"]) == 300
+    channel = next(c for c in full["channels"] if c["feature"] == "momentum.rsi_14")
+    assert channel["states"]["WARMUP"] > 0 and channel["values"][0] is None
+
+    saved = client.post("/api/studies", json={"job_id": job["job_id"], "title": "RSI e ATR em X"}).json()
+    assert saved["state"] == "criado" and saved["revision"] == 1
+    again = client.post("/api/studies", json={"job_id": job["job_id"], "study_id": saved["study_id"]}).json()
+    assert again["state"] == "sem_mudanca" and again["revision"] == 1
+
+    # Reinício da prévia: novo contexto, nova app, mesma base.
+    ctx.db.close()
+    client, ctx = env()
+    listed = client.get("/api/studies").json()["items"]
+    assert [i["study_id"] for i in listed] == [saved["study_id"]] and listed[0]["title"] == "RSI e ATR em X"
+    reopened = client.get(f"/api/studies/{saved['study_id']}").json()
+    assert reopened["status"] == "integro", reopened["checks"]
+    assert reopened["report"] == full                             # o mesmo relatório, sem recalcular
+    assert reopened["request"]["window"]["start"] and reopened["request"]["features"] == FEATURES
+
+    # Conferência 1: serviço canônico chamado diretamente com o mesmo insumo e corte.
+    snapshots = [datasets.load(ctx.db, m) for m in full["selection"]["manifests"]]
+    direct = service.analyze(snapshots, feature_ids=FEATURES, as_of="2025-02-01T00:00:00Z")
+    assert direct == full
+    # Conferência 2: pela rota da prévia.
+    verified = client.post(f"/api/studies/{saved['study_id']}/verify").json()
+    assert verified["match"] and verified["recomputed_analysis_id"] == full["analysis_id"]
+    assert all(c["values_equal"] for c in verified["channels"])
+
+    exported = client.get(f"/api/studies/{saved['study_id']}/report.json")
+    assert exported.headers["content-disposition"].startswith("attachment")
+    assert service.load_report(exported.text) == full          # mesmo formato de analyze --out
+
+
+def test_parameter_change_is_a_distinguishable_revision(env):
+    client, _ = env()
+    first = _compute(client)
+    saved = client.post("/api/studies", json={"job_id": first["job_id"]}).json()
+    second = _compute(client, bars=200)
+    assert second["analysis_id"] != first["analysis_id"]
+    revised = client.post("/api/studies", json={"job_id": second["job_id"], "study_id": saved["study_id"]}).json()
+    assert revised["state"] == "nova_revisao" and revised["revision"] == 2
+    latest = client.get(f"/api/studies/{saved['study_id']}").json()
+    assert latest["revision"] == 2 and [r["revision"] for r in latest["revisions"]] == [1, 2]
+    assert latest["revisions"][0]["request"]["bars"] == 300 and latest["revisions"][1]["request"]["bars"] == 200
+    older = client.get(f"/api/studies/{saved['study_id']}", params={"revision": 1}).json()
+    assert older["report"]["analysis_id"] == first["analysis_id"]
+    other = _compute(client, symbol="Y")
+    refused = client.post("/api/studies", json={"job_id": other["job_id"], "study_id": saved["study_id"]})
+    assert refused.status_code == 409 and refused.json()["state"] == "contexto_diferente"
+
+
+def test_source_extended_revised_and_removed_are_explicit(env, tmp_path):
+    client, ctx = env()
+    job = _compute(client)
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    db = ctx.db
+    label = timeframes.parse("M5").label
+    db.save_ohlcv_data("X", label, _bars(5, start="2025-01-08 18:40"))      # barras novas depois da janela
+    state = client.get(f"/api/studies/{study}").json()
+    assert state["status"] == "fonte_ampliada"
+    assert next(c for c in state["checks"] if c["check"] == "base")["newer_rows"] == 5
+
+    frame = db.load_ohlcv("X", label)
+    frame.loc[len(frame) - 10, "close"] += 1.0                               # revisão dentro da janela congelada
+    db.save_ohlcv_data("X", label, frame.iloc[[len(frame) - 10]])
+    revised = client.get(f"/api/studies/{study}").json()
+    assert revised["status"] == "fonte_revisada" and revised["report"]["analysis_id"] == job["analysis_id"]
+
+    from sqlalchemy import text
+    with db.engine.begin() as conn:
+        conn.execute(text("DELETE FROM _dataset_manifests"))
+    removed = client.get(f"/api/studies/{study}").json()
+    assert removed["status"] == "fonte_removida" and removed["report"] is not None   # valores congelados legíveis
+
+
+def test_tampered_report_is_incompatible(env):
+    client, ctx = env()
+    job = _compute(client)
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    from sqlalchemy import text
+    with ctx.db.engine.begin() as conn:
+        raw = conn.execute(text("SELECT report_json FROM _mt5p_studies")).scalar()
+        report = json.loads(raw)
+        report["selection"]["as_of"] = "2025-01-31T00:00:00+00:00"
+        conn.execute(text("UPDATE _mt5p_studies SET report_json=:r"), {"r": json.dumps(report)})
+    state = client.get(f"/api/studies/{study}").json()
+    assert state["status"] == "incompativel" and state["report"] is None
+
+
+def test_missing_series_insufficient_coverage_and_invalid_requests(env):
+    client, _ = env()
+    absent = _compute(client, symbol="NAOEXISTE")
+    assert absent["state"] == "erro" and absent["error"]["state"] == "serie_ausente"
+    short = _compute(client, timeframe="M15", features=["momentum.rsi_14"])
+    assert short["state"] == "erro" and short["error"]["state"] == "cobertura_insuficiente"
+    assert short["error"]["rows"] == 12 and short["error"]["warmup"] == 15
+    reduced = _compute(client, bars=5000)
+    assert reduced["state"] == "concluido" and reduced["window"]["reduced"]
+    for body in ({}, {"symbol": "X", "timeframe": "Z9", "features": FEATURES},
+                 {"symbol": "X", "timeframe": "M5", "features": []},
+                 {"symbol": "X", "timeframe": "M5", "features": ["nao.existe"]},
+                 {"symbol": "X", "timeframe": "M5", "features": FEATURES, "bars": True}):
+        response = client.post("/api/studies/jobs", json=body)
+        assert response.status_code == 422 and response.json()["state"] == "parametro_invalido"
+    unsaved = client.post("/api/studies", json={"job_id": absent["job_id"]})
+    assert unsaved.status_code == 409 and unsaved.json()["state"] == "sem_resultado"
+    assert client.get("/api/studies/est_inexistente").status_code == 404
+
+
+def test_new_request_cancels_the_previous_one(env, monkeypatch):
+    client, _ = env()
+    real = studies.compute
+    gate = {"first": True}
+
+    def slow(db, request, *, cancel_check=None, stage=lambda name: None):
+        if gate.pop("first", False):                      # o primeiro pedido espera até ser cancelado
+            deadline = time.monotonic() + 10
+            while not cancel_check() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            from mt5_extracao.analytics.indicator_materializer import Cancelled
+            raise Cancelled("cancelado pelo pedido seguinte")
+        return real(db, request, cancel_check=cancel_check, stage=stage)
+
+    monkeypatch.setattr(studies, "compute", slow)
+    first = client.post("/api/studies/jobs", json={"symbol": "X", "timeframe": "M5", "features": FEATURES}).json()
+    second = client.post("/api/studies/jobs", json={"symbol": "Y", "timeframe": "M5", "features": FEATURES}).json()
+    assert _wait(client, first["job_id"])["state"] == "cancelado"
+    done = _wait(client, second["job_id"])
+    assert done["state"] == "concluido" and done["request"]["symbol"] == "Y"
+    third = client.post("/api/studies/jobs", json={"symbol": "X", "timeframe": "M5", "features": FEATURES}).json()
+    client.delete(f"/api/studies/jobs/{third['job_id']}")
+    assert _wait(client, third["job_id"])["state"] in ("cancelado", "concluido")

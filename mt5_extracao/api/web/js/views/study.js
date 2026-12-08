@@ -1,0 +1,410 @@
+// Laboratório · Analisar (§18.1.8): Dados → gráfico → estudo persistido → resultado verificável → reabertura.
+// O cálculo é o do serviço canônico (laboratory.service.capture_selection + analyze), o mesmo do MT5 Extração,
+// da CLI e do SDK. Esta tela só pede, acompanha, desenha e grava o que a API devolve (INV-9): nenhum indicador é
+// calculado aqui. O estado de cada barra vem do relatório (contagem WARMUP do registro, valor nulo, corte).
+// Preferências de tela (série, indicadores, último estudo aberto) ficam no navegador; o estudo fica na base.
+import { api, card, clear, cssVar, errorBox, fmt, h, table, toast } from "../core.js";
+
+const COLORS = ["series0", "series1", "series2", "accent", "warn", "good"];
+const PREF = "mt5p.study.context";
+const OPEN = "mt5p.study.open";
+const STATUS = {
+  integro: ["info", "Íntegro: relatório, snapshot e base conferem com o congelamento."],
+  fonte_ampliada: ["info", "Fonte ampliada: a janela congelada está intacta e a base tem barras mais novas. O estudo continua o mesmo."],
+  fonte_revisada: ["", "Fonte revisada: a base mudou dentro da janela congelada. Os valores abaixo são os congelados; calcule de novo para uma revisão nova."],
+  fonte_removida: ["bad", "Fonte removida: o snapshot ou a série não existe mais na base. Os valores abaixo são os congelados e não podem ser recalculados."],
+  formulas_alteradas: ["", "Fórmulas alteradas desde o congelamento: os valores exibidos são os congelados."],
+  incompativel: ["bad", "Incompatível: o relatório gravado não confere com a própria identidade e não foi aberto."],
+};
+const JOB_STAGE = { na_fila: "na fila", planejando: "planejando a janela", congelando: "congelando a janela no store de snapshots", calculando: "calculando pelo Laboratório", executando: "executando" };
+
+function readPref() { try { return JSON.parse(localStorage.getItem(PREF) || "{}") || {}; } catch { return {}; } }
+function writePref(patch) { localStorage.setItem(PREF, JSON.stringify({ ...readPref(), ...patch })); }
+function short(id) { return id ? id.slice(0, 12) : "—"; }
+function hashContext() {
+  const query = location.hash.split("?")[1];
+  if (!query) return null;
+  const params = new URLSearchParams(query);
+  return params.get("symbol") && params.get("tf") ? { symbol: params.get("symbol"), timeframe: params.get("tf") } : null;
+}
+const epoch = (iso) => Math.floor(Date.parse(iso) / 1000);
+
+export function renderStudy(container) {
+  const pref = readPref();
+  const fromData = hashContext();
+  if (fromData) {
+    writePref(fromData);
+    localStorage.removeItem(OPEN);            // a série escolhida em Dados vale mais que o último estudo aberto
+    history.replaceState(null, "", "#/laboratorio");   // recarregar depois reabre o estudo salvo, não a escolha
+  }
+  const context = { ...pref, ...(fromData || {}) };
+
+  const series = h("select", { "aria-label": "Série gravada", style: "min-width:260px" }, h("option", { value: "" }, "Carregando inventário…"));
+  const bars = h("input", { type: "number", min: "50", max: "20000", step: "50", value: String(context.bars || 500), "aria-label": "Barras da janela", style: "width:90px" });
+  const title = h("input", { type: "text", placeholder: "Título do estudo (opcional)", "aria-label": "Título do estudo", style: "min-width:240px" });
+  const runButton = h("button", { class: "primary", onclick: () => compute() }, "Calcular estudo");
+  const stopButton = h("button", { onclick: () => stop(), disabled: true }, "Interromper");
+  const saveButton = h("button", { onclick: () => save(false), disabled: true }, "Salvar estudo");
+  const reviseButton = h("button", { onclick: () => save(true), disabled: true, title: "Grava o resultado atual como nova revisão do estudo aberto" }, "Salvar como revisão");
+  const verifyButton = h("button", { onclick: () => verify(), disabled: true, title: "Recalcula pelo serviço canônico com os mesmos snapshots, indicadores e corte e compara" }, "Conferir com o serviço canônico");
+  const exportLink = h("a", { class: "btn", hidden: true, download: "" }, "Exportar JSON (analyze --out)");
+  const progress = h("p", { class: "chart-meta", role: "status", "aria-live": "polite" });
+  const seriesInfo = h("div", { class: "seal", "aria-label": "Série selecionada" });
+  const featureList = h("div", { class: "ind-list" });
+  const chartBox = h("div", { class: "chart-box", role: "img", "aria-label": "Gráfico do estudo" });
+  const chartMsg = h("div", { class: "empty chart-msg", hidden: true });
+  chartBox.append(chartMsg);
+  const chartMeta = h("p", { class: "chart-meta" });
+  const banner = h("div");
+  const identity = h("div");
+  const channelsBox = h("div");
+  const savedBox = h("div");
+  const revisionsBox = h("div");
+  const verifyBox = h("div");
+
+  clear(container,
+    h("section", { class: "card", "aria-label": "Analisar" },
+      h("h2", {}, "Analisar · estudo persistido", h("span", { class: "right" }, "laboratory.service · mesmo cálculo do MT5 Extração, CLI e SDK")),
+      h("div", { class: "toolbar" }, series, h("label", { class: "chip" }, "Barras", bars), runButton, stopButton),
+      seriesInfo, progress,
+      h("div", { class: "chart-layout section" },
+        h("div", {}, chartBox, chartMeta),
+        h("div", { class: "grid" }, card("Indicadores do Laboratório", h("p", { class: "hint muted" }, "Registro Python: fórmula, versão, unidade e aquecimento por indicador. Até 8."), featureList))),
+      banner,
+      h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink),
+      verifyBox, identity, channelsBox, revisionsBox),
+    h("section", { class: "card section", "aria-label": "Estudos salvos" }, h("h2", {}, "Estudos salvos nesta base"), savedBox));
+
+  let inventory = [];
+  let catalog = null;
+  const selected = new Set(context.features || []);
+  let seq = 0;                 // toda ação assíncrona leva um número; respostas de ações antigas são descartadas
+  let job = null;              // trabalho em execução {job_id}
+  let lastJob = null;          // último trabalho concluído (o que "Salvar" grava)
+  let opened = null;           // estudo aberto {study_id, revision, report}
+  let chart = null;
+  let lines = [];
+  let candles = null;
+  let preview = null;
+  let timer = null;
+
+  // --- seleção ---------------------------------------------------------------------------------------
+  const current = () => {
+    const [symbol, timeframe] = (series.value || "|").split("|");
+    return inventory.find((r) => r.symbol === symbol && r.timeframe_name === timeframe) || null;
+  };
+  function describeSeries(row, basis) {
+    if (!row) { clear(seriesInfo); return; }
+    clear(seriesInfo,
+      h("span", {}, `${row.symbol} · ${row.timeframe_name} (${row.timeframe})`),
+      h("span", {}, `${fmt.int(row.rows)} barras gravadas`),
+      h("span", {}, `${fmt.dateTime(row.start)} → ${fmt.dateTime(row.end)}`),
+      h("span", {}, `fonte: base local · tabela ${row.table}`),
+      h("span", {}, `relógio: ${basis === "utc" ? "UTC" : "servidor (broker)"}`));
+  }
+  function onSeriesChange() {
+    const row = current();
+    if (!row) return;
+    writePref({ symbol: row.symbol, timeframe: row.timeframe_name });
+    describeSeries(row, inventory.basis);
+    abandon("Série trocada: o cálculo anterior foi interrompido e o resultado dele não será mostrado.");
+    drawPreview(row);
+  }
+  series.addEventListener("change", onSeriesChange);
+  bars.addEventListener("change", () => writePref({ bars: Number(bars.value) }));
+
+  function renderFeatures() {
+    clear(featureList, catalog.indicators.map((ind) => h("label", { title: `${ind.id} · ${ind.formula} · unidade ${ind.unit} · v${ind.algorithm_version} · aquecimento ${ind.warmup} ${ind.warmup_unit}` },
+      h("input", { type: "checkbox", checked: selected.has(ind.id), onchange: (e) => {
+        if (e.target.checked) selected.add(ind.id); else selected.delete(ind.id);
+        writePref({ features: [...selected] });
+      } }),
+      `${ind.name}`, h("span", { class: "muted" }, ` v${ind.algorithm_version} · aq. ${ind.warmup}`))));
+  }
+
+  // --- gráfico -------------------------------------------------------------------------------------------
+  function colors() { return { bg: cssVar("surface"), ink: cssVar("ink2"), grid: cssVar("grid"), border: cssVar("border"), up: cssVar("up"), down: cssVar("down") }; }
+  function ensureChart() {
+    if (chart) return;
+    const c = colors();
+    chart = window.LightweightCharts.createChart(chartBox, {
+      autoSize: true, crosshair: { mode: 0 },
+      layout: { background: { color: c.bg }, textColor: c.ink, fontFamily: getComputedStyle(document.body).fontFamily, panes: { separatorColor: c.border } },
+      grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
+      rightPriceScale: { borderColor: c.border }, timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false },
+    });
+    candles = chart.addSeries(window.LightweightCharts.CandlestickSeries, { upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down });
+  }
+  function resetLines() {
+    for (const s of lines) chart.removeSeries(s);
+    lines = [];
+    while (chart.panes().length > 1) chart.removePane(chart.panes().length - 1);
+  }
+  function message(text) { chartMsg.textContent = text || ""; chartMsg.hidden = !text; }
+
+  // Ao escolher a série, o gráfico abre no mesmo contexto com as barras da base (leitura; nada é congelado).
+  async function drawPreview(row) {
+    const mine = ++seq;
+    if (preview) preview.abort();
+    preview = new AbortController();
+    chartMeta.textContent = "Carregando barras da base…";
+    try {
+      const params = new URLSearchParams({ symbol: row.symbol, timeframe: row.timeframe_name, count: String(Math.min(5000, Number(bars.value) || 500)), source: "base" });
+      const data = await api(`/api/chart/bars?${params}`, { signal: preview.signal });
+      if (mine !== seq) return;
+      ensureChart(); resetLines(); message("");
+      candles.setData(data.bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
+      chart.timeScale().fitContent();
+      chartMeta.textContent = `Prévia: ${data.symbol} · ${data.timeframe} · ${data.bars.length} barras da base · eixo: abertura no relógio ${data.clock}. Nada foi congelado; calcule para criar o estudo.`;
+      chartBox.dataset.loaded = `preview|${data.symbol}|${data.timeframe}`;
+    } catch (error) {
+      if (mine !== seq || error.name === "AbortError") return;
+      if (chart) { candles.setData([]); resetLines(); }
+      chartMeta.textContent = "";
+      message(error.message);
+    }
+  }
+
+  function drawReport(report, label) {
+    ensureChart(); resetLines(); message("");
+    const L = window.LightweightCharts;
+    const times = report.times.map(epoch);
+    candles.setData(report.prices.map(([open, high, low, close], i) => (open === null ? { time: times[i] } : { time: times[i], open, high, low, close })));
+    let pane = 0;
+    report.channels.forEach((ch, i) => {
+      const overlay = ch.unit === "price_units";
+      const s = chart.addSeries(L.LineSeries, { color: cssVar(COLORS[i % COLORS.length]), lineWidth: 1.5, title: ch.name, priceLineVisible: false, lastValueVisible: true }, overlay ? 0 : ++pane);
+      // Valor nulo vira lacuna (sem linha contínua sobre aquecimento ou falta de dado).
+      s.setData(ch.values.map((v, k) => (v === null ? { time: times[k] } : { time: times[k], value: v })));
+      lines.push(s);
+    });
+    chart.timeScale().fitContent();
+    const pop = report.populations[0];
+    chartMeta.textContent = `${label}: ${report.symbol} · ${report.grid_timeframe} · ${report.times.length} barras fechadas até o corte · eixo: fechamento nominal em UTC (relógio da base ${pop.clock.storage_basis}, offset ${pop.clock.broker_utc_offset_hours} h).`;
+    chartBox.dataset.loaded = `study|${report.analysis_id}`;
+  }
+
+  // --- estado por barra: da contagem WARMUP do registro, dos nulos e do corte -------------------------------
+  function strip(ch) {
+    const warm = (ch.states && ch.states.WARMUP) || 0;
+    const kinds = ch.values.map((v, i) => (!ch.eligibility.eligible ? "inelegivel" : i < warm && v === null ? "aquecimento" : v === null ? "sem_dado" : "confirmado"));
+    const runs = [];
+    for (const kind of kinds) { const last = runs[runs.length - 1]; if (last && last.kind === kind) last.n += 1; else runs.push({ kind, n: 1 }); }
+    const fill = { confirmado: "good", aquecimento: "warn", sem_dado: "bad", inelegivel: "muted" };
+    return h("div", { class: "state-strip", role: "img", "aria-label": runs.map((r) => `${r.kind} ${r.n}`).join(", ") },
+      runs.map((r) => h("span", { title: `${r.kind.replace("_", " ")}: ${r.n} barra(s)`, style: `flex:${r.n};background:var(--${fill[r.kind]})` })));
+  }
+
+  let lastRender = null;
+  function renderResult(report, extra = {}) {
+    lastRender = [report, extra];
+    const pop = report.populations[0];
+    const quality = pop.quality && pop.quality.capabilities ? Object.entries(pop.quality.capabilities).map(([k, v]) => `${k}: ${v.state}`) : [];
+    const forming = pop.selected_rows - pop.closed_rows;
+    clear(identity, h("h3", {}, "Identidade e fonte"), h("dl", { class: "kv" },
+      h("dt", {}, "analysis_id"), h("dd", { class: "mono" }, report.analysis_id),
+      extra.study ? [h("dt", {}, "Estudo"), h("dd", {}, `${extra.study.title} · ${extra.study.study_id} · revisão ${extra.study.revision} · salvo ${fmt.dateTime(extra.study.created_at)}`)] : [],
+      h("dt", {}, "Produtor"), h("dd", {}, `laboratory.service.analyze · laboratório v${report.laboratory_version} · fórmulas ${short(report.formula_source_sha256)}`),
+      h("dt", {}, "Snapshot (store)"), h("dd", { class: "mono" }, report.selection.manifests.join(", ")),
+      h("dt", {}, "Corte (as_of)"), h("dd", {}, report.selection.as_of),
+      h("dt", {}, "Janela congelada"), h("dd", {}, `${pop.first_open_utc} → ${pop.last_close_utc} (UTC) · ${pop.closed_rows} barras fechadas` + (forming > 0 ? ` · ${forming} barra(s) depois do corte ou em formação excluída(s)` : "")),
+      extra.window ? [h("dt", {}, "Pedido"), h("dd", {}, `${extra.window.requested_bars} barras de ${fmt.int(extra.window.series_rows)} gravadas · ${extra.window.start} → ${extra.window.end} (relógio da base)` + (extra.window.reduced ? " · série menor que o pedido: janela reduzida ao histórico inteiro" : ""))] : [],
+      h("dt", {}, "Fonte"), h("dd", {}, `${pop.source.provider} · namespace ${pop.source.namespace} · servidor ${pop.source.server || "não declarado"} (${pop.source.server_status || "—"}) · ${pop.source.derivation}`),
+      h("dt", {}, "Relógio"), h("dd", {}, `gravação ${pop.clock.storage_basis} · offset ${pop.clock.broker_utc_offset_hours} h (${pop.clock.offset_state})`),
+      h("dt", {}, "Qualidade da fonte"), h("dd", {}, quality.join(" · ") || "—"),
+      h("dt", {}, "Qualificação"), h("dd", {}, "Exploratório: disponibilidade histórica não comprovada, observações não independentes, sem aceite operacional.")));
+    const columns = [
+      { label: "Canal", value: (c) => c.name }, { label: "Parâmetros", value: (c) => Object.entries(c.parameters).map(([k, v]) => `${k}=${v}`).join(", ") },
+      { label: "Unidade", value: (c) => c.unit }, { label: "Versão", value: (c) => c.algorithm_version },
+      { label: "Aquec.", num: true, value: (c) => fmt.int(c.warmup) },
+      { label: "Estados", value: (c) => Object.entries(c.states).map(([k, v]) => `${k} ${v}`).join(", ") },
+      { label: "Valores", num: true, value: (c) => `${fmt.int(c.available)}/${fmt.int(c.total)}` }, { label: "Cobertura", num: true, value: (c) => fmt.pct(c.coverage) },
+      { label: "Elegibilidade", value: (c) => `${c.eligibility.status}${c.eligibility.eligible ? "" : " (inelegível)"}` },
+      { label: "Estado por barra", value: (c) => strip(c) },
+      { label: "Diagnóstico", wrap: true, value: (c) => (c.diagnosis ? `${c.diagnosis.message} ${c.diagnosis.action}` : "—") },
+    ];
+    clear(channelsBox, h("h3", { class: "section" }, "Canais"),
+      h("p", { class: "hint muted" }, "Faixa por barra: verde = valor confirmado (barra fechada até o corte), amarelo = aquecimento do indicador, vermelho = falta de dado, cinza = série inelegível. Barras depois do corte não entram no estudo."),
+      table(columns, report.channels));
+    drawReport(report, extra.study ? `Estudo ${extra.study.study_id} r${extra.study.revision}` : "Resultado calculado (não salvo)");
+  }
+
+  function setButtons() {
+    const running = Boolean(job);
+    runButton.disabled = running; stopButton.disabled = !running;
+    saveButton.disabled = running || !lastJob;
+    reviseButton.disabled = running || !lastJob || !opened || !opened.study_id;
+    verifyButton.disabled = running || !opened || !opened.report;
+    exportLink.hidden = !opened || !opened.report;
+    if (opened && opened.report) exportLink.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.json?revision=${opened.revision}`;
+  }
+
+  // --- cálculo -------------------------------------------------------------------------------------------
+  function abandon(note) {
+    seq += 1;
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (job) { api(`/api/studies/jobs/${job.job_id}`, { method: "DELETE" }).catch(() => {}); job = null; if (note) progress.textContent = note; }
+    setButtons();
+  }
+
+  async function compute() {
+    const row = current();
+    if (!row) { progress.textContent = "Escolha uma série gravada."; return; }
+    if (!selected.size) { progress.textContent = "Escolha ao menos um indicador."; return; }
+    abandon();
+    const mine = seq;
+    const body = { symbol: row.symbol, timeframe: row.timeframe_name, bars: Number(bars.value), features: [...selected] };
+    progress.textContent = "Enviando o pedido…";
+    try {
+      const created = await api("/api/studies/jobs", { method: "POST", body });
+      if (mine !== seq) { api(`/api/studies/jobs/${created.job_id}`, { method: "DELETE" }).catch(() => {}); return; }
+      job = created;
+      setButtons();
+      poll(mine, performance.now());
+    } catch (error) { if (mine === seq) { progress.textContent = `Pedido recusado: ${error.message}`; job = null; setButtons(); } }
+  }
+
+  async function poll(mine, started) {
+    if (mine !== seq || !job) return;
+    try {
+      const state = await api(`/api/studies/jobs/${job.job_id}`);
+      if (mine !== seq) return;
+      const elapsed = ((performance.now() - started) / 1000).toFixed(1);
+      if (state.state === "na_fila" || state.state === "executando") {
+        progress.textContent = `Calculando ${state.request.symbol} ${state.request.timeframe}: ${JOB_STAGE[state.stage] || state.stage} · ${elapsed} s`;
+        timer = setTimeout(() => poll(mine, started), 200);
+        return;
+      }
+      job = null;
+      if (state.state !== "concluido") {
+        progress.textContent = state.state === "cancelado" ? "Cálculo interrompido; nada foi gravado como estudo." : `Estudo não calculado (${state.error.state}): ${state.error.message}`;
+        setButtons();
+        return;
+      }
+      const full = await api(`/api/studies/jobs/${state.job_id}?report=true`);
+      if (mine !== seq) return;
+      lastJob = full;
+      progress.textContent = `Calculado em ${full.elapsed_s} s no servidor · analysis_id ${short(full.analysis_id)} · ainda não salvo.`;
+      clear(banner, h("div", { class: "notice info" }, "Resultado calculado e ainda não salvo. Salve para reabrir depois com a mesma identidade."));
+      clear(verifyBox); clear(revisionsBox);
+      renderResult(full.report, { window: full.window });
+      setButtons();
+    } catch (error) {
+      if (mine !== seq) return;
+      job = null; progress.textContent = `Acompanhamento falhou: ${error.message}`; setButtons();
+    }
+  }
+
+  function stop() { abandon("Cálculo interrompido a pedido; nada foi gravado como estudo."); }
+
+  // --- persistência --------------------------------------------------------------------------------------
+  async function save(asRevision) {
+    if (!lastJob) return;
+    const body = { job_id: lastJob.job_id, title: title.value };
+    if (asRevision && opened) body.study_id = opened.study_id;
+    try {
+      const result = await api("/api/studies", { method: "POST", body });
+      toast(result.message);
+      await reopen(result.study_id, result.revision);
+      loadSaved();
+    } catch (error) { toast(`Não salvo: ${error.message}`, "bad"); }
+  }
+
+  async function reopen(studyId, revision) {
+    abandon();
+    const mine = seq;
+    progress.textContent = "Reabrindo o estudo gravado…";
+    try {
+      const data = await api(`/api/studies/${encodeURIComponent(studyId)}${revision ? `?revision=${revision}` : ""}`);
+      if (mine !== seq) return;
+      localStorage.setItem(OPEN, JSON.stringify({ study_id: data.study_id, revision: data.revision }));
+      opened = { study_id: data.study_id, revision: data.revision, report: data.report };
+      lastJob = null;                          // um resultado não salvo de outra seleção não vira revisão deste estudo
+      const [kind, text] = STATUS[data.status] || ["", data.status];
+      clear(banner, h("div", { class: `notice ${kind}`, role: "status", dataset: { status: data.status } },
+        h("strong", {}, `Estado: ${data.status.replace(/_/g, " ")}. `), text,
+        h("ul", {}, data.checks.map((c) => h("li", {}, `${c.check}${c.manifest_id ? " " + short(c.manifest_id) : ""}: ${c.state} — ${c.message}`)))));
+      clear(revisionsBox, h("h3", { class: "section" }, "Revisões"), table([
+        { label: "Rev.", num: true, value: (r) => r.revision }, { label: "analysis_id", value: (r) => short(r.analysis_id) },
+        { label: "Indicadores", value: (r) => r.request.features.join(", ") }, { label: "Barras", num: true, value: (r) => r.request.bars },
+        { label: "Corte", value: (r) => r.request.as_of }, { label: "Salvo", value: (r) => fmt.dateTime(r.created_at) },
+        { label: "", value: (r) => (r.revision === data.revision ? h("strong", {}, "aberta") : h("button", { class: "link", onclick: () => reopen(data.study_id, r.revision) }, "Abrir")) },
+      ], data.revisions));
+      clear(verifyBox);
+      title.value = data.title;
+      if (data.report) {
+        const row = inventory.find((r) => r.symbol === data.report.symbol && r.timeframe_name === data.report.grid_timeframe);
+        if (row) { series.value = `${row.symbol}|${row.timeframe_name}`; describeSeries(row, inventory.basis); }
+        selected.clear(); data.request.features.forEach((f) => selected.add(f)); bars.value = String(data.request.bars);
+        if (catalog) renderFeatures();
+        renderResult(data.report, { study: { ...data, revision: data.revision }, window: data.request.window });
+        progress.textContent = `Estudo ${data.study_id} revisão ${data.revision} reaberto sem recalcular · analysis_id ${short(data.report.analysis_id)}.`;
+      } else {
+        clear(identity); clear(channelsBox);
+        if (chart) { candles.setData([]); resetLines(); }
+        message("Relatório incompatível: nada a desenhar.");
+        progress.textContent = "";
+      }
+      setButtons();
+    } catch (error) {
+      if (mine !== seq) return;
+      localStorage.removeItem(OPEN);
+      progress.textContent = `Estudo não reaberto: ${error.message}`;
+    }
+  }
+
+  async function verify() {
+    if (!opened) return;
+    const mine = seq;
+    clear(verifyBox, h("p", { class: "muted" }, "Recalculando pelo serviço canônico com os mesmos snapshots, indicadores e corte…"));
+    verifyButton.disabled = true;
+    try {
+      const v = await api(`/api/studies/${encodeURIComponent(opened.study_id)}/verify?revision=${opened.revision}`, { method: "POST", body: {} });
+      if (mine !== seq) return;
+      clear(verifyBox, h("div", { class: `notice ${v.match ? "info" : "bad"}`, role: "status", dataset: { match: String(v.match) } },
+        h("strong", {}, v.match ? "Igual ao serviço canônico. " : "DIVERGENTE do serviço canônico. "),
+        `${v.producer} · gravado ${short(v.stored_analysis_id)} × recalculado ${short(v.recomputed_analysis_id)} · ${v.elapsed_s} s · ${v.checked_at}`,
+        v.match ? null : h("p", {}, `Campos diferentes: ${v.differing_keys.join(", ")}`),
+        h("ul", {}, v.channels.map((c) => h("li", {}, `${c.id}: valores ${c.values_equal ? "iguais" : "diferentes"} (${c.available}/${c.total})`)))));
+    } catch (error) { if (mine === seq) clear(verifyBox, errorBox(error)); }
+    setButtons();
+  }
+
+  function loadSaved() {
+    api("/api/studies").then((data) => {
+      if (!data.available) { clear(savedBox, h("div", { class: "notice" }, data.message || "Base indisponível.")); return; }
+      clear(savedBox, table([
+        { label: "Título", value: (r) => r.title }, { label: "Ativo", value: (r) => r.symbol }, { label: "TF", value: (r) => r.timeframe },
+        { label: "Revisões", num: true, value: (r) => r.revisions }, { label: "analysis_id", value: (r) => short(r.analysis_id) },
+        { label: "Atualizado", value: (r) => fmt.dateTime(r.updated_at) },
+        { label: "", value: (r) => h("button", { class: "link", "aria-label": `Reabrir ${r.title}`, onclick: () => reopen(r.study_id) }, "Reabrir") },
+      ], data.items, { empty: "Nenhum estudo salvo ainda." }));
+    }).catch((e) => clear(savedBox, errorBox(e)));
+  }
+
+  // --- início --------------------------------------------------------------------------------------------
+  setButtons();
+  Promise.all([api("/api/data/inventory"), api("/api/studies/catalog")]).then(([inv, cat]) => {
+    catalog = cat;
+    if (!selected.size) cat.default_features.slice(0, 2).forEach((f) => selected.add(f));
+    for (const id of [...selected]) if (!cat.indicators.find((i) => i.id === id)) selected.delete(id);
+    renderFeatures();
+    if (!inv.available) { clear(series, h("option", { value: "" }, "Base indisponível")); message(inv.message || "Base indisponível."); return; }
+    inventory = inv.items.filter((r) => r.timeframe_name);
+    inventory.basis = inv.time_basis;
+    clear(series, inventory.length ? inventory.map((r) => h("option", { value: `${r.symbol}|${r.timeframe_name}` }, `${r.symbol} · ${r.timeframe_name} · ${fmt.int(r.rows)} barras`)) : h("option", { value: "" }, "Nenhuma série gravada"));
+    if (!inventory.length) { message("Sem séries na base: extraia dados no MT5 Extração e volte."); return; }
+    const want = inventory.find((r) => r.symbol === context.symbol && r.timeframe_name === context.timeframe);
+    if (context.symbol && !want) progress.textContent = `A série lembrada (${context.symbol} ${context.timeframe}) não está mais na base; escolha outra.`;
+    if (want) series.value = `${want.symbol}|${want.timeframe_name}`;
+    describeSeries(current(), inv.time_basis);
+    const remembered = (() => { try { return JSON.parse(localStorage.getItem(OPEN) || "null"); } catch { return null; } })();
+    if (remembered && !fromData) reopen(remembered.study_id, remembered.revision);
+    else drawPreview(current());
+  }).catch((e) => container.prepend(errorBox(e)));
+  loadSaved();
+
+  const onTheme = () => { if (lastRender) renderResult(...lastRender); };
+  document.addEventListener("mt5p:theme", onTheme);
+  return () => { abandon(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (chart) chart.remove(); };
+}

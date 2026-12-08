@@ -1,5 +1,28 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — estudo do Laboratório persistido e verificável (PR442), 08/12/2026
+
+[PR442](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/442), **rascunho** com base em `tarefa/mt5-plus-leitura` (PR441, que continua rascunho para `master`). Branch `tarefa/mt5-plus-estudo-persistido`, código `2caf42b4f3312c1ca365a28b4718f4a69424dd77` sobre `3c759a7`; o commit seguinte só acrescenta matriz, especificação (§18.2.1b), este registro e o teste PostgreSQL. Sem negociação.
+
+O que funciona: Dados › **Estudar no Laboratório** abre Laboratório › **Analisar** com a série (ativo, TF, barras, início/fim, tabela, relógio) e o gráfico da base no mesmo contexto. **Calcular estudo** congela as últimas N barras (`laboratory.service.capture_selection`) e roda `service.analyze`, o mesmo cálculo do Tk, da CLI e do SDK. A tela mostra etapa, **Interromper**, parâmetros, versão, aquecimento, fonte, qualidade e estado por barra. **Salvar** grava em `_mt5p_studies` (aditiva) o relatório igual ao de `analyze --out`. **Reabrir** traz estado explícito: íntegro, fonte ampliada/revisada/removida, fórmulas alteradas, incompatível. **Conferir** recalcula pelo serviço canônico. **Exportar JSON** devolve o arquivo da CLI. Resultado diferente no mesmo estudo vira revisão nova.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-2caf42b4f331` (retornos `plus-ab8414240adb` e `plus-7cb1e55b8b28` preservados). Fluxo: Dados → Estudar no Laboratório → Calcular → Salvar → recarregar → Conferir.
+
+Evidência: 117 testes focados no Jupiter. O QA pelo `run.sh --plus` da release, com `config.ini` e SQLite sintéticos privados e terminal ausente, cobriu:
+- estudo `est_6db543a97eeab95f` (QAWIN M5, 500 barras, RSI 14 + ATR/close 14), calculado em 0,44 s no servidor;
+- reaberto após recarregar e após encerrar e relançar a API, com `fonte_ampliada` ao gravar 6 barras novas;
+- Conferir igual;
+- relatório exportado byte a byte igual a `laboratory analyze --out` com o mesmo manifesto `906c1d6c…` e corte `2026-12-08T16:19:33+00:00` (`analysis_id` `e181088915e8…`);
+- QACURTO com cobertura insuficiente, série lembrada ausente, troca rápida e Interromper.
+
+Doctor offline: 16 OK/2 avisos/0 falhas. Matriz: 11/538 verdes (+8: Analisar do inventário ×2, Congelar e analisar, Cancelar análise ×2, Exportar JSON, `laboratory freeze`, `laboratory analyze`). CI do PR442: consultar por SHA; só declarar aprovado com o resultado do SHA da ponta.
+
+Pendências: tempo de quadro p95/p99 e clique até pixel (o painel do navegador ficou oculto no QA, então `requestAnimationFrame` foi estrangulado e o número não vale); PostgreSQL local (o teste novo roda no job PG do CI); Windows físico; terminal real; benchmark. Escopo do Analisar no Plus: uma série/TF e indicadores do registro. Vários TFs, estratégias, fatos persistidos, vínculos, notas e regiões (LAB-08) e "Abrir análise…" de arquivo seguem no MT5 Extração. `docs/PLANO_DE_TRABALHO.md` e `docs/ROADMAP.md` desta branch ainda não têm entrada do MT5 Plus; o checkout compartilhado tem edições locais da outra tarefa nesses arquivos.
+
+Checkout compartilhado: continua em `tarefa/pilar-operacional-evidencia-presets`/`831f8ba` com o WIP da outra tarefa intacto. Este incremento usou snapshot limpo exportado de `3c759a7` fora do repositório e índice Git isolado, sem troca de branch. Registro central: `tarefa/mt5-plus-estudo-persistido` acrescentada a `review_branches`.
+
+Próximo incremento: Analisar com vários TFs e uma estratégia (mesmo `service.analyze`), notas/regiões do estudo (LAB-08, `laboratory/annotations.Study` amarrado ao `analysis_id`) e "Abrir análise…" de arquivo, com tempo de quadro medido em navegador visível.
+
 ## MT5 Plus — prévia sem negociação (PR441), 08/12/2026
 
 [PR441](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/441), **rascunho** para `master`, branch `tarefa/mt5-plus-leitura` sobre `eff10e3` (merge da especificação, PR440). Código revisado na ponta `ab8414240adba2b04a978b7775e40cf24907c21a`; este registro é um commit só de documentação sobre ela. Escopo sem negociação: nenhuma rota envia, altera ou cancela ordens; a sincronização grava deals em `_mt5p_account_deals`. Boleta, executor, controle de robôs e conta real ficam para etapas próprias. Registro detalhado: §18.2.1 e §18.2.1a de `docs/propostas/MT5_PLUS_ESPECIFICACAO.md`.

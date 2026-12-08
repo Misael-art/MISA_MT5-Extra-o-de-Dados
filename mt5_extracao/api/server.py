@@ -1,8 +1,9 @@
 """Aplicação FastAPI do MT5 Plus: rotas de leitura, sessão e WebSocket por tópicos (§9.2, §13.4, §18.1.3).
 
-Sem negociação nesta entrega. As únicas rotas POST são: trocar a chave da sessão por cookie, sincronizar os
-fatos da conta na base (`_mt5p_account_deals`, aditiva), conectar ao terminal (confirmação explícita, HTTP 428)
-e encerrar a própria API. Nenhuma rota toca ordens, posições ou robôs.
+Sem negociação nesta entrega. As únicas rotas de escrita são: trocar a chave da sessão por cookie, sincronizar os
+fatos da conta na base (`_mt5p_account_deals`, aditiva), calcular, interromper, salvar e conferir estudos do
+Laboratório (`_mt5p_studies`, aditiva; snapshots no store existente), conectar ao terminal (confirmação explícita,
+HTTP 428) e encerrar a própria API. Nenhuma rota toca ordens, posições ou robôs.
 """
 from __future__ import annotations
 
@@ -234,6 +235,122 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         data = projection.calendar(projection.operations(facts["deals"]))
         data["account"] = facts["account"]
         return data
+
+    # --- estudos persistidos (Laboratório · Analisar) ----------------------------------------------------
+
+    from mt5_extracao.api import studies as studies_mod
+    jobs = studies_mod.Jobs()
+    app.state.study_jobs = jobs
+
+    def _study_error(error):
+        return JSONResponse(error.payload(), status_code=error.status)
+
+    @app.get("/api/studies/catalog")
+    def study_catalog():
+        return ctx.cached("study_catalog", 300, studies_mod.catalog)
+
+    @app.post("/api/studies/jobs")
+    async def study_submit(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        try:
+            parsed = studies_mod.validate_request(body)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        job = jobs.submit(ctx, parsed)
+        ctx.events.add("estudo", f"Cálculo pedido: {parsed['symbol']} {parsed['timeframe']} "
+                                 f"({len(parsed['features'])} indicador(es), {parsed['bars']} barras).")
+        return JSONResponse(job, status_code=202)
+
+    @app.get("/api/studies/jobs/{job_id}")
+    def study_job(job_id: str, report: bool = False):
+        job = jobs.get(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente",
+                                 "message": "Cálculo não encontrado (a prévia foi reiniciada?)."}, status_code=404)
+        return studies_mod.Jobs.public(job, full=report)
+
+    @app.delete("/api/studies/jobs/{job_id}")
+    def study_job_drop(job_id: str):
+        job = jobs.cancel(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Cálculo não encontrado."},
+                                status_code=404)
+        return studies_mod.Jobs.public(job)
+
+    @app.get("/api/studies")
+    def study_list():
+        db = ctx.db
+        if db is None:
+            return {"available": False, "message": ctx.db_error, "items": []}
+        return {"available": True, "items": studies_mod.listing(db.engine)}
+
+    @app.post("/api/studies")
+    async def study_save(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        job = jobs.get(str(body.get("job_id", "")))
+        if job is None or job["state"] != "concluido":
+            return JSONResponse({"ok": False, "state": "sem_resultado",
+                                 "message": "Calcule o estudo antes de salvar; só resultados concluídos são gravados."},
+                                status_code=409)
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        study_id = body.get("study_id") or None
+        title = body.get("title") if isinstance(body.get("title"), str) else ""
+        try:
+            result = await run_in_threadpool(studies_mod.save, db.engine, job["result"], title=title,
+                                             study_id=str(study_id) if study_id else None)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("estudo", f"{result['message']} ({result['study_id']} · {result['analysis_id'][:12]}).")
+        return result
+
+    @app.get("/api/studies/{study_id}")
+    async def study_open(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            return await run_in_threadpool(studies_mod.reopen, db, study_id, revision)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
+    @app.get("/api/studies/{study_id}/report.json")
+    def study_report(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            row = studies_mod.load(db.engine, study_id, revision)["row"]
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        name = f"laboratorio-{row['analysis_id'][:12]}.json"
+        return Response(row["report_json"], media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.post("/api/studies/{study_id}/verify")
+    async def study_verify(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            result = await run_in_threadpool(studies_mod.verify, db, study_id, revision)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        except ValueError as error:
+            return JSONResponse({"ok": False, "state": "recusado_pelo_laboratorio", "message": str(error)},
+                                status_code=422)
+        ctx.events.add("estudo", f"Conferência {study_id} r{result['revision']}: "
+                                 f"{'igual' if result['match'] else 'DIVERGENTE'} ao serviço canônico.",
+                       "INFO" if result["match"] else "WARNING")
+        return result
 
     # --- encerrar ---------------------------------------------------------------------------------------
 

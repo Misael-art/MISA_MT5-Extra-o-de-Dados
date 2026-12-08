@@ -1,14 +1,18 @@
-// Laboratório (§11.7, §7): manifesto federado de capacidades em leitura; os quatro percursos chegam na F9.
+// Laboratório (§11.7, §7): Analisar com estudo persistido (laboratory.service) e manifesto federado de capacidades.
+// Compor, Validar e comparar e Qualificar seguem no MT5 Extração até os próximos incrementos (F9).
 import { api, clear, errorBox, h, soonCard, table, viewHeader } from "../core.js";
+import { renderStudy } from "./study.js";
 
 export function render(main) {
   const body = h("div");
   const family = h("select", { "aria-label": "Família" }, h("option", { value: "" }, "Todas as famílias"));
   const stage = h("select", { "aria-label": "Estágio" }, h("option", { value: "" }, "Todos os estágios"));
   const search = h("input", { type: "search", placeholder: "Buscar método…", "aria-label": "Buscar método" });
-  clear(main, viewHeader("Laboratório", "Capacidades do projeto lidas dos registros existentes (perfil do Expert, composição nativa, re-simulação, indicadores e estratégias). O estágio só sobe com evidência; métodos de estudo ficam presos em Pesquisa."),
-    h("div", { class: "grid two" },
-      soonCard("Analisar · Compor · Validar e comparar · Qualificar", "Os quatro percursos do Laboratório (§18.1.8) com os mesmos dados, filtros e resultados do app atual.", "F9"),
+  const studyBox = h("div");
+  clear(main, viewHeader("Laboratório", "Analisar: escolha uma série gravada, calcule pelo mesmo serviço do MT5 Extração, salve o estudo e reabra-o com a identidade original. Abaixo, as capacidades lidas dos registros existentes; o estágio só sobe com evidência."),
+    studyBox,
+    h("div", { class: "grid two section" },
+      soonCard("Compor · Validar e comparar · Qualificar", "Os outros três percursos do Laboratório (§18.1.8) com os mesmos dados, filtros e resultados do app atual. Hoje seguem no MT5 Extração.", "F9"),
       soonCard("Formulários gerados pelo manifesto", "Configurador guiado (LAB-09) com grupos, unidades, faixas, conflitos e comparação de revisão (MP-EXT-03).", "F6/F9")),
     h("h2", { class: "section" }, "Manifesto de capacidades"),
     h("div", { class: "toolbar" }, search, family, stage), body);
@@ -37,10 +41,12 @@ export function render(main) {
   [family, stage].forEach((el) => el.addEventListener("change", draw));
   search.addEventListener("input", draw);
   clear(body, h("p", { class: "muted" }, "Carregando manifesto…"));
+  const stopStudy = renderStudy(studyBox);
   api("/api/capabilities").then((manifest) => {
     data = manifest;
     for (const [key, label] of Object.entries(data.families)) family.append(h("option", { value: key }, label));
     for (const s of data.stages) stage.append(h("option", { value: s }, s));
     draw();
   }).catch((e) => clear(body, errorBox(e)));
+  return stopStudy;
 }
