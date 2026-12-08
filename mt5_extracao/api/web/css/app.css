@@ -110,6 +110,8 @@ tbody tr:hover { background: var(--select); }
 @media (max-width: 1200px) { .chart-layout { grid-template-columns: 1fr; } }
 .chart-box { height: 560px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); position: relative; }
 .chart-box.small { height: 300px; }
+.chart-msg { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; background: var(--surface); }
+.chart-msg[hidden] { display: none; }
 .chart-meta { color: var(--muted); font-size: var(--fs-small); margin-top: 6px; }
 .ind-list { display: grid; gap: 4px; max-height: 280px; overflow: auto; }
 .ind-list label { display: flex; gap: 6px; align-items: center; font-size: var(--fs-small); }

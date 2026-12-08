@@ -24,9 +24,9 @@ export class ApiError extends Error {
   constructor(status, data) { super((data && (data.error || data.detail)) || `Erro ${status}`); this.status = status; this.data = data; }
 }
 
-export async function api(path, { method = "GET", body } = {}) {
+export async function api(path, { method = "GET", body, signal } = {}) {
   const response = await fetch(path, {
-    method, credentials: "same-origin", cache: "no-store",
+    method, credentials: "same-origin", cache: "no-store", signal,
     headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
