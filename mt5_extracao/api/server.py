@@ -1,0 +1,396 @@
+"""Aplicação FastAPI do MT5 Plus: rotas de leitura, sessão e WebSocket por tópicos (§9.2, §13.4, §18.1.3).
+
+Somente leitura nesta entrega. As únicas rotas POST são: trocar a chave da sessão por cookie, sincronizar os
+fatos da conta na base (`_mt5p_account_deals`, aditiva), conectar ao terminal (confirmação explícita, HTTP 428)
+e encerrar a própria API. Nenhuma rota toca ordens, posições ou robôs.
+"""
+from __future__ import annotations
+
+import asyncio
+import datetime as _dt
+import hashlib
+import json
+import logging
+import time
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from mt5_extracao.api import session as session_mod
+from mt5_extracao.api import topics as topics_mod
+
+log = logging.getLogger(__name__)
+
+WEB_DIR = Path(__file__).with_name("web")
+CONNECT_CONFIRM = ("Conectar pode iniciar a ponte e abrir o terminal MetaTrader 5 no Wine. A conexão é somente "
+                   "leitura: nenhuma ordem é enviada.")
+
+
+class Hub:
+    """Conexões WebSocket ativas e o relógio de ociosidade da API."""
+
+    def __init__(self):
+        self.clients = 0
+        self.last_seen = time.monotonic()
+
+    def enter(self):
+        self.clients += 1
+        self.last_seen = time.monotonic()
+
+    def leave(self):
+        self.clients = max(0, self.clients - 1)
+        self.last_seen = time.monotonic()
+
+    def idle_for(self) -> float:
+        return 0.0 if self.clients else time.monotonic() - self.last_seen
+
+
+def _digest(value) -> str:
+    return hashlib.sha1(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
+    app = FastAPI(title="MT5 Plus", version="0.1.0", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+    hub = Hub()
+    app.state.ctx, app.state.guard, app.state.hub = ctx, guard, hub
+
+    # --- sessão e páginas ------------------------------------------------------------------------------
+
+    @app.get("/entrar", include_in_schema=False)
+    def entry_page():
+        return FileResponse(WEB_DIR / "entrar.html", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/session")
+    async def open_session(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        if not guard.key_ok((body or {}).get("key")):
+            ctx.events.add("sessão", "Chave recusada na abertura da janela.", "WARNING")
+            return JSONResponse({"error": "Chave inválida. Abra o MT5 Plus pelo atalho."}, status_code=403)
+        response = JSONResponse({"ok": True})
+        response.set_cookie(session_mod.COOKIE, guard.key, httponly=True, samesite="strict", path="/")
+        ctx.events.add("sessão", "Janela autenticada.")
+        return response
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-store"})
+
+    app.mount("/assets", StaticFiles(directory=str(WEB_DIR)), name="assets")
+
+    # --- leitura ----------------------------------------------------------------------------------------
+
+    @app.get("/api/health")
+    def health():
+        data = ctx.health()
+        data.update({"ws_clients": hub.clients, "topics": len(topics_mod.TOPICS)})
+        return data
+
+    @app.get("/api/tokens")
+    def tokens():
+        return ctx.tokens()
+
+    @app.get("/api/topics")
+    def topics():
+        return {"topics": topics_mod.catalog(), "classes": list(topics_mod.CLASSES)}
+
+    @app.get("/api/capabilities")
+    def capabilities():
+        from mt5_extracao.capabilities import manifest
+        return ctx.cached("manifest", 300, manifest.build)
+
+    @app.get("/api/parity")
+    def parity():
+        from mt5_extracao.api import parity as parity_mod
+        return ctx.cached("parity", 300, parity_mod.report)
+
+    @app.get("/api/terminal")
+    def terminal():
+        return ctx.gateway.status()
+
+    @app.post("/api/terminal/connect")
+    async def connect(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        if not (body or {}).get("confirm"):
+            return JSONResponse({"error": CONNECT_CONFIRM, "confirm": "connect"}, status_code=428)
+        ctx.events.add("terminal", "Conexão ao terminal solicitada pela janela.")
+        result = await run_in_threadpool(_connect, ctx)
+        ctx.events.add("terminal", "Conectado." if result.get("connected") else
+                       f"Conexão não concluída: {result.get('mode') or result.get('error', '')}",
+                       "INFO" if result.get("connected") else "WARNING")
+        return result
+
+    @app.get("/api/instances")
+    def instances():
+        return {"instances": ctx.instances()}
+
+    @app.get("/api/account")
+    def account():
+        status = ctx.gateway.status()
+        return {"state": status["state"], "message": status["message"], "account": status.get("account")}
+
+    @app.get("/api/positions")
+    def positions():
+        rows = ctx.gateway.positions()
+        return {"available": rows is not None, "items": rows or []}
+
+    @app.get("/api/orders")
+    def orders():
+        rows = ctx.gateway.orders()
+        return {"available": rows is not None, "items": rows or []}
+
+    @app.get("/api/data/inventory")
+    def inventory():
+        return ctx.inventory()
+
+    @app.get("/api/chart/catalog")
+    def chart_catalog():
+        return ctx.chart_catalog()
+
+    @app.get("/api/chart/bars")
+    def chart_bars(symbol: str = Query(..., min_length=1, max_length=64),
+                   timeframe: str = Query("M5", max_length=4), count: int = Query(1000, ge=10, le=5000),
+                   indicators: str = Query("", max_length=2000), source: str = Query("auto")):
+        if source not in ("auto", "terminal", "base"):
+            raise HTTPException(400, "Origem inválida.")
+        ids = [item for item in indicators.split(",") if item][:12]
+        try:
+            return ctx.chart(symbol, timeframe, count, ids, source)
+        except (ValueError, LookupError) as error:
+            raise HTTPException(404 if isinstance(error, LookupError) else 400, str(error))
+
+    @app.get("/api/robots")
+    def robots():
+        return ctx.robots()
+
+    @app.get("/api/activity")
+    def activity(limit: int = Query(300, ge=10, le=2000), level: str = Query("", max_length=10)):
+        return ctx.activity(limit, level)
+
+    @app.get("/api/settings")
+    def settings():
+        return ctx.settings()
+
+    # --- fatos da conta, performance e calendário -------------------------------------------------------
+
+    @app.get("/api/facts/accounts")
+    def fact_accounts():
+        from mt5_extracao.collector import account_facts
+        db = ctx.db
+        if db is None:
+            return {"available": False, "message": ctx.db_error, "accounts": []}
+        return {"available": True, "accounts": account_facts.accounts(db.engine)}
+
+    @app.post("/api/facts/sync")
+    async def facts_sync(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        days = int((body or {}).get("days") or 365)
+        days = max(1, min(days, 3650))
+        result = await run_in_threadpool(_sync_facts, ctx, days)
+        ctx.events.add("fatos da conta", result["message"], "INFO" if result["ok"] else "WARNING")
+        return result
+
+    @app.get("/api/performance")
+    def performance(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
+                    days: int = Query(0, ge=0, le=36500), magic: str = Query("", max_length=400)):
+        facts = _facts_for(ctx, login, server)
+        if "error" in facts:
+            return facts
+        from mt5_extracao.collector import projection
+        ops = projection.operations(facts["deals"])
+        start = int(time.time()) - days * 86400 if days else None
+        magics = {int(m) for m in magic.split(",") if m.strip().lstrip("-").isdigit()} or None
+        data = projection.performance(ops, start=start, magics=magics)
+        data["operations"] = data["operations"][:500]
+        data.update({"account": facts["account"], "deals": len(facts["deals"]),
+                     "cash_flows": projection.cash_flows(facts["deals"])[-50:],
+                     "filters": {"days": days, "magic": sorted(magics) if magics else []},
+                     "magics": sorted({o["magic"] for o in ops})})
+        return data
+
+    @app.get("/api/calendar")
+    def calendar(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128)):
+        facts = _facts_for(ctx, login, server)
+        if "error" in facts:
+            return facts
+        from mt5_extracao.collector import projection
+        data = projection.calendar(projection.operations(facts["deals"]))
+        data["account"] = facts["account"]
+        return data
+
+    # --- encerrar ---------------------------------------------------------------------------------------
+
+    @app.post("/api/shutdown")
+    async def stop(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        if not (body or {}).get("confirm"):
+            return JSONResponse({"error": "Encerrar fecha esta janela do MT5 Plus (o MT5 e os robôs não são "
+                                          "afetados).", "confirm": "shutdown"}, status_code=428)
+        ctx.events.add("sessão", "Encerramento pedido pela janela.")
+        if shutdown is not None:
+            asyncio.get_running_loop().call_later(0.3, shutdown)
+        return {"ok": True}
+
+    # --- WebSocket -------------------------------------------------------------------------------------
+
+    @app.websocket("/api/ws")
+    async def stream(websocket: WebSocket):
+        await websocket.accept()
+        hub.enter()
+        subscriptions = {}           # nome completo -> (Topic, params, último digest, última leitura)
+        activity_seq = 0
+        try:
+            while True:
+                try:
+                    message = await asyncio.wait_for(websocket.receive_json(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    message = None
+                if message is not None:
+                    activity_seq = await _handle(websocket, message, subscriptions, activity_seq)
+                now = time.monotonic()
+                for name, (topic, params, digest, checked) in list(subscriptions.items()):
+                    if topic.topic_class == topics_mod.DURABLE:
+                        items, gap, last = ctx.events.since(activity_seq)
+                        for item in items:
+                            await websocket.send_json({"type": "event", "topic": name, "seq": item["seq"],
+                                                       "class": topic.topic_class, "data": item, "gap": gap})
+                            gap = False
+                        activity_seq = max(activity_seq, last)
+                        continue
+                    if now - checked < topic.interval_s:
+                        continue
+                    data = await run_in_threadpool(_topic_state, ctx, hub, topic.name, params)
+                    new = _digest(data)
+                    subscriptions[name] = (topic, params, new, now)
+                    if new != digest:
+                        await websocket.send_json({"type": "state", "topic": name, "class": topic.topic_class,
+                                                   "time": _dt.datetime.now().isoformat(timespec="seconds"),
+                                                   "data": data})
+        except WebSocketDisconnect:
+            pass
+        except Exception as error:      # falha de uma janela não derruba a API
+            log.warning("WebSocket encerrado com erro: %s", error)
+        finally:
+            hub.leave()
+
+    async def _handle(websocket, message, subscriptions, activity_seq):
+        if not isinstance(message, dict) or message.get("op") not in ("subscribe", "unsubscribe"):
+            await websocket.send_json({"type": "error", "message": "Mensagem inválida."})
+            return activity_seq
+        names = message.get("topics") or []
+        if not isinstance(names, list) or len(names) > 30:
+            await websocket.send_json({"type": "error", "message": "Lista de tópicos inválida."})
+            return activity_seq
+        for name in names:
+            if message["op"] == "unsubscribe":
+                subscriptions.pop(name, None)
+                continue
+            try:
+                topic, params = topics_mod.resolve(name)
+            except topics_mod.UnknownTopic as error:
+                await websocket.send_json({"type": "error", "topic": str(name)[:120], "message": str(error)})
+                continue
+            if not topic.available:
+                await websocket.send_json({"type": "unavailable", "topic": name, "phase": topic.phase,
+                                           "class": topic.topic_class,
+                                           "message": f"Tópico previsto para a fase {topic.phase}."})
+                continue
+            if topic.topic_class == topics_mod.DURABLE:
+                since = message.get("since", {}).get(name, 0) if isinstance(message.get("since"), dict) else 0
+                activity_seq = int(since or 0)
+            subscriptions[name] = (topic, params, None, 0.0)
+        return activity_seq
+
+    return app
+
+
+def _topic_state(ctx, hub, name, params):
+    if name == "health":
+        data = ctx.health()
+        data["ws_clients"] = hub.clients
+        return data
+    status = ctx.gateway.status()
+    if name == "terminal":
+        return status
+    if params.get("instance") != "principal":
+        return {"available": False, "message": "Instância desconhecida nesta entrega (só 'principal')."}
+    if name == "account":
+        return {"state": status["state"], "account": status.get("account")}
+    if name == "positions":
+        rows = ctx.gateway.positions()
+        return {"available": rows is not None, "items": rows or []}
+    if name == "orders":
+        rows = ctx.gateway.orders()
+        return {"available": rows is not None, "items": rows or []}
+    return {"available": False}
+
+
+def _connect(ctx):
+    import os
+    import subprocess
+    import sys
+    try:
+        if ctx.config.getboolean("BRIDGE", "enabled", fallback=False) and ctx.gateway.status(True)["state"] == "backend_ausente":
+            from mt5_extracao.bootstrap import paths
+            root = str(paths.PROJECT_ROOT)
+            done = subprocess.run([sys.executable, "-m", "mt5_extracao.bootstrap.bridge", "--root", root, "start"],
+                                  cwd=root, capture_output=True, text=True, timeout=120,
+                                  env={**os.environ, "PYTHONPATH": root})
+            if done.returncode != 0:
+                return {"connected": False, "error": (done.stderr or done.stdout or "").strip()[-400:]
+                        or "A ponte não iniciou.", "status": ctx.gateway.status(True)}
+        return ctx.gateway.connect()
+    except Exception as error:
+        log.warning("Conexão ao terminal falhou: %s", error)
+        return {"connected": False, "error": str(error), "status": ctx.gateway.status(True)}
+
+
+def _sync_facts(ctx, days):
+    from mt5_extracao.collector import account_facts
+    status = ctx.gateway.status(True)
+    if status["state"] != "conectado" or not status.get("account"):
+        return {"ok": False, "added": 0, "message": "Terminal indisponível: os fatos já gravados continuam legíveis."}
+    db = ctx.db
+    if db is None:
+        return {"ok": False, "added": 0, "message": ctx.db_error or "Base indisponível."}
+    account = status["account"]
+    now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
+    deals = ctx.gateway.deals(now - _dt.timedelta(days=days), now + _dt.timedelta(days=1))
+    if deals is None:
+        return {"ok": False, "added": 0, "message": "O terminal não devolveu o histórico de deals."}
+    added = account_facts.ingest_deals(db.engine, account["login"], account["server"], deals)
+    return {"ok": True, "added": added, "read": len(deals), "days": days,
+            "message": f"{added} deal(s) novo(s) de {len(deals)} lido(s) em {days} dia(s)."}
+
+
+def _facts_for(ctx, login, server):
+    from mt5_extracao.collector import account_facts
+    db = ctx.db
+    if db is None:
+        return {"error": ctx.db_error or "Base indisponível.", "available": False}
+    if login is None or not server:
+        account = (ctx.gateway.status().get("account") or {})
+        login, server = account.get("login"), account.get("server")
+        if login is None:
+            known = account_facts.accounts(db.engine)
+            if not known:
+                return {"error": "Nenhuma conta com fatos gravados. Conecte o terminal e sincronize o histórico.",
+                        "available": False}
+            login, server = known[0]["login"], known[0]["server"]
+    return {"account": {"login": login, "server": server},
+            "deals": account_facts.load_deals(db.engine, login, server)}

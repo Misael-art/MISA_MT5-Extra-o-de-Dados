@@ -91,6 +91,10 @@ Diagnóstico do ambiente:
 
 ## Uso
 
+**MT5 Plus (prévia somente leitura).** `./run.sh --plus` sobe a API local em 127.0.0.1 e abre o centro de
+controle no navegador ([especificação](docs/propostas/MT5_PLUS_ESPECIFICACAO.md), seção 18.2). Não envia ordens
+e não abre o terminal sozinho.
+
 ```
 run.bat        # Windows
 ./run.sh       # Linux

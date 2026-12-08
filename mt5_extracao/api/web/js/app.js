@@ -1,0 +1,148 @@
+// Casca do MT5 Plus: tema, barra global, navegação (§11.1–11.2), rodapé e roteamento por hash.
+import { api, clear, fmt, h } from "./core.js";
+import * as ws from "./ws.js";
+import * as overview from "./views/overview.js";
+import * as operate from "./views/operate.js";
+import * as performance from "./views/performance.js";
+import * as calendar from "./views/calendar.js";
+import * as data from "./views/data.js";
+import * as laboratory from "./views/laboratory.js";
+import * as backtests from "./views/backtests.js";
+import * as robots from "./views/robots.js";
+import * as dossier from "./views/dossier.js";
+import * as activity from "./views/activity.js";
+import * as settings from "./views/settings.js";
+
+export const NAV = [
+  { id: "visao-geral", label: "Visão geral", icon: "◉", view: overview },
+  { id: "operar", label: "Operar", icon: "▤", view: operate },
+  { id: "performance", label: "Performance", icon: "▲", view: performance },
+  { id: "calendario", label: "Calendário", icon: "▦", view: calendar },
+  { id: "dados", label: "Dados", icon: "⛁", view: data },
+  { id: "laboratorio", label: "Laboratório", icon: "⚗", view: laboratory },
+  { id: "backtests", label: "Backtests", icon: "↻", view: backtests },
+  { id: "robos", label: "Robôs", icon: "⚙", view: robots },
+  { id: "dossie", label: "Dossiê", icon: "▣", view: dossier },
+  { id: "atividade", label: "Atividade", icon: "☰", view: activity },
+  { id: "configuracoes", label: "Configurações", icon: "⚑", view: settings },
+];
+
+const PERIODS = [["1", "Hoje"], ["7", "7 dias"], ["30", "30 dias"], ["365", "Ano"], ["0", "Tudo"]];
+
+// Estado compartilhado da janela (contexto global: instância, período).
+export const store = {
+  terminal: null, period: localStorage.getItem("mt5p.period") || "0", tokens: null, listeners: new Set(),
+  set(patch) { Object.assign(this, patch); const keys = Object.keys(patch); for (const fn of this.listeners) fn(this, keys); },
+  on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
+};
+
+// --- tema: tokens de ui/visual_tokens.py ---------------------------------------------------------------
+export function applyTheme() {
+  const tokens = store.tokens;
+  const mode = localStorage.getItem("mt5p.theme") || "sistema";
+  const dark = mode === "escuro" || (mode === "sistema" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const root = document.documentElement;
+  root.dataset.theme = dark ? "dark" : "light";
+  root.dataset.density = localStorage.getItem("mt5p.density") || "confortavel";
+  root.dataset.motion = localStorage.getItem("mt5p.motion") || "on";
+  root.style.setProperty("--scale", localStorage.getItem("mt5p.scale") || "1");
+  if (!tokens) return;
+  const palette = dark ? tokens.dark : tokens.light;
+  for (const [name, value] of Object.entries(palette)) {
+    if (Array.isArray(value)) value.forEach((v, i) => root.style.setProperty(`--${name}${i}`, v));
+    else root.style.setProperty(`--${name}`, value);
+  }
+  if (tokens.fonts) root.style.setProperty("--font", tokens.fonts.map((f) => `"${f}"`).join(", ") + ", sans-serif");
+  document.dispatchEvent(new CustomEvent("mt5p:theme"));
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+
+// --- barra global ---------------------------------------------------------------------------------------
+function renderTopbar() {
+  const bar = document.getElementById("topbar");
+  const t = store.terminal;
+  const account = t && t.account;
+  const state = t ? t.state : "carregando";
+  const dotClass = state === "conectado" ? "ok" : state === "carregando" ? "" : "bad";
+  const stateText = { conectado: "conectado", terminal_desconectado: "terminal indisponível", backend_ausente: "terminal indisponível", carregando: "verificando…" }[state] || state;
+  const mode = account && account.trade_mode;
+  const modeBadge = mode ? h("span", { class: `badge ${mode === "REAL" ? "real" : "demo"}` }, mode) : null;
+  const period = h("select", { "aria-label": "Período global", onchange: (e) => { localStorage.setItem("mt5p.period", e.target.value); store.set({ period: e.target.value }); } },
+    PERIODS.map(([value, label]) => h("option", { value, selected: value === store.period }, label)));
+  clear(bar,
+    h("span", { class: "brand" }, "MT5 Plus", h("small", {}, "prévia · somente leitura")),
+    h("span", { class: "chip", title: t ? t.message : "" }, h("span", { class: `dot ${dotClass}`, "aria-hidden": "true" }),
+      h("strong", {}, "Instância principal"), stateText, modeBadge),
+    account ? h("span", { class: "chip", title: "Conta lida do terminal" },
+      h("strong", {}, `${account.login}`), `${account.server || ""} · ${account.currency || ""} · ${account.margin_mode || ""}`) : null,
+    h("label", { class: "chip" }, "Período", period),
+    h("span", { class: "chip", title: "Paleta de comandos (PLUS-7) — em breve" }, "Ctrl+K", h("span", { class: "badge soon" }, "em breve")),
+    h("span", { class: "chip", title: "Coletor residente por instância (MP-COL) chega na F3; hoje a leitura acontece com a janela aberta." },
+      h("span", { class: "dot", "aria-hidden": "true" }), "Coletor residente", h("span", { class: "badge soon" }, "F3")),
+    h("span", { class: "spacer" }),
+    h("span", { class: "killswitch", role: "note", tabindex: "0",
+      title: "PARAR TUDO pelo MT5 Plus chega com o executor (F6). Hoje use o PARAR TUDO do MT5 Extração (Robôs) ou o arquivo HDK_KILL.txt; a parada de emergência funciona sem esta janela." },
+      "PARAR TUDO · em breve"));
+}
+
+// --- navegação ------------------------------------------------------------------------------------------
+function renderNav(active) {
+  const nav = document.getElementById("nav");
+  clear(nav, NAV.map((item, i) => h("a", { href: `#/${item.id}`, "aria-current": item.id === active ? "page" : false },
+    h("span", { class: "ico", "aria-hidden": "true" }, item.icon), h("span", { class: "label" }, item.label),
+    i < 9 ? h("span", { class: "key", "aria-hidden": "true" }, `Ctrl+${i + 1}`) : null)));
+}
+
+let cleanup = null;
+let current = null;
+function route() {
+  const id = (location.hash.replace(/^#\//, "") || "visao-geral").split("?")[0];
+  const item = NAV.find((n) => n.id === id) || NAV[0];
+  if (current === item.id && cleanup) return;
+  if (typeof cleanup === "function") cleanup();
+  current = item.id;
+  renderNav(item.id);
+  const main = document.getElementById("main");
+  clear(main);
+  document.title = `${item.label} · MT5 Plus`;
+  try { cleanup = item.view.render(main, { store }) || null; }
+  catch (error) { main.append(h("div", { class: "notice bad" }, `Falha ao abrir a tela: ${error.message}`)); cleanup = null; }
+  main.focus({ preventScroll: true });
+}
+
+// --- rodapé ---------------------------------------------------------------------------------------------
+const footerState = { ws: false, rss: null, checked: null };
+function renderFooter() {
+  const now = new Date();
+  clear(document.getElementById("footer"),
+    h("span", {}, h("span", { class: `dot ${footerState.ws ? "ok" : "warn"}`, style: "display:inline-block;margin-right:6px" }), footerState.ws ? "Tempo real conectado" : "Tempo real reconectando…"),
+    h("span", {}, `Terminal verificado: ${footerState.checked ? footerState.checked.slice(11, 19) + " UTC" : "—"}`),
+    h("span", {}, `Relógio local: ${now.toLocaleTimeString("pt-BR")}`),
+    h("span", {}, `API: ${footerState.rss ? fmt.num(footerState.rss, 0) + " MiB" : "—"}`),
+    h("span", { class: "spacer" }),
+    h("span", {}, h("span", { class: "badge ro" }, "SOMENTE LEITURA"), " nenhuma ordem é enviada pelo MT5 Plus"));
+}
+
+// --- início ---------------------------------------------------------------------------------------------
+async function boot() {
+  applyTheme();
+  renderTopbar();
+  try { store.tokens = await api("/api/tokens"); applyTheme(); } catch { /* tema padrão do CSS */ }
+  ws.start();
+  ws.onStatus((s) => { footerState.ws = s.connected; renderFooter(); });
+  ws.subscribe("terminal", (m) => { if (m.type === "state") { store.set({ terminal: m.data }); footerState.checked = m.data.checked_at; renderFooter(); } });
+  ws.subscribe("health", (m) => { if (m.type === "state") { footerState.rss = m.data.rss_mib; renderFooter(); } });
+  store.on(renderTopbar);
+  api("/api/terminal").then((t) => store.set({ terminal: t })).catch(() => {});
+  window.addEventListener("hashchange", route);
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+      const item = NAV[Number(e.key) - 1];
+      if (item) { location.hash = `#/${item.id}`; e.preventDefault(); }
+    }
+  });
+  setInterval(renderFooter, 1000);
+  route();
+}
+
+boot();

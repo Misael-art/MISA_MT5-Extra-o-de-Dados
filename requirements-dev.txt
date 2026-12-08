@@ -3,6 +3,8 @@
 pytest>=7.4
 pytest-timeout>=2.2
 pytest-cov>=4.1
+# TestClient do FastAPI/Starlette (testes do MT5 Plus)
+httpx
 # Exportação colunar (testada no CI)
 pyarrow
 duckdb

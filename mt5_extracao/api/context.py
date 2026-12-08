@@ -1,0 +1,332 @@
+"""Contexto da API do MT5 Plus: configuração, base, terminal e leituras dos serviços existentes.
+
+Cada função aqui chama um serviço que já existe (base, registro de indicadores, catálogo de robôs, estatística,
+logs) e só converte o resultado para JSON. Nenhum cálculo financeiro novo vive na tela (INV-9).
+"""
+from __future__ import annotations
+
+import collections
+import configparser
+import datetime as _dt
+import logging
+import os
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+log = logging.getLogger(__name__)
+
+PRODUCT = "MT5 Plus"
+API_VERSION = "0.1.0"
+SECRET_HINTS = ("pass", "senha", "token", "secret", "segredo", "key", "chave", "credential", "login")
+LOG_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - ([\w.]+) - (\w+) - (.*)$")
+MAX_BARS = 5000
+
+
+class Events:
+    """Trilha da sessão da API (tópico ``activity``): sequência monotônica, gravada no log antes de publicar."""
+
+    def __init__(self, size: int = 500):
+        self._items = collections.deque(maxlen=size)
+        self._seq = 0
+        self._lock = threading.Lock()
+
+    def add(self, kind: str, message: str, level: str = "INFO") -> dict:
+        logging.getLogger("mt5_extracao.api.events").log(getattr(logging, level, logging.INFO),
+                                                         "%s: %s", kind, message)
+        with self._lock:
+            self._seq += 1
+            item = {"seq": self._seq, "time": _dt.datetime.now().isoformat(timespec="seconds"), "kind": kind,
+                    "level": level, "message": message}
+            self._items.append(item)
+            return item
+
+    def since(self, seq: int = 0) -> tuple:
+        with self._lock:
+            items = [item for item in self._items if item["seq"] > seq]
+            oldest = self._items[0]["seq"] if self._items else self._seq + 1
+            gap = seq and seq + 1 < oldest
+            return items, bool(gap), self._seq
+
+    @property
+    def seq(self) -> int:
+        return self._seq
+
+
+def _plain(value):
+    if isinstance(value, (_dt.datetime, _dt.date)):
+        return value.isoformat()
+    if hasattr(value, "item") and not isinstance(value, (int, float, str, bool)):
+        return value.item()
+    return value
+
+
+def redact(name: str, value: str) -> str:
+    return "••• (protegido)" if any(hint in name.lower() for hint in SECRET_HINTS) and value else value
+
+
+class ApiContext:
+    def __init__(self, config_path: str, gateway=None, db=None, log_dir: Optional[Path] = None):
+        from mt5_extracao import services
+        self.config_path = services.resolve_config_path(config_path)
+        self.config = configparser.ConfigParser(interpolation=None)
+        if os.path.exists(self.config_path):
+            self.config.read(self.config_path, encoding="utf-8")
+        if gateway is None:
+            from mt5_extracao.api.terminal import TerminalGateway
+            gateway = TerminalGateway(self.config_path)
+        self.gateway = gateway
+        self._db = db
+        self._db_error = None
+        self._db_lock = threading.Lock()
+        self.events = Events()
+        self.started = time.time()
+        self.log_dir = Path(log_dir) if log_dir else None
+        self._cache = {}
+        self._cache_lock = threading.Lock()
+
+    # --- base -----------------------------------------------------------------------------------------
+
+    @property
+    def db(self):
+        with self._db_lock:
+            if self._db is None and self._db_error is None:
+                try:
+                    from mt5_extracao import services
+                    self._db = services.create_db_manager(self.config)
+                    if not self._db.is_connected():
+                        self._db_error = "Base de dados indisponível (veja o log)."
+                        self._db = None
+                except Exception as error:     # base ausente ou config incompleta: a tela informa
+                    log.warning("Base indisponível para o MT5 Plus: %s", error)
+                    self._db_error = str(error)
+            return self._db
+
+    @property
+    def db_error(self) -> Optional[str]:
+        return self._db_error
+
+    def cached(self, key, seconds, producer):
+        now = time.monotonic()
+        with self._cache_lock:
+            hit = self._cache.get(key)
+            if hit and now - hit[0] < seconds:
+                return hit[1]
+        value = producer()
+        with self._cache_lock:
+            self._cache[key] = (now, value)
+        return value
+
+    # --- saúde e aparência ------------------------------------------------------------------------------
+
+    def health(self) -> dict:
+        rss = None
+        try:
+            import psutil
+            rss = round(psutil.Process().memory_info().rss / 2 ** 20, 1)
+        except Exception:
+            pass
+        return {"status": "ok", "product": PRODUCT, "api_version": API_VERSION, "readonly": True,
+                "pid": os.getpid(), "rss_mib": rss, "uptime_s": round(time.time() - self.started, 1),
+                "database": "ok" if self._db is not None else (self._db_error or "não aberta ainda"),
+                "events_seq": self.events.seq}
+
+    @staticmethod
+    def tokens() -> dict:
+        from mt5_extracao.ui import visual_tokens as vt
+        return {"light": {k: list(v) if isinstance(v, tuple) else v for k, v in vt.LIGHT.items()},
+                "dark": {k: list(v) if isinstance(v, tuple) else v for k, v in vt.DARK.items()},
+                "typography": dict(vt.TYPOGRAPHY), "spacing": dict(vt.SPACING), "dimensions": dict(vt.DIMENSIONS),
+                "fonts": list(vt.FONT_FAMILY_PREFERENCE), "reading_scales": list(vt.READING_SCALE_OPTIONS)}
+
+    # --- instâncias ------------------------------------------------------------------------------------
+
+    def instances(self) -> list:
+        status = self.gateway.status()
+        account = status.get("account") or {}
+        return [{
+            "id": "principal", "name": "Instância principal (config.ini)", "color": "accent",
+            "terminal_path": self.config.get("MT5", "path", fallback=""),
+            "bridge": {"enabled": self.config.getboolean("BRIDGE", "enabled", fallback=False),
+                       "port": self.config.getint("BRIDGE", "port", fallback=18812)},
+            "state": status["state"], "message": status["message"],
+            "login": account.get("login"), "server": account.get("server"),
+            "trade_mode": account.get("trade_mode"), "margin_mode": account.get("margin_mode"),
+            "registry": "Cadastro de várias instâncias (MP-INS-02) chega na F3; hoje a instância vem do config.ini."}]
+
+    # --- configurações -----------------------------------------------------------------------------------
+
+    def settings(self) -> dict:
+        sections = []
+        for name in self.config.sections():
+            sections.append({"name": name, "items": [{"key": key, "value": redact(key, value)}
+                                                      for key, value in self.config.items(name, raw=True)]})
+        return {"config_path": self.config_path, "sections": sections,
+                "note": "Somente leitura nesta entrega. Segredos ficam no .env e nunca aparecem aqui (INV-7)."}
+
+    # --- dados -------------------------------------------------------------------------------------------
+
+    def inventory(self) -> dict:
+        db = self.db
+        if db is None:
+            return {"available": False, "message": self.db_error or "Base indisponível.", "items": []}
+        items = self.cached("inventory", 30, db.data_inventory)
+        return {"available": True, "time_basis": getattr(db, "time_basis", "broker"),
+                "items": [{k: _plain(v) for k, v in item.items()} for item in items]}
+
+    # --- gráfico -----------------------------------------------------------------------------------------
+
+    def chart_catalog(self) -> dict:
+        from mt5_extracao import timeframes
+        from mt5_extracao.capabilities import manifest
+        data = self.cached("manifest", 300, manifest.build)
+        indicators = []
+        for entry in data["entries"]:
+            if entry["family"] != "indicador":
+                continue
+            plot, reason = plot_kind(entry)
+            indicators.append({"id": entry["aliases"]["indicators"], "label": entry["label"], "unit": entry.get("unit"),
+                               "group": entry.get("group"), "plot": plot, "reason": reason,
+                               "stage": entry["stage"], "blocked": entry.get("blocked")})
+        by_label = {tf.label: tf.name for tf in timeframes.Timeframe}
+        series = [{"symbol": item["symbol"], "timeframe": by_label.get(item["timeframe"], item["timeframe"])}
+                  for item in self.inventory()["items"]]
+        symbols, source = None, "base"
+        if self.gateway.connected():
+            symbols, source = self.gateway.symbols(), "terminal"
+        if symbols is None:
+            names = sorted({item["symbol"] for item in series})
+            symbols = [{"name": name, "description": "", "path": "", "digits": None} for name in names]
+            source = "base"
+        return {"timeframes": [{"name": tf.name, "label": tf.label} for tf in timeframes.Timeframe],
+                "main_timeframes": [tf.name for tf in timeframes.MAIN],
+                "indicators": indicators, "symbols": symbols[:2000], "symbols_source": source, "base_series": series,
+                "default_count": 1000, "max_count": MAX_BARS}
+
+    def bars(self, symbol: str, timeframe: str, count: int = 1000, source: str = "auto") -> tuple:
+        """DataFrame com time (datetime), OHLC e volumes + descrição da origem e do relógio."""
+        import pandas as pd
+        from mt5_extracao import timeframes
+        try:
+            tf = timeframes.Timeframe[timeframe]
+        except KeyError:
+            raise ValueError(f"Timeframe desconhecido: {timeframe[:10]}")
+        count = max(10, min(int(count), MAX_BARS))
+        if source in ("auto", "terminal") and self.gateway.connected():
+            data = self.gateway.rates(symbol, tf.mt5, count)
+            if data is not None and len(data):
+                frame = pd.DataFrame(data)
+                frame["time"] = pd.to_datetime(frame["time"], unit="s")
+                return frame, {"source": "terminal", "clock": "servidor", "timeframe": tf.name}
+            if source == "terminal":
+                raise LookupError("O terminal não devolveu barras para este ativo/timeframe.")
+        db = self.db
+        if db is None:
+            raise LookupError(self.db_error or "Base indisponível e terminal desconectado.")
+        frame = db.load_ohlcv(symbol, tf.label)
+        if frame.empty:
+            raise LookupError(f"Sem barras de {symbol} em {tf.label} na base e terminal indisponível.")
+        clock = "UTC" if getattr(db, "time_basis", "broker") == "utc" else "servidor"
+        return frame.tail(count).reset_index(drop=True), {"source": "base", "clock": clock, "timeframe": tf.name}
+
+    def chart(self, symbol: str, timeframe: str, count: int, indicator_ids=(), source: str = "auto") -> dict:
+        frame, origin = self.bars(symbol, timeframe, count, source)
+        times = [int(ts.timestamp()) if ts.tzinfo else int(ts.replace(tzinfo=_dt.timezone.utc).timestamp())
+                 for ts in frame["time"]]
+        bars = [{"time": t, "open": float(o), "high": float(h), "low": float(l), "close": float(c),
+                 "volume": float(v) if v == v else None}
+                for t, o, h, l, c, v in zip(times, frame["open"], frame["high"], frame["low"], frame["close"],
+                                             frame.get("tick_volume", frame["close"] * float("nan")))]
+        return {"symbol": symbol, **origin, "bars": bars, "indicators": self._indicators(frame, times, indicator_ids)}
+
+    def _indicators(self, frame, times, indicator_ids) -> list:
+        if not indicator_ids:
+            return []
+        from mt5_extracao.analytics import indicator_registry as registry
+        catalog = {item["id"]: item for item in self.chart_catalog()["indicators"]}
+        wanted = []
+        for ident in indicator_ids:
+            item = catalog.get(ident)
+            if item is None:
+                raise ValueError(f"Indicador fora do registro: {ident[:60]}")
+            if item["plot"] is None:
+                raise ValueError(f"{item['label']}: {item['reason']}")
+            wanted.append(item)
+        records = registry.compute_core(frame, feature_ids=[item["id"] for item in wanted])
+        by_id = {item["id"]: {**item, "points": [], "states": {}} for item in wanted}
+        position = {index: pos for pos, index in enumerate(frame.index)}
+        for record in records:
+            target = by_id[record["feature_id"]]
+            target["states"][record["state"]] = target["states"].get(record["state"], 0) + 1
+            target["algorithm_version"] = record["algorithm_version"]
+            if record["value"] is None:
+                continue
+            shift = int(record.get("display_offset_bars") or 0)
+            pos = position[record["bar_index"]] + shift
+            if pos >= len(times):
+                target["dropped_by_shift"] = target.get("dropped_by_shift", 0) + 1
+                continue
+            target["points"].append({"time": times[pos], "value": record["value"]})
+        return list(by_id.values())
+
+    # --- robôs -------------------------------------------------------------------------------------------
+
+    def robots(self) -> dict:
+        def load():
+            from mt5_extracao.robots import catalog
+            robots = catalog.load_catalog(self.config, self.db)
+            return [{"key": r.key, "name": r.name, "kind": r.kind_label, "stage": r.stage_label,
+                     "version": r.version, "timeframes": list(r.timeframes), "markets": r.markets,
+                     "regime": r.regime, "risk": getattr(r.risk, "level", str(r.risk)),
+                     "presets": len(r.presets), "notes": list(r.notes)[:5], "has_source": r.has_source,
+                     "runs": len(r.runs), "checks": len(r.checks)} for r in robots]
+        try:
+            return {"available": True, "items": self.cached("robots", 60, load),
+                    "live": "Robôs em operação (MP-ROB) chegam na F8; nada aqui inicia ou para robôs."}
+        except Exception as error:
+            log.warning("Catálogo de robôs indisponível: %s", error)
+            return {"available": False, "items": [], "message": str(error)}
+
+    # --- atividade ---------------------------------------------------------------------------------------
+
+    def activity(self, limit: int = 300, level: str = "") -> dict:
+        from mt5_extracao import logging_setup
+        directory = self.log_dir or logging_setup.default_log_dir()
+        entries = []
+        for name in ("mt5_plus.log", logging_setup.LOG_FILE):
+            path = directory / name
+            if not path.exists():
+                continue
+            try:
+                with open(path, "rb") as handle:
+                    handle.seek(0, os.SEEK_END)
+                    size = handle.tell()
+                    handle.seek(max(0, size - 256 * 1024))
+                    lines = handle.read().decode("utf-8", "replace").splitlines()[-limit * 2:]
+            except OSError:
+                continue
+            for line in lines:
+                match = LOG_LINE.match(line)
+                if match and (not level or match.group(3) == level.upper()):
+                    entries.append({"time": match.group(1), "module": match.group(2), "level": match.group(3),
+                                    "message": match.group(4)[:500], "file": name})
+        entries.sort(key=lambda item: item["time"])
+        return {"events": self.events.since(0)[0][-100:], "log": entries[-limit:],
+                "jobs": [], "jobs_note": "Fila de trabalhos no MT5 Plus chega com Backtests (F9)."}
+
+
+def plot_kind(entry) -> tuple:
+    """Como o gráfico desenha um indicador do registro (ou por que ainda não desenha)."""
+    if entry.get("blocked"):
+        return None, entry["blocked"]
+    unit, group, key = entry.get("unit") or "", entry.get("group") or "", entry["key"]
+    if group == "structure":
+        return None, "Pivôs exigem origem × confirmação no desenho (§18.1.8); pendente na F5."
+    if unit.startswith("direction_code"):
+        return None, "Código de estado (-1/0/1): exibido como marcador na F5."
+    if unit == "price_units" and group in ("channel", "trend") and not any(
+            part in key for part in ("width", "distance", "separation")):
+        return "overlay", ""
+    return "pane", ""

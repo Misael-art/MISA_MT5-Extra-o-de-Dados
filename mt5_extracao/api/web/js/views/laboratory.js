@@ -1,0 +1,46 @@
+// Laboratório (§11.7, §7): manifesto federado de capacidades em leitura; os quatro percursos chegam na F9.
+import { api, clear, errorBox, h, soonCard, table, viewHeader } from "../core.js";
+
+export function render(main) {
+  const body = h("div");
+  const family = h("select", { "aria-label": "Família" }, h("option", { value: "" }, "Todas as famílias"));
+  const stage = h("select", { "aria-label": "Estágio" }, h("option", { value: "" }, "Todos os estágios"));
+  const search = h("input", { type: "search", placeholder: "Buscar método…", "aria-label": "Buscar método" });
+  clear(main, viewHeader("Laboratório", "Capacidades do projeto lidas dos registros existentes (perfil do Expert, composição nativa, re-simulação, indicadores e estratégias). O estágio só sobe com evidência; métodos de estudo ficam presos em Pesquisa."),
+    h("div", { class: "grid two" },
+      soonCard("Analisar · Compor · Validar e comparar · Qualificar", "Os quatro percursos do Laboratório (§18.1.8) com os mesmos dados, filtros e resultados do app atual.", "F9"),
+      soonCard("Formulários gerados pelo manifesto", "Configurador guiado (LAB-09) com grupos, unidades, faixas, conflitos e comparação de revisão (MP-EXT-03).", "F6/F9")),
+    h("h2", { class: "section" }, "Manifesto de capacidades"),
+    h("div", { class: "toolbar" }, search, family, stage), body);
+  let data = null;
+  const columns = [
+    { label: "Chave canônica", value: (r) => r.key },
+    { label: "Nome", value: (r) => r.label },
+    { label: "Família", value: (r) => data.families[r.family] || r.family },
+    { label: "Classe", value: (r) => r.class },
+    { label: "Estágio", value: (r) => r.stage, cls: (r) => (r.blocked ? "bad" : r.stage === "Pesquisa" ? "" : "muted") },
+    { label: "Implementações", value: (r) => r.implementations.map((i) => `${i.registry}:${i.key}`).join(" · ") || "nenhuma nesta composição" },
+    { label: "Parâmetros", value: (r) => r.params.map((p) => p.name).join(", ") },
+    { label: "Primitivas", value: (r) => r.visual.join(", ") },
+    { label: "Motivo do estágio", wrap: true, value: (r) => r.stage_reason },
+  ];
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const rows = data.entries.filter((e) => (!family.value || e.family === family.value) && (!stage.value || e.stage === stage.value)
+      && (!q || e.key.toLowerCase().includes(q) || e.label.toLowerCase().includes(q)));
+    clear(body,
+      h("div", { class: "seal" }, data.sources.map((s) => h("span", { class: s.status === "presente" ? "" : "warn" }, `${s.registry}: ${s.status} (${s.count})`)),
+        h("span", {}, `tabela de correspondência v${data.aliases_version}`), data.unmapped.length ? h("span", { class: "bad" }, `${data.unmapped.length} chave(s) sem correspondência`) : null),
+      h("p", { class: "muted" }, `${rows.length} de ${data.entries.length} entradas`),
+      table(columns, rows, { maxHeight: "640px" }));
+  };
+  [family, stage].forEach((el) => el.addEventListener("change", draw));
+  search.addEventListener("input", draw);
+  clear(body, h("p", { class: "muted" }, "Carregando manifesto…"));
+  api("/api/capabilities").then((manifest) => {
+    data = manifest;
+    for (const [key, label] of Object.entries(data.families)) family.append(h("option", { value: key }, label));
+    for (const s of data.stages) stage.append(h("option", { value: s }, s));
+    draw();
+  }).catch((e) => clear(body, errorBox(e)));
+}
