@@ -1727,6 +1727,29 @@ controlados; conta real continua desligada. Atalho: `mt5-plus.desktop` → `run.
 | Coletor residente, multi-instância, executor, boleta, robôs em operação, conta real | — | Fora desta entrega (F3 residente, F6+) |
 | Spikes S1–S6, catálogo competitivo, benchmark | — | Dependem do proprietário ou de ambiente; não iniciados |
 
+#### 18.2.1a Correções da auditoria da prévia (08/12/2026)
+
+A prévia não é somente leitura: a sincronização grava deals na base local. Passa a ser descrita como **sem
+negociação**.
+
+- **Projeção (P0).** Cada posição é percorrida com o saldo de volume assinado e classificada como `fechada`,
+  `aberta` ou `incompleta` com motivo: saída sem entrada na janela, saída maior que a entrada, reversão INOUT
+  com saldo novo aberto, lucro ou custo ausente (nunca somado como zero), magics distintos. Só `fechada` entra
+  em totais, ranking, curva, sequências e Calendário; o resto fica contado à parte. Reversão completa é uma
+  operação com duas pernas. `METRIC_VERSION` e `win_rate` inalterados (D16).
+- **Base temporal do dia.** O Calendário usa o `time` do deal como o MT5 entrega. Pela convenção do projeto
+  (`robots.layout.server_offset_hours`) é o relógio do servidor escrito como UTC; isso não foi conferido num
+  terminal real e a sessão do instrumento não é usada. A tela diz as duas coisas.
+- **Proveniência (P0).** A sincronização lê login e servidor antes e depois do histórico e não grava se a
+  identidade mudar ou ficar indeterminada. Estados: `falha`, `indisponivel` (None do terminal, com
+  `last_error`), `vazio`, `parcial` (saídas sem entrada na janela) e `ok`. Campos nativos extras do MT5 vão
+  para `raw_json`; sincronizações simultâneas são serializadas; `days` validado (422).
+- **Gráfico (P1).** Resposta antiga é descartada e a instância do gráfico é única por tela.
+- **Paridade.** Estados `pendente` e `verde`; `verde` exige rota, caminho no MT5 Plus e evidência E2E na
+  linha. Verdes: "Atualizar lista", "Atualizar a base (F5)" e "Sair", pelo QA do `run.sh --plus` com base
+  sintética. O relatório roda da release (`tests/fixtures/` vai junto); de um pacote instalado por pip, não.
+- **Pendente.** Conferência com o relatório do MT5 (14.4), base temporal num terminal real, PostgreSQL (CI).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

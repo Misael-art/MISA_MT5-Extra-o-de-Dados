@@ -31,3 +31,13 @@ def test_new_action_without_row_or_row_without_destination_fails():
     kill = parity.new_row({"id": "panel:stop_all", "origin": "panel", "module": "m", "label": "PARAR TUDO",
                            "target": "stop_all", "function": "ACTIONS"})
     assert kill["screen"] == "Barra global" and kill["phase"] == "F6"
+
+
+def test_green_rows_need_route_path_and_e2e_evidence():
+    fixture = parity.load_fixture()
+    green = [row for row in fixture["rows"] if row["state"] == "verde"]
+    assert green and all(row["e2e"] and row["route"] and row["mt5_plus_now"] for row in green)
+    scanned = [{"id": "panel:x", "origin": "panel", "module": "m", "label": "X", "target": "x", "function": "ACTIONS"}]
+    row = {**parity.new_row(scanned[0]), "state": "verde"}
+    assert parity.problems(scanned, {"rows": [row]}) == ["linha verde sem rota, caminho no MT5 Plus ou evidência E2E: panel:x"]
+    assert parity.problems(scanned, {"rows": [{**row, "state": "quase"}]}) == ["estado desconhecido: panel:x ('quase')"]

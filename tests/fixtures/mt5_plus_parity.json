@@ -4042,13 +4042,13 @@
    "target": "refresh_inventory",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "ApiContext.inventory → DatabaseManager.data_inventory",
+   "route": "GET /api/data/inventory?fresh=true",
+   "mt5_plus_now": "Dados › Atualizar lista",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): série nova gravada com a API no ar; lista em cache 4 séries, após Atualizar lista 5. Teste: tests/test_mt5_plus_api.py::test_inventory_refresh_rereads_and_names_the_timeframe",
+   "notes": "Colunas de volume e de robôs do inventário Tk ainda não aparecem."
   },
   {
    "id": "tk:ui/inventory:__init__:start_backtest:Iniciar Backtest",
@@ -8025,14 +8025,14 @@
    "label": "Sair",
    "target": "quit",
    "function": "create_menu",
-   "screen": "Dados",
-   "state": "pendente",
+   "screen": "Configurações",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "create_app(shutdown=…) → uvicorn should_exit",
+   "route": "POST /api/shutdown (428 → confirmação)",
+   "mt5_plus_now": "Configurações › Sobre e sessão › Encerrar o MT5 Plus",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): Encerrar → diálogo de confirmação → Confirmar; processo da API saiu e o arquivo de sessão foi removido (duas releases).",
+   "notes": "Encerra só a API do MT5 Plus; MT5 e robôs não são afetados."
   },
   {
    "id": "tk:ui_manager:create_menu:refresh_inventory:Atualizar a base (F5)",
@@ -8042,13 +8042,13 @@
    "target": "refresh_inventory",
    "function": "create_menu",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "ApiContext.inventory → DatabaseManager.data_inventory",
+   "route": "GET /api/data/inventory?fresh=true",
+   "mt5_plus_now": "Dados › Atualizar lista",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): mesma evidência de Atualizar lista (mesmo callback refresh_inventory no Tk).",
+   "notes": "Sem atalho F5 dedicado; colunas de volume e de robôs ainda não aparecem."
   },
   {
    "id": "tk:ui_manager:create_menu:remove_from_favorites:Remover Selecionados dos Favoritos",

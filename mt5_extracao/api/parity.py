@@ -25,6 +25,8 @@ SCREENS = ("Visão geral", "Operar", "Performance", "Calendário", "Dados", "Lab
 PHASE = {"Dados": "F9", "Laboratório": "F9", "Backtests": "F9", "Robôs": "F8/F9", "Dossiê": "F9",
          "Atividade": "F2", "Configurações": "F2", "Barra global": "F6", "Componente transversal": "F2",
          "Performance": "F4", "Calendário": "F4", "Visão geral": "F2", "Operar": "F6"}
+# "verde" = a ação tem caminho equivalente no MT5 Plus com evidência E2E registrada na linha (rota, tela e teste/QA).
+STATES = ("pendente", "verde")
 # O que já existe em leitura no MT5 Plus para a tela (a ação em si continua pendente até ter teste E2E).
 READ_ONLY_NOW = {"Dados": "Inventário da base em leitura", "Robôs": "Catálogo em leitura",
                  "Atividade": "Logs e eventos em leitura", "Configurações": "Configuração em leitura e tema"}
@@ -234,6 +236,10 @@ def problems(scanned: list, fixture: dict) -> list:
             out.append(f"linha sem destino válido: {row['id']} ({row.get('screen')!r})")
         if not row.get("state") or not row.get("phase"):
             out.append(f"linha sem estado ou fase: {row['id']}")
+        elif row["state"] not in STATES:
+            out.append(f"estado desconhecido: {row['id']} ({row['state']!r})")
+        elif row["state"] == "verde" and not all(row.get(k) for k in ("route", "mt5_plus_now", "e2e")):
+            out.append(f"linha verde sem rota, caminho no MT5 Plus ou evidência E2E: {row['id']}")
     return out
 
 
