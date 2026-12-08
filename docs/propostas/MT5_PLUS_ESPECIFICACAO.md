@@ -1780,6 +1780,43 @@ notas e regiões (LAB-08) seguem no MT5 Extração. O eixo do estudo é o fecham
 base é a abertura no relógio da base. Tempo de quadro e clique até pixel não foram medidos (painel do navegador
 oculto durante o QA). PostgreSQL só pelo CI; Windows físico, terminal real e benchmark pendentes.
 
+#### 18.2.1c Analisar: vários TFs, estratégia, anotações e abrir análise (08/12/2026)
+
+Incremento sobre 18.2.1b ([PR443](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/443), base PR442), mesmo
+serviço `laboratory.service`. Sem negociação.
+
+| Item | Onde | Estado |
+|---|---|---|
+| Vários TFs gravados do mesmo ativo na mesma janela (grade = menor TF) e uma estratégia do `REGISTRY` com parâmetros validados pelo Laboratório (`_resolve_strategies` → `base_composition`); intenções como canal, não trades | `api/studies.py` (`validate_request`, `plan_window`, `compute`) | Feito; limite de 32 canais e de 8 TFs antes de calcular |
+| Anotações LAB-08 (linha horizontal/vertical, região, nota, ocultar série, desfazer) no formato de `laboratory.annotations.Study`, validadas por `Study.from_json` contra o `analysis_id` da revisão; tabela aditiva `_mt5p_study_annotations`; revisão nova começa sem anotações | `api/studies.py`, `web/js/views/study_notes.js` | Feito; mover/redimensionar arrastando e zoom gravado pendentes |
+| "Abrir análise…": JSON do Tk, da CLI ou da prévia vira estudo novo após `service.load_report`; snapshot ausente aparece como fonte ausente e a conferência é recusada (`fonte_removida`, 409) | `POST /api/studies/import` | Feito |
+| Conferência com estratégia e séries persistidas; vínculos recusados com estado `nao_verificavel` (seguem na CLI) | `api/studies.py` (`verify`) | Feito |
+| `/assets` com `Cache-Control: no-cache` (revalidação por ETag) e mensagens de erro da API na tela | `api/server.py`, `web/js/core.js` | Feito; antes, o navegador reaproveitava módulos velhos depois de trocar a prévia |
+
+Evidência: 121 testes focados no Jupiter; testes PostgreSQL novos executados contra SQLite localmente e entregues ao job PG
+do CI. QA pelo `run.sh --plus` da release `plus-1b7732a96617` (configuração e SQLite sintéticas privadas, terminal ausente):
+QAWIN M5+M15 com RSI, ATR/close e `ema_atr` (`est_abb6f09e08ed1ba1`), quatro anotações por clique (inclusive cliques
+rápidos) e uma série oculta, reabertura após relançar a API, Conferir igual nos 6 canais. O relatório é byte a byte igual ao
+de `laboratory analyze --strategy ema_atr --out` (`analysis_id` `3f1c1e964c0d…`); as anotações passaram em
+`laboratory study`; o relatório da CLI foi importado com o mesmo `analysis_id`. Defeitos achados e corrigidos no QA: o
+gráfico descartava o segundo de dois cliques próximos (fim de região perdido); módulos JS velhos vinham do cache.
+
+Tempo de quadro (primeira medição, 08/12/2026). `scripts/benchmark_plus_quadros.py`, Chromium 158 headless (Brave,
+`--headless=new`, perfil temporário) no Jupiter, janela 1600×1000, estudo M5+M15 com 6 canais e 4 anotações, interações
+reais por CDP:
+
+| Cenário | Quadros | p95 | p99 | Máximo | > 25 ms |
+|---|---|---|---|---|---|
+| Repouso, 3 s | 182 | 16,8 ms | 16,8 ms | 16,8 ms | 0 |
+| Zoom pela roda, 60 passos | 515 | 16,7 ms | 33,3 ms | 49,9 ms | 6 |
+| Arrasto (pan), 60 passos | 124 | 16,8 ms | 33,4 ms | 33,4 ms | 5 |
+| Calcular (servidor 1,9 s) e desenhar o resultado | 263 | 16,7 ms | 16,8 ms | 100,1 ms | 2 |
+| Trocar de série (prévia da base, 137 ms até o desenho) | 7 | 66,7 ms | 66,7 ms | 66,7 ms | 1 |
+
+Clique → próximo quadro: 0,8 ms (o retorno "Enviando o pedido…" sai no mesmo quadro). Reabrir até desenhado: 777 ms. Os
+picos de 100 ms (desenho do resultado com tabela) e 67 ms (troca de série) são o próximo alvo. Headless não é a mesa do
+proprietário, nem Windows, nem GPU de referência; paridade com Profit Pro/BlackArrow não se declara com estes números.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

@@ -25,3 +25,27 @@ def test_postgresql_study_is_saved_revised_reopened_and_matches_the_canonical_se
         assert reopened["status"] == "integro" and reopened["report"] == first["report"]
         verified = studies.verify(db, saved["study_id"], 2)
         assert verified["match"] and verified["recomputed_analysis_id"] == second["report"]["analysis_id"]
+
+
+def test_postgresql_several_timeframes_strategy_annotations_and_import():
+    import json
+
+    from mt5_extracao.laboratory import service
+    with isolated_postgresql_database(PG_URL, broker_utc_offset=0) as db:
+        db.save_ohlcv_data("Z", timeframes.parse("M5").label, _bars(900))
+        db.save_ohlcv_data("Z", timeframes.parse("M15").label, _bars(300, "15min"))
+        key = next(iter(service.REGISTRY))
+        request = studies.validate_request({"symbol": "Z", "timeframe": "M5", "timeframes": ["M15"], "bars": 300,
+                                            "features": FEATURES, "strategy": {"key": key},
+                                            "as_of": "2025-02-01T00:00:00Z"})
+        result = studies.compute(db, request)
+        saved = studies.save(db.engine, result)
+        assert studies.verify(db, saved["study_id"])["match"]
+        opened = studies.reopen(db, saved["study_id"])
+        payload = opened["annotations"]["study"]
+        payload["items"] = [{"id": 1, "kind": "hline", "y": 100.0, "text": "PG"}]
+        assert studies.save_annotations(db.engine, saved["study_id"], None, payload)["state"] == "gravadas"
+        assert studies.reopen(db, saved["study_id"])["annotations"]["state"] == "gravadas"
+        text = json.dumps(result["report"], ensure_ascii=False, allow_nan=False)
+        imported = studies.import_report(db.engine, text, filename="pg.json")
+        assert imported["analysis_id"] == result["report"]["analysis_id"]

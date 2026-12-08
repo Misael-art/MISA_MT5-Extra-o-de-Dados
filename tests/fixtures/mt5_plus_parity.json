@@ -912,7 +912,7 @@
    "route": "POST /api/studies/jobs; POST /api/studies/{id}/verify",
    "mt5_plus_now": "Laboratório › Analisar › Calcular estudo / Conferir com o serviço canônico",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): mesmo analysis_id e181088915e8 e relatório idêntico ao da CLI com o mesmo manifesto, indicadores e corte; Conferir recalculou pelo serviço canônico e deu igual (0,25 s). Teste: test_full_path_compute_save_reopen_after_restart_and_canonical_match.",
-   "notes": "--strategy/--compare/--links/--stored-feature continuam na CLI e no Tk."
+   "notes": "--strategy coberto (M5+M15+ema_atr idêntico à CLI em plus-1b7732a96617); --compare/--links/--stored-feature continuam na CLI e no Tk."
   },
   {
    "id": "cli:laboratory campaign-presets",
@@ -1226,13 +1226,13 @@
    "target": "study",
    "function": "add_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.studies.save_annotations/load_annotations → laboratory.annotations.Study.from_json (mesmo modelo LAB-08)",
+   "route": "POST /api/studies/{id}/annotations; GET /api/studies/{id}",
+   "mt5_plus_now": "Laboratório › Analisar › Anotar (linha horizontal/vertical, região, nota, ocultar série, desfazer, salvar)",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-1b7732a96617 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): quatro anotações por clique (inclusive cliques rápidos) e uma série oculta gravadas em est_abb6f09e08ed1ba1 r1; reabertas após encerrar e relançar a API; o mesmo JSON passou em 'laboratory study --analysis <relatório exportado> --study <anotações>' (4 itens, M15:momentum.rsi_14 oculta, 5 visíveis). Teste: test_annotations_follow_the_lab08_model_and_the_revision.",
+   "notes": "Mover/redimensionar arrastando e zoom gravado na vista ainda não; remover série da legenda só pela importação."
   },
   {
    "id": "cli:laboratory target",
@@ -4800,7 +4800,7 @@
    "route": "POST /api/studies/jobs → GET /api/studies/jobs/{id}[?report=true]",
    "mt5_plus_now": "Laboratório › Analisar › Calcular estudo",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): QAWIN M5, 500 barras, RSI(14)+ATR/close(14) → analysis_id e181088915e8 em 0,44 s no servidor; estados WARMUP 14/AVAILABLE 486 e 13/487 mostrados por canal e por barra; cobertura insuficiente (QACURTO, 10 barras < aquecimento 15) recusada com estado próprio; troca rápida de série descarta respostas antigas. Testes: tests/test_mt5_plus_studies.py.",
-   "notes": "Escopo coberto: uma série/TF da base e indicadores do registro. Vários TFs, estratégias, fatos persistidos e fontes vinculadas continuam no MT5 Extração."
+   "notes": "Escopo coberto: vários TFs do mesmo ativo, indicadores do registro e uma estratégia (QA de plus-1b7732a96617: M5+M15+ema_atr, bytes iguais à CLI). Comparação de várias estratégias, fatos persistidos e fontes vinculadas continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:command",
@@ -4858,13 +4858,13 @@
    "target": "open_analysis",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.studies.import_report → laboratory.service.load_report (identidade conferida, nada recalculado)",
+   "route": "POST /api/studies/import",
+   "mt5_plus_now": "Laboratório › Analisar › Abrir análise…",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-1b7732a96617 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): relatório gerado por 'laboratory analyze --out' (M5+M15, RSI, ATR/close, ema_atr; 281.372 B) importado como est_d7fac549a63b2861 com o mesmo analysis_id 3f1c1e964c0d…; arquivo adulterado e JSON incompleto recusados com a mensagem do Laboratório; arquivo de outra base abre como 'fonte ausente' e a conferência é recusada (teste). Testes: test_import_reopens_an_exported_analysis_and_states_missing_snapshots.",
+   "notes": "O arquivo vira estudo novo na base; o Tk abre o arquivo sem gravar."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:open_links:Fontes, candle e relatório…",
