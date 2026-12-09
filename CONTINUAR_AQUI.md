@@ -16,6 +16,8 @@ Evidência:
 
 Matriz de paridade: 144/548 (+8 linhas de `mt5x trades`).
 
+Correção de CI no mesmo fechamento: o CI Windows do #463 falhou em `test_backtests_strategies_and_strategy_backtest_match_the_cli` porque o teste lia o CSV de `--trades-out` com `read_text()`, que converte o `\r\n` que o pandas grava no Windows (a API devolve os mesmos bytes). O teste passou a comparar os bytes em `30af4da` (#463), propagado por merge até o #468 (`344511d`). A release `plus-c7fbf16cbc55` não muda (só teste).
+
 Pendências da Performance: curva de 1 s e cartões ao vivo com pendentes, MFE/MAE e motivo de saída da conta, conferência com o relatório do MT5 (coletor, F3/F4); `trades calendar install|export` (terminal real); `trades fidelity|opportunities|recovery|router` não existem nesta composição.
 
 ## MT5 Plus — Operar em leitura: gráfico e histórico do dia (PR467), 09/12/2026
