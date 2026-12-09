@@ -2573,6 +2573,43 @@ Matriz de paridade: 126/548 verdes (`mt5x dashboard`). Seguem pendentes:
 - a seção de surpresa, que depende do produtor DASH;
 - a consolidação do Dashboard Flask e do painel vivo como rotas desta API (§17.3).
 
+#### 18.2.1ab Configurações: aparar, órfãos, apagar arquivos, voltar a uma cópia e diagnóstico (09/12/2026)
+
+**Configurações › Recursos** ganha as ações de risco maior de `mt5x resources`. Todas pedem confirmação, como o `--yes`
+(HTTP 428 com a pergunta), e ficam no histórico com origem `plus`:
+- **Aparar séries** (`POST /api/resources/trim`): sem confirmação devolve o plano de `resources trim` sem `--yes`, e a
+  pergunta mostra o plano. Funciona para uma tabela com os dias a manter ou pela retenção de [RESOURCES]. As linhas
+  velhas vão para o arquivo, e Restaurar devolve.
+- **Registros órfãos** (`GET/POST /api/resources/orphans`): lista e remove os registros de controle de tabelas que não
+  existem mais.
+- **Apagar arquivos antigos** (`POST /api/resources/files`): logs e exportações além da retenção.
+- **Voltar a esta cópia** (`POST /api/resources/restore-backup`): só uma cópia da lista. A troca é recusada (409) com
+  trabalho em andamento na fila da Atividade ou um backtest, resample, prévia ou avaliação em curso. O serviço guarda
+  antes o estado atual, e a API limpa os caches depois.
+- **Higienização:** Marcar todas, Desmarcar todas e Mostrar protegidas.
+
+**Configurações › Diagnóstico** ganha **Diagnóstico do ambiente** (`GET /api/doctor`), o `mt5x doctor`: Python,
+ambiente, dependências, configuração, ponte e conta, só leitura.
+
+QA pelo `run.sh --plus` da release `plus-13561027c361` (base sintética privada com um órfão, arquivo e cópias numa pasta
+privada de QA, limpeza de logs e exportações desligada, Brave headless):
+- órfão removido, igual a `resources orphans`;
+- aparar 962 linhas com o plano igual ao da CLI;
+- cópia, aparar 1500 → 538 e Voltar a esta cópia → 1500, com a cópia do estado anterior;
+- marcar e desmarcar todas;
+- diagnóstico igual a `mt5x --json doctor` (22 verificações);
+- nenhum erro no console.
+
+"Apagar arquivos antigos" não teve QA ponta a ponta, porque `logs/` e `exports/` da release são as pastas reais do
+projeto. Ela está coberta no teste com pastas temporárias e segue pendente na matriz, como "Mostrar protegidas" (a base
+de QA não tinha protegidas).
+
+Matriz de paridade: 136/548 verdes. Seguem no MT5 Extração:
+- salvar limites e a automação opt-in;
+- sessões e Google Drive;
+- arranjo da janela do MT5 e PARAR TUDO (F6);
+- atalhos e tema do Tk.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

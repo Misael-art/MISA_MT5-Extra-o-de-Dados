@@ -1,5 +1,28 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Configurações: aparar, órfãos, voltar a uma cópia e diagnóstico (PR466), 09/12/2026
+
+PR466, **rascunho** com base em `tarefa/mt5-plus-dossie` (pilha #441 → #466, todos rascunho). Branch `tarefa/mt5-plus-configuracoes`; código em `1356102`, e o commit seguinte só registra matriz de paridade, §18.2.1ab, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em **Configurações**:
+- **Recursos**, com confirmação em cada ação:
+  - **Aparar séries**: por tabela e dias, ou pela retenção, com o plano na pergunta;
+  - **Registros órfãos**: lista e **Limpar**;
+  - **Apagar arquivos antigos**;
+  - **Voltar a esta cópia**: recusada com trabalho em andamento, e guarda antes o estado atual;
+  - **Marcar/Desmarcar todas** e **Mostrar protegidas** na higienização.
+- **Diagnóstico**: **Diagnóstico do ambiente** (`mt5x doctor`).
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-13561027c361` (retornos `plus-3b895a3726d6` e anteriores). **Atenção:** estas ações agem na base configurada e em `logs/` e `exports/` do projeto; teste numa base de teste.
+
+Evidência:
+- Suítes do Plus, Recursos e doctor (192 passaram, 2 pulados), com o novo `test_resources_orphans_trim_files_restore_backup_and_doctor_follow_the_cli`.
+- QA da release pelo launcher, base sintética privada e Brave headless: órfão, aparar, cópia → aparar → voltar à cópia, marcar/desmarcar e diagnóstico, iguais à CLI; sem erros no console.
+
+Matriz de paridade: 136/548 verdes. "Apagar arquivos antigos" e "Mostrar protegidas" seguem pendentes de QA ponta a ponta.
+
+Pendências de Configurações: salvar limites, automação opt-in, sessões, Google Drive, arranjo da janela do MT5 e PARAR TUDO (F6), atalhos e tema do Tk.
+
 ## MT5 Plus — Dossiê: fotografia DASH de ativo ou robô (PR465), 09/12/2026
 
 PR465, **rascunho** com base em `tarefa/mt5-plus-visao-geral` (pilha #441 → #465, todos rascunho). Branch `tarefa/mt5-plus-dossie`; código em `3b895a3`, e o commit seguinte só registra matriz de paridade, §18.2.1aa, roadmap, plano e este handoff. Sem negociação.
