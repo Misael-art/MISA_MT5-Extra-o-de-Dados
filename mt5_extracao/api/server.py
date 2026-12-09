@@ -969,6 +969,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         "vacuum": "Otimizar a base agora? No SQLite exige disco livre do tamanho da base e bloqueia escritas enquanto roda.",
         "archive": "Arquivar e retirar da base as tabelas escolhidas? O arquivo guarda os dados e Restaurar devolve a tabela.",
         "restore": "Devolver à base a tabela deste arquivo? Nada existente é sobrescrito.",
+        "orphans": "Remover os registros de controle que apontam para tabelas que não existem mais? Nenhum dado de série sai.",
+        "files": "Apagar os logs e as exportações mais velhos que a retenção de [RESOURCES]? Isto não pode ser desfeito.",
+        "restore-backup": "Trocar a BASE INTEIRA por esta cópia? O estado atual é guardado antes numa cópia de segurança; "
+                          "tudo o que foi gravado depois da cópia escolhida sai da base.",
     }
 
     @app.post("/api/resources/backup")
@@ -1011,6 +1015,74 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if isinstance(result, dict):
             ctx.events.add("recursos", f"Restaurar arquivo: {result.get('table')} {'ok' if result.get('ok') else 'não restaurada'}.")
         return result
+
+    @app.get("/api/resources/orphans")
+    def resources_orphans():
+        return _preset_call(resources_mod.orphans)
+
+    @app.post("/api/resources/orphans")
+    async def resources_clean_orphans(request: Request):
+        body = await _body(request) or {}
+        if not body.get("confirm"):
+            return JSONResponse({"error": RESOURCE_CONFIRM["orphans"], "confirm": "orphans"}, status_code=428)
+        result = await run_in_threadpool(_preset_call, resources_mod.clean_orphans)
+        if isinstance(result, dict):
+            ctx.events.add("recursos", f"Registros órfãos removidos: {result.get('removed')}.")
+        return result
+
+    @app.post("/api/resources/trim")
+    async def resources_trim(request: Request):
+        body = await _body(request) or {}
+        plan = await run_in_threadpool(_preset_call, resources_mod.trim_plan, body.get("tables"), body.get("days"))
+        if not isinstance(plan, dict):
+            return plan
+        lines = "; ".join(f"{t}: manter os últimos {d} dias" for t, d in plan["would_trim"].items())
+        if not body.get("confirm"):
+            return JSONResponse({"error": f"Aparar agora? {lines}. As linhas mais velhas vão para o arquivo e saem da "
+                                          "base; Restaurar devolve.", "confirm": "trim", **plan}, status_code=428)
+        result = await run_in_threadpool(_preset_call, resources_mod.trim, plan["would_trim"])
+        if isinstance(result, dict):
+            ok = sum(1 for r in result["results"] if r.get("ok"))
+            ctx.events.add("recursos", f"Aparadas {ok} de {len(result['results'])} tabela(s).", "WARNING")
+        return result
+
+    @app.post("/api/resources/files")
+    async def resources_clean_files(request: Request):
+        body = await _body(request) or {}
+        if not body.get("confirm"):
+            return JSONResponse({"error": RESOURCE_CONFIRM["files"], "confirm": "files"}, status_code=428)
+        result = await run_in_threadpool(_preset_call, resources_mod.clean_files)
+        if isinstance(result, dict):
+            ctx.events.add("recursos", f"Arquivos antigos apagados: {result.get('removed')}.", "WARNING")
+        return result
+
+    @app.post("/api/resources/restore-backup")
+    async def resources_restore_backup(request: Request):
+        body = await _body(request) or {}
+        from . import activity_view, backtests_view, campaigns, data_tools, experiments, patterns, robots_view
+        busy = [j for j in activity_view.jobs(_job_registries()) if j["active"]]
+        # Trabalhos síncronos (backtest, resample, prévia, avaliação) seguram um lock do módulo enquanto rodam.
+        busy += [name for name, lock in (("backtest de estratégia", backtests_view._RUNNING), ("backtest de robô", robots_view._RUNNING),
+                                         ("resample", data_tools._RESAMPLING), ("prévia de campanha", campaigns._PREVIEW),
+                                         ("avaliação de experimento", experiments._EVALUATING),
+                                         ("avaliação de padrão", patterns._EVALUATING)) if lock.locked()]
+        if busy:                                   # o serviço exige extrações e backtests parados
+            return JSONResponse({"ok": False, "state": "trabalho_em_andamento",
+                                 "message": f"Há {len(busy)} trabalho(s) em andamento (veja Atividade); pare-os antes de "
+                                            "voltar a uma cópia."}, status_code=409)
+        if not body.get("confirm"):
+            return JSONResponse({"error": RESOURCE_CONFIRM["restore-backup"], "confirm": "restore-backup"}, status_code=428)
+        result = await run_in_threadpool(_preset_call, resources_mod.restore_backup, str(body.get("path", "")))
+        if isinstance(result, dict):
+            with ctx._cache_lock:                  # inventário, catálogo e estudos em cache vinham da base anterior
+                ctx._cache.clear()
+            ctx.events.add("recursos", "Base trocada por uma cópia." if result.get("ok")
+                           else f"Voltar à cópia não feito: {result.get('error')}", "WARNING")
+        return result
+
+    @app.get("/api/doctor")
+    def doctor():
+        return resources_mod.doctor()
 
     # --- Robôs: detalhe, backtest Python, reler e importar (mt5x robots e painel do robô do Tk) ---------------
     from . import robots_view as robots_mod

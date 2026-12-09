@@ -84,7 +84,7 @@ const bytes = (n) => {
 };
 
 function recursos(panel) {
-  const kpis = h("div"), alerts = h("div"), tablesBox = h("div"), scanBox = h("div"), archiveBox = h("div"), backupBox = h("div"), filesBox = h("div"), historyBox = h("div");
+  const kpis = h("div"), alerts = h("div"), tablesBox = h("div"), scanBox = h("div"), archiveBox = h("div"), backupBox = h("div"), filesBox = h("div"), historyBox = h("div"), orphansBox = h("div"), trimBox = h("div");
   const act = async (path, body, done) => {
     try { const r = await confirmedPost(`/api/resources/${path}`, body); if (r) { toast(done(r), r.ok === false ? "bad" : ""); load(); } }
     catch (error) { toast(error.message, "bad"); }
@@ -93,12 +93,12 @@ function recursos(panel) {
     card("Espaço e saúde da base", kpis, alerts, h("div", { class: "toolbar section" },
       h("button", { onclick: () => act("vacuum", {}, (r) => (r.ok ? `Base: ${bytes(r.bytes_before)} → ${bytes(r.bytes_after)}` : `Não otimizada: ${r.error}`)) }, "Otimizar"),
       h("button", { onclick: () => load() }, "Medir de novo"))),
-    h("div", { class: "section" }, card("Maiores tabelas", tablesBox)),
+    h("div", { class: "grid two section" }, card("Maiores tabelas", tablesBox),
+      card("Aparar séries", h("p", { class: "hint muted" }, "As linhas mais velhas que os dias escolhidos vão para o arquivo e saem da base; a tabela fica com o período recente e Restaurar devolve as linhas (mt5x resources trim)."), trimBox)),
     h("div", { class: "section" }, card("Higienização", h("p", { class: "hint muted" }, "Séries candidatas a sair da base pelas regras de [RESOURCES]. Arquivar guarda os dados num arquivo e retira a tabela da base; Restaurar devolve."), scanBox)),
     h("div", { class: "grid two section" }, card("Arquivo", archiveBox), card("Cópias de segurança", backupBox)),
-    h("div", { class: "grid two section" }, card("Logs e exportações antigos", filesBox), card("Histórico de ações", historyBox)),
-    h("div", { class: "grid two section" },
-      soonCard("Voltar a uma cópia e aparar séries", "Trocar a base inteira por uma cópia, aparar linhas antigas, apagar arquivos e registros órfãos seguem no MT5 Extração (irreversíveis ou de risco maior).", "F9"),
+    h("div", { class: "grid two section" }, card("Logs e exportações antigos", filesBox), card("Registros órfãos", orphansBox)),
+    h("div", { class: "grid two section" }, card("Histórico de ações", historyBox),
       soonCard("Automação, sessões e Google Drive", "Ciclo automático opt-in, quarentena de sessões e cópia cifrada no Drive seguem no MT5 Extração.", "F9")));
   async function load() {
     clear(kpis, h("p", { class: "muted" }, "Medindo a base e o disco…"));
@@ -114,10 +114,27 @@ function recursos(panel) {
       clear(alerts, [...s.alerts.map((a) => h("p", { class: a.level === "info" ? "hint" : "notice" }, `[${a.level}] ${a.text}`)), ...s.warnings.map((w) => h("p", { class: "notice" }, w))]);
       clear(tablesBox, table([{ label: "Tabela", value: (t) => t.table }, { label: "Tipo", value: (t) => t.kind }, { label: "Linhas", num: true, value: (t) => fmt.int(t.rows) },
         { label: "Tamanho", num: true, value: (t) => bytes(t.bytes) + (t.estimated ? "*" : "") }], s.tables.slice(0, 15), { empty: "Base vazia." }));
+      const series = s.tables.filter((t) => ["barras", "ticks", "book"].includes(t.kind));   // só séries com coluna de tempo
+      const trimTable = h("select", { "aria-label": "Tabela a aparar" }, series.map((t) => h("option", { value: t.table }, t.table)));
+      const trimDays = h("input", { type: "number", min: 1, step: 1, value: 365, size: 5, "aria-label": "Dias a manter" });
+      clear(trimBox, h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Tabela", trimTable), h("label", { class: "chip" }, "Manter os últimos", trimDays, "dias"),
+        h("button", { disabled: !series.length, onclick: () => act("trim", { tables: [trimTable.value], days: Number(trimDays.value) }, trimDone) }, "Aparar série…")),
+        h("div", { class: "toolbar" }, h("button", { onclick: () => act("trim", {}, trimDone) }, "Aparar pela retenção de [RESOURCES]…")));
+      function trimDone(r) { return r.results.map((x) => `${x.table}: ${x.ok ? `${fmt.int(x.rows)} linha(s) aparada(s)` : `não aparada (${x.error})`}`).join(" · "); }
     } catch (error) { clear(kpis, errorBox(error)); }
     api("/api/resources/scan").then((d) => {
       const marks = new Map();
-      clear(scanBox, table([
+      const protectedBox = h("div");
+      const setAll = (value) => { for (const box of marks.values()) box.checked = value; };
+      let showing = false;
+      const toggleProtected = h("button", { onclick: () => {
+        showing = !showing;
+        toggleProtected.textContent = showing ? "Esconder protegidas" : "Mostrar protegidas";
+        clear(protectedBox, showing ? table([{ label: "Tabela", value: (c) => c.table }, { label: "Cairia em", wrap: true, value: (c) => Object.keys(c.reasons).map((k) => d.labels[k] || k).join(", ") },
+          { label: "Protegida por", wrap: true, value: (c) => c.protections.join("; ") }], d.protected, { empty: "Nenhuma protegida." }) : null);
+      } }, "Mostrar protegidas");
+      clear(scanBox, d.candidates.length ? h("div", { class: "toolbar" }, h("button", { onclick: () => setAll(true) }, "Marcar todas"), h("button", { onclick: () => setAll(false) }, "Desmarcar todas")) : null,
+        table([
         { label: "", value: (c) => { const box = h("input", { type: "checkbox", "aria-label": `Marcar ${c.table}` }); marks.set(c.table, box); return box; } },
         { label: "Tabela", value: (c) => c.table }, { label: "Tamanho", num: true, value: (c) => bytes(c.bytes) },
         { label: "Motivos", wrap: true, value: (c) => Object.entries(c.reasons).map(([k, v]) => `${d.labels[k] || k}: ${v}`).join("; ") },
@@ -127,21 +144,30 @@ function recursos(panel) {
           const chosen = [...marks].filter(([, box]) => box.checked).map(([name]) => name);
           if (!chosen.length) { toast("Marque ao menos uma tabela.", "bad"); return; }
           act("archive", { tables: chosen }, (r) => `${r.results.filter((x) => x.ok).length} de ${r.results.length} tabela(s) arquivada(s).`);
-        } }, "Arquivar marcadas") : null);
+        } }, "Arquivar marcadas") : null, d.protected.length ? toggleProtected : null, protectedBox);
     }).catch((e) => clear(scanBox, errorBox(e)));
     api("/api/resources/archives").then((d) => clear(archiveBox, table([
       { label: "Tabela", value: (a) => a.table }, { label: "Linhas", num: true, value: (a) => fmt.int(a.rows) }, { label: "Tamanho", num: true, value: (a) => bytes(a.bytes) },
       { label: "Arquivado em", value: (a) => a.archived_at || "—" },
       { label: "", value: (a) => h("button", { class: "link", onclick: () => act("restore", { path: a.path }, (r) => (r.ok ? `${r.table}: restaurada (${fmt.int(r.rows)} linhas)` : `Não restaurada: ${r.error}`)) }, "Restaurar") },
     ], d.archives, { empty: "Nenhum arquivo." }))).catch((e) => clear(archiveBox, errorBox(e)));
-    api("/api/resources/backups").then((d) => clear(backupBox, table([{ label: "Cópia", value: (b) => b.path.split("/").pop() }, { label: "Tamanho", num: true, value: (b) => bytes(b.bytes) },
-      { label: "Criada em", value: (b) => fmt.dateTime(b.created_at) }], d.backups, { empty: "Nenhuma cópia." }),
+    api("/api/resources/backups").then((d) => clear(backupBox, table([{ label: "Cópia", value: (b) => b.path.split(/[\\/]/).pop() }, { label: "Tamanho", num: true, value: (b) => bytes(b.bytes) },
+      { label: "Criada em", value: (b) => fmt.dateTime(b.created_at) },
+      { label: "", value: (b) => h("button", { class: "link", onclick: () => act("restore-backup", { path: b.path }, (r) => (r.ok ? `Base trocada pela cópia. Estado anterior guardado em ${r.safety_copy.split(/[\\/]/).pop()}.` : `Nada foi trocado: ${r.error}`)) }, "Voltar a esta cópia…") }],
+      d.backups, { empty: "Nenhuma cópia." }),
       h("div", { class: "toolbar section" }, h("button", { onclick: () => act("backup", {}, (r) => (r.ok ? `Cópia criada (${bytes(r.bytes)})` : `Cópia não feita: ${r.error}`)) }, "Fazer cópia agora"),
-        h("span", { class: "hint muted" }, "Voltar a uma cópia segue no MT5 Extração.")))).catch((e) => clear(backupBox, errorBox(e)));
+        h("span", { class: "hint muted" }, "Voltar a uma cópia guarda antes o estado atual numa cópia nova; pare backtests e validações antes.")))).catch((e) => clear(backupBox, errorBox(e)));
     api("/api/resources/files").then((d) => clear(filesBox, table([{ label: "Pasta", value: (f) => f.folder }, { label: "Arquivo", value: (f) => f.path.split("/").pop() },
       { label: "Tamanho", num: true, value: (f) => bytes(f.bytes) }, { label: "Modificado", value: (f) => fmt.dateTime(f.modified).slice(0, 10) }], d.files,
       { empty: "Nada mais velho que a retenção de [RESOURCES] (ou limpeza desligada).", maxHeight: "260px" }),
-      h("p", { class: "hint muted" }, "Só a lista; apagar segue no MT5 Extração."))).catch((e) => clear(filesBox, errorBox(e)));
+      d.files.length ? h("div", { class: "toolbar section" }, h("button", { onclick: () => act("files", {}, (r) => `${r.removed} arquivo(s) apagado(s), ${bytes(r.bytes)} liberados${r.errors.length ? `; ${r.errors.length} erro(s)` : ""}.`) }, "Apagar arquivos antigos…")) : null)).catch((e) => clear(filesBox, errorBox(e)));
+    api("/api/resources/orphans").then((d) => {
+      const o = d.orphans;
+      const total = o.symbol_tables.length + o.extraction_log.length;
+      clear(orphansBox, h("p", { class: "hint muted" }, "Registros de controle (_symbol_tables e _extraction_log) que apontam para tabelas que não existem mais."),
+        h("dl", { class: "kv" }, h("dt", {}, "_symbol_tables"), h("dd", {}, o.symbol_tables.join(", ") || "nenhum"), h("dt", {}, "_extraction_log"), h("dd", {}, o.extraction_log.join(", ") || "nenhum")),
+        total ? h("div", { class: "toolbar section" }, h("button", { onclick: () => act("orphans", {}, (r) => `Removidos: ${JSON.stringify(r.removed)}`) }, "Limpar registros órfãos…")) : null);
+    }).catch((e) => clear(orphansBox, errorBox(e)));
     api("/api/resources/history").then((d) => clear(historyBox, table([{ label: "Quando", value: (a) => String(a.at).slice(0, 19) }, { label: "Ação", value: (a) => a.action },
       { label: "Alvo", value: (a) => a.target || "—" }, { label: "Origem", value: (a) => a.origin }, { label: "", value: (a) => (a.ok ? "ok" : "falhou"), cls: (a) => (a.ok ? "" : "bad") }],
       d.actions.slice(0, 30), { empty: "Nenhuma ação registrada.", maxHeight: "260px" }))).catch((e) => clear(historyBox, errorBox(e)));   // o serviço já entrega o mais novo primeiro
@@ -158,8 +184,24 @@ function configuracao(panel) {
 }
 
 function diagnostico(panel) {
-  const health = h("div"); const topics = h("div"); const parity = h("div");
-  clear(panel, h("div", { class: "grid two" }, card("Saúde da API", health), card("Tópicos do tempo real", topics)), h("div", { class: "section" }, card("Matriz de paridade com o app atual", parity)));
+  const health = h("div"); const topics = h("div"); const parity = h("div"); const doctorBox = h("div");
+  const runDoctor = h("button", { class: "primary", onclick: () => doctor() }, "Rodar diagnóstico");
+  clear(panel, card("Diagnóstico do ambiente", h("p", { class: "hint muted" }, "O mesmo de mt5x doctor: Python, ambiente virtual, dependências, configuração, ponte do MT5 e conta. Só lê; a ponte é apenas consultada."),
+      h("div", { class: "toolbar" }, runDoctor), doctorBox),
+    h("div", { class: "grid two section" }, card("Saúde da API", health), card("Tópicos do tempo real", topics)), h("div", { class: "section" }, card("Matriz de paridade com o app atual", parity)));
+  async function doctor() {
+    runDoctor.disabled = true;
+    clear(doctorBox, h("p", { class: "muted" }, "Diagnosticando…"));
+    try {
+      const d = await api("/api/doctor");
+      const s = d.summary;
+      clear(doctorBox, h("p", { class: s.FALHA ? "notice bad" : s.AVISO ? "notice" : "notice info" }, `Resumo: ${s.OK} OK, ${s.AVISO} aviso(s), ${s.FALHA} falha(s).`),
+        table([{ label: "Estado", value: (c) => c.status, cls: (c) => (c.status === "FALHA" ? "bad" : c.status === "AVISO" ? "warn" : "good") },
+          { label: "Verificação", value: (c) => c.name },
+          { label: "Detalhe e o que fazer", wrap: true, value: (c) => h("div", {}, c.detail, c.hint && c.status !== "OK" ? h("div", { class: "hint" }, `→ ${c.hint}`) : null) }], d.checks, { maxHeight: "520px" }));
+    } catch (e) { clear(doctorBox, errorBox(e)); }
+    finally { runDoctor.disabled = false; }
+  }
   api("/api/health").then((d) => clear(health, h("dl", { class: "kv" }, Object.entries(d).map(([k, v]) => [h("dt", {}, k), h("dd", {}, String(v))])))).catch((e) => clear(health, errorBox(e)));
   api("/api/topics").then((d) => clear(topics, table([{ label: "Tópico", value: (t) => t.name + (t.params.length ? ":" + t.params.map((p) => `<${p}>`).join(":") : "") },
     { label: "Classe", value: (t) => t.class }, { label: "Disponível", value: (t) => (t.available ? "sim" : `fase ${t.phase}`) }, { label: "Descrição", value: (t) => t.description }], d.topics))).catch((e) => clear(topics, errorBox(e)));
