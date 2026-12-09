@@ -636,6 +636,71 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             ctx.events.add("experimento", f"Avaliação do pedido {request_id[:12]}: {result['request']['state']}.")
         return result
 
+    # --- Validar e comparar › Campanhas: plano ativos × TFs (mt5x robots backtest-plan*, diálogo do Tk) ---------
+    from . import campaigns as campaigns_mod
+    campaign_runs = campaigns_mod.CampaignRuns()
+    app.state.campaign_runs = campaign_runs
+
+    @app.get("/api/campaigns")
+    def campaign_plans():
+        return _with_db(campaigns_mod.plans)
+
+    @app.get("/api/campaigns/robots")
+    def campaign_robots():
+        return _preset_call(campaigns_mod.robots)
+
+    @app.post("/api/campaigns/preview")
+    async def campaign_preview(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, campaigns_mod.preview, body)
+        if isinstance(result, dict):
+            plan = result["backtest_plan"]
+            ctx.events.add("campanha", f"Plano {plan['batch_id'][:12]} preparado: {plan['eligible']} elegível(is), "
+                                       f"{plan['excluded']} excluída(s).")
+        return result
+
+    @app.post("/api/campaigns/runs")
+    async def campaign_run(request: Request):
+        body = await _body(request)
+        try:
+            job = await run_in_threadpool(campaign_runs.submit, ctx, body)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("campanha", f"Execução do plano {job['batch_id'][:12]} pedida ({job['total']} combinação(ões)).")
+        return JSONResponse(job, status_code=202)
+
+    @app.get("/api/campaigns/runs/{job_id}")
+    def campaign_run_state(job_id: str):
+        job = campaign_runs.get(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente",
+                                 "message": "Execução não encontrada (a prévia foi reiniciada?)."}, status_code=404)
+        return campaigns_mod.CampaignRuns.public(job)
+
+    @app.delete("/api/campaigns/runs/{job_id}")
+    def campaign_run_drop(job_id: str):
+        job = campaign_runs.cancel(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Execução não encontrada."},
+                                status_code=404)
+        return campaigns_mod.CampaignRuns.public(job)
+
+    @app.get("/api/campaigns/{batch_id}")
+    def campaign_show(batch_id: str):
+        return _with_db(campaigns_mod.show, batch_id)
+
+    @app.get("/api/campaigns/{batch_id}/comparison")
+    def campaign_compare(batch_id: str):
+        return _with_db(campaigns_mod.compare, batch_id)
+
+    @app.get("/api/campaigns/{batch_id}/comparison.html")
+    def campaign_compare_html(batch_id: str):
+        result = _with_db(campaigns_mod.compare_html, batch_id)
+        if not isinstance(result, dict):
+            return result
+        return Response(result["html"], media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{result["filename"]}"'})
+
     @app.get("/api/studies/{study_id}/protocol-template")
     def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):
         return _with_db(studies_mod.protocol_template, study_id, revision)

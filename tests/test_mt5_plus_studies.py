@@ -734,6 +734,74 @@ def test_experiments_draft_create_request_evaluate_access_and_status_follow_the_
     assert client.post("/api/experiments/protocol-draft", json={"symbol": "X", "timeframe": "M5", "roles": []}).status_code == 422
 
 
+def _campaign_wait(client, job_id, timeout=180):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/campaigns/runs/{job_id}").json()
+        if job["state"] not in ("na_fila", "executando"):
+            return job
+        time.sleep(0.05)
+    raise AssertionError("campanha não terminou")
+
+
+def test_campaign_plan_preview_run_resume_and_compare_follow_the_cli(env, tmp_path, capsys, monkeypatch):
+    """Validar › Campanhas: `robots backtest-plan/-show/-run/-compare` pelo plano de ativos × TFs com checkpoint."""
+    from mt5_extracao.api import presets as presets_mod
+    from mt5_extracao.laboratory.report import render_runs
+    from mt5_extracao.robots import runner
+    monkeypatch.setattr(presets_mod, "_CATALOG", {"key": None, "at": 0.0, "robots": []})
+    client, ctx = env()
+    ctx.config.read_dict({"ROBOTS": {"batch_max_workers": "1"}})     # um teste por vez: parar deixa pendentes
+    config = ["--config", str(tmp_path / "config.ini")]
+    robots = {r["key"]: r for r in client.get("/api/campaigns/robots").json()["items"]}
+    assert robots["python:ema_atr"]["executable"] and robots["python:ema_atr"]["kind"] == "python"
+    assert client.get("/api/campaigns").json() == {"items": []}
+    body = {"robot": "python:ema_atr", "symbols": ["X", "Z"], "scope": "Todos", "start": "2025-01-06", "end": "2025-01-10"}
+    plan = client.post("/api/campaigns/preview", json=body).json()["backtest_plan"]
+    batch = plan["batch_id"]
+    assert plan["eligible"] >= 2 and plan["status"] == "pending" and plan["executions"] == []
+    reasons = {(r["symbol"], r["timeframe"]): r["reason"] for r in plan["rows"]}
+    assert "Sem série local" in reasons[("X", "H1")] and reasons[("Z", "M5")] == ""
+    shown = _cli_json(capsys, *config, "robots", "backtest-plan-show", "--batch-id", batch)["data"]
+    assert client.get(f"/api/campaigns/{batch}").json() == shown
+    assert [p["batch_id"] for p in client.get("/api/campaigns").json()["items"]] == [batch]
+    # Executar exige a assinatura revisada (--confirm-plan); parar não começa novos testes e o checkpoint retoma.
+    wrong = client.post("/api/campaigns/runs", json={"batch_id": batch, "confirm_plan": "outra"})
+    assert wrong.status_code == 409 and wrong.json()["state"] == "assinatura_divergente"
+    original = runner.run_job
+
+    def slow(*args, **kwargs):
+        time.sleep(0.5)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(runner, "run_job", slow)
+    job = client.post("/api/campaigns/runs", json={"batch_id": batch, "confirm_plan": plan["signature"]})
+    assert job.status_code == 202, job.text
+    busy = client.post("/api/campaigns/runs", json={"batch_id": batch, "confirm_plan": plan["signature"]})
+    assert busy.status_code == 409
+    client.delete(f"/api/campaigns/runs/{job.json()['job_id']}")
+    stopped = _campaign_wait(client, job.json()["job_id"])
+    assert stopped["state"] == "cancelado" and stopped["completed"] < plan["eligible"], stopped
+    monkeypatch.setattr(runner, "run_job", original)
+    resumed = _campaign_wait(client, client.post("/api/campaigns/runs", json={"batch_id": batch, "confirm_plan": plan["signature"]}).json()["job_id"])
+    assert resumed["state"] == "concluido" and resumed["completed"] == plan["eligible"], resumed
+    first = {r["run_id"] for r in (stopped["result"] or {}).get("results", []) if r["run_id"]}
+    assert first <= {r["run_id"] for r in resumed["result"]["results"]}          # retomada não recalcula o já gravado
+    cli_run = _cli_json(capsys, *config, "robots", "backtest-plan-run", "python:ema_atr", "--batch-id", batch,
+                        "--confirm-plan", plan["signature"])["data"]
+    assert sorted(r["run_id"] for r in cli_run["results"]) == sorted(r["run_id"] for r in resumed["result"]["results"])
+    compared = client.get(f"/api/campaigns/{batch}/comparison").json()
+    report = tmp_path / "lote.html"
+    cli_compare = _cli_json(capsys, *config, "robots", "backtest-plan-compare", "--batch-id", batch, "--report", str(report))["data"]
+    assert compared == cli_compare and compared["comparison"]["counts"].get("completed") == plan["eligible"]
+    html = client.get(f"/api/campaigns/{batch}/comparison.html")
+    assert html.status_code == 200 and "attachment" in html.headers["content-disposition"]
+    assert html.text == report.read_text(encoding="utf-8") == render_runs(compared["comparison"])
+    assert client.get("/api/campaigns/nao-existe").status_code == 404
+    bad = client.post("/api/campaigns/preview", json={**body, "start": "2025-01-10", "end": "2025-01-06"})
+    assert bad.status_code == 422 and "janela ISO" in bad.json()["message"]
+    assert client.post("/api/campaigns/preview", json={**body, "robot": "python:nao"}).status_code == 404
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()
