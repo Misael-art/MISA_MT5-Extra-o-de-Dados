@@ -4,6 +4,7 @@ Base SQLite sintética com relógio declarado; terminal ausente. Nada é simulad
 ``laboratory.service.capture_selection`` e ``service.analyze``, os mesmos de Tkinter, CLI e SDK.
 """
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -1867,3 +1868,75 @@ def test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory(en
         time.sleep(0.05)
         job = client.get(f"/api/data/battery/{job['job_id']}").json()
     assert job["state"] == "cancelado" and job["result"]["summary"]["canceled"] > 0
+
+
+def test_features_catalog_queries_export_and_materialization_match_the_cli(env, tmp_path, capsys, monkeypatch):
+    """Laboratório › Características: `mt5x analytics features` list|catalog|show|affected|values|series|context|export|
+    stored-sources|macro-sources|materialize pelos mesmos serviços, com a materialização em segundo plano e cancelável."""
+    from types import SimpleNamespace
+    from mt5_extracao.analytics import indicator_materializer, resampling
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    ctx.db.save_ohlcv_data("F", timeframes.parse("M1").label, _bars(1500, "1min"))
+    resampling.resample_symbol(ctx.db, "F", ["M5"], symbol_info=SimpleNamespace(name="F"))
+    ids = list(indicator_materializer.selected_features(None))[:4]
+    cli = lambda *args: _cli_json(capsys, *config, "analytics", "features", *args)["data"]
+    assert client.get("/api/features/list").json()["features"] == cli("list")["features"] == []
+    job = client.post("/api/features/materialize", json={"symbol": "F", "timeframe": "M5", "features": ids})
+    assert job.status_code == 202, job.text
+    job = job.json()
+    deadline = time.monotonic() + 120
+    while job["state"] == "executando":
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+        job = client.get(f"/api/features/materialize/{job['job_id']}").json()
+    assert job["state"] == "concluido", job
+    made = job["result"]["materialization"]
+    assert made["inserted"] > 0 and made["job"]["status"] == "COMPLETE" and made["features"] == len(ids)
+    again = cli("materialize", "--symbol", "F", "--tf", "M5", "--features", ",".join(ids))["materialization"]
+    assert again["inserted"] == 0                                   # a tela gravou o mesmo que a CLI gravaria
+    assert [i["kind"] for i in client.get("/api/activity/jobs").json()["items"]] == ["caracteristicas"]
+    listed = client.get("/api/features/list").json()["features"]
+    assert listed == cli("list")["features"] and {i["feature_id"] for i in listed} == set(ids)
+    assert client.get("/api/features/list?all_versions=true").json()["features"] == cli("list", "--all-versions")["features"]
+    assert client.get("/api/features/catalog").json()["envelope"] == cli("catalog")["envelope"]
+    fid, version = listed[0]["feature_id"], listed[0]["algorithm_version"]
+    assert client.get("/api/features/show", params={"feature_id": fid}).json()["feature"] == cli("show", fid)["feature"]
+    assert client.get("/api/features/affected", params={"changed": f"feature:{fid}"}).json()["affected"] == \
+        cli("affected", "--changed", f"feature:{fid}")["affected"]
+    as_of = "2025-01-08T00:00:00Z"
+    shown = client.get("/api/features/values", params={"as_of": as_of, "symbol": "F", "tf": "M5", "feature": fid}).json()
+    assert shown["values"] == cli("values", "--as-of", as_of, "--symbol", "F", "--tf", "M5", "--feature", fid)["values"]
+    assert shown["total"] == len(shown["values"]) > 0 and shown["truncated"] is False
+    page = client.get("/api/features/series", params={"symbol": "F", "tf": "M5", "feature": fid, "as_of": as_of,
+                                                      "page_size": 50}).json()["envelope"]
+    assert page == cli("series", "--symbol", "F", "--tf", "M5", "--feature", fid, "--as-of", as_of, "--page-size", "50")["envelope"]
+    assert page["status"] == "ok" and page["page"]["next_cursor"]
+    decision = "2025-01-06T12:00:00Z"
+    assert client.get("/api/features/context", params={"symbol": "F", "tf": "M5", "as_of": decision, "features": ",".join(ids)}).json() == \
+        cli("context", "--symbol", "F", "--tf", "M5", "--as-of", decision, "--features", ",".join(ids))
+    csv = client.get("/api/features/export", params={"symbol": "F", "tf": "M5", "as_of": as_of, "features": fid})
+    out = tmp_path / "caracteristicas.csv"
+    cli("export", "--symbol", "F", "--tf", "M5", "--as-of", as_of, "--features", fid, "--out", str(out))
+    assert csv.status_code == 200 and csv.content == out.read_bytes()
+    assert client.get("/api/features/stored-sources").json()["sources"] == cli("stored-sources")["sources"]
+    assert client.get("/api/features/macro-sources").json()["sources"] == cli("macro-sources")["sources"]
+    # Recusas, uma por vez e cancelar pela Atividade.
+    assert client.post("/api/features/materialize", json={"symbol": "F"}).status_code == 400
+    assert client.get("/api/features/context", params={"symbol": "F", "tf": "M5", "as_of": "ontem"}).status_code == 400
+    release = threading.Event()
+
+    def slow(db, symbol, timeframe, *, cancel_check=None, **kwargs):
+        while not cancel_check():
+            release.wait(0.02)
+        raise ValueError("Job cancelado entre lotes.")
+    monkeypatch.setattr(indicator_materializer, "materialize", slow)
+    job = client.post("/api/features/materialize", json={"symbol": "F", "timeframe": "M5"}).json()
+    assert client.post("/api/features/materialize", json={"symbol": "F", "timeframe": "M5"}).status_code == 409
+    assert client.delete(f"/api/activity/jobs/caracteristicas/{job['job_id']}").status_code == 200
+    deadline = time.monotonic() + 30
+    while job["state"] == "executando":
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+        job = client.get(f"/api/features/materialize/{job['job_id']}").json()
+    assert job["state"] == "cancelado" and "cancelado" in job["error"]["message"]

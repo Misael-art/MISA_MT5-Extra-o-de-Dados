@@ -1,7 +1,8 @@
 // Laboratório (§11.7, §7): Analisar com estudo persistido (laboratory.service) e manifesto federado de capacidades.
 // Compor (presets Default/Manual) pelos serviços de presets; Validar e comparar tem a triagem A/B/C
 // (strategies.research), o journal de experimentos, campanhas por ativos × TFs (robots.backtest_scope) e a matriz de
-// resultados (robots.matrix) e campanhas de padrões T13.4; carteira e Qualificar seguem no MT5 Extração (F9).
+// resultados (robots.matrix) e campanhas de padrões T13.4; Características é o store de mt5x analytics features;
+// carteira e Qualificar seguem no MT5 Extração (F9).
 import { api, clear, errorBox, h, soonCard, table, viewHeader } from "../core.js";
 import { renderStudy } from "./study.js";
 import { renderCompose } from "./compose.js";
@@ -10,6 +11,7 @@ import { renderExperiments } from "./experiments.js";
 import { renderCampaigns } from "./campaigns.js";
 import { renderResultsMatrix } from "./results_matrix.js";
 import { renderPatterns } from "./patterns.js";
+import { renderFeatures } from "./features.js";
 
 export function render(main) {
   const body = h("div");
@@ -23,8 +25,9 @@ export function render(main) {
   const campaignsBox = h("div", { class: "section" });
   const matrixBox = h("div", { class: "section" });
   const patternsBox = h("div", { class: "section" });
-  clear(main, viewHeader("Laboratório", "Analisar: escolha uma série gravada, calcule pelo mesmo serviço do MT5 Extração, salve o estudo e reabra-o com a identidade original. Compor abre presets Default/Manual; Validar faz a triagem A/B/C com os vereditos gravados, registra experimentos no journal, roda campanhas por ativos × TFs com checkpoint, mostra a matriz de resultados e registra campanhas de padrões. Abaixo, as capacidades lidas dos registros existentes; o estágio só sobe com evidência."),
-    studyBox, composeBox, validateBox, experimentsBox, campaignsBox, matrixBox, patternsBox,
+  const featuresBox = h("div", { class: "section" });
+  clear(main, viewHeader("Laboratório", "Analisar: escolha uma série gravada, calcule pelo mesmo serviço do MT5 Extração, salve o estudo e reabra-o com a identidade original. Compor abre presets Default/Manual; Validar faz a triagem A/B/C com os vereditos gravados, registra experimentos no journal, roda campanhas por ativos × TFs com checkpoint, mostra a matriz de resultados e registra campanhas de padrões. Características consulta e materializa o store de características. Abaixo, as capacidades lidas dos registros existentes; o estágio só sobe com evidência."),
+    studyBox, composeBox, validateBox, experimentsBox, campaignsBox, matrixBox, patternsBox, featuresBox,
     h("div", { class: "grid two section" },
       soonCard("Carteira · Qualificar", "Campanha operacional com variantes, pares de preset, ações do painel vivo, carteira de campeões e qualificação para execução (§18.1.8). Hoje seguem no MT5 Extração.", "F9"),
       soonCard("Formulários gerados pelo manifesto", "Configurador guiado (LAB-09) com grupos, unidades, faixas, conflitos e comparação de revisão (MP-EXT-03).", "F6/F9")),
@@ -62,11 +65,12 @@ export function render(main) {
   const stopCampaigns = renderCampaigns(campaignsBox);
   const stopMatrix = renderResultsMatrix(matrixBox);
   const stopPatterns = renderPatterns(patternsBox);
+  const stopFeatures = renderFeatures(featuresBox);
   api("/api/capabilities").then((manifest) => {
     data = manifest;
     for (const [key, label] of Object.entries(data.families)) family.append(h("option", { value: key }, label));
     for (const s of data.stages) stage.append(h("option", { value: s }, s));
     draw();
   }).catch((e) => clear(body, errorBox(e)));
-  return () => { stopStudy(); stopCompose(); stopValidate(); stopExperiments(); stopCampaigns(); stopMatrix(); stopPatterns(); };
+  return () => { stopStudy(); stopCompose(); stopValidate(); stopExperiments(); stopCampaigns(); stopMatrix(); stopPatterns(); stopFeatures(); };
 }

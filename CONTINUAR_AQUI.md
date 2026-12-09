@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Laboratório › Características: o store de `mt5x analytics features` (PR471), 09/12/2026
+
+PR471, **rascunho** com base em `tarefa/mt5-plus-minha-base` (pilha #441 → #471, todos rascunho). Branch `tarefa/mt5-plus-caracteristicas`; código em `e9b2207`, e o commit seguinte só registra matriz de paridade, §18.2.1ag, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em **Laboratório › Características**:
+- catálogo e definições (todas as versões, detalhe em JSON) e dependentes de uma fonte alterada;
+- no corte: valores, série paginada, contexto da decisão e exportação CSV;
+- séries com fatos gravados e fontes econômicas;
+- **materializar** o registry sobre barras derivadas, em segundo plano, cancelável e em Atividade.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-e9b22076bd29` (retornos `plus-b8900e3a5268` e anteriores). Materializar precisa de barras derivadas por sessão (`mt5x resample --session-aware`, com terminal) e grava na base configurada.
+
+Evidência:
+- Novo `test_features_catalog_queries_export_and_materialization_match_the_cli`; Plus e guardas (95 passaram).
+- QA pelo launcher com M5 derivado sintético e Brave headless; valores, série e contexto iguais à CLI na mesma base; sem erros no console.
+
+Matriz de paridade: 165/548 (+12 de `analytics features`).
+
+Pendências de Características: `compute`, relações, snapshots, menções, compostos, `macro-collect`, `super-atr-*` e `recover-jobs`.
+
 ## MT5 Plus — Dados › Minha base: colunas do Tk, favoritos, benchmark e bateria de backtests (PR470), 09/12/2026
 
 PR470, **rascunho** com base em `tarefa/mt5-plus-calendario` (pilha #441 → #470, todos rascunho). Branch `tarefa/mt5-plus-minha-base`; código em `b8900e3`, e o commit seguinte só registra matriz de paridade, §18.2.1af, roadmap, plano e este handoff. Sem negociação.

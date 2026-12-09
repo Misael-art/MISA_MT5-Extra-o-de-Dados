@@ -142,7 +142,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
     assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/resample", "/api/dossier", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
-                      "/api/facts/sync", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
+                      "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
                       "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/check", "/api/presets/import", "/api/presets/open",
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/backup", "/api/resources/files", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
