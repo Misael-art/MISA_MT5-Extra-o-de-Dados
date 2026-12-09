@@ -2293,6 +2293,27 @@ QA pelo `run.sh --plus` da release `plus-75de201cee1b` (base sintética privada 
 Matriz: 64/548 verdes (Preparar, Executar e Comparar do plano de TFs, Todos os timeframes, Atualizar e Exportar HTML
 da comparação).
 
+#### 18.2.1r Validar e comparar: matriz de resultados ativo × TF × robô (09/12/2026)
+
+Quarto recorte de **Validar e comparar**, pela `robots.matrix`, a mesma de `mt5x panel` e do "Painel de resultados" do
+Tk:
+- `GET /api/results-matrix` devolve a matriz de `matrix.build` com as contagens de `panel --json`. Cada célula é a
+  execução mais recente da combinação (não a melhor), com situação, origem do número e veredito da bateria ou da
+  validação. Sem execução, a tela mostra "sem teste" quando há barras e "sem base" quando não há.
+- `GET /api/results-matrix/positives` é a visão por robô (`matrix.positives`): aprovadas e promissoras, aprovadas
+  primeiro.
+- `GET /api/results-matrix/panel.html` é a fotografia de `panel.render`, a mesma que `panel --out` grava.
+- O catálogo é lido na hora, como a CLI: o cache de 30 s do Compor deixaria o estágio dos robôs defasado depois de um
+  teste novo (achado no teste de paridade).
+- Só leitura. As ações do painel vivo (backtest, bateria, resample, especificações, atualizar, parar tudo) seguem no MT5
+  Extração.
+
+QA pelo `run.sh --plus` da release `plus-a730c36fe889` (base sintética privada com 12 backtests Python e vereditos do
+Filtro C gravados pela CLI, Brave headless): matriz, detalhe e visão por robô pela tela; matriz igual a `matrix.build`,
+contagens iguais a `panel --json` e HTML igual ao de `panel --out` exceto o minuto de geração.
+
+Matriz de paridade: 69/548 verdes (`panel` e os quatro atalhos "Painel de resultados" do Tk).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

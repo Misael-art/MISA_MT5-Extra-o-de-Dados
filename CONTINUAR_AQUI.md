@@ -1,5 +1,34 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Validar e comparar: matriz de resultados (PR456), 09/12/2026
+
+PR456, **rascunho** com base em `tarefa/mt5-plus-campanhas` (pilha #441 → #456, todos rascunho). Branch `tarefa/mt5-plus-matriz-resultados`; código em `a730c36`, e o commit seguinte só registra matriz de paridade, §18.2.1r, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em Laboratório › Validar e comparar › **Matriz de resultados**:
+- escolher o robô e ver ativo × TF com a situação, o PF e as operações da execução mais recente de cada combinação;
+- clicar numa célula para ver operações, PF, resultado, período, origem do número e veredito;
+- **Onde este robô deu positivo** (aprovadas e promissoras);
+- **Baixar painel HTML**, a fotografia de `mt5x panel`.
+
+Só leitura, pelo `robots.matrix`; o catálogo é lido na hora, como a CLI. As ações do painel vivo seguem no MT5 Extração.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-a730c36fe889` (retornos `plus-75de201cee1b` e anteriores).
+
+Evidência:
+- 72 testes focados (Plus, matriz e painel), com o novo `test_results_matrix_and_panel_follow_mt5x_panel`.
+- QA da release pelo launcher, base sintética privada com 12 backtests e vereditos gravados pela CLI, Brave headless: matriz, contagens e HTML iguais aos de `mt5x panel`.
+
+Matriz de paridade: 69/548 verdes.
+
+Pendências de Validar e comparar:
+- ações do painel vivo (backtest, bateria, resample, especificações, atualizar, parar tudo);
+- campanha operacional com variantes, matriz de lotes e mapas de calor (dependem da linha #435);
+- campanhas de padrões T13.4 (`pattern-*`) e pares de preset (`paired-*`);
+- carteira de campeões e curadoria (fora da base desta pilha);
+- atalho "Validar estratégias..." do detalhe do robô.
+
+Pendências do Compor continuam as do PR452. Depois: Qualificar.
+
 ## MT5 Plus — Validar e comparar: campanhas por ativos × TFs (PR455), 09/12/2026
 
 PR455, **rascunho** com base em `tarefa/mt5-plus-experimentos` (pilha #441 → #455, todos rascunho). Branch `tarefa/mt5-plus-campanhas`; código em `75de201`, e o commit seguinte só registra matriz, §18.2.1q, roadmap, plano e este handoff. Sem negociação.
