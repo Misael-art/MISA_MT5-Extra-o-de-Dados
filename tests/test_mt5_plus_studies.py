@@ -1218,3 +1218,18 @@ def test_screen_view_only_drops_fields_the_screen_does_not_draw(env):
     assert client.get(f"/api/studies/{study}").json()["report"] == full          # padrão continua completo
     assert service.load_report(client.get(f"/api/studies/{study}/report.json").text) == full
     assert client.get(f"/api/studies/{study}", params={"view": "outra"}).status_code == 422
+
+
+def test_compose_catalog_rereads_with_zero_ttl_even_with_a_coarse_clock(monkeypatch):
+    """No Windows monotonic() anda em passos de ~15,6 ms: com prazo zero, duas chamadas no mesmo passo relêem."""
+    from mt5_extracao.api import presets as presets_mod
+    from mt5_extracao.robots import catalog
+    calls = []
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None: calls.append(1) or [])
+    monkeypatch.setattr(presets_mod, "CATALOG_SECONDS", 0)
+    monkeypatch.setattr(presets_mod, "_CATALOG", {"key": None, "at": 0.0, "robots": []})
+    monkeypatch.setattr(time, "monotonic", lambda: 100.0)              # relógio parado no mesmo passo
+    db = object()
+    presets_mod._catalog(None, db)
+    presets_mod._catalog(None, db)
+    assert len(calls) == 2
