@@ -57,6 +57,12 @@ export function renderStudy(container) {
   const strategySel = h("select", { "aria-label": "Estratégia (intenções do gerador)" }, h("option", { value: "" }, "Sem estratégia"));
   const paramsInput = h("input", { type: "text", value: "{}", "aria-label": "Parâmetros da estratégia (JSON)", title: "Objeto JSON; vazio = padrão do registro. O Laboratório valida pelo schema da estratégia.", style: "width:100%" });
   const compareList = h("div", { class: "ind-list", "aria-label": "Comparar outras estratégias" });
+  const linkQuery = h("input", { type: "search", placeholder: "Buscar fonte armazenada (id, nome, objeto, TF)", "aria-label": "Buscar fonte armazenada", style: "width:100%" });
+  const linkResults = h("div", { "aria-label": "Fontes armazenadas" });
+  const linkRelation = h("input", { type: "text", value: "Associação explícita de pesquisa", maxlength: "300", "aria-label": "Descrição objeto → ativo", style: "width:100%" });
+  const linkBasis = h("select", { "aria-label": "Perspectiva da análise" }, h("option", { value: "received" }, "Recebimento no candle"), h("option", { value: "publication" }, "Publicação retrospectiva"));
+  const linkChosen = h("div", { "aria-label": "Fontes vinculadas ao ativo" });
+  const linkStatus = h("p", { class: "hint muted", role: "status" });
   const comparisonBox = h("div");
   const fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de análise do Laboratório" });
   const importButton = h("button", { onclick: () => fileInput.click(), title: "Reabre um JSON exportado pelo MT5 Extração, pela CLI (analyze --out) ou por esta tela; a identidade é conferida, nada é recalculado" }, "Abrir análise…");
@@ -87,7 +93,12 @@ export function renderStudy(container) {
           card("Timeframes e estratégia", h("p", { class: "hint muted" }, "Outros TFs gravados do mesmo ativo, na mesma janela; a grade é o menor TF. A estratégia gera intenções (compra/neutro/venda), não trades."), tfList,
             h("label", { class: "chip section" }, "Estratégia", strategySel), paramsInput,
             h("p", { class: "hint muted section" }, "Comparar outras estratégias no mesmo ativo, janela e corte (laboratory analyze --compare). Cada marcada usa os parâmetros padrão; a de cima usa os editados."),
-            compareList))),
+            compareList),
+          card("Fontes vinculadas", h("p", { class: "hint muted" }, "Vínculo explícito de séries armazenadas (outro objeto, tema ou fonte) ao ativo, como em Fontes, candle e relatório… do MT5 Extração e laboratory analyze --links. Buscar não coleta nada; Calcular congela as fontes. Nenhuma relação econômica é inferida pelo nome."),
+            linkQuery, linkResults,
+            h("label", { class: "chip section" }, "Descrição", linkRelation), h("label", { class: "chip section" }, "Perspectiva", linkBasis),
+            h("div", { class: "toolbar section" }, h("button", { onclick: () => addLinks() }, "Vincular selecionadas ao ativo")),
+            linkStatus, linkChosen))),
       banner,
       h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink, importButton, fileInput),
       verifyBox, identity, comparisonBox, channelsBox, notes.element, revisionsBox),
@@ -99,6 +110,10 @@ export function renderStudy(container) {
   const extraTfs = new Set(context.extra_timeframes || []);
   const compareKeys = new Set(context.compare || []);
   const storedKeys = new Set((context.stored_features || []).map((pair) => JSON.stringify(pair)));
+  let links = Array.isArray(context.links) ? context.links : [];        // vínculos escolhidos (forma de capture_linked_sources)
+  let linkTarget = context.link_target || null;                         // ativo a que os vínculos pertencem
+  let linkRows = [], linkPage = 0;
+  linkBasis.value = context.timeline_basis === "publication" ? "publication" : "received";
   let storedCatalog = [];
   let strategyPref = context.strategy || null;
   let seq = 0;                 // toda ação assíncrona leva um número; respostas de ações antigas são descartadas
@@ -165,6 +180,63 @@ export function renderStudy(container) {
     writePref({ strategy: strategySel.value ? { key: strategySel.value, params: {} } : null });
   });
   paramsInput.addEventListener("change", () => { try { writePref({ strategy: strategyChoice() }); } catch { /* mensagem ao calcular */ } });
+
+  // --- fontes vinculadas ---------------------------------------------------------------------------------
+  function saveLinks() { writePref({ links, link_target: linkTarget, timeline_basis: linkBasis.value }); }
+  function renderLinks() {
+    if (!links.length) { clear(linkChosen, h("p", { class: "muted" }, "Nenhuma fonte vinculada.")); return; }
+    clear(linkChosen, h("h3", { class: "section" }, `Vinculadas a ${linkTarget}`), table([
+      { label: "Objeto / snapshot", value: (l) => l.symbol || `congelado ${String(l.manifest_id).slice(0, 12)}` },
+      { label: "TF", value: (l) => l.timeframe || "congelado" },
+      { label: "Versões", value: (l) => l.features.map(([id, v]) => `${id}@${v}`).join(", ") },
+      { label: "Janela", value: (l) => (l.start ? `${l.start} → ${l.end}` : "a do snapshot") },
+      { label: "Associação explícita", wrap: true, value: (l) => l.relationship },
+      { label: "", value: (l) => h("button", { class: "link", onclick: () => { links = links.filter((x) => x !== l); if (!links.length) linkTarget = null; saveLinks(); renderLinks(); } }, "Retirar") },
+    ], links));
+  }
+  async function searchLinks(page = 0) {
+    try {
+      const data = await api(`/api/studies/link-sources?${new URLSearchParams({ q: linkQuery.value.trim(), page: String(page) })}`);
+      if (!data.available) { clear(linkResults, h("p", { class: "muted" }, data.message || "Inventário de fontes indisponível.")); return; }
+      linkRows = data.items; linkPage = data.page;
+      const pages = Math.max(1, Math.ceil(data.total / data.size));
+      clear(linkResults, linkRows.length ? [h("div", { class: "toolbar" },
+          h("button", { disabled: linkPage === 0, onclick: () => searchLinks(linkPage - 1) }, "← Página"),
+          h("button", { disabled: linkPage + 1 >= pages, onclick: () => searchLinks(linkPage + 1) }, "Página →"),
+          h("span", { class: "hint muted", role: "status" }, `${data.total} série(s) · página ${linkPage + 1} de ${pages}`)),
+        table([
+          { label: "", value: (r) => h("input", { type: "checkbox", "aria-label": `Escolher ${r.feature_id}@${r.algorithm_version} ${r.symbol} ${r.timeframe}`, dataset: { index: linkRows.indexOf(r) } }) },
+          { label: "Série / versão", value: (r) => `${r.name} · ${r.algorithm_version}` }, { label: "Objeto", value: (r) => r.symbol },
+          { label: "TF", value: (r) => r.timeframe }, { label: "Fatos", num: true, value: (r) => fmt.int(r.facts) },
+          { label: "Período", value: (r) => `${r.first || "—"} → ${r.last || "—"}` },
+        ], linkRows)] : h("p", { class: "muted" }, "Nenhuma série armazenada com esse termo."));
+    } catch (error) { clear(linkResults, h("p", { class: "muted" }, `Inventário de fontes indisponível: ${error.message}`)); }
+  }
+  // Como o Tk: agrupa as escolhidas por objeto e TF, janela da primeira observação ao fim da última.
+  function addLinks() {
+    const row = current();
+    if (!row) { linkStatus.textContent = "Escolha a série do ativo antes de vincular."; return; }
+    if (links.length && linkTarget !== row.symbol) { linkStatus.textContent = `Os vínculos pertencem a ${linkTarget}; retire-os antes de mudar a associação.`; return; }
+    const relationship = linkRelation.value.trim();
+    if (!relationship) { linkStatus.textContent = "Descreva a associação escolhida."; return; }
+    const chosen = [...linkResults.querySelectorAll("input[type=checkbox]:checked")].map((box) => linkRows[Number(box.dataset.index)]);
+    if (!chosen.length) { linkStatus.textContent = "Marque uma ou mais versões no inventário."; return; }
+    const groups = new Map();
+    for (const r of chosen) {
+      if (!r.window) { linkStatus.textContent = `${r.feature_id} ${r.symbol} ${r.timeframe}: sem janela fixa (TF sem minutos nominais).`; return; }
+      const key = `${r.symbol}\u0000${r.timeframe}`;
+      const g = groups.get(key) || { symbol: r.symbol, timeframe: r.timeframe, start: r.window.start, end: r.window.end, features: [], relationship };
+      if (r.window.start < g.start) g.start = r.window.start;
+      if (r.window.end > g.end) g.end = r.window.end;
+      if (!g.features.find(([id, v]) => id === r.feature_id && v === r.algorithm_version)) g.features.push([r.feature_id, r.algorithm_version]);
+      groups.set(key, g);
+    }
+    for (const g of groups.values()) if (!links.find((l) => JSON.stringify(l) === JSON.stringify(g))) links.push(g);
+    linkTarget = row.symbol; saveLinks(); renderLinks();
+    linkStatus.textContent = `Vínculo escolhido para ${row.symbol}. Use Calcular estudo para congelar as fontes; nada foi coletado.`;
+  }
+  linkQuery.addEventListener("change", () => searchLinks());
+  linkBasis.addEventListener("change", () => { saveLinks(); linkStatus.textContent = "Perspectiva alterada para o próximo cálculo; o relatório aberto continua congelado."; });
 
   function renderStored() {
     if (!storedCatalog.length) { clear(storedList, h("p", { class: "muted" }, "Nenhuma versão gravada nesta base.")); return; }
@@ -307,7 +379,9 @@ export function renderStudy(container) {
     const map = new Map();
     report.channels.forEach((ch, i) => {
       const title = several ? `${ch.timeframe} ${ch.name}` : ch.name;
-      const s = reuse ? lines[i] : chart.addSeries(L.LineSeries, { color: palette[i % palette.length], lineWidth: 1.5, title, priceLineVisible: false, lastValueVisible: true, ...formats[i] }, placement[i]);
+      // Fonte vinculada emite um pulso por observação (sem carregar valor entre candles): marcadores, não linha.
+      const pulses = ch.linked_source ? { pointMarkersVisible: true, pointMarkersRadius: 2.5, lineVisible: false } : {};
+      const s = reuse ? lines[i] : chart.addSeries(L.LineSeries, { color: palette[i % palette.length], lineWidth: 1.5, title, priceLineVisible: false, lastValueVisible: true, ...formats[i], ...pulses }, placement[i]);
       if (reuse) s.applyOptions({ visible: true, title, ...formats[i] });
       map.set(ch.id, s);
       // Valor nulo vira lacuna (sem linha contínua sobre aquecimento ou falta de dado).
@@ -355,6 +429,7 @@ export function renderStudy(container) {
       h("dt", {}, report.selection.strategies ? "Estratégias" : "Estratégia"), h("dd", {}, report.selection.strategies
         ? report.selection.strategies.map((item) => `${item.key} ${JSON.stringify(item.params)}`).join(" · ") + " · comparação de intenções, não trades, fills nem PnL"
         : report.selection.strategy ? `${report.selection.strategy.key} ${JSON.stringify(report.selection.strategy.params)} · intenções do gerador, não trades, fills nem PnL` : "nenhuma"),
+      report.selection.linked_sources ? [h("dt", {}, "Fontes vinculadas"), h("dd", { class: "mono" }, report.selection.linked_sources.map((l) => `${String(l.manifest_id).slice(0, 12)} · ${l.features.map(([id, v]) => `${id}@${v}`).join(", ")}`).join(" · ") + ` · perspectiva ${report.selection.timeline_basis}`)] : [],
       report.selection.stored_features ? [h("dt", {}, "Fatos gravados"), h("dd", { class: "mono" }, report.selection.stored_features.map(([id, version]) => `${id} @ ${version}`).join(" · "))] : [],
       h("dt", {}, "Snapshot (store)"), h("dd", { class: "mono" }, report.selection.manifests.join(", ")),
       h("dt", {}, "Corte (as_of)"), h("dd", {}, report.selection.as_of),
@@ -377,6 +452,7 @@ export function renderStudy(container) {
     ];
     clear(channelsBox, h("h3", { class: "section" }, "Canais"),
       h("p", { class: "hint muted" }, "Faixa por barra: verde = valor confirmado (barra fechada até o corte), amarelo = aquecimento do indicador, vermelho = falta de dado, cinza = série inelegível. Barras depois do corte não entram no estudo."),
+      report.selection.linked_sources ? h("p", { class: "notice" }, `Fontes vinculadas por associação declarada (${report.selection.linked_sources.map((l) => l.relationship).join("; ")}), não por equivalência de instrumento. Perspectiva: ${report.selection.timeline_basis === "publication" ? "publicação retrospectiva — usa o que só se soube depois" : "recebimento no candle"}. Cada observação é um pulso; o valor não é carregado de um candle ao outro.`) : null,
       report.selection.stored_features ? h("p", { class: "notice" }, "Canais armazenados usam fatos/versões congelados e a disponibilidade declarada em cada decisão; não são recalculados. Preços e fórmulas locais continuam descritivos. Correlação não é acerto, lucro nem regra de compra/venda.") : null,
       table(columns, report.channels));
     renderComparison(report);
@@ -442,8 +518,10 @@ export function renderStudy(container) {
     try { strategy = strategyChoice(); } catch (error) { progress.textContent = error.message; return; }
     const compare = [...compareKeys].filter((key) => !strategy || key !== strategy.key);
     const stored_features = [...storedKeys].map((key) => JSON.parse(key));
-    if (!selected.size && !strategy && !compare.length && !stored_features.length) { progress.textContent = "Escolha ao menos um indicador, um fato gravado ou uma estratégia."; return; }
+    if (links.length && linkTarget !== row.symbol) { progress.textContent = `Os vínculos foram escolhidos para ${linkTarget}. Retire-os ou refaça a associação para ${row.symbol}.`; return; }
+    if (!selected.size && !strategy && !compare.length && !stored_features.length && !links.length) { progress.textContent = "Escolha ao menos um indicador, um fato gravado, uma fonte vinculada ou uma estratégia."; return; }
     const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], stored_features, strategy, compare };
+    if (links.length) Object.assign(body, { linked_sources: links, timeline_basis: linkBasis.value });
     progress.textContent = "Enviando o pedido…";
     try {
       const created = await api("/api/studies/jobs", { method: "POST", body });
@@ -539,6 +617,11 @@ export function renderStudy(container) {
         const main = data.request.strategy || (listed && !data.request.compare ? listed[0] : null);
         strategySel.value = main ? main.key : "";
         paramsInput.value = JSON.stringify(main ? main.params || {} : {});
+        const frozen = data.report.selection.linked_sources || [];
+        links = frozen.map((s) => ({ manifest_id: s.manifest_id, features: s.features, relationship: s.relationship }));
+        linkTarget = frozen.length ? data.report.symbol : null;
+        if (frozen.length) linkBasis.value = data.report.selection.timeline_basis || "received";
+        renderLinks();
         storedKeys.clear();
         (data.request.stored_features || data.report.selection.stored_features || []).forEach((pair) => storedKeys.add(JSON.stringify(pair)));
         renderStored();
@@ -596,6 +679,7 @@ export function renderStudy(container) {
   // --- início --------------------------------------------------------------------------------------------
   setButtons();
   // Fatos gravados vêm da base (sem cache): falha aqui não impede o resto da tela.
+  renderLinks(); searchLinks();
   api("/api/studies/stored-catalog").then((data) => {
     storedCatalog = data.available ? data.items : [];
     for (const key of [...storedKeys]) if (!storedCatalog.find((x) => JSON.stringify([x.feature_id, x.algorithm_version]) === key)) storedKeys.delete(key);

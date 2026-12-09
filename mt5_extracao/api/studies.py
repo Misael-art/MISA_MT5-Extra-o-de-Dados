@@ -94,6 +94,40 @@ def catalog() -> dict:
                        "channels": service.MAX_CHANNELS}}
 
 
+def link_sources(db, *, query: str = "", page: int = 0, size: int = 50) -> dict:
+    """Séries armazenadas que podem ser vinculadas ao ativo (Tk: inventário de "Fontes"); nenhuma é coletada aqui."""
+    from mt5_extracao.laboratory import inventory
+    terms = str(query or "").casefold().split()
+    rows = []
+    for entry in inventory.entries(db):
+        for series in entry["series"]:
+            text = f"{entry['name']} {entry['feature_id']} {series['symbol']} {series['timeframe']}".casefold()
+            if all(term in text for term in terms):
+                rows.append({"feature_id": entry["feature_id"], "algorithm_version": entry["algorithm_version"],
+                             "name": entry["name"], "family": entry.get("family"), "unit": entry.get("unit"),
+                             "origin": entry.get("origin"), "symbol": series["symbol"],
+                             "timeframe": series["timeframe"], "first": _text(series.get("first")),
+                             "last": _text(series.get("last")), "facts": series.get("facts"),
+                             # Janela padrão do Tk: da primeira observação até o fim exclusivo da última.
+                             "window": _window(series)})
+    page = max(0, min(int(page), max(0, (len(rows) - 1) // size)))
+    return {"total": len(rows), "page": page, "size": size, "items": rows[page * size:(page + 1) * size]}
+
+
+def _window(series) -> Optional[dict]:
+    import pandas as pd
+    from mt5_extracao import timeframes
+    tf = timeframes.parse(series["timeframe"])
+    if tf is None or tf.minutes is None or not series.get("first") or not series.get("last"):
+        return None
+    return {"start": str(series["first"]),
+            "end": (pd.Timestamp(series["last"]) + pd.Timedelta(minutes=tf.minutes)).isoformat()}
+
+
+def _text(value):
+    return value.isoformat() if hasattr(value, "isoformat") else (None if value is None else str(value))
+
+
 def stored_catalog(db) -> list:
     """Versões gravadas na base que o Laboratório aceita como fato congelado (Tk: origem "Armazenados")."""
     from mt5_extracao.laboratory import service
@@ -157,12 +191,25 @@ def validate_request(body) -> dict:
         raise StudyError("parametro_invalido", str(error))
     if len(stored) > MAX_FEATURES:
         raise StudyError("parametro_invalido", f"Escolha até {MAX_FEATURES} fatos gravados.")
+    # Fontes vinculadas (Tk "Fontes, candle e relatório…", CLI --links): o ativo estudado é o do pedido; a forma de
+    # cada vínculo é conferida por service.capture_linked_sources ao congelar. Perspectiva: recebimento ou publicação.
+    linked = body.get("linked_sources", [])
+    if not isinstance(linked, list) or len(linked) > service.MAX_CHANNELS or not all(isinstance(i, dict) for i in linked):
+        raise StudyError("parametro_invalido", f"linked_sources precisa ser uma lista de até {service.MAX_CHANNELS} vínculos.")
+    basis = body.get("timeline_basis", "received")
+    if basis not in ("received", "publication"):
+        raise StudyError("parametro_invalido", "timeline_basis precisa ser received (recebimento) ou publication.")
+    linked_count = 0
+    for item in linked:
+        if not isinstance(item.get("features"), list) or not isinstance(item.get("relationship"), str):
+            raise StudyError("parametro_invalido", "Cada vínculo exige features [[id, versão]] e relationship (texto).")
+        linked_count += len(item["features"])
     features = body.get("features", [])
     if (not isinstance(features, list) or len(features) > MAX_FEATURES
-            or (not features and strategy is None and not extras and not stored)
+            or (not features and strategy is None and not extras and not stored and not linked)
             or not all(isinstance(f, str) for f in features) or len(set(features)) != len(features)):
         raise StudyError("parametro_invalido", f"Escolha até {MAX_FEATURES} indicadores distintos, fatos gravados ou uma estratégia.")
-    channels = (len(features) + len(stored) + (strategy is not None) + len(extras)) * len(names)
+    channels = (len(features) + len(stored) + (strategy is not None) + len(extras)) * len(names) + linked_count
     if channels > service.MAX_CHANNELS:
         raise StudyError("parametro_invalido", f"{channels} canais; o limite do Laboratório é {service.MAX_CHANNELS}. "
                          "Retire indicadores ou timeframes.")
@@ -177,7 +224,8 @@ def validate_request(body) -> dict:
     elif not isinstance(as_of, str) or len(as_of) > 40:
         raise StudyError("parametro_invalido", "as_of precisa ser uma data ISO com fuso explícito.")
     return {"symbol": symbol, "timeframe": names[0], "timeframes": names, "bars": bars, "features": features,
-            "stored_features": stored, "strategy": strategy, "compare": extras, "as_of": as_of}
+            "stored_features": stored, "strategy": strategy, "compare": extras, "as_of": as_of,
+            "linked_sources": linked, "timeline_basis": basis if linked else None}
 
 
 def plan_window(db, request: dict) -> dict:
@@ -244,6 +292,19 @@ def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) ->
     common = {"feature_ids": request["features"], "as_of": request["as_of"], "cancel_check": cancel_check}
     if stored:
         common["stored_features"] = stored
+    if request.get("linked_sources"):
+        from mt5_extracao.analytics import producer_jobs
+        stage("vinculando")
+        # O guarda mede o RSS do processo da API inteiro; o teto acompanha o processo, como no Tk.
+        common["max_memory_mb"] = producer_jobs.process_memory_budget_mb()
+        try:
+            common["linked_sources"] = service.capture_linked_sources(
+                db, target_symbol=request["symbol"], selections=request["linked_sources"], cancel_check=cancel_check,
+                max_memory_mb=common["max_memory_mb"])
+        except ValueError as error:
+            raise StudyError("vinculo_recusado", f"Fonte vinculada recusada: {error}")
+        common["timeline_basis"] = request["timeline_basis"]
+        guard()
     if request.get("compare"):
         # Mesma lista que a CLI monta com --strategy/--params/--compare (e o Tk com comparison_arguments).
         items = [{"key": strategy["key"], "params": strategy.get("params") or {}}] if strategy.get("key") else []
@@ -372,6 +433,8 @@ def save(engine, result: dict, *, title: str = "", study_id: Optional[str] = Non
         parts.append("estratégia " + chosen["key"])
     if report["selection"].get("strategies"):
         parts.append("comparação " + " × ".join(item["key"] for item in report["selection"]["strategies"]))
+    if report["selection"].get("linked_sources"):
+        parts.append(f"{len(report['selection']['linked_sources'])} fonte(s) vinculada(s)")
     if report["selection"].get("stored_features"):
         parts.append("fatos " + ", ".join(f"{ident}@{version}" for ident, version in report["selection"]["stored_features"]))
     tfs = "+".join(p["timeframe"] for p in report["populations"])
@@ -495,11 +558,16 @@ def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=No
     loaded = load(db.engine, study_id, revision)
     stored = service.load_report(loaded["row"]["report_json"])
     selection = stored["selection"]
-    if selection.get("linked_sources"):
-        raise StudyError("nao_verificavel", "Análise com fontes vinculadas: confira pela CLI (laboratory analyze --links) "
-                         "com os mesmos vínculos congelados; a prévia ainda não refaz esse percurso.", 409)
     try:
         snapshots = [datasets.load(db, ident) for ident in selection["manifests"]]
+        # Vínculos: os mesmos snapshots congelados das fontes (como `laboratory analyze --links`, que só aceita
+        # manifest_id), na mesma perspectiva gravada.
+        from mt5_extracao.analytics import producer_jobs
+        budget = producer_jobs.process_memory_budget_mb()
+        linked = service.capture_linked_sources(
+            db, target_symbol=stored["symbol"], frozen_only=True, cancel_check=cancel_check, max_memory_mb=budget,
+            selections=[{"manifest_id": s["manifest_id"], "features": s["features"], "relationship": s["relationship"]}
+                        for s in selection["linked_sources"]]) if selection.get("linked_sources") else None
     except ValueError as error:
         raise StudyError("fonte_removida", f"Snapshot ausente nesta base: {error} Sem ele não há como recalcular; os "
                          "valores gravados continuam legíveis.", 409)
@@ -510,6 +578,8 @@ def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=No
         kwargs["strategies"] = [{"key": item["key"], "params": item["params"]} for item in selection["strategies"]]
     if selection.get("stored_features"):
         kwargs["stored_features"] = [tuple(pair) for pair in selection["stored_features"]]
+    if linked is not None:
+        kwargs.update(linked_sources=linked, timeline_basis=selection.get("timeline_basis", "received"), max_memory_mb=budget)
     started = time.monotonic()
     again = service.analyze(snapshots, **kwargs)
     elapsed = round(time.monotonic() - started, 3)
@@ -620,5 +690,6 @@ def import_report(engine, text: str, *, title: str = "", filename: str = "") -> 
                "timeframe": report["grid_timeframe"], "timeframes": [p["timeframe"] for p in report["populations"]],
                "features": list(selection.get("feature_ids") or []), "strategy": selection.get("strategy"),
                "strategies": selection.get("strategies"), "stored_features": selection.get("stored_features") or [],
+               "linked_sources": selection.get("linked_sources") or [], "timeline_basis": selection.get("timeline_basis"),
                "as_of": selection.get("as_of"), "bars": len(report["times"]), "window": None}
     return save(engine, {"request": request, "report": report}, title=title or f"Importado · {filename}"[:200])

@@ -353,6 +353,78 @@ def test_stored_facts_freeze_with_their_version_and_match_the_service(env):
     assert missing["state"] == "erro"
 
 
+def test_linked_sources_freeze_and_reproduce_like_cli_links(env):
+    """Fonte vinculada (Tk "Fontes", CLI --links): congelada com o estudo, conferida pelos manifests congelados."""
+    from mt5_extracao.analytics import feature_store
+    client, ctx = env()
+    db = ctx.db
+    feature_store.register_definition(db, "qa.macro", "QA macro", "v1", {"janela": 1}, [], value_type="NUMBER",
+                                      unit="index", family="qa")
+    times = pd.to_datetime(db.load_ohlcv("X", timeframes.parse("M5").label).time.iloc[450:], utc=True)
+    for i, at in enumerate(times):
+        if i % 3 == 0:                                         # fonte com frequência própria: pulso a cada 3 barras
+            available = at + pd.Timedelta(minutes=5)
+            feature_store.save_value(db, "MACRO:QA", "M5", "qa.macro", "v1", at, float(i), available_at=available,
+                                     observed_at=available)
+    found = client.get("/api/studies/link-sources", params={"q": "qa.macro"}).json()
+    assert found["available"] and found["total"] == 1
+    row = found["items"][0]
+    assert (row["symbol"], row["timeframe"], row["facts"]) == ("MACRO:QA", "M5", 117) and row["window"]["end"]
+    item = {"symbol": "MACRO:QA", "timeframe": "M5", "start": row["window"]["start"], "end": row["window"]["end"],
+            "features": [["qa.macro", "v1"]], "relationship": "Associação explícita de QA, não equivalência"}
+    job = _compute(client, linked_sources=[item])
+    assert job["state"] == "concluido", job
+    report = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    frozen = report["selection"]["linked_sources"]
+    assert len(frozen) == 1 and frozen[0]["target_symbol"] == "X" and report["selection"]["timeline_basis"] == "received"
+    linked_channel = next(c for c in report["channels"] if c.get("linked_source"))
+    assert linked_channel["available"] > 0
+    # O que `laboratory analyze --links <arquivo>` faz: só manifest_id congelado, mesma perspectiva.
+    snapshots = [datasets.load(db, m) for m in report["selection"]["manifests"]]
+    linked = service.capture_linked_sources(db, target_symbol="X", frozen_only=True, selections=[
+        {"manifest_id": frozen[0]["manifest_id"], "features": frozen[0]["features"], "relationship": frozen[0]["relationship"]}])
+    assert service.analyze(snapshots, feature_ids=FEATURES, as_of="2025-02-01T00:00:00Z", linked_sources=linked,
+                           timeline_basis="received") == report
+    saved = client.post("/api/studies", json={"job_id": job["job_id"]}).json()
+    assert "1 fonte(s) vinculada(s)" in client.get("/api/studies").json()["items"][0]["title"]
+    opened = client.get(f"/api/studies/{saved['study_id']}").json()
+    assert opened["status"] == "integro"
+    verified = client.post(f"/api/studies/{saved['study_id']}/verify").json()
+    assert verified["match"] and all(c["values_equal"] for c in verified["channels"])
+    later = _compute(client, linked_sources=[item], timeline_basis="publication")
+    later_report = client.get(f"/api/studies/jobs/{later['job_id']}", params={"report": "true"}).json()["report"]
+    assert later_report["qualification"]["retrospective_publication"] is True
+    assert later_report["analysis_id"] != report["analysis_id"]
+    text = client.get(f"/api/studies/{saved['study_id']}/report.json").text
+    imported = client.post("/api/studies/import", json={"report": text, "filename": "cli.json"}).json()
+    assert imported["analysis_id"] == saved["analysis_id"]
+    assert client.get(f"/api/studies/{imported['study_id']}").json()["request"]["linked_sources"] == frozen
+    for bad in ({"linked_sources": "x"}, {"linked_sources": [{"features": [["qa.macro", "v1"]]}]},
+                {"linked_sources": [item], "timeline_basis": "futuro"}):
+        assert client.post("/api/studies/jobs", json={"symbol": "X", "timeframe": "M5", "features": FEATURES,
+                                                      **bad}).status_code == 422
+    # Processo da API já acima de 1 GiB (sessão longa): o teto acompanha o RSS, como no Tk, e o vínculo conclui.
+    from mt5_extracao.analytics import producer_jobs
+    real_rss = producer_jobs.current_rss_bytes
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(producer_jobs, "current_rss_bytes", lambda: 1536 * 1024 ** 2)
+        heavy = _compute(client, linked_sources=[item])
+        assert heavy["state"] == "concluido", heavy
+        assert client.post(f"/api/studies/{saved['study_id']}/verify").json()["match"]
+        with pytest.raises(MemoryError):                  # o teto fixo antigo recusaria o mesmo job
+            service.analyze(snapshots, feature_ids=FEATURES, as_of="2025-02-01T00:00:00Z", linked_sources=linked)
+    assert producer_jobs.current_rss_bytes is real_rss
+    # Fonte sem fatos na janela: o serviço congela vazia e o canal diz isso (nada é inventado nem escondido).
+    empty = _compute(client, linked_sources=[dict(item, symbol="NADA:QA")])
+    assert empty["state"] == "concluido"
+    empty_report = client.get(f"/api/studies/jobs/{empty['job_id']}", params={"report": "true"}).json()["report"]
+    empty_channel = next(c for c in empty_report["channels"] if c.get("linked_source"))
+    assert empty_channel["available"] == 0 and empty_channel["diagnosis"]
+    # Versão que não existe na fonte: recusada pelo serviço, com estado próprio.
+    refused = _compute(client, linked_sources=[dict(item, features=[["qa.nao_existe", "v9"]])])
+    assert refused["state"] == "erro" and refused["error"]["state"] == "vinculo_recusado"
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()

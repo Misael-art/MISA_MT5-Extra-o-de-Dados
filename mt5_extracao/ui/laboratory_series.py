@@ -739,11 +739,15 @@ class SeriesLaboratoryPanel:
                     feature_ids=feature_ids, as_of=pd.Timestamp.now(tz="UTC").isoformat(), **request_kwargs)
             snapshots = service.capture_selection(self.ui.app.db_manager, symbol=symbol,
                 timeframes_selected=tfs, start=start, end=end, stored_features=stored_features,guard=guard)
+            # O teto de RSS vale para o processo inteiro: num app aberto há horas, 1024 MiB fixos recusariam a análise.
+            from mt5_extracao.analytics import producer_jobs
+            budget=producer_jobs.process_memory_budget_mb()
             linked=service.capture_linked_sources(self.ui.app.db_manager,target_symbol=symbol,selections=linked_selections,
-                                                  cancel_check=self._analysis_cancel.is_set)
+                                                  cancel_check=self._analysis_cancel.is_set,max_memory_mb=budget)
             return service.analyze(snapshots, feature_ids=feature_ids,
                 as_of=pd.Timestamp.now(tz="UTC").isoformat(), stored_features=stored_features,
-                linked_sources=linked,timeline_basis=basis,cancel_check=self._analysis_cancel.is_set,**request_kwargs)
+                linked_sources=linked,timeline_basis=basis,cancel_check=self._analysis_cancel.is_set,
+                max_memory_mb=budget,**request_kwargs)
         def done(report, error):
             if not self.frame.winfo_exists() or request != self._request:
                 return
