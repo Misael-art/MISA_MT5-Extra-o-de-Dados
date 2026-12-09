@@ -2367,6 +2367,29 @@ Consultar resultados salvos exercitou o caminho sem prova; exibir uma prova exig
 
 Matriz de paridade: 81/548 verdes (Salvar como Manual, Salvar, Salvar revisão, Renomear e Importar Manual).
 
+#### 18.2.1u Dados: tabelas, qualidade, resample offline e exportação (09/12/2026)
+
+Primeiro recorte de **Dados** na F9 (MP-PAR-01, MP-DAT-03), pelos serviços da CLI e do Tk:
+- **Tabelas e qualidade:** `GET /api/data/tables` é o objeto de `mt5x tables`. `GET /api/data/quality` devolve os blocos
+  extraídos com resumo, problemas e exemplos; as linhas são as que `mt5x quality --all --details` imprime.
+- **Resample offline:** `POST /api/data/resample` é `mt5x resample` sem `--session-aware` (que exige o terminal):
+  monta timeframes maiores a partir do menor já extraído, com as regras do MT5.
+- **Exportar:** `GET /api/data/export` (CSV, Excel, Parquet, DuckDB) e `GET /api/data/export-many` (.xlsx com uma aba
+  por tabela, CSV em .zip com `index.json`, ou .duckdb), pelo `DataExporter`. O arquivo é gerado numa pasta temporária
+  em `exports/` (o destino do exportador, em disco; `/tmp` pode ser RAM) e entregue por streaming; a pasta é apagada
+  depois do envio.
+- **Diferença deliberada:** o Tk aceita uma cláusula WHERE livre, que o exportador concatena no SQL. Pela API local o
+  filtro é um intervalo de datas validado sobre `time` (o exemplo do próprio diálogo), e a tabela precisa estar na lista
+  da base, como a CLI exige.
+- Extração, atualização, ticks, book e especificações exigem o terminal e seguem no MT5 Extração.
+
+QA pelo `run.sh --plus` da release `plus-ab6809abb3fd` (base sintética privada QAWIN/QAWDO M5 com blocos de qualidade e
+uma lacuna, Brave headless): qualidade com o gap, quatro formatos e a janela de um dia, resample M5 → M15/H1 em 2,8 s e
+exportação múltipla nos três formatos; tabelas, qualidade, resample, CSV (bytes) e Parquet (conteúdo) iguais aos da CLI;
+nenhum temporário ficou em `exports/`.
+
+Matriz de paridade: 93/548 verdes (`tables`, `quality`, `resample`, `export`, resample do painel e as exportações do Tk).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
