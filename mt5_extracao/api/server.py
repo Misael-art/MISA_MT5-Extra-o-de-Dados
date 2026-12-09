@@ -293,6 +293,63 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return await run_in_threadpool(_preset_call, presets_mod.open_presets, str(body.get("robot", "")),
                                        body.get("symbol"), body.get("timeframe"))
 
+    async def _preset_body(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        return body if isinstance(body, dict) else {}
+
+    def _preset_event(result, message):
+        if isinstance(result, dict) and "item" in result:
+            ctx.events.add("preset", message.format(label=result["item"]["label"], revision=result["item"]["revision"]))
+        return result
+
+    @app.post("/api/presets/check")
+    async def preset_check(request: Request):
+        body = await _preset_body(request)
+        return await run_in_threadpool(_preset_call, presets_mod.check, str(body.get("robot", "")),
+                                       str(body.get("preset_id", "")), body.get("revision"), body.get("composition"))
+
+    @app.post("/api/presets/import")
+    async def preset_import(request: Request):
+        body = await _preset_body(request)
+        result = await run_in_threadpool(_preset_call, presets_mod.import_package, str(body.get("robot", "")),
+                                         body.get("package"))
+        return _preset_event(result, "Manual importado: {label} v{revision}.")
+
+    @app.get("/api/presets/name-preview")
+    def preset_name_preview(robot: str = Query(..., max_length=200), preset: str = Query(..., max_length=64),
+                            revision: Optional[int] = Query(None, ge=1), name: str = Query("", max_length=200)):
+        return _preset_call(presets_mod.name_preview, robot, preset, revision, name)
+
+    @app.post("/api/presets/{preset_id}/revision")
+    async def preset_save_revision(preset_id: str, request: Request):
+        body = await _preset_body(request)
+        result = await run_in_threadpool(_preset_call, presets_mod.save_revision, str(body.get("robot", "")), preset_id,
+                                         body.get("composition"), body.get("expected_revision"))
+        return _preset_event(result, "Revisão salva: {label} v{revision}.")
+
+    @app.post("/api/presets/{preset_id}/manual")
+    async def preset_save_manual(preset_id: str, request: Request):
+        body = await _preset_body(request)
+        result = await run_in_threadpool(_preset_call, presets_mod.save_as_manual, str(body.get("robot", "")), preset_id,
+                                         body.get("revision"), body.get("name"))
+        return _preset_event(result, "Manual criado: {label} v{revision}.")
+
+    @app.post("/api/presets/{preset_id}/rename")
+    async def preset_rename(preset_id: str, request: Request):
+        body = await _preset_body(request)
+        result = await run_in_threadpool(_preset_call, presets_mod.rename, str(body.get("robot", "")), preset_id,
+                                         body.get("name"))
+        return _preset_event(result, "Manual renomeado: {label} (v{revision}).")
+
+    @app.get("/api/presets/{preset_id}/evidence")
+    def preset_evidence(preset_id: str, robot: str = Query(..., max_length=200), revision: Optional[int] = Query(None, ge=1),
+                        start: str = Query("", max_length=10), end: str = Query("", max_length=10),
+                        deposit: Optional[float] = Query(None)):
+        return _preset_call(presets_mod.evidence, robot, preset_id, revision, start=start, end=end, deposit=deposit)
+
     @app.get("/api/presets/compare")
     def preset_compare(robot: str = Query(..., max_length=200), a: str = Query(..., max_length=64),
                        b: str = Query(..., max_length=64), ra: Optional[int] = Query(None, ge=1),

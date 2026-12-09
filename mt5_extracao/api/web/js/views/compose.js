@@ -1,7 +1,12 @@
 // Laboratório › Compor: presets Default/Manual por Expert × ativo × TF, pelos serviços do percurso de presets do Tk.
-// Abrir cria o Default imutável do perfil efetivo (como o Tk); detalhe, comparação e pacote só leem. Nada aqui executa
-// o MT5, aplica preset em conta ou envia ordem.
+// Abrir cria o Default imutável do perfil efetivo (como o Tk). Manual: editar por grupos, conferir (Composition + adaptador
+// nativo, como a prévia do Tk), Salvar revisão, Salvar como Manual, Renomear e Importar Manual. Nada aqui executa o MT5,
+// aplica preset em conta ou envia ordem; Backtest e Replay nativos seguem no MT5 Extração.
 import { api, clear, h, table } from "../core.js";
+
+const GROUPS = [["orientation", "Orientação"], ["protection", "Proteção"], ["profit_exit", "Saída de lucro"], ["partial_exit_plan", "Parciais"],
+  ["conditional_policy", "Política condicional (temporal)"], ["filters", "Filtros (sessão, cooldown)"]];
+const copy = (value) => JSON.parse(JSON.stringify(value));
 
 export function renderCompose(container) {
   const robotSel = h("select", { "aria-label": "Expert", style: "min-width:260px" }, h("option", { value: "" }, "Carregando catálogo…"));
@@ -16,14 +21,19 @@ export function renderCompose(container) {
   const end = h("input", { type: "date", "aria-label": "Fim do teste" });
   const deposit = h("input", { type: "number", min: "1", step: "100", placeholder: "Depósito", "aria-label": "Depósito simulado", style: "width:120px" });
   const packageLink = h("a", { class: "btn", hidden: true, download: "" }, "Baixar pacote (.set + manifesto)");
+  const importInput = h("input", { type: "file", accept: ".zip", "aria-label": "Pacote Manual (.zip)", hidden: true });
+  const importButton = h("button", { disabled: true, onclick: () => importInput.click() }, "Importar Manual…");
+  const evidenceButton = h("button", { hidden: true, onclick: () => consult() }, "Consultar resultados salvos");
+  const evidenceBox = h("div");
   clear(container, h("section", { class: "card", "aria-label": "Compor" },
     h("h2", {}, "Compor · presets Default e Manual", h("span", { class: "right" }, "presets.defaults/manual · mesmos serviços do MT5 Extração")),
     h("p", { class: "hint muted" }, "Default é o padrão do código para o perfil aprovado do Expert, imutável; Manual é uma cópia nomeada com revisões. Abrir cria o Default deste contexto quando ainda não existe. Compare antes de aplicar; o pacote é o mesmo de Exportar pacote do MT5 Extração. Backtest e replay nativos seguem no MT5 Extração (exigem o terminal)."),
-    h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Expert", robotSel), h("label", { class: "chip" }, "Ativo / TF", seriesSel), openButton),
+    h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Expert", robotSel), h("label", { class: "chip" }, "Ativo / TF", seriesSel), openButton, importButton, importInput),
     eligibility, status, listBox, compareBox, detailBox,
     h("div", { class: "toolbar section" }, h("strong", {}, "Pacote do preset em detalhe:"), h("label", { class: "chip" }, "Início", start),
-      h("label", { class: "chip" }, "Fim", end), h("label", { class: "chip" }, "Depósito", deposit), packageLink),
-    h("p", { class: "hint muted" }, "Sem datas e depósito, o pacote sai como rascunho de teste (Default mantém a janela gravada, se houver). Datas ISO e depósito positivo vão para o contexto de teste do manifesto; não alteram conta.")));
+      h("label", { class: "chip" }, "Fim", end), h("label", { class: "chip" }, "Depósito", deposit), packageLink, evidenceButton),
+    h("p", { class: "hint muted" }, "Sem datas e depósito, o pacote sai como rascunho de teste (Default mantém a janela gravada, se houver). Datas ISO e depósito positivo vão para o contexto de teste do manifesto; não alteram conta. Consultar resultados salvos lê a prova nativa já gravada desta revisão e contexto, sem executar."),
+    evidenceBox));
 
   let robots = [], items = [], opened = null, shown = null, compareA = null, compareB = null, alive = true;
 
@@ -44,7 +54,7 @@ export function renderCompose(container) {
     try {
       const data = await api("/api/presets/open", { method: "POST", body: { robot: r.key, symbol, timeframe } });
       if (!alive) return;
-      opened = data; items = data.items; compareA = compareB = null; clear(compareBox);
+      opened = data; items = data.items; compareA = compareB = null; clear(compareBox); importButton.disabled = false;
       renderList();
       status.textContent = `${items.length} preset(s) de ${r.name} em ${symbol} ${timeframe}. Selecionado no MT5 Extração: ${(items.find((i) => i.preset_id === data.selected) || items[0]).label}.`;
       showDetail(items.find((i) => i.preset_id === data.selected) || items[0]);
@@ -78,10 +88,126 @@ export function renderCompose(container) {
           section("Parciais", comp.partial_exit_plan), section("Filtros", comp.filters), section("Política condicional", comp.conditional_policy),
           section("Configuração (hash)", d.config_hash), section("Contexto de teste gravado", d.test_context || "nenhum (rascunho)"),
           section("Arquivo .set", `${d.filename} · sha256 ${String(d.parameters_sha256).slice(0, 16)}`)),
-        h("details", {}, h("summary", {}, "Parâmetros nativos do .set"), h("pre", { class: "mono" }, d.set_text)));
-      updatePackageLink();
+        h("details", {}, h("summary", {}, "Parâmetros nativos do .set"), h("pre", { class: "mono" }, d.set_text)),
+        actions(d), editor(d));
+      updatePackageLink(); clear(evidenceBox);
     } catch (error) { clear(detailBox, h("p", { class: "muted" }, `Detalhe indisponível: ${error.message}`)); }
   }
+
+  function reloadFrom(data, note) {
+    opened = data; items = data.items; renderList();
+    status.textContent = note;
+    showDetail(items.find((i) => i.preset_id === data.item.preset_id && i.revision === data.item.revision) || data.item);
+  }
+
+  function actions(d) {
+    const name = h("input", { type: "text", placeholder: "nome do Manual", "aria-label": "Nome do Manual", style: "width:220px", value: d.category === "Manual" ? d.label : "" });
+    const preview = h("span", { class: "hint muted mono" });
+    const note = h("p", { class: "hint muted", role: "status" });
+    let asked = 0;           // só a resposta do último pedido aparece (digitação rápida)
+    async function previewName() {
+      const mine = ++asked;
+      let text;
+      try { text = (await api(`/api/presets/name-preview?${new URLSearchParams({ robot: opened.robot, preset: d.preset_id, revision: String(d.revision), name: name.value })}`)).filename; }
+      catch (error) { text = error.message; }
+      if (mine === asked) preview.textContent = text;
+    }
+    async function run(path, body, done) {
+      try { reloadFrom(await api(path, { method: "POST", body: { robot: opened.robot, ...body } }), done); }
+      catch (error) { note.textContent = error.message; }
+    }
+    name.addEventListener("input", previewName); previewName();
+    return h("div", { class: "toolbar section" }, h("strong", {}, d.category === "Manual" ? "Manual:" : "Default preservado:"), name, preview,
+      h("button", { disabled: !d.source_compatible, onclick: () => run(`/api/presets/${encodeURIComponent(d.preset_id)}/manual`, { revision: d.revision, name: name.value }, `Manual "${name.value.trim()}" criado a partir de ${d.label} v${d.revision} e selecionado.`) }, "Salvar como Manual"),
+      d.category === "Manual" ? h("button", { onclick: () => run(`/api/presets/${encodeURIComponent(d.preset_id)}/rename`, { name: name.value }, `Renomeado para "${name.value.trim()}"; revisão, parâmetros e provas preservados.`) }, "Renomear") : null,
+      note);
+  }
+
+  function editor(d) {
+    const editable = d.category === "Manual" && d.source_compatible;
+    const comp = d.composition;
+    const params = Object.entries(comp.strategy.params).map(([key, value]) => [key, value, h("input", { type: "number", step: "any", value: String(value), "aria-label": `Parâmetro ${key}`, disabled: !editable, style: "width:110px" })]);
+    const sizingMode = h("select", { "aria-label": "Modo de lote", disabled: !editable }, h("option", { value: "risk_fraction", selected: comp.sizing.mode === "risk_fraction" }, "Risco por saldo"), h("option", { value: "fixed_volume", selected: comp.sizing.mode === "fixed_volume" }, "Volume fixo"));
+    const risk = h("input", { type: "number", step: "0.01", min: "0", value: String(((comp.sizing.params || {}).risk_fraction ?? 0) * 100), "aria-label": "Risco por operação (%)", disabled: !editable, style: "width:90px" });
+    const volume = h("input", { type: "number", step: "any", min: "0", value: String((comp.sizing.params || {}).volume ?? ""), "aria-label": "Volume fixo (lotes)", disabled: !editable, style: "width:90px" });
+    const initial = { risk: risk.value, volume: volume.value };
+    const groups = GROUPS.filter(([key]) => key in comp).map(([key, label]) => [key, label, h("textarea", { rows: "4", class: "mono", "aria-label": label, disabled: !editable, style: "width:100%" }, JSON.stringify(comp[key], null, 1))]);
+    const changesBox = h("div");
+    const note = h("p", { class: "hint muted", role: "status" });
+    function build() {
+      const data = copy(comp);
+      for (const [key, original, input] of params) {
+        const value = Number(String(input.value).replace(",", "."));
+        if (!Number.isFinite(value)) throw new Error(`Parâmetro ${key}: número inválido.`);
+        if (String(value) !== String(original)) data.strategy.params[key] = value;
+      }
+      // Lote só é remontado se o usuário mexeu nele (risco % / 100 pode trazer ruído binário).
+      const touched = sizingMode.value !== comp.sizing.mode || risk.value !== initial.risk || volume.value !== initial.volume;
+      if (touched && (comp.sizing.mode === "risk_fraction" || comp.sizing.mode === "fixed_volume")) {
+        const p = { risk_fraction: Number(risk.value.replace(",", ".")) / 100, compound: true };
+        if (sizingMode.value === "fixed_volume") p.volume = Number(volume.value.replace(",", "."));
+        data.sizing = { mode: sizingMode.value, params: p };
+      }
+      for (const [key, label, area] of groups) {
+        try { data[key] = JSON.parse(area.value); } catch (error) { throw new Error(`${label}: JSON inválido (${error.message}).`); }
+      }
+      return data;
+    }
+    async function check() {
+      try {
+        const r = await api("/api/presets/check", { method: "POST", body: { robot: opened.robot, preset_id: d.preset_id, revision: d.revision, composition: build() } });
+        clear(changesBox, r.changes.length ? table([{ label: "Campo", value: (c) => c.path }, { label: "Antes", value: (c) => JSON.stringify(c.before) }, { label: "Depois", value: (c) => JSON.stringify(c.after) }], r.changes) : null);
+        note.textContent = r.same_configuration ? "Mesma configuração: nada a salvar." : `${r.changes.length} alteração(ões) aceitas pelo adaptador nativo · configuração ${r.config_hash.slice(0, 12)}. Salve a revisão para exportar.`;
+        return r;
+      } catch (error) { clear(changesBox); note.textContent = `Edição recusada: ${error.message}`; return null; }
+    }
+    async function save() {
+      const r = await check();
+      if (!r || r.same_configuration) return;
+      try {
+        const saved = await api(`/api/presets/${encodeURIComponent(d.preset_id)}/revision`, { method: "POST", body: { robot: opened.robot, composition: r.composition, expected_revision: d.revision } });
+        reloadFrom(saved, `Revisão v${saved.item.revision} de ${saved.item.label} salva e selecionada.`);
+      } catch (error) { note.textContent = `Revisão recusada: ${error.message}`; }
+    }
+    return h("details", { open: editable }, h("summary", {}, editable ? "Editar este Manual" : (d.category === "Default" ? "Parâmetros (Default preservado · use Salvar como Manual para editar)" : "Parâmetros (revisão de outra fonte · só consulta)")),
+      h("div", { class: "toolbar" }, h("strong", {}, "Estratégia"), params.map(([key, , input]) => h("label", { class: "chip" }, key, input))),
+      h("div", { class: "toolbar" }, h("strong", {}, "Lotes"), h("label", { class: "chip" }, "Modo", sizingMode), h("label", { class: "chip" }, "Risco %", risk), h("label", { class: "chip" }, "Volume", volume)),
+      groups.map(([, label, area]) => h("label", { class: "block" }, h("span", { class: "hint" }, label), area)),
+      editable ? h("div", { class: "toolbar" }, h("button", { onclick: check }, "Conferir alterações"), h("button", { class: "primary", onclick: save }, "Salvar revisão")) : null,
+      note, changesBox);
+  }
+
+  async function consult() {
+    if (!shown || !opened) return;
+    const params = { robot: opened.robot, revision: String(shown.revision) };
+    if (start.value) params.start = start.value;
+    if (end.value) params.end = end.value;
+    if (deposit.value) params.deposit = deposit.value;
+    try {
+      const r = await api(`/api/presets/${encodeURIComponent(shown.preset_id)}/evidence?${new URLSearchParams(params)}`);
+      if (!r.found) { clear(evidenceBox, h("p", { class: "hint muted" }, `${r.message} (${r.basis})`)); return; }
+      const p = r.proof;
+      const text = p.functional_cycle ? "Replay nativo conferido com o backtest" : p.status === "contract_only" ? "Somente contratos: nenhum negócio; aceite pendente"
+        : p.status === "native_divergence" ? "Divergência nativa; aceite pendente" : p.mode === "backtest" ? "Backtest nativo conferido" : "Replay executado; falta referência do backtest";
+      clear(evidenceBox, h("h3", { class: "section" }, `Resultado salvo · ${text}`),
+        h("p", { class: "hint" }, `${p.trades} operações encerradas · resultado ${p.net_profit} ${p.currency || ""} · ${r.basis}. Simulação Python é outro motor; execução ao vivo DEMO não foi feita por este percurso.`),
+        table([{ label: "Entrada", value: (x) => x.entry_time }, { label: "Saída", value: (x) => x.exit_time }, { label: "Lado", value: (x) => (x.direction > 0 ? "Compra" : "Venda") },
+          { label: "Volume", num: true, value: (x) => x.volume }, { label: "Resultado", num: true, value: (x) => x.pnl }], p.ledger || [], { maxHeight: "260px" }),
+        h("details", {}, h("summary", {}, "Prova e métricas completas"), h("pre", { class: "mono" }, JSON.stringify({ proof: p, metrics: r.metrics }, null, 1))));
+    } catch (error) { clear(evidenceBox, h("p", { class: "notice" }, `Consulta recusada: ${error.message}`)); }
+  }
+
+  importInput.addEventListener("change", async () => {
+    const file = importInput.files && importInput.files[0];
+    if (!file || !opened) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = ""; for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      const data = await api("/api/presets/import", { method: "POST", body: { robot: opened.robot, package: btoa(binary) } });
+      reloadFrom(data, `Manual ${data.item.label} v${data.item.revision} importado e selecionado.`);
+    } catch (error) { status.textContent = `Importação recusada: ${error.message}`; }
+    importInput.value = "";
+  });
 
   async function runCompare() {
     if (!opened || !compareA || !compareB) { clear(compareBox, compareA ? h("p", { class: "hint muted" }, `A = ${compareA.label} v${compareA.revision}; escolha B.`) : null); return; }
@@ -98,7 +224,7 @@ export function renderCompose(container) {
   }
 
   function updatePackageLink() {
-    packageLink.hidden = !shown;
+    packageLink.hidden = !shown; evidenceButton.hidden = !shown;
     if (!shown || !opened) return;
     const params = { robot: opened.robot, revision: String(shown.revision) };
     if (start.value) params.start = start.value;

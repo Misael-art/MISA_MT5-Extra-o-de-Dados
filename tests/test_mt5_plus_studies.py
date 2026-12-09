@@ -888,6 +888,79 @@ def test_pattern_campaign_flow_follows_the_t134_cli(env, tmp_path, capsys):
     assert bad.status_code == 422
 
 
+def test_compose_edit_revision_manual_rename_import_and_evidence_like_the_tk(env, monkeypatch, tmp_path):
+    """Compor completo: Salvar como Manual, editar e conferir, Salvar revisão (conflito e repetição), Renomear,
+    Importar Manual em outra base e Consultar resultados salvos, pelos mesmos serviços do percurso do Tk."""
+    import base64
+    from mt5_extracao.composition import native
+    from mt5_extracao.presets import manual
+    from mt5_extracao.presets.compiler import PresetIdentity
+    from mt5_extracao.presets.names import make_name
+    from mt5_extracao.robots import catalog, mql
+    from mt5_extracao.api import presets as presets_mod
+    client, ctx = env()
+    source = tmp_path / "HDK_S09_Referencia.mq5"
+    source.write_text("// fonte pública fake para teste\n")
+    robot = catalog.Robot(native.ROBOT_KEY, catalog.MQL5, "S09", version=native.ROBOT_VERSION, path=str(source),
+                          files=[str(source)], inputs=[mql.MqlInput(n, k, "0") for n, k in native.INPUT_TYPES.items()])
+    monkeypatch.setattr(native, "APPROVED_FINGERPRINT", catalog.fingerprint(robot))
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None: [robot])
+    monkeypatch.setattr(presets_mod, "CATALOG_SECONDS", 0)
+    opened = client.post("/api/presets/open", json={"robot": robot.key, "symbol": "X", "timeframe": "M5"}).json()
+    default = opened["items"][0]
+    base = {"robot": robot.key}
+    preview = client.get("/api/presets/name-preview", params={**base, "preset": default["preset_id"], "name": "Rápido"}).json()
+    assert preview["filename"] == make_name(robot.key.split(":", 1)[-1], "X", "M5",
+                                            PresetIdentity("preview", category="Manual", label="Rápido"), default["config_hash"]).filename
+    made = client.post(f"/api/presets/{default['preset_id']}/manual", json={**base, "revision": 1, "name": "Rápido"}).json()
+    assert made["item"]["category"] == "Manual" and made["item"]["revision"] == 1 and made["selected"] == made["item"]["preset_id"]
+    pid = made["item"]["preset_id"]
+    assert [i["label"] for i in made["items"]] == [default["label"], "Rápido"]
+    twice = client.post(f"/api/presets/{default['preset_id']}/manual", json={**base, "revision": 1, "name": "Rápido"})
+    assert twice.status_code == 409 and "Nome já usado" in twice.json()["message"]
+    # Editar e conferir (como a prévia do Tk): composição + adaptador nativo, sem gravar.
+    edited = client.get(f"/api/presets/{pid}", params=base).json()["composition"]
+    edited["strategy"]["params"]["fast"] = 12
+    checked = client.post("/api/presets/check", json={**base, "preset_id": pid, "revision": 1, "composition": edited}).json()
+    assert {c["path"]: (c["before"], c["after"]) for c in checked["changes"]} == {"strategy.params.fast": (20, 12)}
+    assert not checked["same_configuration"]
+    # O navegador devolve 2.0 como 2: a mesma configuração continua igual (sem revisão espúria).
+    plain = json.loads(json.dumps(client.get(f"/api/presets/{pid}", params=base).json()["composition"]).replace(".0,", ",").replace(".0}", "}"))
+    same_cfg = client.post("/api/presets/check", json={**base, "preset_id": pid, "revision": 1, "composition": plain}).json()
+    assert same_cfg["same_configuration"] and same_cfg["changes"] == []
+    moved = dict(edited, context={"symbol": "Y", "timeframe": "M5"})
+    assert client.post("/api/presets/check", json={**base, "preset_id": pid, "revision": 1, "composition": moved}).status_code == 422
+    saved = client.post(f"/api/presets/{pid}/revision", json={**base, "composition": edited, "expected_revision": 1}).json()
+    assert saved["item"]["revision"] == 2 and saved["selected"] == pid
+    assert manual.get_manual(ctx.db, pid).composition.to_dict()["strategy"]["params"]["fast"] == 12
+    stale = client.post(f"/api/presets/{pid}/revision", json={**base, "composition": dict(edited, strategy={**edited["strategy"], "params": {**edited["strategy"]["params"], "fast": 14}}), "expected_revision": 1})
+    assert stale.status_code == 409 and "mudou desde a edição" in stale.json()["message"]
+    same = client.post(f"/api/presets/{pid}/revision", json={**base, "composition": edited, "expected_revision": 1}).json()
+    assert same["item"]["revision"] == 2                     # repetir Salvar não cria revisão
+    default_revision = client.post(f"/api/presets/{default['preset_id']}/revision", json={**base, "composition": edited, "expected_revision": 1})
+    assert default_revision.status_code == 409               # Default preservado
+    renamed = client.post(f"/api/presets/{pid}/rename", json={**base, "name": "Rápido 12"}).json()
+    assert renamed["item"]["label"] == "Rápido 12" and renamed["item"]["revision"] == 2
+    assert client.get(f"/api/presets/{pid}", params={**base, "revision": 2}).json()["label"] == "Rápido 12"
+    # Importar Manual em outra base com o pacote baixado = import_manual do Tk com o manifesto exportado.
+    zipped = client.get(f"/api/presets/{pid}/package.zip", params={**base, "revision": 2}).content
+    written = manual.export_preset(ctx.db, robot, pid, tmp_path / "pacotes", revision=2)
+    other_client, other = env()
+    imported = other_client.post("/api/presets/import", json={**base, "package": base64.b64encode(zipped).decode()}).json()
+    from mt5_extracao.database_manager import DatabaseManager
+    third = DatabaseManager(db_path=str(tmp_path / "terceira.db"), broker_utc_offset=0)
+    via_tk = manual.import_manual(third, robot, written["manifest_path"])
+    assert (imported["item"]["preset_id"], imported["item"]["revision"], imported["item"]["config_hash"], imported["item"]["label"]) == \
+        (via_tk.identity.id, via_tk.identity.revision, via_tk.composition.config_hash, via_tk.identity.label)
+    third.close()
+    bad = other_client.post("/api/presets/import", json={**base, "package": base64.b64encode(b"nao e zip").decode()})
+    assert bad.status_code == 422
+    # Consultar resultados salvos: sem prova nativa gravada nesta base, diz isso (não executa nada).
+    found = client.get(f"/api/presets/{pid}/evidence", params={**base, "revision": 2, "start": "2025-01-01", "end": "2025-02-01", "deposit": 10000}).json()
+    assert found["found"] is False and found["basis"].startswith("execução ")
+    assert client.get(f"/api/presets/{pid}/evidence", params={**base, "revision": 2}).status_code == 422
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()

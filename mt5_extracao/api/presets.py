@@ -96,16 +96,24 @@ def _flatten(value, prefix=""):
     return {prefix: value}
 
 
-def detail(config, db, robot_key: str, preset_id: str, revision: Optional[int] = None) -> dict:
-    from mt5_extracao.presets import store
-    robot = _robot(config, db, robot_key)
+def _get(db, preset_id: str, revision=None):
+    """Como o Tk carrega: Manual com o nome atual (renomear muda só a apresentação); Default como gravado."""
+    from mt5_extracao.presets import manual, store
     item = store.get_preset(db, preset_id, revision)
+    if item is not None and item.identity.category == "Manual":
+        return manual.get_manual(db, preset_id, revision)
+    return item
+
+
+def detail(config, db, robot_key: str, preset_id: str, revision: Optional[int] = None) -> dict:
+    robot = _robot(config, db, robot_key)
+    item = _get(db, preset_id, revision)
     if item is None:
         raise StudyError("preset_ausente", "Preset ou revisão não encontrado nesta base.", 404)
     manifest = item.manifest
     return {**_summary(item, robot), "composition": item.composition.to_dict(),
             "native_parameters": manifest["native"].get("parameters"), "test_context": manifest.get("test_context"),
-            "set_text": item.set_bytes.decode("utf-16"), "parameters_sha256": manifest.get("parameters_sha256")}
+            "set_text": getattr(item, "record", item).set_bytes.decode("utf-16"), "parameters_sha256": manifest.get("parameters_sha256")}
 
 
 def compare(config, db, robot_key: str, left: tuple, right: tuple) -> dict:
@@ -147,3 +155,177 @@ def package_zip(config, db, robot_key: str, preset_id: str, revision: Optional[i
         archive.writestr(f"{package.execution_hash[:16]}/{manifest_name}", package.to_json().encode("utf-8"))
     return {"bytes": buffer.getvalue(), "filename": f"{filename.rsplit('.', 1)[0]}.zip",
             "execution_hash": package.execution_hash, "manifest": json.loads(package.to_json())}
+
+
+# --- Editar, salvar revisão, Salvar como Manual, Renomear, Importar e consultar (percurso de presets do Tk) -------
+
+MAX_PACKAGE_BYTES = 2 * 1024 * 1024
+
+
+def _retype(value, reference):
+    """JSON do navegador perde float inteiro (2.0 → 2): devolve o tipo da revisão de origem quando o valor é igual."""
+    if isinstance(value, dict) and isinstance(reference, dict):
+        return {k: _retype(v, reference.get(k)) for k, v in value.items()}
+    if isinstance(value, list) and isinstance(reference, list) and len(value) == len(reference):
+        return [_retype(v, r) for v, r in zip(value, reference)]
+    if type(value) is int and type(reference) is float and float(value) == reference:
+        return float(value)
+    return value
+
+
+def _composition(robot, source, value):
+    """Composição editada conferida como na prévia do Tk: Composition + adaptador nativo, mesmo ativo/TF."""
+    from mt5_extracao.composition import Composition, native
+    if not isinstance(value, dict):
+        raise StudyError("parametro_invalido", "Envie a composição editada como objeto JSON.")
+    try:
+        composition = Composition(_retype(value, source.composition.to_dict()))
+        if composition.to_dict()["context"] != source.composition.to_dict()["context"]:
+            raise ValueError("A revisão conserva ativo/TF; salve outro Manual para outro contexto.")
+        native.native_adapter(composition, robot)
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise StudyError("composicao_recusada", str(error).strip("'\""))
+    return composition
+
+
+def _after(config, db, robot, item) -> dict:
+    """Como o Tk depois de salvar: a revisão nova fica selecionada no contexto e a lista é reaberta."""
+    from mt5_extracao.presets import store
+    ctx = item.composition.to_dict()["context"]
+    store.select_preset(db, robot.key, ctx["symbol"], ctx["timeframe"], item.identity.id, item.identity.revision)
+    return {"item": _summary(item, robot),
+            **open_presets(config, db, robot.key, ctx["symbol"], ctx["timeframe"])}
+
+
+def check(config, db, robot_key: str, preset_id: str, revision, composition) -> dict:
+    """Confere a edição sem gravar: devolve a composição normalizada, o hash e o que muda em relação à revisão."""
+    robot = _robot(config, db, robot_key)
+    source = _get(db, preset_id, revision)
+    if source is None:
+        raise StudyError("preset_ausente", "Preset ou revisão não encontrado nesta base.", 404)
+    edited = _composition(robot, source, composition)
+    before, after = _flatten(source.composition.to_dict()), _flatten(edited.to_dict())
+    changes = [{"path": p, "before": before.get(p, "ausente"), "after": after.get(p, "ausente")}
+               for p in sorted(set(before) | set(after)) if before.get(p, "ausente") != after.get(p, "ausente")]
+    return {"composition": edited.to_dict(), "config_hash": edited.config_hash,
+            "same_configuration": edited.config_hash == source.composition.config_hash, "changes": changes}
+
+
+def save_revision(config, db, robot_key: str, preset_id: str, composition, expected_revision) -> dict:
+    """"Salvar revisão" do Tk: só Manual; repetir sem mudança não cria revisão."""
+    from mt5_extracao.presets import manual
+    robot = _robot(config, db, robot_key)
+    try:
+        current = manual.get_manual(db, preset_id)
+        edited = _composition(robot, current, composition)
+        item = manual.save_revision(db, robot, preset_id, edited, expected_revision=expected_revision)
+    except ValueError as error:
+        raise StudyError("revisao_recusada", str(error), 409)
+    return _after(config, db, robot, item)
+
+
+def save_as_manual(config, db, robot_key: str, preset_id: str, revision, name) -> dict:
+    """"Salvar como Manual" do Tk: cópia nomeada da revisão escolhida, sem edição pendente."""
+    from mt5_extracao.presets import manual
+    robot = _robot(config, db, robot_key)
+    try:
+        item = manual.save_as_manual(db, robot, preset_id, name, source_revision=revision)
+    except ValueError as error:
+        raise StudyError("manual_recusado", str(error), 409)
+    return _after(config, db, robot, item)
+
+
+def rename(config, db, robot_key: str, preset_id: str, name) -> dict:
+    """"Renomear" do Tk: só apresentação; snapshot, parâmetros, revisão e provas preservados."""
+    from mt5_extracao.presets import manual
+    robot = _robot(config, db, robot_key)
+    try:
+        item = manual.rename_manual(db, preset_id, name)
+    except ValueError as error:
+        raise StudyError("nome_recusado", str(error), 409)
+    return _after(config, db, robot, item)
+
+
+def name_preview(config, db, robot_key: str, preset_id: str, revision, name: str) -> dict:
+    """O nome de arquivo que o diálogo de nome do Tk mostra antes de salvar."""
+    from mt5_extracao.presets.compiler import PresetIdentity
+    from mt5_extracao.presets.names import make_name
+    robot = _robot(config, db, robot_key)
+    source = _get(db, preset_id, revision)
+    if source is None:
+        raise StudyError("preset_ausente", "Preset ou revisão não encontrado nesta base.", 404)
+    try:
+        identity = PresetIdentity("preview", category="Manual", label=(name or "").strip())
+        ctx = source.composition.to_dict()["context"]
+        return {"filename": make_name(robot.key.split(":", 1)[-1], ctx["symbol"], ctx["timeframe"], identity,
+                                      source.composition.config_hash).filename}
+    except ValueError as error:
+        raise StudyError("nome_recusado", str(error))
+
+
+def import_package(config, db, robot_key: str, package_b64) -> dict:
+    """"Importar Manual…" do Tk com o pacote baixado (.zip com .set e manifesto), pelo mesmo import_manual."""
+    import base64
+    import binascii
+    import tempfile
+    from pathlib import Path
+    from mt5_extracao.presets import manual
+    robot = _robot(config, db, robot_key)
+    try:
+        raw = base64.b64decode(package_b64 or "", validate=True)
+    except (binascii.Error, TypeError, ValueError):
+        raise StudyError("pacote_recusado", "Envie o pacote .zip exportado (base64).")
+    if not raw or len(raw) > MAX_PACKAGE_BYTES:
+        raise StudyError("pacote_recusado", "Pacote vazio ou maior que 2 MiB.")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile:
+        raise StudyError("pacote_recusado", "O arquivo não é o pacote .zip exportado pelo Compor.")
+    names = [n for n in archive.namelist() if not n.endswith("/")]
+    manifests = [n for n in names if n.endswith(".manifest.json")]
+    if len(manifests) != 1 or len(names) > 4 or any(Path(n).is_absolute() or ".." in Path(n).parts for n in names):
+        raise StudyError("pacote_recusado", "O pacote precisa ter um manifesto e o .set do mesmo preset.")
+    with tempfile.TemporaryDirectory(prefix="mt5p-importar-") as folder:
+        for name in names:                              # nomes conferidos acima; tamanho limitado pelo zip de 2 MiB
+            target = Path(folder) / Path(name).name
+            with archive.open(name) as source:
+                data = source.read(MAX_PACKAGE_BYTES * 4 + 1)
+            if len(data) > MAX_PACKAGE_BYTES * 4:
+                raise StudyError("pacote_recusado", "Conteúdo do pacote grande demais.")
+            target.write_bytes(data)
+        try:
+            item = manual.import_manual(db, robot, Path(folder) / Path(manifests[0]).name)
+        except (OSError, KeyError, ValueError) as error:
+            raise StudyError("pacote_recusado", str(error))
+    return _after(config, db, robot, item)
+
+
+def evidence(config, db, robot_key: str, preset_id: str, revision, *, start="", end="", deposit=None) -> dict:
+    """"Consultar resultados salvos" do Tk: prova nativa gravada desta revisão/contexto e métricas do run, sem executar."""
+    from mt5_extracao.presets import execution
+    from mt5_extracao.presets.compiler import TestContext, compile_package
+    from mt5_extracao.robots import store as robot_store
+    robot = _robot(config, db, robot_key)
+    current = _get(db, preset_id, revision)
+    if current is None:
+        raise StudyError("preset_ausente", "Preset ou revisão não encontrado nesta base.", 404)
+    summary = _summary(current, robot)
+    if not summary["source_compatible"]:
+        rows = [row for row in execution.load_evidence(db)
+                if row["preset"]["id"] == current.identity.id and row["preset"]["revision"] == current.identity.revision
+                and row["source"] == current.manifest["native"]["robot"]
+                and row["context"] == current.composition.to_dict()["context"]]
+        basis = "revisão/fonte anterior (o contexto de teste da tela não filtra esta consulta)"
+    else:
+        try:
+            context = TestContext(start, end, deposit=float(deposit), model="0")
+            package = compile_package(current.composition, robot, current.identity, context, canonical_filename=True)
+        except (TypeError, ValueError) as error:
+            raise StudyError("parametro_invalido", f"Informe início, fim e depósito do teste: {error}")
+        rows = execution.load_evidence(db, execution_hash=package.execution_hash)
+        basis = f"execução {package.execution_hash[:16]}"
+    if not rows:
+        return {"found": False, "basis": basis, "message": "Sem evidência nativa salva para esta revisão/contexto."}
+    runs = robot_store.load_runs(db, run_id=rows[0]["run_id"])
+    from mt5_extracao.cli import _jsonable
+    return _jsonable({"found": True, "basis": basis, "proof": rows[0], "metrics": runs[0]["metrics"] if runs else {}})
