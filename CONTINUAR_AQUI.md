@@ -1,5 +1,30 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Dados: qualidade, resample e exportação (PR459), 09/12/2026
+
+PR459, **rascunho** com base em `tarefa/mt5-plus-compor-manual` (pilha #441 → #459, todos rascunho). Branch `tarefa/mt5-plus-dados`; código em `ab6809a`, e o commit seguinte só registra matriz de paridade, §18.2.1u, roadmap, plano e este handoff. Sem negociação.
+
+**Qualificar adiado:** o Ultra, a carteira, a campanha operacional e os pares de preset existem só na linha do Pilar Operacional (PRs rascunho #429 → #435, 286 commits fora de `master`). O usuário escolheu seguir pelas telas do Plus que já estão em `master` até essa linha ser integrada.
+
+O que funciona em **Dados**:
+- por série: **Qualidade** (blocos, resumo, problemas e exemplos) e **Exportar** (CSV, Excel, Parquet ou DuckDB, com intervalo de datas opcional);
+- **Resample offline** (ativos, origem, TFs a montar e janela); o inventário é relido em seguida;
+- **Exportar múltiplas tabelas** (.xlsx, CSV em .zip ou .duckdb).
+
+Mesmos serviços de `mt5x tables/quality/resample/export` e das exportações do Tk. O filtro WHERE livre do Tk não existe aqui (risco de SQL pela API local): só intervalo de datas validado e tabela da lista da base. Os downloads saem de uma pasta temporária em `exports/`, apagada depois do envio.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-ab6809abb3fd` (retornos `plus-2984e3829e44` e anteriores).
+
+Evidência:
+- 122 testes focados (Plus, exportação colunar, resample, qualidade e CLI), com o novo `test_data_tables_quality_resample_and_export_follow_the_cli`.
+- QA da release pelo launcher, base sintética privada e Brave headless: qualidade com lacuna, quatro formatos, janela de um dia, resample e exportação múltipla; tabelas, qualidade, resample, CSV e Parquet iguais à CLI; sem temporários em `exports/`.
+
+Matriz de paridade: 93/548 verdes.
+
+Pendências de Dados: extração, atualização, ticks, book e especificações (terminal); fontes públicas B3/cripto; resample por sessão (terminal); backup cifrado e restauro.
+
+Próximos candidatos sem gate externo: Configurações (72 linhas), Robôs em leitura (catálogo, contrato) e Atividade.
+
 ## MT5 Plus — Compor completo (PR458), 09/12/2026
 
 PR458, **rascunho** com base em `tarefa/mt5-plus-padroes` (pilha #441 → #458, todos rascunho). Branch `tarefa/mt5-plus-compor-manual`; código em `2984e38`, e o commit seguinte só registra matriz de paridade, §18.2.1t, roadmap, plano e este handoff. Sem negociação.
