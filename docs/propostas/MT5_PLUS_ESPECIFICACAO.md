@@ -1928,6 +1928,37 @@ p95 33,4 ms e 14–19 quadros perdidos para 16,7–16,8 ms e 0–4.
 Pendente: toque (só mouse e teclado), arrastar a nota de texto fora do painel de preço, cursor (`view.cursor`) e
 medição em navegador visível com GPU.
 
+#### 18.2.1g Comparação de estratégias no Analisar (09/12/2026)
+
+O pedido do estudo aceita `compare: [chaves]` ao lado de `strategy` e monta para `service.analyze` a mesma lista que
+`laboratory analyze --strategy K --params P --compare K2 …` (e o `comparison_arguments` do Tk) monta: a principal com os
+parâmetros editados e as marcadas no padrão canônico. Repetir a principal não conta, e só comparação, sem principal,
+também vale.
+- **Cobertura:** o aquecimento das comparadas entra na cobertura exigida. Série curta para a estratégia comparada dá
+  `cobertura_insuficiente`, com o aquecimento dela.
+- **Revisões:** outro parâmetro na principal é outra análise, gravada como revisão nova.
+- **Título e importação:** o título padrão cita a comparação; importar o JSON da CLI preserva `selection.strategies`.
+- **Tela:** marcar as estratégias, ver parâmetros, aquecimento, intenções de compra/venda, valores, cobertura,
+  elegibilidade e diagnóstico por estratégia e TF. Os avisos do relatório aparecem junto: intenções, não trades, fills,
+  custos nem PnL. Mostra também a concordância sem defasagem entre estratégias do mesmo TF (descritiva). Esses pares vão
+  em `strategy_pairs` na projeção de tela, sem alterar valores; o relatório completo continua em `report.json`.
+
+QA pelo `run.sh --plus` da release `plus-69ce58e6f071` (código igual ao de `22a415d`), base sintética privada,
+QAWIN M5+M15, RSI+ATR/close, `ema_atr {"fast":10}` comparada com `donchian` e `bb_rsi`:
+- **CLI:** relatório byte a byte igual ao de `laboratory analyze … --compare donchian --compare bb_rsi --out`
+  (`analysis_id` c6ffe1e14ad9; no snapshot, a11e50d51ffb e e108c400d399), e **Conferir** igual nos 10 canais.
+- **Pares:** três pares M5 com concordância de 82–92%. Os três pares M15 aparecem como `UNAVAILABLE ·
+  INSUFFICIENT_PAIRS`, porque 500 barras de M5 cobrem ~166 de M15 e o aquecimento é de 250; a tela diz isso, sem
+  esconder.
+- **Reabertura:** depois de relançar a API, reabriu com principal, parâmetros e comparadas.
+- **Abrir análise…:** reabriu o arquivo da própria CLI com o mesmo `analysis_id`.
+
+Os testes cobrem paridade com a lista da CLI, pares, revisão, só comparação, importação, recusas, cobertura
+insuficiente, fonte revisada e cálculo cancelado.
+
+Pendente: parâmetros editáveis por comparada (a CLI e o Tk usam o padrão), fatos persistidos e fontes vinculadas na
+mesma tela.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

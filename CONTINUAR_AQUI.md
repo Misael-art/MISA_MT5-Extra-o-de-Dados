@@ -1,5 +1,27 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — comparação de estratégias no Analisar (PR445), 09/12/2026
+
+PR445, **rascunho** com base em `tarefa/mt5-plus-anotacoes-vista` (PR444 → PR443 → PR442 → PR441 → `master`, todos rascunho). Branch `tarefa/mt5-plus-comparacao-estrategias`. O código está em `22a415d`; a release `plus-69ce58e6f071` foi feita de `69ce58e`, que tem o mesmo código e só difere nos registros. O commit seguinte só registra matriz, §18.2.1g e este handoff. Sem negociação.
+
+O que funciona: em Laboratório › Analisar › Timeframes e estratégia, marcar "Comparar outras estratégias" (como `laboratory analyze --compare`). A tela mostra:
+- uma tabela por estratégia e TF com parâmetros, aquecimento, intenções de compra/venda, cobertura, elegibilidade e diagnóstico;
+- a concordância sem defasagem entre estratégias do mesmo TF;
+- os avisos do relatório: intenções, não trades, fills, custos nem PnL.
+
+Salvar, reabrir, Conferir, Exportar e Abrir análise… funcionam igual aos outros estudos.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-69ce58e6f071` (retornos `plus-2b424251b926`, `plus-9313dec59c88` e anteriores). Fluxo: série QAWIN M5 → M15 → Estratégia `ema_atr` com `{"fast":10}` → marcar Donchian e BB/RSI → Calcular → Salvar → recarregar → Conferir.
+
+Evidência:
+- 75 testes focados (2 PostgreSQL no CI), com 2 testes novos da comparação.
+- QA da release pelo launcher: relatório byte a byte igual a `laboratory analyze --compare`, Conferir igual em 10 canais, reabertura depois de relançar a API e arquivo da CLI reaberto.
+- Regressão das anotações e do benchmark na mesma release.
+
+Matriz: 20/544 verdes. As linhas `cli:laboratory analyze` e Tk "Congelar e analisar" passam a citar a comparação.
+
+Pendências: parâmetros editáveis por comparada; fatos persistidos e fontes vinculadas no Analisar; o primeiro desenho com página fria (§18.2.1e) e o arrasto em navegador com GPU; Windows físico.
+
 ## MT5 Plus — anotações editáveis e vista gravada (PR444), 09/12/2026
 
 [PR444](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/444), **rascunho** com base em `tarefa/mt5-plus-estudo-multitf` (PR443 → PR442 → PR441 → `master`, todos rascunho). Branch `tarefa/mt5-plus-anotacoes-vista`, com o código em três commits:

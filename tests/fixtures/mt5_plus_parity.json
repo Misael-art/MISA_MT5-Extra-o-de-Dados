@@ -912,7 +912,7 @@
    "route": "POST /api/studies/jobs; POST /api/studies/{id}/verify",
    "mt5_plus_now": "Laboratório › Analisar › Calcular estudo / Conferir com o serviço canônico",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): mesmo analysis_id e181088915e8 e relatório idêntico ao da CLI com o mesmo manifesto, indicadores e corte; Conferir recalculou pelo serviço canônico e deu igual (0,25 s). Teste: test_full_path_compute_save_reopen_after_restart_and_canonical_match.",
-   "notes": "--strategy coberto (M5+M15+ema_atr idêntico à CLI em plus-1b7732a96617); --compare/--links/--stored-feature continuam na CLI e no Tk."
+   "notes": "--strategy e --compare cobertos: M5+M15+ema_atr idêntico à CLI (plus-1b7732a96617); --strategy ema_atr --params '{\"fast\":10}' --compare donchian --compare bb_rsi byte a byte igual ao relatório da prévia (analysis_id c6ffe1e14ad9, release plus-69ce58e6f071 pelo launcher, 2026-12-09). --links e --stored-feature continuam na CLI e no Tk."
   },
   {
    "id": "cli:laboratory campaign-presets",
@@ -4800,7 +4800,7 @@
    "route": "POST /api/studies/jobs → GET /api/studies/jobs/{id}[?report=true]",
    "mt5_plus_now": "Laboratório › Analisar › Calcular estudo",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): QAWIN M5, 500 barras, RSI(14)+ATR/close(14) → analysis_id e181088915e8 em 0,44 s no servidor; estados WARMUP 14/AVAILABLE 486 e 13/487 mostrados por canal e por barra; cobertura insuficiente (QACURTO, 10 barras < aquecimento 15) recusada com estado próprio; troca rápida de série descarta respostas antigas. Testes: tests/test_mt5_plus_studies.py.",
-   "notes": "Escopo coberto: vários TFs do mesmo ativo, indicadores do registro e uma estratégia (QA de plus-1b7732a96617: M5+M15+ema_atr, bytes iguais à CLI). Comparação de várias estratégias, fatos persistidos e fontes vinculadas continuam no MT5 Extração."
+   "notes": "Escopo coberto: vários TFs do mesmo ativo, indicadores do registro, uma estratégia e a comparação de estratégias (principal com parâmetros editados + marcadas no padrão, como comparison_arguments do Tk): QA de plus-69ce58e6f071 pelo launcher com relatório byte a byte igual a `laboratory analyze --compare`, reaberto após relançar a API, Conferir igual em 10 canais e o arquivo da CLI reaberto por Abrir análise…. Fatos persistidos e fontes vinculadas continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:edit_selected_annotation:Aplicar texto",
