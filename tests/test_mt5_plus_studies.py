@@ -1748,3 +1748,54 @@ def test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli(e
     with trades_view._RUNNING:
         busy = client.post("/api/trades/report", json=lens)
     assert busy.status_code == 409 and busy.json()["state"] == "livro_ocupado"
+
+
+def test_calendar_grouping_filters_year_totals_and_day_detail_follow_the_projection(env):
+    """Calendário (MP-CAL-01/02): agrupamento declarado pela saída ou entrada, filtros de Performance, totais por mês e
+    ano, dispersão por dia e o detalhe do dia por robô e por ativo, cuja soma e curva fecham com a célula."""
+    from mt5_extracao.collector import account_facts, projection
+    client, ctx = env()
+    day = 86400
+    base = 1_780_000_000 // day * day                       # meia-noite do relógio do servidor (gravado como UTC)
+
+    def pair(ticket, position, magic, symbol, entry_at, exit_at, profit):
+        common = {"magic": magic, "position_id": position, "reason": 0, "volume": 1.0, "price": 100.0, "swap": 0.0,
+                  "fee": 0.0, "symbol": symbol, "comment": "", "external_id": ""}
+        return [{**common, "ticket": ticket, "order": ticket + 1000, "time": entry_at, "time_msc": entry_at * 1000,
+                 "type": 0, "entry": 0, "commission": -1.0, "profit": 0.0},
+                {**common, "ticket": ticket + 1, "order": ticket + 1001, "time": exit_at, "time_msc": exit_at * 1000,
+                 "type": 1, "entry": 1, "commission": -1.0, "profit": profit}]
+    rows = (pair(10, 1, 0, "X", base + 3600, base + 7200, 40.0)
+            + pair(20, 2, 111, "Y", base + 9000, base + 9600, -15.0)
+            + pair(30, 3, 111, "X", base + 80000, base + day + 3600, 25.0)          # entra num dia, sai no outro
+            + pair(40, 4, 222, "Y", base + 40 * day, base + 40 * day + 600, -8.0))
+    rows.append({"magic": 222, "position_id": 5, "reason": 0, "volume": 1.0, "price": 100.0, "swap": 0.0, "fee": 0.0,
+                 "symbol": "X", "comment": "", "external_id": "", "ticket": 90, "order": 1090, "time": base + 600,
+                 "time_msc": (base + 600) * 1000, "type": 0, "entry": 0, "commission": -1.0, "profit": 0.0})  # aberta
+    assert account_facts.ingest_deals(ctx.db.engine, 3, "QA-Demo", rows) == len(rows)
+    ops = projection.operations(account_facts.load_deals(ctx.db.engine, 3, "QA-Demo"))
+    d0, d1, d40 = (projection.server_date(base + k * day) for k in (0, 1, 40))
+    cal = client.get("/api/calendar").json()
+    assert cal == json.loads(json.dumps({**projection.calendar(ops), "account": cal["account"], "filters": cal["filters"],
+                                         "magics": [0, 111, 222], "symbols": ["X", "Y"]}))
+    assert [(d["date"], d["n"], d["net"]) for d in cal["days"]] == [(d0, 2, 21.0), (d1, 1, 23.0), (d40, 1, -10.0)]
+    assert (cal["days"][0]["best"], cal["days"][0]["worst"]) == (38.0, -17.0) and cal["grouping"] == "saída"
+    assert sum(m["net"] for m in cal["months"]) == pytest.approx(sum(y["net"] for y in cal["years"])) == pytest.approx(34.0)
+    assert sum(y["positive_days"] for y in cal["years"]) == 2 and cal["excluded"]["aberta"] == 1
+    by_entry = client.get("/api/calendar?grouping=entrada").json()
+    assert [(d["date"], d["n"]) for d in by_entry["days"]] == [(d0, 3), (d40, 1)] and by_entry["grouping"] == "entrada"
+    manual = client.get("/api/calendar?origin=manual").json()
+    assert [(d["date"], d["net"]) for d in manual["days"]] == [(d0, 38.0)] and manual["filters"]["origin"] == "manual"
+    assert [d["date"] for d in client.get("/api/calendar?symbol=Y").json()["days"]] == [d0, d40]
+    # MP-CAL-02: o dia aberto fecha com a célula.
+    shown = client.get("/api/calendar/day", params={"date": d0}).json()
+    assert shown["summary"]["n"] == 2 and shown["summary"]["net"] == pytest.approx(cal["days"][0]["net"])
+    assert sum(g["net"] for g in shown["by_magic"]) == pytest.approx(21.0) == sum(g["net"] for g in shown["by_symbol"])
+    assert [g["label"] for g in shown["by_magic"]] == ["Manual (magic 0)", "Magic 111"]
+    assert shown["curve"][-1]["value"] == pytest.approx(21.0) and [o["position_id"] for o in shown["operations"]] == [1, 2]
+    assert shown["excluded"] == {"aberta": 1, "incompleta": 0}
+    entry_day = client.get("/api/calendar/day", params={"date": d0, "grouping": "entrada"}).json()
+    assert [o["position_id"] for o in entry_day["operations"]] == [1, 2, 3]
+    assert client.get("/api/calendar/day", params={"date": "09/12/2026"}).status_code == 400
+    assert client.get("/api/calendar?grouping=sessão").status_code == 400
+    assert client.get("/api/calendar?origin=terceiros").status_code == 400

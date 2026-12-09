@@ -249,14 +249,31 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return operate_view.day_history(ctx.config, facts)
 
     @app.get("/api/calendar")
-    def calendar(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128)):
+    def calendar(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
+                 magic: str = Query("", max_length=400), symbol: str = Query("", max_length=800),
+                 origin: str = Query("", max_length=20), grouping: str = Query("saída", max_length=20)):
         facts = _facts_for(ctx, login, server)
         if "error" in facts:
             return facts
-        from mt5_extracao.collector import projection
-        data = projection.calendar(projection.operations(facts["deals"]))
-        data["account"] = facts["account"]
-        return data
+        from . import calendar_view
+        try:
+            return calendar_view.calendar(facts, magic, symbol, origin, grouping)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
+    @app.get("/api/calendar/day")
+    def calendar_day(date: str = Query(..., max_length=10), login: Optional[int] = None,
+                     server: Optional[str] = Query(None, max_length=128), magic: str = Query("", max_length=400),
+                     symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20),
+                     grouping: str = Query("saída", max_length=20)):
+        facts = _facts_for(ctx, login, server)
+        if "error" in facts:
+            return facts
+        from . import calendar_view
+        try:
+            return calendar_view.day(facts, date, magic, symbol, origin, grouping)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
 
     # --- estudos persistidos (Laboratório · Analisar) ----------------------------------------------------
 

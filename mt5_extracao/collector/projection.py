@@ -271,33 +271,89 @@ def performance(ops, start: int | None = None, end: int | None = None, magics=No
             "operations": sorted(selected, key=lambda o: (o["exit_time"] or o["entry_time"]), reverse=True)}
 
 
-def calendar(ops) -> dict:
+GROUPINGS = {"saída": "exit_time", "entrada": "entry_time"}
+
+
+def _day_key(grouping):
+    if grouping not in GROUPINGS:
+        raise ValueError(f"agrupamento desconhecido: {grouping} (use {', '.join(GROUPINGS)})")
+    return GROUPINGS[grouping]
+
+
+def calendar(ops, grouping: str = "saída") -> dict:
+    """Resultado por dia do relógio do MT5, agrupado pela saída (padrão) ou pela entrada das operações fechadas.
+
+    Cada dia traz n, líquido, bruto, custos, ganhos, perdas, zeradas e a dispersão (melhor e pior operação)."""
+    key = _day_key(grouping)
     days = OrderedDict()
-    for op in _closed(ops):
-        day = server_date(op["exit_time"])
+    for op in sorted(_closed(ops), key=lambda o: (o[key], o["exit_order"])):
+        day = server_date(op[key])
         cell = days.setdefault(day, {"date": day, "n": 0, "net": 0.0, "gross": 0.0, "costs": 0.0, "wins": 0,
-                                     "losses": 0, "magics": set(), "symbols": set()})
+                                     "losses": 0, "zeros": 0, "best": op["net"], "worst": op["net"],
+                                     "magics": set(), "symbols": set()})
         cell["n"] += 1
         cell["net"] += op["net"]
         cell["gross"] += op["gross"]
         cell["costs"] += op["costs"]
         cell["wins"] += op["net"] > 0
         cell["losses"] += op["net"] < 0
+        cell["zeros"] += op["net"] == 0
+        cell["best"], cell["worst"] = max(cell["best"], op["net"]), min(cell["worst"], op["net"])
         cell["magics"].add(op["magic"])
         cell["symbols"].add(op["symbol"])
-    months = OrderedDict()
+    months, years = OrderedDict(), OrderedDict()
     for cell in days.values():
-        month = months.setdefault(cell["date"][:7], {"month": cell["date"][:7], "n": 0, "net": 0.0, "days": 0})
-        month["n"] += cell["n"]
-        month["net"] += cell["net"]
-        month["days"] += 1
+        month = months.setdefault(cell["date"][:7], {"month": cell["date"][:7], "n": 0, "net": 0.0, "costs": 0.0,
+                                                     "days": 0, "positive_days": 0, "negative_days": 0})
+        year = years.setdefault(cell["date"][:4], {"year": cell["date"][:4], "n": 0, "net": 0.0, "costs": 0.0,
+                                                   "days": 0, "positive_days": 0, "negative_days": 0})
+        for bucket in (month, year):
+            bucket["n"] += cell["n"]
+            bucket["net"] += cell["net"]
+            bucket["costs"] += cell["costs"]
+            bucket["days"] += 1
+            bucket["positive_days"] += cell["net"] > 0
+            bucket["negative_days"] += cell["net"] < 0
         cell["magics"], cell["symbols"] = sorted(cell["magics"]), sorted(cell["symbols"])
-    return {"grouping": "saída", "clock": CLOCK, "excluded": _excluded(ops),
-            "days": list(days.values()), "months": list(months.values())}
+    return {"grouping": grouping, "clock": CLOCK, "excluded": _excluded(ops),
+            "days": list(days.values()), "months": list(months.values()), "years": list(years.values())}
+
+
+def _groups(items, field, label):
+    out = OrderedDict()
+    for op in items:
+        g = out.setdefault(op[field], {"key": op[field], "label": label(op[field]), "n": 0, "net": 0.0, "gross": 0.0,
+                                       "costs": 0.0, "wins": 0, "losses": 0})
+        g["n"] += 1
+        g["net"] += op["net"]
+        g["gross"] += op["gross"]
+        g["costs"] += op["costs"]
+        g["wins"] += op["net"] > 0
+        g["losses"] += op["net"] < 0
+    return sorted(out.values(), key=lambda g: g["net"], reverse=True)
+
+
+def calendar_day(ops, date: str, grouping: str = "saída") -> dict:
+    """O dia do Calendário aberto: métricas, resultado por robô (magic) e por ativo, curva por operação fechada na
+    ordem de saída e as operações; abertas e incompletas que tocam o dia ficam contadas à parte."""
+    key = _day_key(grouping)
+    items = [o for o in _closed(ops) if server_date(o[key]) == date]
+    curve, cumulative = [], 0.0
+    for op in items:
+        cumulative += op["net"]
+        curve.append({"time": op["exit_time"], "value": round(cumulative, 10), "position_id": op["position_id"]})
+    touching = [o for o in ops if o["status"] != CLOSED
+                and any(t and server_date(t) == date for t in (o["entry_time"], o["exit_time"]))]
+    return {"date": date, "grouping": grouping, "clock": CLOCK, "summary": _metrics(items),
+            "by_magic": _groups(items, "magic", lambda m: "Manual (magic 0)" if m == MANUAL_MAGIC else f"Magic {m}"),
+            "by_symbol": _groups(items, "symbol", str), "curve": curve, "operations": items,
+            "excluded": {OPEN: sum(o["status"] == OPEN for o in touching),
+                         INCOMPLETE: sum(o["status"] == INCOMPLETE for o in touching)}}
 
 
 CLOCK = {"basis": "time do deal como o MT5 entrega", "assumed": "relógio do servidor da corretora escrito como UTC",
          "verified_on_terminal": False, "instrument_session": False,
-         "note": "Dia = data do time do deal de saída. Pela convenção do projeto é o relógio do servidor da corretora; "
-                 "não conferido num terminal real nesta entrega. A sessão do instrumento (dossiê) não é usada. Só "
-                 "operações fechadas entram; abertas e incompletas ficam contadas fora."}
+         "note": "Dia = data do time do deal de saída (ou de entrada, no agrupamento pela entrada). Pela convenção do "
+                 "projeto é o relógio do servidor da corretora; não conferido num terminal real nesta entrega. A sessão "
+                 "do instrumento (dossiê) não é usada. Só operações fechadas entram; abertas e incompletas ficam "
+                 "contadas fora."}
