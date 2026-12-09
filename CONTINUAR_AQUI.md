@@ -1,5 +1,35 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Validar e comparar: triagem A/B/C (PR453), 09/12/2026
+
+PR453, **rascunho** com base em `tarefa/mt5-plus-compor-presets` (pilha #441 → #453, todos rascunho). Branch `tarefa/mt5-plus-validar-triagem`; código em `f9ad2a0`, e o commit seguinte só registra matriz, §18.2.1o, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em Laboratório › **Validar e comparar**:
+- **Triagem (Filtros A e B)** por timeframe e símbolos (vazio = todos com dados), com o detalhe dos critérios por ativo;
+- **Validar (Filtro C)** em segundo plano, com andamento e **Parar validação** (para entre combinações; as já validadas ficam gravadas);
+- matriz dos **vereditos gravados** ativo × estratégia, com detalhe (critérios, fora da amostra, Monte Carlo, janelas, parâmetros);
+- **Baixar relatório HTML**, o mesmo de `mt5x report`.
+
+A validação grava em `_strategy_validation`, como `mt5x validate` e o Tk; a triagem passa a citar o veredito. `research.report_html` é a fonte única do HTML do relatório.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-f9ad2a0762e0` (retornos `plus-38f886fea71b` e anteriores). O Tk abre em D1; escolha o timeframe com dados.
+
+Evidência:
+- 99 testes focados (Plus, CLI de estratégias, triagem, validação), com dois novos: paridade com `screen/validate/report` e validação única e cancelável.
+- QA da release pelo launcher com base sintética privada e Brave headless: triagem, Filtro C e relatório iguais à CLI; Parar interrompeu após 1 de 33 combinações.
+- O gráfico do Analisar não mudou; benchmark não repetido.
+
+Matriz: 51/548 verdes.
+
+Pendências de Validar e comparar:
+- registro de experimentos (reserva, embargo, tentativas);
+- campanhas com prévia e checkpoint;
+- matriz ativo × TF × robô;
+- carteira de campeões e curadoria;
+- atalho "Validar estratégias..." do detalhe do robô.
+
+Pendências do Compor continuam as do PR452. Depois: Qualificar.
+
 ## MT5 Plus — Compor: presets Default e Manual (PR452), 09/12/2026
 
 PR452, **rascunho** com base em `tarefa/mt5-plus-execucao-vinculada` (pilha #441 → #452, todos rascunho). Branch `tarefa/mt5-plus-compor-presets`; código em `706019d`, e o commit seguinte só registra matriz, §18.2.1n e este handoff. Sem negociação.

@@ -100,11 +100,16 @@ def run_validation(db, symbols, tf, keys, config=None, progress: Progress = None
     return verdicts, missing
 
 
-def build_report(db, symbols, tf, config=None, out_path=None, progress: Progress = None):
+def report_html(db, symbols, tf, config=None, progress: Progress = None):
+    """HTML do relatório (triagem + matriz ativo × estratégia), sem gravar arquivo: usado pela CLI, Tk e MT5 Plus."""
     from .report import render_report
     rows, missing = run_screen(db, symbols, tf, config, progress)
     validations = validation.load_validations(db, symbols, tf.name)
-    html = render_report(rows, validations, tf, missing)
+    return render_report(rows, validations, tf, missing), rows, missing
+
+
+def build_report(db, symbols, tf, config=None, out_path=None, progress: Progress = None):
+    html, rows, missing = report_html(db, symbols, tf, config, progress)
     if out_path is None:
         os.makedirs("exports", exist_ok=True)
         out_path = os.path.join("exports", f"relatorio_estrategias_{tf.name}_{datetime.now():%Y%m%d_%H%M}.html")

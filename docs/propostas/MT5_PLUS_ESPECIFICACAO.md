@@ -2207,6 +2207,35 @@ Continuam no MT5 Extração:
 
 Validar e comparar e Qualificar seguem como próximos recortes.
 
+#### 18.2.1o Validar e comparar: triagem A/B/C (09/12/2026)
+
+Primeiro recorte do percurso **Validar e comparar** (§18.1.8, item 3), pelos serviços de `strategies.research`, os
+mesmos de `mt5x screen/validate/report` e do diálogo de estratégias do Tk:
+- **Triagem:** `GET /api/validation/screen` roda os Filtros A (aptidão: histórico, liquidez, custo, especificação) e B
+  (regime, estratégia sugerida, score). Devolve o mesmo objeto `data` de `mt5x --json screen`, com o detalhe dos
+  critérios por ativo.
+- **Filtro C:** `POST /api/validation/jobs` roda walk-forward, robustez ±20 % e Monte Carlo em segundo plano e grava o
+  veredito em `_strategy_validation` como `mt5x validate`. Uma validação por vez (409 se houver outra); `DELETE` para
+  entre combinações, e as já validadas ficam gravadas, como na CLI interrompida.
+- **Vereditos:** `GET /api/validation/verdicts` e `/verdicts/{símbolo}/{estratégia}` mostram a matriz ativo ×
+  estratégia gravada e o detalhe (critérios, métricas fora da amostra, Monte Carlo, janelas, parâmetros, período).
+- **Relatório:** `GET /api/validation/report.html` entrega o HTML de `mt5x report` como download, sem gravar em
+  `exports/`. `research.report_html` saiu de `build_report` para CLI, Tk e API usarem a mesma fonte.
+
+QA pelo `run.sh --plus` da release `plus-f9ad2a0762e0` (base sintética privada QAWIN/QAWDO/QAPETR M5, Brave headless):
+- triagem igual a `mt5x --json screen --tf M5`;
+- 6 combinações do Filtro C em 3,3 s, iguais a `mt5x --json validate`; pela tela, 6 em 3,7 s com matriz e detalhe;
+- Parar validação interrompeu após a 1ª de 33 combinações (0,7 s);
+- relatório igual ao de `mt5x report --out`, exceto o minuto de geração.
+
+O recorte não mexe no gráfico do Analisar; o benchmark de quadros não foi repetido.
+
+Matriz: 51/548 verdes (`screen`, `validate`, `report` e os três itens do menu de estratégias do Tk com o Executar).
+
+Continuam no MT5 Extração: registro de experimentos com reserva e embargo, campanhas com prévia e checkpoint, matriz
+ativo × TF × robô, carteira de campeões e curadoria, e Qualificar. O atalho "Validar estratégias..." do detalhe do robô
+segue pendente (outra tela de entrada).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
