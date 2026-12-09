@@ -1061,6 +1061,47 @@ def test_resources_status_scan_backup_vacuum_archive_restore_follow_the_cli(env,
     assert {a["origin"] for a in hist["actions"]} == {"plus"}
 
 
+def test_robots_detail_backtest_reload_and_import_follow_the_cli(env, tmp_path, capsys):
+    """Robôs: detalhe como o painel do Tk, backtest Python igual a `mt5x robots backtest`, Reler e Importar."""
+    from mt5_extracao.robots import catalog
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    shown = client.get("/api/robots/python:ema_atr").json()
+    robot = catalog.get_robot(catalog.load_catalog(ctx.config, ctx.db), "python:ema_atr")
+    assert shown["can_backtest_here"] and shown["runs"] == [] and [i["name"] for i in shown["inputs"]] == [i.name for i in robot.inputs]
+    assert shown["risk"]["level"] == robot.risk.level and shown["periods"][-1] == "Tudo"
+    made = client.post("/api/robots/python:ema_atr/backtest", json={"symbol": "X", "timeframe": "M5", "period": "Tudo"}).json()["run"]
+    cli_run = _cli_json(capsys, *config, "robots", "backtest", "python:ema_atr", "--symbol", "X", "--tf", "M5")["data"]["run"]
+    drop = lambda r: {k: v for k, v in r.items() if k not in ("run_id", "created_at", "notes", "batch_id")}
+    assert drop(made) == drop(cli_run) and made["notes"]
+    again = client.get("/api/robots/ema_atr").json()
+    assert {r["run_id"] for r in again["runs"]} == {made["run_id"], cli_run["run_id"]}
+    month = client.post("/api/robots/python:ema_atr/backtest", json={"symbol": "X", "timeframe": "M5", "period": "1 mês"}).json()["run"]
+    frozen = lambda m: {k: m.get(k) for k in ("trades", "win_rate", "profit_factor", "net_profit", "return_pct", "max_drawdown_pct", "expectancy_r")}
+    assert frozen(month["metrics"]) == frozen(made["metrics"])   # a série toda cabe em um mês; a janela congelada é outra
+    assert client.post("/api/robots/python:ema_atr/backtest", json={"symbol": "X", "timeframe": "M5", "period": "2 dias"}).status_code == 422
+    # Importar um arquivo .mq5 e uma pasta deste computador, como `mt5x robots import`.
+    source = tmp_path / "QA_Robo.mq5"
+    source.write_text("input double Risk=0.5;\nint OnInit(){return 0;}\nvoid OnTick(){}\n")
+    imported = client.post("/api/robots/import", json={"path": str(source)}).json()
+    key = imported["robots"][0]["key"]
+    assert imported["folder"] is False and key.startswith("mql5:")
+    assert key in [r["key"] for r in client.get("/api/robots", params={"fresh": "true"}).json()["items"]]
+    assert client.post(f"/api/robots/{key}/backtest", json={"symbol": "X", "timeframe": "M5"}).status_code == 409
+    mql5 = client.get(f"/api/robots/{key}").json()
+    assert not mql5["can_backtest_here"] and [i["name"] for i in mql5["inputs"]] == ["Risk"]
+    folder = tmp_path / "biblioteca"
+    folder.mkdir()
+    (folder / "QA_Pasta.mq5").write_text("int OnInit(){return 0;}\nvoid OnTick(){}\n")
+    by_folder = client.post("/api/robots/import", json={"path": str(folder)}).json()
+    via_cli = _cli_json(capsys, *config, "robots", "import", str(folder))["data"]["robots"]
+    assert by_folder["folder"] and [r["key"] for r in by_folder["robots"]] == [r["key"] for r in via_cli]
+    assert client.post("/api/robots/import", json={"path": str(tmp_path / "nao.mq5")}).status_code == 404
+    assert client.post("/api/robots/import", json={"path": str(tmp_path / "config.ini")}).status_code == 404
+    assert client.get("/api/robots/python:nao").status_code == 404
+    assert client.get("/api/robots/python:ema_atr", params={"preset": "nao"}).status_code == 404
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()

@@ -2417,6 +2417,32 @@ QA pelo `run.sh --plus` da release `plus-d2d0501eca85` (base sintética privada 
 Matriz de paridade: 107/548 verdes (`resources status/scan/archive/archives/restore/vacuum/backup/backups/history` e os
 botões equivalentes da aba Recursos do Tk).
 
+#### 18.2.1w Robôs: detalhe, backtest Python, reler e importar (09/12/2026)
+
+Primeiro recorte da tela **Robôs** na F9 (MP-PAR-05), pelos serviços de `mt5x robots` e do painel do robô do Tk:
+- **Detalhe:** `GET /api/robots/{chave}` traz fatos, descrição, avisos, parâmetros agrupados com os valores do código ou
+  de um preset (marcando o que muda) e o risco correspondente, validações, backtests e baterias gravados. O catálogo é
+  lido na hora; "Reler o catálogo" (`GET /api/robots?fresh=true`) ignora o cache de 60 s.
+- **Rodar backtest:** `POST /api/robots/{chave}/backtest` só para estratégias Python, com o período do Tk; é o mesmo run de
+  `mt5x robots backtest` (métricas, curva e as notas do resultado). Robôs MQL5 rodam no Strategy Tester, que segue no
+  MT5 Extração.
+- **Importar:** `POST /api/robots/import` com o caminho de um `.mq5`/`.ex5` ou de uma pasta deste computador, como
+  `mt5x robots import`; caminho inexistente ou de outro tipo é recusado.
+- **Ligações:** Validar estratégias leva ao Laboratório › Validar e comparar; Comparar lote desta revisão aparece para runs
+  de um plano de TFs.
+- Nada aqui inicia, pausa ou para robôs: Robôs em operação, bateria, Tester e PLAY DEMO seguem na F8 e no MT5 Extração.
+
+QA pelo `run.sh --plus` da release `plus-88562fa976b6` (base sintética privada, um `.mq5` avulso e uma pasta de teste,
+Brave headless):
+- importar o arquivo e a pasta;
+- detalhe MQL5 com os parâmetros agrupados e o risco;
+- backtest Python e Reler o catálogo;
+- backtest igual ao de `mt5x robots backtest` e catálogo com as mesmas chaves de `mt5x robots list`.
+
+O backtest do QA não teve operações. A curva com operações está coberta no teste automatizado (38 operações).
+
+Matriz de paridade: 113/548 verdes (Reler, Importar arquivo e pasta, Rodar backtest, Validar estratégias e a tela Robôs).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
