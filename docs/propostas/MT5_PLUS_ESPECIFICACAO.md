@@ -2314,6 +2314,33 @@ contagens iguais a `panel --json` e HTML igual ao de `panel --out` exceto o minu
 
 Matriz de paridade: 69/548 verdes (`panel` e os quatro atalhos "Painel de resultados" do Tk).
 
+#### 18.2.1s Validar e comparar: campanhas de padrões T13.4 (09/12/2026)
+
+Quinto recorte de **Validar e comparar**, pelos mesmos serviços do SDK de `mt5x laboratory pattern-*` e
+`mt5x experiments pattern-*`:
+- **Recorte:** fontes locais com namespace e relógio (`pattern-sources`), elegibilidade por família (`pattern-qualify`,
+  só leitura) e congelamento no store de snapshots (`pattern-freeze`).
+- **Campanha:** rascunho com o roster dos recortes congelados e janelas globais 60/20/20 em UTC (só leitura), revisado
+  em JSON e registrado como `pattern-create`; a revisão fica imutável.
+- **Tentativa:** a família e os parâmetros viram a definição tipada de `compile_family`, reservada como `pattern-request`;
+  toda tentativa nova conta no orçamento da campanha.
+- **Avaliação:** `pattern-evaluate` contra um snapshot do roster, uma por vez; o acesso ao papel é registrado antes de
+  abrir o snapshot. "Dia UTC sintético" fica marcado como só QA.
+- **Consulta:** status da campanha (`pattern-status`), recibos persistidos (`pattern-evaluations`) e recibo com fatos
+  (`pattern-evaluation`), com o HTML de `--html`.
+- Os pares de preset (`experiments paired-*`) não estão na base desta pilha: vivem na linha do Pilar Operacional (#435).
+
+Achado no QA: o journal conta exposição com comparação inclusiva (`store.overlapping`, `<=`), mas as janelas da
+campanha são semiabertas. Com o fim do treino igual ao início da validação, avaliar no treino também marca a validação
+como "acesso registrado". O efeito é conservador (superestima a exposição, nunca a esconde) e igual na CLI; a correção
+cabe ao dono do journal de experimentos.
+
+QA pelo `run.sh --plus` da release `plus-a390842b020a` (base sintética privada QAWIN M5, relógio −3 h, Brave headless):
+fontes, qualificar, congelar, campanha, tentativa e avaliação (1,0 s, 124 eventos) pela tela; fontes, campanha,
+tentativa, status, recibos e os dois HTML iguais aos da CLI.
+
+Matriz de paridade: 76/548 verdes (`pattern-create/-request/-evaluate/-status` e `pattern-sources/-evaluations/-evaluation`).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
