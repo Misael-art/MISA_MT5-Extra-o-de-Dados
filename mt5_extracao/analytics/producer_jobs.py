@@ -116,6 +116,15 @@ def current_rss_bytes():
         return 0
 
 
+def process_memory_budget_mb(headroom_mb=256, floor_mb=1024, ceiling_mb=8192):
+    """Teto de RSS para um job dentro de um processo já ocupado (Tk, API do Plus, suíte longa): RSS atual + folga.
+
+    Os guardas medem o RSS do processo inteiro; um teto fixo de 1024 MiB recusa o job sempre que o processo já
+    passou disso por causa de outras telas, caches ou testes anteriores, sem relação com o job.
+    """
+    return min(ceiling_mb, max(floor_mb, int(current_rss_bytes() / 1024 ** 2) + headroom_mb))
+
+
 def get_checkpoint(db, symbol, timeframe, family):
     ensure_schema(db)
     with db.engine.connect() as conn:
