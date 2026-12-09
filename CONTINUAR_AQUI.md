@@ -1,5 +1,27 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Configurações › Recursos (PR460), 09/12/2026
+
+PR460, **rascunho** com base em `tarefa/mt5-plus-dados` (pilha #441 → #460, todos rascunho). Branch `tarefa/mt5-plus-recursos`; código em `d2d0501`, e o commit seguinte só registra matriz de paridade, §18.2.1v, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em Configurações › **Recursos**:
+- espaço e saúde da base (base, disco, pastas, crescimento, alertas) e as maiores tabelas;
+- higienização: candidatas com motivo, protegidas e **Arquivar marcadas**;
+- arquivo com **Restaurar**; cópias com **Fazer cópia agora**; **Otimizar**;
+- logs e exportações antigos (só a lista) e o histórico de ações (mais novo primeiro).
+
+Cada ação pergunta antes (HTTP 428, como o `--yes` de `mt5x resources`) e fica no histórico com origem `plus`. Voltar a base a uma cópia, aparar, apagar arquivos e órfãos, automação, sessões e Drive seguem no MT5 Extração.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-d2d0501eca85` (retornos `plus-ab6809abb3fd` e anteriores). Atenção: as ações agem na base configurada; teste numa base de teste.
+
+Evidência:
+- 105 testes focados (Plus e recursos), com o novo `test_resources_status_scan_backup_vacuum_archive_restore_follow_the_cli`.
+- QA da release pelo launcher, base sintética privada e Brave headless: medição, cópia, otimizar, arquivar e restaurar pela tela; leituras iguais à CLI.
+
+Matriz de paridade: 107/548 verdes.
+
+Pendências de Configurações: voltar a uma cópia, aparar séries, apagar arquivos/órfãos, automação opt-in, sessões, Google Drive, arranjo da janela do MT5 e trava do PARAR TUDO (terminal/F6), diagnóstico do ambiente (`mt5x doctor`), atalhos e tema do Tk.
+
 ## MT5 Plus — Dados: qualidade, resample e exportação (PR459), 09/12/2026
 
 PR459, **rascunho** com base em `tarefa/mt5-plus-compor-manual` (pilha #441 → #459, todos rascunho). Branch `tarefa/mt5-plus-dados`; código em `ab6809a`, e o commit seguinte só registra matriz de paridade, §18.2.1u, roadmap, plano e este handoff. Sem negociação.
