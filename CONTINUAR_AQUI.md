@@ -1,5 +1,38 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — protocolo registrado e candle (PR450), 09/12/2026
+
+PR450, **rascunho** com base em `tarefa/mt5-plus-pares-relatorio` (pilha #441 → #450, todos rascunho). Branch `tarefa/mt5-plus-protocolo-candle`, com dois commits de código:
+- `4e38e41`: protocolo, recibo e candle;
+- o commit do scanner: comandos da CLI declarados em laço.
+
+O último commit só registra matriz, §18.2.1l e este handoff. Sem negociação.
+
+O que funciona em Laboratório › Analisar, com um estudo gravado aberto:
+- **Protocolo registrado:** Modelo ou Carregar JSON…, Registrar, chave e Avaliar. Admissão e acesso vão para o ledger; os resultados vêm com Bonferroni e estabilidade.
+- **Exportar relatório HTML com a avaliação.**
+- **Candle:** índice ou duplo clique no gráfico.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-4e38e417111b` (retornos `plus-eefa4d674c1d`, `plus-ce21fa0d778e` e anteriores). A avaliação grava no ledger da base aberta: use base de teste.
+
+Evidência:
+- 95 testes focados (2 PostgreSQL no CI), com os testes do protocolo do serviço.
+- QA da release pelo launcher, com paridade com a CLI:
+  - `protocol-register` e `protocol-evaluate`;
+  - `report --evaluation`, byte a byte;
+  - `candle`.
+- Recibo lido depois de relançar a API.
+- Benchmark na mesma release.
+
+Matriz: 37/548 verdes. O scanner achou mais 4 comandos da CLI declarados em laço.
+
+Pendências:
+- execução vinculada ao candle;
+- coleta econômica e Super ATR;
+- cancelar avaliação ou pares pela tela;
+- avaliação com sessões suficientes (base de QA maior ou dados reais);
+- GPU visível, Windows físico e terminal real.
+
 ## MT5 Plus — pares da análise, relatório HTML e snapshot importado (PR449), 09/12/2026
 
 PR449, **rascunho** com base em `tarefa/mt5-plus-fontes-vinculadas` (pilha #441 → #449, todos rascunho). Branch `tarefa/mt5-plus-pares-relatorio`; código em `eefa4d6`, e o commit seguinte só registra matriz, §18.2.1k e este handoff. Sem negociação.
