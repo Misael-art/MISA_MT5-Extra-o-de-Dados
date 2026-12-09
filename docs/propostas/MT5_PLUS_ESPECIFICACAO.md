@@ -2017,6 +2017,43 @@ exercido, porque a base de QA não tem M1.
 - **Regressões na mesma release:** comparação, anotações e benchmark (primeiro desenho 70–84 ms; repouso, zoom e
   arrasto p95 16,7–16,8 ms).
 
+#### 18.2.1j Fontes vinculadas no Analisar (09/12/2026)
+
+A aba **Fontes** de "Fontes, candle e relatório…" do Tk e `laboratory analyze --links` chegam ao Analisar pelo mesmo
+caminho canônico:
+- **Pedido:** aceita `linked_sources` na forma de `service.capture_linked_sources` (fonte com symbol, timeframe,
+  janela, versões e associação, ou snapshot congelado por `manifest_id`) e `timeline_basis` (recebimento no candle ou
+  publicação retrospectiva). O cálculo congela as fontes e chama `service.analyze(linked_sources=…)`.
+- **Conferir:** deixa de recusar análises vinculadas e refaz pelos manifests congelados das fontes, como `--links`, que
+  só aceita `manifest_id`.
+- **Inventário:** `GET /api/studies/link-sources` lista as séries armazenadas vinculáveis (`laboratory.inventory`), em
+  páginas de 50, com a janela padrão do Tk (da primeira observação ao fim exclusivo da última).
+- **Tela:**
+  - busca e paginação;
+  - vincula as marcadas agrupando por objeto e TF;
+  - lista e retira vínculos;
+  - recusa calcular para outro ativo;
+  - mostra o aviso da associação declarada e da perspectiva, e a identidade das fontes congeladas.
+
+  Os pulsos da fonte, um por observação e sem carregar valor entre candles, aparecem como pontos, sem linha entre
+  observações.
+- **Fonte sem fatos na janela:** o serviço congela vazia, e o canal mostra 0 disponível com diagnóstico, sem recusa
+  inventada pela tela.
+
+QA pelo `run.sh --plus` da release `plus-ce21fa0d778e` (base sintética privada; fonte MACRO:QA M15 `qa.macro v1` com
+240 observações, vinculada a QAWIN M5):
+- **Cálculo:** 167/500 pulsos na janela, aviso e identidade.
+- **Persistência:** reaberto depois de recarregar e de relançar a API (`integro`, perspectiva mantida).
+- **Conferir:** igual em todos os canais, inclusive o vinculado.
+- **CLI:** relatório byte a byte igual a `laboratory analyze --feature … --links <arquivo> --timeline-basis received
+  --out` (`analysis_id` 8d65a1dffda8; no snapshot, 058b176895c9).
+- **Inventário:** 60 séries em 2 páginas; Retirar; outro ativo recusado.
+
+Matriz: Vincular, Retirar e as duas páginas ficam verdes (24/544).
+
+Continuam no MT5 Extração: Importar e vincular snapshot, Coletar fonte econômica, Materializar Super ATR, a matriz de
+pares com protocolo e avaliação, a aba Candle e o relatório HTML.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

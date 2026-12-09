@@ -1,5 +1,30 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — fontes vinculadas no Analisar (PR448), 09/12/2026
+
+PR448, **rascunho** com base em `tarefa/mt5-plus-fatos-gravados` (pilha #441 → #448, todos rascunho). Branch `tarefa/mt5-plus-fontes-vinculadas`; código em `ce21fa0`, e o commit seguinte só registra matriz, §18.2.1j e este handoff. Sem negociação.
+
+O que funciona: em Laboratório › Analisar › **Fontes vinculadas**:
+- buscar e paginar séries armazenadas;
+- descrever a associação e escolher a perspectiva (recebimento ou publicação);
+- vincular e retirar.
+
+Calcular congela as fontes como `laboratory analyze --links`. Conferir refaz a análise vinculada pelos manifests congelados (antes recusava), e os pulsos da fonte aparecem como pontos.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-ce21fa0d778e` (retornos `plus-74b4f5e3cbcf`, `plus-69ce58e6f071` e anteriores). Numa base sem fontes, a busca diz "Nenhuma série armazenada com esse termo".
+
+Evidência:
+- 101 testes focados (2 PostgreSQL no CI).
+- QA da release pelo launcher: byte a byte igual a `--links`, Conferir igual, reaberto depois de relançar a API, páginas, Retirar e outro ativo recusado.
+- Benchmark na mesma release.
+
+Matriz: 24/544 verdes (+4).
+
+Pendências:
+- Importar e vincular snapshot, Coletar fonte econômica, Materializar Super ATR, matriz de pares/protocolo, aba Candle e relatório HTML do diálogo de fontes;
+- QA com fonte real (Menções/macro coletadas);
+- GPU visível, Windows físico e terminal real.
+
 ## MT5 Plus — fatos gravados no Analisar (PR447), 09/12/2026
 
 PR447, **rascunho** com base em `tarefa/mt5-plus-medicao-roadmap` (pilha #441 → #447, todos rascunho). Branch `tarefa/mt5-plus-fatos-gravados`, com o código em dois commits:

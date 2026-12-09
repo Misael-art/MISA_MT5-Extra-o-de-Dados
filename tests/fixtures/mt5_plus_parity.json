@@ -912,7 +912,7 @@
    "route": "POST /api/studies/jobs; POST /api/studies/{id}/verify",
    "mt5_plus_now": "Laboratório › Analisar › Calcular estudo / Conferir com o serviço canônico",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): mesmo analysis_id e181088915e8 e relatório idêntico ao da CLI com o mesmo manifesto, indicadores e corte; Conferir recalculou pelo serviço canônico e deu igual (0,25 s). Teste: test_full_path_compute_save_reopen_after_restart_and_canonical_match.",
-   "notes": "--strategy, --compare e --stored-feature cobertos, cada um byte a byte igual ao relatório da prévia pelo launcher: M5+M15+ema_atr (plus-1b7732a96617); --strategy ema_atr --params '{\"fast\":10}' --compare donchian --compare bb_rsi (c6ffe1e14ad9, plus-69ce58e6f071); --feature ×2 --stored-feature qa.fluxo v1 (63a8c24fa125, plus-74b4f5e3cbcf, fato sintético gravado pela API do store; o percurso M1 → sessão → materialize não foi exercido). --links continua na CLI e no Tk."
+   "notes": "--strategy, --compare e --stored-feature cobertos, cada um byte a byte igual ao relatório da prévia pelo launcher: M5+M15+ema_atr (plus-1b7732a96617); --strategy ema_atr --params '{\"fast\":10}' --compare donchian --compare bb_rsi (c6ffe1e14ad9, plus-69ce58e6f071); --feature ×2 --stored-feature qa.fluxo v1 (63a8c24fa125, plus-74b4f5e3cbcf, fato sintético gravado pela API do store; o percurso M1 → sessão → materialize não foi exercido). --links: --feature ×2 --links <arquivo> --timeline-basis received byte a byte igual (8d65a1dffda8, plus-ce21fa0d778e)."
   },
   {
    "id": "cli:laboratory campaign-presets",
@@ -4586,13 +4586,13 @@
    "target": "add",
    "function": "_sources",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.service.capture_linked_sources + analyze(linked_sources)",
+   "route": "GET /api/studies/link-sources · POST /api/studies/jobs (linked_sources, timeline_basis)",
+   "mt5_plus_now": "Laboratório › Analisar › Fontes vinculadas › Vincular selecionadas ao ativo",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-ce21fa0d778e (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless): fonte MACRO:QA M15 (qa.macro v1, 240 observações) vinculada a QAWIN M5. Recusa sem versão marcada; vínculo agrupado por objeto/TF com a janela do Tk; calculado e salvo com 167/500 pulsos, reaberto após relançar a API (integro), Conferir igual; relatório byte a byte igual a `laboratory analyze --links <arquivo> --timeline-basis received --out` (8d65a1dffda8); outro ativo recusado. Teste: test_linked_sources_freeze_and_reproduce_like_cli_links.",
+   "notes": "Escopo da aba Fontes: busca, páginas, vincular, retirar e perspectiva. Importar snapshot, coleta econômica, Super ATR, pares/protocolo e candle continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_sources:import_source:Importar e vincular snapshot…",
@@ -4618,13 +4618,13 @@
    "target": "lambda→change_page",
    "function": "_sources",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.inventory.entries",
+   "route": "GET /api/studies/link-sources?q=&page=",
+   "mt5_plus_now": "Laboratório › Analisar › Fontes vinculadas › Página →",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-ce21fa0d778e (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless): fonte MACRO:QA M15 (qa.macro v1, 240 observações) vinculada a QAWIN M5. 60 séries qa.lote: página 1 com 50 e página 2 com 10 (LOTE:50 primeiro).",
+   "notes": "Escopo da aba Fontes: busca, páginas, vincular, retirar e perspectiva. Importar snapshot, coleta econômica, Super ATR, pares/protocolo e candle continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_sources:lambda→change_page:← Página",
@@ -4634,13 +4634,13 @@
    "target": "lambda→change_page",
    "function": "_sources",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.inventory.entries",
+   "route": "GET /api/studies/link-sources?q=&page=",
+   "mt5_plus_now": "Laboratório › Analisar › Fontes vinculadas › ← Página",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-ce21fa0d778e (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless): fonte MACRO:QA M15 (qa.macro v1, 240 observações) vinculada a QAWIN M5. Volta da página 2 para a 1 (50 séries, LOTE:00 primeiro); botão desativado na primeira página.",
+   "notes": "Escopo da aba Fontes: busca, páginas, vincular, retirar e perspectiva. Importar snapshot, coleta econômica, Super ATR, pares/protocolo e candle continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_sources:open_macro:Coletar fonte econômica…",
@@ -4682,13 +4682,13 @@
    "target": "remove",
    "function": "_sources",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "estado da seleção da tela (sem dado gravado)",
+   "route": "— (seleção local; o cálculo recebe a lista atual)",
+   "mt5_plus_now": "Laboratório › Analisar › Fontes vinculadas › Retirar",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-ce21fa0d778e (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless): fonte MACRO:QA M15 (qa.macro v1, 240 observações) vinculada a QAWIN M5. Vínculo reaberto retirado: lista vazia e preferência gravada sem vínculos.",
+   "notes": "Escopo da aba Fontes: busca, páginas, vincular, retirar e perspectiva. Importar snapshot, coleta econômica, Super ATR, pares/protocolo e candle continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_table:xview",
