@@ -2087,6 +2087,47 @@ Continuam no MT5 Extração:
 - coleta econômica e Super ATR;
 - recibos de avaliação e execução no HTML.
 
+#### 18.2.1l Protocolo registrado, recibo no HTML e candle (09/12/2026)
+
+O registro e a avaliação de protocolo e a aba Candle do diálogo de fontes do Tk chegam ao Analisar pelo SDK:
+- **Modelo:** `GET /api/studies/{id}/protocol-template` gera um ponto de partida editável: terços cronológicos,
+  horizontes 1 e 6, até 24 hipóteses, e `utc_day_exploratory`, a menos que o estudo tenha calendário congelado
+  completo. A tela também aceita JSON de arquivo, até 1 MiB.
+- **Registro:** `POST …/protocols` registra pelo SDK, com o mesmo `protocol_id` de `laboratory protocol-register`.
+- **Avaliação:** `POST …/protocols/{pid}/evaluate` avalia com uma chave (`protocol-evaluate`). Admissão e acesso às
+  janelas vão para o ledger antes do cálculo, com o mesmo orçamento de memória do Tk; a mesma chave devolve o recibo
+  sem novo acesso. A tela mostra efeito, IC, p ajustado (Bonferroni), pares, expurgo e estado por canal, horizonte e
+  janela, a estabilidade nas três janelas e as limitações do recibo. Não há reserva intocada nem qualificação de
+  previsão.
+- **Recibo no HTML:** `GET …/receipts/{key}` lê o recibo validado, e `report.html?protocol=&key=` o embute, como
+  `laboratory report --evaluation`.
+- **Candle:** `GET …/candle/{index}` usa `laboratory candle`. O duplo clique no gráfico leva ao candle (fora de
+  ferramenta de anotação e só no estudo gravado desenhado), com preço, valores, disponibilidade, recebimentos e
+  publicação.
+- **Matriz:** o scanner passa a descobrir comandos da CLI criados em laço sobre tupla literal. Entram quatro:
+  `laboratory protocol-register/-evaluate` e `analytics features context/export`.
+
+QA pelo `run.sh --plus` da release `plus-4e38e417111b` (base sintética privada, QAWIN M5 com RSI e ATR/close):
+- **Registro:** modelo registrado; chave inválida recusada.
+- **Avaliação:** 12 testes gravados no ledger. Todos `INSUFFICIENT · MINIMUM_SESSIONS_NOT_MET`, porque 500 barras de
+  M5 cobrem só dois dias UTC; o serviço diz isso, e a tela mostra.
+- **Paridade com a CLI:**
+  - `protocol_id` igual ao de `protocol-register`;
+  - resultados e estabilidade iguais aos de `protocol-evaluate` com outra chave;
+  - HTML com recibo byte a byte igual a `report --evaluation` (175 091 bytes);
+  - candle #272, aberto por duplo clique, igual a `laboratory candle`.
+- **Persistência:** depois de relançar a API, o recibo é lido e a mesma chave o devolve.
+- **Benchmark:** primeiro desenho de 59–67 ms; repouso, zoom e arrasto com p95 de 16,7–16,8 ms.
+
+Matriz: 37/548 verdes:
+- Registrar, Avaliar e Inspecionar do Tk;
+- `laboratory protocol-register`, `protocol-evaluate` e `candle`.
+
+Continuam no MT5 Extração:
+- execução vinculada ao candle (Listar/Vincular execução e recibos paginados);
+- coleta econômica e Super ATR;
+- cancelar avaliação ou pares pela tela; o serviço limita a 120 s.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

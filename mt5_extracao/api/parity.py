@@ -190,7 +190,17 @@ def scan_cli(sources: dict) -> list:
         tree = ast.parse(text)
         for function in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:
             paths = {}
-            for node in _own_nodes(function):
+            nodes = _own_nodes(function)
+            # `for action in ("protocol-register", "protocol-evaluate"): actions.add_parser(action, ...)`: um
+            # comando por nome da tupla literal, como os declarados um a um.
+            loops = {node.target.id: [_const(v) for v in node.iter.elts] for node in nodes
+                     if isinstance(node, ast.For) and isinstance(node.target, ast.Name)
+                     and isinstance(node.iter, (ast.Tuple, ast.List)) and node.iter.elts
+                     and all(_const(v) for v in node.iter.elts)}
+
+            def names_of(arg):
+                return [_const(arg)] if _const(arg) else loops.get(arg.id, []) if isinstance(arg, ast.Name) else []
+            for node in nodes:
                 if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) \
                         and isinstance(node.value.func, ast.Attribute):
                     call = node.value
@@ -199,16 +209,17 @@ def scan_cli(sources: dict) -> list:
                     if call.func.attr == "add_subparsers":
                         for name in names:
                             paths[name] = paths.get(owner, [])
-                    elif call.func.attr == "add_parser" and call.args and _const(call.args[0]):
+                    elif call.func.attr == "add_parser" and call.args and len(names_of(call.args[0])) == 1:
                         for name in names:
-                            paths[name] = paths.get(owner, []) + [_const(call.args[0])]
+                            paths[name] = paths.get(owner, []) + names_of(call.args[0])
                 if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                        and node.func.attr == "add_parser" and node.args and _const(node.args[0])):
+                        and node.func.attr == "add_parser" and node.args):
                     owner = getattr(node.func.value, "id", None)
-                    path = paths.get(owner, []) + [_const(node.args[0])]
-                    ident = "cli:" + " ".join(path)
-                    rows[ident] = {"id": ident, "origin": "cli", "module": module, "label": " ".join(path),
-                                   "target": path[-1], "function": function.name}
+                    for command in names_of(node.args[0]):
+                        path = paths.get(owner, []) + [command]
+                        ident = "cli:" + " ".join(path)
+                        rows[ident] = {"id": ident, "origin": "cli", "module": module, "label": " ".join(path),
+                                       "target": path[-1], "function": function.name}
     return list(rows.values())
 
 
