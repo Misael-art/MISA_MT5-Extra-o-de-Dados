@@ -1,5 +1,35 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Validar e comparar: experimentos (PR454), 09/12/2026
+
+PR454, **rascunho** com base em `tarefa/mt5-plus-validar-triagem` (pilha #441 → #454, todos rascunho). Branch `tarefa/mt5-plus-experimentos`; código em `c71761e`, e o commit seguinte só registra matriz, §18.2.1p, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em Laboratório › Validar e comparar › **Experimentos**:
+- protocolos e, por protocolo, pedidos, dados e reserva, padrões, protocolo congelado e eventos (as abas do Registro de estudos do Tk);
+- **Novo protocolo:** Sugerir janelas (60/20/20) → Congelar snapshots e montar rascunho (`laboratory freeze`) → revisar o JSON → Registrar protocolo;
+- **Novo pedido:** estratégia, risco, papel, finalidade e motivo de descarte, com a composição BASE editável;
+- **Avaliar / Entregar resultado:** uma avaliação por vez; o journal registra o acesso antes;
+- **Registrar acesso** à reserva, com confirmação.
+
+Tudo pelos serviços de `mt5x experiments`; o journal não aprova estatística nem qualifica reserva final.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-c71761ee3be3` (retornos `plus-f9ad2a0762e0` e anteriores). Use uma base de teste: protocolo, pedidos e acessos ficam gravados de forma permanente no journal.
+
+Evidência:
+- 121 testes focados (Plus, experimentos, CLI), com o novo `test_experiments_draft_create_request_evaluate_access_and_status_follow_the_cli`.
+- QA da release pelo launcher, base sintética privada e Brave headless: rascunho, protocolo, pedido, avaliação, acesso e status iguais à CLI; snapshot do treino igual ao do `laboratory freeze`.
+
+Matriz: 58/548 verdes.
+
+Pendências de Validar e comparar:
+- campanhas de padrões T13.4 (`pattern-*`) e pares de preset (`paired-*`);
+- campanhas com prévia e checkpoint;
+- matriz ativo × TF × robô;
+- carteira de campeões e curadoria;
+- atalho "Validar estratégias..." do detalhe do robô.
+
+Pendências do Compor continuam as do PR452. Depois: Qualificar.
+
 ## MT5 Plus — Validar e comparar: triagem A/B/C (PR453), 09/12/2026
 
 PR453, **rascunho** com base em `tarefa/mt5-plus-compor-presets` (pilha #441 → #453, todos rascunho). Branch `tarefa/mt5-plus-validar-triagem`; código em `f9ad2a0`, e o commit seguinte só registra matriz, §18.2.1o, roadmap, plano e este handoff. Sem negociação.

@@ -2236,6 +2236,35 @@ Continuam no MT5 Extração: registro de experimentos com reserva e embargo, cam
 ativo × TF × robô, carteira de campeões e curadoria, e Qualificar. O atalho "Validar estratégias..." do detalhe do robô
 segue pendente (outra tela de entrada).
 
+#### 18.2.1p Validar e comparar: experimentos no journal canônico (09/12/2026)
+
+Segundo recorte de **Validar e comparar**, pelos serviços de `mt5_extracao.experiments`, os mesmos de
+`mt5x experiments` e do diálogo "Registro de estudos" do Tk:
+- **Consulta:** `GET /api/experiments` e `/api/experiments/{id}` mostram protocolos e, por protocolo, pedidos,
+  padrões persistidos, dados e reserva (exposição por papel), protocolo congelado e eventos. O status é o objeto de
+  `experiments status`; nada aqui aprova estatística ou qualifica reserva final.
+- **Novo protocolo:** `GET /api/experiments/split-suggestion` propõe treino/validação/reserva 60/20/20, com intervalos
+  de avaliação ordenados e sem sobreposição. `POST /api/experiments/protocol-draft` congela um snapshot por papel
+  (início comum, fim do papel) pelo `laboratory freeze` e devolve a definição para revisar. `POST /api/experiments`
+  registra como `experiments create --file`; a revisão registrada fica imutável.
+- **Pedido:** `POST /api/experiments/{id}/requests` como `experiments request`, com a composição BASE de
+  `base_composition`; composição não mapeável vira pedido `rejected` com o motivo, como na CLI.
+- **Avaliar:** `POST /api/experiments/requests/{id}/evaluate` como `experiments evaluate`, uma por vez (409); o journal
+  registra o acesso antes do cálculo e reavaliar entrega o run gravado sem recalcular.
+- **Acesso à reserva:** `POST /api/experiments/{id}/access` como `experiments holdout_access`, depois de confirmar na
+  tela; a exposição passa a contar em todos os protocolos da mesma origem.
+
+QA pelo `run.sh --plus` da release `plus-c71761ee3be3` (base sintética privada QAWIN H1 × 1500, Brave headless):
+- rascunho com três snapshots em 1,3 s; o snapshot do treino é o mesmo de `laboratory freeze`;
+- protocolo, pedido e status iguais aos de `experiments create/request/status`;
+- avaliação gravada em 1,0 s; `experiments evaluate` entregou o mesmo run;
+- acesso à reserva para ajuste mudou a exposição para "Usada para ajuste".
+
+Matriz: 58/548 verdes (`experiments create/request/evaluate/status/holdout_access`, Registro de estudos e Atualizar).
+
+Continuam no MT5 Extração: campanhas de padrões T13.4 (`pattern-*`), pares de preset (`paired-*`), campanhas com
+prévia e checkpoint, matriz ativo × TF × robô, carteira de campeões e curadoria, e Qualificar.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
