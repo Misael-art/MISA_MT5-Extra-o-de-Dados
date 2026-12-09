@@ -2749,6 +2749,45 @@ privada com volume de ticks e um backtest anterior, `batch_max_workers = 1`, ter
 - exportação CSV da série (1501 linhas); Dossiê com QAWDO M5 escolhido;
 - nenhum erro no console.
 
+#### 18.2.1ag Laboratório › Características: o store de `mt5x analytics features` (09/12/2026)
+
+**Laboratório** ganha a seção **Características**, com os mesmos serviços e o mesmo `data` da CLI:
+- catálogo canônico (`query_service.catalog`) e definições registradas, inclusive todas as versões
+  (`features.list_features`), com o detalhe de cada uma (`get_feature`);
+- dependentes de uma fonte alterada (`features.affected_by`, ex.: `bars_derived:M5`);
+- consultas no corte, sempre com fuso e sem recálculo:
+  - valores (`feature_store.query_as_of`; a tela recebe os primeiros 2.000 e o total);
+  - série paginada por cursor (`query_service.series`);
+  - contexto de uma decisão (`indicator_context.context`);
+  - exportação CSV (`DataExporter.export_indicator_values`);
+- séries com fatos gravados (`sdk.stored_series_sources`) e fontes econômicas sem rede (`sdk.macro_source_capabilities`);
+- **materializar** o registry (`indicator_materializer.materialize`) sobre barras derivadas fechadas:
+  - em segundo plano, uma por vez, com a guarda de escrita de Recursos;
+  - cancelável entre lotes (os lotes confirmados ficam para retomada);
+  - listada em Atividade.
+
+As barras derivadas por sessão continuam vindo de `mt5x resample --session-aware`, que usa o `symbol_info` do
+terminal. Materializar custa memória e disco proporcionais à série: no QA, 540 barras × 52 características levaram
+13 s, com pico de 210 MiB e 31,8 MiB a mais na base.
+
+Matriz de paridade: 165/548 (+12: `analytics features` e `list|catalog|show|materialize|values|series|context|export|
+affected|stored-sources|macro-sources`). Seguem pendentes em `analytics features`:
+- `compute` (famílias de sessão);
+- relações (`relation*`), snapshots (`snapshot-*`) e menções (`mention*`);
+- `define-composite`, `materialize-composite` e `compose`;
+- `macro-collect` (rede), `super-atr-*` e `recover-jobs`.
+
+QA pelo `run.sh --plus` na árvore de `e9b2207`, publicada sem diferença como `plus-e9b22076bd29` (base sintética privada
+com M1 de cinco pregões e M5 derivado por sessão com `symbol_info` sintético, como nos testes do projeto; terminal
+ausente; Brave headless):
+- materializou QAWIN M5 (28.080 valores);
+- catálogo com 104 definições e 52 registradas, e a definição em JSON;
+- `bars_derived:M5` com 52 dependentes;
+- valores, série paginada e contexto iguais à CLI na mesma base, e CSV com 325 linhas;
+- a materialização de QAWDO M5 foi cancelada e aparece em Atividade;
+- nenhum erro no console. O título da definição saía em maiúsculas pelo estilo de `h3` e distorcia o identificador; foi
+  corrigido antes do commit.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
