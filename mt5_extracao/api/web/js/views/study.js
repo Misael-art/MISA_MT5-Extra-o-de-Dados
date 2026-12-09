@@ -99,6 +99,7 @@ export function renderStudy(container) {
   let size = { w: 0, h: 0 };
   let panelToken = 0;
   let lines = [];
+  let layoutKey = "";            // disposição (canal → painel) desenhada agora; igual permite reaproveitar
   let candles = null;
   let preview = null;
   let timer = null;
@@ -194,8 +195,37 @@ export function renderStudy(container) {
   }
   function resetLines() {
     for (const s of lines) chart.removeSeries(s);
-    lines = [];
+    lines = []; layoutKey = "";
     while (chart.panes().length > 1) chart.removePane(chart.panes().length - 1);
+  }
+  // Um painel por indicador: o mesmo indicador em M5 e M15 divide painel e escala (comparação direta entre
+  // timeframes), em vez de um painel, com seus canvas, por canal. Indicadores diferentes nunca dividem escala, mesmo
+  // com unidade igual; canais em unidade de preço vão sobre o candle. Painel a menos é desenho a menos no resultado e
+  // no arrasto.
+  function paneLayout(channels) {
+    const index = new Map();
+    return channels.map((ch) => {
+      if (ch.unit === "price_units") return 0;
+      const key = `${ch.unit}\u0000${ch.name}`;
+      if (!index.has(key)) index.set(key, index.size + 1);
+      return index.get(key);
+    });
+  }
+  // Casas decimais pela magnitude do painel: fração de 0,0003 (ATR/close) com 2 casas virava "0.00" na escala e nos
+  // rótulos. A precisão é só de exibição; os valores do relatório não mudam.
+  function paneFormats(channels, placement) {
+    const peak = new Map();
+    channels.forEach((ch, i) => {
+      let m = peak.get(placement[i]) || 0;
+      for (const v of ch.values) if (v !== null && Math.abs(v) > m) m = Math.abs(v);
+      peak.set(placement[i], m);
+    });
+    return placement.map((pane) => {
+      if (pane === 0) return {};                        // sobre o candle: mesma escala e formato do preço
+      const m = peak.get(pane);
+      const precision = !m || m >= 1 ? 2 : Math.min(8, Math.ceil(-Math.log10(m)) + 2);
+      return { priceFormat: { type: "price", precision, minMove: 10 ** -precision } };
+    });
   }
   function message(text) { chartMsg.textContent = text || ""; chartMsg.hidden = !text; }
 
@@ -224,26 +254,34 @@ export function renderStudy(container) {
   }
 
   function drawReport(report, label) {
-    ensureChart(); resetLines(); message("");
+    ensureChart(); message("");
     const L = window.LightweightCharts;
-    const panes = report.channels.filter((ch) => ch.unit !== "price_units").length;
-    const height = Math.max(560, 380 + panes * 120);    // cada painel de indicador com altura própria
+    const placement = paneLayout(report.channels);
+    const panes = Math.max(0, ...placement);
+    const height = Math.max(560, 380 + panes * 140);    // cada painel de indicador com altura própria
+    // Mesma disposição de canais (reabrir, outra revisão, recalcular): reaproveita painéis e séries e só troca os
+    // dados; criar e medir painéis de novo é a parte cara do desenho.
+    const key = JSON.stringify(report.channels.map((ch, i) => [ch.id, placement[i]]));
+    const reuse = key === layoutKey && lines.length === report.channels.length;
+    if (!reuse) resetLines();
     sizeChart(height);
     const palette = COLORS.map(cssVar);                 // um getComputedStyle por cor, não por canal
     const times = report.times.map(epoch);
     candles.setData(report.prices.map(([open, high, low, close], i) => (open === null ? { time: times[i] } : { time: times[i], open, high, low, close })));
-    let pane = 0;
     const several = report.populations.length > 1;
+    const formats = paneFormats(report.channels, placement);
     const map = new Map();
     report.channels.forEach((ch, i) => {
-      const overlay = ch.unit === "price_units";
-      const s = chart.addSeries(L.LineSeries, { color: palette[i % palette.length], lineWidth: 1.5, title: several ? `${ch.timeframe} ${ch.name}` : ch.name, priceLineVisible: false, lastValueVisible: true }, overlay ? 0 : ++pane);
+      const title = several ? `${ch.timeframe} ${ch.name}` : ch.name;
+      const s = reuse ? lines[i] : chart.addSeries(L.LineSeries, { color: palette[i % palette.length], lineWidth: 1.5, title, priceLineVisible: false, lastValueVisible: true, ...formats[i] }, placement[i]);
+      if (reuse) s.applyOptions({ visible: true, title, ...formats[i] });
       map.set(ch.id, s);
       // Valor nulo vira lacuna (sem linha contínua sobre aquecimento ou falta de dado).
       s.setData(ch.values.map((v, k) => (v === null ? { time: times[k] } : { time: times[k], value: v })));
-      lines.push(s);
+      if (!reuse) lines.push(s);
     });
-    if (pane) chart.panes()[0].setHeight(Math.round(height * 0.45));   // o de preço fica com a maior parte
+    layoutKey = key;
+    if (panes) chart.panes()[0].setHeight(Math.round(height * 0.45));   // o de preço fica com a maior parte
     chart.timeScale().fitContent();
     const pop = report.populations[0];
     chartMeta.textContent = `${label}: ${report.symbol} · grade ${report.grid_timeframe}${several ? " (" + report.populations.map((p) => p.timeframe).join(", ") + ")" : ""} · ${report.times.length} barras fechadas até o corte · eixo: fechamento nominal em UTC (relógio da base ${pop.clock.storage_basis}, offset ${pop.clock.broker_utc_offset_hours} h).`;
