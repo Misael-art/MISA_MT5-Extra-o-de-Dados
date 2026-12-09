@@ -187,7 +187,15 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     @app.get("/api/activity")
     def activity(limit: int = Query(300, ge=10, le=2000), level: str = Query("", max_length=10)):
-        return ctx.activity(limit, level)
+        from . import activity_view
+        data = ctx.activity(limit, level)
+        data["jobs"] = activity_view.jobs(_job_registries())
+        return data
+
+    def _job_registries():
+        # Criados mais abaixo (Analisar, Validar, Campanhas); lidos na hora do pedido.
+        return {"estudo": app.state.study_jobs, "validacao": app.state.validation_jobs,
+                "campanha": app.state.campaign_runs}
 
     @app.get("/api/settings")
     def settings():
@@ -1031,6 +1039,43 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             run = result["run"]
             ctx.events.add("robos", f"Backtest {key} em {run['symbol']} {run['timeframe']}: {run['metrics']['trades']} operações.")
         return result
+
+    # --- Atividade: fila de trabalhos, mt5x status, mt5x audit e mt5x commands -----------------------------------
+    from . import activity_view as activity_mod
+
+    @app.get("/api/activity/jobs")
+    def activity_jobs():
+        return {"items": activity_mod.jobs(_job_registries())}
+
+    @app.delete("/api/activity/jobs/{kind}/{job_id}")
+    def activity_job_cancel(kind: str, job_id: str):
+        try:
+            row = activity_mod.cancel(_job_registries(), kind, job_id)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("atividade", f"Cancelamento pedido: {row['kind_label']} {row['title']}.")
+        return row
+
+    @app.get("/api/activity/status")
+    def activity_status():
+        return _preset_call(activity_mod.status)
+
+    @app.get("/api/activity/audit")
+    def activity_audit(fail_on: str = Query("alto", max_length=10), mt5: bool = False):
+        account, note = activity_mod.account_for_audit(ctx.gateway) if mt5 else (None, None)
+        try:
+            data = activity_mod.audit(ctx.config, ctx.db, fail_on, account, note)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        summary = data["summary"]
+        ctx.events.add("auditoria", f"Auditoria: {summary['failed']} achado(s) em {summary['total']} verificações; "
+                                    f"bloqueiam (≥ {fail_on}): {len(data['blocking'])}.",
+                       "WARNING" if data["blocking"] else "INFO")
+        return data
+
+    @app.get("/api/activity/commands")
+    def activity_commands():
+        return ctx.cached("cli_commands", 3600, activity_mod.commands)
 
     @app.get("/api/studies/{study_id}/protocol-template")
     def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):

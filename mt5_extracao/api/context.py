@@ -320,8 +320,7 @@ class ApiContext:
                     entries.append({"time": match.group(1), "module": match.group(2), "level": match.group(3),
                                     "message": match.group(4)[:500], "file": name})
         entries.sort(key=lambda item: item["time"])
-        return {"events": self.events.since(0)[0][-100:], "log": entries[-limit:],
-                "jobs": [], "jobs_note": "Fila de trabalhos no MT5 Plus chega com Backtests (F9)."}
+        return {"events": self.events.since(0)[0][-100:], "log": entries[-limit:]}
 
 
 def plot_kind(entry) -> tuple:

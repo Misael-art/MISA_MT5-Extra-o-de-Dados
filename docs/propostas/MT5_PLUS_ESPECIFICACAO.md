@@ -2443,6 +2443,36 @@ O backtest do QA não teve operações. A curva com operações está coberta no
 
 Matriz de paridade: 113/548 verdes (Reler, Importar arquivo e pasta, Rodar backtest, Validar estratégias e a tela Robôs).
 
+#### 18.2.1x Atividade: trabalhos, retrato, auditoria e comandos (09/12/2026)
+
+A tela **Atividade** (§11.9, MP-PAR-07 em parte) deixa de ser só eventos e logs:
+- **Trabalhos:** `GET /api/activity/jobs` reúne os trabalhos desta sessão da API que já tinham progresso e
+  cancelamento na tela de origem (estudo do Laboratório › Analisar, Filtro C de Validar e execução de plano de Campanhas),
+  ativos primeiro. `DELETE /api/activity/jobs/{tipo}/{id}` cancela pelo mesmo registro da tela de origem, com a mesma
+  regra (o que já foi gravado fica). `GET /api/activity` passa a trazer a mesma lista no lugar do aviso "chega com
+  Backtests". A tela consulta a fila a cada 1 s com trabalho ativo (4 s sem) e relê o retrato quando um trabalho termina.
+- **Retrato do projeto:** `GET /api/activity/status` é `mt5x status` (`agent.status`), com o mesmo objeto `data`.
+- **Auditoria:** `GET /api/activity/audit?fail_on=&mt5=` é `mt5x audit [--mt5] [--fail-on]` (`audit.run_audit`), com o
+  mesmo `data` mais `fail_on` e `account_note`. Com `mt5=true` a conta é lida pela ponte somente leitura
+  (`TerminalGateway.status`); sem terminal, a tela diz por que a conta não foi consultada.
+- **Comandos da CLI:** `GET /api/activity/commands` é `mt5x commands` (`automation.catalog.command_tree`), filtrável por
+  comando, ajuda ou argumento.
+- Nada aqui envia ordem. A única rota de escrita nova é o cancelamento de trabalho.
+
+QA pelo `run.sh --plus` da release `plus-c6be28e90516` (base sintética privada, terminal ausente, Brave headless):
+- retrato, auditoria (`--fail-on médio`) e comandos iguais à CLI, objeto `data` inteiro;
+- validação de 33 combinações em Executando (3/33 com a etapa atual) e cancelada pela fila em 3,8 s, com as 3 combinações
+  já validadas gravadas e o retrato relido em seguida;
+- auditoria com consulta da conta e terminal ausente, com o motivo na tela;
+- nenhum erro no console, e as tabelas novas sem rolagem lateral a 1600 px.
+
+Matriz de paridade: 117/548 verdes (`mt5x status`, `mt5x audit`, `mt5x commands` e o menu Atividade).
+Seguem pendentes nesta tela:
+- extração (Iniciar, Atualizar até agora e Cancelar), que precisa do terminal;
+- atalhos na área de trabalho e no menu;
+- notificações;
+- eventos por instância (F6/F8).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

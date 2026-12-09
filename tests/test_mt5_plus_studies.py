@@ -1274,3 +1274,62 @@ def test_compose_catalog_rereads_with_zero_ttl_even_with_a_coarse_clock(monkeypa
     presets_mod._catalog(None, db)
     presets_mod._catalog(None, db)
     assert len(calls) == 2
+
+
+def test_activity_status_audit_and_commands_match_the_cli(env, tmp_path, capsys, monkeypatch):
+    """Atividade: retrato igual a `mt5x status`, auditoria igual a `mt5x audit [--fail-on]` e catálogo de `mt5x commands`."""
+    from mt5_extracao import audit
+    from mt5_extracao.cli import PROJECT_ROOT
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    assert client.get("/api/activity/status").json() == _cli_json(capsys, *config, "status")["data"]
+    shown = client.get("/api/activity/audit", params={"fail_on": "médio"}).json()
+    cli_audit = _cli_json(capsys, *config, "audit", "--fail-on", "médio")["data"]
+    assert {k: shown[k] for k in cli_audit} == cli_audit and shown["fail_on"] == "médio" and shown["account_note"] is None
+    assert client.get("/api/activity/audit", params={"fail_on": "nenhum"}).status_code == 400
+    # --mt5 sem terminal: a conta fica sem consulta e a tela diz por quê (a CLI recebe None do conector).
+    offline = client.get("/api/activity/audit", params={"mt5": "true"}).json()
+    assert offline["account_note"] and offline["findings"] == client.get("/api/activity/audit").json()["findings"]
+    # --mt5 com conta demo conectada: o achado da conta é o mesmo de run_audit com account_summary() da CLI.
+    monkeypatch.setattr(ctx.gateway, "status", lambda fresh=False: {"state": "conectado", "account": {
+        "login": 5, "server": "QA-Demo", "trade_mode": "DEMO"}})
+    online = client.get("/api/activity/audit", params={"mt5": "true"}).json()
+    expected = audit.run_audit(PROJECT_ROOT, ctx.config, ctx.db, {"login": 5, "server": "QA-Demo", "demo": True})
+    account_ids = {f.id for f in audit.check_account({"login": 5, "server": "QA-Demo", "demo": True}, ctx.config)}
+    pick = lambda items: [f for f in items if f["id"] in account_ids]
+    assert pick(online["findings"]) == pick([f.to_dict() for f in expected]) and online["account_note"] is None
+    assert client.get("/api/activity/commands").json() == _cli_json(capsys, "commands")["data"]
+
+
+def test_activity_jobs_list_and_cancel_the_session_work(env, monkeypatch):
+    """Atividade › Trabalhos: a fila reúne os trabalhos desta sessão e cancela pelo mesmo registro da tela de origem."""
+    from mt5_extracao.strategies import validation
+    client, ctx = env()
+    assert client.get("/api/activity/jobs").json() == {"items": []}
+    assert "jobs_note" not in client.get("/api/activity").json()
+    original = validation.validate
+
+    def slow(*args, **kwargs):
+        time.sleep(0.4)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(validation, "validate", slow)
+    study = _compute(client)
+    job = client.post("/api/validation/jobs", json={"timeframe": "M5", "strategies": ["ema_atr", "donchian"]}).json()
+    items = client.get("/api/activity/jobs").json()["items"]
+    assert [(i["kind"], i["job_id"]) for i in items] == [("validacao", job["job_id"]), ("estudo", study["job_id"])]
+    running = items[0]
+    assert running["active"] and running["total"] == 6 and running["title"] == "M5 · 3 ativo(s) × 2 estratégia(s)"
+    assert items[1]["state"] == "concluido" and not items[1]["active"] and items[1]["title"] == "X M5"
+    while client.get(f"/api/validation/jobs/{job['job_id']}").json()["current"] < 1:
+        time.sleep(0.02)
+    row = client.delete(f"/api/activity/jobs/validacao/{job['job_id']}").json()
+    assert row["job_id"] == job["job_id"] and row["kind"] == "validacao"
+    deadline = time.monotonic() + 30
+    while client.get(f"/api/validation/jobs/{job['job_id']}").json()["state"] in ("na_fila", "executando"):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    done = client.get("/api/activity/jobs").json()["items"][0]
+    assert done["state"] == "cancelado" and not done["active"] and done["current"] < done["total"] and done["message"]
+    assert client.get("/api/activity").json()["jobs"] == client.get("/api/activity/jobs").json()["items"]
+    assert client.delete("/api/activity/jobs/outro/abc").status_code == 400
+    assert client.delete("/api/activity/jobs/campanha/nao-existe").status_code == 404
