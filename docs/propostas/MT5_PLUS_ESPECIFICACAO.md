@@ -2677,6 +2677,40 @@ magics 0, 111 e 222 em sete dias, CSV de eventos sintético, terminal ausente, B
 Ficam para as fases com coletor (F3/F4): curva intradiária de 1 s, cartões ao vivo com pendentes, MFE/MAE e motivo de
 saída das operações da conta, e a conferência no formato do relatório do MT5 (§14.4).
 
+#### 18.2.1ae Calendário: visão anual, agrupamento declarado e o dia por robô e ativo (09/12/2026)
+
+**Calendário** (§11.6, MP-CAL-01/02), em leitura sobre os fatos nativos gravados:
+- **Mês e ano:**
+  - grade mensal e visão anual dia a dia, com navegação por mês e por ano;
+  - cor em escala divergente (intensidade pelo |líquido| frente ao maior dia do ano) e o valor sempre escrito;
+  - cada dia traz n, ganhos, perdas, zeradas e a dispersão (pior a melhor operação);
+  - totais do mês e do ano com dias positivos e negativos e custos.
+- **Agrupamento declarado:** pela saída (padrão) ou pela entrada, na resposta (`grouping`), no selo e na nota do
+  relógio. O dia continua sendo a data do `time` do deal no relógio do servidor; a sessão do instrumento não é usada.
+- **Recorte de Performance:** origem manual × automático, magics e ativos (`projection.select`).
+- **Dia aberto** (`GET /api/calendar/day`):
+  - métricas do dia;
+  - resultado por robô (magic) e por ativo;
+  - curva por operação fechada na ordem de saída;
+  - as operações e as abertas ou incompletas que tocam o dia, contadas fora.
+
+  A soma por robô, a soma por ativo e o fim da curva fecham com a célula (teste).
+- `projection.calendar` ganha agrupamento, dispersão e totais por ano, e `projection.calendar_day` é nova. Performance
+  continua lendo o resultado diário da mesma função.
+
+Calendário não tem linhas próprias na matriz de paridade, que segue com 144/548.
+
+QA pelo `run.sh --plus` na árvore de `6375c55`, publicada sem diferença como `plus-6375c5579f97` (fatos sintéticos de
+uma conta QA-Demo com 250 operações em dois anos, uma que atravessa a meia-noite e uma aberta, Brave headless):
+- dezembro de 2026 com três dias e o mês em +22,00, ano em +736,00 (59 dias positivos e 55 negativos);
+- o dia 02/12 com +13,00, um robô manual e um Magic 222, um ativo, curva e operações;
+- no agrupamento pela entrada só a operação que atravessa a meia-noite muda de dia (08/12 → 07/12) e o total segue 250;
+- visão anual com os doze meses, ano anterior (2025: +83,00 em 18 dias), filtro manual e clique no mês;
+- nenhum erro no console. O primeiro QA mostrou a nota do relógio dizendo "saída" no agrupamento pela entrada; foi
+  corrigida antes do commit.
+
+Ficam para o coletor (F3): curva de 1 s do dia e a sessão do instrumento como dia de pregão (§13.6).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

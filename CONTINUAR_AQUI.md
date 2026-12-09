@@ -1,5 +1,24 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Calendário: visão anual, agrupamento declarado e o dia por robô e ativo (PR469), 09/12/2026
+
+PR469, **rascunho** com base em `tarefa/mt5-plus-performance` (pilha #441 → #469, todos rascunho). Branch `tarefa/mt5-plus-calendario`; código em `6375c55`, e o commit seguinte só registra §18.2.1ae, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona no **Calendário**:
+- grade mensal e **visão anual** dia a dia com escala divergente e o valor escrito; navegação por mês e ano; totais do mês e do ano;
+- agrupamento **pela saída ou pela entrada**, declarado no selo; filtros de origem, magics e ativos como em Performance;
+- clique no dia: métricas, **por robô** e **por ativo**, curva do dia e operações (MP-CAL-02).
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-6375c5579f97` (retornos `plus-c7fbf16cbc55` e anteriores). Precisa da conta sincronizada em Performance.
+
+Evidência:
+- Novo `test_calendar_grouping_filters_year_totals_and_day_detail_follow_the_projection`; Plus, projeção, guardas e dashboard de robô (123 passaram).
+- QA pelo launcher com 250 operações sintéticas em dois anos e Brave headless; sem erros no console.
+
+Matriz de paridade: 144/548 (Calendário não tem linhas próprias).
+
+Pendências do Calendário: curva de 1 s do dia e a sessão do instrumento como dia de pregão (coletor, F3; §13.6).
+
 ## MT5 Plus — Performance: recortes da conta e o livro de operações dos robôs (PR468), 09/12/2026
 
 PR468, **rascunho** com base em `tarefa/mt5-plus-operar` (pilha #441 → #468, todos rascunho). Branch `tarefa/mt5-plus-performance`; código em `c7fbf16`, e o commit seguinte só registra matriz de paridade, §18.2.1ad, roadmap, plano e este handoff. Sem negociação.
