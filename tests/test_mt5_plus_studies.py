@@ -403,6 +403,17 @@ def test_linked_sources_freeze_and_reproduce_like_cli_links(env):
                 {"linked_sources": [item], "timeline_basis": "futuro"}):
         assert client.post("/api/studies/jobs", json={"symbol": "X", "timeframe": "M5", "features": FEATURES,
                                                       **bad}).status_code == 422
+    # Processo da API já acima de 1 GiB (sessão longa): o teto acompanha o RSS, como no Tk, e o vínculo conclui.
+    from mt5_extracao.analytics import producer_jobs
+    real_rss = producer_jobs.current_rss_bytes
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(producer_jobs, "current_rss_bytes", lambda: 1536 * 1024 ** 2)
+        heavy = _compute(client, linked_sources=[item])
+        assert heavy["state"] == "concluido", heavy
+        assert client.post(f"/api/studies/{saved['study_id']}/verify").json()["match"]
+        with pytest.raises(MemoryError):                  # o teto fixo antigo recusaria o mesmo job
+            service.analyze(snapshots, feature_ids=FEATURES, as_of="2025-02-01T00:00:00Z", linked_sources=linked)
+    assert producer_jobs.current_rss_bytes is real_rss
     # Fonte sem fatos na janela: o serviço congela vazia e o canal diz isso (nada é inventado nem escondido).
     empty = _compute(client, linked_sources=[dict(item, symbol="NADA:QA")])
     assert empty["state"] == "concluido"
