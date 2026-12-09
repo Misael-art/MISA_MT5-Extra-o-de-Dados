@@ -1,5 +1,26 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Backtests: estratégia, lote e guia das estratégias (PR463), 09/12/2026
+
+PR463, **rascunho** com base em `tarefa/mt5-plus-atividade` (pilha #441 → #463, todos rascunho). Branch `tarefa/mt5-plus-backtests`; código em `b77c525`, e o commit seguinte só registra matriz de paridade, §18.2.1y, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em **Backtests**:
+- **Backtest de estratégia** (`mt5x backtest`): estratégia, ativo, TF, parâmetros (padrões editáveis) e período; métricas, curva, saídas, notas e operações, com **Baixar operações (CSV)** igual ao `--trades-out`;
+- **Lote de backtests** (diálogo "Iniciar backtest" do Tk, ação Backtest do painel, `mt5x robots backtest r1,r2 --symbols --tfs`): robôs Python × ativos × TFs, **Selecionar todos os robôs**, **Limpar seleção**, pular o já testado, **Cancelar lote**; o lote também aparece na fila da Atividade e fica retomável por `--batch-id`;
+- **Estratégias** (`mt5x strategies`, "Sobre as estratégias" do Tk).
+
+Robôs MQL5 continuam no Strategy Tester do MT5 Extração.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-b77c525fff50` (retornos `plus-c6be28e90516` e anteriores). Backtests e lotes gravam runs na base configurada; teste numa base de teste.
+
+Evidência:
+- Suítes do Plus (126 passaram, 2 pulados), com os novos `test_backtests_strategies_and_strategy_backtest_match_the_cli` e `test_backtest_batch_matches_the_cli_and_cancels_from_the_queue`.
+- QA da release pelo launcher, base sintética privada e Brave headless: backtest de estratégia e CSV iguais à CLI; lote de 12 igual à CLI; lote de 33 cancelado entre testes; sem erros no console.
+
+Matriz de paridade: 125/548 verdes.
+
+Pendências de Backtests: `mt5x portfolio` (terminal), Strategy Tester e replay MQL5, controles de janela do Tk, campanhas operacionais e planos JSON (linha #429 → #435).
+
 ## MT5 Plus — Atividade: trabalhos, retrato, auditoria e comandos (PR462), 09/12/2026
 
 PR462, **rascunho** com base em `tarefa/mt5-plus-robos` (pilha #441 → #462, todos rascunho). Branch `tarefa/mt5-plus-atividade`; código em `c6be28e`, e o commit seguinte só registra matriz de paridade, §18.2.1x, roadmap, plano e este handoff. Sem negociação.
