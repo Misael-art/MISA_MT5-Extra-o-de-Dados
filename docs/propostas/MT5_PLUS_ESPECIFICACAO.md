@@ -2165,6 +2165,48 @@ Matriz: 42/548 verdes:
 
 Do diálogo de fontes do Tk ficam a coleta econômica e o Super ATR.
 
+#### 18.2.1n Compor: presets Default e Manual (09/12/2026)
+
+Primeiro recorte do percurso **Compor** (§18.1.8, item 2), pelos serviços do percurso de presets do Tk:
+- **Robôs:** `GET /api/presets/robots` lista os Experts MQL5 do catálogo (`[ROBOTS] library_dirs`) e diz se o perfil
+  nativo aprovado aceita a fonte encontrada. Quando não aceita, mostra a mensagem do próprio perfil e não abre.
+- **Abrir:** `POST /api/presets/open` cria o Default imutável do perfil efetivo quando ainda não existe
+  (`defaults.ensure_default`, como o Tk ao abrir) e traz os Manuais e a seleção gravada.
+- **Detalhe:** `GET /api/presets/{id}` mostra composição, contexto de teste, `.set` e compatibilidade da fonte (revisão
+  de outra fonte é só consulta).
+- **Comparação:** `GET /api/presets/compare` compara antes de aplicar, campo a campo, na composição e nos parâmetros
+  nativos; "ausente" não é zero.
+- **Pacote:** `GET /api/presets/{id}/package.zip` entrega o pacote de "Exportar pacote" (`.set` UTF-16 e manifesto, com
+  contexto de teste opcional), pelos mesmos bytes de `manual.export_preset`, sem gravar na máquina.
+- **Uma fonte por regra:** `native_adapter_profile` sai da UI Tk para `composition/profiles.py`, e
+  `manual.export_preset` passa a delegar a `export_package`. As suítes de preset e do percurso Tk passaram (186
+  testes).
+- **Desempenho:** o catálogo fica guardado 30 s no módulo, porque ler a biblioteca custa ~1 s. As chamadas caíram de
+  1,1–2,2 s para 56–151 ms.
+
+QA pelo `run.sh --plus` da release `plus-706019dcff20`. A base sintética privada usa a biblioteca HADOUKEN `51358a16`
+(revisão aprovada do S09 2.13), extraída por `git archive` sem tocar o checkout.
+- **Elegibilidade:** os Experts fora do perfil aparecem com o motivo.
+- **Abertura:** o S09 abriu Default v1 e o Manual "QA rápido".
+- **Comparação:** 4 diferenças.
+- **Pacote:** `.set`, manifesto e pasta byte a byte iguais aos de "Exportar pacote" do Tk.
+- **Benchmark:** sem regressão.
+
+Achado de ambiente: o checkout compartilhado do HADOUKEN (`1146fdc`) não corresponde a nenhuma revisão aprovada dos
+perfis nativos. Com ele, todos os Experts ficam fora do perfil, e a biblioteca de uso precisa estar numa revisão
+aprovada.
+
+Matriz: 44/548 verdes (Reabrir e Exportar pacote do percurso de presets).
+
+Continuam no MT5 Extração:
+- editar campos;
+- Salvar revisão e Salvar como Manual;
+- Renomear e Importar Manual;
+- Backtest e Replay nativos, que exigem o terminal;
+- consultar resultados salvos.
+
+Validar e comparar e Qualificar seguem como próximos recortes.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

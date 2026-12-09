@@ -8,6 +8,7 @@ from mt5_extracao.bootstrap import paths
 from mt5_extracao.composition import Composition
 from mt5_extracao.composition import native
 from mt5_extracao.composition.partials import stages,preview_plan
+from mt5_extracao.composition.profiles import native_adapter_profile
 from mt5_extracao.composition.sizing import preview_sizing,preview_fixed_volume,SizingPreviewUnavailable
 from mt5_extracao.robots import store as robot_store
 from mt5_extracao.presets import defaults,store,manual,execution
@@ -15,25 +16,6 @@ from mt5_extracao.presets.compiler import PresetIdentity,TestContext,compile_pac
 from mt5_extracao.presets.names import make_name
 from .components import ScrollableContent,DetailsPanel
 from .theme import fmt_num
-
-def native_adapter_profile(robot):
-    if robot.key=="mql5:hdk_pullback_nativo":
-        from mt5_extracao.composition.pullback_native import require_robot
-        return require_robot(robot)
-    if robot.key=="mql5:hdk_hahilo":
-        from mt5_extracao.composition.ha_hilo_native import require_robot
-        return require_robot(robot)
-    if robot.key=="mql5:hdk_madrid":
-        from mt5_extracao.composition.madrid_native import require_robot
-        return require_robot(robot)
-    if robot.key=="mql5:hdk_vwapbands":
-        from mt5_extracao.composition.vwap_native import require_robot
-        return require_robot(robot)
-    if robot.key=="mql5:hdk_stochema9":
-        from mt5_extracao.composition.stoch_native import require_robot
-        return require_robot(robot)
-    return native._require_robot(robot)
-
 
 FIELDS=(("fast","EMA curta (barras)"),("slow","EMA longa (barras)"),("warmup_bars","Aquecimento (barras)"),
         ("stop_points","SL fixo (pontos)"),("target_points","TP fixo (pontos)"))

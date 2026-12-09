@@ -1,5 +1,44 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Compor: presets Default e Manual (PR452), 09/12/2026
+
+PR452, **rascunho** com base em `tarefa/mt5-plus-execucao-vinculada` (pilha #441 → #452, todos rascunho). Branch `tarefa/mt5-plus-compor-presets`; código em `706019d`, e o commit seguinte só registra matriz, §18.2.1n e este handoff. Sem negociação.
+
+O que funciona em Laboratório › **Compor**:
+- escolher Expert e Ativo/TF; os Experts fora do perfil aprovado mostram o motivo;
+- **Abrir presets**, que cria o Default do contexto como o Tk;
+- Detalhe, com composição e `.set`;
+- **Comparar A × B** antes de aplicar;
+- **Baixar pacote** (`.set` + manifesto), com janela e depósito opcionais.
+
+`native_adapter_profile` agora mora em `composition/profiles.py`, e `export_preset` delega a `export_package`: uma fonte para Tk e API.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-38f886fea71b` (retornos `plus-706019dcff20`, `plus-a794ea45b920` e anteriores). A lista vem do `[ROBOTS] library_dirs` da sua configuração e só abre Experts numa revisão HADOUKEN aprovada.
+
+**Atenção:** o checkout compartilhado do HADOUKEN (`1146fdc`) não corresponde a nenhuma revisão aprovada. O QA usou `51358a16` (S09 2.13) extraído por `git archive`.
+
+Evidência:
+- 195 testes (focados + suítes de preset e percurso Tk).
+- QA da release pelo launcher: elegibilidade, abrir, detalhe, comparação e pacote byte a byte igual ao "Exportar pacote" do Tk.
+- Benchmark na mesma release.
+
+Matriz: 44/548 verdes.
+
+CI do Windows (falha preexistente, corrigida neste lote):
+- `test_ui_macro_capture::test_macro_periods_are_drawn_as_category_bands_not_numeric_signals` falhava com `MemoryError` (teto fixo de 1024 MiB de RSS) já no `master` `eff10e3`.
+- Causa: análises vinculadas usavam teto fixo de memória do processo, que um processo de teste já carregado ultrapassa antes de começar.
+- Correção `4c98872` (PR448): `producer_jobs.process_memory_budget_mb()` (RSS atual + 256 MiB, entre 1 e 8 GiB) em macro, vínculos, séries do Laboratório, estudos do Plus e `protocol_evaluate`. Regressão com RSS de 1,5 GiB em `test_linked_sources_freeze_and_reproduce_like_cli_links`.
+- Propagada por merges: PR449 `a48d2f0`, PR450 `e0aabf7`/`5b7d316`, PR451 `97f5973`, PR452 `38f886f`; 100 testes focados no topo. Checks dos novos SHAs aguardam a execução do CI.
+- Local, `test_ui_laboratory_series::test_chart_maximize_restore…` (710 × 750) falha também na base `312ea34` sem mudanças: geometria do gerenciador de janelas deste host; passa no CI.
+
+Pendências do Compor:
+- editar campos por perfil (lotes, parciais, temporal, sessão, cooldown);
+- Salvar revisão e Salvar como Manual;
+- Renomear e Importar Manual;
+- Backtest e Replay nativos (terminal) e consultar resultados.
+
+Depois disso: Validar e comparar (triagem A/B/C, experimentos, campanhas) e Qualificar.
+
 ## MT5 Plus — execução vinculada ao candle (PR451), 09/12/2026
 
 PR451, **rascunho** com base em `tarefa/mt5-plus-protocolo-candle` (pilha #441 → #451, todos rascunho). Branch `tarefa/mt5-plus-execucao-vinculada`; código em `a794ea4`, e o commit seguinte só registra matriz, §18.2.1m e este handoff. Sem negociação.
