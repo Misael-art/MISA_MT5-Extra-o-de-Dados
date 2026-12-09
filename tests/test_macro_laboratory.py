@@ -16,7 +16,7 @@ def phase(db,monkeypatch):
     monkeypatch.setattr(macro_sources.requests,'get',lambda *a,**k:Response(None,raw=raw))
     # O teto é o RSS do processo, como na tela de coleta: numa suíte longa o pytest
     # já pode passar de 1024 MiB antes desta fixture.
-    budget=min(8192,max(1024,int(producer_jobs.current_rss_bytes()/1024**2)+256))
+    budget=producer_jobs.process_memory_budget_mb()
     source=macro_sources.collect(db,source_id='fred.usrec',start='2020-01-01',end='2020-04-01',max_memory_mb=budget)
     snap=datasets.capture(db,source['symbol'],'D1','2020-01-01T00:00Z','2020-04-01T00:00Z',stored_features=source['features'],feature_only=True)
     prices=[100.+i*.1 for i in range(95)]
@@ -25,7 +25,7 @@ def phase(db,monkeypatch):
     market=service.capture_selection(db,symbol='X',timeframes_selected=['D1'])
     link=dict(snapshot=snap,features=source['features'],target_symbol='X',relationship='QA: fase econômica EUA associada explicitamente a preço sintético X')
     def analyze(basis='publication',cut=None):return service.analyze(market,feature_ids=['price.return_1'],linked_sources=[link],
-        timeline_basis=basis,as_of=cut or pd.Timestamp.now(tz='UTC').isoformat())
+        timeline_basis=basis,as_of=cut or pd.Timestamp.now(tz='UTC').isoformat(),max_memory_mb=producer_jobs.process_memory_budget_mb())
     return analyze
 
 
