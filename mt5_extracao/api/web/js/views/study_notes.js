@@ -34,7 +34,8 @@ export function createNotes({ chartBox }) {
     toolbar, list);
 
   let chart = null, candles = null, times = [], study = null, owner = null, series = new Map();
-  let mode = null, pendingX = null, history = [], dirty = false, priceLines = [], unsubscribe = [];
+  let mode = null, pendingX = null, history = [], dirty = false, unsubscribe = [];
+  let priceLines = new Map(), nodes = new Map(), shown = new Map(), accent = "";   // desenho atual, por id
   let selected = null, drag = null, suppressClick = false;
   const cells = new Map();     // canal → célula "Desenho" na tabela de canais, atualizada a cada mudança
 
@@ -263,28 +264,56 @@ export function createNotes({ chartBox }) {
   }
 
   // --- desenho -----------------------------------------------------------------------------------------------
+  // Incremental: é chamado a cada quadro de arrasto e de pan. Só muda o que mudou — opções de série e de linha de
+  // preço pedem um redesenho inteiro do gráfico, e ler variável CSS depois de mexer no DOM força recálculo de estilo.
+  function clearDrawing() {
+    if (candles) for (const { line } of priceLines.values()) { try { candles.removePriceLine(line); } catch { /* série removida */ } }
+    priceLines = new Map(); nodes = new Map(); shown = new Map(); layer.replaceChildren();
+  }
+  function node(id, cls) {
+    let el = nodes.get(id);
+    if (!el) { el = h("div", { dataset: { id } }); nodes.set(id, el); layer.append(el); }
+    if (el.className !== cls) el.className = cls;
+    el.hidden = false;
+    return el;
+  }
+  function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
   function draw() {
-    if (candles) for (const line of priceLines) candles.removePriceLine(line);
-    priceLines = [];
-    layer.replaceChildren();
-    if (!study || !chart) return;
-    const color = cssVar("accent");
+    if (!study || !chart) { clearDrawing(); return; }
+    const seen = new Set();
     for (const it of study.items) {
-      const mark = it.id === selected ? " selected" : "";
+      seen.add(it.id);
+      const sel = it.id === selected, mark = sel ? " selected" : "";
       if (it.kind === "hline") {
-        priceLines.push(candles.createPriceLine({ price: it.y, color, lineWidth: it.id === selected ? 2 : 1, lineStyle: it.id === selected ? 0 : 2, axisLabelVisible: true, title: it.text || `#${it.id}` }));
+        const opts = { price: it.y, color: accent, lineWidth: sel ? 2 : 1, lineStyle: sel ? 0 : 2, axisLabelVisible: true, title: it.text || `#${it.id}` };
+        const key = JSON.stringify(opts), current = priceLines.get(it.id);
+        if (!current) priceLines.set(it.id, { line: candles.createPriceLine(opts), key });
+        else if (current.key !== key) { current.line.applyOptions(opts); current.key = key; }
       } else if (it.kind === "vline") {
         const x = xCoordinate(it.x);
-        if (x !== null) layer.append(h("div", { class: "note-vline" + mark, style: `left:${x}px`, title: it.text || `#${it.id}`, dataset: { id: it.id } }));
+        const el = node(it.id, "note-vline" + mark);
+        el.hidden = x === null; el.title = it.text || `#${it.id}`;
+        if (x !== null) el.style.left = `${x}px`;
       } else if (it.kind === "region") {
         const a = xCoordinate(it.x0), b = xCoordinate(it.x1);
-        if (a !== null && b !== null) layer.append(h("div", { class: "note-region" + mark, style: `left:${Math.min(a, b)}px;width:${Math.max(1, Math.abs(b - a))}px`, dataset: { id: it.id } }, it.text ? h("span", {}, it.text) : null));
+        const el = node(it.id, "note-region" + mark);
+        el.hidden = a === null || b === null;
+        if (!el.hidden) { el.style.left = `${Math.min(a, b)}px`; el.style.width = `${Math.max(1, Math.abs(b - a))}px`; }
+        if (it.text) { if (!el.firstChild) el.append(h("span")); setText(el.firstChild, it.text); } else if (el.firstChild) el.replaceChildren();
       } else {
         const x = xCoordinate(it.x), y = candles.priceToCoordinate(it.y);
-        if (x !== null && y !== null) layer.append(h("div", { class: "note-text" + mark, style: `left:${x}px;top:${y}px`, dataset: { id: it.id } }, it.text));
+        const el = node(it.id, "note-text" + mark);
+        el.hidden = x === null || y === null;
+        if (!el.hidden) { el.style.left = `${x}px`; el.style.top = `${y}px`; }
+        setText(el, it.text);
       }
     }
-    for (const [id, s] of series) s.applyOptions({ visible: !study.hidden_series.includes(id) && !study.removed_series.includes(id) });
+    for (const [id, entry] of priceLines) if (!seen.has(id)) { candles.removePriceLine(entry.line); priceLines.delete(id); }
+    for (const [id, el] of nodes) if (!seen.has(id)) { el.remove(); nodes.delete(id); }
+    for (const [id, s] of series) {
+      const visible = !study.hidden_series.includes(id) && !study.removed_series.includes(id);
+      if (shown.get(id) !== visible) { s.applyOptions({ visible }); shown.set(id, visible); }
+    }
   }
 
   // Célula "Desenho" da tabela de canais: ocultar/mostrar, remover da vista ou restaurar, sempre no estado atual.
@@ -414,7 +443,7 @@ export function createNotes({ chartBox }) {
     // Liga às séries desenhadas do estudo aberto; `saved` = {state, study} vindo da reabertura.
     attach(target, { chart: c, candles: k, times: t, series: s, saved }) {
       this.detach();
-      chart = c; candles = k; times = t; series = s; owner = target; history = []; dirty = false;
+      chart = c; candles = k; times = t; series = s; owner = target; history = []; dirty = false; accent = cssVar("accent");
       if (!saved || !saved.study) { study = null; enabled(false, saved ? `Anotações gravadas incompatíveis: ${saved.message}` : ""); renderList(); return; }
       load(saved.study);
       exportLink.href = `/api/studies/${encodeURIComponent(target.study_id)}/study.json?revision=${target.revision}`;
@@ -425,12 +454,16 @@ export function createNotes({ chartBox }) {
       chartBox.addEventListener("mousedown", onDown, true);
       chartBox.addEventListener("mousemove", onHover);
       chartBox.addEventListener("keydown", onKey);
-      const redraw = () => requestAnimationFrame(draw);
+      let pending = 0;
+      const redraw = () => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; draw(); }); };
+      const onTheme = () => { accent = cssVar("accent"); draw(); };
       chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
       const observer = new ResizeObserver(redraw); observer.observe(chartBox);
+      document.addEventListener("mt5p:theme", onTheme);
       unsubscribe = [() => chartBox.removeEventListener("click", onClick), () => chartBox.removeEventListener("mousedown", onDown, true),
         () => chartBox.removeEventListener("mousemove", onHover), () => chartBox.removeEventListener("keydown", onKey),
-        () => chart.timeScale().unsubscribeVisibleLogicalRangeChange(redraw), () => observer.disconnect()];
+        () => chart.timeScale().unsubscribeVisibleLogicalRangeChange(redraw), () => observer.disconnect(),
+        () => document.removeEventListener("mt5p:theme", onTheme), () => cancelAnimationFrame(pending)];
       draw(); renderList();
     },
     detach(reason) {
@@ -438,8 +471,7 @@ export function createNotes({ chartBox }) {
       unsubscribe = [];
       window.removeEventListener("mousemove", onMove);
       drag = null; chartBox.style.cursor = "";
-      if (candles) for (const line of priceLines) { try { candles.removePriceLine(line); } catch { /* série removida */ } }
-      priceLines = []; layer.replaceChildren(); study = null; owner = null; series = new Map(); selected = null;
+      clearDrawing(); study = null; owner = null; series = new Map(); selected = null;
       cells.clear(); renderList();
       enabled(false, reason);
     },
