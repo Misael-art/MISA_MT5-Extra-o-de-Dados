@@ -267,6 +267,16 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except ValueError as error:                    # QueryError do catálogo canônico
             return {"available": False, "message": str(error), "items": [], "total": 0}
 
+    @app.get("/api/studies/runs")
+    def study_runs(offset: int = Query(0, ge=0, le=10000000)):
+        db = ctx.db
+        if db is None:
+            return {"available": False, "message": ctx.db_error, "items": []}
+        try:
+            return {"available": True, "items": studies_mod.runs_page(db, offset=offset)}
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
     @app.get("/api/studies/stored-catalog")
     def study_stored_catalog():
         db = ctx.db
@@ -430,12 +440,14 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     @app.get("/api/studies/{study_id}/report.html")
     def study_report_html(study_id: str, revision: Optional[int] = Query(None, ge=1),
-                          protocol: str = Query("", max_length=128), key: str = Query("", max_length=128)):
+                          protocol: str = Query("", max_length=128), key: str = Query("", max_length=128),
+                          run: str = Query("", max_length=200)):
         db = ctx.db
         if db is None:
             return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
         try:
-            data = studies_mod.report_html(db, study_id, revision, protocol_id=protocol, key=key)
+            execution = _execution(db, study_id, run, revision) if run else None
+            data = studies_mod.report_html(db, study_id, revision, protocol_id=protocol, key=key, execution=execution)
         except studies_mod.StudyError as error:
             return _study_error(error)
         name = f"cruzamentos-{data['analysis_id'][:12]}.html"
@@ -484,9 +496,35 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def study_protocol_receipt(study_id: str, protocol_id: str, key: str, revision: Optional[int] = Query(None, ge=1)):
         return _with_db(studies_mod.protocol_receipt, study_id, protocol_id, key, revision)
 
+    # Recibo de execução recalculado do run (determinístico) e guardado por pouco tempo: o candle e o HTML usam o
+    # mesmo recibo sem refazer a conciliação a cada clique.
+    def _execution(db, study_id, run_id, revision):
+        return ctx.cached(f"execucao:{study_id}:{revision}:{run_id}", 120,
+                          lambda: studies_mod.execution_receipt(db, study_id, run_id, revision))
+
     @app.get("/api/studies/{study_id}/candle/{index}")
-    def study_candle(study_id: str, index: int, revision: Optional[int] = Query(None, ge=1)):
-        return _with_db(studies_mod.candle, study_id, index, revision)
+    def study_candle(study_id: str, index: int, revision: Optional[int] = Query(None, ge=1),
+                     run: str = Query("", max_length=200)):
+        def read(db, *args):
+            execution = _execution(db, study_id, run, revision) if run else None
+            return studies_mod.candle(db, study_id, index, revision, execution=execution)
+        return _with_db(read)
+
+    @app.get("/api/studies/{study_id}/execution")
+    async def study_execution(study_id: str, run: str = Query(..., min_length=1, max_length=200),
+                              revision: Optional[int] = Query(None, ge=1)):
+        def read(db):
+            return studies_mod.execution_summary(_execution(db, study_id, run, revision))
+        return await run_in_threadpool(_with_db, read)
+
+    @app.get("/api/studies/{study_id}/execution.json")
+    def study_execution_file(study_id: str, run: str = Query(..., min_length=1, max_length=200),
+                             revision: Optional[int] = Query(None, ge=1)):
+        def read(db):
+            receipt = _execution(db, study_id, run, revision)
+            return Response(json.dumps(receipt, ensure_ascii=False, allow_nan=False), media_type="application/json",
+                            headers={"Content-Disposition": f'attachment; filename="execucao-{run[:12]}.json"'})
+        return _with_db(read)
 
     @app.post("/api/studies/link-snapshot")
     async def study_link_snapshot(request: Request):

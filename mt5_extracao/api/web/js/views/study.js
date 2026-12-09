@@ -92,10 +92,18 @@ export function renderStudy(container) {
     protocolStatus, protocolResult);
   const candleIndex = h("input", { type: "number", min: "0", step: "1", value: "0", "aria-label": "Índice do candle", style: "width:90px" });
   const candleResult = h("div");
+  const runSelect = h("select", { "aria-label": "Execução gravada", style: "min-width:320px" }, h("option", { value: "" }, "Liste as execuções"));
+  const runStatus = h("p", { class: "hint muted", role: "status" });
+  const runReceipt = h("a", { class: "btn", hidden: true, download: "", title: "Recibo observacional completo (laboratory execution-link --out)" }, "Baixar recibo da execução");
+  const receiptsBox = h("div");
   const candleBox = h("section", { class: "section", "aria-label": "Candle" }, h("h3", {}, "Candle"),
     h("p", { class: "hint muted" }, "Duplo clique no gráfico ou índice (desde 0) mostra preço, valores, recebimentos e publicação do candle, como laboratory candle. Valores e recebimentos são informações separadas; a causa do preço não é inferida."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Índice", candleIndex), h("button", { onclick: () => inspectCandle(Number(candleIndex.value)) }, "Inspecionar")),
-    candleResult);
+    h("p", { class: "hint muted section" }, "Execução vinculada: observações do motor/ledger do run sobre o mesmo snapshot da análise (laboratory execution-link). Fills, SL e TP ausentes no recibo continuam ausentes; nada é inferido de intenções ou preços; não é aceite operacional."),
+    h("div", { class: "toolbar" }, h("button", { onclick: () => listRuns() }, "Listar execuções"), runSelect,
+      h("button", { onclick: () => analyzeRun(), title: "Analisa o snapshot congelado do backtest (laboratory analyze --manifest), com os indicadores e a estratégia escolhidos" }, "Analisar o snapshot desta execução"),
+      h("button", { onclick: () => linkRun() }, "Vincular execução selecionada"), runReceipt),
+    runStatus, candleResult, receiptsBox);
   const snapshotInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Snapshot de fonte para vincular", onchange: () => importSnapshot() });
   const fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de análise do Laboratório" });
   const importButton = h("button", { onclick: () => fileInput.click(), title: "Reabre um JSON exportado pelo MT5 Extração, pela CLI (analyze --out) ou por esta tela; a identidade é conferida, nada é recalculado" }, "Abrir análise…");
@@ -278,6 +286,7 @@ export function renderStudy(container) {
     pairsResult = null; pairsFor = null; pairsPage = 0; clear(pairsLag); pairsLag.disabled = true; clear(pairsTable); clear(pairsWindows);
     pairsStatus.textContent = note || "";
     protocolId = null; protocolReceiptKey = null; clear(protocolResult); protocolStatus.textContent = ""; clear(candleResult);
+    linkedRun = null; runStatus.textContent = ""; receiptsPage = 0; clear(receiptsBox);
     setButtons();
   }
   async function calculatePairs() {
@@ -379,7 +388,7 @@ export function renderStudy(container) {
     if (!Number.isInteger(index) || index < 0) { clear(candleResult, h("p", { class: "muted" }, "Índice inteiro a partir de 0.")); return; }
     candleIndex.value = String(index);
     try {
-      const c = await api(studyUrl(`/candle/${index}`));
+      const c = await api(studyUrl(`/candle/${index}${linkedRun ? `?run=${encodeURIComponent(linkedRun)}` : ""}`));
       const price = Object.entries(c.price).map(([k, v]) => `${k} ${fmt.num(v, 2)}`).join(" · ");
       clear(candleResult, h("dl", { class: "kv" },
           h("dt", {}, "Candle"), h("dd", {}, `#${c.index} · fechamento ${c.close_utc} (UTC) · ${c.symbol} ${c.timeframe}`),
@@ -391,8 +400,80 @@ export function renderStudy(container) {
           { label: "Unidade", value: (x) => x.unit || "—" }, { label: "Disponível / fechamento", value: (x) => x.source_end || x.observation_time || "—" },
           { label: "Estado", value: (x) => x.state || "—" }, { label: "Recebimento comprovado", value: (x) => (x.historical_receipt_proven ? "sim" : "não") },
         ], c.channels),
-        h("p", { class: "hint muted" }, `Recebidos neste candle: ${c.received_events.length} · janelas de publicação: ${c.publication_windows.length} · períodos de fonte ativos: ${c.source_periods.length}. Causa do preço: não inferida.`));
+        h("p", { class: "hint muted" }, `Recebidos neste candle: ${c.received_events.length} · janelas de publicação: ${c.publication_windows.length} · períodos de fonte ativos: ${c.source_periods.length}. Causa do preço: não inferida.`),
+        c.execution ? executionView(c.execution) : null);
+      renderReceipts();
     } catch (error) { clear(candleResult, h("p", { class: "muted" }, `Candle indisponível: ${error.message}`)); }
+  }
+
+  // --- execução vinculada e cronologia dos recibos ---------------------------------------------------------
+  let linkedRun = null, pendingRunSnapshot = null, runRows = [], receiptsPage = 0;
+  async function listRuns() {
+    try {
+      const data = await api("/api/studies/runs");
+      if (!data.available) { runStatus.textContent = data.message || "Base indisponível."; return; }
+      runRows = data.items;
+      clear(runSelect, runRows.length ? runRows.map((r) => h("option", { value: r.run_id }, `${r.robot_key} · ${r.symbol} · ${r.timeframe} · ${r.created_at} · ${r.run_id.slice(0, 8)}`))
+        : h("option", { value: "" }, "Nenhuma execução gravada"));
+      runStatus.textContent = "Até 50 execuções recentes. Escolha a mesma grade e snapshot da análise; vínculo incompatível é recusado.";
+    } catch (error) { runStatus.textContent = `Execuções indisponíveis: ${error.message}`; }
+  }
+  function analyzeRun() {
+    const run = runRows.find((r) => r.run_id === runSelect.value);
+    if (!run) { runStatus.textContent = "Liste e escolha uma execução."; return; }
+    const row = inventory.find((r) => r.symbol === run.symbol && r.timeframe_name === run.timeframe);
+    if (!row) { runStatus.textContent = `A série ${run.symbol} ${run.timeframe} não está no inventário desta base.`; return; }
+    series.value = `${row.symbol}|${row.timeframe_name}`; describeSeries(row, inventory.basis);
+    pendingRunSnapshot = run.run_id;
+    runStatus.textContent = `Analisando o snapshot da execução ${run.run_id.slice(0, 8)} (sem capturar outro). Salve o resultado e vincule a execução.`;
+    compute();
+  }
+  async function linkRun() {
+    const runId = runSelect.value;
+    if (!runId) { runStatus.textContent = "Liste e escolha uma execução."; return; }
+    if (!opened || !opened.report) { runStatus.textContent = "Abra o estudo gravado da mesma análise antes de vincular."; return; }
+    runStatus.textContent = "Conciliando observações do run com o snapshot da grade principal…";
+    try {
+      const v = await api(studyUrl(`/execution?run=${encodeURIComponent(runId)}`));
+      linkedRun = runId; setButtons();
+      runStatus.textContent = `Execução ${runId.slice(0, 8)} vinculada: ${v.events} observação(ões) em ${v.candles_with_events.length} candle(s)` +
+        `${v.outside_or_after_cut ? `, ${v.outside_or_after_cut} fora da grade ou depois do corte` : ""} · base ${v.observation_basis} · moeda ${v.currency || "não declarada"} · recibo ${v.receipt_sha256.slice(0, 12)}. ${v.limitations.join(" ")}`;
+      if (v.candles_with_events.length) inspectCandle(v.candles_with_events[0]);
+    } catch (error) { linkedRun = null; setButtons(); runStatus.textContent = `Execução não vinculada: ${error.message}`; }
+  }
+  const KIND_LABEL = { entry: "Entrada", exit: "Saída", mark: "Marcação", partial: "Parcial" };
+  const PHASE_LABEL = { open: "Abertura", intrabar: "Intrabar", close: "Fechamento" };
+  const CAPITAL_LABEL = { account_balance: "Saldo", floating_equity: "Patrimônio", performance_equity: "Patrimônio em cotas" };
+  function executionView(x) {
+    const capital = Object.entries(x.capital || {}).map(([k, v]) => `${CAPITAL_LABEL[k] || k}: ${fmt.num(v, 2)}`).join(" · ");
+    return [h("h3", { class: "section" }, `Execução ${x.run_id.slice(0, 8)} neste candle`),
+      x.events.length ? table([
+        { label: "Evento observado / modelo", value: (e) => KIND_LABEL[e.kind] || e.kind || "—" }, { label: "Fase", value: (e) => PHASE_LABEL[e.phase] || e.phase || "—" },
+        { label: "Preço fill", num: true, value: (e) => fmt.num(e.fill_price, 2) }, { label: "Volume fill", num: true, value: (e) => fmt.num(e.fill_volume, 2) },
+        { label: "SL inicial gravado", num: true, value: (e) => fmt.num(e.initial_stop_price, 2) }, { label: "TP inicial gravado", num: true, value: (e) => fmt.num(e.initial_target_price, 2) },
+        { label: "Resultado acumulado", num: true, value: (e) => fmt.num(e.net_pnl, 2) }, { label: "Disponibilidade do produtor", value: (e) => e.available_at_utc },
+      ], x.events) : h("p", { class: "muted" }, "Sem observação da execução neste candle."),
+      h("p", { class: "hint muted" }, `Capital gravado: ${capital || "sem registro neste candle"}${x.currency ? ` (${x.currency})` : ""} · base ${x.observation_basis === "modeled_execution_order" ? "sequência do modelo" : x.observation_basis} · sem aceite operacional.`)];
+  }
+  // "Cronologia das fontes" do Tk: recibos dos canais vinculados, 50 por página; a linha leva ao candle.
+  function renderReceipts() {
+    const report = opened && opened.report;
+    const rows = report ? report.channels.flatMap((c) => (c.receipt_events || []).map((e) => ({ c, e }))) : [];
+    if (!rows.length) { clear(receiptsBox); return; }
+    const pages = Math.max(1, Math.ceil(rows.length / 50));
+    receiptsPage = Math.min(receiptsPage, pages - 1);
+    const key = report.selection.timeline_basis === "publication" ? "publication_bar_index" : "receipt_bar_index";
+    clear(receiptsBox, h("h3", { class: "section" }, "Cronologia das fontes"),
+      h("div", { class: "toolbar" },
+        h("button", { disabled: receiptsPage === 0, onclick: () => { receiptsPage -= 1; renderReceipts(); } }, "← Recibos"),
+        h("button", { disabled: receiptsPage + 1 >= pages, onclick: () => { receiptsPage += 1; renderReceipts(); } }, "Recibos →"),
+        h("span", { class: "hint muted" }, `${rows.length} recibos · página ${receiptsPage + 1} de ${pages}`)),
+      table([
+        { label: "Série", value: ({ c }) => c.name }, { label: "Disponibilidade", value: ({ e }) => e.available_at },
+        { label: "Valor", num: true, value: ({ e }) => fmt.num(e.value, 4) }, { label: "Revisão", value: ({ e }) => e.revision ?? "—" },
+        { label: "Candle", value: ({ e }) => (e[key] === null || e[key] === undefined ? "fora" : h("button", { class: "link", onclick: () => inspectCandle(e[key]) }, String(e[key]))) },
+        { label: "Estado", value: ({ e }) => e.state },
+      ], rows.slice(receiptsPage * 50, (receiptsPage + 1) * 50)));
   }
 
   async function importSnapshot() {
@@ -689,8 +770,12 @@ export function renderStudy(container) {
     for (const button of Object.values(protocolButtons)) button.disabled = running || !showingOpened || protocolBusy;
     protocolButtons.evaluate.disabled = protocolButtons.evaluate.disabled || !protocolId;
     protocolHtml.hidden = !showingOpened || !protocolReceiptKey;
-    if (showingOpened && protocolReceiptKey) protocolHtml.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.html?${new URLSearchParams({ revision: String(opened.revision), protocol: protocolId, key: protocolReceiptKey })}`;
-    if (opened && opened.report) pairsHtml.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.html?revision=${opened.revision}`;
+    // O HTML leva a avaliação registrada e a execução vinculada quando existem (report --evaluation/--execution).
+    const extras = linkedRun ? { run: linkedRun } : {};
+    if (showingOpened && protocolReceiptKey) protocolHtml.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.html?${new URLSearchParams({ revision: String(opened.revision), protocol: protocolId, key: protocolReceiptKey, ...extras })}`;
+    if (opened && opened.report) pairsHtml.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.html?${new URLSearchParams({ revision: String(opened.revision), ...extras })}`;
+    runReceipt.hidden = !showingOpened || !linkedRun;
+    if (showingOpened && linkedRun) runReceipt.href = studyUrl(`/execution.json?run=${encodeURIComponent(linkedRun)}`);
     if (opened && opened.report) exportLink.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.json?revision=${opened.revision}`;
   }
 
@@ -713,7 +798,9 @@ export function renderStudy(container) {
     const stored_features = [...storedKeys].map((key) => JSON.parse(key));
     if (links.length && linkTarget !== row.symbol) { progress.textContent = `Os vínculos foram escolhidos para ${linkTarget}. Retire-os ou refaça a associação para ${row.symbol}.`; return; }
     if (!selected.size && !strategy && !compare.length && !stored_features.length && !links.length) { progress.textContent = "Escolha ao menos um indicador, um fato gravado, uma fonte vinculada ou uma estratégia."; return; }
-    const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], stored_features, strategy, compare };
+    const runSnapshot = pendingRunSnapshot; pendingRunSnapshot = null;
+    const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: runSnapshot ? [row.timeframe_name] : [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], stored_features: runSnapshot ? [] : stored_features, strategy, compare };
+    if (runSnapshot) body.run_snapshot = runSnapshot;
     if (links.length) Object.assign(body, { linked_sources: links, timeline_basis: linkBasis.value });
     progress.textContent = "Enviando o pedido…";
     try {

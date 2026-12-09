@@ -495,6 +495,43 @@ def test_protocol_register_evaluate_receipt_and_candle_follow_the_sdk(env):
     assert client.get(f"/api/studies/{study}/candle/99999").status_code == 422
 
 
+def test_run_snapshot_and_execution_link_follow_the_sdk(env, monkeypatch):
+    """Snapshot da execução (`analyze --manifest`), execução vinculada (`execution-link`), candle e HTML com ela."""
+    from mt5_extracao import sdk
+    from mt5_extracao.laboratory import report as renderer
+    from tests.test_laboratory_financial import prepare
+    client, ctx = env()
+    _cfg, runs = prepare(ctx.db, monkeypatch)
+    listed = client.get("/api/studies/runs").json()
+    assert listed["available"] and {r["run_id"] for r in runs} <= {r["run_id"] for r in listed["items"]}
+    cut, features = "2026-10-29T00:00Z", ["price.return_1", "volume.ticks"]
+    job = _compute(client, symbol="QA_X", timeframe="M1", features=features, as_of=cut, run_snapshot=runs[0]["run_id"])
+    assert job["state"] == "concluido", job
+    report = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    assert report == service.analyze([datasets.load(ctx.db, runs[0]["data_manifest_id"])], feature_ids=features, as_of=cut)
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    receipt = sdk.link_laboratory_execution(ctx.db, report, runs[0]["run_id"])
+    summary = client.get(f"/api/studies/{study}/execution", params={"run": runs[0]["run_id"]}).json()
+    assert summary["receipt_sha256"] == receipt["receipt_sha256"] and summary["events"] > 0
+    assert not summary["operational_acceptance"] and not summary["historical_receipt_proven"]
+    full = client.get(f"/api/studies/{study}/execution.json", params={"run": runs[0]["run_id"]})
+    assert "attachment" in full.headers["content-disposition"] and full.json() == receipt
+    candle = client.get(f"/api/studies/{study}/candle/300", params={"run": runs[0]["run_id"]}).json()
+    assert candle == json.loads(json.dumps(sdk.laboratory_candle(report, 300, execution=receipt), allow_nan=False))
+    assert any(e["fill_price"] == 100 for e in candle["execution"]["events"])
+    html = client.get(f"/api/studies/{study}/report.html", params={"run": runs[0]["run_id"]}).text
+    assert html == renderer.render(report, execution=receipt) and "execution-events" in html
+    # Outro ativo, run inexistente e pedidos incoerentes são recusados com estado próprio.
+    other = client.get(f"/api/studies/{study}/execution", params={"run": runs[1]["run_id"]})
+    assert other.status_code == 422 and other.json()["state"] == "execucao_recusada"
+    missing = _compute(client, symbol="QA_X", timeframe="M1", features=features, as_of=cut, run_snapshot="nao-existe")
+    assert missing["state"] == "erro" and missing["error"]["state"] == "execucao_ausente"
+    wrong = _compute(client, symbol="QA_Y", timeframe="M1", features=features, as_of=cut, run_snapshot=runs[0]["run_id"])
+    assert wrong["state"] == "erro" and wrong["error"]["state"] == "contexto_diferente"
+    assert client.post("/api/studies/jobs", json={"symbol": "QA_X", "timeframe": "M1", "timeframes": ["M5"],
+                                                  "features": features, "run_snapshot": runs[0]["run_id"]}).status_code == 422
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()
