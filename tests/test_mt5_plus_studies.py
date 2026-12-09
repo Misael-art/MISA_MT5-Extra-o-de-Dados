@@ -41,6 +41,8 @@ def env(tmp_path):
     db.save_ohlcv_data("X", timeframes.parse("M5").label, _bars(800))
     db.save_ohlcv_data("X", timeframes.parse("M15").label, _bars(12, "15min"))
     db.save_ohlcv_data("Y", timeframes.parse("M5").label, _bars(600, drift=5))
+    db.save_ohlcv_data("Z", timeframes.parse("M5").label, _bars(900, drift=2))
+    db.save_ohlcv_data("Z", timeframes.parse("M15").label, _bars(300, "15min", drift=2))
     db.close()
     config = tmp_path / "config.ini"
     config.write_text("[DATABASE]\ntype = sqlite\npath = %s\n[APP]\nbroker_utc_offset = 0\n"
@@ -219,3 +221,132 @@ def test_new_request_cancels_the_previous_one(env, monkeypatch):
     third = client.post("/api/studies/jobs", json={"symbol": "X", "timeframe": "M5", "features": FEATURES}).json()
     client.delete(f"/api/studies/jobs/{third['job_id']}")
     assert _wait(client, third["job_id"])["state"] in ("cancelado", "concluido")
+
+
+def _strategy_key():
+    return next(iter(service.REGISTRY))
+
+
+def test_several_timeframes_and_a_strategy_match_the_canonical_service(env):
+    client, ctx = env()
+    catalog = client.get("/api/studies/catalog").json()
+    key = _strategy_key()
+    assert key in {item["key"] for item in catalog["strategies"]}
+    job = _compute(client, symbol="Z", timeframes=["M15"], strategy={"key": key, "params": {}})
+    assert job["state"] == "concluido", job
+    assert job["request"]["timeframes"] == ["M5", "M15"] and job["window"]["grid_timeframe"] == "M5"
+    report = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    assert [p["timeframe"] for p in report["populations"]] == ["M5", "M15"]
+    ids = {c["id"] for c in report["channels"]}
+    assert {"M5:momentum.rsi_14", "M15:momentum.rsi_14", f"M5:strategy:{key}", f"M15:strategy:{key}"} <= ids
+    snapshots = [datasets.load(ctx.db, m) for m in report["selection"]["manifests"]]
+    direct = service.analyze(snapshots, feature_ids=FEATURES, as_of="2025-02-01T00:00:00Z", strategy_key=key)
+    assert direct == report
+    saved = client.post("/api/studies", json={"job_id": job["job_id"]}).json()
+    assert key in client.get("/api/studies").json()["items"][0]["title"]
+    assert client.post(f"/api/studies/{saved['study_id']}/verify").json()["match"]
+    strategy_only = _compute(client, symbol="Z", features=[], strategy={"key": key})
+    assert strategy_only["state"] == "concluido"
+    too_many = client.post("/api/studies/jobs", json={"symbol": "Z", "timeframe": "M5", "features": FEATURES,
+        "timeframes": ["M1", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"]})
+    assert too_many.status_code == 422
+    missing_tf = _compute(client, symbol="Z", timeframes=["H1"])
+    assert missing_tf["state"] == "erro" and missing_tf["error"]["state"] == "serie_ausente"
+    assert missing_tf["error"]["timeframe"] == "H1"
+
+
+def test_annotations_follow_the_lab08_model_and_the_revision(env):
+    from mt5_extracao.laboratory.annotations import Study
+    client, _ = env()
+    job = _compute(client)
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    opened = client.get(f"/api/studies/{study}").json()
+    assert opened["annotations"]["state"] == "vazio"
+    payload = opened["annotations"]["study"]
+    t0 = pd.Timestamp(opened["report"]["times"][100]).timestamp() / 86400
+    t1 = pd.Timestamp(opened["report"]["times"][150]).timestamp() / 86400
+    payload["items"] = [{"id": 1, "kind": "hline", "y": 101.5, "text": "nível"},
+                        {"id": 2, "kind": "region", "x0": t0, "x1": t1, "text": "faixa"},
+                        {"id": 3, "kind": "note", "x": t0, "y": 100.0, "text": "olhar aqui"}]
+    payload["hidden_series"] = ["M5:volatility.atr_pct_14"]
+    saved = client.post(f"/api/studies/{study}/annotations", json={"study": payload}).json()
+    assert saved["state"] == "gravadas" and saved["items"] == 3
+    again = client.post(f"/api/studies/{study}/annotations", json={"study": payload}).json()
+    assert again["state"] == "sem_mudanca"
+    reopened = client.get(f"/api/studies/{study}").json()["annotations"]
+    assert reopened["state"] == "gravadas" and [i["kind"] for i in reopened["study"]["items"]] == ["hline", "region", "note"]
+    # O mesmo arquivo é aceito pelo modelo do Tk/CLI (laboratory study --analysis --study).
+    loaded = Study.from_json(json.dumps(reopened["study"]), job["analysis_id"],
+                             [c["id"] for c in client.get(f"/api/studies/{study}").json()["report"]["channels"]])
+    assert loaded.hidden == {"M5:volatility.atr_pct_14"} and len(loaded.items) == 3
+    wrong = dict(payload, analysis_id="0" * 64)
+    refused = client.post(f"/api/studies/{study}/annotations", json={"study": wrong})
+    assert refused.status_code == 422 and refused.json()["state"] == "anotacoes_invalidas"
+    ghost = dict(payload, hidden_series=["H1:nao.existe"])
+    assert client.post(f"/api/studies/{study}/annotations", json={"study": ghost}).status_code == 422
+    bad = dict(payload, items=[{"id": 1, "kind": "note", "x": t0, "y": 1.0, "text": ""}])
+    assert client.post(f"/api/studies/{study}/annotations", json={"study": bad}).status_code == 422
+    # Revisão nova começa sem anotações: elas pertencem à análise congelada da revisão anterior.
+    other = _compute(client, bars=200)
+    client.post("/api/studies", json={"job_id": other["job_id"], "study_id": study})
+    assert client.get(f"/api/studies/{study}").json()["annotations"]["state"] == "vazio"
+
+
+def test_import_reopens_an_exported_analysis_and_states_missing_snapshots(env, tmp_path):
+    client, _ = env()
+    job = _compute(client)
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    text = client.get(f"/api/studies/{study}/report.json").text
+    imported = client.post("/api/studies/import", json={"report": text, "filename": "laboratorio.json"}).json()
+    assert imported["state"] == "criado" and imported["analysis_id"] == job["analysis_id"]
+    assert client.get(f"/api/studies/{imported['study_id']}").json()["status"] == "integro"
+    tampered = json.loads(text)
+    tampered["selection"]["feature_ids"] = ["momentum.rsi_14"]
+    refused = client.post("/api/studies/import", json={"report": json.dumps(tampered)})
+    assert refused.status_code == 422 and refused.json()["state"] == "incompativel"
+    assert client.post("/api/studies/import", json={"report": "{"}).status_code == 422
+    # Outra base, sem os snapshots: o estudo abre com os valores do arquivo e diz que a fonte não está aqui.
+    other_root = tmp_path / "outra"
+    other_root.mkdir()
+    db = DatabaseManager(db_path=str(other_root / "base.db"), broker_utc_offset=0)
+    db.close()
+    config = other_root / "config.ini"
+    config.write_text("[DATABASE]\ntype = sqlite\npath = %s\n[APP]\nbroker_utc_offset = 0\n[BRIDGE]\nenabled = false\n"
+                      "[MT5]\npath = \n" % (other_root / "base.db"))
+    gateway = TerminalGateway(str(config), provider=lambda: None, cache_seconds=0)
+    ctx = ApiContext(str(config), gateway=gateway, log_dir=other_root)
+    guard = session_mod.SessionGuard(key="chave", port=PORT)
+    app = session_mod.GuardMiddleware(create_app(ctx, guard), guard, session_mod.content_security_policy(guard.origins()))
+    other = TestClient(app, base_url=f"http://127.0.0.1:{PORT}")
+    other.headers[session_mod.KEY_HEADER] = guard.key
+    moved = other.post("/api/studies/import", json={"report": text, "filename": "laboratorio.json"}).json()
+    state = other.get(f"/api/studies/{moved['study_id']}").json()
+    assert state["status"] == "fonte_removida" and state["report"]["analysis_id"] == job["analysis_id"]
+    blocked = other.post(f"/api/studies/{moved['study_id']}/verify")
+    assert blocked.status_code == 409 and blocked.json()["state"] == "fonte_removida"
+
+
+def test_web_modules_revalidate_so_a_new_preview_never_runs_stale_code(env):
+    client, _ = env()
+    for path in ("/assets/js/core.js", "/assets/js/views/study.js", "/assets/js/views/study_notes.js"):
+        response = client.get(path)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-cache"
+
+
+def test_screen_view_only_drops_fields_the_screen_does_not_draw(env):
+    client, _ = env()
+    job = _compute(client)
+    full = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    screen = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true", "view": "tela"}).json()["report"]
+    assert "pairs" in full and "pairs" not in screen
+    assert screen["display_projection"]["pairs"] == len(full["pairs"])
+    assert [c["values"] for c in screen["channels"]] == [c["values"] for c in full["channels"]]
+    assert all("source_ends" not in c and "directions" not in c for c in screen["channels"])
+    kept = {k: v for k, v in full.items() if k not in ("pairs", "channels")}
+    assert {k: v for k, v in screen.items() if k not in ("channels", "display_projection")} == kept
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    opened = client.get(f"/api/studies/{study}", params={"view": "tela"}).json()
+    assert opened["status"] == "integro" and "pairs" not in opened["report"]
+    assert client.get(f"/api/studies/{study}").json()["report"] == full          # padrão continua completo
+    assert service.load_report(client.get(f"/api/studies/{study}/report.json").text) == full
+    assert client.get(f"/api/studies/{study}", params={"view": "outra"}).status_code == 422

@@ -152,3 +152,19 @@ button.link { border: none; background: none; color: var(--accent); padding: 0; 
 .card h3 { font-size: var(--fs-small); text-transform: uppercase; letter-spacing: .4px; color: var(--ink2); margin: var(--gap) 0 6px; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 a.btn[hidden] { display: none; }
+.notes-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+.note-vline { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--accent); }
+.note-region { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-left: 1px solid var(--accent); border-right: 1px solid var(--accent); }
+.note-region span, .note-text { font-size: 11px; color: var(--ink); background: var(--surface); border: 1px solid var(--border);
+  border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+.note-region span { position: absolute; top: 4px; left: 4px; }
+.note-text { position: absolute; transform: translate(-50%, -120%); }
+.chart-box.annotating { cursor: crosshair; }
+button[aria-pressed="true"] { background: var(--select); border-color: var(--accent); }
+/* Isolamento de layout: o gráfico do estudo tem tamanho explícito e não depende do conteúdo ao redor. */
+.chart-box { contain: strict; }
+/* A tabela interna do Lightweight Charts é layout de painéis, não tabela de dados: sem o padding, a altura de linha, a
+   borda e o hover das tabelas do app (que viravam faixas de ~34 px entre painéis e restilo de linha ao passar o mouse). */
+.chart-box td, .chart-box th { padding: 0; height: auto; border-bottom: 0; white-space: normal; }
+.chart-box tbody tr:hover { background: none; }

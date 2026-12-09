@@ -1780,6 +1780,105 @@ notas e regiões (LAB-08) seguem no MT5 Extração. O eixo do estudo é o fecham
 base é a abertura no relógio da base. Tempo de quadro e clique até pixel não foram medidos (painel do navegador
 oculto durante o QA). PostgreSQL só pelo CI; Windows físico, terminal real e benchmark pendentes.
 
+#### 18.2.1c Analisar: vários TFs, estratégia, anotações e abrir análise (08/12/2026)
+
+Incremento sobre 18.2.1b ([PR443](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/443), base PR442), mesmo
+serviço `laboratory.service`. Sem negociação.
+
+| Item | Onde | Estado |
+|---|---|---|
+| Vários TFs gravados do mesmo ativo na mesma janela (grade = menor TF) e uma estratégia do `REGISTRY` com parâmetros validados pelo Laboratório (`_resolve_strategies` → `base_composition`); intenções como canal, não trades | `api/studies.py` (`validate_request`, `plan_window`, `compute`) | Feito; limite de 32 canais e de 8 TFs antes de calcular |
+| Anotações LAB-08 (linha horizontal/vertical, região, nota, ocultar série, desfazer) no formato de `laboratory.annotations.Study`, validadas por `Study.from_json` contra o `analysis_id` da revisão; tabela aditiva `_mt5p_study_annotations`; revisão nova começa sem anotações | `api/studies.py`, `web/js/views/study_notes.js` | Feito; mover/redimensionar arrastando e zoom gravado pendentes |
+| "Abrir análise…": JSON do Tk, da CLI ou da prévia vira estudo novo após `service.load_report`; snapshot ausente aparece como fonte ausente e a conferência é recusada (`fonte_removida`, 409) | `POST /api/studies/import` | Feito |
+| Conferência com estratégia e séries persistidas; vínculos recusados com estado `nao_verificavel` (seguem na CLI) | `api/studies.py` (`verify`) | Feito |
+| `/assets` com `Cache-Control: no-cache` (revalidação por ETag) e mensagens de erro da API na tela | `api/server.py`, `web/js/core.js` | Feito; antes, o navegador reaproveitava módulos velhos depois de trocar a prévia |
+
+Evidência: 121 testes focados no Jupiter; testes PostgreSQL novos executados contra SQLite localmente e entregues ao job PG
+do CI. QA pelo `run.sh --plus` da release `plus-1b7732a96617` (configuração e SQLite sintéticas privadas, terminal ausente):
+QAWIN M5+M15 com RSI, ATR/close e `ema_atr` (`est_abb6f09e08ed1ba1`), quatro anotações por clique (inclusive cliques
+rápidos) e uma série oculta, reabertura após relançar a API, Conferir igual nos 6 canais. O relatório é byte a byte igual ao
+de `laboratory analyze --strategy ema_atr --out` (`analysis_id` `3f1c1e964c0d…`); as anotações passaram em
+`laboratory study`; o relatório da CLI foi importado com o mesmo `analysis_id`. Defeitos achados e corrigidos no QA: o
+gráfico descartava o segundo de dois cliques próximos (fim de região perdido); módulos JS velhos vinham do cache.
+
+Tempo de quadro (primeira medição, 08/12/2026). `scripts/benchmark_plus_quadros.py`, Chromium 158 headless (Brave,
+`--headless=new`, perfil temporário) no Jupiter, janela 1600×1000, estudo M5+M15 com 6 canais e 4 anotações, interações
+reais por CDP:
+
+| Cenário | Quadros | p95 | p99 | Máximo | > 25 ms |
+|---|---|---|---|---|---|
+| Repouso, 3 s | 182 | 16,8 ms | 16,8 ms | 16,8 ms | 0 |
+| Zoom pela roda, 60 passos | 515 | 16,7 ms | 33,3 ms | 49,9 ms | 6 |
+| Arrasto (pan), 60 passos | 124 | 16,8 ms | 33,4 ms | 33,4 ms | 5 |
+| Calcular (servidor 1,9 s) e desenhar o resultado | 263 | 16,7 ms | 16,8 ms | 100,1 ms | 2 |
+| Trocar de série (prévia da base, 137 ms até o desenho) | 7 | 66,7 ms | 66,7 ms | 66,7 ms | 1 |
+
+Clique → próximo quadro: 0,8 ms (o retorno "Enviando o pedido…" sai no mesmo quadro). Reabrir até desenhado: 777 ms. Os
+picos de 100 ms (desenho do resultado com tabela) e 67 ms (troca de série) são o próximo alvo. Headless não é a mesa do
+proprietário, nem Windows, nem GPU de referência; paridade com Profit Pro/BlackArrow não se declara com estes números.
+
+#### 18.2.1d Redução dos picos de desenho do Analisar (08/12/2026)
+
+Diagnóstico por Long Animation Frames (LoAF, com atribuição) e perfil de CPU do CDP, Chromium 158 headless no Jupiter,
+estudo M5+M15 com RSI, ATR/close e `ema_atr` (6 canais). O quadro do resultado de 211 ms somava:
+- 47 ms de layout forçado: identidade e tabelas de canais, com faixa por barra, eram montadas no mesmo quadro do gráfico;
+- 50 ms de `ResizeObserver`: a altura do gráfico mudava depois dos dados e repintava todos os painéis;
+- 28 ms de JSON com campos que a tela não usa (`pairs`, `source_ends`, `directions`: 60% de 269 KB).
+
+Correção (PR443, `e9c8a3d`):
+- o gráfico recebe o tamanho final antes dos dados (sem `autoSize`, com `ResizeObserver` próprio em rAF);
+- as tabelas entram no quadro seguinte;
+- a paleta é lida uma vez por desenho;
+- `.chart-box` passa a usar `contain: strict`;
+- `GET …?view=tela` serve uma projeção de exibição feita depois de `load_report`. O padrão, o `report.json` e a conferência continuam com o relatório completo, e um teste garante valores idênticos.
+
+| Quadro mais longo (LoAF) | Antes | Depois (release `plus-e9c8a3d62477`) |
+|---|---|---|
+| Calcular e desenhar o resultado | 211 ms (layout forçado 60 ms) | 75–79 ms (layout forçado 4 ms) |
+| Salvar e reabrir | 111 ms | 66–68 ms |
+| Trocar de série | 66 ms | nenhum quadro acima de 50 ms; troca completa de 144 ms para 77–84 ms |
+
+No `scripts/benchmark_plus_quadros.py`, repouso e zoom ficam em p95 16,7 ms e p99 16,8 ms (antes, zoom p99 33,3 ms). O
+arrasto variou entre rodadas (p95 de 16,7 a 33,3 ms; p99 de 33,3 a 50 ms) e não melhorou de forma demonstrável. Clique →
+próximo quadro: 0,4–14,7 ms, sempre dentro do quadro seguinte. O resto do quadro do resultado (≈ 55 ms) é o desenho da
+biblioteca para 7 painéis. Mesmos limites de 18.2.1c: headless, uma máquina, sem mesa do proprietário nem Windows.
+
+#### 18.2.1e Painéis por indicador e tabela interna do gráfico (08/12/2026)
+
+Mesmo cenário de 18.2.1d (Chromium 158 headless no Jupiter, estudo M5+M15 com RSI, ATR/close e `ema_atr`, 6 canais).
+O quadro restante do resultado era o desenho da biblioteca: um callback de quadro do Lightweight Charts de 59–92 ms,
+com 9–15 ms de layout forçado ao medir 7 painéis recém-criados. Correções (PR443):
+- **Um painel por indicador:** o mesmo indicador em vários TFs divide painel e escala (RSI M5 e M15 juntos), e
+  indicadores diferentes nunca dividem escala, mesmo com unidade igual. No cenário, 7 painéis passam a 4.
+- **Reaproveitamento:** reabrir, outra revisão ou recalcular com a mesma disposição de canais troca só os dados, sem
+  recriar painéis e séries.
+- **Tabela interna do gráfico:** `td`/`tr:hover` globais do app (padding, altura de linha, borda, hover) atingiam a
+  tabela interna do gráfico. Cada separador de 1 px virava uma faixa de ~34 px, os painéis de indicador ficavam com
+  53 px e o eixo do tempo do Analisar saía cortado. Isso também afetava o gráfico do Operar. `.chart-box` agora zera
+  essas regras. Os painéis de indicador ficam com 136 px e o eixo do tempo volta a aparecer.
+- **Casas decimais por painel**, pela magnitude dos valores: ATR/close (≈ 0,00002) aparecia como `0.00`. Só exibição;
+  os valores do relatório não mudam. Canais em unidade de preço mantêm o formato do candle.
+
+A/B alternado, 3 rodadas por versão, mesmo estudo e mesmos scripts, host com carga de outras sessões (load 2,4–4,6):
+
+| Quadro mais longo (LoAF) | `197ec83` | Com a correção |
+|---|---|---|
+| Calcular e desenhar o resultado | 111 / <50 / 83 ms (biblioteca 75 / — / 59 ms) | 52 / <50 / 57 ms (biblioteca 34 / — / 41 ms) |
+| Salvar e reabrir | 85 / 53 / 75 ms | nenhum quadro acima de 50 ms nas 3 rodadas |
+| Reabrir até pintar (benchmark) | 624 / 644 / 681 ms | 499 / 721 / 495 ms |
+
+**Arrasto e roda:** o script por quadro do gráfico, medido cronometrando os callbacks de `requestAnimationFrame`,
+fica em p50 de 4–5 ms e p95 de 6–14 ms, antes e depois, bem abaixo dos 16,7 ms de um quadro. Os quadros de 33 ms no
+arrasto, portanto, não vêm do JavaScript da página. Vêm da rasterização, que no headless roda por SwiftShader (GL por
+software). Medir o arrasto exige um navegador com GPU. Aqui o headless com Vulkan derrubou o processo de GPU (saída
+139). Troca de série: sem diferença demonstrável entre as versões. Mesmos limites de 18.2.1c: headless, uma máquina,
+sem mesa do proprietário nem Windows.
+
+Release `plus-9313dec59c88` pelo `run.sh --plus`, com base sintética privada: na 1ª rodada com página fria, o resultado
+teve um quadro de 79 ms e reabrir um de 61 ms; na 2ª e na 3ª, nenhum quadro passou de 50 ms. Arrasto, roda e repouso
+ficaram em p95/p99 16,7/16,8 ms nas duas rodadas do benchmark, e a troca completa de série levou 68–80 ms. Anotação por
+clique só no painel de preço, Operar e 1100 px conferidos.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
