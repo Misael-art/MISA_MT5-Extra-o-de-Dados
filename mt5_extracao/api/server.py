@@ -881,6 +881,51 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                                                                   facts=facts))
         return _html(result, f"padrao-{request_id[:12]}.html") if isinstance(result, str) else result
 
+    # --- Dados: tabelas, qualidade, resample offline e exportação (mt5x tables/quality/resample/export, Tk) -------
+    from . import data_tools as data_mod
+
+    def _download(result, media_type):
+        import shutil
+        from starlette.background import BackgroundTask
+        return FileResponse(result["path"], media_type=media_type, filename=result["filename"],
+                            background=BackgroundTask(shutil.rmtree, result["folder"], True))
+
+    MEDIA = {".csv": "text/csv", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+             ".parquet": "application/vnd.apache.parquet", ".duckdb": "application/octet-stream", ".zip": "application/zip"}
+
+    @app.get("/api/data/tables")
+    def data_tables():
+        return _with_db(data_mod.tables)
+
+    @app.get("/api/data/quality")
+    def data_quality_report(table: str = Query(..., max_length=200), all: bool = False, details: bool = False):
+        return _with_db(lambda db: data_mod.quality(db, table, show_all=all, details=details))
+
+    @app.post("/api/data/resample")
+    async def data_resample(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_with_db, data_mod.resample, body)
+        if isinstance(result, dict):
+            ctx.events.add("dados", f"Resample: {len(result['resampled'])} série(s) montada(s), "
+                                    f"{len(result['failed'])} ativo(s) com falha.")
+        return result
+
+    @app.get("/api/data/export")
+    def data_export(table: str = Query(..., max_length=200), format: str = Query("csv", max_length=10),
+                    start: str = Query("", max_length=10), end: str = Query("", max_length=10)):
+        result = _with_db(lambda db: data_mod.export(db, table, format, start=start, end=end))
+        if not isinstance(result, dict):
+            return result
+        return _download(result, MEDIA.get(Path(result["filename"]).suffix, "application/octet-stream"))
+
+    @app.get("/api/data/export-many")
+    def data_export_many(table: List[str] = Query(...), format: str = Query("xlsx", max_length=10),
+                         start: str = Query("", max_length=10), end: str = Query("", max_length=10)):
+        result = _with_db(lambda db: data_mod.export_many(db, table, format, start=start, end=end))
+        if not isinstance(result, dict):
+            return result
+        return _download(result, MEDIA.get(Path(result["filename"]).suffix, "application/octet-stream"))
+
     @app.get("/api/studies/{study_id}/protocol-template")
     def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):
         return _with_db(studies_mod.protocol_template, study_id, revision)

@@ -961,6 +961,67 @@ def test_compose_edit_revision_manual_rename_import_and_evidence_like_the_tk(env
     assert client.get(f"/api/presets/{pid}/evidence", params={**base, "revision": 2}).status_code == 422
 
 
+def test_data_tables_quality_resample_and_export_follow_the_cli(env, tmp_path, capsys):
+    """Dados: `mt5x tables`, `quality`, `resample` offline e `export`/exportações do Tk como download."""
+    import io, zipfile
+    from mt5_extracao import cli, data_quality
+    from mt5_extracao.bootstrap import paths
+    from mt5_extracao.data_exporter import DataExporter
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    assert client.get("/api/data/tables").json() == _cli_json(capsys, *config, "tables")["data"]
+    table = ctx.db.find_table_for_symbol("X", timeframes.parse("M5").label)
+    bars = ctx.db.load_ohlcv("X", timeframes.parse("M5").label)
+    for chunk in (bars.iloc[:400], bars.iloc[400:].drop(bars.index[450:460])):      # segundo bloco com lacuna
+        report = data_quality.check_quality(chunk.reset_index(drop=True), bar_minutes=5)
+        ctx.db.record_block(table, chunk.time.iloc[0], chunk.time.iloc[-1], len(chunk), "ok", "qa", quality=report)
+    shown = client.get("/api/data/quality", params={"table": table, "all": "true", "details": "true"}).json()
+    capsys.readouterr()
+    cli.main([*config, "quality", "--table", table, "--all", "--details"])
+    assert "\n".join(shown["lines"]) == capsys.readouterr().out.rstrip("\n")
+    assert shown["problems"] == sum(b["problems"] for b in shown["blocks"]) and len(shown["blocks"]) == 2
+    # Resample offline: mesmo resultado de `mt5x resample` sem --session-aware.
+    made = client.post("/api/data/resample", json={"symbols": ["X", "Z"], "base": "M5", "targets": ["M30", "H1"]}).json()
+    again = _cli_json(capsys, *config, "resample", "--symbols", "X,Z", "--base", "M5", "--tf", "M30,H1")["data"]
+    assert made == again and {(r["symbol"], r["timeframe"]) for r in made["resampled"]} == {("X", "M30"), ("X", "H1"), ("Z", "M30"), ("Z", "H1")}
+    assert client.post("/api/data/resample", json={"symbols": ["X"], "base": "M30", "targets": ["M5"]}).status_code == 422
+    # Exportar: CSV byte a byte igual ao `mt5x export`; os outros formatos com o mesmo conteúdo.
+    out = tmp_path / "x.csv"
+    _cli_json(capsys, *config, "export", "--table", table, "--format", "csv", "--out", str(out))
+    got = client.get("/api/data/export", params={"table": table, "format": "csv"})
+    assert got.status_code == 200 and got.content == out.read_bytes() and "attachment" in got.headers["content-disposition"]
+    for fmt, reader in (("parquet", pd.read_parquet), ("excel", pd.read_excel)):
+        ref = tmp_path / f"x.{'xlsx' if fmt == 'excel' else fmt}"
+        _cli_json(capsys, *config, "export", "--table", table, "--format", fmt, "--out", str(ref))
+        mine = tmp_path / f"api.{fmt}"
+        mine.write_bytes(client.get("/api/data/export", params={"table": table, "format": fmt}).content)
+        pd.testing.assert_frame_equal(reader(mine), reader(ref))
+    import duckdb
+    ddb = tmp_path / "api.duckdb"
+    ddb.write_bytes(client.get("/api/data/export", params={"table": table, "format": "duckdb"}).content)
+    with duckdb.connect(str(ddb)) as con:
+        assert con.execute("SELECT count(*) FROM " + con.execute("SHOW TABLES").fetchall()[0][0]).fetchone()[0] == len(bars)
+    # Intervalo de datas validado (o exemplo do diálogo do Tk), nunca SQL vindo do navegador.
+    window = client.get("/api/data/export", params={"table": table, "format": "csv", "start": "2025-01-07", "end": "2025-01-07"})
+    expected = tmp_path / "janela.csv"
+    DataExporter(ctx.db).export_to_csv(table, caminho_arquivo=expected, adicionar_timestamp=False,
+                                       filtros="time >= '2025-01-07 00:00:00' AND time <= '2025-01-07 23:59:59'")
+    assert window.content == expected.read_bytes() and 0 < len(window.content) < len(got.content)
+    assert client.get("/api/data/export", params={"table": table + "; DROP TABLE x", "format": "csv"}).status_code == 404
+    assert client.get("/api/data/export", params={"table": table, "format": "csv", "start": "1=1"}).status_code == 422
+    # Exportar múltiplas tabelas: .xlsx (uma aba por tabela) e CSV em .zip com index.json.
+    names = [table, ctx.db.find_table_for_symbol("Z", timeframes.parse("M5").label)]
+    xlsx = client.get("/api/data/export-many", params={"table": names, "format": "xlsx"})
+    sheets = pd.read_excel(io.BytesIO(xlsx.content), sheet_name=None)
+    assert len(sheets) == 2 and len(sheets[DataExporter(ctx.db)._limpar_nome_tabela(table)[:31]]) == len(bars)
+    zipped = zipfile.ZipFile(io.BytesIO(client.get("/api/data/export-many", params={"table": names, "format": "csv"}).content))
+    index = json.loads(zipped.read("index.json"))
+    assert index["tabelas"] == names and sorted(zipped.namelist()) == sorted(["index.json", *index["arquivos"]])
+    assert zipped.read(index["arquivos"][0]) == out.read_bytes()
+    leftovers = list((paths.PROJECT_ROOT / "exports").glob(".mt5p-download-*"))
+    assert leftovers == []                                   # a pasta temporária é apagada depois do envio
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()
