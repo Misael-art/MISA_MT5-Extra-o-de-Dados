@@ -1361,7 +1361,7 @@ def test_backtests_strategies_and_strategy_backtest_match_the_cli(env, tmp_path,
                          "stop_atr=2.5", "--from", "2025-01-06", "--to", "2025-01-07", "--trades-out", str(out))["data"]
     view = made.pop("view")
     assert made == expected and made["params"]["stop_atr"] == 2.5
-    assert view["trades_csv"] == out.read_text() and view["trades_total"] == made["metrics"]["trades"]
+    assert view["trades_csv"] == out.read_bytes().decode("utf-8") and view["trades_total"] == made["metrics"]["trades"]
     assert len(view["equity"]) >= 2 and view["notes"][-1].startswith("Um backtest isolado")
     bad = client.post("/api/backtests/strategy", json={**body, "params": {"nao_existe": "1"}})
     assert bad.status_code == 400 and "nao_existe" in bad.json()["message"]
