@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Atividade: trabalhos, retrato, auditoria e comandos (PR462), 09/12/2026
+
+PR462, **rascunho** com base em `tarefa/mt5-plus-robos` (pilha #441 → #462, todos rascunho). Branch `tarefa/mt5-plus-atividade`; código em `c6be28e`, e o commit seguinte só registra matriz de paridade, §18.2.1x, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em **Atividade**:
+- **Trabalhos:** estudos do Laboratório, validações do Filtro C e execuções de campanha desta sessão, com estado, etapa, progresso, tempo e **Cancelar** (o que já foi gravado fica);
+- **Retrato do projeto** (`mt5x status`): base, robôs, validações e próximas ações sugeridas; relido quando um trabalho termina;
+- **Auditoria** (`mt5x audit`): gravidade mínima que bloqueia e consulta opcional da conta conectada, somente leitura;
+- **Comandos da CLI** (`mt5x commands`), filtráveis; eventos ao vivo e logs como antes.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-c6be28e90516` (retornos `plus-88562fa976b6` e anteriores). Para ver um trabalho na fila, peça uma validação em Laboratório › Validar e comparar e abra a Atividade.
+
+Evidência:
+- Suítes do Plus (124 passaram, 2 pulados), com os novos `test_activity_status_audit_and_commands_match_the_cli` e `test_activity_jobs_list_and_cancel_the_session_work`.
+- QA da release pelo launcher, base sintética privada e Brave headless: retrato, auditoria e comandos iguais à CLI (objeto `data` inteiro); validação de 33 combinações cancelada pela fila em 3,8 s; sem erros no console.
+
+Matriz de paridade: 117/548 verdes.
+
+Pendências da Atividade: extração (Iniciar, Atualizar até agora, Cancelar) com terminal, atalhos na área de trabalho e no menu, notificações, eventos por instância (F6/F8).
+
 ## MT5 Plus — Robôs: detalhe, backtest Python, reler e importar (PR461), 09/12/2026
 
 PR461, **rascunho** com base em `tarefa/mt5-plus-recursos` (pilha #441 → #461, todos rascunho). Branch `tarefa/mt5-plus-robos`; código em `88562fa`, e o commit seguinte só registra matriz de paridade, §18.2.1w, roadmap, plano e este handoff. Sem negociação.
