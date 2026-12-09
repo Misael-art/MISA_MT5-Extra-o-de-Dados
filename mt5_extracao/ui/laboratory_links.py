@@ -246,7 +246,7 @@ class LaboratoryLinks:
             if error:self.status.configure(text=f'Avaliação não concluída: {error}. Acesso permanece no ledger.');return
             self.evaluation=result;self.status.configure(text=f"Avaliação salva no ledger: {result['tests_counted']} testes com Bonferroni. Exporte HTML para consultar. Sem qualificação de previsão ou reserva inédita.")
         from mt5_extracao.analytics import producer_jobs
-        memory=min(8192,max(1024,int(producer_jobs.current_rss_bytes()/1024**2)+256))
+        memory=producer_jobs.process_memory_budget_mb()
         self.ui.run_bg(lambda:sdk.evaluate_laboratory_protocol(self.db,report,self.protocol_id,key=key,cancel_check=self.cancel_event.is_set,max_memory_mb=memory),done)
 
     def calculate(self):
@@ -383,7 +383,7 @@ class LaboratoryLinks:
         report=self.panel.report;self._busy(True,'Conciliando recibo de execução — aguarde…')
         import time
         from mt5_extracao.analytics import producer_jobs,indicator_materializer
-        self.cancel_event.clear();started=dict(started_monotonic=time.monotonic());memory=min(8192,max(1024,int(producer_jobs.current_rss_bytes()/1024**2)+256))
+        self.cancel_event.clear();started=dict(started_monotonic=time.monotonic());memory=producer_jobs.process_memory_budget_mb()
         def guard():
             if self.ui.app.db_manager is not self.db:raise ValueError('Base alterada durante a consulta de execução.')
             indicator_materializer._guard(started,None,self.cancel_event.is_set,120,memory)
