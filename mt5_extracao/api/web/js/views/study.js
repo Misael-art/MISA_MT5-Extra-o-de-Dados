@@ -336,7 +336,7 @@ export function renderStudy(container) {
       { label: "Elegibilidade", value: (c) => `${c.eligibility.status}${c.eligibility.eligible ? "" : " (inelegível)"}` },
       { label: "Estado por barra", value: (c) => strip(c) },
       { label: "Diagnóstico", wrap: true, value: (c) => (c.diagnosis ? `${c.diagnosis.message} ${c.diagnosis.action}` : "—") },
-      { label: "Desenho", value: (c) => (extra.study ? h("button", { class: "link", "aria-label": `Alternar ${c.id} no desenho`, onclick: (e) => { notes.toggleSeries(c.id); e.target.textContent = notes.isHidden(c.id) ? "mostrar" : "ocultar"; } }, notes.isHidden(c.id) ? "mostrar" : "ocultar") : "—") },
+      { label: "Desenho", value: (c) => (extra.study ? notes.seriesCell(c.id) : "—") },
     ];
     clear(channelsBox, h("h3", { class: "section" }, "Canais"),
       h("p", { class: "hint muted" }, "Faixa por barra: verde = valor confirmado (barra fechada até o corte), amarelo = aquecimento do indicador, vermelho = falta de dado, cinza = série inelegível. Barras depois do corte não entram no estudo."),

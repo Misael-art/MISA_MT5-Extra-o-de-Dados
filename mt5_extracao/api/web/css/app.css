@@ -159,7 +159,9 @@ a.btn[hidden] { display: none; }
 .note-region span, .note-text { font-size: 11px; color: var(--ink); background: var(--surface); border: 1px solid var(--border);
   border-radius: 4px; padding: 0 4px; white-space: nowrap; }
 .note-region span { position: absolute; top: 4px; left: 4px; }
-.note-text { position: absolute; transform: translate(-50%, -120%); }
+.note-text { position: absolute; left: 0; top: 0; transform: translate(-50%, -120%); }
+/* Posição por transform (study_notes.draw); regiões e linhas verticais em camada própria: o pan só as desloca. */
+.note-vline, .note-region { left: 0; will-change: transform; }
 .chart-box.annotating { cursor: crosshair; }
 button[aria-pressed="true"] { background: var(--select); border-color: var(--accent); }
 /* Isolamento de layout: o gráfico do estudo tem tamanho explícito e não depende do conteúdo ao redor. */
@@ -168,3 +170,8 @@ button[aria-pressed="true"] { background: var(--select); border-color: var(--acc
    borda e o hover das tabelas do app (que viravam faixas de ~34 px entre painéis e restilo de linha ao passar o mouse). */
 .chart-box td, .chart-box th { padding: 0; height: auto; border-bottom: 0; white-space: normal; }
 .chart-box tbody tr:hover { background: none; }
+/* Anotação selecionada (mover, redimensionar, teclado) e foco do teclado no gráfico do estudo. */
+.note-vline.selected { border-left: 2px solid var(--accent); }
+.note-region.selected { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.note-text.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.chart-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

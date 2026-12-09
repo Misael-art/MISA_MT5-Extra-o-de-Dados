@@ -67,10 +67,44 @@ def _target(node) -> str:
     return type(node).__name__
 
 
+def _loop_rows(node):
+    """``for texto, comando in (("Rótulo", self.metodo), ...)``: uma ligação nome → nó por elemento da tupla literal.
+
+    Botões criados num laço sobre tuplas declaradas no código (ex.: comandos do estudo do Laboratório) são ações
+    estáticas e precisam de linha própria na matriz, como os declarados um a um."""
+    if not isinstance(node.target, ast.Tuple) or not all(isinstance(t, ast.Name) for t in node.target.elts):
+        return None
+    if not isinstance(node.iter, (ast.Tuple, ast.List)):
+        return None
+    names = [t.id for t in node.target.elts]
+    rows = []
+    for element in node.iter.elts:
+        if not isinstance(element, (ast.Tuple, ast.List)) or len(element.elts) != len(names):
+            return None
+        rows.append(dict(zip(names, element.elts)))
+    return rows
+
+
 class _Scope(ast.NodeVisitor):
     def __init__(self):
         self.stack = []
         self.found = []
+        self.loops = []
+
+    def visit_For(self, node):
+        rows = _loop_rows(node)
+        if rows is None:
+            self.generic_visit(node)
+            return
+        self.loops.append(rows)
+        self.generic_visit(node)
+        self.loops.pop()
+
+    def _bound(self, name):
+        for rows in reversed(self.loops):
+            if name in rows[0]:
+                return rows
+        return None
 
     def visit_FunctionDef(self, node):
         self.stack.append(node.name)
@@ -87,8 +121,18 @@ class _Scope(ast.NodeVisitor):
     def visit_Call(self, node):
         keywords = {kw.arg: kw.value for kw in node.keywords if kw.arg}
         if "command" in keywords:
-            label = _const(keywords.get("text")) or _const(keywords.get("label")) or ""
-            self.found.append((self.stack[-1] if self.stack else "<módulo>", _target(keywords["command"]), label))
+            where = self.stack[-1] if self.stack else "<módulo>"
+            command = keywords["command"]
+            rows = self._bound(command.id) if isinstance(command, ast.Name) else None
+            if rows is not None:
+                for row in rows:
+                    text = keywords.get("text", keywords.get("label"))
+                    if isinstance(text, ast.Name) and text.id in row:
+                        text = row[text.id]
+                    self.found.append((where, _target(row[command.id]), _const(text) or ""))
+            else:
+                label = _const(keywords.get("text")) or _const(keywords.get("label")) or ""
+                self.found.append((where, _target(command), label))
         self.generic_visit(node)
 
 

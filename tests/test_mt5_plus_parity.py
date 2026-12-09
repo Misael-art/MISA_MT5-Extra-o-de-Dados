@@ -21,6 +21,18 @@ def test_scan_finds_panel_actions_and_nested_cli_commands():
             "panel:backtest", "panel:stop_all"} <= ids
 
 
+def test_scan_expands_buttons_declared_in_a_literal_tuple_loop():
+    # Ex.: comandos do estudo em ui/laboratory_series (`for text, command in ((...), ...)`): uma linha por botão.
+    sources = {"tk": {"ui/lab": "def build(self):\n"
+                                "    for text, command in (('Desfazer', self.undo), ('Abrir estudo', self.open_study)):\n"
+                                "        Button(frame, text=text, command=command)\n"
+                                "    for name in names:\n        Button(text=name, command=self.pick)\n"},
+               "cli": {}, "panel": ""}
+    ids = {row["id"] for row in parity.scan(sources)}
+    assert {"tk:ui/lab:build:undo:Desfazer", "tk:ui/lab:build:open_study:Abrir estudo", "tk:ui/lab:build:pick"} <= ids
+    assert not any(":command" in ident for ident in ids)
+
+
 def test_new_action_without_row_or_row_without_destination_fails():
     scanned = [{"id": "panel:novo", "origin": "panel", "module": "m", "label": "Novo", "target": "novo", "function": "ACTIONS"}]
     assert parity.problems(scanned, {"rows": []}) == ["ação sem linha na matriz: panel:novo"]

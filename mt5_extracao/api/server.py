@@ -385,6 +385,19 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return Response(row["report_json"], media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
+    @app.get("/api/studies/{study_id}/study.json")
+    def study_annotations_file(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            data = studies_mod.annotations_file(db.engine, study_id, revision)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        name = f"estudo-{data['analysis_id'][:12]}-r{data['revision']}.json"
+        return Response(data["text"], media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     @app.post("/api/studies/{study_id}/verify")
     async def study_verify(study_id: str, revision: Optional[int] = Query(None, ge=1)):
         db = ctx.db

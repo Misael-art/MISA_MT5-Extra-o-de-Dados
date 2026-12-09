@@ -1,5 +1,34 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — anotações editáveis e vista gravada (PR444), 09/12/2026
+
+[PR444](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/444), **rascunho** com base em `tarefa/mt5-plus-estudo-multitf` (PR443 → PR442 → PR441 → `master`, todos rascunho). Branch `tarefa/mt5-plus-anotacoes-vista`, com o código em três commits:
+- `eb674ce`: anotações, vista, exportar/abrir estudo e matriz;
+- `2b42425`: desenho incremental;
+- `7cd93a6`: posição por `transform`, para o pan não repintar a região.
+
+`aba8772` e o commit seguinte só registram matriz, §18.2.1f e este handoff. Sem negociação.
+
+O que funciona, em Laboratório › Analisar › Anotações, no formato de `laboratory study`:
+- selecionar, arrastar para mover, arrastar a borda da região para redimensionar, sem arrastar o gráfico;
+- teclado: setas, Alt+setas na região, Delete, Esc, `[` `]`, Ctrl+Z;
+- vista (zoom) gravada e reaplicada;
+- remover e restaurar série;
+- Exportar estudo e Abrir estudo.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-2b424251b926` (retornos `plus-9313dec59c88`, `plus-e9c8a3d62477` e anteriores; `plus-eb674ce4efcb` é a build intermediária do QA antes do desenho incremental). Fluxo: reabrir um estudo salvo → Região (dois cliques) → desligar a ferramenta → arrastar o meio e a borda → setas → zoom → Salvar anotações → fechar e abrir de novo.
+
+Evidência: 68 testes focados + 5 do modelo de anotações (2 PostgreSQL no CI). O QA da release pelo launcher (§18.2.1f) cobriu:
+- mover, redimensionar e o teclado;
+- relançar a API e reabrir com anotações, série removida e vista;
+- exportar → `laboratory study` rc 0 → Abrir estudo;
+- revisão 1 reaberta depois da revisão 2;
+- arrastar uma anotação a p95/p99 16,7/16,8 ms, contra 33,4 ms antes do `2b42425`.
+
+Matriz: 20/544 verdes. O scanner passou a achar os botões do Tk declarados em tupla (+7, todas verdes). A linha-fantasma `…:command` saiu.
+
+Pendências: toque, `view.cursor`, navegador visível com GPU, Windows físico. Próximo incremento: comparação de várias estratégias (`laboratory analyze --compare`) no Analisar, em branch nova sobre esta.
+
 ## MT5 Plus — Analisar com vários TFs, estratégia, anotações e abrir análise (PR443), 08/12/2026
 
 [PR443](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/443), **rascunho** com base em `tarefa/mt5-plus-estudo-persistido` (PR442 → PR441 → `master`, todos rascunho). Branch `tarefa/mt5-plus-estudo-multitf`, código `1b7732a9661768fe89f890659cbf84c666d69e83` (três commits sobre `65d9940`); o commit seguinte só acrescenta matriz, §18.2.1c, este registro, o teste PostgreSQL ampliado e `scripts/benchmark_plus_quadros.py`. Sem negociação.
