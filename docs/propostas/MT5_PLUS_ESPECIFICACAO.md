@@ -1843,6 +1843,42 @@ arrasto variou entre rodadas (p95 de 16,7 a 33,3 ms; p99 de 33,3 a 50 ms) e não
 próximo quadro: 0,4–14,7 ms, sempre dentro do quadro seguinte. O resto do quadro do resultado (≈ 55 ms) é o desenho da
 biblioteca para 7 painéis. Mesmos limites de 18.2.1c: headless, uma máquina, sem mesa do proprietário nem Windows.
 
+#### 18.2.1e Painéis por indicador e tabela interna do gráfico (08/12/2026)
+
+Mesmo cenário de 18.2.1d (Chromium 158 headless no Jupiter, estudo M5+M15 com RSI, ATR/close e `ema_atr`, 6 canais).
+O quadro restante do resultado era o desenho da biblioteca: um callback de quadro do Lightweight Charts de 59–92 ms,
+com 9–15 ms de layout forçado ao medir 7 painéis recém-criados. Correções (PR443):
+- **Um painel por indicador:** o mesmo indicador em vários TFs divide painel e escala (RSI M5 e M15 juntos), e
+  indicadores diferentes nunca dividem escala, mesmo com unidade igual. No cenário, 7 painéis passam a 4.
+- **Reaproveitamento:** reabrir, outra revisão ou recalcular com a mesma disposição de canais troca só os dados, sem
+  recriar painéis e séries.
+- **Tabela interna do gráfico:** `td`/`tr:hover` globais do app (padding, altura de linha, borda, hover) atingiam a
+  tabela interna do gráfico. Cada separador de 1 px virava uma faixa de ~34 px, os painéis de indicador ficavam com
+  53 px e o eixo do tempo do Analisar saía cortado. Isso também afetava o gráfico do Operar. `.chart-box` agora zera
+  essas regras. Os painéis de indicador ficam com 136 px e o eixo do tempo volta a aparecer.
+- **Casas decimais por painel**, pela magnitude dos valores: ATR/close (≈ 0,00002) aparecia como `0.00`. Só exibição;
+  os valores do relatório não mudam. Canais em unidade de preço mantêm o formato do candle.
+
+A/B alternado, 3 rodadas por versão, mesmo estudo e mesmos scripts, host com carga de outras sessões (load 2,4–4,6):
+
+| Quadro mais longo (LoAF) | `197ec83` | Com a correção |
+|---|---|---|
+| Calcular e desenhar o resultado | 111 / <50 / 83 ms (biblioteca 75 / — / 59 ms) | 52 / <50 / 57 ms (biblioteca 34 / — / 41 ms) |
+| Salvar e reabrir | 85 / 53 / 75 ms | nenhum quadro acima de 50 ms nas 3 rodadas |
+| Reabrir até pintar (benchmark) | 624 / 644 / 681 ms | 499 / 721 / 495 ms |
+
+**Arrasto e roda:** o script por quadro do gráfico, medido cronometrando os callbacks de `requestAnimationFrame`,
+fica em p50 de 4–5 ms e p95 de 6–14 ms, antes e depois, bem abaixo dos 16,7 ms de um quadro. Os quadros de 33 ms no
+arrasto, portanto, não vêm do JavaScript da página. Vêm da rasterização, que no headless roda por SwiftShader (GL por
+software). Medir o arrasto exige um navegador com GPU. Aqui o headless com Vulkan derrubou o processo de GPU (saída
+139). Troca de série: sem diferença demonstrável entre as versões. Mesmos limites de 18.2.1c: headless, uma máquina,
+sem mesa do proprietário nem Windows.
+
+Release `plus-9313dec59c88` pelo `run.sh --plus`, com base sintética privada: na 1ª rodada com página fria, o resultado
+teve um quadro de 79 ms e reabrir um de 61 ms; na 2ª e na 3ª, nenhum quadro passou de 50 ms. Arrasto, roda e repouso
+ficaram em p95/p99 16,7/16,8 ms nas duas rodadas do benchmark, e a troca completa de série levou 68–80 ms. Anotação por
+clique só no painel de preço, Operar e 1100 px conferidos.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

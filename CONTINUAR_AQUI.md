@@ -11,7 +11,7 @@ O que funciona, em Laboratório › Analisar:
 
 A prévia passa a revalidar JS/CSS a cada carga.
 
-Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-e9c8a3d62477` (retornos `plus-1b7732a96617`, `plus-2caf42b4f331`, `plus-ab8414240adb` e `plus-7cb1e55b8b28`). Fluxo: Dados → Estudar no Laboratório → marcar M15 e uma estratégia → Calcular → Salvar → Anotar → Salvar anotações → recarregar.
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-9313dec59c88` (retornos `plus-e9c8a3d62477`, `plus-1b7732a96617`, `plus-2caf42b4f331`, `plus-ab8414240adb` e `plus-7cb1e55b8b28`). Fluxo: Dados → Estudar no Laboratório → marcar M15 e uma estratégia → Calcular → Salvar → Anotar → Salvar anotações → recarregar.
 
 Evidência: 121 testes focados. O QA pelo `run.sh --plus` com base sintética privada cobriu:
 - estudo `est_abb6f09e08ed1ba1` reaberto após relançar a API, com as anotações e a série oculta;
@@ -28,9 +28,19 @@ Picos reduzidos (`e9c8a3d`, §18.2.1d), no mesmo cenário headless:
 
 Causas medidas: layout forçado pelas tabelas no quadro do gráfico, redimensionamento depois dos dados e JSON 60% maior que o necessário. O arrasto não melhorou de forma demonstrável.
 
+Painéis por indicador e tabela interna do gráfico (`9313dec`, §18.2.1e):
+- o mesmo indicador em vários TFs divide painel e escala: 7 painéis viram 4 no cenário;
+- a mesma disposição de canais reaproveita painéis e séries;
+- o CSS global de `td`/`tr:hover` deixou de atingir a tabela interna do gráfico. Ele criava faixas de ~34 px entre painéis, deixava os painéis de indicador com 53 px e cortava o eixo do tempo, inclusive no Operar;
+- casas decimais por painel: ATR/close aparecia como `0.00`.
+
+No A/B alternado (3 rodadas por versão), o quadro do resultado caiu de 111/<50/83 ms para 52/<50/57 ms, e reabrir deixou de ter quadro acima de 50 ms. Na release pelo launcher, a 1ª rodada com página fria ainda teve um quadro de 79 ms no resultado e um de 61 ms ao reabrir; a 2ª e a 3ª não tiveram quadro acima de 50 ms. Arrasto e roda ficaram em p95/p99 16,7/16,8 ms nas duas rodadas do benchmark.
+
+O script do gráfico no arrasto custa 4–5 ms por quadro (p95 6–14 ms), antes e depois. Os quadros de 33 ms que aparecem em algumas rodadas são rasterização por software (SwiftShader) do headless. O headless com GPU (Vulkan) derrubou o processo de GPU neste host.
+
 Pendências:
 - **Tempo de quadro na mesa:** falta medir no navegador visível do proprietário e no Windows físico. O painel do navegador do app ficou oculto e o Claude in Chrome estava desconectado.
-- **Desenho restante:** ≈ 55 ms da biblioteca para 7 painéis no quadro do resultado; arrasto com p99 até 50 ms.
+- **Desenho restante:** só na 1ª carga fria (resultado 79 ms). O arrasto precisa ser medido num navegador com GPU; no headless, o JavaScript já fica abaixo de um quadro.
 - **Anotações:** mover ou redimensionar arrastando; zoom gravado na vista.
 - **Comparação de várias estratégias** (`--compare`), fatos persistidos e vínculos na tela.
 - **Matriz:** o scanner não inventaria os botões do Tk declarados em tupla (`ui/laboratory_series.py:454`, anotações), então essas ações ainda não têm linha própria.
