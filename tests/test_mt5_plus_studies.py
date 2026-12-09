@@ -1333,3 +1333,86 @@ def test_activity_jobs_list_and_cancel_the_session_work(env, monkeypatch):
     assert client.get("/api/activity").json()["jobs"] == client.get("/api/activity/jobs").json()["items"]
     assert client.delete("/api/activity/jobs/outro/abc").status_code == 400
     assert client.delete("/api/activity/jobs/campanha/nao-existe").status_code == 404
+
+
+def test_backtests_strategies_and_strategy_backtest_match_the_cli(env, tmp_path, capsys):
+    """Backtests: o guia de `mt5x strategies` e `mt5x backtest` com parâmetros, período e o CSV de `--trades-out`."""
+    from mt5_extracao.strategies import AVOID, REGISTRY
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    info = client.get("/api/backtests/strategies").json()
+    assert [s["key"] for s in info["items"]] == list(REGISTRY) and len(info["avoid"]) == len(AVOID)
+    capsys.readouterr()
+    from mt5_extracao import cli
+    cli.main([*config, "strategies"])
+    text = capsys.readouterr().out
+    for s in info["items"]:
+        assert s["name"] in text and s["summary"] in text and f"risco:retorno {s['reward_risk']}" in text
+        assert s["params"] == REGISTRY[s["key"]].default_params
+    options = client.get("/api/backtests/options").json()
+    assert {"symbol": "X", "timeframe": "M5", "rows": 800} in options["series"]
+    body = {"strategy": "ema_atr", "symbol": "X", "timeframe": "M5", "params": {"stop_atr": "2.5"},
+            "date_from": "2025-01-06", "date_to": "2025-01-07"}
+    made = client.post("/api/backtests/strategy", json=body)
+    assert made.status_code == 200, made.text
+    made = made.json()
+    out = tmp_path / "ops.csv"
+    expected = _cli_json(capsys, *config, "backtest", "--symbol", "X", "--tf", "M5", "--strategy", "ema_atr", "--param",
+                         "stop_atr=2.5", "--from", "2025-01-06", "--to", "2025-01-07", "--trades-out", str(out))["data"]
+    view = made.pop("view")
+    assert made == expected and made["params"]["stop_atr"] == 2.5
+    assert view["trades_csv"] == out.read_bytes().decode("utf-8") and view["trades_total"] == made["metrics"]["trades"]
+    assert len(view["equity"]) >= 2 and view["notes"][-1].startswith("Um backtest isolado")
+    bad = client.post("/api/backtests/strategy", json={**body, "params": {"nao_existe": "1"}})
+    assert bad.status_code == 400 and "nao_existe" in bad.json()["message"]
+    assert client.post("/api/backtests/strategy", json={**body, "symbol": "NADA"}).status_code == 404
+    assert client.post("/api/backtests/strategy", json={**body, "date_from": "01/01/2025"}).status_code == 400
+
+
+def test_backtest_batch_matches_the_cli_and_cancels_from_the_queue(env, tmp_path, capsys, monkeypatch):
+    """Lote robôs × ativos × TFs (diálogo do Tk, painel e `mt5x robots backtest r1,r2 --symbols --tfs`), cancelável."""
+    from mt5_extracao.robots import backtest
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    body = {"robots": ["python:ema_atr", "python:donchian"], "symbols": ["X", "Y"], "timeframes": ["M5"]}
+    job = client.post("/api/backtests/batches", json=body)
+    assert job.status_code == 202, job.text
+    job = job.json()
+    assert job["total"] == 4
+    deadline = time.monotonic() + 120
+    while job["state"] in ("na_fila", "executando"):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+        job = client.get(f"/api/backtests/batches/{job['job_id']}").json()
+    assert job["state"] == "concluido" and len(job["lines"]) == 4
+    cli_data = _cli_json(capsys, *config, "robots", "backtest", "python:ema_atr,python:donchian", "--symbols", "X,Y",
+                         "--tfs", "M5")["data"]
+    core = lambda d: [(b["robot"], b["symbol"], b["timeframe"], b["error"], b["skipped"],
+                       b["run"] and {k: b["run"]["metrics"][k] for k in ("trades", "net_profit", "profit_factor")})
+                      for b in d["batch"]]
+    result = job["result"]
+    assert core(result) == core(cli_data) and result["summary"] == cli_data["summary"]
+    assert result["batch_status"] == cli_data["batch_status"] == "completed" and result["remaining"] == 0
+    assert [i["kind"] for i in client.get("/api/activity/jobs").json()["items"]] == ["lote"]
+    # Recusas: sem robô, robô ausente e lote acima do limite da tela.
+    assert client.post("/api/backtests/batches", json={**body, "robots": []}).status_code == 400
+    assert client.post("/api/backtests/batches", json={**body, "robots": ["python:nao_existe"]}).status_code == 404
+    # Cancelar pela fila da Atividade para entre testes; o que já rodou fica gravado.
+    original = backtest.run_python
+
+    def slow(*args, **kwargs):
+        time.sleep(0.4)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(backtest, "run_python", slow)
+    job = client.post("/api/backtests/batches", json={**body, "symbols": ["X", "Y", "Z"]}).json()
+    assert client.post("/api/backtests/batches", json=body).status_code == 409
+    while client.get(f"/api/backtests/batches/{job['job_id']}").json()["current"] < 1:
+        time.sleep(0.02)
+    assert client.delete(f"/api/activity/jobs/lote/{job['job_id']}").json()["kind"] == "lote"
+    deadline = time.monotonic() + 60
+    while job["state"] in ("na_fila", "executando"):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+        job = client.get(f"/api/backtests/batches/{job['job_id']}").json()
+    assert job["state"] == "cancelado" and job["result"]["batch_status"] == "interrupted"
+    assert 0 < job["result"]["remaining"] < 6 and job["error"]["message"]

@@ -2473,6 +2473,43 @@ Seguem pendentes nesta tela:
 - notificações;
 - eventos por instância (F6/F8).
 
+#### 18.2.1y Backtests: estratégia, lote e guia das estratégias (09/12/2026)
+
+A tela **Backtests** (§11.7, MP-PAR-04) deixa de ser "em breve":
+- **Backtest de estratégia:** `POST /api/backtests/strategy` é `mt5x backtest --symbol --tf --strategy [--param] [--from]
+  [--to]` (`strategies.backtester.run_backtest`), com o mesmo objeto `data`. A tela mostra os parâmetros padrão da
+  estratégia para editar, as métricas, a curva, as saídas, as notas da CLI e as últimas 500 operações. "Baixar operações
+  (CSV)" entrega o mesmo arquivo de `--trades-out`. Um backtest de estratégia por vez.
+- **Lote robôs × ativos × TFs:** `POST /api/backtests/batches` é o diálogo "Iniciar backtest" do Tk, a ação Backtest do
+  painel e `mt5x robots backtest r1,r2 --symbols --tfs [--from] [--to] [--resume]` (`robots.backtest.run_batch` com
+  orçamento e checkpoint), com o mesmo `data` da CLI.
+  - Um lote por vez, até 200 testes pela tela.
+  - Cancelar (na tela ou na fila da Atividade, tipo `lote`) para entre testes e deixa o lote `interrupted`, retomável
+    por `--batch-id`.
+  - Série que não existe na base fica "não testado", como na CLI.
+  - Só robôs Python; robôs MQL5 aparecem desabilitados e são recusados com 409, porque o Strategy Tester segue no MT5
+    Extração.
+- **Estratégias:** `GET /api/backtests/strategies` é `mt5x strategies` (no Tk, Ajuda › Sobre as estratégias): regime,
+  acerto típico, risco:retorno, complexidade, TFs, mercados, parâmetros padrão e o que evitar.
+- Nada aqui envia ordem.
+
+QA pelo `run.sh --plus` da release `plus-b77c525fff50` (base sintética privada com três ativos em M5 e dois montados em
+M15, terminal ausente, Brave headless):
+- `donchian` em QAPETR M5 com `stop_atr=2.5`: 14 operações, `data` igual ao da CLI e CSV byte a byte igual ao de
+  `--trades-out`;
+- lote 2 robôs × 3 ativos × 2 TFs com as mesmas 12 linhas da CLI (10 testados, 2 sem série);
+- lote de 33 cancelado depois de 2 a 4 testes, com a dica de retomada;
+- Selecionar todos e Limpar seleção conferidos pelo total do botão;
+- nenhum erro no console, e as tabelas sem rolagem lateral a 1600 px.
+
+Os números do QA vêm de dados sintéticos e não dizem nada sobre as estratégias.
+
+Matriz de paridade: 125/548 verdes. Seguem pendentes nesta tela:
+- `mt5x portfolio` (terminal, Operar);
+- Strategy Tester e replay MQL5;
+- os controles de janela do Tk;
+- as campanhas operacionais e planos JSON da linha #429 → #435.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

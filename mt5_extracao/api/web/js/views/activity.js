@@ -27,7 +27,7 @@ export function render(main) {
   const commandQuery = h("input", { type: "search", placeholder: "Filtrar comando ou argumento…", "aria-label": "Filtrar comandos" });
 
   clear(main, viewHeader("Atividade", "Trabalhos desta sessão, eventos ao vivo, logs, o retrato do projeto, a auditoria e os comandos da CLI. Nada aqui envia ordem."),
-    card("Trabalhos", h("p", { class: "hint" }, "Estudos do Laboratório, validações do Filtro C e execuções de campanha pedidos nesta sessão. Cancelar não desfaz o que já foi gravado."), jobsBox),
+    card("Trabalhos", h("p", { class: "hint" }, "Estudos do Laboratório, validações do Filtro C, execuções de campanha e lotes de backtests pedidos nesta sessão. Cancelar não desfaz o que já foi gravado."), jobsBox),
     h("div", { class: "grid two section" },
       card("Retrato do projeto", h("p", { class: "hint" }, "O mesmo de mt5x status: base, robôs, validações e as próximas ações sugeridas."),
         h("div", { class: "toolbar" }, h("button", { onclick: () => loadStatus() }, "Atualizar")), statusBox),
@@ -43,7 +43,7 @@ export function render(main) {
   let jobs = [];
   const progress = (j) => (j.total ? `${fmt.int(j.current ?? 0)}/${fmt.int(j.total)}` : "—");
   const drawJobs = () => clear(jobsBox, table([
-    { label: "Tipo", value: (j) => h("a", { href: "#/laboratorio", title: j.where }, j.kind_label) }, { label: "Trabalho", value: (j) => j.title },
+    { label: "Tipo", value: (j) => h("a", { href: j.link, title: j.where }, j.kind_label) }, { label: "Trabalho", value: (j) => j.title },
     { label: "Estado", value: (j) => STATE[j.state] || j.state, cls: (j) => stateCls(j.state) },
     { label: "Etapa", wrap: true, value: (j) => (j.message || (j.active ? j.stage : "")) || "—" },
     { label: "Progresso", num: true, value: progress },

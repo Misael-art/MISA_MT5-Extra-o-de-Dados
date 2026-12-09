@@ -195,7 +195,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def _job_registries():
         # Criados mais abaixo (Analisar, Validar, Campanhas); lidos na hora do pedido.
         return {"estudo": app.state.study_jobs, "validacao": app.state.validation_jobs,
-                "campanha": app.state.campaign_runs}
+                "campanha": app.state.campaign_runs, "lote": app.state.backtest_batches}
 
     @app.get("/api/settings")
     def settings():
@@ -1039,6 +1039,54 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             run = result["run"]
             ctx.events.add("robos", f"Backtest {key} em {run['symbol']} {run['timeframe']}: {run['metrics']['trades']} operações.")
         return result
+
+    # --- Backtests: mt5x strategies, mt5x backtest e o lote robôs × ativos × TFs (diálogo do Tk e painel) ----------
+    from . import backtests_view as backtests_mod
+    backtest_batches = backtests_mod.BacktestBatches()
+    app.state.backtest_batches = backtest_batches
+
+    @app.get("/api/backtests/strategies")
+    def backtest_strategies():
+        return ctx.cached("strategies_info", 3600, backtests_mod.strategies)
+
+    @app.get("/api/backtests/options")
+    def backtest_options():
+        return _preset_call(backtests_mod.options)
+
+    @app.post("/api/backtests/strategy")
+    async def backtest_strategy(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, backtests_mod.strategy_backtest, body)
+        if isinstance(result, dict):
+            ctx.events.add("backtest", f"{result['strategy']} em {result['symbol']} {result['timeframe']}: "
+                                       f"{result['metrics']['trades']} operações.")
+        return result
+
+    @app.post("/api/backtests/batches")
+    async def backtest_batch_submit(request: Request):
+        body = await _body(request)
+        try:
+            job = await run_in_threadpool(backtest_batches.submit, ctx, body)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("backtest", f"Lote {job['batch_id'][:12]} pedido: {job['total']} teste(s).")
+        return JSONResponse(job, status_code=202)
+
+    @app.get("/api/backtests/batches/{job_id}")
+    def backtest_batch_state(job_id: str):
+        job = backtest_batches.get(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente",
+                                 "message": "Lote não encontrado (a prévia foi reiniciada?)."}, status_code=404)
+        return backtests_mod.BacktestBatches.public(job)
+
+    @app.delete("/api/backtests/batches/{job_id}")
+    def backtest_batch_drop(job_id: str):
+        job = backtest_batches.cancel(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Lote não encontrado."},
+                                status_code=404)
+        return backtests_mod.BacktestBatches.public(job)
 
     # --- Atividade: fila de trabalhos, mt5x status, mt5x audit e mt5x commands -----------------------------------
     from . import activity_view as activity_mod
