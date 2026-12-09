@@ -1,13 +1,14 @@
 // Laboratório (§11.7, §7): Analisar com estudo persistido (laboratory.service) e manifesto federado de capacidades.
 // Compor (presets Default/Manual) pelos serviços de presets; Validar e comparar tem a triagem A/B/C
-// (strategies.research), o journal de experimentos e campanhas por ativos × TFs (robots.backtest_scope); carteira e
-// Qualificar seguem no MT5 Extração (F9).
+// (strategies.research), o journal de experimentos, campanhas por ativos × TFs (robots.backtest_scope) e a matriz de
+// resultados (robots.matrix); carteira e Qualificar seguem no MT5 Extração (F9).
 import { api, clear, errorBox, h, soonCard, table, viewHeader } from "../core.js";
 import { renderStudy } from "./study.js";
 import { renderCompose } from "./compose.js";
 import { renderValidate } from "./validate.js";
 import { renderExperiments } from "./experiments.js";
 import { renderCampaigns } from "./campaigns.js";
+import { renderResultsMatrix } from "./results_matrix.js";
 
 export function render(main) {
   const body = h("div");
@@ -19,10 +20,11 @@ export function render(main) {
   const validateBox = h("div", { class: "section" });
   const experimentsBox = h("div", { class: "section" });
   const campaignsBox = h("div", { class: "section" });
-  clear(main, viewHeader("Laboratório", "Analisar: escolha uma série gravada, calcule pelo mesmo serviço do MT5 Extração, salve o estudo e reabra-o com a identidade original. Compor abre presets Default/Manual; Validar faz a triagem A/B/C com os vereditos gravados, registra experimentos no journal e roda campanhas por ativos × TFs com checkpoint. Abaixo, as capacidades lidas dos registros existentes; o estágio só sobe com evidência."),
-    studyBox, composeBox, validateBox, experimentsBox, campaignsBox,
+  const matrixBox = h("div", { class: "section" });
+  clear(main, viewHeader("Laboratório", "Analisar: escolha uma série gravada, calcule pelo mesmo serviço do MT5 Extração, salve o estudo e reabra-o com a identidade original. Compor abre presets Default/Manual; Validar faz a triagem A/B/C com os vereditos gravados, registra experimentos no journal, roda campanhas por ativos × TFs com checkpoint e mostra a matriz de resultados. Abaixo, as capacidades lidas dos registros existentes; o estágio só sobe com evidência."),
+    studyBox, composeBox, validateBox, experimentsBox, campaignsBox, matrixBox,
     h("div", { class: "grid two section" },
-      soonCard("Carteira, matriz · Qualificar", "Campanha operacional com variantes, campanhas de padrões, matriz ativo × TF × robô, carteira de campeões e qualificação para execução (§18.1.8). Hoje seguem no MT5 Extração.", "F9"),
+      soonCard("Carteira · Qualificar", "Campanha operacional com variantes, campanhas de padrões, ações do painel vivo, carteira de campeões e qualificação para execução (§18.1.8). Hoje seguem no MT5 Extração.", "F9"),
       soonCard("Formulários gerados pelo manifesto", "Configurador guiado (LAB-09) com grupos, unidades, faixas, conflitos e comparação de revisão (MP-EXT-03).", "F6/F9")),
     h("h2", { class: "section" }, "Manifesto de capacidades"),
     h("div", { class: "toolbar" }, search, family, stage), body);
@@ -56,11 +58,12 @@ export function render(main) {
   const stopValidate = renderValidate(validateBox);
   const stopExperiments = renderExperiments(experimentsBox);
   const stopCampaigns = renderCampaigns(campaignsBox);
+  const stopMatrix = renderResultsMatrix(matrixBox);
   api("/api/capabilities").then((manifest) => {
     data = manifest;
     for (const [key, label] of Object.entries(data.families)) family.append(h("option", { value: key }, label));
     for (const s of data.stages) stage.append(h("option", { value: s }, s));
     draw();
   }).catch((e) => clear(body, errorBox(e)));
-  return () => { stopStudy(); stopCompose(); stopValidate(); stopExperiments(); stopCampaigns(); };
+  return () => { stopStudy(); stopCompose(); stopValidate(); stopExperiments(); stopCampaigns(); stopMatrix(); };
 }

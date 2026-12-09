@@ -701,6 +701,25 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return Response(result["html"], media_type="text/html; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{result["filename"]}"'})
 
+    # --- Validar e comparar › Matriz de resultados: ativo × TF × robô (mt5x panel, Painel de resultados do Tk) --
+    from . import results_matrix as results_matrix_mod
+
+    @app.get("/api/results-matrix")
+    def results_matrix():
+        return _preset_call(results_matrix_mod.view)
+
+    @app.get("/api/results-matrix/positives")
+    def results_matrix_positives(robot: str = Query(..., max_length=200)):
+        return _preset_call(results_matrix_mod.positives, robot)
+
+    @app.get("/api/results-matrix/panel.html")
+    def results_matrix_panel():
+        result = _preset_call(results_matrix_mod.panel_html)
+        if not isinstance(result, dict):
+            return result
+        return Response(result["html"], media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="painel_resultados.html"'})
+
     @app.get("/api/studies/{study_id}/protocol-template")
     def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):
         return _with_db(studies_mod.protocol_template, study_id, revision)

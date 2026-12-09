@@ -1818,13 +1818,13 @@
    "target": "panel",
    "function": "build_parser",
    "screen": "Dossiê",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.results_matrix → robots.matrix.build/positives + robots.panel.render (catálogo lido na hora, como a CLI)",
+   "route": "GET /api/results-matrix; GET /api/results-matrix/positives; GET /api/results-matrix/panel.html",
+   "mt5_plus_now": "Laboratório › Validar e comparar › Matriz de resultados (e Baixar painel HTML)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a730c36fe889 (configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 e H1, 12 backtests Python e vereditos do Filtro C gravados pela CLI, terminal ausente), Brave headless: matriz (3 ativos, 2 TFs, 11 robôs, 12 combinações), detalhe da célula e visão por robô; matriz igual a robots.matrix.build, contagens iguais a `mt5x panel --json` e HTML igual ao de `mt5x panel --out` exceto o minuto de geração. Teste: test_results_matrix_and_panel_follow_mt5x_panel.",
+   "notes": "--serve (painel vivo) segue no MT5 Extração."
   },
   {
    "id": "cli:portfolio",
@@ -6586,13 +6586,13 @@
    "target": "open_results_panel",
    "function": "__init__",
    "screen": "Robôs",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F8/F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Catálogo em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "api.results_matrix → robots.matrix.build/positives + robots.panel.render (catálogo lido na hora, como a CLI)",
+   "route": "GET /api/results-matrix; GET /api/results-matrix/positives; GET /api/results-matrix/panel.html",
+   "mt5_plus_now": "Laboratório › Validar e comparar › Matriz de resultados (e Baixar painel HTML)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a730c36fe889 (configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 e H1, 12 backtests Python e vereditos do Filtro C gravados pela CLI, terminal ausente), Brave headless: matriz (3 ativos, 2 TFs, 11 robôs, 12 combinações), detalhe da célula e visão por robô; matriz igual a robots.matrix.build, contagens iguais a `mt5x panel --json` e HTML igual ao de `mt5x panel --out` exceto o minuto de geração. Teste: test_results_matrix_and_panel_follow_mt5x_panel.",
+   "notes": "O Tk abre o painel vivo no navegador; no MT5 Plus a matriz é só leitura. As ações do painel vivo (panel:backtest, battery, resample, specs, update, stop_all) seguem pendentes."
   },
   {
    "id": "tk:ui/robots:__init__:open_super_atr_research:Gerar Super ATR de pesquisa…",
@@ -8122,13 +8122,13 @@
    "target": "open_results_panel",
    "function": "create_menu",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "api.results_matrix → robots.matrix.build/positives + robots.panel.render (catálogo lido na hora, como a CLI)",
+   "route": "GET /api/results-matrix; GET /api/results-matrix/positives; GET /api/results-matrix/panel.html",
+   "mt5_plus_now": "Laboratório › Validar e comparar › Matriz de resultados (e Baixar painel HTML)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a730c36fe889 (configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 e H1, 12 backtests Python e vereditos do Filtro C gravados pela CLI, terminal ausente), Brave headless: matriz (3 ativos, 2 TFs, 11 robôs, 12 combinações), detalhe da célula e visão por robô; matriz igual a robots.matrix.build, contagens iguais a `mt5x panel --json` e HTML igual ao de `mt5x panel --out` exceto o minuto de geração. Teste: test_results_matrix_and_panel_follow_mt5x_panel.",
+   "notes": "O Tk abre o painel vivo no navegador; no MT5 Plus a matriz é só leitura. As ações do painel vivo (panel:backtest, battery, resample, specs, update, stop_all) seguem pendentes."
   },
   {
    "id": "tk:ui_manager:create_menu:open_results_panel:Painel de resultados: ativos x timeframes x robôs...",
@@ -8138,13 +8138,13 @@
    "target": "open_results_panel",
    "function": "create_menu",
    "screen": "Robôs",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F8/F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Catálogo em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "api.results_matrix → robots.matrix.build/positives + robots.panel.render (catálogo lido na hora, como a CLI)",
+   "route": "GET /api/results-matrix; GET /api/results-matrix/positives; GET /api/results-matrix/panel.html",
+   "mt5_plus_now": "Laboratório › Validar e comparar › Matriz de resultados (e Baixar painel HTML)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a730c36fe889 (configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 e H1, 12 backtests Python e vereditos do Filtro C gravados pela CLI, terminal ausente), Brave headless: matriz (3 ativos, 2 TFs, 11 robôs, 12 combinações), detalhe da célula e visão por robô; matriz igual a robots.matrix.build, contagens iguais a `mt5x panel --json` e HTML igual ao de `mt5x panel --out` exceto o minuto de geração. Teste: test_results_matrix_and_panel_follow_mt5x_panel.",
+   "notes": "O Tk abre o painel vivo no navegador; no MT5 Plus a matriz é só leitura. As ações do painel vivo (panel:backtest, battery, resample, specs, update, stop_all) seguem pendentes."
   },
   {
    "id": "tk:ui_manager:create_menu:open_settings:Configurações",
@@ -8714,13 +8714,13 @@
    "target": "open_results_panel",
    "function": "setup_ui",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "api.results_matrix → robots.matrix.build/positives + robots.panel.render (catálogo lido na hora, como a CLI)",
+   "route": "GET /api/results-matrix; GET /api/results-matrix/positives; GET /api/results-matrix/panel.html",
+   "mt5_plus_now": "Laboratório › Validar e comparar › Matriz de resultados (e Baixar painel HTML)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a730c36fe889 (configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 e H1, 12 backtests Python e vereditos do Filtro C gravados pela CLI, terminal ausente), Brave headless: matriz (3 ativos, 2 TFs, 11 robôs, 12 combinações), detalhe da célula e visão por robô; matriz igual a robots.matrix.build, contagens iguais a `mt5x panel --json` e HTML igual ao de `mt5x panel --out` exceto o minuto de geração. Teste: test_results_matrix_and_panel_follow_mt5x_panel.",
+   "notes": "O Tk abre o painel vivo no navegador; no MT5 Plus a matriz é só leitura. As ações do painel vivo (panel:backtest, battery, resample, specs, update, stop_all) seguem pendentes."
   },
   {
    "id": "tk:ui_manager:show_about:destroy:Fechar",
