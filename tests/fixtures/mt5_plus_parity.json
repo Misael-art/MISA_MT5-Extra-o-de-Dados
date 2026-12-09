@@ -666,13 +666,13 @@
    "target": "dashboard",
    "function": "add_parser",
    "screen": "Dossiê",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.dossier_view → dashboard.generator.generate/generate_robot e dashboard.document.render (o mesmo documento de --html; contrato DASH sem mudança)",
+   "route": "GET /api/dossier/options; POST /api/dossier; GET /api/dossier/{snapshot_id}.html[?download=true]",
+   "mt5_plus_now": "Dossiê › Gerar dossiê (modo ativo ou robô), resumo de seções e capacidades, Abrir o dossiê e Baixar HTML",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-3b895a3726d6 (configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras e um backtest python:donchian gravado, terminal ausente), Brave headless: modo ativo QAWIN M5 corte 2026-10-06T18:00-03:00 e modo robô python:donchian corte 2099-01-01T00:00-03:00; fotografias embutidas nos documentos iguais às de `mt5x dashboard --html` (só generated_at_utc difere); documento aberto no navegador com a própria CSP ('Fotografia conferida', gráfico do robô desenhado) e fetch bloqueado dentro dele; sem erros no console. Teste: test_dossier_matches_the_dashboard_cli_in_asset_and_robot_modes.",
+   "notes": "No MT5 Plus o documento abre numa aba da própria API em vez do servidor Flask efêmero do mt5x dashboard; a fotografia fica na memória da sessão (últimas 12)."
   },
   {
    "id": "cli:doctor",
