@@ -245,6 +245,14 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                      "magics": sorted({o["magic"] for o in ops})})
         return data
 
+    @app.get("/api/operate/history")
+    def operate_history(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128)):
+        facts = _facts_for(ctx, login, server)
+        if "error" in facts:
+            return facts
+        from . import operate_view
+        return operate_view.day_history(ctx.config, facts)
+
     @app.get("/api/calendar")
     def calendar(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128)):
         facts = _facts_for(ctx, login, server)
