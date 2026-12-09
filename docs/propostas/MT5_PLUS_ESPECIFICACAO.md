@@ -2610,6 +2610,34 @@ Matriz de paridade: 136/548 verdes. Seguem no MT5 Extração:
 - arranjo da janela do MT5 e PARAR TUDO (F6);
 - atalhos e tema do Tk.
 
+#### 18.2.1ac Operar em leitura: tipo de gráfico, captura, atalhos de TF, régua e histórico do dia (09/12/2026)
+
+**Operar** (§11.4) avança só na parte de leitura. A boleta (comprar, vender, zerar, cancelar, inverter), as intenções e a
+trilha de auditoria seguem para o executor MQL5 sobre a Safety (F6): nada aqui envia, altera ou cancela ordens.
+- **Gráfico:**
+  - tipo velas, barras ou linha (lembrado na janela);
+  - **Captura (PNG)** pelo `takeScreenshot` da biblioteca do gráfico;
+  - **dígitos + Enter** com o gráfico em foco trocam o TF (`5`, `15`, `60`, `240`, `D`, `W`, `MN`), e um TF que não
+    existe é avisado (§11.11);
+  - o **botão do meio** abre a régua (variação em preço, em pontos nas casas do preço, em % e em barras), e o segundo
+    clique ou **Esc** fecha.
+- **Histórico do dia:** `GET /api/operate/history` usa os fatos da conta já gravados (`collector.account_facts`) e a
+  mesma projeção de operações de Performance (`projection.operations`). Entram as operações com entrada ou saída no dia
+  do servidor, que é calculado com `[APP] broker_utc_offset`, porque o MT5 grava o horário do servidor como se fosse UTC.
+  Sem o relógio declarado, o dia é contado em UTC e a resposta avisa.
+- Operar não tem linhas próprias na matriz de paridade, que segue com 136/548.
+
+QA pelo `run.sh --plus` da release `plus-c163c02ab928` (base sintética privada com M5 e M15 montado, fatos sintéticos de
+uma conta QA-Demo com operações de ontem e de hoje, terminal ausente, Brave headless):
+- velas, barras e linha;
+- captura PNG baixada;
+- `1`, `5`, Enter levou ao M15, e `99` foi avisado;
+- a régua com a linha tracejada some com Esc, e a etiqueta fica dentro do gráfico;
+- o histórico mostrou as 2 operações de hoje (líquido −39,00), sem a de ontem;
+- nenhum erro no console.
+
+Com preços sintéticos de 6 casas, a régua conta pontos de 0,000001; com dados do terminal, as casas são as do ativo.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
