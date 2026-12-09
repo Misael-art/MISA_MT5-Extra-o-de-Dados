@@ -181,7 +181,7 @@ def protocol_evaluate(db, study_id: str, protocol_id: str, key, revision: Option
     _row, report = _frozen(db, study_id, revision)
     if not isinstance(key, str) or not key.strip():
         raise StudyError("parametro_invalido", "Informe a chave desta avaliação (letras, números e hífen).")
-    memory = min(8192, max(1024, int(producer_jobs.current_rss_bytes() / 1024 ** 2) + 256))   # mesmo orçamento do Tk
+    memory = producer_jobs.process_memory_budget_mb()                                        # mesmo orçamento do Tk
     try:
         return sdk.evaluate_laboratory_protocol(db, report, protocol_id, key=key.strip(), max_memory_mb=memory)
     except (ValueError, KeyError, LookupError) as error:
