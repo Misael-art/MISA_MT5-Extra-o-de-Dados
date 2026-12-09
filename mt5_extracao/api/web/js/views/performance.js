@@ -1,8 +1,14 @@
-// Performance (§11.5, §14, §18.1.7): fatos nativos da conta projetados em operações; métricas de
-// trade_analytics.stats com METRIC_VERSION. A tela só formata; nenhum número é recalculado aqui (INV-9).
+// Performance (§11.5, §14, §18.1.7). Duas abas:
+// · Conta: fatos nativos da conta projetados em operações (collector.projection) com métricas de trade_analytics.stats
+//   e METRIC_VERSION; filtros de origem (manual × automático), magics e ativos; curvas por magic que somam a consolidada.
+// · Livro dos robôs: o livro de operações dos backtests (mt5x trades import|runs|trajectory|report|insights|simulate|
+//   compare e trades calendar status|import), pelos mesmos serviços da CLI.
+// A tela só formata e desenha; nenhum número é recalculado aqui (INV-9). Nada aqui envia, altera ou cancela ordens.
 import { api, card, clear, cssVar, downloadCsv, errorBox, fmt, h, metric, soonCard, table, toast, viewHeader } from "../core.js";
 
 const PF_STATUS = { ok: "", defined: "", no_losses: "sem perdas", no_trades: "sem operações", invalid_pnl: "PnL inválido", legacy: "legado sem denominador" };
+const COLORS = ["series0", "series1", "series2", "accent", "warn", "good", "bad", "ink2"];
+const TABS = [["conta", "Conta"], ["livro", "Livro dos robôs"]];
 
 export function accountPicker(onChange) {
   const select = h("select", { "aria-label": "Conta", onchange: () => onChange(select.value) });
@@ -29,110 +35,460 @@ export function syncButton(after) {
   return button;
 }
 
-export function render(main, { store }) {
+const pfText = (r) => (r.profit_factor === null || r.profit_factor === undefined ? PF_STATUS[r.profit_factor_status] || "—" : fmt.num(r.profit_factor));
+const duration = (s) => {
+  if (s === null || s === undefined) return "—";
+  const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  return d ? `${d}d ${hh}h${String(mm).padStart(2, "0")}` : hh ? `${hh}h${String(mm).padStart(2, "0")}` : mm ? `${mm}min${ss ? ` ${ss}s` : ""}` : `${ss}s`;
+};
+const magicLabel = (m) => (m === 0 ? "Manual (magic 0)" : `Magic ${m}`);
+
+// Multisseleção num menu: marcar, "Todos" (= sem filtro) e "Limpar".
+function multiPicker(label, onChange) {
+  let items = [];
+  const chosen = new Set();
+  const summary = h("summary", { class: "btn" });
+  const list = h("div", { class: "multi-list" });
+  const box = h("details", { class: "multi" }, summary, h("div", { class: "multi-panel" },
+    h("div", { class: "toolbar" }, h("button", { onclick: () => { chosen.clear(); paint(); onChange(); } }, "Todos"),
+      h("button", { onclick: () => { chosen.clear(); paint(); box.open = false; onChange(); } }, "Limpar")), list));
+  function paint() {
+    summary.textContent = `${label}: ${chosen.size ? `${chosen.size} de ${items.length}` : "todos"}`;
+    clear(list, items.map(([value, text]) => h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: chosen.has(value), onchange: (e) => { if (e.target.checked) chosen.add(value); else chosen.delete(value); paint(); onChange(); } }), text)));
+  }
+  paint();
+  return { el: box, values: () => [...chosen], set(next) { items = next; for (const v of [...chosen]) if (!items.some(([x]) => x === v)) chosen.delete(v); paint(); } };
+}
+
+export function render(main, ctx) {
+  const tabs = h("div", { class: "tabs", role: "tablist" });
+  const panel = h("div");
+  let cleanup = null;
+  const show = (id) => {
+    sessionStorage.setItem("mt5p.performanceTab", id);
+    clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === id ? "true" : "false", onclick: () => show(key) }, label)));
+    if (cleanup) cleanup();
+    clear(panel);
+    cleanup = (id === "livro" ? ledgerTab : accountTab)(panel, ctx);
+  };
+  clear(main, viewHeader("Performance", "Resultado da conta pelos deals gravados do MT5 e o livro de operações dos backtests dos robôs. O recorte, a amostra e os custos aparecem junto de cada número; o ruim tem o mesmo destaque do bom."), tabs, panel);
+  show(sessionStorage.getItem("mt5p.performanceTab") || "conta");
+  return () => { if (cleanup) cleanup(); };
+}
+
+// ---------------------------------------------------------------------------------------------------- Conta
+function accountTab(root, { store }) {
   let account = "";
-  let magic = "";
+  let origin = "";
+  let curveMode = "consolidada";
   const body = h("div");
   const picker = accountPicker((value) => { account = value; load(); });
-  const magicSelect = h("select", { "aria-label": "Robô ou magic", onchange: () => { magic = magicSelect.value; load(); } }, h("option", { value: "" }, "Todos os magics"));
-  clear(main, viewHeader("Performance", "Resultado da conta a partir dos deals gravados pelo MT5 (fatos nativos). O recorte, a amostra e os custos aparecem junto de cada número; o ruim tem o mesmo destaque do bom."),
-    h("div", { class: "toolbar" }, picker, magicSelect, syncButton(() => load()), h("span", { class: "muted" }, "Período: barra global")),
-    body);
+  const originSelect = h("select", { "aria-label": "Origem", onchange: () => { origin = originSelect.value; load(); } },
+    h("option", { value: "" }, "Manual e automático"), h("option", { value: "manual" }, "Só manual (magic 0)"), h("option", { value: "automático" }, "Só automático"));
+  const magics = multiPicker("Robôs/magics", () => load());
+  const symbols = multiPicker("Ativos", () => load());
+  clear(root, h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, syncButton(() => load()), h("span", { class: "muted" }, "Período: barra global")), body);
 
-  let chart = null;
+  const charts = [];
+  const dropCharts = () => { while (charts.length) charts.pop().remove(); };
+  const hidden = new Set(JSON.parse(localStorage.getItem("mt5p.rankingHidden") || "[]"));
+  let seq = 0;
+
   async function load() {
-    clear(body, h("p", { class: "muted" }, "Carregando…"));
+    const mine = ++seq;
     const params = new URLSearchParams({ days: store.period });
     if (account) { const [login, server] = account.split("|"); params.set("login", login); params.set("server", server); }
-    if (magic) params.set("magic", magic);
+    if (origin) params.set("origin", origin);
+    if (magics.values().length) params.set("magic", magics.values().join(","));
+    if (symbols.values().length) params.set("symbol", symbols.values().join(","));
     let data;
-    try { data = await api(`/api/performance?${params}`); } catch (error) { clear(body, errorBox(error)); return; }
+    try { data = await api(`/api/performance?${params}`); } catch (error) { if (mine === seq) { dropCharts(); clear(body, errorBox(error)); } return; }
+    if (mine !== seq) return;
     if (data.error) {
+      dropCharts();
       clear(body, h("div", { class: "notice" }, data.error, " ", store.terminal && store.terminal.state === "conectado" ? "Use “Sincronizar histórico da conta”." : ""));
       return;
     }
-    const currentMagic = magicSelect.value;
-    clear(magicSelect, h("option", { value: "" }, "Todos os magics"), data.magics.map((m) => h("option", { value: String(m), selected: String(m) === currentMagic }, m === 0 ? "0 · manual" : `Magic ${m}`)));
+    magics.set(data.magics.map((m) => [String(m), magicLabel(m)]));
+    symbols.set(data.symbols.map((s) => [s, s]));
+    draw(data);
+  }
+
+  function draw(data) {
+    dropCharts();
     const s = data.summary;
+    const c = data.cards;
     const pfStatus = PF_STATUS[s.profit_factor_status] ?? s.profit_factor_status;
+    const filters = [data.filters.origin ? `origem ${data.filters.origin}` : null, data.filters.magic.length ? `magics ${data.filters.magic.join(", ")}` : null,
+      data.filters.symbol.length ? `ativos ${data.filters.symbol.join(", ")}` : null, data.filters.days ? `últimos ${data.filters.days} dias` : "todo o histórico"].filter(Boolean).join(" · ");
     const seal = h("div", { class: "seal" },
       h("span", {}, `Conta ${data.account.login} · ${data.account.server}`), h("span", {}, `${data.deals} deals`), h("span", {}, `${s.n} operações fechadas`),
-      h("span", {}, "custos incluídos (comissão, taxa, swap)"), h("span", {}, `métricas v${s.metric_version ?? "?"}`),
+      h("span", {}, `recorte: ${filters}`), h("span", {}, "custos incluídos (comissão, taxa, swap)"), h("span", {}, `métricas v${s.metric_version ?? "?"}`),
       s.small_sample ? h("span", { class: "warn" }, `amostra insuficiente (< ${s.min_trades})`) : null,
       data.reversals ? h("span", { class: "warn" }, `${data.reversals} reversão(ões) completa(s) em netting: uma operação com duas pernas`) : null,
       data.incomplete_count ? h("span", { class: "bad" }, `${data.incomplete_count} operação(ões) incompleta(s) fora dos totais, do ranking, das sequências e do Calendário`) : null);
-    const incompleteColumns = [
-      { label: "Posição", value: (r) => String(r.position_id) }, { label: "Ativo", value: (r) => r.symbol },
-      { label: "Magics", value: (r) => r.magics.join(", ") },
-      { label: "Motivo", wrap: true, value: (r) => r.reasons.map((x) => x.message).join("; ") },
-      { label: "Deals", value: (r) => r.deals.join(", ") }];
     const reasonCounts = Object.entries(data.incomplete_reasons || {}).map(([code, n]) => `${code}: ${n}`).join(" · ");
+    const robotCard = (label, r) => metric(label, r ? r.label : "—", r ? `${fmt.signed(r.net)} em ${r.n} operações` : "precisa de dois ou mais magics no recorte", r ? fmt.signClass(r.net) : "");
+
     const curveBox = h("div", { class: "chart-box small", role: "img", "aria-label": "Resultado acumulado por operação fechada" });
-    const rankingColumns = [
-      { label: "Robô / magic", value: (r) => r.label },
-      { label: "Origem", value: (r) => r.origin },
-      { label: "Ativos", value: (r) => r.symbols.join(", ") },
-      { label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net), csv: (r) => r.net },
-      { label: "Bruto", num: true, value: (r) => fmt.signed(r.gross), csv: (r) => r.gross },
-      { label: "Custos", num: true, value: (r) => fmt.num(r.costs), csv: (r) => r.costs },
-      { label: "Nº", num: true, value: (r) => fmt.int(r.n), csv: (r) => r.n },
-      { label: "Acerto (sobre o total)", num: true, value: (r) => fmt.pct(r.win_rate), csv: (r) => r.win_rate },
-      { label: "Fator de lucro", num: true, value: (r) => (r.profit_factor === null || r.profit_factor === undefined ? PF_STATUS[r.profit_factor_status] || "—" : fmt.num(r.profit_factor)), csv: (r) => r.profit_factor ?? r.profit_factor_status },
-      { label: "Payoff", num: true, value: (r) => fmt.num(r.payoff), csv: (r) => r.payoff },
-      { label: "Expectativa", num: true, value: (r) => fmt.signed(r.expectancy), csv: (r) => r.expectancy },
-      { label: "DD por operação", num: true, value: (r) => fmt.num(r.drawdown_trade_money), csv: (r) => r.drawdown_trade_money },
-      { label: "Última saída (servidor)", value: (r) => fmt.serverTime(r.last_exit), csv: (r) => fmt.serverTime(r.last_exit) },
-      { label: "Amostra", value: (r) => (r.small_sample ? "insuficiente" : "ok"), cls: (r) => (r.small_sample ? "warn" : "") },
-    ];
-    const opColumns = [
-      { label: "Posição", value: (r) => String(r.position_id) },
-      { label: "Ativo", value: (r) => r.symbol }, { label: "Lado", value: (r) => r.side },
-      { label: "Magic", num: true, value: (r) => String(r.magic) },
-      { label: "Volume", num: true, value: (r) => fmt.num(r.volume) },
-      { label: "Entrada (servidor)", value: (r) => fmt.serverTime(r.entry_time, true) },
-      { label: "Saída (servidor)", value: (r) => (r.exit_time ? fmt.serverTime(r.exit_time, true) : "aberta") },
-      { label: "Bruto", num: true, value: (r) => fmt.signed(r.gross) },
-      { label: "Custos", num: true, value: (r) => fmt.num(r.costs) },
-      { label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net) },
-      { label: "Deals", value: (r) => r.deals.join(", ") },
-      { label: "Estado", value: (r) => r.status + (r.partial ? " (saída parcial)" : ""), cls: (r) => (r.status === "incompleta" ? "bad" : r.status === "aberta" ? "warn" : "") },
-      { label: "Obs.", wrap: true, value: (r) => [r.reversal ? `reversão (${r.legs} pernas)` : "", ...r.reasons.map((x) => x.message)].filter(Boolean).join("; ") },
-    ];
+    const curveSwitch = h("div", { class: "toolbar" }, ["consolidada", "por robô"].map((mode) => h("button", {
+      "aria-pressed": curveMode === mode ? "true" : "false", onclick: () => { curveMode = mode; draw(data); } }, mode === "consolidada" ? "Consolidada" : "Por robô")));
+    const dailyBox = h("div", { class: "chart-box small", role: "img", "aria-label": "Resultado por dia (data da saída no relógio do servidor)" });
+
     clear(body,
       seal,
       h("p", { class: "hint muted" }, data.scope),
       h("div", { class: "grid cards section" },
         metric("Resultado líquido", fmt.signed(s.net ?? 0), "Σ das operações fechadas", fmt.signClass(s.net)),
+        metric(`Resultado do dia (${fmt.isoDate(c.today.date)})`, fmt.signed(c.today.net), `${c.today.n} operação(ões) fechada(s) no dia do servidor${c.broker_utc_offset === null ? " · relógio não declarado: dia em UTC" : ""}`, fmt.signClass(c.today.net)),
+        robotCard("Melhor robô", c.best), robotCard("Pior robô", c.worst),
         metric("Resultado bruto", fmt.signed(s.gross ?? 0), "sem comissão, taxa e swap"),
         metric("Custos", fmt.num(s.costs ?? 0), `comissão ${fmt.num(s.commission)} · taxa ${fmt.num(s.fee)} · swap ${fmt.num(s.swap)}`),
         metric("Taxa de acerto (sobre o total)", fmt.pct(s.win_rate), `${s.wins ?? 0} ganhos · ${s.losses ?? 0} perdas · ${s.zeros ?? 0} zeradas · D16 pendente`),
         metric("Fator de lucro", s.profit_factor === null || s.profit_factor === undefined ? (pfStatus || "—") : fmt.num(s.profit_factor), pfStatus ? `status: ${pfStatus}` : ""),
         metric("Payoff · expectativa", `${fmt.num(s.payoff)} · ${fmt.signed(s.expectancy)}`, "por operação"),
-        metric("Drawdown por operação", fmt.num(s.drawdown_trade_money ?? 0), "em moeda, curva de operações fechadas", s.drawdown_trade_money ? "bad" : ""),
+        metric("Drawdown máximo", fmt.num(s.drawdown_trade_money ?? 0), "em moeda, curva de operações fechadas", s.drawdown_trade_money ? "bad" : ""),
+        metric("Drawdown atual", fmt.num(c.drawdown_current_money ?? 0), "do pico da curva até a última operação fechada", c.drawdown_current_money ? "bad" : ""),
         metric("Maiores sequências", `${s.streaks ? s.streaks.wins : 0} ganhos · ${s.streaks ? s.streaks.losses : 0} perdas`, "ordem: saída, depois ticket"),
-        metric("Abertas", fmt.int(data.open.length), "saldo restante; saídas parciais fora dos totais"),
+        metric("Abertas", fmt.int(c.open), "saldo restante; saídas parciais fora dos totais"),
         metric("Incompletas", fmt.int(data.incomplete_count), reasonCounts || "sem casos", data.incomplete_count ? "bad" : "")),
       h("div", { class: "grid two section" },
-        card("Resultado acumulado por operação fechada", curveBox),
-        soonCard("Curva intradiária de 1 s", "Patrimônio segundo a segundo, consolidada × por robô, depende do coletor residente (MP-PERF-01/02).", "F3/F4")),
-      h("section", { class: "card section" }, h("h2", {}, "Ranking por robô / magic", h("span", { class: "right" },
-        h("button", { onclick: () => downloadCsv("mt5plus-ranking.csv", rankingColumns, data.ranking) }, "Exportar CSV"))), table(rankingColumns, data.ranking)),
-      data.incomplete_count ? h("section", { class: "card section" }, h("h2", {}, "Incompletas (fora das métricas)"), table(incompleteColumns, data.incomplete)) : null,
-      h("section", { class: "card section" }, h("h2", {}, "Operações", h("span", { class: "right" }, `${data.operations.length} mais recentes`)), table(opColumns, data.operations)),
-      soonCard("Conferência com o relatório do MT5", "Quadro com os rótulos do relatório nativo, valor MT5 Plus × MT5 e causa medida de cada diferença (§14.4).", "F4"));
-    if (chart) chart.remove();
+        card("Resultado acumulado por operação fechada", curveSwitch, curveBox,
+          h("p", { class: "hint" }, curveMode === "por robô" ? "Uma curva por magic; somadas em cada saída reproduzem a consolidada." : "Todas as origens do recorte juntas.")),
+        card("Resultado diário", dailyBox, distribution(s))),
+      contribution(data.ranking),
+      rankingSection(data.ranking),
+      data.incomplete_count ? h("section", { class: "card section" }, h("h2", {}, "Incompletas (fora das métricas)"), table([
+        { label: "Posição", value: (r) => String(r.position_id) }, { label: "Ativo", value: (r) => r.symbol },
+        { label: "Magics", value: (r) => r.magics.join(", ") },
+        { label: "Motivo", wrap: true, value: (r) => r.reasons.map((x) => x.message).join("; ") },
+        { label: "Deals", value: (r) => r.deals.join(", ") }], data.incomplete)) : null,
+      operationsSection(data),
+      h("div", { class: "grid two section" },
+        soonCard("Curva intradiária de 1 s e cartões ao vivo", "Patrimônio segundo a segundo (consolidada × por robô), ordens pendentes e atualização ≤ 1 s dependem do coletor residente (MP-PERF-01/04).", "F3/F4"),
+        soonCard("Conferência com o relatório do MT5", "Quadro com os rótulos do relatório nativo, valor MT5 Plus × MT5 e causa medida de cada diferença (§14.4). MFE/MAE por operação da conta chega com as amostras do coletor.", "F4")));
+
     const L = window.LightweightCharts;
-    chart = L.createChart(curveBox, { autoSize: true, layout: { background: { color: cssVar("surface") }, textColor: cssVar("ink2"), attributionLogo: true },
-      grid: { vertLines: { color: cssVar("grid") }, horzLines: { color: cssVar("grid") } }, timeScale: { timeVisible: true } });
-    const line = chart.addSeries(L.BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: cssVar("good"), bottomLineColor: cssVar("bad"),
-      topFillColor1: "transparent", topFillColor2: "transparent", bottomFillColor1: "transparent", bottomFillColor2: "transparent" });
+    const base = (box) => {
+      const chart = L.createChart(box, { autoSize: true, layout: { background: { color: cssVar("surface") }, textColor: cssVar("ink2"), attributionLogo: true },
+        grid: { vertLines: { color: cssVar("grid") }, horzLines: { color: cssVar("grid") } }, timeScale: { timeVisible: true } });
+      charts.push(chart);
+      return chart;
+    };
     // Saídas no mesmo segundo: o eixo exige tempo crescente; mantém a última de cada segundo (ordem saída→ticket).
-    const points = [];
-    for (const p of data.curve) { if (points.length && points[points.length - 1].time === p.time) points.pop(); points.push({ time: p.time, value: p.value }); }
-    line.setData(points);
-    chart.timeScale().fitContent();
+    const dedupe = (items) => { const out = []; for (const p of items) { if (out.length && out[out.length - 1].time === p.time) out.pop(); out.push({ time: p.time, value: p.value }); } return out; };
+    const curve = base(curveBox);
+    if (curveMode === "consolidada") {
+      curve.addSeries(L.BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: cssVar("good"), bottomLineColor: cssVar("bad"),
+        topFillColor1: "transparent", topFillColor2: "transparent", bottomFillColor1: "transparent", bottomFillColor2: "transparent" }).setData(dedupe(data.curve));
+    } else {
+      data.curves_by_magic.forEach((c, i) => curve.addSeries(L.LineSeries, { color: cssVar(COLORS[i % COLORS.length]), lineWidth: 1.5, title: magicLabel(c.magic), priceLineVisible: false })
+        .setData(dedupe(c.points)));
+    }
+    curve.timeScale().fitContent();
+    const daily = base(dailyBox);
+    daily.addSeries(L.HistogramSeries, { priceLineVisible: false }).setData(data.daily.map((d) => ({ time: d.date, value: d.net, color: cssVar(d.net >= 0 ? "good" : "bad") })));
+    daily.timeScale().fitContent();
   }
+
+  // Ganho × perda × zero como rosca (SVG) com os números ao lado: a cor nunca é a única informação.
+  function distribution(s) {
+    const parts = [["Ganhos", s.wins || 0, "good"], ["Perdas", s.losses || 0, "bad"], ["Zeradas", s.zeros || 0, "muted"]];
+    const total = parts.reduce((a, p) => a + p[1], 0);
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 42 42"); svg.setAttribute("width", "96"); svg.setAttribute("height", "96");
+    svg.setAttribute("role", "img"); svg.setAttribute("aria-label", parts.map(([l, n]) => `${l} ${n}`).join(", "));
+    let offset = 25;
+    for (const [, n, color] of total ? parts : [["", 1, "grid"]]) {
+      const share = total ? (n / total) * 100 : 100;
+      if (!share) continue;
+      const arc = document.createElementNS(NS, "circle");
+      Object.entries({ cx: 21, cy: 21, r: 15.915, fill: "transparent", stroke: cssVar(color), "stroke-width": 6, "stroke-dasharray": `${share} ${100 - share}`, "stroke-dashoffset": offset })
+        .forEach(([k, v]) => arc.setAttribute(k, v));
+      svg.append(arc);
+      offset -= share;
+    }
+    return h("div", { class: "toolbar section" }, svg, h("div", {},
+      h("div", { class: "label" }, "Distribuição das operações fechadas"),
+      parts.map(([label, n, color]) => h("div", { class: color }, `${label}: ${fmt.int(n)}${total ? ` (${fmt.pct(n / total)})` : ""}`)),
+      h("div", { class: "hint" }, `Sequências: ${s.streaks ? s.streaks.wins : 0} ganhos · ${s.streaks ? s.streaks.losses : 0} perdas seguidas`)));
+  }
+
+  // Lucro × prejuízo por robô: barras do líquido de cada magic do ranking (a largura é só escala de desenho).
+  function contribution(ranking) {
+    if (!ranking.length) return null;
+    const top = Math.max(...ranking.map((r) => Math.abs(r.net || 0)), 1e-9);
+    return h("section", { class: "card section" }, h("h2", {}, "Lucro × prejuízo por robô"),
+      h("div", { class: "contrib" }, ranking.map((r) => h("div", { class: "contrib-row" },
+        h("span", { class: "contrib-label" }, r.label),
+        h("span", { class: "contrib-track" }, h("span", { class: `contrib-bar ${r.net >= 0 ? "pos" : "neg"}`, style: `width:${(Math.abs(r.net || 0) / top) * 50}%` })),
+        h("span", { class: `num ${fmt.signClass(r.net)}` }, fmt.signed(r.net))))));
+  }
+
+  function rankingSection(ranking) {
+    const columns = [
+      { key: "label", label: "Robô / magic", value: (r) => r.label, fixed: true },
+      { key: "origin", label: "Origem", value: (r) => r.origin },
+      { key: "symbols", label: "Ativos", value: (r) => r.symbols.join(", ") },
+      { key: "net", label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net), csv: (r) => r.net },
+      { key: "gross", label: "Bruto", num: true, value: (r) => fmt.signed(r.gross), csv: (r) => r.gross },
+      { key: "costs", label: "Custos", num: true, value: (r) => fmt.num(r.costs), csv: (r) => r.costs },
+      { key: "dd", label: "DD por operação", num: true, value: (r) => fmt.num(r.drawdown_trade_money), csv: (r) => r.drawdown_trade_money },
+      { key: "n", label: "Nº", num: true, value: (r) => fmt.int(r.n), csv: (r) => r.n },
+      { key: "win", label: "Acerto (sobre o total)", num: true, value: (r) => fmt.pct(r.win_rate), csv: (r) => r.win_rate },
+      { key: "pf", label: "Fator de lucro", num: true, value: pfText, csv: (r) => r.profit_factor ?? r.profit_factor_status },
+      { key: "payoff", label: "Payoff", num: true, value: (r) => fmt.num(r.payoff), csv: (r) => r.payoff },
+      { key: "exp", label: "Expectativa", num: true, value: (r) => fmt.signed(r.expectancy), csv: (r) => r.expectancy },
+      { key: "last", label: "Última saída (servidor)", value: (r) => fmt.serverTime(r.last_exit), csv: (r) => fmt.serverTime(r.last_exit) },
+      { key: "sample", label: "Amostra", value: (r) => (r.small_sample ? "insuficiente" : "ok"), cls: (r) => (r.small_sample ? "warn" : "") },
+    ];
+    const holder = h("div");
+    const section = h("section", { class: "card section ranking" });
+    const visible = () => columns.filter((c) => c.fixed || !hidden.has(c.key));
+    const chooser = h("details", { class: "multi" }, h("summary", { class: "btn" }, "Colunas"), h("div", { class: "multi-panel" },
+      h("div", { class: "multi-list" }, columns.filter((c) => !c.fixed).map((c) => h("label", { class: "check" },
+        h("input", { type: "checkbox", checked: !hidden.has(c.key), onchange: (e) => {
+          if (e.target.checked) hidden.delete(c.key); else hidden.add(c.key);
+          localStorage.setItem("mt5p.rankingHidden", JSON.stringify([...hidden]));
+          paint(); } }), c.label)))));
+    const paint = () => clear(holder, table(visible(), ranking));
+    clear(section, h("h2", {}, "Ranking por robô / magic", h("span", { class: "right" }, chooser,
+      h("button", { onclick: () => (document.fullscreenElement ? document.exitFullscreen() : section.requestFullscreen()).catch(() => {}) }, "Tela cheia"),
+      h("button", { onclick: () => downloadCsv("mt5plus-ranking.csv", visible(), ranking) }, "Exportar CSV"))), holder,
+      h("p", { class: "hint" }, "Valores na moeda da conta; acerto em fração no CSV e em % na tela. O CSV leva as colunas visíveis."));
+    paint();
+    return section;
+  }
+
+  function operationsSection(data) {
+    const columns = [
+      { label: "Posição", value: (r) => String(r.position_id) },
+      { label: "Ativo", value: (r) => r.symbol }, { label: "Lado", value: (r) => r.side },
+      { label: "Magic", num: true, value: (r) => String(r.magic) },
+      { label: "Volume", num: true, value: (r) => fmt.num(r.volume), csv: (r) => r.volume },
+      { label: "Entrada (servidor)", value: (r) => fmt.serverTime(r.entry_time, true) },
+      { label: "Saída (servidor)", value: (r) => (r.exit_time ? fmt.serverTime(r.exit_time, true) : "aberta") },
+      { label: "Duração", value: (r) => duration(r.duration_s), csv: (r) => r.duration_s ?? "" },
+      { label: "Bruto", num: true, value: (r) => fmt.signed(r.gross), csv: (r) => r.gross },
+      { label: "Custos", num: true, value: (r) => fmt.num(r.costs), csv: (r) => r.costs },
+      { label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net), csv: (r) => r.net ?? "" },
+      { label: "Deals", value: (r) => r.deals.join(", ") },
+      { label: "Estado", value: (r) => r.status + (r.partial ? " (saída parcial)" : ""), cls: (r) => (r.status === "incompleta" ? "bad" : r.status === "aberta" ? "warn" : "") },
+      { label: "Obs.", wrap: true, value: (r) => [r.reversal ? `reversão (${r.legs} pernas)` : "", ...r.reasons.map((x) => x.message)].filter(Boolean).join("; ") },
+    ];
+    const shown = data.operations.length < data.operations_total ? `${data.operations.length} mais recentes de ${data.operations_total}` : `${data.operations.length}`;
+    return h("section", { class: "card section" }, h("h2", {}, "Operações", h("span", { class: "right" }, h("span", { class: "muted" }, shown),
+      h("button", { onclick: () => downloadCsv("mt5plus-operacoes.csv", columns, data.operations) }, "Exportar CSV"))),
+      table(columns, data.operations, { maxHeight: "520px" }),
+      h("p", { class: "hint" }, "Duração da entrada à última saída, em segundos no CSV. Motivo de saída e MFE/MAE da conta dependem das amostras do coletor (F3/F4)."));
+  }
+
+  clear(body, h("p", { class: "muted" }, "Carregando…"));
   load();
   const off = store.on((_, keys) => { if (keys.includes("period")) load(); });
-  return () => { off(); if (chart) chart.remove(); };
+  return () => { off(); dropCharts(); };
+}
+
+// ---------------------------------------------------------------------------------------------- Livro dos robôs
+const DIMENSIONS = [["day_of_week", "Dia da semana"], ["time_bucket", "Faixa de horário"], ["hour", "Hora"], ["event_impact", "Impacto de notícia"],
+  ["volatility_bucket", "Volatilidade"], ["month", "Mês"], ["week_of_month", "Semana do mês"]];
+const DEFAULT_DIMS = ["day_of_week", "time_bucket", "event_impact", "volatility_bucket"];
+const WEEKDAYS = ["Seg", "Ter", "Qua", "Qui", "Sex"];
+
+const metricsColumns = (first) => [first,
+  { label: "Nº", num: true, value: (r) => fmt.int(r.n) },
+  { label: "Acerto", num: true, value: (r) => fmt.pct(r.win_rate) },
+  { label: "Fator de lucro", num: true, value: pfText },
+  { label: "Expectativa", num: true, value: (r) => fmt.signed(r.expectancy), cls: (r) => fmt.signClass(r.expectancy) },
+  { label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net) },
+  { label: "Queda máx.", num: true, value: (r) => fmt.pct(r.max_drawdown_pct) },
+  { label: "Amostra", value: (r) => (r.small ? "pequena" : "ok"), cls: (r) => (r.small ? "warn" : "") }];
+
+function ledgerTab(root) {
+  const runsBox = h("div");
+  const lensBox = h("div");
+  const runBox = h("div");
+  const calendarBox = h("div");
+  const includeHidden = h("input", { type: "checkbox", "aria-label": "Incluir execuções auxiliares" });
+  const importButton = h("button", { class: "primary", onclick: () => importRuns() }, "Importar backtests gravados");
+  clear(root,
+    h("p", { class: "hint muted" }, "O livro de operações dos backtests (mt5x trades). Cada número é o da CLI; nada aqui roda backtest novo, só lê o que está gravado (a comparação de modos re-simula um run já gravado, sem gravar)."),
+    h("section", { class: "card" }, h("h2", {}, "Livro de operações"),
+      h("div", { class: "toolbar" }, importButton, h("label", { class: "check" }, includeHidden, "incluir execuções auxiliares (bateria, paridade)"),
+        h("span", { class: "hint" }, "Aditivo: run já no livro fica como está (mt5x trades import).")), runsBox),
+    h("div", { class: "section" }, lensBox),
+    h("div", { class: "section" }, runBox),
+    h("div", { class: "section" }, calendarBox));
+
+  let runs = { runs: [], robots: [], symbols: [] };
+  let modes = [];
+  async function loadRuns() {
+    try { runs = await api("/api/trades/runs"); } catch (error) { clear(runsBox, errorBox(error)); return; }
+    clear(runsBox, table([
+      { label: "Run", value: (r) => r.run_id.slice(0, 12) }, { label: "Robô", value: (r) => r.robot_key }, { label: "Ativo", value: (r) => r.symbol },
+      { label: "TF", value: (r) => r.timeframe }, { label: "Fonte", value: (r) => r.source }, { label: "Operações", num: true, value: (r) => fmt.int(r.trades) },
+      { label: "Completude", value: (r) => r.completeness, cls: (r) => (r.completeness === "partial" ? "warn" : "") }], runs.runs,
+      { empty: "Livro vazio. Importe os backtests gravados ou rode um backtest em Backtests.", maxHeight: "260px" }),
+      h("p", { class: "hint" }, `${runs.runs.length} run(s) no livro.`));
+    drawLens();
+    drawRun();
+  }
+
+  async function importRuns() {
+    importButton.disabled = true;
+    try {
+      const done = await api("/api/trades/import", { method: "POST", body: { include_hidden: includeHidden.checked } });
+      toast(`${done.runs} run(s) importado(s), ${done.trades} operação(ões); ${done.skipped} já estavam no livro ou são auxiliares.`);
+      await loadRuns();
+    } catch (error) { toast(error.message, "bad"); }
+    importButton.disabled = false;
+  }
+
+  // Relatório, insights e simulação de regras por lente (robô ou ativo).
+  function drawLens() {
+    const kind = h("select", { "aria-label": "Lente" }, h("option", { value: "robot" }, "Robô"), h("option", { value: "symbol" }, "Ativo"));
+    const target = h("select", { "aria-label": "Robô ou ativo da lente" });
+    const fill = () => clear(target, (kind.value === "robot" ? runs.robots : runs.symbols).map((x) => h("option", { value: x }, x)));
+    kind.addEventListener("change", fill);
+    fill();
+    const dims = DIMENSIONS.map(([key, label]) => [key, h("input", { type: "checkbox", checked: DEFAULT_DIMS.includes(key) }), label]);
+    const save = h("input", { type: "checkbox" });
+    const days = WEEKDAYS.map((label, i) => [i, h("input", { type: "checkbox" }), label]);
+    const hours = h("input", { type: "text", placeholder: "HH:MM-HH:MM", size: 12, "aria-label": "Janela de horário" });
+    const noNews = h("input", { type: "checkbox" });
+    const noVol = h("input", { type: "checkbox" });
+    const exportProposal = h("input", { type: "checkbox" });
+    const out = h("div");
+    const status = h("p", { class: "hint muted", role: "status" });
+    const buttons = [];
+    const lens = () => ({ [kind.value]: target.value });
+    const run = async (path, body, drawResult) => {
+      if (!target.value) { toast("Escolha um robô ou ativo do livro.", "warn"); return; }
+      buttons.forEach((b) => { b.disabled = true; });
+      status.textContent = "Calculando sobre o livro…";
+      clear(out);
+      try { drawResult(await api(path, { method: "POST", body })); status.textContent = ""; } catch (error) { status.textContent = ""; clear(out, errorBox(error)); }
+      buttons.forEach((b) => { b.disabled = false; });
+    };
+    buttons.push(
+      h("button", { class: "primary", onclick: () => run("/api/trades/report", { ...lens(), by: dims.filter(([, box]) => box.checked).map(([k]) => k).join(",") || DEFAULT_DIMS.join(",") }, drawReport) }, "Relatório"),
+      h("button", { onclick: () => run("/api/trades/insights", { ...lens(), save: save.checked }, drawInsights) }, "Procurar insights"),
+      h("button", { onclick: () => run("/api/trades/simulate", { ...lens(), exclude_days: days.filter(([, box]) => box.checked).map(([i]) => i),
+        window: hours.value.trim() || null, no_news: noNews.checked, no_high_vol: noVol.checked, export: exportProposal.checked }, drawSimulation) }, "Simular regras"));
+    clear(lensBox, h("section", { class: "card" }, h("h2", {}, "Relatório, insights e regras por lente"),
+      h("p", { class: "hint" }, "O mesmo de mt5x trades report | insights | simulate --robot | --symbol."),
+      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Lente", kind, target), ...buttons),
+      h("div", { class: "toolbar" }, h("span", { class: "label" }, "Dimensões do relatório:"), dims.map(([, box, label]) => h("label", { class: "check" }, box, label))),
+      h("div", { class: "toolbar" }, h("label", { class: "check" }, save, "gravar os insights (--save)")),
+      h("div", { class: "toolbar" }, h("span", { class: "label" }, "Regras da simulação:"), h("span", {}, "não operar"), days.map(([, box, label]) => h("label", { class: "check" }, box, label)),
+        h("label", { class: "chip" }, "só entre", hours), h("label", { class: "check" }, noNews, "sem notícia de impacto alto"), h("label", { class: "check" }, noVol, "sem volatilidade alta"),
+        h("label", { class: "check" }, exportProposal, "gravar a proposta em exports/propostas (--export)")),
+      status, out));
+
+    function drawReport(r) {
+      const t = r.total;
+      const byRobot = r.scope.startsWith("robot:");
+      clear(out, h("div", { class: "grid cards section" },
+        metric("Operações", fmt.int(t.n), r.scope), metric("Acerto", fmt.pct(t.win_rate)), metric("Fator de lucro", pfText(t)),
+        metric("Expectativa", fmt.signed(t.expectancy), `intervalo de 90%: ${fmt.signed(t.ci_low)} a ${fmt.signed(t.ci_high)}`, fmt.signClass(t.expectancy)),
+        metric("Líquido", fmt.signed(t.net), "", fmt.signClass(t.net)), metric("Queda máxima", fmt.pct(t.max_drawdown_pct), "sobre o capital inicial de referência", t.max_drawdown_pct ? "bad" : "")),
+      h("div", { class: "notice" }, r.context_text.map((line) => h("p", {}, line))),
+      h("h3", {}, byRobot ? "Por ativo" : "Por robô"),
+      table(metricsColumns(byRobot ? { label: "Ativo · TF", value: (x) => `${x.symbol} ${x.timeframe}` } : { label: "Robô", value: (x) => x.robot_key }), r.lens),
+      Object.entries(r.by).map(([dim, rows]) => [h("h3", {}, (DIMENSIONS.find(([k]) => k === dim) || [dim, dim])[1]),
+        table(metricsColumns({ label: "Grupo", value: (x) => String(x[dim]) }), rows, { maxHeight: "320px" })]));
+    }
+    function drawInsights(r) {
+      clear(out, h("p", { class: "hint" }, `${r.scope}: só valem os confirmados na reserva final; o resto é hipótese.`),
+        table([{ label: "Estado", value: (x) => x.state, cls: (x) => (x.state === "validado" ? "good" : "muted") }, { label: "Insight", wrap: true, value: (x) => x.text }],
+          r.insights, { empty: "Nenhum grupo com operações suficientes para testar." }));
+    }
+    function drawSimulation(r) {
+      const e = r.evaluation;
+      const cols = [{ label: "Parte", value: (x) => x.label },
+        { label: "Nº antes → depois", num: true, value: (x) => `${fmt.int(x.before.n)} → ${fmt.int(x.after.n)}` },
+        { label: "Expectativa", num: true, value: (x) => `${fmt.signed(x.before.expectancy)} → ${fmt.signed(x.after.expectancy)}` },
+        { label: "Fator de lucro", num: true, value: (x) => `${pfText(x.before)} → ${pfText(x.after)}` },
+        { label: "Queda", num: true, value: (x) => `${fmt.pct(x.before.max_drawdown_pct)} → ${fmt.pct(x.after.max_drawdown_pct)}` }];
+      clear(out, h("p", {}, `${r.scope}: ${(e.rules || []).join("; ")}`),
+        table(cols, [{ label: "Procura", ...e.search }, { label: "Reserva final", ...e.holdout }]),
+        h("p", { class: e.weak ? "warn" : "" }, `Provas do walk-forward: melhorou em ${e.folds_improved} de ${e.folds.length}. ${e.note}`),
+        r.proposal ? h("p", { class: "notice" }, `Proposta gravada em ${r.proposal} (para virar preset passa por validate, bateria e paridade).`) : null);
+    }
+  }
+
+  // Um run: trajetória (trades trajectory) e modos de execução (trades compare).
+  function drawRun() {
+    const pick = h("select", { "aria-label": "Run do livro" }, runs.runs.map((r) => h("option", { value: r.run_id }, `${r.run_id.slice(0, 12)} · ${r.robot_key} · ${r.symbol} ${r.timeframe} (${r.trades})`)));
+    const unit = h("select", { "aria-label": "Unidade" }, [["money", "moeda"], ["price", "preço"], ["points", "pontos"], ["R", "R"]].map(([v, l]) => h("option", { value: v }, l)));
+    const thresholds = h("input", { type: "text", placeholder: "limiares: 100,-50", size: 16, "aria-label": "Limiares" });
+    const asOf = h("input", { type: "text", placeholder: "corte (abertas)", size: 18, "aria-label": "Corte" });
+    const preset = h("input", { type: "text", placeholder: "preset (martingale)", size: 18, "aria-label": "Preset" });
+    const modeBoxes = modes.map((m) => [m.key, h("input", { type: "checkbox", checked: m.exit }), `${m.name}${m.sequence ? " (estudo)" : ""}`]);
+    const out = h("div");
+    const status = h("p", { class: "hint muted", role: "status" });
+    const numbers = (text) => text.split(",").map((x) => x.trim()).filter(Boolean).map(Number);
+    const go = async (path, body, drawResult) => {
+      if (!pick.value) { toast("O livro não tem runs.", "warn"); return; }
+      status.textContent = "Lendo o run…";
+      clear(out);
+      try { drawResult(await api(path, { method: "POST", body })); status.textContent = ""; } catch (error) { status.textContent = ""; clear(out, errorBox(error)); }
+    };
+    clear(runBox, h("section", { class: "card" }, h("h2", {}, "Run: trajetória e modos de execução"),
+      h("p", { class: "hint" }, "O mesmo de mt5x trades trajectory --run e mt5x trades compare --run. A comparação re-simula o run gravado sobre as mesmas entradas, sem gravar."),
+      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Run", pick)),
+      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Unidade", unit), thresholds, asOf,
+        h("button", { onclick: () => go("/api/trades/trajectory", { run: pick.value, unit: unit.value, thresholds: numbers(thresholds.value), as_of: asOf.value.trim() || null }, drawTrajectory) }, "Trajetória")),
+      h("div", { class: "toolbar" }, modeBoxes.map(([, box, label]) => h("label", { class: "check" }, box, label)), preset,
+        h("button", { onclick: () => go("/api/trades/compare", { run: pick.value, modes: modeBoxes.filter(([, box]) => box.checked).map(([k]) => k), preset: preset.value.trim() || null }, drawCompare) }, "Comparar modos")),
+      status, out));
+
+    function drawTrajectory(t) {
+      const reason = { no_trades: "Nenhuma operação no ledger para esse run.", missing_producer_observations: "Run sem observações do produtor: refaça a execução para consultar caixa por ciclo; preço pode ser consultado separadamente." }[t.reason];
+      const blob = new Blob([JSON.stringify(t, null, 1)], { type: "application/json" });
+      clear(out, h("div", { class: "seal" }, h("span", {}, `estado ${t.status}`), h("span", {}, `${t.units.length} unidade(s) de ${t.n_ledger} no livro`),
+        h("span", {}, `base ${t.data_basis}`), h("span", {}, `unidade ${t.unit}`), h("a", { class: "btn", href: URL.createObjectURL(blob), download: `trajetoria_${t.run_id.slice(0, 12)}.json` }, "Baixar JSON")),
+        reason ? h("p", { class: "notice" }, reason) : null,
+        table([{ label: "Seq", num: true, value: (u) => String(u.identity ? u.identity.seq : "—") }, { label: "Estado", value: (u) => u.status },
+          { label: "Idade (min)", num: true, value: (u) => fmt.num(u.age_min, 0) }, { label: "Resultado final", num: true, value: (u) => fmt.signed(u.final_net_pnl), cls: (u) => fmt.signClass(u.final_net_pnl) },
+          { label: "MFE", num: true, value: (u) => fmt.num(u.mfe_observed) }, { label: "MAE", num: true, value: (u) => fmt.num(u.mae_observed) },
+          { label: "Censurada", value: (u) => (u.right_censored ? "sim" : "não") },
+          { label: "Limitações", wrap: true, value: (u) => (u.limitations || []).join(", ") }], t.units, { maxHeight: "360px", empty: "Sem unidades." }),
+        h("p", { class: "hint" }, `Relógio: ${t.clock_qualification}; cruzamento absoluto ${t.absolute_crossing.state} (${t.absolute_crossing.reason}).`));
+    }
+    function drawCompare(c) {
+      const items = Object.values(c.modes);
+      clear(out, table(metricsColumns({ label: "Modo", value: (x) => x.name + (x.study_only ? " (só estudo)" : "") }),
+        items.map((m) => ({ name: m.name, study_only: m.study_only, ...m.metrics }))),
+        items.some((m) => (m.safety_notes || []).length)
+          ? h("ul", { class: "notice warn" }, items.flatMap((m) => (m.safety_notes || []).map((n) => h("li", {}, `${m.name}: ${n}`)))) : null);
+    }
+  }
+
+  async function loadCalendar() {
+    let s;
+    try { s = await api("/api/trades/calendar"); } catch (error) { clear(calendarBox, errorBox(error)); return; }
+    const rows = Object.entries(s.sources).map(([source, x]) => ({ source, ...x }));
+    const importFrom = async (source, button) => {
+      button.disabled = true;
+      try { const r = await api("/api/trades/calendar/import", { method: "POST", body: { source } }); toast(`${r.events} evento(s) importado(s) da fonte ${r.source}.`); loadCalendar(); }
+      catch (error) { toast(error.message, "bad"); button.disabled = false; }
+    };
+    const csv = h("button", { onclick: () => importFrom("csv", csv) }, "Importar CSV de eventos");
+    const mt5 = h("button", { onclick: () => importFrom("mt5", mt5) }, "Importar exportação do MT5");
+    clear(calendarBox, h("section", { class: "card" }, h("h2", {}, "Calendário econômico do livro"),
+      h("p", { class: "hint" }, "O de mt5x trades calendar status | import: as notícias que o relatório usa em “Impacto de notícia”. A importação lê o arquivo padrão ([SCREENER] events_file, ou a exportação mais recente do MT5 em Common\\Files). Instalar o script e pedir a exportação ao terminal seguem na CLI (trades calendar install | export)."),
+      h("div", { class: "toolbar" }, csv, mt5),
+      table([{ label: "Fonte", value: (x) => x.source }, { label: "Eventos", num: true, value: (x) => fmt.int(x.events) },
+        { label: "De", value: (x) => fmt.isoDate(x.first) }, { label: "Até", value: (x) => fmt.isoDate(x.last) },
+        { label: "Impacto alto", num: true, value: (x) => fmt.int(x.high_impact) }], rows, { empty: "Calendário vazio." }),
+      h("p", { class: "hint" }, `Unido: ${s.merged_events} evento(s) depois de juntar as fontes.`)));
+  }
+
+  api("/api/trades/modes").then((m) => { modes = m.modes; drawRun(); }).catch(() => {});
+  loadRuns();
+  loadCalendar();
+  return null;
 }

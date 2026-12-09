@@ -1635,3 +1635,116 @@ def test_operate_day_history_uses_the_server_day_and_the_performance_projection(
     assert shown["account"] == {"login": 42, "server": "QA-Demo"} and shown["day_start"] == start
     assert [o["position_id"] for o in shown["operations"]] == [12, 11] and shown["operations"][1] == json.loads(json.dumps(ops[11]))
     assert shown["totals"] == {"operations": 2, "closed": 1, "open": 1, "net": ops[11]["net"]} and shown["clock_note"] is None
+
+
+def test_performance_filters_curves_by_magic_daily_and_cards_follow_the_projection(env):
+    """Performance da conta: origem manual × automático, ativos, curvas por magic que somam a consolidada, resultado
+    diário do Calendário no mesmo recorte e os cartões (melhor/pior, hoje, drawdown atual)."""
+    from mt5_extracao.api import operate_view
+    from mt5_extracao.collector import account_facts, projection
+    client, ctx = env()
+    start, _ = operate_view.server_day_start(ctx.config)
+
+    def pair(ticket, position, magic, symbol, entry_at, exit_at, profit):
+        common = {"magic": magic, "position_id": position, "reason": 0, "volume": 1.0, "price": 100.0, "swap": 0.0,
+                  "fee": 0.0, "symbol": symbol, "comment": "", "external_id": ""}
+        return [{**common, "ticket": ticket, "order": ticket + 1000, "time": entry_at, "time_msc": entry_at * 1000,
+                 "type": 0, "entry": 0, "commission": -1.0, "profit": 0.0},
+                {**common, "ticket": ticket + 1, "order": ticket + 1001, "time": exit_at, "time_msc": exit_at * 1000,
+                 "type": 1, "entry": 1, "commission": -1.0, "profit": profit}]
+    day = 86400
+    rows = (pair(10, 1, 0, "X", start - 3 * day, start - 3 * day + 600, 50.0)
+            + pair(20, 2, 111, "X", start - 2 * day, start - 2 * day + 600, -80.0)
+            + pair(30, 3, 222, "Y", start - 2 * day + 900, start - 2 * day + 1200, 30.0)
+            + pair(40, 4, 111, "Y", start - day, start - day + 600, 120.0)
+            + pair(50, 5, 0, "X", start + 60, start + 600, -20.0))
+    assert account_facts.ingest_deals(ctx.db.engine, 7, "QA-Demo", rows) == len(rows)
+    ops = projection.operations(account_facts.load_deals(ctx.db.engine, 7, "QA-Demo"))
+    data = client.get("/api/performance").json()
+    assert data["summary"]["n"] == 5 and data["magics"] == [0, 111, 222] and data["symbols"] == ["X", "Y"]
+    # MP-PERF-02: a consolidada é a soma das curvas por magic em cada saída.
+    latest, consolidated = {}, data["curve"]
+    events = sorted(((p["time"], p["position_id"], c["magic"], p["value"]) for c in data["curves_by_magic"]
+                     for p in c["points"]), key=lambda e: [x["position_id"] for x in consolidated].index(e[1]))
+    for (at, position, magic, value), point in zip(events, consolidated):
+        latest[magic] = value
+        assert point["position_id"] == position and sum(latest.values()) == pytest.approx(point["value"])
+    assert data["daily"] == json.loads(json.dumps(projection.calendar(ops)["days"]))
+    assert [d["net"] for d in data["daily"]] == pytest.approx([48.0, -54.0, 118.0, -22.0])
+    cards = data["cards"]
+    assert cards["best"]["magic"] == 111 and cards["worst"]["magic"] == 0 and cards["open"] == 0
+    assert cards["today"] == {"date": projection.server_date(start), "net": pytest.approx(-22.0), "n": 1}
+    assert cards["drawdown_current_money"] == pytest.approx(22.0) == data["summary"]["drawdown_current_money"]
+    assert all(o["duration_s"] in (600, 300, 540) for o in data["operations"])
+    # MP-PERF-09: manual × automático por magic; e o filtro de ativos.
+    manual = client.get("/api/performance?origin=manual").json()
+    assert {r["magic"] for r in manual["ranking"]} == {0} and manual["summary"]["net"] == pytest.approx(48.0 - 22.0)
+    auto = client.get("/api/performance", params={"origin": "automático"}).json()
+    assert {r["magic"] for r in auto["ranking"]} == {111, 222} and auto["filters"]["origin"] == "automático"
+    only_y = client.get("/api/performance?symbol=Y").json()
+    assert {o["symbol"] for o in only_y["operations"]} == {"Y"} and only_y["filters"]["symbol"] == ["Y"]
+    assert client.get("/api/performance?origin=terceiros").status_code == 400
+
+
+def test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli(env, tmp_path, capsys):
+    """Performance › Livro dos robôs: os mesmos dados de `mt5x trades import|runs|trajectory|report|insights|simulate|
+    compare` e `trades calendar status|import`, com uma análise por vez."""
+    from mt5_extracao import robots
+    from mt5_extracao.api import trades_view
+    from mt5_extracao.robots import backtest
+    events = tmp_path / "eventos.csv"
+    events.write_text("time,symbol,impact,name\n2025-01-06 10:00,USD,high,Payroll\n2025-01-07 11:00,BRL,low,IPCA\n")
+    config_path = tmp_path / "config.ini"
+    config_path.write_text(config_path.read_text() + f"[SCREENER]\nevents_file = {events}\n")
+    client, ctx = env()
+    config = ["--config", str(config_path)]
+    robot = next(r for r in robots.load_catalog(None, ctx.db) if r.key == "python:donchian")
+    run = backtest.run_python(ctx.db, None, robot, "X", "M5")
+    assert run["metrics"]["trades"] > 0
+    runs = client.get("/api/trades/runs").json()
+    assert runs["runs"] == _cli_json(capsys, *config, "trades", "runs")["data"]["runs"]
+    assert runs["robots"] == ["python:donchian"] and runs["symbols"] == ["X"]
+    imported = client.post("/api/trades/import", json={}).json()
+    again = _cli_json(capsys, *config, "trades", "import")["data"]
+    assert again["runs"] == 0 and again["skipped"] == imported["runs"] + imported["skipped"]
+    lens = {"robot": "python:donchian"}
+    shown = client.post("/api/trades/report", json=lens).json()
+    capsys.readouterr()
+    from mt5_extracao import cli
+    cli.main([*config, "trades", "report", "--robot", "python:donchian"])
+    printed = capsys.readouterr().out
+    assert all(line in printed for line in shown.pop("context_text")), (printed, shown["context_text"])   # as da CLI
+    assert shown == _cli_json(capsys, *config, "trades", "report", "--robot", "python:donchian")["data"]
+    by_symbol = client.post("/api/trades/report", json={"symbol": "X", "by": "hour"}).json()
+    by_symbol.pop("context_text")
+    assert by_symbol == _cli_json(capsys, *config, "trades", "report", "--symbol", "X", "--by", "hour")["data"]
+    assert client.post("/api/trades/insights", json=lens).json() == \
+        _cli_json(capsys, *config, "trades", "insights", "--robot", "python:donchian")["data"]
+    simulated = client.post("/api/trades/simulate", json={**lens, "exclude_days": [4], "no_news": True}).json()
+    assert simulated == _cli_json(capsys, *config, "trades", "simulate", "--robot", "python:donchian",
+                                  "--exclude-days", "4", "--no-news")["data"]
+    assert simulated["proposal"] is None and [r["tipo"] for r in simulated["rules"]] == ["excluir_dia", "excluir_noticia"]
+    compared = client.post("/api/trades/compare", json={"run": run["run_id"], "modes": ["ponto_fixo", "trailing_atr"]}).json()
+    assert compared == _cli_json(capsys, *config, "trades", "compare", "--run", run["run_id"], "--modes",
+                                 "ponto_fixo,trailing_atr")["data"]
+    assert compared["modes"]["ponto_fixo"]["metrics"]["net"] == pytest.approx(run["metrics"]["net_profit"])
+    path = client.post("/api/trades/trajectory", json={"run": run["run_id"]}).json()
+    assert path == _cli_json(capsys, *config, "trades", "trajectory", "--run", run["run_id"])["data"]["trajectory"]
+    assert {m["key"] for m in client.get("/api/trades/modes").json()["modes"]} >= {"ponto_fixo", "trailing_atr"}
+    # Calendário econômico: só os caminhos padrão; status igual ao da CLI.
+    assert client.post("/api/trades/calendar/import", json={"source": "csv"}).json() == {"source": "csv", "events": 2}
+    status = client.get("/api/trades/calendar").json()
+    cli_status = _cli_json(capsys, *config, "trades", "calendar", "status")["data"]
+    assert status == {"sources": cli_status["sources"], "merged_events": cli_status["merged_events"]}
+    assert status["sources"]["csv"]["events"] == 2 and status["sources"]["csv"]["high_impact"] == 1
+    # Recusas: lente ausente ou dupla, modo inexistente, run fora do livro, fonte desconhecida e análise simultânea.
+    assert client.post("/api/trades/report", json={}).status_code == 400
+    assert client.post("/api/trades/report", json={"robot": "python:donchian", "symbol": "X"}).status_code == 400
+    assert client.post("/api/trades/report", json={"robot": "python:nao_existe"}).status_code == 400
+    assert client.post("/api/trades/simulate", json=lens).status_code == 400                      # sem regra
+    assert client.post("/api/trades/compare", json={"run": "nao_existe"}).status_code == 400
+    assert client.post("/api/trades/compare", json={"run": run["run_id"], "modes": ["martingale"]}).status_code == 400
+    assert client.post("/api/trades/calendar/import", json={"source": "planilha"}).status_code == 400
+    with trades_view._RUNNING:
+        busy = client.post("/api/trades/report", json=lens)
+    assert busy.status_code == 409 and busy.json()["state"] == "livro_ocupado"

@@ -229,21 +229,16 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     @app.get("/api/performance")
     def performance(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
-                    days: int = Query(0, ge=0, le=36500), magic: str = Query("", max_length=400)):
+                    days: int = Query(0, ge=0, le=36500), magic: str = Query("", max_length=400),
+                    symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20)):
         facts = _facts_for(ctx, login, server)
         if "error" in facts:
             return facts
-        from mt5_extracao.collector import projection
-        ops = projection.operations(facts["deals"])
-        start = int(time.time()) - days * 86400 if days else None
-        magics = {int(m) for m in magic.split(",") if m.strip().lstrip("-").isdigit()} or None
-        data = projection.performance(ops, start=start, magics=magics)
-        data["operations"] = data["operations"][:500]
-        data.update({"account": facts["account"], "deals": len(facts["deals"]),
-                     "cash_flows": projection.cash_flows(facts["deals"])[-50:],
-                     "filters": {"days": days, "magic": sorted(magics) if magics else []},
-                     "magics": sorted({o["magic"] for o in ops})})
-        return data
+        from . import performance_view
+        try:
+            return performance_view.performance(ctx.config, facts, days, magic, symbol, origin)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
 
     @app.get("/api/operate/history")
     def operate_history(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128)):
@@ -1067,13 +1062,14 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.post("/api/resources/restore-backup")
     async def resources_restore_backup(request: Request):
         body = await _body(request) or {}
-        from . import activity_view, backtests_view, campaigns, data_tools, experiments, patterns, robots_view
+        from . import activity_view, backtests_view, campaigns, data_tools, experiments, patterns, robots_view, trades_view
         busy = [j for j in activity_view.jobs(_job_registries()) if j["active"]]
         # Trabalhos síncronos (backtest, resample, prévia, avaliação) seguram um lock do módulo enquanto rodam.
         busy += [name for name, lock in (("backtest de estratégia", backtests_view._RUNNING), ("backtest de robô", robots_view._RUNNING),
                                          ("resample", data_tools._RESAMPLING), ("prévia de campanha", campaigns._PREVIEW),
                                          ("avaliação de experimento", experiments._EVALUATING),
-                                         ("avaliação de padrão", patterns._EVALUATING)) if lock.locked()]
+                                         ("avaliação de padrão", patterns._EVALUATING),
+                                         ("livro de operações", trades_view._RUNNING)) if lock.locked()]
         if busy:                                   # o serviço exige extrações e backtests parados
             return JSONResponse({"ok": False, "state": "trabalho_em_andamento",
                                  "message": f"Há {len(busy)} trabalho(s) em andamento (veja Atividade); pare-os antes de "
@@ -1202,6 +1198,72 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Lote não encontrado."},
                                 status_code=404)
         return backtests_mod.BacktestBatches.public(job)
+
+    # --- Performance · livro de operações dos robôs (mt5x trades) ----------------------------------------------
+    from . import trades_view as trades_mod
+
+    def _object(body):
+        return body if isinstance(body, dict) else {}
+
+    @app.get("/api/trades/runs")
+    def trades_runs():
+        return _preset_call(lambda config, db: trades_mod.runs(db))
+
+    @app.get("/api/trades/modes")
+    def trades_modes():
+        return trades_mod.modes()
+
+    @app.post("/api/trades/import")
+    async def trades_import(request: Request):
+        body = _object(await _body(request))
+        result = await run_in_threadpool(_preset_call, lambda config, db: trades_mod.import_runs(db, body))
+        if isinstance(result, dict):
+            ctx.events.add("livro de operações", f"{result['runs']} run(s) importado(s), {result['trades']} operação(ões); "
+                                                 f"{result['skipped']} já estavam no livro ou são auxiliares.")
+        return result
+
+    @app.post("/api/trades/trajectory")
+    async def trades_trajectory(request: Request):
+        body = _object(await _body(request))
+        return await run_in_threadpool(_preset_call, trades_mod.trajectory, body)
+
+    @app.post("/api/trades/report")
+    async def trades_report(request: Request):
+        body = _object(await _body(request))
+        return await run_in_threadpool(_preset_call, trades_mod.report, body)
+
+    @app.post("/api/trades/insights")
+    async def trades_insights(request: Request):
+        body = _object(await _body(request))
+        result = await run_in_threadpool(_preset_call, trades_mod.insights, body)
+        if isinstance(result, dict) and body.get("save") is True:
+            ctx.events.add("livro de operações", f"Insights de {result['scope']} gravados ({len(result['insights'])}).")
+        return result
+
+    @app.post("/api/trades/simulate")
+    async def trades_simulate(request: Request):
+        body = _object(await _body(request))
+        result = await run_in_threadpool(_preset_call, trades_mod.simulate, body)
+        if isinstance(result, dict) and result.get("proposal"):
+            ctx.events.add("livro de operações", f"Proposta de regras de {result['scope']} gravada em {result['proposal']}.")
+        return result
+
+    @app.post("/api/trades/compare")
+    async def trades_compare(request: Request):
+        body = _object(await _body(request))
+        return await run_in_threadpool(_preset_call, trades_mod.compare, body)
+
+    @app.get("/api/trades/calendar")
+    def trades_calendar_status():
+        return _preset_call(lambda config, db: trades_mod.calendar_status(db))
+
+    @app.post("/api/trades/calendar/import")
+    async def trades_calendar_import(request: Request):
+        body = _object(await _body(request))
+        result = await run_in_threadpool(_preset_call, trades_mod.calendar_import, body)
+        if isinstance(result, dict):
+            ctx.events.add("calendário econômico", f"{result['events']} evento(s) importado(s) da fonte {result['source']}.")
+        return result
 
     # --- Atividade: fila de trabalhos, mt5x status, mt5x audit e mt5x commands -----------------------------------
     from . import activity_view as activity_mod
