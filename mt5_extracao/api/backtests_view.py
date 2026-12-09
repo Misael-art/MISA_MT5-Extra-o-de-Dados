@@ -1,0 +1,266 @@
+"""Backtests no MT5 Plus (§11.7, MP-PAR-04): estratégias, backtest de estratégia e lote robôs × ativos × TFs.
+
+Estratégias é ``mt5x strategies`` (``strategies.REGISTRY`` e ``AVOID``). Backtest de estratégia é
+``mt5x backtest --symbol --tf --strategy [--param] [--from] [--to] [--trades-out]`` (``strategies.backtester.run_backtest``),
+com o mesmo objeto ``data`` e o CSV das operações idêntico ao de ``--trades-out``. O lote é o diálogo "Iniciar backtest"
+do Tk e a ação Backtest do painel: ``mt5x robots backtest <r1,r2> --symbols --tfs [--from] [--to] [--resume]``
+(``robots.backtest.run_batch``, com orçamento e checkpoint), um lote por vez e cancelável entre testes. Robôs MQL5
+rodam no Strategy Tester, que segue no MT5 Extração. Nada aqui envia ordem.
+"""
+import logging
+import secrets
+import threading
+import time
+from typing import Optional
+
+from .studies import StudyError
+
+log = logging.getLogger(__name__)
+MAX_JOBS = 20
+MAX_BATCH = 200                 # combinações por lote pedidas pela tela (a CLI aceita mais)
+_RUNNING = threading.Lock()
+
+
+def _jsonable(value):
+    from mt5_extracao.cli import _jsonable as convert
+    return convert(value)
+
+
+def _cli():
+    from mt5_extracao import cli
+    return cli
+
+
+def _refuse(error: ValueError, state: str = "parametro_invalido", status: int = 400):
+    return StudyError(state, str(error), status)
+
+
+def strategies() -> dict:
+    """``mt5x strategies``: as estratégias com regime, acerto típico, risco:retorno, TFs, mercados e o que evitar."""
+    from mt5_extracao.strategies import AVOID, REGISTRY
+    items = []
+    for key, cls in REGISTRY.items():
+        i = cls.info
+        items.append({"key": key, "name": i.name, "regime": i.regime, "win_rate": i.win_rate,
+                      "reward_risk": i.reward_risk, "complexity": i.complexity, "timeframes": list(i.timeframes),
+                      "markets": i.markets, "summary": i.summary, "params": dict(cls.default_params)})
+    return {"items": items, "avoid": [{"name": n, "why": w} for n, w in AVOID],
+            "warning": "Backtest não garante resultado futuro. Veja docs/estrategias.md."}
+
+
+def options(config, db) -> dict:
+    """Séries da base (ativo × TF), robôs do catálogo e os TFs principais, para montar os formulários."""
+    from mt5_extracao import timeframes
+    from mt5_extracao.robots import catalog
+    names = {tf.label: tf.name for tf in timeframes.Timeframe}
+    series = [{"symbol": s["symbol"], "timeframe": names.get(s["timeframe"], s["timeframe"]), "rows": s["rows"]}
+              for s in db.data_inventory()]
+    robots = [{"key": r.key, "name": r.name, "kind": r.kind, "python": r.kind == catalog.PYTHON}
+              for r in catalog.load_catalog(config, db)]
+    return {"series": series, "robots": robots, "timeframes": [t.name for t in timeframes.MAIN]}
+
+
+def _params(raw) -> dict:
+    if raw in (None, ""):
+        return {}
+    if not isinstance(raw, dict):
+        raise StudyError("parametro_invalido", "params deve ser um objeto nome → valor.", 400)
+    try:                                                    # mesma leitura de --param nome=valor
+        return _cli()._parse_params([f"{k}={v}" for k, v in raw.items() if str(v).strip() != ""])
+    except ValueError as error:
+        raise _refuse(error)
+
+
+def _dates(body):
+    cli = _cli()
+    try:
+        start = cli._parse_date(str(body["date_from"])) if body.get("date_from") else None
+        end = cli._parse_date(str(body["date_to"]), end_of_day=True) if body.get("date_to") else None
+    except ValueError as error:
+        raise _refuse(error)
+    return start, end
+
+
+def _tf(text):
+    try:
+        return _cli()._parse_tf(str(text or ""))
+    except ValueError as error:
+        raise _refuse(error)
+
+
+def strategy_backtest(config, db, body) -> dict:
+    """``mt5x --json backtest`` (data), mais curva, operações e o CSV de ``--trades-out``."""
+    from mt5_extracao.strategies import get_strategy, research, specs
+    from mt5_extracao.strategies.backtester import run_backtest
+    body = body if isinstance(body, dict) else {}
+    symbol = str(body.get("symbol") or "").strip()
+    if not symbol:
+        raise StudyError("parametro_invalido", "Escolha o ativo.", 400)
+    tf = _tf(body.get("timeframe"))
+    try:
+        strategy = get_strategy(str(body.get("strategy") or ""), **_params(body.get("params")))
+    except ValueError as error:
+        raise _refuse(error)
+    start, end = _dates(body)
+    if not _RUNNING.acquire(blocking=False):
+        raise StudyError("backtest_em_andamento", "Já há um backtest de estratégia em andamento; aguarde.", 409)
+    try:
+        df = db.load_ohlcv(symbol, tf.label, start, end)
+        if df.empty:
+            raise StudyError("sem_dados", research.missing_message([symbol], tf), 404)
+        spec = specs.load_spec(db, symbol)
+        result = run_backtest(df, strategy, spec, research.backtest_config(config))
+    except StudyError:
+        raise
+    except ValueError as error:
+        raise _refuse(error, "recusado_pelo_backtest")
+    finally:
+        _RUNNING.release()
+    m = result.metrics
+    data = _jsonable(dict(symbol=symbol, timeframe=tf.name, strategy=strategy.key, params=strategy.params, bars=len(df),
+                          data_start=df["time"].iloc[0], data_end=df["time"].iloc[-1], metrics=m, spec_known=spec.known,
+                          real_spread=bool(spec.spread_by_hour), skipped_min_lot=result.skipped_min_lot))
+    notes = []
+    if not spec.known:
+        notes.append("Especificação ausente: valores em dinheiro e lotes são aproximados. Rode 'mt5x specs'.")
+    elif not spec.spread_by_hour:
+        notes.append("Custo otimista: o spread usado é o das barras, o menor de cada período. Meça o real com "
+                     f"'mt5x ticks --symbols {symbol}' e 'mt5x specs --symbols {symbol} --calibrate'.")
+    if result.skipped_min_lot:
+        notes.append(f"{result.skipped_min_lot} sinal(is) ignorado(s): lote para o risco configurado abaixo do mínimo.")
+    notes.append("Um backtest isolado não valida a estratégia: use Validar (walk-forward e Monte Carlo).")
+    trades = result.trades_frame()
+    equity = result.equity
+    step = max(1, len(equity) // 1500)                       # curva reduzida para a tela; as métricas usam a inteira
+    data["view"] = {"description": strategy.describe(), "notes": notes,
+                    "equity": [[str(t), float(v)] for t, v in list(equity.items())[::step]],
+                    "trades": _jsonable(trades.tail(500).to_dict("records")), "trades_total": len(trades),
+                    "trades_csv": trades.to_csv(index=False)}
+    return data
+
+
+# --- lote robôs × ativos × TFs ---------------------------------------------------------------------------
+
+class BacktestBatches:
+    """Um lote por vez (testes pesados no host); cancelar para entre testes e o checkpoint permite retomar."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._jobs: dict = {}
+
+    def submit(self, ctx, body) -> dict:
+        from mt5_extracao.robots import catalog
+        from mt5_extracao.robots.budget import Budget
+        body = body if isinstance(body, dict) else {}
+        db = ctx.db
+        if db is None:
+            raise StudyError("base_indisponivel", ctx.db_error or "Base indisponível.", 503)
+        items = catalog.load_catalog(ctx.config, db)
+        keys = [str(k) for k in (body.get("robots") or []) if str(k).strip()]
+        try:
+            robots = [catalog.get_robot(items, key) for key in dict.fromkeys(keys)]
+        except ValueError as error:
+            raise StudyError("robo_ausente", str(error), 404)
+        symbols = list(dict.fromkeys(str(s).strip() for s in (body.get("symbols") or []) if str(s).strip()))
+        tfs = list({tf.name: tf for tf in (_tf(t) for t in (body.get("timeframes") or []))}.values())
+        if not robots or not symbols or not tfs:
+            raise StudyError("parametro_invalido", "Escolha ao menos um robô, um ativo e um timeframe.", 400)
+        mql5 = [r.name for r in robots if r.kind != catalog.PYTHON]
+        if mql5:
+            raise StudyError("tester_no_mt5_extracao", "Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração: "
+                                                       + ", ".join(mql5) + ".", 409)
+        total = len(robots) * len(symbols) * len(tfs)
+        if total > MAX_BATCH:
+            raise StudyError("lote_grande", f"{total} testes pedidos; pela tela o limite é {MAX_BATCH} por lote "
+                                            "(use mt5x robots backtest para lotes maiores).", 400)
+        start, end = _dates(body)
+        request = {"robots": [r.key for r in robots], "symbols": symbols, "timeframes": [t.name for t in tfs],
+                   "date_from": body.get("date_from") or None, "date_to": body.get("date_to") or None,
+                   "resume": bool(body.get("resume"))}
+        with self._lock:
+            if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
+                raise StudyError("lote_em_andamento", "Já há um lote de backtests em andamento; aguarde ou cancele-o.", 409)
+            budget = Budget(db, ctx.config)
+            job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "request": request,
+                   "created": time.monotonic(), "budget": budget, "batch_id": budget.batch_id, "current": 0,
+                   "total": total, "lines": [], "result": None, "error": None}
+            self._jobs[job["job_id"]] = job
+            finished = [k for k, v in sorted(self._jobs.items(), key=lambda kv: kv[1]["created"])
+                        if v["state"] not in ("na_fila", "executando")]
+            for key in finished[:-MAX_JOBS]:
+                self._jobs.pop(key, None)
+        threading.Thread(target=self._run, args=(ctx, job, robots, symbols, tfs, start, end),
+                         name=f"mt5p-lote-{job['job_id']}", daemon=True).start()
+        return self.public(job)
+
+    def _run(self, ctx, job, robots, symbols, tfs, start, end):
+        from mt5_extracao.robots import backtest
+        job["state"] = "executando"
+        started = time.monotonic()
+        names = {r.key: r.name for r in robots}
+        budget = job["budget"]
+
+        def progress(item):
+            job["current"] += 1
+            head = f"{names[item['robot']]} {item['symbol']} {item['timeframe']}"
+            if item["run"] is None:
+                line = f"{head}: não testado: {item['error']}"
+            else:
+                m = item["run"]["metrics"]
+                line = f"{head}: {m['trades']} operações" + (" (pulado: já testado)" if item["skipped"] else "")
+            job["stage"] = line
+            job["lines"].append(line)
+
+        try:
+            results = backtest.run_batch(ctx.db, ctx.config, robots, symbols, tfs, start, end, None,
+                                         resume=job["request"]["resume"], progress=progress, budget=budget)
+            failed = [r for r in results if r["run"] is None]
+            skipped = sum(1 for r in results if r["skipped"])
+            partial = bool(budget.reason) or len(results) < job["total"]
+            # Mesmo objeto de `robots backtest <r1,r2> --symbols --tfs --json` (data).
+            job["result"] = _jsonable(dict(
+                batch=[{**{k: r[k] for k in ("robot", "symbol", "timeframe", "error", "skipped")},
+                        "reuse_basis": r.get("reuse_basis", ""),
+                        "run": {k: v for k, v in r["run"].items() if k not in ("trades", "equity")} if r["run"] else None}
+                       for r in results],
+                summary={"total": job["total"], "tested": len(results) - len(failed) - skipped, "skipped": skipped,
+                         "failed": len(failed)},
+                batch_id=budget.batch_id, batch_status="interrupted" if partial else "failed" if failed else "completed",
+                reason=budget.reason, remaining=job["total"] - sum(r["run"] is not None for r in results),
+                resources=budget.measurements))
+            job["state"] = "cancelado" if job.get("canceled") and partial else "concluido"
+            if job["state"] == "cancelado":
+                job["error"] = {"state": "cancelado", "message": budget.reason or "Lote cancelado."}
+        except Exception as error:                       # falha inesperada não derruba a API
+            log.exception("Lote de backtests falhou")
+            job.update(state="erro", error={"state": "falha", "message": str(error)})
+        job["elapsed_s"] = round(time.monotonic() - started, 3)
+        job["stage"] = job["state"]
+        summary = (job["result"] or {}).get("summary") or {}
+        ctx.events.add("backtest", f"Lote {job['batch_id'][:12]}: {job['state']} ({summary.get('tested', 0)} testado(s), "
+                                   f"{summary.get('skipped', 0)} pulado(s), {summary.get('failed', 0)} sem teste; "
+                                   f"{job['elapsed_s']} s).", "WARNING" if job["state"] == "erro" else "INFO")
+
+    def get(self, job_id: str) -> Optional[dict]:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def items(self) -> list:
+        with self._lock:
+            return list(self._jobs.values())
+
+    def cancel(self, job_id: str) -> Optional[dict]:
+        job = self.get(job_id)
+        if job is not None and job["state"] in ("na_fila", "executando"):
+            job["canceled"] = True
+            job["budget"].cancel()
+        return job
+
+    @staticmethod
+    def public(job: dict) -> dict:
+        data = {k: job.get(k) for k in ("job_id", "state", "stage", "request", "batch_id", "current", "total",
+                                        "elapsed_s", "error")}
+        data["lines"] = list(job["lines"])
+        if job["state"] in ("concluido", "cancelado"):
+            data["result"] = job["result"]
+        return data
