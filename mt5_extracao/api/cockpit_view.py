@@ -23,7 +23,7 @@ class _Bridge:
         self._gateway = gateway
 
     def __getattr__(self, name):
-        if name not in self.READS:                      # nada de order_send/order_check por aqui
+        if name not in self.READS:                      # só leituras: nenhuma função de envio ou checagem de ordem
             raise AttributeError(name)
 
         def read(*args, **kwargs):
