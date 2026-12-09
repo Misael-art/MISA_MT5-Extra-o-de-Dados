@@ -1,5 +1,27 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Robôs: detalhe, backtest Python, reler e importar (PR461), 09/12/2026
+
+PR461, **rascunho** com base em `tarefa/mt5-plus-recursos` (pilha #441 → #461, todos rascunho). Branch `tarefa/mt5-plus-robos`; código em `88562fa`, e o commit seguinte só registra matriz de paridade, §18.2.1w, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em **Robôs**:
+- **Reler o catálogo** e **Importar** (caminho de um `.mq5`/`.ex5` ou de uma pasta deste computador);
+- clicar num robô abre o detalhe: fatos, avisos, parâmetros com os valores do código ou de um preset e o risco, validações, backtests e baterias gravados;
+- **Rodar backtest** das estratégias Python (ativo, TF e período), com métricas, curva e notas; **Comparar lote desta revisão** para runs de um plano;
+- ligações para Laboratório › Validar e comparar e para o Dossiê.
+
+Mesmos serviços de `mt5x robots` e do painel do robô do Tk. Robôs MQL5 continuam no Strategy Tester do MT5 Extração; nada aqui opera robôs.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-88562fa976b6` (retornos `plus-d2d0501eca85` e anteriores). Importar grava o caminho no catálogo da base configurada.
+
+Evidência:
+- 100 testes focados (Plus, catálogo e backtest de robôs), com o novo `test_robots_detail_backtest_reload_and_import_follow_the_cli`.
+- QA da release pelo launcher, base sintética privada e Brave headless: importar arquivo e pasta, detalhe MQL5, backtest Python e Reler; backtest e catálogo iguais à CLI.
+
+Matriz de paridade: 113/548 verdes.
+
+Pendências de Robôs: Robôs em operação (F8), bateria, Strategy Tester (backtest e replay MQL5), presets e PLAY DEMO, abrir a pasta do robô, Super ATR de pesquisa, controles da sessão do robô.
+
 ## MT5 Plus — Configurações › Recursos (PR460), 09/12/2026
 
 PR460, **rascunho** com base em `tarefa/mt5-plus-dados` (pilha #441 → #460, todos rascunho). Branch `tarefa/mt5-plus-recursos`; código em `d2d0501`, e o commit seguinte só registra matriz de paridade, §18.2.1v, roadmap, plano e este handoff. Sem negociação.
