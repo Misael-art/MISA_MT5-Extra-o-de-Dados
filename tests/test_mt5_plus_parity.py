@@ -33,6 +33,16 @@ def test_scan_expands_buttons_declared_in_a_literal_tuple_loop():
     assert not any(":command" in ident for ident in ids)
 
 
+def test_scan_expands_cli_commands_declared_in_a_literal_tuple_loop():
+    # Ex.: laboratory protocol-register/-evaluate em laboratory/commands.py (`for action in (...): add_parser(action)`).
+    sources = {"tk": {}, "panel": "",
+               "cli": {"cli": "def build(sub):\n    p = sub.add_parser('lab')\n    actions = p.add_subparsers()\n"
+                              "    for action in ('protocol-register', 'protocol-evaluate'):\n"
+                              "        q = actions.add_parser(action)\n    for x in names:\n        actions.add_parser(x)\n"}}
+    ids = {row["id"] for row in parity.scan(sources)}
+    assert {"cli:lab", "cli:lab protocol-register", "cli:lab protocol-evaluate"} == ids
+
+
 def test_new_action_without_row_or_row_without_destination_fails():
     scanned = [{"id": "panel:novo", "origin": "panel", "module": "m", "label": "Novo", "target": "novo", "function": "ACTIONS"}]
     assert parity.problems(scanned, {"rows": []}) == ["ação sem linha na matriz: panel:novo"]
