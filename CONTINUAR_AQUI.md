@@ -1,5 +1,26 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Dossiê: fotografia DASH de ativo ou robô (PR465), 09/12/2026
+
+PR465, **rascunho** com base em `tarefa/mt5-plus-visao-geral` (pilha #441 → #465, todos rascunho). Branch `tarefa/mt5-plus-dossie`; código em `3b895a3`, e o commit seguinte só registra matriz de paridade, §18.2.1aa, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona no **Dossiê**:
+- **Gerar dossiê** (`mt5x dashboard`): modo ativo (ativo, TF, corte com fuso e janela opcional) ou modo robô (robô, corte e execução opcional);
+- resumo com seções (estado e se ficam ocultas), capacidades e erros;
+- **Abrir o dossiê** numa aba e **Baixar HTML**: o mesmo documento de `--html`, autossuficiente, com a CSP dele.
+
+Mudança transversal: a proteção da API mantém a CSP de uma rota que já traz a sua (só o documento do Dossiê faz isso); as demais respostas seguem com a da casca.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-3b895a3726d6` (retornos `plus-49f6f645f3b9` e anteriores).
+
+Evidência:
+- Suítes do Plus e do Dashboard (250 passaram, 6 pulados), com o novo `test_dossier_matches_the_dashboard_cli_in_asset_and_robot_modes`.
+- QA da release pelo launcher, base sintética privada e Brave headless: modos ativo e robô com fotografias iguais à CLI; documentos abertos com a própria CSP e o script conferindo a fotografia; sem erros no console.
+
+Matriz de paridade: 126/548 verdes.
+
+Pendências do Dossiê: produtor de surpresa (DASH), consolidação do Dashboard Flask e do painel vivo como rotas da API (§17.3).
+
 ## MT5 Plus — Visão geral: carteira, alertas e trava PARAR TUDO (PR464), 09/12/2026
 
 PR464, **rascunho** com base em `tarefa/mt5-plus-backtests` (pilha #441 → #464, todos rascunho). Branch `tarefa/mt5-plus-visao-geral`; código em `49f6f64`, e o commit seguinte só registra a linha `cli:portfolio` (ainda pendente), §18.2.1z, roadmap, plano e este handoff. Sem negociação.

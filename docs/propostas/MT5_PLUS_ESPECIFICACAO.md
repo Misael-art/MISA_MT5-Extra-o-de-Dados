@@ -2543,6 +2543,36 @@ QA pelo `run.sh --plus` da release `plus-49f6f645f3b9` (base sintética privada,
 O modo pela ponte é igual a `mt5x --json portfolio` com terminal simulado no teste automatizado, sem `order_send`; falta
 QA com terminal real, por isso `cli:portfolio` segue pendente na matriz (125/548).
 
+#### 18.2.1aa Dossiê: fotografia do Dashboard Contínuo de ativo ou robô (09/12/2026)
+
+O **Dossiê** (§11.8) passa a gerar e mostrar a fotografia do plano DASH, sem mudar o contrato:
+- **Gerar:** `POST /api/dossier` é `mt5x dashboard`, com as mesmas regras de `dashboard/commands.run`:
+  - modo ativo: `--symbol --tf --as-of [--from] [--to]`, por `generator.generate`;
+  - modo robô: `--robot --as-of [--run]`, por `generate_robot`;
+  - corte e janela exigem fuso, e a tela usa o do navegador por padrão.
+  A fotografia fica na memória da sessão da API (as últimas 12), para que resumo, Abrir e Baixar mostrem a mesma.
+- **Resumo:** assunto, corte, dados até, erros, seções (estado e se ficam ocultas por padrão, com o motivo) e
+  capacidades.
+- **Abrir o dossiê e Baixar HTML:** `GET /api/dossier/{id}.html` é o documento de `--html`
+  (`dashboard.document.render`). Ele vai com a CSP do próprio documento mais `frame-ancestors 'none'`, como no servidor
+  do Dashboard: sem rede, só o script embutido com hash.
+- **Proteção da API:** a `GuardMiddleware` passa a manter a CSP de uma rota que já traz a sua. As demais respostas
+  continuam com a CSP da casca, e `nosniff`, `no-referrer` e `X-Frame-Options: DENY` valem para todas.
+- Nada aqui coleta, calcula ou envia ordem.
+
+QA pelo `run.sh --plus` da release `plus-3b895a3726d6` (base sintética privada, um backtest Python gravado, terminal
+ausente, Brave headless):
+- modo ativo e modo robô com as fotografias embutidas iguais às de `mt5x dashboard --html` (só `generated_at_utc`
+  difere);
+- os dois documentos abertos no navegador com "Fotografia conferida", o gráfico do robô desenhado e o `fetch` bloqueado
+  dentro deles;
+- a troca de modo esconde a linha certa;
+- nenhum erro no console.
+
+Matriz de paridade: 126/548 verdes (`mt5x dashboard`). Seguem pendentes:
+- a seção de surpresa, que depende do produtor DASH;
+- a consolidação do Dashboard Flask e do painel vivo como rotas desta API (§17.3).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

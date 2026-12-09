@@ -406,7 +406,7 @@ Prompts parciais mantêm seus caminhos como referências para o documento único
 18. MT5 Plus, a nova interface ([especificação](propostas/MT5_PLUS_ESPECIFICACAO.md), fases F0–F10 do Plus): F0–F2, o
     Analisar da F9 (T20.22-LAB1), o Compor completo, a triagem A/B/C, os experimentos, as campanhas por ativos × TFs, a matriz de
     resultados e as campanhas de padrões T13.4 de Validar, o primeiro recorte de Dados (qualidade, resample offline e
-    exportação), Configurações › Recursos, o primeiro recorte de Robôs, a Atividade (trabalhos, retrato, auditoria e comandos) Backtests (estratégia, lote e guia) e a Visão geral (carteira com risco até o stop, alertas e trava) estão em revisão nos PRs #441 → #464, em rascunho e sem negociação. Qualificar e os pendentes de Validar
+    exportação), Configurações › Recursos, o primeiro recorte de Robôs, a Atividade (trabalhos, retrato, auditoria e comandos) Backtests (estratégia, lote e guia) a Visão geral (carteira com risco até o stop, alertas e trava) e o Dossiê (fotografia DASH de ativo ou robô) estão em revisão nos PRs #441 → #465, em rascunho e sem negociação. Qualificar e os pendentes de Validar
     dependem da linha do Pilar Operacional (#429 → #435) chegar a master. As fases seguintes
     usam os donos e gates já registrados, sem fila paralela (tabela §18): F4 espera E14-CALC-01/METRIC-01; F6 e F7
     esperam Safety qualificada por modo de conta e E14-SCOPE/EXEC desde o primeiro envio em netting/exchange; F10
