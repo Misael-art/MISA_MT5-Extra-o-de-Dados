@@ -255,6 +255,81 @@ def test_several_timeframes_and_a_strategy_match_the_canonical_service(env):
     assert missing_tf["error"]["timeframe"] == "H1"
 
 
+def test_strategy_comparison_matches_cli_compare_and_reopens(env):
+    """`compare` = `laboratory analyze --strategy K --params P --compare K2 ...`: mesma lista ao serviço canônico."""
+    client, ctx = env()
+    main = {"key": "ema_atr", "params": {"fast": 10}}
+    job = _compute(client, symbol="Z", timeframes=["M5", "M15"], strategy=main, compare=["donchian", "ema_atr", "bb_rsi"])
+    assert job["state"] == "concluido", job
+    report = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    snapshots = [datasets.load(ctx.db, m) for m in report["selection"]["manifests"]]
+    # O que commands.py monta para --strategy ema_atr --params '{"fast":10}' --compare donchian --compare bb_rsi.
+    cli = service.analyze(snapshots, feature_ids=FEATURES, as_of="2025-02-01T00:00:00Z",
+                          strategies=[dict(key="ema_atr", params={"fast": 10}), "donchian", "bb_rsi"])
+    assert cli == report
+    listed = report["selection"]["strategies"]
+    assert [item["key"] for item in listed] == ["ema_atr", "donchian", "bb_rsi"] and listed[0]["params"]["fast"] == 10
+    assert report["selection"]["strategy"] is None and "não são trades" in report["selection"]["comparison"]["intention"]
+    ids = {c["id"] for c in report["channels"]}
+    assert {f"{tf}:strategy:{k}" for tf in ("M5", "M15") for k in ("ema_atr", "donchian", "bb_rsi")} <= ids
+    screen = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true", "view": "tela"}).json()["report"]
+    expected = [p for p in report["pairs"] if p["lag_bars"] == 0 and p["left"] != p["right"]
+                and ":strategy:" in p["left"] and ":strategy:" in p["right"]
+                and p["left"].split(":")[0] == p["right"].split(":")[0]]
+    assert screen["strategy_pairs"] == expected and len(expected) == 6            # 3 pares por TF, valores inalterados
+    saved = client.post("/api/studies", json={"job_id": job["job_id"]}).json()
+    assert "comparação ema_atr × donchian × bb_rsi" in client.get("/api/studies").json()["items"][0]["title"]
+    opened = client.get(f"/api/studies/{saved['study_id']}").json()
+    assert opened["status"] == "integro" and opened["request"]["compare"] == ["donchian", "bb_rsi"]
+    assert client.post(f"/api/studies/{saved['study_id']}/verify").json()["match"]
+    # Outro parâmetro na principal é outra análise: revisão nova, distinguível.
+    other = _compute(client, symbol="Z", timeframes=["M5", "M15"], strategy={"key": "ema_atr", "params": {"fast": 12}},
+                     compare=["donchian", "bb_rsi"])
+    again = client.post("/api/studies", json={"job_id": other["job_id"], "study_id": saved["study_id"]}).json()
+    assert again["state"] == "nova_revisao" and again["analysis_id"] != saved["analysis_id"]
+    # Só comparação (sem principal), como --compare sem --strategy.
+    only = _compute(client, symbol="Z", features=[], compare=["donchian", "bb_rsi"])
+    assert only["state"] == "concluido"
+    # Exportado e reaberto por "Abrir análise…": mesma identidade, a lista vem do relatório.
+    text = client.get(f"/api/studies/{saved['study_id']}/report.json", params={"revision": 1}).text
+    imported = client.post("/api/studies/import", json={"report": text, "filename": "cli.json"}).json()
+    assert imported["analysis_id"] == saved["analysis_id"]
+    assert client.get(f"/api/studies/{imported['study_id']}").json()["request"]["strategies"] == listed
+    # Recusas e falta de cobertura: a estratégia comparada também exige aquecimento.
+    assert client.post("/api/studies/jobs", json={"symbol": "Z", "timeframe": "M5", "features": FEATURES,
+                                                  "compare": ["nao_existe"]}).status_code == 422
+    assert client.post("/api/studies/jobs", json={"symbol": "Z", "timeframe": "M5", "features": FEATURES,
+                                                  "compare": "donchian"}).status_code == 422
+    ctx.db.save_ohlcv_data("W", timeframes.parse("M5").label, _bars(200))
+    short = _compute(client, symbol="W", features=["momentum.rsi_14"], compare=["donchian"], bars=150)
+    assert short["state"] == "erro" and short["error"]["state"] == "cobertura_insuficiente"
+    assert short["error"]["warmup"] == service.get_strategy("donchian").min_bars
+    # Fonte revisada depois de salvar a comparação continua explícita.
+    label = timeframes.parse("M5").label
+    frame = ctx.db.load_ohlcv("Z", label)
+    frame.loc[len(frame) - 10, "close"] += 1.0
+    ctx.db.save_ohlcv_data("Z", label, frame.iloc[[len(frame) - 10]])
+    assert client.get(f"/api/studies/{saved['study_id']}", params={"revision": 1}).json()["status"] == "fonte_revisada"
+
+
+def test_comparison_job_can_be_cancelled(env, monkeypatch):
+    from mt5_extracao.analytics.indicator_materializer import Cancelled
+    client, _ = env()
+    seen = {}
+
+    def slow(db, request, *, cancel_check=None, stage=lambda name: None):
+        seen["compare"] = request["compare"]
+        deadline = time.monotonic() + 10
+        while not cancel_check() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise Cancelled("cancelado")
+    monkeypatch.setattr(studies, "compute", slow)
+    started = client.post("/api/studies/jobs", json={"symbol": "Z", "timeframe": "M5", "features": FEATURES,
+                                                     "compare": ["donchian", "bb_rsi"]}).json()
+    assert client.delete(f"/api/studies/jobs/{started['job_id']}").status_code == 200
+    assert _wait(client, started["job_id"])["state"] == "cancelado" and seen["compare"] == ["donchian", "bb_rsi"]
+
+
 def test_annotations_follow_the_lab08_model_and_the_revision(env):
     from mt5_extracao.laboratory.annotations import Study
     client, _ = env()
@@ -386,7 +461,8 @@ def test_screen_view_only_drops_fields_the_screen_does_not_draw(env):
     assert [c["values"] for c in screen["channels"]] == [c["values"] for c in full["channels"]]
     assert all("source_ends" not in c and "directions" not in c for c in screen["channels"])
     kept = {k: v for k, v in full.items() if k not in ("pairs", "channels")}
-    assert {k: v for k, v in screen.items() if k not in ("channels", "display_projection")} == kept
+    assert {k: v for k, v in screen.items() if k not in ("channels", "display_projection", "strategy_pairs")} == kept
+    assert screen["strategy_pairs"] == []                                      # sem estratégias, sem pares delas
     study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
     opened = client.get(f"/api/studies/{study}", params={"view": "tela"}).json()
     assert opened["status"] == "integro" and "pairs" not in opened["report"]

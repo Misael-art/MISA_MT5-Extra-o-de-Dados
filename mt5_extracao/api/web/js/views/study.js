@@ -55,6 +55,8 @@ export function renderStudy(container) {
   const tfList = h("div", { class: "ind-list", "aria-label": "Timeframes adicionais" });
   const strategySel = h("select", { "aria-label": "Estratégia (intenções do gerador)" }, h("option", { value: "" }, "Sem estratégia"));
   const paramsInput = h("input", { type: "text", value: "{}", "aria-label": "Parâmetros da estratégia (JSON)", title: "Objeto JSON; vazio = padrão do registro. O Laboratório valida pelo schema da estratégia.", style: "width:100%" });
+  const compareList = h("div", { class: "ind-list", "aria-label": "Comparar outras estratégias" });
+  const comparisonBox = h("div");
   const fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de análise do Laboratório" });
   const importButton = h("button", { onclick: () => fileInput.click(), title: "Reabre um JSON exportado pelo MT5 Extração, pela CLI (analyze --out) ou por esta tela; a identidade é conferida, nada é recalculado" }, "Abrir análise…");
   const chartBox = h("div", { class: "chart-box", role: "img", "aria-label": "Gráfico do estudo" });
@@ -79,16 +81,19 @@ export function renderStudy(container) {
         h("div", { class: "grid" },
           card("Indicadores do Laboratório", h("p", { class: "hint muted" }, "Registro Python: fórmula, versão, unidade e aquecimento por indicador. Até 8."), featureList),
           card("Timeframes e estratégia", h("p", { class: "hint muted" }, "Outros TFs gravados do mesmo ativo, na mesma janela; a grade é o menor TF. A estratégia gera intenções (compra/neutro/venda), não trades."), tfList,
-            h("label", { class: "chip section" }, "Estratégia", strategySel), paramsInput))),
+            h("label", { class: "chip section" }, "Estratégia", strategySel), paramsInput,
+            h("p", { class: "hint muted section" }, "Comparar outras estratégias no mesmo ativo, janela e corte (laboratory analyze --compare). Cada marcada usa os parâmetros padrão; a de cima usa os editados."),
+            compareList))),
       banner,
       h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink, importButton, fileInput),
-      verifyBox, identity, channelsBox, notes.element, revisionsBox),
+      verifyBox, identity, comparisonBox, channelsBox, notes.element, revisionsBox),
     h("section", { class: "card section", "aria-label": "Estudos salvos" }, h("h2", {}, "Estudos salvos nesta base"), savedBox));
 
   let inventory = [];
   let catalog = null;
   const selected = new Set(context.features || []);
   const extraTfs = new Set(context.extra_timeframes || []);
+  const compareKeys = new Set(context.compare || []);
   let strategyPref = context.strategy || null;
   let seq = 0;                 // toda ação assíncrona leva um número; respostas de ações antigas são descartadas
   let job = null;              // trabalho em execução {job_id}
@@ -153,6 +158,15 @@ export function renderStudy(container) {
     writePref({ strategy: strategySel.value ? { key: strategySel.value, params: {} } : null });
   });
   paramsInput.addEventListener("change", () => { try { writePref({ strategy: strategyChoice() }); } catch { /* mensagem ao calcular */ } });
+
+  function renderCompare() {
+    if (!catalog) return;
+    clear(compareList, catalog.strategies.map((item) => h("label", { title: `padrão ${JSON.stringify(item.params)} · aquecimento ${item.warmup} barras` },
+      h("input", { type: "checkbox", checked: compareKeys.has(item.key), onchange: (e) => {
+        if (e.target.checked) compareKeys.add(item.key); else compareKeys.delete(item.key);
+        writePref({ compare: [...compareKeys] });
+      } }), `${item.name}`, h("span", { class: "muted" }, ` ${item.key} · padrão`))));
+  }
 
   function renderFeatures() {
     clear(featureList, catalog.indicators.map((ind) => h("label", { title: `${ind.id} · ${ind.formula} · unidade ${ind.unit} · v${ind.algorithm_version} · aquecimento ${ind.warmup} ${ind.warmup_unit}` },
@@ -318,7 +332,9 @@ export function renderStudy(container) {
       extra.study ? [h("dt", {}, "Estudo"), h("dd", {}, `${extra.study.title} · ${extra.study.study_id} · revisão ${extra.study.revision} · salvo ${fmt.dateTime(extra.study.created_at)}`)] : [],
       h("dt", {}, "Produtor"), h("dd", {}, `laboratory.service.analyze · laboratório v${report.laboratory_version} · fórmulas ${short(report.formula_source_sha256)}`),
       h("dt", {}, "Timeframes"), h("dd", {}, report.populations.map((p) => `${p.timeframe}: ${p.closed_rows} barras fechadas`).join(" · ") + ` · grade ${report.grid_timeframe}`),
-      h("dt", {}, "Estratégia"), h("dd", {}, report.selection.strategy ? `${report.selection.strategy.key} ${JSON.stringify(report.selection.strategy.params)} · intenções do gerador, não trades, fills nem PnL` : "nenhuma"),
+      h("dt", {}, report.selection.strategies ? "Estratégias" : "Estratégia"), h("dd", {}, report.selection.strategies
+        ? report.selection.strategies.map((item) => `${item.key} ${JSON.stringify(item.params)}`).join(" · ") + " · comparação de intenções, não trades, fills nem PnL"
+        : report.selection.strategy ? `${report.selection.strategy.key} ${JSON.stringify(report.selection.strategy.params)} · intenções do gerador, não trades, fills nem PnL` : "nenhuma"),
       h("dt", {}, "Snapshot (store)"), h("dd", { class: "mono" }, report.selection.manifests.join(", ")),
       h("dt", {}, "Corte (as_of)"), h("dd", {}, report.selection.as_of),
       h("dt", {}, "Janela congelada"), h("dd", {}, `${pop.first_open_utc} → ${pop.last_close_utc} (UTC) · ${pop.closed_rows} barras fechadas` + (forming > 0 ? ` · ${forming} barra(s) depois do corte ou em formação excluída(s)` : "")),
@@ -341,6 +357,40 @@ export function renderStudy(container) {
     clear(channelsBox, h("h3", { class: "section" }, "Canais"),
       h("p", { class: "hint muted" }, "Faixa por barra: verde = valor confirmado (barra fechada até o corte), amarelo = aquecimento do indicador, vermelho = falta de dado, cinza = série inelegível. Barras depois do corte não entram no estudo."),
       table(columns, report.channels));
+    renderComparison(report);
+  }
+
+  // Comparação de intenções (selection.strategies): mesmas barras, TF, janela e corte para todas; contagens do
+  // gerador e concordância sem defasagem entre pares do mesmo TF, como o relatório canônico as calcula.
+  function renderComparison(report) {
+    const listed = report.selection.strategies;
+    if (!listed) { clear(comparisonBox); return; }
+    const params = new Map(listed.map((item) => [item.key, item.params]));
+    const rows = report.channels.filter((c) => c.rule === "candidate");
+    const byId = new Map(rows.map((c) => [c.id, c]));
+    const scope = report.selection.comparison || {};
+    const pairs = (report.strategy_pairs || []).filter((p) => byId.has(p.left) && byId.has(p.right));
+    const label = (id) => { const c = byId.get(id); return `${c.timeframe} ${c.feature.replace("strategy:", "")}`; };
+    clear(comparisonBox, h("h3", { class: "section" }, "Comparação de estratégias"),
+      h("p", { class: "hint muted" }, [scope.scope, scope.intention, scope.operation, scope.execution, scope.costs].filter(Boolean).join(" · ")),
+      table([
+        { label: "TF", value: (c) => c.timeframe }, { label: "Estratégia", value: (c) => `${c.name} (${c.feature.replace("strategy:", "")})` },
+        { label: "Parâmetros", value: (c) => JSON.stringify(params.get(c.feature.replace("strategy:", "")) || c.parameters) },
+        { label: "Aquec.", num: true, value: (c) => fmt.int(c.warmup) },
+        { label: "Compra", num: true, value: (c) => (c.candidate_counts ? fmt.int(c.candidate_counts.long) : "—") },
+        { label: "Venda", num: true, value: (c) => (c.candidate_counts ? fmt.int(c.candidate_counts.short) : "—") },
+        { label: "Valores", num: true, value: (c) => `${fmt.int(c.available)}/${fmt.int(c.total)}` }, { label: "Cobertura", num: true, value: (c) => fmt.pct(c.coverage) },
+        { label: "Elegibilidade", value: (c) => `${c.eligibility.status}${c.eligibility.eligible ? "" : " (inelegível)"}` },
+        { label: "Diagnóstico", wrap: true, value: (c) => (c.diagnosis ? `${c.diagnosis.message} ${c.diagnosis.action}` : "—") },
+      ], rows),
+      pairs.length ? [h("p", { class: "hint muted section" }, "Concordância sem defasagem entre intenções do mesmo TF (descritiva: co-movimento, não previsão). Ativos = barras em que as duas têm intenção diferente de neutro."),
+        table([
+          { label: "Par", value: (p) => `${label(p.left)} × ${label(p.right)}` }, { label: "Pares", num: true, value: (p) => fmt.int(p.n_pairs) },
+          { label: "Concordância", num: true, value: (p) => fmt.pct(p.agreement) }, { label: "Ativos", num: true, value: (p) => fmt.int(p.active_pairs) },
+          { label: "Concordância ativa", num: true, value: (p) => fmt.pct(p.active_agreement) },
+          { label: "Correlação", num: true, value: (p) => fmt.num(p.correlation, 3) },
+          { label: "Estado", value: (p) => `${p.state}${p.reason ? " · " + p.reason : ""}` },
+        ], pairs)] : h("p", { class: "hint muted" }, "Sem pares entre estratégias do mesmo TF nesta projeção (relatório completo em Exportar JSON)."));
   }
 
   function setButtons() {
@@ -368,8 +418,9 @@ export function renderStudy(container) {
     const mine = seq;
     let strategy;
     try { strategy = strategyChoice(); } catch (error) { progress.textContent = error.message; return; }
-    if (!selected.size && !strategy) { progress.textContent = "Escolha ao menos um indicador ou uma estratégia."; return; }
-    const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], strategy };
+    const compare = [...compareKeys].filter((key) => !strategy || key !== strategy.key);
+    if (!selected.size && !strategy && !compare.length) { progress.textContent = "Escolha ao menos um indicador ou uma estratégia."; return; }
+    const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], strategy, compare };
     progress.textContent = "Enviando o pedido…";
     try {
       const created = await api("/api/studies/jobs", { method: "POST", body });
@@ -458,15 +509,20 @@ export function renderStudy(container) {
         if (row) { series.value = `${row.symbol}|${row.timeframe_name}`; describeSeries(row, inventory.basis); }
         selected.clear(); (data.request.features || []).forEach((f) => selected.add(f)); bars.value = String(data.request.bars || bars.value);
         extraTfs.clear(); (data.request.timeframes || []).slice(1).forEach((tf) => extraTfs.add(tf)); renderTfs();
-        strategySel.value = data.request.strategy ? data.request.strategy.key : "";
-        paramsInput.value = JSON.stringify(data.request.strategy ? data.request.strategy.params || {} : {});
+        const listed = data.report.selection.strategies;
+        const main = data.request.strategy || (listed && !data.request.compare ? listed[0] : null);
+        strategySel.value = main ? main.key : "";
+        paramsInput.value = JSON.stringify(main ? main.params || {} : {});
+        compareKeys.clear();
+        (data.request.compare || (listed ? listed.slice(main ? 1 : 0).map((item) => item.key) : [])).forEach((key) => compareKeys.add(key));
+        renderCompare();
         if (catalog) renderFeatures();
         notes.detach();
         const drawn = renderResult(data.report, { study: { ...data, revision: data.revision }, window: data.request.window });
         notes.attach({ study_id: data.study_id, revision: data.revision }, { chart, candles, times: drawn.times, series: drawn.map, saved: data.annotations });
         progress.textContent = `Estudo ${data.study_id} revisão ${data.revision} reaberto sem recalcular · analysis_id ${short(data.report.analysis_id)}.`;
       } else {
-        clear(identity); clear(channelsBox); notes.detach("Relatório incompatível: nada a anotar.");
+        clear(identity); clear(comparisonBox); clear(channelsBox); notes.detach("Relatório incompatível: nada a anotar.");
         if (chart) { candles.setData([]); resetLines(); }
         message("Relatório incompatível: nada a desenhar.");
         progress.textContent = "";
@@ -517,6 +573,8 @@ export function renderStudy(container) {
     renderFeatures();
     for (const item of cat.strategies) strategySel.append(h("option", { value: item.key, title: `aquecimento ${item.warmup} barras · ${JSON.stringify(item.params)}` }, `${item.name} (${item.key})`));
     if (strategyPref && cat.strategies.find((x) => x.key === strategyPref.key)) { strategySel.value = strategyPref.key; paramsInput.value = JSON.stringify(strategyPref.params || {}); }
+    for (const key of [...compareKeys]) if (!cat.strategies.find((x) => x.key === key)) compareKeys.delete(key);
+    renderCompare();
     if (!inv.available) { clear(series, h("option", { value: "" }, "Base indisponível")); message(inv.message || "Base indisponível."); return; }
     inventory = inv.items.filter((r) => r.timeframe_name);
     inventory.basis = inv.time_basis;

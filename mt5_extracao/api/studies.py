@@ -126,11 +126,23 @@ def validate_request(body) -> dict:
         if strategy["key"] not in service.REGISTRY:
             raise StudyError("parametro_invalido", f"Estratégia fora do registro: {strategy['key'][:60]}")
         strategy = {"key": strategy["key"], "params": strategy.get("params") or {}}
+    # Comparação de intenções (`laboratory analyze --compare`, Tk "Comparar outras estratégias"): as marcadas usam o
+    # padrão canônico de cada uma; a principal, os parâmetros editados. Repetir a principal não conta.
+    compare = body.get("compare", [])
+    if not isinstance(compare, list) or not all(isinstance(key, str) for key in compare):
+        raise StudyError("parametro_invalido", "compare precisa ser uma lista de chaves de estratégia.")
+    extras = []
+    for key in compare:
+        if key not in service.REGISTRY:
+            raise StudyError("parametro_invalido", f"Estratégia fora do registro: {key[:60]}")
+        if key != (strategy or {}).get("key") and key not in extras:
+            extras.append(key)
     features = body.get("features", [])
-    if (not isinstance(features, list) or len(features) > MAX_FEATURES or (not features and strategy is None)
+    if (not isinstance(features, list) or len(features) > MAX_FEATURES
+            or (not features and strategy is None and not extras)
             or not all(isinstance(f, str) for f in features) or len(set(features)) != len(features)):
         raise StudyError("parametro_invalido", f"Escolha até {MAX_FEATURES} indicadores distintos ou uma estratégia.")
-    channels = (len(features) + (strategy is not None)) * len(names)
+    channels = (len(features) + (strategy is not None) + len(extras)) * len(names)
     if channels > service.MAX_CHANNELS:
         raise StudyError("parametro_invalido", f"{channels} canais; o limite do Laboratório é {service.MAX_CHANNELS}. "
                          "Retire indicadores ou timeframes.")
@@ -145,7 +157,7 @@ def validate_request(body) -> dict:
     elif not isinstance(as_of, str) or len(as_of) > 40:
         raise StudyError("parametro_invalido", "as_of precisa ser uma data ISO com fuso explícito.")
     return {"symbol": symbol, "timeframe": names[0], "timeframes": names, "bars": bars, "features": features,
-            "strategy": strategy, "as_of": as_of}
+            "strategy": strategy, "compare": extras, "as_of": as_of}
 
 
 def plan_window(db, request: dict) -> dict:
@@ -170,6 +182,7 @@ def plan_window(db, request: dict) -> dict:
     warmups = [indicator_registry.get_definition(f)["warmup_count"] for f in request["features"]]
     if request.get("strategy"):
         warmups.append(service.get_strategy(request["strategy"]["key"], **request["strategy"]["params"]).min_bars)
+    warmups.extend(service.get_strategy(key).min_bars for key in request.get("compare") or ())
     warmup = max(warmups)
     if row["rows"] <= warmup:
         raise StudyError("cobertura_insuficiente", f"{request['symbol']} {grid} tem {row['rows']} barra(s); a seleção "
@@ -207,9 +220,16 @@ def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) ->
     guard()
     stage("calculando")
     strategy = request.get("strategy") or {}
-    report = service.analyze(snapshots, feature_ids=request["features"], as_of=request["as_of"],
-                             strategy_key=strategy.get("key"), strategy_params=strategy.get("params") or None,
-                             cancel_check=cancel_check)
+    if request.get("compare"):
+        # Mesma lista que a CLI monta com --strategy/--params/--compare (e o Tk com comparison_arguments).
+        items = [{"key": strategy["key"], "params": strategy.get("params") or {}}] if strategy.get("key") else []
+        items.extend(request["compare"])
+        report = service.analyze(snapshots, feature_ids=request["features"], as_of=request["as_of"],
+                                 strategies=items, cancel_check=cancel_check)
+    else:
+        report = service.analyze(snapshots, feature_ids=request["features"], as_of=request["as_of"],
+                                 strategy_key=strategy.get("key"), strategy_params=strategy.get("params") or None,
+                                 cancel_check=cancel_check)
     return {"request": {**request, "window": window}, "report": report}
 
 
@@ -226,7 +246,13 @@ def screen_view(report: dict) -> dict:
     view["channels"] = [{key: value for key, value in channel.items()
                          if key not in ("source_ends", "directions", "event_confirmation_ends")}
                         for channel in report["channels"]]
+    strategy_ids = {c["id"]: c["timeframe"] for c in report["channels"] if c.get("rule") == "candidate"}
+    view["strategy_pairs"] = [pair for pair in report.get("pairs") or ()
+                              if pair["lag_bars"] == 0 and pair["left"] != pair["right"]
+                              and pair["left"] in strategy_ids and pair["right"] in strategy_ids
+                              and strategy_ids[pair["left"]] == strategy_ids[pair["right"]]]
     view["display_projection"] = {"omitted": list(SCREEN_OMITTED), "pairs": len(report.get("pairs") or []),
+                                  "strategy_pairs": "pares sem defasagem entre estratégias do mesmo TF, inalterados",
                                   "full": "GET /api/studies/{id}/report.json"}
     return view
 
@@ -322,6 +348,8 @@ def save(engine, result: dict, *, title: str = "", study_id: Optional[str] = Non
     chosen = report["selection"].get("strategy") or {}
     if chosen.get("key"):
         parts.append("estratégia " + chosen["key"])
+    if report["selection"].get("strategies"):
+        parts.append("comparação " + " × ".join(item["key"] for item in report["selection"]["strategies"]))
     tfs = "+".join(p["timeframe"] for p in report["populations"])
     default = f"{report['symbol']} {tfs} · " + ", ".join(parts)
     ensure_schema(engine)
@@ -567,5 +595,6 @@ def import_report(engine, text: str, *, title: str = "", filename: str = "") -> 
     request = {"imported": True, "filename": str(filename)[:200], "symbol": report["symbol"],
                "timeframe": report["grid_timeframe"], "timeframes": [p["timeframe"] for p in report["populations"]],
                "features": list(selection.get("feature_ids") or []), "strategy": selection.get("strategy"),
+               "strategies": selection.get("strategies"),
                "as_of": selection.get("as_of"), "bars": len(report["times"]), "window": None}
     return save(engine, {"request": request, "report": report}, title=title or f"Importado · {filename}"[:200])
