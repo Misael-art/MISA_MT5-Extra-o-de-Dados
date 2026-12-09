@@ -926,6 +926,81 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return result
         return _download(result, MEDIA.get(Path(result["filename"]).suffix, "application/octet-stream"))
 
+    # --- Configurações › Recursos (mt5x resources: status, scan, archives, backups, files, history e ações --yes) ---
+    from . import resources_view as resources_mod
+
+    @app.get("/api/resources/status")
+    def resources_status():
+        return _preset_call(resources_mod.status)
+
+    @app.get("/api/resources/scan")
+    def resources_scan(rules: str = Query("", max_length=400), selected: str = Query("", max_length=2000)):
+        return _preset_call(resources_mod.scan, rules, selected)
+
+    @app.get("/api/resources/archives")
+    def resources_archives():
+        return _preset_call(resources_mod.archives)
+
+    @app.get("/api/resources/backups")
+    def resources_backups():
+        return _preset_call(resources_mod.backups)
+
+    @app.get("/api/resources/files")
+    def resources_files():
+        return _preset_call(resources_mod.old_files)
+
+    @app.get("/api/resources/history")
+    def resources_history(limit: int = Query(30, ge=1, le=500)):
+        return _with_db(resources_mod.history, limit)
+
+    RESOURCE_CONFIRM = {
+        "backup": "Fazer agora uma cópia conferida da base? As cópias mais velhas além da retenção são apagadas.",
+        "vacuum": "Otimizar a base agora? No SQLite exige disco livre do tamanho da base e bloqueia escritas enquanto roda.",
+        "archive": "Arquivar e retirar da base as tabelas escolhidas? O arquivo guarda os dados e Restaurar devolve a tabela.",
+        "restore": "Devolver à base a tabela deste arquivo? Nada existente é sobrescrito.",
+    }
+
+    @app.post("/api/resources/backup")
+    async def resources_backup(request: Request):
+        body = await _body(request) or {}
+        if not body.get("confirm"):
+            return JSONResponse({"error": RESOURCE_CONFIRM["backup"], "confirm": "backup"}, status_code=428)
+        result = await run_in_threadpool(_preset_call, resources_mod.backup)
+        if isinstance(result, dict):
+            ctx.events.add("recursos", f"Cópia da base: {'feita' if result.get('ok') else 'não feita'}.")
+        return result
+
+    @app.post("/api/resources/vacuum")
+    async def resources_vacuum(request: Request):
+        body = await _body(request) or {}
+        if not body.get("confirm"):
+            return JSONResponse({"error": RESOURCE_CONFIRM["vacuum"], "confirm": "vacuum"}, status_code=428)
+        result = await run_in_threadpool(_preset_call, resources_mod.vacuum)
+        if isinstance(result, dict):
+            ctx.events.add("recursos", f"Otimizar base: {'feito' if result.get('ok') else 'não feito'}.")
+        return result
+
+    @app.post("/api/resources/archive")
+    async def resources_archive(request: Request):
+        body = await _body(request) or {}
+        if not body.get("confirm"):
+            return JSONResponse({"error": RESOURCE_CONFIRM["archive"], "confirm": "archive"}, status_code=428)
+        result = await run_in_threadpool(_preset_call, resources_mod.archive, body.get("tables"), body.get("rules"))
+        if isinstance(result, dict):
+            ok = sum(1 for r in result["results"] if r.get("ok"))
+            ctx.events.add("recursos", f"Arquivadas {ok} de {len(result['results'])} tabela(s).", "WARNING")
+        return result
+
+    @app.post("/api/resources/restore")
+    async def resources_restore(request: Request):
+        body = await _body(request) or {}
+        if not body.get("confirm"):
+            return JSONResponse({"error": RESOURCE_CONFIRM["restore"], "confirm": "restore"}, status_code=428)
+        result = await run_in_threadpool(_preset_call, resources_mod.restore, str(body.get("path", "")))
+        if isinstance(result, dict):
+            ctx.events.add("recursos", f"Restaurar arquivo: {result.get('table')} {'ok' if result.get('ok') else 'não restaurada'}.")
+        return result
+
     @app.get("/api/studies/{study_id}/protocol-template")
     def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):
         return _with_db(studies_mod.protocol_template, study_id, revision)
