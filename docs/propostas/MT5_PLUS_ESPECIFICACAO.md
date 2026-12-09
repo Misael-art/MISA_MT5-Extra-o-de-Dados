@@ -1990,6 +1990,33 @@ Conclusões:
 - **Candidata a otimização:** vetorizar essa verificação no serviço canônico (dono: Dados/analytics), com o mesmo
   resultado nos testes do serviço. Ela não muda nada na interface e fica fora deste incremento.
 
+#### 18.2.1i Fatos gravados no Analisar e título de estudo novo (09/12/2026)
+
+O pedido do estudo aceita `stored_features: [[id, versão]]`, os mesmos pares de `laboratory freeze/analyze
+--stored-feature ID VERSAO`:
+- **Congelamento:** `capture_selection` congela o fato no snapshot com a disponibilidade declarada de cada decisão, e
+  `service.analyze` o junta à grade sem recálculo. Fatos não têm aquecimento; o título padrão e a importação os
+  preservam.
+- **Catálogo:** `GET /api/studies/stored-catalog` lista as versões gravadas pelo catálogo canônico
+  (`service.catalog(db)`, a mesma origem "Armazenados" do Tk).
+- **Tela:** os fatos aparecem ao lado dos indicadores do registro. A tela mostra o aviso dos canais armazenados (o
+  mesmo do Tk) e os fatos na identidade e nas revisões.
+
+Defeito corrigido (`74b4f5e`), presente desde o PR442: depois de abrir um estudo, **Salvar estudo** de outra análise
+gravava o estudo novo com o título do estudo aberto. Agora, sem edição do usuário, o estudo novo recebe o título
+descritivo. Título digitado continua valendo, e **Salvar como revisão** mantém o título do estudo.
+
+QA pelo `run.sh --plus` da release `plus-74b4f5e3cbcf`, base sintética privada. O fato sintético `qa.fluxo v1` foi
+gravado pela API do store, como nos testes do serviço; o percurso M1 → sessão → `analytics features materialize` não foi
+exercido, porque a base de QA não tem M1.
+- **Fato:** 500/500 disponível; reabriu `integro` com a seleção.
+- **Paridade:** relatório byte a byte igual a `laboratory analyze --feature … --stored-feature qa.fluxo v1 --out`
+  (`analysis_id` 63a8c24fa125; no snapshot, bfa03a2fba3b), e **Conferir** igual nos 3 canais.
+- **M5+M15:** com fato gravado só em M5, o cálculo conclui e mostra a disponibilidade do canal de M15.
+- **Título:** os três casos (sem edição, digitado e revisão) conferidos.
+- **Regressões na mesma release:** comparação, anotações e benchmark (primeiro desenho 70–84 ms; repouso, zoom e
+  arrasto p95 16,7–16,8 ms).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

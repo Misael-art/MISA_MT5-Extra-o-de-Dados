@@ -1,5 +1,33 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — fatos gravados no Analisar (PR447), 09/12/2026
+
+PR447, **rascunho** com base em `tarefa/mt5-plus-medicao-roadmap` (pilha #441 → #447, todos rascunho). Branch `tarefa/mt5-plus-fatos-gravados`, com o código em dois commits:
+- `7a07517`: fatos gravados, `--stored-feature`;
+- `74b4f5e`: estudo novo não herda o título do estudo aberto, um defeito presente desde o PR442.
+
+O commit seguinte só registra matriz, §18.2.1i e este handoff. Sem negociação.
+
+O que funciona:
+- em Laboratório › Analisar › Indicadores › **Fatos gravados na base**, marcar versões gravadas; elas são congeladas no snapshot com a disponibilidade declarada, sem recálculo;
+- aviso de canais armazenados;
+- os fatos aparecem na identidade e nas revisões;
+- Salvar, reabrir, Conferir, Exportar e Abrir análise… funcionam igual aos outros estudos.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-74b4f5e3cbcf` (retornos `plus-69ce58e6f071`, `plus-2b424251b926` e anteriores). Numa base sem fatos, a lista diz "Nenhuma versão gravada nesta base". Para gravar fatos de verdade: `analytics features materialize` sobre barras derivadas por sessão, a partir de M1.
+
+Evidência:
+- 89 testes focados (2 PostgreSQL no CI).
+- QA da release pelo launcher: byte a byte igual a `--stored-feature`, Conferir 3/3, M5+M15 com fato só em M5, títulos.
+- Regressões de comparação, anotações e benchmark na mesma release.
+
+Matriz: 20/544 verdes. As notas de `cli:laboratory analyze` e `cli:laboratory freeze` foram atualizadas.
+
+Pendências:
+- fontes vinculadas (`--links`) no Analisar;
+- QA dos fatos pelo percurso real de materialização (exige M1);
+- GPU visível, Windows físico e terminal real.
+
 ## MT5 Plus — primeiro desenho medido e ligação ao roadmap (PR446), 09/12/2026
 
 PR446, **rascunho** com base em `tarefa/mt5-plus-comparacao-estrategias` (pilha #441 → #446). Branch `tarefa/mt5-plus-medicao-roadmap`. Este PR não muda o produto:

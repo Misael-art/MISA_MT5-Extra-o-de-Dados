@@ -312,6 +312,47 @@ def test_strategy_comparison_matches_cli_compare_and_reopens(env):
     assert client.get(f"/api/studies/{saved['study_id']}", params={"revision": 1}).json()["status"] == "fonte_revisada"
 
 
+def test_stored_facts_freeze_with_their_version_and_match_the_service(env):
+    """`stored_features` = `laboratory freeze/analyze --stored-feature ID VERSAO`: fato congelado, nada recalculado."""
+    from mt5_extracao.analytics import feature_store
+    client, ctx = env()
+    db = ctx.db
+    feature_store.register_definition(db, "qa.metric", "QA métrica", "v1", {"period": 2}, [],
+                                      value_type="NUMBER", unit="ratio", family="qa")
+    times = db.load_ohlcv("X", timeframes.parse("M5").label).time
+    for i, at in enumerate(pd.to_datetime(times.iloc[400:], utc=True)):
+        available = at + pd.Timedelta(minutes=5)
+        feature_store.save_value(db, "X", "M5", "qa.metric", "v1", at, float(i % 7), available_at=available,
+                                 observed_at=available)
+    listed = client.get("/api/studies/stored-catalog").json()
+    assert listed["available"] and ["qa.metric", "v1"] in [[i["feature_id"], i["algorithm_version"]] for i in listed["items"]]
+    job = _compute(client, features=["momentum.rsi_14"], stored_features=[["qa.metric", "v1"]])
+    assert job["state"] == "concluido", job
+    report = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    assert report["selection"]["stored_features"] == [["qa.metric", "v1"]]
+    stored_channel = next(c for c in report["channels"] if c.get("source_kind") == "stored")
+    assert stored_channel["available"] > 0
+    snapshots = [datasets.load(db, m) for m in report["selection"]["manifests"]]
+    direct = service.analyze(snapshots, feature_ids=["momentum.rsi_14"], stored_features=[("qa.metric", "v1")],
+                             as_of="2025-02-01T00:00:00Z")
+    assert direct == report
+    saved = client.post("/api/studies", json={"job_id": job["job_id"]}).json()
+    assert "fatos qa.metric@v1" in client.get("/api/studies").json()["items"][0]["title"]
+    opened = client.get(f"/api/studies/{saved['study_id']}").json()
+    assert opened["status"] == "integro" and opened["request"]["stored_features"] == [["qa.metric", "v1"]]
+    assert client.post(f"/api/studies/{saved['study_id']}/verify").json()["match"]
+    only = _compute(client, features=[], stored_features=[["qa.metric", "v1"]])
+    assert only["state"] == "concluido"
+    text = client.get(f"/api/studies/{saved['study_id']}/report.json").text
+    imported = client.post("/api/studies/import", json={"report": text, "filename": "cli.json"}).json()
+    assert client.get(f"/api/studies/{imported['study_id']}").json()["request"]["stored_features"] == [["qa.metric", "v1"]]
+    for bad in ([["qa.metric"]], [["", "v1"]], "qa.metric", [[1, 2]]):
+        assert client.post("/api/studies/jobs", json={"symbol": "X", "timeframe": "M5", "features": FEATURES,
+                                                      "stored_features": bad}).status_code == 422
+    missing = _compute(client, features=[], stored_features=[["qa.nao_existe", "v9"]])
+    assert missing["state"] == "erro"
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()
