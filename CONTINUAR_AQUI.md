@@ -1,5 +1,31 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Compor completo (PR458), 09/12/2026
+
+PR458, **rascunho** com base em `tarefa/mt5-plus-padroes` (pilha #441 → #458, todos rascunho). Branch `tarefa/mt5-plus-compor-manual`; código em `2984e38`, e o commit seguinte só registra matriz de paridade, §18.2.1t, roadmap, plano e este handoff. Sem negociação.
+
+O que passa a funcionar em Laboratório › **Compor**:
+- **Editar este Manual:** parâmetros da estratégia, lotes e os grupos da composição; **Conferir alterações** (Composition + adaptador nativo, como a prévia do Tk) e **Salvar revisão** (a nova revisão fica selecionada);
+- **Salvar como Manual** e **Renomear**, com a prévia do nome de arquivo;
+- **Importar Manual…** com o pacote `.zip` baixado do Compor;
+- **Consultar resultados salvos** pela execução do contexto de teste (início, fim e depósito).
+
+Default continua imutável; revisão de outra fonte é só consulta. Backtest e Replay nativos seguem no MT5 Extração.
+
+Correções: o detalhe mostra o nome atual do Manual (antes ficava o rótulo da revisão após Renomear); números float voltam ao tipo da revisão de origem, sem revisões espúrias vindas do JSON do navegador.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-2984e3829e44` (retornos `plus-a390842b020a` e anteriores). A biblioteca de uso precisa estar numa revisão HADOUKEN aprovada (achado do PR452).
+
+Evidência:
+- 78 testes focados (Plus, presets Manual e percurso Tk), com o novo `test_compose_edit_revision_manual_rename_import_and_evidence_like_the_tk`.
+- QA da release pelo launcher, base sintética privada, S09 2.13 aprovado e Brave headless: Manual, edição, revisão v2, conferência sem mudança, renomear e importação numa segunda base igual ao `import_manual` do Tk.
+
+Matriz de paridade: 81/548 verdes.
+
+Pendências do Compor: Backtest e Replay nativos (terminal); exibir uma prova nativa salva (só o caminho sem prova foi exercitado); presets Defensivo, Maximalista e Ultra.
+
+Depois: Qualificar.
+
 ## MT5 Plus — Validar e comparar: padrões T13.4 (PR457), 09/12/2026
 
 PR457, **rascunho** com base em `tarefa/mt5-plus-matriz-resultados` (pilha #441 → #457, todos rascunho). Branch `tarefa/mt5-plus-padroes`; código em `a390842`, e o commit seguinte só registra matriz de paridade, §18.2.1s, roadmap, plano e este handoff. Sem negociação.

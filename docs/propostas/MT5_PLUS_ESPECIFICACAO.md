@@ -2341,6 +2341,32 @@ tentativa, status, recibos e os dois HTML iguais aos da CLI.
 
 Matriz de paridade: 76/548 verdes (`pattern-create/-request/-evaluate/-status` e `pattern-sources/-evaluations/-evaluation`).
 
+#### 18.2.1t Compor completo: editar, revisão, Manual, renomear, importar e consultar (09/12/2026)
+
+Conclui o percurso **Compor** (§18.1.8, item 2) pelos serviços do percurso de presets do Tk:
+- **Editar por grupos:** parâmetros da estratégia, lotes (modo, risco %, volume) e os grupos da composição (orientação,
+  proteção, saída de lucro, parciais, política temporal, filtros de sessão e cooldown). `POST /api/presets/check` confere
+  com `Composition` e `native.native_adapter`, como a prévia do Tk, e lista o que muda; nada é gravado.
+- **Salvar revisão:** `POST /api/presets/{id}/revision`, como `manual.save_revision`: só Manual, revisão esperada
+  obrigatória (conflito → 409) e repetição sem mudança não cria revisão. A revisão salva fica selecionada, como no Tk.
+- **Salvar como Manual e Renomear:** `manual.save_as_manual` e `manual.rename_manual`, com a prévia do nome de arquivo do
+  diálogo do Tk (`GET /api/presets/name-preview`).
+- **Importar Manual:** `POST /api/presets/import` recebe o pacote `.zip` do Compor, extrai num diretório temporário
+  privado e chama `manual.import_manual`.
+- **Consultar resultados salvos:** `GET /api/presets/{id}/evidence`, a mesma busca do Tk (`execution.load_evidence` pela
+  execução do contexto de teste; revisão de outra fonte consulta a prova anterior).
+- Duas correções achadas no QA: o detalhe passou a mostrar o nome atual do Manual (antes, o rótulo gravado na revisão,
+  defasado após Renomear); números `float` voltam ao tipo da revisão de origem quando o valor é igual, porque o JSON
+  do navegador perde `2.0` e criaria revisões espúrias.
+- Backtest e Replay nativos continuam no MT5 Extração (exigem o terminal).
+
+QA pelo `run.sh --plus` da release `plus-2984e3829e44` (base sintética privada, HADOUKEN S09 2.13 aprovado extraído
+por `git archive`, Brave headless): Manual criado, `fast` 20 → 12 conferido e salvo como v2, conferência sem mudança,
+renomeado, e o pacote v2 importado pela tela numa segunda base (outro launcher) igual ao `import_manual` do Tk.
+Consultar resultados salvos exercitou o caminho sem prova; exibir uma prova exige backtest nativo.
+
+Matriz de paridade: 81/548 verdes (Salvar como Manual, Salvar, Salvar revisão, Renomear e Importar Manual).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
