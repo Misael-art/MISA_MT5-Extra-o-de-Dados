@@ -105,6 +105,7 @@ export function renderStudy(container) {
   let job = null;              // trabalho em execução {job_id}
   let lastJob = null;          // último trabalho concluído (o que "Salvar" grava)
   let opened = null;           // estudo aberto {study_id, revision, report}
+  let openedTitle = "";        // título do estudo aberto, como veio da base
   let chart = null;
   let resizer = null;
   let size = { w: 0, h: 0 };
@@ -490,7 +491,10 @@ export function renderStudy(container) {
   // --- persistência --------------------------------------------------------------------------------------
   async function save(asRevision) {
     if (!lastJob) return;
-    const body = { job_id: lastJob.job_id, title: title.value };
+    // Estudo novo não herda o título do estudo aberto: sem edição do usuário, a base gera o título descritivo
+    // (ativo, TFs, indicadores, estratégias e fatos). Revisão mantém o título do estudo.
+    const typed = title.value.trim();
+    const body = { job_id: lastJob.job_id, title: !asRevision && opened && typed === openedTitle ? "" : typed };
     if (asRevision && opened) body.study_id = opened.study_id;
     try {
       const result = await api("/api/studies", { method: "POST", body });
@@ -525,7 +529,7 @@ export function renderStudy(container) {
         { label: "", value: (r) => (r.revision === data.revision ? h("strong", {}, "aberta") : h("button", { class: "link", onclick: () => reopen(data.study_id, r.revision) }, "Abrir")) },
       ], data.revisions));
       clear(verifyBox);
-      title.value = data.title;
+      title.value = data.title; openedTitle = data.title;
       if (data.report) {
         const row = inventory.find((r) => r.symbol === data.report.symbol && r.timeframe_name === data.report.grid_timeframe);
         if (row) { series.value = `${row.symbol}|${row.timeframe_name}`; describeSeries(row, inventory.basis); }
