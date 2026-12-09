@@ -1799,3 +1799,71 @@ def test_calendar_grouping_filters_year_totals_and_day_detail_follow_the_project
     assert client.get("/api/calendar/day", params={"date": "09/12/2026"}).status_code == 400
     assert client.get("/api/calendar?grouping=sessão").status_code == 400
     assert client.get("/api/calendar?origin=terceiros").status_code == 400
+
+
+def test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory(env, tmp_path, capsys, monkeypatch):
+    """Dados › Minha base: linhas, textos e ordem de asset_table (como o InventoryPanel do Tk), favoritos e benchmark em
+    _asset_prefs, a bateria do "Iniciar Backtest" pelo robots.runner.BatchRunner igual a `mt5x robots backtest` e o
+    cancelar pela Atividade."""
+    from mt5_extracao import asset_table
+    from mt5_extracao.api import base_view
+    from mt5_extracao.robots import runner, store
+    monkeypatch.setattr(base_view, "_favorites_file", lambda: tmp_path / "sem_favoritos.json")
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+
+    def expected(sort=None, reverse=False):
+        inventory = ctx.db.data_inventory()
+        stored = asset_table.load_prefs(ctx.db) or {"favorites": [], "benchmarks": {}}
+        frame = asset_table.sort_rows(asset_table.build_rows(
+            ((i["table"], i["symbol"], [i]) for i in inventory), stored["favorites"], asset_table.volumes(ctx.db, inventory),
+            asset_table.profit_cells(store.load_runs(ctx.db)), stored["benchmarks"], set(), per_series=True), sort, reverse)
+        return [(row.key, list(asset_table.display(row))) for row in frame.itertuples()]
+    shown = client.get("/api/data/base").json()
+    assert [(r["key"], r["texts"]) for r in shown["rows"]] == expected() and shown["columns"] == list(asset_table.COLUMNS)
+    assert shown["summary"]["series"] == 5 and shown["favorites_source"] == "arquivo"
+    for column in (asset_table.COL_SYMBOL, asset_table.COL_DETAILS):
+        assert [(r["key"], r["texts"]) for r in client.get("/api/data/base", params={"sort": column, "reverse": True}).json()["rows"]] \
+            == expected(column, True)
+    # Favorito e benchmark: gravados onde o Tk grava; favorito vai ao topo.
+    assert client.post("/api/data/favorites", json={"symbol": "Z", "favorite": True}).json()["favorites"] == ["Z"]
+    assert client.post("/api/data/benchmark", json={"symbol": "Y", "benchmark": " IBOV "}).json()["benchmark"] == "IBOV"
+    assert asset_table.load_prefs(ctx.db) == {"favorites": ["Z"], "benchmarks": {"Y": "IBOV"}}
+    shown = client.get("/api/data/base").json()
+    assert [r["symbol"] for r in shown["rows"]][:2] == ["Z", "Z"] and shown["favorites_source"] == "banco"
+    assert [(r["key"], r["texts"]) for r in shown["rows"]] == expected()
+    assert client.post("/api/data/favorites", json={"symbol": "Z", "favorite": "sim"}).status_code == 400
+    # Bateria das séries marcadas: X M5 e Y M5 × dois robôs Python, como no Tk (séries, não o produto ativos × TFs).
+    keys = [r["key"] for r in shown["rows"] if r["symbol"] in ("X", "Y") and r["timeframe_name"] == "M5"]
+    job = client.post("/api/data/battery", json={"series": keys, "robots": ["python:donchian", "python:ema_atr"]})
+    assert job.status_code == 202, job.text
+    job = job.json()
+    deadline = time.monotonic() + 120
+    while job["state"] in ("na_fila", "executando"):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+        job = client.get(f"/api/data/battery/{job['job_id']}").json()
+    assert job["state"] == "concluido" and job["result"]["summary"] == {"total": 4, "ok": 4, "failed": 0, "canceled": 0}
+    cli_data = _cli_json(capsys, *config, "robots", "backtest", "python:donchian,python:ema_atr", "--symbols", "X,Y",
+                         "--tfs", "M5")["data"]["batch"]
+    core = lambda r: {k: r["run"]["metrics"][k] for k in ("trades", "net_profit", "profit_factor")}
+    assert {(b["robot"], b["symbol"]): core(b) for b in job["result"]["batch"]} == \
+        {(b["robot"], b["symbol"]): core(b) for b in cli_data}
+    assert [(r["key"], r["texts"]) for r in client.get("/api/data/base").json()["rows"]] == expected()  # coluna de robôs
+    assert any(r["profit"] is not None for r in client.get("/api/data/base").json()["rows"])
+    # Recusas e cancelar pela Atividade (o executor não começa testes novos).
+    assert client.post("/api/data/battery", json={"series": ["nao_existe"], "robots": ["python:donchian"]}).status_code == 404
+    assert client.post("/api/data/battery", json={"series": keys, "robots": []}).status_code == 400
+    original = runner.run_job
+    monkeypatch.setattr(runner, "run_job", lambda *a, **k: (time.sleep(0.4), original(*a, **k))[1])
+    job = client.post("/api/data/battery", json={"series": keys + [r["key"] for r in shown["rows"] if r["symbol"] == "Z"],
+                                                 "robots": ["python:donchian", "python:ema_atr"]}).json()
+    assert client.post("/api/data/battery", json={"series": keys, "robots": ["python:donchian"]}).status_code == 409
+    assert [i["kind"] for i in client.get("/api/activity/jobs").json()["items"]][:1] == ["bateria"]
+    assert client.delete(f"/api/activity/jobs/bateria/{job['job_id']}").status_code == 200
+    deadline = time.monotonic() + 120
+    while job["state"] in ("na_fila", "executando"):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+        job = client.get(f"/api/data/battery/{job['job_id']}").json()
+    assert job["state"] == "cancelado" and job["result"]["summary"]["canceled"] > 0

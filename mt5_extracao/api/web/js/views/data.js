@@ -1,6 +1,8 @@
-// Dados (§11.7, MP-PAR-01/03): inventário da base, qualidade por bloco, resample offline e exportação, pelos serviços de
-// mt5x tables/quality/resample/export e das exportações do Tk. Extração, atualização, ticks e book seguem no MT5 Extração.
-import { api, clear, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
+// Dados (§11.7, MP-PAR-01/03): a "Minha base" do MT5 Extração (volume, robô lucrativo, situação, benchmark, favoritos,
+// ordenação e a bateria de backtests das séries marcadas), qualidade por bloco, resample offline e exportação, pelos
+// serviços de asset_table, robots.runner e mt5x tables/quality/resample/export. Extração, atualização, ticks e book
+// precisam do terminal e seguem no MT5 Extração. Nada aqui envia ordem.
+import { api, clear, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
 
 const FORMATS = [["csv", "CSV"], ["excel", "Excel (.xlsx)"], ["parquet", "Parquet"], ["duckdb", "DuckDB"]];
 const MULTI = [["xlsx", "Excel (uma aba por tabela)"], ["csv", "CSV em .zip (com index.json)"], ["duckdb", "DuckDB"]];
@@ -11,8 +13,14 @@ export function render(main) {
   const detail = h("div");
   const resampleBox = h("div");
   const multiBox = h("div");
-  clear(main, viewHeader("Dados", "O que existe na base de barras, a qualidade dos blocos extraídos, o resample offline e a exportação, pelos mesmos serviços do MT5 Extração. Extrair, atualizar, ticks e book continuam lá até a paridade da F9."),
-    h("div", { class: "toolbar" }, filter, h("button", { onclick: () => load(true) }, "Atualizar lista")), body, detail,
+  const batteryBox = h("div");
+  const count = h("span", { class: "muted", role: "status" });
+  const startButton = h("button", { class: "primary", onclick: () => openBattery() }, "Iniciar backtest");
+  clear(main, viewHeader("Dados", "Minha base: as séries gravadas com volume, robô lucrativo, situação e benchmark, a qualidade dos blocos, o resample offline e a exportação, pelos mesmos serviços do MT5 Extração. Extrair, atualizar, ticks e book precisam do terminal e continuam lá até a paridade da F9."),
+    h("div", { class: "toolbar" }, filter, h("button", { onclick: () => load(true) }, "Atualizar lista"),
+      h("button", { onclick: () => { for (const r of visible()) checked.add(r.key); draw(); } }, "☑ Selecionar todos"),
+      h("button", { onclick: () => { checked.clear(); draw(); } }, "☐ Desmarcar todos"), count, h("span", { class: "spacer" }), startButton),
+    body, batteryBox, detail,
     h("section", { class: "card section", "aria-label": "Resample" }, h("h2", {}, "Resample offline", h("span", { class: "right" }, "mesmo serviço de mt5x resample")),
       h("p", { class: "hint muted" }, "Monta timeframes maiores a partir do menor já extraído, com as regras do MT5 (spread = o menor do período). As séries montadas aparecem como montadas no inventário. O modo por sessão exige o terminal e segue no MT5 Extração."), resampleBox),
     h("section", { class: "card section", "aria-label": "Exportar múltiplas tabelas" }, h("h2", {}, "Exportar múltiplas tabelas", h("span", { class: "right" }, "mesmo exportador do MT5 Extração")), multiBox),
@@ -20,16 +28,116 @@ export function render(main) {
       soonCard("Extração e atualização", "Primeira carga, incremental, retomada por bloco, lacunas, fallback M1 e fontes públicas B3/cripto, com origem, relógio e cobertura (MP-DAT-02).", "F9"),
       soonCard("Backup e restauro", "Backup cifrado, restauro e mesclagem da base local (MP-DAT-03).", "F9")));
   let items = [];
-  const columns = [
-    { label: "Ativo", value: (r) => r.symbol }, { label: "Timeframe", value: (r) => r.timeframe },
-    { label: "Barras", num: true, value: (r) => fmt.int(r.rows) },
-    { label: "Início", value: (r) => fmt.dateTime(r.start) }, { label: "Fim", value: (r) => fmt.dateTime(r.end) },
-    { label: "Tabela", value: (r) => r.table },
-    { label: "Gráfico", value: (r) => (r.timeframe_name ? h("button", { class: "link", "aria-label": `Abrir ${r.symbol} ${r.timeframe} no gráfico`, onclick: () => openChart(r) }, "Abrir no gráfico") : "—") },
-    { label: "Estudo", value: (r) => (r.timeframe_name ? h("button", { class: "link", "aria-label": `Estudar ${r.symbol} ${r.timeframe} no Laboratório`, onclick: () => openStudy(r) }, "Estudar no Laboratório") : "—") },
-    { label: "Série", value: (r) => h("span", {}, h("button", { class: "link", "aria-label": `Qualidade de ${r.table}`, onclick: () => showQuality(r) }, "Qualidade"), " ",
-      h("button", { class: "link", "aria-label": `Exportar ${r.table}`, onclick: () => showExport(r) }, "Exportar")) },
-  ];
+  let base = null;
+  let sort = { column: null, reverse: false };
+  const checked = new Set();
+  const LEGEND = "Volume: média diária dos últimos 30 dias de dados da base (real quando a corretora informa, senão de ticks). Robô Lucrativo: maior retorno entre os robôs cujo backtest mais recente na série deu lucro; lucro em um teste não é aprovação. Status da Base: pela data da última barra gravada; não certifica integridade ou cobertura. Favoritos ficam sempre no topo.";
+  const SORTABLE = new Set(["★", "Ativo", "Volume", "Robô Lucrativo", "Status da Base", "Benchmark", "Detalhes na Base", "Seleção"]);
+  const visible = () => {
+    const q = filter.value.trim().toUpperCase();
+    return q ? items.filter((r) => r.symbol.toUpperCase().includes(q)) : items;
+  };
+  function header(label, sortKey) {
+    if (!sortKey) return h("th", { scope: "col" }, label);
+    const on = sort.column === sortKey;
+    return h("th", { scope: "col", "aria-sort": on ? (sort.reverse ? "descending" : "ascending") : "none" },
+      h("button", { class: "link", title: "Ordenar (o segundo clique inverte; favoritos seguem no topo)", onclick: () => {
+        sort = { column: sortKey, reverse: on ? !sort.reverse : false }; load(false, false); } }, label + (on ? (sort.reverse ? " ▴" : " ▾") : "")));
+  }
+  function actions(r) {
+    return h("span", { class: "row-actions" },
+      r.timeframe_name ? h("button", { class: "link", "aria-label": `Abrir ${r.symbol} ${r.timeframe} no gráfico`, onclick: () => openChart(r) }, "Gráfico") : null,
+      r.timeframe_name ? h("button", { class: "link", "aria-label": `Estudar ${r.symbol} ${r.timeframe} no Laboratório`, onclick: () => openStudy(r) }, "Estudar") : null,
+      h("button", { class: "link", "aria-label": `Qualidade de ${r.table}`, onclick: () => showQuality(r) }, "Qualidade"),
+      h("button", { class: "link", "aria-label": `Exportar ${r.table}`, onclick: () => showExport(r) }, "Exportar"),
+      r.timeframe_name ? h("button", { class: "link", "aria-label": `Dossiê de ${r.symbol} ${r.timeframe}`, onclick: () => { location.hash = `#/dossie?${new URLSearchParams({ symbol: r.symbol, tf: r.timeframe_name })}`; } }, "Dossiê") : null);
+  }
+  function rowOf(r) {
+    const [star, , volume, profit, status] = r.texts;
+    return h("tr", {},
+      h("td", {}, h("input", { type: "checkbox", checked: checked.has(r.key), "aria-label": `Marcar ${r.symbol} ${r.timeframe}`, onchange: (e) => { if (e.target.checked) checked.add(r.key); else checked.delete(r.key); counts(); } })),
+      h("td", {}, h("button", { class: "star", "aria-pressed": r.favorite ? "true" : "false", "aria-label": `${r.favorite ? "Desfavoritar" : "Favoritar"} ${r.symbol}`, onclick: () => favorite(r) }, star)),
+      h("td", {}, r.symbol), h("td", {}, r.timeframe_name || r.timeframe),
+      h("td", { class: "num" }, volume), h("td", { class: r.profit > 0 ? "good" : r.profit !== null && r.profit !== undefined ? "muted" : "" }, profit),
+      h("td", { class: r.fresh === false ? "warn" : "" }, status),
+      h("td", {}, r.benchmark || "—", " ", h("button", { class: "link", "aria-label": `Benchmark de ${r.symbol}`, onclick: () => editBenchmark(r) }, "editar")),
+      h("td", { class: "num" }, fmt.int(r.rows)), h("td", {}, r.start ? `${fmt.dateTime(r.start).slice(0, 10)} a ${fmt.dateTime(r.end).slice(0, 10)}` : "—"),
+      h("td", {}, actions(r)));
+  }
+  function counts() {
+    const keys = items.filter((r) => checked.has(r.key));
+    const symbols = new Set(keys.map((r) => r.symbol)).size;
+    count.textContent = `${symbols} ativo(s) selecionado(s)` + (keys.length !== symbols ? ` em ${keys.length} série(s)` : "");
+    startButton.textContent = keys.length ? `Iniciar backtest (${keys.length} série${keys.length !== 1 ? "s" : ""})` : "Iniciar backtest";
+    startButton.disabled = !keys.length;
+  }
+  async function favorite(r) {
+    try { await api("/api/data/favorites", { method: "POST", body: { symbol: r.symbol, favorite: !r.favorite } }); load(false, false); }
+    catch (error) { toast(error.message, "bad"); }
+  }
+  function editBenchmark(r) {
+    const input = h("input", { type: "text", value: r.benchmark || "", placeholder: "ex.: IBOV (em branco = nenhum)", "aria-label": `Benchmark de ${r.symbol}`, size: 24 });
+    const save = async () => {
+      try { await api("/api/data/benchmark", { method: "POST", body: { symbol: r.symbol, benchmark: input.value } }); clear(detail); load(false, false); }
+      catch (error) { toast(error.message, "bad"); }
+    };
+    clear(detail, h("section", { class: "card section", "aria-label": "Benchmark" }, h("h2", {}, `Benchmark · ${r.symbol}`),
+      h("p", { class: "hint muted" }, "Vincula ao ativo o índice de referência (ex.: IBOV para ações da B3). Em branco desvincula. Vale para todas as séries do ativo."),
+      h("div", { class: "toolbar" }, input, h("button", { class: "primary", onclick: save }, "Salvar"), h("button", { onclick: () => clear(detail) }, "Cancelar"))));
+    input.focus();
+  }
+  // Bateria do "Iniciar Backtest" da Minha base: cada robô em cada série marcada, em segundo plano (robots.runner).
+  async function openBattery() {
+    const series = items.filter((r) => checked.has(r.key));
+    if (!series.length) return;
+    let options;
+    try { options = await api("/api/backtests/options"); } catch (error) { toast(error.message, "bad"); return; }
+    const boxes = options.robots.map((r) => ({ robot: r, el: h("input", { type: "checkbox", disabled: !r.python, "aria-label": r.name }) }));
+    const go = h("button", { class: "primary", onclick: () => submit() }, "Rodar");
+    const refresh = () => { const n = boxes.filter((b) => b.el.checked).length * series.length; go.textContent = n ? `Rodar ${n} teste(s)` : "Rodar"; go.disabled = !n; };
+    boxes.forEach((b) => b.el.addEventListener("change", refresh)); refresh();
+    clear(batteryBox, h("section", { class: "card section", "aria-label": "Bateria de backtests" }, h("h2", {}, "Bateria de backtests da Minha base"),
+      h("p", { class: "hint muted" }, `Cada robô escolhido é testado em cada uma das ${series.length} série(s) marcada(s), em segundo plano, com os limites de CPU e memória de [ROBOTS]. Um backtest isolado não aprova a estratégia. Robôs MQL5 rodam no Strategy Tester do MT5 Extração.`),
+      h("div", { class: "toolbar wrap" }, boxes.map((b) => h("label", { class: "check" }, b.el, b.robot.python ? b.robot.name : `${b.robot.name} (MQL5)`))),
+      h("div", { class: "toolbar" }, go, h("button", { onclick: () => clear(batteryBox) }, "Fechar"))));
+    async function submit() {
+      go.disabled = true;
+      try {
+        const job = await api("/api/data/battery", { method: "POST", body: { series: series.map((r) => r.key), robots: boxes.filter((b) => b.el.checked).map((b) => b.robot.key) } });
+        follow(job.job_id);
+      } catch (error) { toast(error.message, "bad"); go.disabled = false; }
+    }
+  }
+  let polling = null;
+  function follow(id) {
+    const bar = h("progress", { max: "1", value: "0", "aria-label": "Andamento da bateria" });
+    const stage = h("p", { class: "hint", role: "status" });
+    const lines = h("ul", { class: "log-lines" });
+    const out = h("div");
+    const cancel = h("button", { onclick: async () => { cancel.disabled = true; stage.textContent = "Cancelando: nenhum teste novo começa; os que estão rodando terminam…"; try { await api(`/api/data/battery/${id}`, { method: "DELETE" }); } catch (error) { toast(error.message, "bad"); } } }, "Cancelar");
+    clear(batteryBox, h("section", { class: "card section", "aria-label": "Bateria de backtests" }, h("h2", {}, "Bateria de backtests da Minha base", h("span", { class: "right" }, cancel)), bar, stage, lines, out));
+    const tick = async () => {
+      let job;
+      try { job = await api(`/api/data/battery/${id}`); } catch (error) { stage.textContent = error.message; return; }
+      bar.max = String(job.total || 1); bar.value = String(job.current || 0);
+      stage.textContent = `${job.current}/${job.total} · ${job.stage}`;
+      clear(lines, job.lines.slice(-8).map((l) => h("li", {}, l)));
+      if (["na_fila", "executando"].includes(job.state)) { polling = setTimeout(tick, 700); return; }
+      polling = null;
+      cancel.remove();
+      const s = job.result ? job.result.summary : null;
+      stage.textContent = `${job.state === "cancelado" ? "Bateria cancelada" : "Bateria concluída"}: ${s ? `${s.ok} testado(s), ${s.failed} com falha, ${s.canceled} cancelado(s)` : ""}. Lote ${job.batch_id.slice(0, 12)} (checkpoint para retomar pela CLI com --batch-id).`;
+      if (job.result) clear(out, table([{ label: "Robô", value: (x) => x.robot }, { label: "Ativo", value: (x) => x.symbol }, { label: "TF", value: (x) => x.timeframe },
+        { label: "Operações", num: true, value: (x) => (x.run ? fmt.int(x.run.metrics.trades) : "—") },
+        { label: "Lucro líquido", num: true, value: (x) => (x.run ? fmt.signed(x.run.metrics.net_profit) : "—"), cls: (x) => (x.run ? fmt.signClass(x.run.metrics.net_profit) : "") },
+        { label: "Retorno", num: true, value: (x) => (x.run ? fmt.pct(x.run.metrics.return_pct) : "—") },
+        { label: "Fator de lucro", num: true, value: (x) => (x.run ? fmt.num(x.run.metrics.profit_factor) : "—") },
+        { label: "Erro", wrap: true, value: (x) => x.error || "—", cls: (x) => (x.error ? "bad" : "") }], job.result.batch, { maxHeight: "320px" }),
+        h("p", { class: "hint muted" }, "Resultado histórico de cada teste; não indica aprovação. A coluna Robô Lucrativo já foi relida."));
+      load(true, false);
+    };
+    tick();
+  }
   // Leva a série ao Analisar do Laboratório: o gráfico abre no mesmo contexto e o estudo usa a mesma série.
   function openStudy(r) {
     location.hash = `#/laboratorio?symbol=${encodeURIComponent(r.symbol)}&tf=${encodeURIComponent(r.timeframe_name)}`;
@@ -104,19 +212,30 @@ export function render(main) {
       h("p", { class: "hint muted" }, "Ctrl/Shift para escolher várias. O intervalo de datas vale para todas."));
   }
   const draw = () => {
-    const q = filter.value.trim().toUpperCase();
-    const rows = q ? items.filter((r) => r.symbol.toUpperCase().includes(q)) : items;
-    clear(body, h("p", { class: "muted" }, `${rows.length} série(s)`), table(columns, rows, { empty: "Nenhuma série na base.", maxHeight: "640px" }));
+    const rows = visible();
+    const cols = [["Seleção", "Seleção"], ["★", "★"], ["Ativo", "Ativo"], ["TF", null], ["Volume", "Volume"], ["Robô Lucrativo", "Robô Lucrativo"],
+      ["Status da Base", "Status da Base"], ["Benchmark", "Benchmark"], ["Barras", "Detalhes na Base"], ["Período", null], ["Série", null]];
+    const s = base.summary;
+    clear(body, h("p", { class: "muted" }, `${s.symbols} ativo(s) · ${s.series} série(s) · ${fmt.int(s.bars)} barras${rows.length !== items.length ? ` · ${rows.length} visível(is) no filtro` : ""}. Relógio da base: ${base.time_basis === "utc" ? "UTC" : "servidor (broker)"}.`),
+      h("p", { class: "hint muted" }, LEGEND),
+      h("div", { class: "table-wrap", style: "max-height:640px" }, h("table", {}, h("thead", {}, h("tr", {}, cols.map(([label, key]) => header(label, SORTABLE.has(key) ? key : null)))),
+        h("tbody", {}, rows.length ? rows.map(rowOf) : h("tr", {}, h("td", { class: "empty", colspan: cols.length }, "Nenhuma série na base."))))));
+    counts();
   };
   filter.addEventListener("input", draw);
   function load(fresh, tools = true) {
-    clear(body, h("p", { class: "muted" }, "Carregando inventário…"));
-    api(`/api/data/inventory${fresh ? "?fresh=true" : ""}`).then((inv) => {
-      if (!inv.available) { clear(body, h("div", { class: "notice" }, inv.message)); return; }
-      items = inv.items;
+    if (!base) clear(body, h("p", { class: "muted" }, "Carregando a base…"));
+    const q = new URLSearchParams();
+    if (fresh) q.set("fresh", "true");
+    if (sort.column) { q.set("sort", sort.column); if (sort.reverse) q.set("reverse", "true"); }
+    if (sort.column === "Seleção") q.set("selected", [...checked].join(","));
+    api(`/api/data/base?${q}`).then((data) => {
+      base = data;
+      items = data.rows.map((r) => ({ ...r, table: r.key }));
+      for (const key of [...checked]) if (!items.some((r) => r.key === key)) checked.delete(key);
       draw(); if (tools) renderResample(); renderMulti();
-      body.prepend(h("p", { class: "hint muted" }, `Relógio da base: ${inv.time_basis === "utc" ? "UTC" : "servidor (broker)"}.`));
     }).catch((e) => clear(body, errorBox(e)));
   }
   load(false);
+  return () => { if (polling) clearTimeout(polling); };
 }

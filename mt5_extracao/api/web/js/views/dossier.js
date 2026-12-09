@@ -46,6 +46,12 @@ export function render(main) {
     symbol.addEventListener("change", fillTf);
     mode.addEventListener("change", switchMode);
     fillTf(); switchMode();
+    // Vindo de Dados › Minha base ("Dossiê"): #/dossie?symbol=X&tf=M5 já escolhe o ativo e o TF.
+    const query = new URLSearchParams(location.hash.split("?")[1] || "");
+    if (bySymbol[query.get("symbol")]) {
+      symbol.value = query.get("symbol"); fillTf();
+      if ((bySymbol[symbol.value] || []).includes(query.get("tf"))) tf.value = query.get("tf");
+    }
     clear(form, h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Modo", mode), h("label", { class: "chip" }, "Corte", asOf, tz), go),
       assetRow, robotRow,
       h("p", { class: "hint" }, "O corte e a janela levam o fuso escolhido; sem De/Até a janela é de 30 dias até o corte (máximo 31)."), status);

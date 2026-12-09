@@ -1,0 +1,219 @@
+"""Dados › Minha base no MT5 Plus: a aba "Minha base" do MT5 Extração (``ui/inventory.py``) pelos mesmos serviços.
+
+Linhas, textos e ordenação são os de ``asset_table`` (``build_rows`` por série, ``sort_rows`` com favoritos no topo e
+``display``), com volume médio diário (``asset_table.volumes``), o robô lucrativo do backtest mais recente de cada robô
+(``profit_cells`` de ``robots.store.load_runs``), a situação da base e o benchmark. Favoritos e benchmark são gravados em
+``_asset_prefs`` (``asset_table.save_favorites``/``set_benchmark``); sem a tabela, os favoritos do ``config/favorites.json``
+antigo são lidos e levados para o banco na primeira gravação, como faz o Tk ao abrir.
+
+A bateria de backtests das séries marcadas é o ``robots.runner.BatchRunner`` do botão "Iniciar Backtest" (testes
+simultâneos limitados por ``[ROBOTS] batch_max_cpu_pct|batch_max_ram_pct|batch_max_workers``, checkpoint e cancelar que
+não começa testes novos). Robôs MQL5 rodam no Strategy Tester e seguem no MT5 Extração. Nada aqui envia ordem.
+"""
+import json
+import logging
+import secrets
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+from .studies import StudyError
+
+log = logging.getLogger(__name__)
+MAX_BATTERY = 200
+MAX_JOBS = 20
+
+
+def _jsonable(value):
+    from mt5_extracao.cli import _jsonable as convert
+    return convert(value)
+
+
+def _favorites_file() -> Path:
+    from mt5_extracao.bootstrap import paths
+    return Path(paths.PROJECT_ROOT) / "config" / "favorites.json"
+
+
+def prefs(db) -> dict:
+    """Favoritos e benchmarks do banco; sem a tabela, os favoritos do arquivo antigo (e nenhum benchmark)."""
+    from mt5_extracao import asset_table
+    stored = asset_table.load_prefs(db)
+    if stored is not None:
+        return {**stored, "source": "banco"}
+    try:
+        favorites = json.loads(_favorites_file().read_text(encoding="utf-8")) if _favorites_file().exists() else []
+    except (OSError, ValueError):
+        favorites = []
+    return {"favorites": [str(s) for s in favorites if isinstance(s, str)], "benchmarks": {}, "source": "arquivo"}
+
+
+def extras(db) -> dict:
+    """As colunas que pedem leitura da base: volume médio diário e o resultado dos robôs por série."""
+    from mt5_extracao import asset_table
+    from mt5_extracao.robots import store
+    inventory = db.data_inventory()
+    return {"inventory": inventory, "volumes": asset_table.volumes(db, inventory),
+            "cells": asset_table.profit_cells(store.load_runs(db))}
+
+
+def rows(db, extra: dict, sort: Optional[str] = None, reverse: bool = False, selected=()) -> dict:
+    """Uma linha por série (ativo × timeframe), na ordem de ``asset_table.sort_rows``, com os textos do Tk."""
+    from mt5_extracao import asset_table, timeframes
+    if sort not in (None, "") and sort not in asset_table.COLUMNS:
+        raise StudyError("parametro_invalido", f"Coluna desconhecida: {sort}.", 400)
+    stored = prefs(db)
+    inventory = extra["inventory"]
+    by_table = {item["table"]: item for item in inventory}
+    frame = asset_table.sort_rows(asset_table.build_rows(
+        ((item["table"], item["symbol"], [item]) for item in inventory), stored["favorites"], extra["volumes"],
+        extra["cells"], stored["benchmarks"], set(selected) & set(by_table), per_series=True), sort or None, reverse)
+    names = {tf.label: tf.name for tf in timeframes.Timeframe}
+    out = []
+    for row in frame.itertuples():
+        item = by_table[row.key]
+        out.append({"key": row.key, "symbol": row.symbol, "timeframe": item["timeframe"],
+                    "timeframe_name": names.get(item["timeframe"]), "rows": int(item["rows"] or 0),
+                    "start": item.get("start"), "end": item.get("end"), "favorite": bool(row.favorite),
+                    "volume": row.volume, "profit": row.profit, "fresh": row.fresh, "benchmark": row.benchmark,
+                    "details": row.details, "selected": bool(row.selected), "texts": list(asset_table.display(row))})
+    symbols = {item["symbol"] for item in inventory}
+    return _jsonable({"columns": list(asset_table.COLUMNS), "rows": out, "favorites_source": stored["source"],
+                      "time_basis": getattr(db, "time_basis", "broker"),
+                      "sort": {"column": sort or None, "reverse": bool(reverse)},
+                      "summary": {"symbols": len(symbols), "series": len(inventory),
+                                  "bars": sum(int(item["rows"] or 0) for item in inventory)}})
+
+
+def set_favorite(db, body) -> dict:
+    from mt5_extracao import asset_table
+    symbol = body.get("symbol") if isinstance(body, dict) else None
+    favorite = body.get("favorite") if isinstance(body, dict) else None
+    if not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 64 or not isinstance(favorite, bool):
+        raise StudyError("parametro_invalido", "Informe o ativo e se ele é favorito (verdadeiro ou falso).", 400)
+    symbol = symbol.strip()
+    current = prefs(db)["favorites"]
+    chosen = [s for s in current if s != symbol] + ([symbol] if favorite else [])
+    asset_table.save_favorites(db, chosen)
+    return {"symbol": symbol, "favorite": favorite, "favorites": chosen}
+
+
+def set_benchmark(db, body) -> dict:
+    from mt5_extracao import asset_table
+    symbol = body.get("symbol") if isinstance(body, dict) else None
+    benchmark = body.get("benchmark", "") if isinstance(body, dict) else None
+    if not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 64 or not isinstance(benchmark, str) \
+            or len(benchmark) > 64:
+        raise StudyError("parametro_invalido", "Informe o ativo e o benchmark (texto; em branco desvincula).", 400)
+    asset_table.set_benchmark(db, symbol.strip(), benchmark)
+    return {"symbol": symbol.strip(), "benchmark": benchmark.strip() or None}
+
+
+class Batteries:
+    """A bateria do "Iniciar Backtest" da Minha base: uma por vez, cancelável pela tela ou pela Atividade."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._jobs: dict = {}
+
+    def submit(self, ctx, body, on_finish=None) -> dict:
+        from mt5_extracao.robots import catalog, runner
+        body = body if isinstance(body, dict) else {}
+        db = ctx.db
+        if db is None:
+            raise StudyError("base_indisponivel", ctx.db_error or "Base indisponível.", 503)
+        keys = [str(k) for k in (body.get("series") or []) if isinstance(k, str)]
+        inventory = {item["table"]: item for item in db.data_inventory() if item["rows"]}
+        missing = [k for k in keys if k not in inventory]
+        if missing:
+            raise StudyError("serie_ausente", f"Série(s) fora da base: {', '.join(missing[:5])}.", 404)
+        series = [inventory[k] for k in dict.fromkeys(keys)]
+        items = catalog.load_catalog(ctx.config, db)
+        try:
+            robots = [catalog.get_robot(items, str(key)) for key in dict.fromkeys(body.get("robots") or [])]
+        except ValueError as error:
+            raise StudyError("robo_ausente", str(error), 404)
+        if not series or not robots:
+            raise StudyError("parametro_invalido", "Marque ao menos uma série e escolha ao menos um robô.", 400)
+        mql5 = [r.name for r in robots if r.kind != catalog.PYTHON]
+        if mql5:
+            raise StudyError("tester_no_mt5_extracao", "Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração: "
+                                                       + ", ".join(mql5) + ".", 409)
+        jobs = [runner.Job(robot, item["symbol"], item["timeframe"]) for item in series for robot in robots]
+        if len(jobs) > MAX_BATTERY:
+            raise StudyError("lote_grande", f"{len(jobs)} testes pedidos; pela tela o limite é {MAX_BATTERY}.", 400)
+        with self._lock:
+            if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
+                raise StudyError("bateria_em_andamento", "Já há uma bateria em andamento; aguarde ou cancele-a.", 409)
+            job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "created": time.monotonic(),
+                   "request": {"series": [item["table"] for item in series], "robots": [r.key for r in robots]},
+                   "current": 0, "total": len(jobs), "lines": [], "result": None, "error": None, "results": []}
+            batch = runner.BatchRunner(db, ctx.config, jobs, on_event=lambda event: self._event(ctx, job, event, on_finish))
+            job.update(runner=batch, batch_id=batch.batch_id)
+            self._jobs[job["job_id"]] = job
+            finished = [k for k, v in sorted(self._jobs.items(), key=lambda kv: kv[1]["created"])
+                        if v["state"] not in ("na_fila", "executando")]
+            for key in finished[:-MAX_JOBS]:
+                self._jobs.pop(key, None)
+            job["state"] = "executando"
+            batch.start()
+        return self.public(job)
+
+    def _event(self, ctx, job, event, on_finish):
+        from mt5_extracao.robots import runner
+        kind = event["kind"]
+        if kind == runner.STARTED:
+            j = event["job"]
+            job["stage"] = f"Executando {event['index']}/{event['total']}: {j.symbol} + {j.robot.name} " \
+                           f"(CPU {event['cpu']:.0f}% · RAM {event['ram']:.0f}% · {event['workers']} em paralelo)"
+        elif kind == runner.DONE:
+            j, run = event["job"], event["run"]
+            job["current"] = event["completed"]
+            head = f"{j.robot.name} {j.symbol} {j.timeframe}"
+            line = f"{head}: não rodou: {event['error']}" if run is None else \
+                f"{head}: {run['metrics']['trades']} operações"
+            job["lines"].append(line)
+            job["results"].append({"robot": j.robot.key, "symbol": j.symbol, "timeframe": j.timeframe,
+                                   "error": event["error"] or "",
+                                   "run": {k: v for k, v in run.items() if k not in ("trades", "equity")} if run else None})
+        elif kind == runner.FINISHED:
+            batch = job["runner"]
+            partial = bool(batch.budget.reason or batch.error)
+            job["result"] = _jsonable({"batch": job["results"], "batch_id": job["batch_id"],
+                                       "summary": {"total": event["total"], "ok": event["ok"], "failed": event["failed"],
+                                                   "canceled": event["canceled"]},
+                                       "reason": batch.error or batch.budget.reason or None})
+            job["state"] = "cancelado" if job.get("canceled") and (partial or event["canceled"]) else "concluido"
+            if job["state"] == "cancelado":
+                job["error"] = {"state": "cancelado", "message": batch.budget.reason or "Bateria cancelada."}
+            job["elapsed_s"] = round(time.monotonic() - job["created"], 3)
+            job["stage"] = job["state"]
+            ctx.events.add("backtest", f"Bateria da Minha base {job['batch_id'][:12]}: {job['state']} "
+                                       f"({event['ok']} testado(s), {event['failed']} com falha, "
+                                       f"{event['canceled']} cancelado(s)).")
+            if on_finish is not None:
+                on_finish()
+
+    def get(self, job_id: str) -> Optional[dict]:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def items(self) -> list:
+        with self._lock:
+            return list(self._jobs.values())
+
+    def cancel(self, job_id: str) -> Optional[dict]:
+        job = self.get(job_id)
+        if job is not None and job["state"] in ("na_fila", "executando"):
+            job["canceled"] = True
+            job["runner"].cancel()
+        return job
+
+    @staticmethod
+    def public(job: dict) -> dict:
+        data = {k: job.get(k) for k in ("job_id", "state", "stage", "request", "batch_id", "current", "total",
+                                        "elapsed_s", "error")}
+        data["lines"] = list(job["lines"])
+        if job["state"] in ("concluido", "cancelado"):
+            data["result"] = job["result"]
+        return data
