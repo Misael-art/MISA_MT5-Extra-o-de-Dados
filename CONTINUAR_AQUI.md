@@ -1,5 +1,34 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — execução vinculada ao candle (PR451), 09/12/2026
+
+PR451, **rascunho** com base em `tarefa/mt5-plus-protocolo-candle` (pilha #441 → #451, todos rascunho). Branch `tarefa/mt5-plus-execucao-vinculada`; código em `a794ea4`, e o commit seguinte só registra matriz, §18.2.1m e este handoff. Sem negociação.
+
+O que funciona em Laboratório › Analisar › Candle:
+- **Listar execuções:** as 50 mais recentes.
+- **Analisar o snapshot desta execução:** o snapshot congelado do backtest (`analyze --manifest`).
+- **Salvar e vincular a execução:** os eventos do motor, SL/TP iniciais e o capital aparecem no candle; o recibo é baixável; o HTML traz a execução.
+- **Cronologia das fontes:** páginas de 50.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-a794ea45b920` (retornos `plus-4e38e417111b` e anteriores). É preciso um backtest gravado na base: Robôs › Backtest no MT5 Extração, ou `backtest` na CLI.
+
+Evidência:
+- 95 testes focados, com os testes de execução do serviço.
+- QA da release com backtest real do motor sobre base sintética, byte a byte igual à CLI em:
+  - `analyze --manifest`;
+  - `execution-link`;
+  - `candle --execution`;
+  - `report --execution`.
+- Mesmo recibo depois de relançar a API.
+- Benchmark na mesma release.
+
+Matriz: 42/548 verdes.
+
+Pendências:
+- coleta econômica e Super ATR;
+- cancelar cálculos longos pela tela;
+- GPU visível, Windows físico, terminal real e DEMO.
+
 ## MT5 Plus — protocolo registrado e candle (PR450), 09/12/2026
 
 PR450, **rascunho** com base em `tarefa/mt5-plus-pares-relatorio` (pilha #441 → #450, todos rascunho). Branch `tarefa/mt5-plus-protocolo-candle`, com dois commits de código:

@@ -2128,6 +2128,43 @@ Continuam no MT5 Extração:
 - coleta econômica e Super ATR;
 - cancelar avaliação ou pares pela tela; o serviço limita a 120 s.
 
+#### 18.2.1m Execução vinculada ao candle (09/12/2026)
+
+A execução vinculada da aba Candle do Tk e `laboratory execution-link` chegam ao Analisar:
+- **Listar execuções:** `GET /api/studies/runs` traz as 50 execuções mais recentes (`robots.store.run_index`), só
+  metadados; nenhum backtest é executado.
+- **Analisar o snapshot desta execução:** o pedido aceita `run_snapshot` e analisa o snapshot congelado do run, como
+  `laboratory analyze --manifest <data_manifest_id>`, sem capturar outro. O vínculo exige a mesma grade e o mesmo
+  snapshot; por isso esse caminho existe. Recusa TF adicional, fato gravado, ativo diferente e run inexistente, cada um
+  com estado próprio.
+- **Vincular execução selecionada:** `GET /api/studies/{id}/execution?run=` resume o recibo observacional
+  (`laboratory.execution.link`), recalculado do run e guardado por 120 s; `execution.json` o entrega inteiro
+  (`execution-link --out`). O candle e o `report.html` aceitam `run` e trazem a execução (`--execution`): eventos do
+  motor, SL/TP iniciais do ledger e capital gravado. Fills ausentes não são inferidos de intenções ou preços, e não há
+  aceite operacional.
+- **Cronologia das fontes:** os recibos dos canais vinculados aparecem em páginas de 50; a linha leva ao candle.
+
+QA pelo `run.sh --plus` da release `plus-a794ea45b920`. A base sintética privada tem um backtest real do motor
+`python:ema_atr` em QAWIN M5 (3 trades, 13 observações conciliadas) e a fonte MACRO:QA vinculada.
+- **Análise:** o snapshot do run foi analisado; o relatório é byte a byte igual a `analyze --manifest … --links`.
+- **Vínculo:** recusado antes de salvar. Depois de salvar: 13 observações em 10 candles; o candle #399 mostra entrada,
+  marcação e capital em BRL.
+- **Paridade com a CLI:**
+  - recibo igual ao de `execution-link --out`;
+  - candle igual ao de `candle --execution`;
+  - HTML byte a byte igual ao de `report --execution` (908 447 bytes).
+- **Persistência:** depois de relançar a API, mesmo recibo.
+- **Recibos:** 400 recibos em 8 páginas.
+- **Benchmark:** primeiro desenho sem quadro acima de 50 ms nesse estudo leve; repouso, zoom e arrasto com p95 de
+  16,7–16,8 ms.
+
+Matriz: 42/548 verdes:
+- Listar e Vincular execução;
+- ← Recibos e Recibos →;
+- `laboratory execution-link`.
+
+Do diálogo de fontes do Tk ficam a coleta econômica e o Super ATR.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
