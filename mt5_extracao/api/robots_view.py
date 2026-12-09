@@ -1,0 +1,131 @@
+"""Robôs no MT5 Plus: detalhe do robô, backtest Python, reler e importar, pelos serviços da CLI e do Tk.
+
+Detalhe como o painel do robô do Tk (``ui/robot_detail``): fatos, descrição, avisos, parâmetros agrupados com os
+valores do código ou de um preset e o risco correspondente, validações, backtests e baterias gravados. Rodar backtest
+é ``mt5x robots backtest <python:...> --symbol --tf [--from]`` (``backtest.run_python``) com o período do Tk; robôs MQL5
+rodam no Strategy Tester, que segue no MT5 Extração. Importar é ``mt5x robots import <arquivo ou pasta>`` com um
+caminho deste computador. Nada aqui inicia, pausa ou para robôs, nem envia ordem.
+"""
+import threading
+from pathlib import Path
+
+from .studies import StudyError
+
+PERIODS = (("1 mês", 30), ("3 meses", 90), ("6 meses", 180), ("1 ano", 365), ("Tudo", None))   # study.PERIODS
+_RUNNING = threading.Lock()
+
+
+def _jsonable(value):
+    from mt5_extracao.cli import _jsonable as convert
+    return convert(value)
+
+
+def _catalog(config, db):
+    from mt5_extracao.robots import catalog
+    return catalog.load_catalog(config, db)          # lido na hora: estágio e resultados mudam com cada teste
+
+
+def _robot(config, db, key: str):
+    from mt5_extracao.robots import catalog
+    try:
+        return catalog.get_robot(_catalog(config, db), key)
+    except ValueError as error:
+        raise StudyError("robo_ausente", str(error), 404)
+
+
+def _run_view(run):
+    """O backtest como o Tk mostra: métricas, curva e as notas do resultado (sem a lista de operações)."""
+    if not run:
+        return None
+    from mt5_extracao.analytics.data_eligibility import summary as data_quality_summary
+    from mt5_extracao.composition.presentation import recorded_summary
+    m = run["metrics"]
+    notes = list(recorded_summary(run))
+    scope = m.get("backtest_scope")
+    if scope:
+        identity = scope["preset_identity"]
+        notes.append(f"Preset {identity.get('label') or identity['id']} · revisão {identity['revision'] or 'por conteúdo'} · "
+                     f"hash {identity['content_hash']}")
+        notes.append(f"Plano {scope['batch_id']} · janela solicitada {scope['start']} a {scope['end']}")
+    if m.get("skipped_min_lot"):
+        notes.append(f"{m['skipped_min_lot']} sinal(is) ignorado(s): lote para o risco abaixo do mínimo.")
+    if not m.get("spec_known", True):
+        notes.append("Especificação do contrato ausente: valores em dinheiro são aproximados (mt5x specs).")
+    notes.append(data_quality_summary(m.get("data_quality")))
+    if m.get("trades", 0) < 30:
+        notes.append("Poucas operações: o resultado diz pouco. Use um período maior e a validação.")
+    return {**{k: v for k, v in run.items() if k != "trades"}, "notes": notes,
+            "batch_id": scope.get("batch_id") if isinstance(scope, dict) else None}
+
+
+def detail(config, db, key: str, preset: str = "") -> dict:
+    robot = _robot(config, db, key)
+    if preset and preset not in robot.presets:
+        raise StudyError("preset_ausente", f"Preset '{preset}' não existe neste robô.", 404)
+    values = robot.presets.get(preset, {}) if preset else {}
+    rating = robot.preset_risks.get(preset, robot.risk) if preset else robot.risk
+    inputs = []
+    for item in robot.inputs:
+        shown = robot.display_value(item, values.get(item.name))
+        inputs.append({"group": item.group or "", "name": item.name, "value": shown, "comment": item.comment,
+                       "changed": shown.split(" (")[0] != robot.display_value(item).split(" (")[0]})
+    return _jsonable({
+        "key": robot.key, "name": robot.name, "kind": robot.kind, "kind_label": robot.kind_label,
+        "version": robot.version, "regime": robot.regime, "timeframes": list(robot.timeframes),
+        "markets": robot.markets, "stage": robot.stage_label, "description": robot.description or "",
+        "notes": list(robot.notes), "path": robot.path, "files": len(robot.files), "has_source": robot.has_source,
+        "presets": list(robot.presets), "preset": preset or None,
+        "risk": {"level": rating.level, "summary": rating.summary},
+        "inputs": inputs, "results": robot.results, "checks": robot.checks[:10],
+        "runs": [_run_view(r) for r in robot.runs[:20]],
+        "can_backtest_here": robot.kind == "python",
+        "periods": [label for label, _ in PERIODS]})
+
+
+def backtest(config, db, key: str, body) -> dict:
+    """``mt5x robots backtest`` de um robô Python: barras da base, custos e lote pelo risco; grava o run."""
+    from mt5_extracao import timeframes
+    from mt5_extracao.robots import backtest as service, catalog
+    body = body if isinstance(body, dict) else {}
+    robot = _robot(config, db, key)
+    if robot.kind != catalog.PYTHON:
+        raise StudyError("tester_no_mt5_extracao", "Robô MQL5 roda no Strategy Tester, que segue no MT5 Extração.", 409)
+    symbol, tf = body.get("symbol"), timeframes.parse(body.get("timeframe")) if isinstance(body.get("timeframe"), str) else None
+    if not isinstance(symbol, str) or not symbol.strip() or tf is None:
+        raise StudyError("parametro_invalido", "Escolha ativo e timeframe da base.")
+    days = dict(PERIODS).get(body.get("period") or "Tudo", "invalido")
+    if days == "invalido":
+        raise StudyError("parametro_invalido", "Período: " + ", ".join(label for label, _ in PERIODS) + ".")
+    start = None
+    if days:                                    # como o Tk: os últimos N dias corridos até a última barra da série
+        from mt5_extracao.study import period_start
+        series = next((i for i in db.data_inventory() if i["symbol"] == symbol and timeframes.parse(i["timeframe"]) == tf), None)
+        if series is None:
+            raise StudyError("sem_dados", f"Sem série {symbol} {tf.name} na base.", 404)
+        start = period_start(series["end"], days)
+    if not _RUNNING.acquire(blocking=False):
+        raise StudyError("backtest_em_andamento", "Já há um backtest em andamento; aguarde.", 409)
+    try:
+        run = service.run_python(db, config, robot, symbol, tf.label, start)
+    except (KeyError, ValueError) as error:
+        raise StudyError("backtest_recusado", str(error))
+    finally:
+        _RUNNING.release()
+    return _jsonable({"run": _run_view(run)})
+
+
+def import_path(db, path) -> dict:
+    """``mt5x robots import``: um arquivo .mq5/.ex5 ou uma pasta de robôs deste computador entra no catálogo."""
+    from mt5_extracao.robots import catalog
+    if not isinstance(path, str) or not path.strip():
+        raise StudyError("parametro_invalido", "Informe o caminho do arquivo .mq5/.ex5 ou da pasta de robôs.")
+    target = Path(path.strip()).expanduser()
+    folder = target.is_dir()
+    if not folder and not (target.suffix.lower() in (".mq5", ".ex5") and target.is_file()):
+        raise StudyError("caminho_ausente", "Escolha um arquivo .mq5/.ex5 existente ou uma pasta de robôs.", 404)
+    try:
+        found = catalog.import_library(db, target) if folder else [catalog.import_robot(db, target)]
+    except (FileNotFoundError, ValueError, OSError) as error:
+        raise StudyError("caminho_recusado", str(error))
+    return _jsonable({"robots": [{"key": r.key, "name": r.name, "kind": r.kind, "risk": r.risk.level, "notes": list(r.notes)}
+                                 for r in found], "folder": folder})

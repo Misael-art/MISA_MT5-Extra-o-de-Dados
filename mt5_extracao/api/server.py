@@ -179,7 +179,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             raise HTTPException(404 if isinstance(error, LookupError) else 400, str(error))
 
     @app.get("/api/robots")
-    def robots():
+    def robots(fresh: bool = False):
+        if fresh:                                   # "Reler o catálogo" do Tk: ignora o cache de 60 s
+            with ctx._cache_lock:
+                ctx._cache.pop("robots", None)
         return ctx.robots()
 
     @app.get("/api/activity")
@@ -999,6 +1002,34 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         result = await run_in_threadpool(_preset_call, resources_mod.restore, str(body.get("path", "")))
         if isinstance(result, dict):
             ctx.events.add("recursos", f"Restaurar arquivo: {result.get('table')} {'ok' if result.get('ok') else 'não restaurada'}.")
+        return result
+
+    # --- Robôs: detalhe, backtest Python, reler e importar (mt5x robots e painel do robô do Tk) ---------------
+    from . import robots_view as robots_mod
+
+    @app.post("/api/robots/import")
+    async def robots_import(request: Request):
+        body = await _body(request) or {}
+        result = await run_in_threadpool(_with_db, robots_mod.import_path, body.get("path"))
+        if isinstance(result, dict):
+            with ctx._cache_lock:
+                ctx._cache.pop("robots", None)
+            ctx.events.add("robos", f"Importado(s) {len(result['robots'])} robô(s): " + ", ".join(r["name"] for r in result["robots"][:8]))
+        return result
+
+    @app.get("/api/robots/{key}")
+    def robot_detail(key: str, preset: str = Query("", max_length=200)):
+        return _preset_call(robots_mod.detail, key, preset)
+
+    @app.post("/api/robots/{key}/backtest")
+    async def robot_backtest(key: str, request: Request):
+        body = await _body(request) or {}
+        result = await run_in_threadpool(_preset_call, robots_mod.backtest, key, body)
+        if isinstance(result, dict):
+            with ctx._cache_lock:
+                ctx._cache.pop("robots", None)
+            run = result["run"]
+            ctx.events.add("robos", f"Backtest {key} em {run['symbol']} {run['timeframe']}: {run['metrics']['trades']} operações.")
         return result
 
     @app.get("/api/studies/{study_id}/protocol-template")
