@@ -185,6 +185,10 @@ class ValidationJobs:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def items(self) -> list:
+        with self._lock:
+            return list(self._jobs.values())
+
     def cancel(self, job_id: str) -> Optional[dict]:
         job = self.get(job_id)
         if job is not None and job["state"] in ("na_fila", "executando"):

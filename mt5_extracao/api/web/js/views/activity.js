@@ -1,20 +1,74 @@
-// Atividade (§11.9): eventos da sessão da API ao vivo (trilha com seq) e logs do projeto filtráveis.
-import { api, card, clear, errorBox, h, soonCard, table, viewHeader } from "../core.js";
+// Atividade (§11.9): trabalhos desta sessão com progresso e cancelamento, eventos ao vivo, logs filtráveis,
+// retrato do projeto (mt5x status), auditoria (mt5x audit) e catálogo de comandos (mt5x commands).
+import { api, card, clear, errorBox, fmt, h, table, toast, viewHeader } from "../core.js";
 import * as ws from "../ws.js";
 
+const levelCls = (level) => (level === "WARNING" ? "warn" : level === "ERROR" ? "bad" : "");
+const STATE = { na_fila: "Na fila", executando: "Executando", concluido: "Concluído", cancelado: "Cancelado", erro: "Erro" };
+const stateCls = (s) => (s === "concluido" ? "good" : s === "erro" ? "bad" : s === "cancelado" ? "warn" : "");
+const markCls = { falha: "bad", ok: "good" };
+// Comandos longos (listas de ativos) quebram em qualquer ponto em vez de estourar a coluna.
+const code = (text) => { const el = h("code", {}, text); el.style.overflowWrap = "anywhere"; return el; };
+
 export function render(main) {
+  let alive = true;
+  let timer = null;
+  const jobsBox = h("div");
   const eventsBox = h("div");
   const logBox = h("div");
+  const statusBox = h("div", {}, h("p", { class: "muted" }, "Carregando o retrato do projeto…"));
+  const auditBox = h("div", {}, h("p", { class: "muted" }, "Rode a auditoria para ver os achados de segurança, patrimônio e capital."));
+  const commandsBox = h("div");
   const level = h("select", { "aria-label": "Nível do log" }, ["", "INFO", "WARNING", "ERROR"].map((l) => h("option", { value: l }, l || "Todos os níveis")));
   const module = h("input", { type: "search", placeholder: "Filtrar módulo…", "aria-label": "Filtrar módulo" });
-  clear(main, viewHeader("Atividade", "Eventos desta sessão do MT5 Plus e as últimas linhas dos logs do projeto (mt5_plus.log e mt5_extracao.log)."),
-    h("div", { class: "grid two" }, card("Eventos da sessão (tempo real)", eventsBox),
-      soonCard("Trabalhos", "Fila com progresso e cancelamento (backtests, campanhas, extrações) e eventos de execução por instância.", "F6/F9")),
-    h("section", { class: "card section" }, h("h2", {}, "Logs"), h("div", { class: "toolbar" }, level, module, h("button", { onclick: () => loadLog() }, "Atualizar")), logBox));
+  const failOn = h("select", { "aria-label": "Gravidade mínima que bloqueia" }, ["crítico", "alto", "médio", "baixo"].map((s) => h("option", { value: s, selected: s === "alto" }, `Bloqueia a partir de ${s}`)));
+  const withMt5 = h("input", { type: "checkbox", id: "audit-mt5" });
+  const auditBtn = h("button", { class: "primary", onclick: () => runAudit() }, "Rodar auditoria");
+  const commandQuery = h("input", { type: "search", placeholder: "Filtrar comando ou argumento…", "aria-label": "Filtrar comandos" });
+
+  clear(main, viewHeader("Atividade", "Trabalhos desta sessão, eventos ao vivo, logs, o retrato do projeto, a auditoria e os comandos da CLI. Nada aqui envia ordem."),
+    card("Trabalhos", h("p", { class: "hint" }, "Estudos do Laboratório, validações do Filtro C e execuções de campanha pedidos nesta sessão. Cancelar não desfaz o que já foi gravado."), jobsBox),
+    h("div", { class: "grid two section" },
+      card("Retrato do projeto", h("p", { class: "hint" }, "O mesmo de mt5x status: base, robôs, validações e as próximas ações sugeridas."),
+        h("div", { class: "toolbar" }, h("button", { onclick: () => loadStatus() }, "Atualizar")), statusBox),
+      card("Eventos da sessão (tempo real)", eventsBox)),
+    h("section", { class: "card section" }, h("h2", {}, "Auditoria"),
+      h("p", { class: "hint" }, "O mesmo de mt5x audit: segredos e permissões, ponte, ordens em Python, dependências, conta, robôs, capital e validações."),
+      h("div", { class: "toolbar" }, failOn, h("label", { for: "audit-mt5" }, withMt5, " Consultar a conta conectada (somente leitura)"), auditBtn), auditBox),
+    h("section", { class: "card section" }, h("h2", {}, "Logs"), h("div", { class: "toolbar" }, level, module, h("button", { onclick: () => loadLog() }, "Atualizar")), logBox),
+    h("section", { class: "card section" }, h("h2", {}, "Comandos da CLI"),
+      h("p", { class: "hint" }, "O mesmo de mt5x commands, lido do próprio analisador da CLI."), h("div", { class: "toolbar" }, commandQuery), commandsBox));
+
+  // --- trabalhos ---------------------------------------------------------------------------------------------
+  let jobs = [];
+  const progress = (j) => (j.total ? `${fmt.int(j.current ?? 0)}/${fmt.int(j.total)}` : "—");
+  const drawJobs = () => clear(jobsBox, table([
+    { label: "Tipo", value: (j) => h("a", { href: "#/laboratorio", title: j.where }, j.kind_label) }, { label: "Trabalho", value: (j) => j.title },
+    { label: "Estado", value: (j) => STATE[j.state] || j.state, cls: (j) => stateCls(j.state) },
+    { label: "Etapa", wrap: true, value: (j) => (j.message || (j.active ? j.stage : "")) || "—" },
+    { label: "Progresso", num: true, value: progress },
+    { label: "Tempo", num: true, value: (j) => (j.elapsed_s === null || j.elapsed_s === undefined ? "—" : `${fmt.num(j.elapsed_s, 1)} s`) },
+    { label: "", value: (j) => (j.active ? h("button", { onclick: () => cancelJob(j) }, "Cancelar") : "") }],
+    jobs, { empty: "Nenhum trabalho nesta sessão.", maxHeight: "320px" }));
+  async function loadJobs() {
+    const wasActive = jobs.some((j) => j.active);
+    try { jobs = (await api("/api/activity/jobs")).items; drawJobs(); }
+    catch (e) { clear(jobsBox, errorBox(e)); }
+    const active = jobs.some((j) => j.active);
+    if (wasActive && !active) loadStatus();             // um trabalho terminou: validações gravadas mudam o retrato
+    if (alive) timer = setTimeout(loadJobs, active ? 1000 : 4000);
+  }
+  async function cancelJob(job) {
+    try { await api(`/api/activity/jobs/${job.kind}/${job.job_id}`, { method: "DELETE" }); toast("Cancelamento pedido."); }
+    catch (e) { toast(e.message, "bad"); }
+    clearTimeout(timer); loadJobs();
+  }
+
+  // --- eventos e logs ----------------------------------------------------------------------------------------
   const events = [];
   const drawEvents = () => clear(eventsBox, table([
     { label: "Seq", num: true, value: (e) => String(e.seq) }, { label: "Hora", value: (e) => e.time.slice(11) },
-    { label: "Tipo", value: (e) => e.kind }, { label: "Nível", value: (e) => e.level, cls: (e) => (e.level === "WARNING" ? "warn" : e.level === "ERROR" ? "bad" : "") },
+    { label: "Tipo", value: (e) => e.kind }, { label: "Nível", value: (e) => e.level, cls: (e) => levelCls(e.level) },
     { label: "Mensagem", wrap: true, value: (e) => e.message }], events, { empty: "Sem eventos ainda.", maxHeight: "320px" }));
   drawEvents();
   const off = ws.subscribe("activity", (m) => {
@@ -28,7 +82,7 @@ export function render(main) {
     const q = module.value.trim().toLowerCase();
     const rows = entries.filter((e) => !q || e.module.toLowerCase().includes(q)).slice().reverse();
     clear(logBox, table([
-      { label: "Hora", value: (e) => e.time }, { label: "Nível", value: (e) => e.level, cls: (e) => (e.level === "WARNING" ? "warn" : e.level === "ERROR" ? "bad" : "") },
+      { label: "Hora", value: (e) => e.time }, { label: "Nível", value: (e) => e.level, cls: (e) => levelCls(e.level) },
       { label: "Módulo", value: (e) => e.module }, { label: "Arquivo", value: (e) => e.file }, { label: "Mensagem", wrap: true, value: (e) => e.message }],
       rows, { empty: "Nenhuma linha de log.", maxHeight: "560px" }));
   };
@@ -45,6 +99,74 @@ export function render(main) {
   }
   level.addEventListener("change", loadLog);
   module.addEventListener("input", drawLog);
-  loadLog();
-  return off;
+
+  // --- retrato do projeto (mt5x status) ------------------------------------------------------------------------
+  async function loadStatus() {
+    try {
+      const s = await api("/api/activity/status");
+      const r = s.robots;
+      const v = s.validations;
+      clear(statusBox,
+        h("ul", {},
+          h("li", {}, `Base: ${fmt.int(s.base.symbols)} ativo(s), ${fmt.int(s.base.series)} série(s), ${fmt.int(s.base.bars)} barras; ${fmt.int(s.base.stale.length)} série(s) desatualizada(s).`),
+          h("li", {}, `Robôs: ${fmt.int(r.total)} (${fmt.int(r.mql5)} MQL5, ${fmt.int(r.python)} Python); por estágio: ${Object.entries(r.by_stage).map(([k, n]) => `${k} ${n}`).join(", ") || "—"}.`),
+          h("li", {}, `Validações: ${fmt.int(v.total)} gravada(s), ${fmt.int(v.approved)} aprovada(s).`)),
+        h("h3", {}, "Próximas ações sugeridas"),
+        table([
+          { label: "#", num: true, value: (a) => String(a.priority) },
+          { label: "Por quê e comando", wrap: true, value: (a) => h("div", {}, h("div", {}, a.why), code(a.command)) },
+          { label: "Requer", value: (a) => [a.needs_mt5 ? "MT5" : "", a.requires_human ? "decisão humana" : ""].filter(Boolean).join(", ") || "—" }],
+          s.next_actions, { empty: "Nenhuma ação sugerida.", maxHeight: "320px" }));
+    }
+    catch (e) { clear(statusBox, errorBox(e)); }
+  }
+
+  // --- auditoria (mt5x audit) ----------------------------------------------------------------------------------
+  async function runAudit() {
+    auditBtn.disabled = true;
+    clear(auditBox, h("p", { class: "muted" }, "Auditando…"));
+    try {
+      const a = await api(`/api/activity/audit?fail_on=${encodeURIComponent(failOn.value)}&mt5=${withMt5.checked}`);
+      const s = a.summary;
+      const blocking = new Set(a.blocking);
+      clear(auditBox,
+        h("p", { class: a.blocking.length ? "notice bad" : "notice info" },
+          `${s.failed} achado(s) em ${s.total} verificações (${s.skipped} não verificada(s)). Bloqueiam (≥ ${a.fail_on}): ${a.blocking.length}.`),
+        a.account_note ? h("p", { class: "hint" }, `Conta não consultada: ${a.account_note}`) : null,
+        table([
+          { label: "Estado", value: (f) => f.status, cls: (f) => markCls[f.status] || "" },
+          { label: "Área", value: (f) => f.area }, { label: "Gravidade", value: (f) => f.severity, cls: (f) => (blocking.has(f.id) ? "bad" : "") },
+          { label: "Id", value: (f) => f.id }, { label: "Verificação", wrap: true, value: (f) => f.title },
+          { label: "Detalhe e como corrigir", wrap: true, value: (f) => h("div", {}, f.detail || "—",
+            f.status === "falha" && f.fix ? h("div", { class: "hint" }, `Como corrigir: ${f.fix}`) : null) }],
+          a.findings, { maxHeight: "480px" }));
+    }
+    catch (e) { clear(auditBox, errorBox(e)); }
+    finally { auditBtn.disabled = false; }
+  }
+
+  // --- comandos (mt5x commands) --------------------------------------------------------------------------------
+  let commands = [];
+  const argText = (a) => `${a.flags.join(", ") || a.dest}${a.required ? " (obrigatório)" : ""}${a.choices ? ` {${a.choices.join(", ")}}` : ""}${a.help ? ` — ${a.help}` : ""}`;
+  const flatten = (items, prefix = "mt5x") => items.flatMap((c) => {
+    const name = `${prefix} ${c.command}`;
+    return [{ name, help: c.help || "", args: c.arguments.map(argText) }, ...flatten(c.subcommands || [], name)];
+  });
+  const drawCommands = () => {
+    const q = commandQuery.value.trim().toLowerCase();
+    const rows = commands.filter((c) => !q || c.name.toLowerCase().includes(q) || c.help.toLowerCase().includes(q) || c.args.some((a) => a.toLowerCase().includes(q)));
+    clear(commandsBox, h("p", { class: "hint" }, `${rows.length} de ${commands.length} comando(s). Saída: 0 sucesso, 1 falha, 2 uso incorreto.`),
+      table([
+        { label: "Comando", value: (c) => code(c.name) }, { label: "Para quê", wrap: true, value: (c) => c.help || "—" },
+        { label: "Argumentos", wrap: true, value: (c) => (c.args.length ? h("ul", {}, c.args.map((a) => h("li", {}, a))) : "—") }],
+        rows, { empty: "Nenhum comando com esse filtro.", maxHeight: "560px" }));
+  };
+  async function loadCommands() {
+    try { commands = flatten((await api("/api/activity/commands")).commands); drawCommands(); }
+    catch (e) { clear(commandsBox, errorBox(e)); }
+  }
+  commandQuery.addEventListener("input", drawCommands);
+
+  loadJobs(); loadLog(); loadStatus(); loadCommands();
+  return () => { alive = false; clearTimeout(timer); off(); };
 }
