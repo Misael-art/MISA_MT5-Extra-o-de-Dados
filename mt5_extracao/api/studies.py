@@ -125,12 +125,89 @@ def crossings(db, study_id: str, revision: Optional[int] = None, cancel_check=No
     return {"study_id": study_id, "revision": row["revision"], **result}
 
 
-def report_html(db, study_id: str, revision: Optional[int] = None) -> dict:
-    """"Exportar relatório HTML…" (Tk) / `laboratory report --analysis --out`: o mesmo renderizador, sem rede."""
-    from mt5_extracao.laboratory import report as renderer, service
+def _frozen(db, study_id: str, revision: Optional[int]):
+    from mt5_extracao.laboratory import service
     row = load(db.engine, study_id, revision)["row"]
-    report = service.load_report(row["report_json"])
-    return {"html": renderer.render(report), "analysis_id": report["analysis_id"], "revision": row["revision"]}
+    return row, service.load_report(row["report_json"])
+
+
+def report_html(db, study_id: str, revision: Optional[int] = None, *, protocol_id: str = "", key: str = "") -> dict:
+    """"Exportar relatório HTML…" (Tk) / `laboratory report --analysis --out [--evaluation]`: o mesmo renderizador."""
+    from mt5_extracao.laboratory import report as renderer
+    row, report = _frozen(db, study_id, revision)
+    evaluation = None
+    if protocol_id or key:
+        evaluation = protocol_receipt(db, study_id, protocol_id, key, revision)["receipt"]
+    try:
+        html = renderer.render(report, evaluation=evaluation)
+    except ValueError as error:
+        raise StudyError("recibo_recusado", str(error))
+    return {"html": html, "analysis_id": report["analysis_id"], "revision": row["revision"]}
+
+
+# --- protocolo registrado (Tk "Registrar protocolo JSON…"/"Avaliar…", CLI protocol-register/-evaluate) -------
+def protocol_template(db, study_id: str, revision: Optional[int] = None) -> dict:
+    """Ponto de partida editável: terços cronológicos, horizontes 1 e 6, até 24 hipóteses, sem calendário inventado."""
+    import pandas as pd
+    _row, report = _frozen(db, study_id, revision)
+    times, n = report["times"], len(report["times"])
+    edges = [0, n // 3, n * 2 // 3, n]
+    roles = ("train", "validation", "holdout")
+    windows = {role: {"start": times[a], "end": times[b] if b < n else (pd.Timestamp(times[-1]) + pd.Timedelta(nanoseconds=1)).isoformat()}
+               for role, a, b in zip(roles, edges[:-1], edges[1:])}
+    calendar = bool(report.get("calendar_receipts")) and len(report.get("session_ids") or []) == n \
+        and all(report.get("session_ids") or [])
+    channels = [c["id"] for c in report["channels"]][:12]
+    return {"name": "plus.relacoes", "revision": 1, "channels": channels, "horizons": [1, 6], "windows": windows,
+            "session_basis": "frozen_calendar" if calendar else "utc_day_exploratory", "method": "spearman",
+            "bootstrap_replicates": 99, "seed": 7}
+
+
+def protocol_register(db, study_id: str, definition, revision: Optional[int] = None) -> dict:
+    from mt5_extracao import sdk
+    _row, report = _frozen(db, study_id, revision)
+    if not isinstance(definition, dict):
+        raise StudyError("parametro_invalido", "Envie {\"definition\": <protocolo JSON>}.")
+    try:
+        return sdk.register_laboratory_protocol(db, report, definition)
+    except ValueError as error:
+        raise StudyError("protocolo_recusado", str(error))
+
+
+def protocol_evaluate(db, study_id: str, protocol_id: str, key, revision: Optional[int] = None) -> dict:
+    """Admissão e exposição são gravadas no ledger antes do cálculo (relations.evaluate); a mesma chave devolve o recibo."""
+    from mt5_extracao import sdk
+    from mt5_extracao.analytics import producer_jobs
+    _row, report = _frozen(db, study_id, revision)
+    if not isinstance(key, str) or not key.strip():
+        raise StudyError("parametro_invalido", "Informe a chave desta avaliação (letras, números e hífen).")
+    memory = min(8192, max(1024, int(producer_jobs.current_rss_bytes() / 1024 ** 2) + 256))   # mesmo orçamento do Tk
+    try:
+        return sdk.evaluate_laboratory_protocol(db, report, protocol_id, key=key.strip(), max_memory_mb=memory)
+    except (ValueError, KeyError, LookupError) as error:
+        raise StudyError("avaliacao_recusada", str(error))
+
+
+def protocol_receipt(db, study_id: str, protocol_id: str, key: str, revision: Optional[int] = None) -> dict:
+    from mt5_extracao.experiments import relations
+    _row, report = _frozen(db, study_id, revision)
+    value = relations.receipt(db, protocol_id, key) if protocol_id and key else None
+    if value is None:
+        raise StudyError("recibo_ausente", "Nenhum recibo com esse protocolo e chave nesta base.", 404)
+    try:
+        return {"receipt": relations.validate_receipt(report, value)}
+    except ValueError as error:
+        raise StudyError("recibo_recusado", str(error))
+
+
+def candle(db, study_id: str, index: int, revision: Optional[int] = None) -> dict:
+    """Aba Candle do Tk / `laboratory candle --analysis --index`: valores, recebimentos e publicação do candle."""
+    from mt5_extracao import sdk
+    _row, report = _frozen(db, study_id, revision)
+    try:
+        return sdk.laboratory_candle(report, index)
+    except ValueError as error:
+        raise StudyError("parametro_invalido", str(error))
 
 
 def link_sources(db, *, query: str = "", page: int = 0, size: int = 50) -> dict:

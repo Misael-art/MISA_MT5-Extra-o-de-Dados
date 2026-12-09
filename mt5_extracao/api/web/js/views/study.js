@@ -73,6 +73,29 @@ export function renderStudy(container) {
   const pairsBox = h("section", { class: "section", "aria-label": "Pares da análise" }, h("h3", {}, "Pares da análise"),
     h("p", { class: "hint muted" }, "Correlação de Spearman entre todos os canais, na mesma defasagem; mesma observação não é independente e correlação não indica causa do preço. — não é zero: veja o motivo."),
     h("div", { class: "toolbar" }, pairsButton, h("label", { class: "chip" }, "Defasagem", pairsLag), pairsHtml, pairsStatus), pairsTable, pairsWindows);
+  const protocolText = h("textarea", { rows: "10", spellcheck: "false", "aria-label": "Protocolo JSON", class: "mono", style: "width:100%" });
+  const protocolFile = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de protocolo JSON", onchange: () => loadProtocolFile() });
+  const protocolKey = h("input", { type: "text", maxlength: "64", placeholder: "chave-da-avaliacao", "aria-label": "Chave desta avaliação", style: "width:200px" });
+  const protocolButtons = {
+    template: h("button", { onclick: () => protocolTemplate() }, "Modelo para esta análise"),
+    file: h("button", { onclick: () => protocolFile.click() }, "Carregar JSON…"),
+    register: h("button", { onclick: () => protocolRegister() }, "Registrar protocolo"),
+    evaluate: h("button", { class: "primary", onclick: () => protocolEvaluate() }, "Avaliar protocolo registrado"),
+  };
+  const protocolHtml = h("a", { class: "btn", hidden: true, download: "" }, "Exportar relatório HTML com a avaliação");
+  const protocolStatus = h("p", { class: "hint muted", role: "status" });
+  const protocolResult = h("div");
+  const protocolBox = h("section", { class: "section", "aria-label": "Protocolo registrado" }, h("h3", {}, "Protocolo registrado"),
+    h("p", { class: "hint muted" }, "Família de hipóteses (canais × horizontes) e janelas train/validation/holdout registradas no ledger antes de avaliar, como Registrar/Avaliar protocolo do MT5 Extração e laboratory protocol-register/-evaluate. Avaliar grava admissão e acesso às janelas mesmo se falhar; a mesma chave devolve o recibo gravado. O relatório de origem já foi visto: não há reserva intocada nem qualificação de previsão."),
+    h("div", { class: "toolbar" }, protocolButtons.template, protocolButtons.file, protocolFile), protocolText,
+    h("div", { class: "toolbar section" }, protocolButtons.register, h("label", { class: "chip" }, "Chave", protocolKey), protocolButtons.evaluate, protocolHtml),
+    protocolStatus, protocolResult);
+  const candleIndex = h("input", { type: "number", min: "0", step: "1", value: "0", "aria-label": "Índice do candle", style: "width:90px" });
+  const candleResult = h("div");
+  const candleBox = h("section", { class: "section", "aria-label": "Candle" }, h("h3", {}, "Candle"),
+    h("p", { class: "hint muted" }, "Duplo clique no gráfico ou índice (desde 0) mostra preço, valores, recebimentos e publicação do candle, como laboratory candle. Valores e recebimentos são informações separadas; a causa do preço não é inferida."),
+    h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Índice", candleIndex), h("button", { onclick: () => inspectCandle(Number(candleIndex.value)) }, "Inspecionar")),
+    candleResult);
   const snapshotInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Snapshot de fonte para vincular", onchange: () => importSnapshot() });
   const fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de análise do Laboratório" });
   const importButton = h("button", { onclick: () => fileInput.click(), title: "Reabre um JSON exportado pelo MT5 Extração, pela CLI (analyze --out) ou por esta tela; a identidade é conferida, nada é recalculado" }, "Abrir análise…");
@@ -112,7 +135,7 @@ export function renderStudy(container) {
             linkStatus, linkChosen))),
       banner,
       h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink, importButton, fileInput),
-      verifyBox, identity, comparisonBox, pairsBox, channelsBox, notes.element, revisionsBox),
+      verifyBox, identity, comparisonBox, pairsBox, protocolBox, candleBox, channelsBox, notes.element, revisionsBox),
     h("section", { class: "card section", "aria-label": "Estudos salvos" }, h("h2", {}, "Estudos salvos nesta base"), savedBox));
 
   let inventory = [];
@@ -254,6 +277,7 @@ export function renderStudy(container) {
   function resetPairs(note) {
     pairsResult = null; pairsFor = null; pairsPage = 0; clear(pairsLag); pairsLag.disabled = true; clear(pairsTable); clear(pairsWindows);
     pairsStatus.textContent = note || "";
+    protocolId = null; protocolReceiptKey = null; clear(protocolResult); protocolStatus.textContent = ""; clear(candleResult);
     setButtons();
   }
   async function calculatePairs() {
@@ -300,6 +324,77 @@ export function renderStudy(container) {
       { label: "Motivo", value: (w) => w.reason || "Exploratória" },
     ], timeline.windows));
   }
+  // --- protocolo registrado e candle ------------------------------------------------------------------------
+  let protocolId = null, protocolReceiptKey = null, protocolBusy = false;
+  const studyUrl = (path) => `/api/studies/${encodeURIComponent(opened.study_id)}${path}${path.includes("?") ? "&" : "?"}revision=${opened.revision}`;
+  async function protocolTemplate() {
+    try { protocolText.value = JSON.stringify(await api(studyUrl("/protocol-template")), null, 1); protocolStatus.textContent = "Modelo gerado: terços cronológicos, horizontes 1 e 6. Edite antes de registrar; registrar fixa a família."; }
+    catch (error) { protocolStatus.textContent = `Modelo indisponível: ${error.message}`; }
+  }
+  async function loadProtocolFile() {
+    const file = protocolFile.files && protocolFile.files[0];
+    protocolFile.value = "";
+    if (!file) return;
+    if (file.size > 1024 * 1024) { protocolStatus.textContent = "Protocolo excede 1 MiB."; return; }
+    protocolText.value = await file.text(); protocolStatus.textContent = `${file.name} carregado; confira e registre.`;
+  }
+  async function protocolRegister() {
+    let definition;
+    try { definition = JSON.parse(protocolText.value); } catch { protocolStatus.textContent = "Protocolo não é JSON válido."; return; }
+    protocolBusy = true; setButtons(); protocolStatus.textContent = "Registrando família e janelas…";
+    try {
+      const result = await api(studyUrl("/protocols"), { method: "POST", body: { definition } });
+      protocolId = result.protocol_id; protocolReceiptKey = null; clear(protocolResult);
+      protocolStatus.textContent = `Protocolo ${protocolId.slice(0, 12)} registrado (${definition.name} r${definition.revision}). Avaliar é uma ação separada; o relatório de origem já foi exposto.`;
+    } catch (error) { protocolStatus.textContent = `Protocolo não registrado: ${error.message}`; }
+    finally { protocolBusy = false; setButtons(); }
+  }
+  async function protocolEvaluate() {
+    const key = protocolKey.value.trim();
+    if (!protocolId) { protocolStatus.textContent = "Registre o protocolo JSON para esta análise primeiro."; return; }
+    if (!/^[A-Za-z0-9-]+$/.test(key)) { protocolStatus.textContent = "Chave: letras, números e hífen."; protocolKey.focus(); return; }
+    protocolBusy = true; setButtons(); protocolStatus.textContent = "Avaliando família, cortes temporais e bootstrap; a admissão já fica no ledger…";
+    try {
+      const result = await api(studyUrl(`/protocols/${encodeURIComponent(protocolId)}/evaluate`), { method: "POST", body: { key } });
+      protocolReceiptKey = key; renderEvaluation(result);
+      protocolStatus.textContent = `Avaliação salva no ledger: ${result.tests_counted} testes com Bonferroni · recibo ${result.receipt_sha256.slice(0, 12)}. Sem qualificação de previsão nem reserva inédita.`;
+    } catch (error) { protocolStatus.textContent = `Avaliação não concluída: ${error.message}. O acesso permanece no ledger.`; }
+    finally { protocolBusy = false; setButtons(); }
+  }
+  function renderEvaluation(result) {
+    const names = new Map(((opened && opened.report && opened.report.channels) || []).map((c) => [c.id, `${c.name} · ${c.timeframe}`]));
+    clear(protocolResult, table([
+      { label: "Canal", value: (r) => names.get(r.channel_id) || r.channel_id }, { label: "Horizonte", num: true, value: (r) => r.horizon },
+      { label: "Janela", value: (r) => r.role }, { label: "Efeito", num: true, value: (r) => fmt.num(r.effect, 3) },
+      { label: "IC", value: (r) => (r.ci_low === null || r.ci_low === undefined ? "—" : `${fmt.num(r.ci_low, 3)} a ${fmt.num(r.ci_high, 3)}`) },
+      { label: "p ajustado", num: true, value: (r) => fmt.num(r.p_adjusted, 3) }, { label: "Pares", num: true, value: (r) => fmt.int(r.n_pairs) },
+      { label: "Expurgados", num: true, value: (r) => fmt.int(r.purged_boundary) },
+      { label: "Estado", wrap: true, value: (r) => [r.status, r.blocked_reason, ...(r.reason_codes || [])].filter(Boolean).join(" · ") },
+    ], result.results),
+    h("p", { class: "hint muted section" }, "Consistente nas três janelas registradas: " + (result.stability.filter((x) => x.consistent_across_registered_windows).map((x) => `${names.get(x.channel_id) || x.channel_id} h${x.horizon}`).join(", ") || "nenhum par canal × horizonte")),
+    h("ul", { class: "hint muted" }, result.limitations.map((text) => h("li", {}, text))));
+  }
+  async function inspectCandle(index) {
+    if (!opened || !opened.report) { clear(candleResult, h("p", { class: "muted" }, "Abra um estudo gravado para inspecionar candles.")); return; }
+    if (!Number.isInteger(index) || index < 0) { clear(candleResult, h("p", { class: "muted" }, "Índice inteiro a partir de 0.")); return; }
+    candleIndex.value = String(index);
+    try {
+      const c = await api(studyUrl(`/candle/${index}`));
+      const price = Object.entries(c.price).map(([k, v]) => `${k} ${fmt.num(v, 2)}`).join(" · ");
+      clear(candleResult, h("dl", { class: "kv" },
+          h("dt", {}, "Candle"), h("dd", {}, `#${c.index} · fechamento ${c.close_utc} (UTC) · ${c.symbol} ${c.timeframe}`),
+          h("dt", {}, "Preço"), h("dd", {}, price),
+          h("dt", {}, "Sessão"), h("dd", {}, `${c.market_session || "—"} · ${c.calendar_basis}`),
+          h("dt", {}, "Perspectiva"), h("dd", {}, c.timeline_basis)),
+        table([
+          { label: "Série / TF", value: (x) => `${x.name} · ${x.timeframe}` }, { label: "Valor", num: true, value: (x) => (typeof x.value === "number" && x.value !== 0 && Math.abs(x.value) < 0.01 ? x.value.toPrecision(4) : fmt.num(x.value, 4)) },
+          { label: "Unidade", value: (x) => x.unit || "—" }, { label: "Disponível / fechamento", value: (x) => x.source_end || x.observation_time || "—" },
+          { label: "Estado", value: (x) => x.state || "—" }, { label: "Recebimento comprovado", value: (x) => (x.historical_receipt_proven ? "sim" : "não") },
+        ], c.channels),
+        h("p", { class: "hint muted" }, `Recebidos neste candle: ${c.received_events.length} · janelas de publicação: ${c.publication_windows.length} · períodos de fonte ativos: ${c.source_periods.length}. Causa do preço: não inferida.`));
+    } catch (error) { clear(candleResult, h("p", { class: "muted" }, `Candle indisponível: ${error.message}`)); }
+  }
+
   async function importSnapshot() {
     const file = snapshotInput.files && snapshotInput.files[0];
     snapshotInput.value = "";
@@ -365,6 +460,13 @@ export function renderStudy(container) {
       rightPriceScale: { borderColor: c.border }, timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false },
     });
     candles = chart.addSeries(window.LightweightCharts.CandlestickSeries, { upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down });
+    // Duplo clique leva ao candle (como no Tk); não durante uma ferramenta de anotação nem na prévia da base.
+    chart.subscribeDblClick((param) => {
+      if (!param || param.logical === undefined || param.logical === null || chartBox.classList.contains("annotating")) return;
+      if (!opened || !opened.report || chartBox.dataset.loaded !== `study|${opened.report.analysis_id}`) return;
+      inspectCandle(Math.round(param.logical));
+      candleBox.scrollIntoView({ block: "nearest" });
+    });
     let pending = 0;
     resizer = new ResizeObserver(() => {
       cancelAnimationFrame(pending);
@@ -584,6 +686,10 @@ export function renderStudy(container) {
     const showingOpened = Boolean(opened && opened.report && chartBox.dataset.loaded === `study|${opened.report.analysis_id}`);
     pairsButton.disabled = running || !showingOpened || pairsBusy;
     pairsHtml.hidden = !showingOpened;
+    for (const button of Object.values(protocolButtons)) button.disabled = running || !showingOpened || protocolBusy;
+    protocolButtons.evaluate.disabled = protocolButtons.evaluate.disabled || !protocolId;
+    protocolHtml.hidden = !showingOpened || !protocolReceiptKey;
+    if (showingOpened && protocolReceiptKey) protocolHtml.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.html?${new URLSearchParams({ revision: String(opened.revision), protocol: protocolId, key: protocolReceiptKey })}`;
     if (opened && opened.report) pairsHtml.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.html?revision=${opened.revision}`;
     if (opened && opened.report) exportLink.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.json?revision=${opened.revision}`;
   }

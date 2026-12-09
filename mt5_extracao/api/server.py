@@ -429,17 +429,64 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return _study_error(error)
 
     @app.get("/api/studies/{study_id}/report.html")
-    def study_report_html(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+    def study_report_html(study_id: str, revision: Optional[int] = Query(None, ge=1),
+                          protocol: str = Query("", max_length=128), key: str = Query("", max_length=128)):
         db = ctx.db
         if db is None:
             return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
         try:
-            data = studies_mod.report_html(db, study_id, revision)
+            data = studies_mod.report_html(db, study_id, revision, protocol_id=protocol, key=key)
         except studies_mod.StudyError as error:
             return _study_error(error)
         name = f"cruzamentos-{data['analysis_id'][:12]}.html"
         return Response(data["html"], media_type="text/html; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    def _with_db(function, *args):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            return function(db, *args)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
+    @app.get("/api/studies/{study_id}/protocol-template")
+    def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+        return _with_db(studies_mod.protocol_template, study_id, revision)
+
+    @app.post("/api/studies/{study_id}/protocols")
+    async def study_protocol_register(study_id: str, request: Request, revision: Optional[int] = Query(None, ge=1)):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        definition = body.get("definition") if isinstance(body, dict) else None
+        result = await run_in_threadpool(_with_db, studies_mod.protocol_register, study_id, definition, revision)
+        if isinstance(result, dict):
+            ctx.events.add("estudo", f"Protocolo {result['protocol_id'][:12]} registrado para {study_id}.")
+        return result
+
+    @app.post("/api/studies/{study_id}/protocols/{protocol_id}/evaluate")
+    async def study_protocol_evaluate(study_id: str, protocol_id: str, request: Request,
+                                      revision: Optional[int] = Query(None, ge=1)):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        key = body.get("key") if isinstance(body, dict) else None
+        result = await run_in_threadpool(_with_db, studies_mod.protocol_evaluate, study_id, protocol_id, key, revision)
+        if isinstance(result, dict):
+            ctx.events.add("estudo", f"Protocolo {protocol_id[:12]} avaliado com a chave {key} ({result['tests_counted']} testes).")
+        return result
+
+    @app.get("/api/studies/{study_id}/protocols/{protocol_id}/receipts/{key}")
+    def study_protocol_receipt(study_id: str, protocol_id: str, key: str, revision: Optional[int] = Query(None, ge=1)):
+        return _with_db(studies_mod.protocol_receipt, study_id, protocol_id, key, revision)
+
+    @app.get("/api/studies/{study_id}/candle/{index}")
+    def study_candle(study_id: str, index: int, revision: Optional[int] = Query(None, ge=1)):
+        return _with_db(studies_mod.candle, study_id, index, revision)
 
     @app.post("/api/studies/link-snapshot")
     async def study_link_snapshot(request: Request):

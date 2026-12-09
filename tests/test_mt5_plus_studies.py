@@ -456,6 +456,45 @@ def test_crossings_report_html_and_snapshot_import_follow_the_cli(env, tmp_path)
     assert client.post("/api/studies/link-snapshot", json={}).status_code == 422
 
 
+def test_protocol_register_evaluate_receipt_and_candle_follow_the_sdk(env):
+    """Protocolo registrado/avaliado (CLI protocol-register/-evaluate), recibo no HTML e o candle do relatório."""
+    from mt5_extracao import sdk
+    from mt5_extracao.experiments import relations, store
+    from mt5_extracao.laboratory import report as renderer
+    client, ctx = env()
+    job = _compute(client)
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    report = service.load_report(client.get(f"/api/studies/{study}/report.json").text)
+    spec = client.get(f"/api/studies/{study}/protocol-template").json()
+    assert spec["session_basis"] == "utc_day_exploratory" and len(spec["channels"]) * len(spec["horizons"]) <= 24
+    registered = client.post(f"/api/studies/{study}/protocols", json={"definition": spec}).json()
+    assert registered["protocol_id"] == sdk.register_laboratory_protocol(ctx.db, report, spec)["protocol_id"]
+    pid = registered["protocol_id"]
+    result = client.post(f"/api/studies/{study}/protocols/{pid}/evaluate", json={"key": "plus-1"}).json()
+    assert result["tests_counted"] == len(spec["channels"]) * len(spec["horizons"]) * 3
+    assert not result["predictive_qualification"] and not result["qualified_final_holdout"]
+    assert relations.validate_receipt(report, result) == result
+    assert store.status(ctx.db, pid)["exposure"]["holdout"]["recorded_accesses"] == 1
+    # Mesma chave: o recibo gravado, sem novo acesso; outra chave pelo SDK: mesmos resultados.
+    again = client.post(f"/api/studies/{study}/protocols/{pid}/evaluate", json={"key": "plus-1"}).json()
+    assert again == result and store.status(ctx.db, pid)["exposure"]["holdout"]["recorded_accesses"] == 1
+    direct = sdk.evaluate_laboratory_protocol(ctx.db, report, pid, key="sdk-1")
+    assert direct["results"] == result["results"] and direct["stability"] == result["stability"]
+    receipt = client.get(f"/api/studies/{study}/protocols/{pid}/receipts/plus-1").json()["receipt"]
+    assert receipt == result
+    html = client.get(f"/api/studies/{study}/report.html", params={"protocol": pid, "key": "plus-1"}).text
+    assert html == renderer.render(report, evaluation=result) and "evaluation-results" in html
+    assert client.get(f"/api/studies/{study}/protocols/{pid}/receipts/nao-existe").status_code == 404
+    bad = dict(spec, horizons=[2])
+    refused = client.post(f"/api/studies/{study}/protocols", json={"definition": bad})
+    assert refused.status_code == 422 and refused.json()["state"] == "protocolo_recusado"
+    assert client.post(f"/api/studies/{study}/protocols/{pid}/evaluate", json={}).status_code == 422
+    candle = client.get(f"/api/studies/{study}/candle/120").json()
+    assert candle == json.loads(json.dumps(sdk.laboratory_candle(report, 120), allow_nan=False))
+    assert candle["price_cause"] == "UNKNOWN_NOT_INFERRED_FROM_CORRELATION" and len(candle["channels"]) == 2
+    assert client.get(f"/api/studies/{study}/candle/99999").status_code == 422
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()
