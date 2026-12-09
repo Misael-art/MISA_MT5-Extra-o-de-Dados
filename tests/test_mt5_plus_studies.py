@@ -331,3 +331,22 @@ def test_web_modules_revalidate_so_a_new_preview_never_runs_stale_code(env):
     for path in ("/assets/js/core.js", "/assets/js/views/study.js", "/assets/js/views/study_notes.js"):
         response = client.get(path)
         assert response.status_code == 200 and response.headers["cache-control"] == "no-cache"
+
+
+def test_screen_view_only_drops_fields_the_screen_does_not_draw(env):
+    client, _ = env()
+    job = _compute(client)
+    full = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    screen = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true", "view": "tela"}).json()["report"]
+    assert "pairs" in full and "pairs" not in screen
+    assert screen["display_projection"]["pairs"] == len(full["pairs"])
+    assert [c["values"] for c in screen["channels"]] == [c["values"] for c in full["channels"]]
+    assert all("source_ends" not in c and "directions" not in c for c in screen["channels"])
+    kept = {k: v for k, v in full.items() if k not in ("pairs", "channels")}
+    assert {k: v for k, v in screen.items() if k not in ("channels", "display_projection")} == kept
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    opened = client.get(f"/api/studies/{study}", params={"view": "tela"}).json()
+    assert opened["status"] == "integro" and "pairs" not in opened["report"]
+    assert client.get(f"/api/studies/{study}").json()["report"] == full          # padrão continua completo
+    assert service.load_report(client.get(f"/api/studies/{study}/report.json").text) == full
+    assert client.get(f"/api/studies/{study}", params={"view": "outra"}).status_code == 422

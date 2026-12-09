@@ -213,6 +213,24 @@ def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) ->
     return {"request": {**request, "window": window}, "report": report}
 
 
+# Campos do relatório que a tela não desenha: ficam no relatório completo (export, conferência, CLI).
+SCREEN_OMITTED = ("pairs", "channels[].source_ends", "channels[].directions", "channels[].event_confirmation_ends")
+
+
+def screen_view(report: dict) -> dict:
+    """Projeção de exibição de um relatório já conferido: tira o que a tela não usa, sem alterar valores.
+
+    O relatório inteiro continua em ``GET /api/studies/{id}/report.json`` e é o que a conferência usa.
+    """
+    view = {key: value for key, value in report.items() if key != "pairs"}
+    view["channels"] = [{key: value for key, value in channel.items()
+                         if key not in ("source_ends", "directions", "event_confirmation_ends")}
+                        for channel in report["channels"]]
+    view["display_projection"] = {"omitted": list(SCREEN_OMITTED), "pairs": len(report.get("pairs") or []),
+                                  "full": "GET /api/studies/{id}/report.json"}
+    return view
+
+
 # --- trabalhos em segundo plano ------------------------------------------------------------------------------
 
 class Jobs:
@@ -271,14 +289,15 @@ class Jobs:
         return job
 
     @staticmethod
-    def public(job: dict, full: bool = False) -> dict:
+    def public(job: dict, full: bool = False, screen: bool = False) -> dict:
         data = {"job_id": job["job_id"], "state": job["state"], "stage": job["stage"],
                 "request": job["request"], "elapsed_s": job.get("elapsed_s"), "error": job["error"]}
         if job["state"] == "concluido" and job["result"] is not None:
             data["window"] = job["result"]["request"]["window"]
             data["analysis_id"] = job["result"]["report"]["analysis_id"]
             if full:
-                data["report"] = job["result"]["report"]
+                report = job["result"]["report"]
+                data["report"] = screen_view(report) if screen else report
         return data
 
 

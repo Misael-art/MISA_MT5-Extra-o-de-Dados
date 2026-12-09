@@ -273,12 +273,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return JSONResponse(job, status_code=202)
 
     @app.get("/api/studies/jobs/{job_id}")
-    def study_job(job_id: str, report: bool = False):
+    def study_job(job_id: str, report: bool = False, view: str = Query("completo", pattern="^(completo|tela)$")):
         job = jobs.get(job_id)
         if job is None:
             return JSONResponse({"ok": False, "state": "trabalho_ausente",
                                  "message": "Cálculo não encontrado (a prévia foi reiniciada?)."}, status_code=404)
-        return studies_mod.Jobs.public(job, full=report)
+        return studies_mod.Jobs.public(job, full=report, screen=view == "tela")
 
     @app.delete("/api/studies/jobs/{job_id}")
     def study_job_drop(job_id: str):
@@ -359,14 +359,18 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return result
 
     @app.get("/api/studies/{study_id}")
-    async def study_open(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+    async def study_open(study_id: str, revision: Optional[int] = Query(None, ge=1),
+                         view: str = Query("completo", pattern="^(completo|tela)$")):
         db = ctx.db
         if db is None:
             return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
         try:
-            return await run_in_threadpool(studies_mod.reopen, db, study_id, revision)
+            data = await run_in_threadpool(studies_mod.reopen, db, study_id, revision)
         except studies_mod.StudyError as error:
             return _study_error(error)
+        if view == "tela" and data.get("report"):
+            data["report"] = studies_mod.screen_view(data["report"])   # conferido por load_report antes do corte
+        return data
 
     @app.get("/api/studies/{study_id}/report.json")
     def study_report(study_id: str, revision: Optional[int] = Query(None, ge=1)):

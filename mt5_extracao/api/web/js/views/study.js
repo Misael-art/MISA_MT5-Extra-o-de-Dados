@@ -95,6 +95,9 @@ export function renderStudy(container) {
   let lastJob = null;          // último trabalho concluído (o que "Salvar" grava)
   let opened = null;           // estudo aberto {study_id, revision, report}
   let chart = null;
+  let resizer = null;
+  let size = { w: 0, h: 0 };
+  let panelToken = 0;
   let lines = [];
   let candles = null;
   let preview = null;
@@ -164,13 +167,30 @@ export function renderStudy(container) {
   function ensureChart() {
     if (chart) return;
     const c = colors();
+    // Tamanho controlado aqui (sem autoSize): o gráfico recebe a altura final antes dos dados e desenha uma vez,
+    // em vez de desenhar no tamanho antigo e de novo quando o ResizeObserver percebe a mudança.
     chart = window.LightweightCharts.createChart(chartBox, {
-      autoSize: true, crosshair: { mode: 0 },
+      width: chartBox.clientWidth, height: chartBox.clientHeight, crosshair: { mode: 0 },
       layout: { background: { color: c.bg }, textColor: c.ink, fontFamily: getComputedStyle(document.body).fontFamily, panes: { separatorColor: c.border } },
       grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
       rightPriceScale: { borderColor: c.border }, timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false },
     });
     candles = chart.addSeries(window.LightweightCharts.CandlestickSeries, { upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down });
+    let pending = 0;
+    resizer = new ResizeObserver(() => {
+      cancelAnimationFrame(pending);
+      pending = requestAnimationFrame(() => {
+        const w = chartBox.clientWidth, h = chartBox.clientHeight;
+        if (chart && (w !== size.w || h !== size.h)) { size = { w, h }; chart.resize(w, h); }
+      });
+    });
+    resizer.observe(chartBox);
+  }
+  // Altura do quadro do gráfico; aplica já o tamanho final para o próximo desenho sair certo de primeira.
+  function sizeChart(height) {
+    chartBox.style.height = height ? `${height}px` : "";
+    const w = chartBox.clientWidth, h = chartBox.clientHeight;
+    if (w !== size.w || h !== size.h) { size = { w, h }; chart.resize(w, h); }
   }
   function resetLines() {
     for (const s of lines) chart.removeSeries(s);
@@ -190,7 +210,7 @@ export function renderStudy(container) {
       const data = await api(`/api/chart/bars?${params}`, { signal: preview.signal });
       if (mine !== seq) return;
       ensureChart(); notes.detach("Prévia da base: calcule e salve um estudo para anotar."); resetLines(); message("");
-      chartBox.style.height = "";
+      sizeChart(0);
       candles.setData(data.bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
       chart.timeScale().fitContent();
       chartMeta.textContent = `Prévia: ${data.symbol} · ${data.timeframe} · ${data.bars.length} barras da base · eixo: abertura no relógio ${data.clock}. Nada foi congelado; calcule para criar o estudo.`;
@@ -206,6 +226,10 @@ export function renderStudy(container) {
   function drawReport(report, label) {
     ensureChart(); resetLines(); message("");
     const L = window.LightweightCharts;
+    const panes = report.channels.filter((ch) => ch.unit !== "price_units").length;
+    const height = Math.max(560, 380 + panes * 120);    // cada painel de indicador com altura própria
+    sizeChart(height);
+    const palette = COLORS.map(cssVar);                 // um getComputedStyle por cor, não por canal
     const times = report.times.map(epoch);
     candles.setData(report.prices.map(([open, high, low, close], i) => (open === null ? { time: times[i] } : { time: times[i], open, high, low, close })));
     let pane = 0;
@@ -213,16 +237,13 @@ export function renderStudy(container) {
     const map = new Map();
     report.channels.forEach((ch, i) => {
       const overlay = ch.unit === "price_units";
-      const s = chart.addSeries(L.LineSeries, { color: cssVar(COLORS[i % COLORS.length]), lineWidth: 1.5, title: several ? `${ch.timeframe} ${ch.name}` : ch.name, priceLineVisible: false, lastValueVisible: true }, overlay ? 0 : ++pane);
+      const s = chart.addSeries(L.LineSeries, { color: palette[i % palette.length], lineWidth: 1.5, title: several ? `${ch.timeframe} ${ch.name}` : ch.name, priceLineVisible: false, lastValueVisible: true }, overlay ? 0 : ++pane);
       map.set(ch.id, s);
       // Valor nulo vira lacuna (sem linha contínua sobre aquecimento ou falta de dado).
       s.setData(ch.values.map((v, k) => (v === null ? { time: times[k] } : { time: times[k], value: v })));
       lines.push(s);
     });
-    // Cada painel de indicador ganha altura própria; o de preço fica com a maior parte.
-    const height = Math.max(560, 380 + pane * 120);
-    chartBox.style.height = `${height}px`;
-    if (pane) chart.panes()[0].setHeight(Math.round(height * 0.45));
+    if (pane) chart.panes()[0].setHeight(Math.round(height * 0.45));   // o de preço fica com a maior parte
     chart.timeScale().fitContent();
     const pop = report.populations[0];
     chartMeta.textContent = `${label}: ${report.symbol} · grade ${report.grid_timeframe}${several ? " (" + report.populations.map((p) => p.timeframe).join(", ") + ")" : ""} · ${report.times.length} barras fechadas até o corte · eixo: fechamento nominal em UTC (relógio da base ${pop.clock.storage_basis}, offset ${pop.clock.broker_utc_offset_hours} h).`;
@@ -241,7 +262,16 @@ export function renderStudy(container) {
       runs.map((r) => h("span", { title: `${r.kind.replace("_", " ")}: ${r.n} barra(s)`, style: `flex:${r.n};background:var(--${fill[r.kind]})` })));
   }
 
+  // O gráfico sai neste quadro; identidade e tabelas de canais (centenas de nós) entram no quadro seguinte, para o
+  // layout delas não cair dentro do desenho do gráfico. Um desenho mais novo cancela a montagem pendente.
   function renderResult(report, extra = {}) {
+    const drawn = drawReport(report, extra.study ? `Estudo ${extra.study.study_id} r${extra.study.revision}` : "Resultado calculado (não salvo)");
+    const token = ++panelToken;
+    requestAnimationFrame(() => setTimeout(() => { if (token === panelToken) buildPanels(report, extra); }, 0));
+    return drawn;
+  }
+
+  function buildPanels(report, extra) {
     const pop = report.populations[0];
     const quality = pop.quality && pop.quality.capabilities ? Object.entries(pop.quality.capabilities).map(([k, v]) => `${k}: ${v.state}`) : [];
     const forming = pop.selected_rows - pop.closed_rows;
@@ -273,7 +303,6 @@ export function renderStudy(container) {
     clear(channelsBox, h("h3", { class: "section" }, "Canais"),
       h("p", { class: "hint muted" }, "Faixa por barra: verde = valor confirmado (barra fechada até o corte), amarelo = aquecimento do indicador, vermelho = falta de dado, cinza = série inelegível. Barras depois do corte não entram no estudo."),
       table(columns, report.channels));
-    return drawReport(report, extra.study ? `Estudo ${extra.study.study_id} r${extra.study.revision}` : "Resultado calculado (não salvo)");
   }
 
   function setButtons() {
@@ -330,7 +359,7 @@ export function renderStudy(container) {
         setButtons();
         return;
       }
-      const full = await api(`/api/studies/jobs/${state.job_id}?report=true`);
+      const full = await api(`/api/studies/jobs/${state.job_id}?report=true&view=tela`);
       if (mine !== seq) return;
       lastJob = full;
       progress.textContent = `Calculado em ${full.elapsed_s} s no servidor · analysis_id ${short(full.analysis_id)} · ainda não salvo.`;
@@ -365,7 +394,7 @@ export function renderStudy(container) {
     const mine = seq;
     progress.textContent = "Reabrindo o estudo gravado…";
     try {
-      const data = await api(`/api/studies/${encodeURIComponent(studyId)}${revision ? `?revision=${revision}` : ""}`);
+      const data = await api(`/api/studies/${encodeURIComponent(studyId)}?view=tela${revision ? `&revision=${revision}` : ""}`);
       if (mine !== seq) return;
       localStorage.setItem(OPEN, JSON.stringify({ study_id: data.study_id, revision: data.revision }));
       opened = { study_id: data.study_id, revision: data.revision, report: data.report };
@@ -397,10 +426,6 @@ export function renderStudy(container) {
         notes.detach();
         const drawn = renderResult(data.report, { study: { ...data, revision: data.revision }, window: data.request.window });
         notes.attach({ study_id: data.study_id, revision: data.revision }, { chart, candles, times: drawn.times, series: drawn.map, saved: data.annotations });
-        for (const [id] of drawn.map) {            // a tabela foi desenhada antes de as séries ocultas chegarem
-          const toggle = channelsBox.querySelector(`button[aria-label="Alternar ${CSS.escape(id)} no desenho"]`);
-          if (toggle) toggle.textContent = notes.isHidden(id) ? "mostrar" : "ocultar";
-        }
         progress.textContent = `Estudo ${data.study_id} revisão ${data.revision} reaberto sem recalcular · analysis_id ${short(data.report.analysis_id)}.`;
       } else {
         clear(identity); clear(channelsBox); notes.detach("Relatório incompatível: nada a anotar.");
@@ -493,5 +518,5 @@ export function renderStudy(container) {
       loadSaved();
     } catch (error) { progress.textContent = `Análise não aberta: ${error.message}`; toast(`Análise não aberta: ${error.message}`, "bad"); }
   });
-  return () => { abandon(); notes.detach(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (chart) chart.remove(); };
+  return () => { abandon(); panelToken += 1; notes.detach(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (resizer) resizer.disconnect(); if (chart) chart.remove(); };
 }

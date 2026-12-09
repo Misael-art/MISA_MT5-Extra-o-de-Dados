@@ -162,3 +162,5 @@ a.btn[hidden] { display: none; }
 .note-text { position: absolute; transform: translate(-50%, -120%); }
 .chart-box.annotating { cursor: crosshair; }
 button[aria-pressed="true"] { background: var(--select); border-color: var(--accent); }
+/* Isolamento de layout: o gráfico do estudo tem tamanho explícito e não depende do conteúdo ao redor. */
+.chart-box { contain: strict; }
