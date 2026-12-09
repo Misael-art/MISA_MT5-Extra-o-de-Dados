@@ -1918,6 +1918,13 @@ e recriava as linhas de preço, o que redesenha o gráfico inteiro. No A/B headl
 arrastar uma região passou de p95 33,4 ms e 12–69 quadros acima de 25 ms por rodada para p95/p99 16,7/16,8 ms e 0–2
 quadros. Na release, repouso, zoom e arrasto do gráfico ficaram em 16,7/16,8 ms, e reabrir levou 465–471 ms.
 
+Pan do gráfico com anotações abertas (`7cd93a6`): o primeiro arrasto perdia 19–28 de ~85 quadros (p95 33,4 ms). O
+script por quadro era igual ao do gráfico sem anotações (~4 ms); o custo era repintar a região translúcida, da altura do
+gráfico, que mudava de `left` a cada quadro. Linhas, regiões e notas passam a ser posicionadas por `transform`, e
+regiões e linhas verticais ganham camada própria do compositor. Com a mesma carga, o primeiro arrasto passou a perder
+4 quadros. Na release `plus-69ce58e6f071` com carga 2,1–2,6, perdeu 10. O benchmark oficial com anotações abertas foi de
+p95 33,4 ms e 14–19 quadros perdidos para 16,7–16,8 ms e 0–4.
+
 Pendente: toque (só mouse e teclado), arrastar a nota de texto fora do painel de preço, cursor (`view.cursor`) e
 medição em navegador visível com GPU.
 

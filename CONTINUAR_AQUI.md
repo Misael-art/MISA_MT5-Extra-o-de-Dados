@@ -2,7 +2,12 @@
 
 ## MT5 Plus — anotações editáveis e vista gravada (PR444), 09/12/2026
 
-PR444, **rascunho** com base em `tarefa/mt5-plus-estudo-multitf` (PR443 → PR442 → PR441 → `master`, todos rascunho). Branch `tarefa/mt5-plus-anotacoes-vista`; código em `eb674ce` (anotações, vista, exportar/abrir estudo, matriz) e `2b42425` (desenho incremental). O commit seguinte só registra matriz, §18.2.1f e este handoff. Sem negociação.
+[PR444](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/444), **rascunho** com base em `tarefa/mt5-plus-estudo-multitf` (PR443 → PR442 → PR441 → `master`, todos rascunho). Branch `tarefa/mt5-plus-anotacoes-vista`, com o código em três commits:
+- `eb674ce`: anotações, vista, exportar/abrir estudo e matriz;
+- `2b42425`: desenho incremental;
+- `7cd93a6`: posição por `transform`, para o pan não repintar a região.
+
+`aba8772` e o commit seguinte só registram matriz, §18.2.1f e este handoff. Sem negociação.
 
 O que funciona, em Laboratório › Analisar › Anotações, no formato de `laboratory study`:
 - selecionar, arrastar para mover, arrastar a borda da região para redimensionar, sem arrastar o gráfico;
