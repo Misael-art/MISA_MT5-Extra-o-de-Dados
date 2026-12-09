@@ -1548,3 +1548,66 @@ def test_dossier_matches_the_dashboard_cli_in_asset_and_robot_modes(env, tmp_pat
                                              "as_of": "2025-01-08T12:00:00"}).status_code == 400
     assert client.post("/api/dossier", json={"symbol": "X"}).status_code == 400
     assert client.get("/api/dossier/nao-existe.html").status_code == 404
+
+
+def test_resources_orphans_trim_files_restore_backup_and_doctor_follow_the_cli(env, tmp_path, capsys, monkeypatch):
+    """Recursos de risco maior (órfãos, aparar, apagar arquivos, voltar a uma cópia) com confirmação e o `mt5x doctor`."""
+    import os
+    from sqlalchemy import text
+    from mt5_extracao.bootstrap.__main__ import main as bootstrap_main
+    from mt5_extracao.resources import storage
+    monkeypatch.setattr(storage, "_project_root", lambda: tmp_path)          # logs/ e exports/ desta base de teste
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    res = lambda *a: _cli_json(capsys, *config, "resources", *a)["data"]
+    for path in ("orphans", "files", "restore-backup"):
+        refused = client.post(f"/api/resources/{path}", json={})
+        assert refused.status_code == 428 and refused.json()["confirm"] == path
+    # Órfãos: registro de controle de uma tabela que não existe mais.
+    with ctx.db.engine.begin() as conn:
+        conn.execute(text("INSERT INTO _symbol_tables (symbol, timeframe, table_name) VALUES ('ZZ', 'M5', 'zz_m5_sumiu')"))
+    listed = client.get("/api/resources/orphans").json()
+    assert listed == res("orphans") and listed["orphans"]["symbol_tables"] == ["zz_m5_sumiu"]
+    cleaned = client.post("/api/resources/orphans", json={"confirm": True}).json()
+    assert cleaned["removed"] and client.get("/api/resources/orphans").json()["orphans"]["symbol_tables"] == []
+    # Aparar: o plano antes da confirmação (como trim sem --yes) e as linhas velhas indo para o arquivo.
+    table = ctx.db.find_table_for_symbol("Z", timeframes.parse("M5").label)
+    before = len(ctx.db.load_ohlcv("Z", timeframes.parse("M5").label))
+    ask = client.post("/api/resources/trim", json={"tables": [table], "days": 1})
+    assert ask.status_code == 428 and ask.json()["would_trim"] == {table: 1} and table in ask.json()["error"]
+    assert client.post("/api/resources/trim", json={"tables": [table]}).status_code == 422
+    assert client.post("/api/resources/trim", json={"tables": ["nao_existe"], "days": 1}).status_code == 404
+    trimmed = client.post("/api/resources/trim", json={"tables": [table], "days": 1, "confirm": True}).json()["results"][0]
+    assert trimmed["ok"] and trimmed["rows"] == before            # a série toda é de 2025: mais velha que 1 dia
+    assert any(a["table"] == table for a in client.get("/api/resources/archives").json()["archives"])
+    # Apagar arquivos: só o que passa da retenção de [RESOURCES] (logs 30 dias), o log em uso fica.
+    (tmp_path / "logs").mkdir()
+    old = tmp_path / "logs" / "antigo.log"
+    old.write_text("x")
+    os.utime(old, (1_600_000_000, 1_600_000_000))
+    (tmp_path / "logs" / "novo.log").write_text("y")
+    assert client.get("/api/resources/files").json() == res("files") and len(res("files")["files"]) == 1
+    gone = client.post("/api/resources/files", json={"confirm": True}).json()
+    assert gone["ok"] and gone["removed"] == 1 and not old.exists() and (tmp_path / "logs" / "novo.log").exists()
+    # Voltar a uma cópia: só da lista, recusada com trabalho em andamento, guarda antes o estado atual.
+    copy = client.post("/api/resources/backup", json={"confirm": True}).json()
+    assert copy["ok"]
+    with ctx.db.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE depois_da_copia (x INTEGER)"))
+    assert client.post("/api/resources/restore-backup", json={"confirm": True, "path": "/etc/passwd"}).status_code == 404
+    from mt5_extracao.api import robots_view
+    with robots_view._RUNNING:
+        busy = client.post("/api/resources/restore-backup", json={"confirm": True, "path": copy["path"]})
+    assert busy.status_code == 409 and busy.json()["state"] == "trabalho_em_andamento"
+    back = client.post("/api/resources/restore-backup", json={"confirm": True, "path": copy["path"]}).json()
+    assert back["ok"] and Path(back["safety_copy"]).exists() and "depois_da_copia" not in ctx.db.get_all_tables()
+    assert len(res("backups")["backups"]) == 2                    # a escolhida e a do estado anterior
+    actions = {a["action"] for a in client.get("/api/resources/history").json()["actions"] if a["origin"].startswith("plus")}
+    assert {"órfãos", "arquivos", "voltar à cópia"} <= actions
+    # Diagnóstico: o mesmo de `mt5x --json doctor` (o bootstrap imprime a lista de verificações).
+    shown = client.get("/api/doctor").json()
+    capsys.readouterr()
+    bootstrap_main(["doctor", "--json"])
+    checks = json.loads(capsys.readouterr().out)
+    assert [(c["name"], c["status"]) for c in shown["checks"]] == [(c["name"], c["status"]) for c in checks]
+    assert sum(shown["summary"].values()) == len(checks)
