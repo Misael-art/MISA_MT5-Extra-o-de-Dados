@@ -1836,11 +1836,11 @@
    "screen": "Backtests",
    "state": "pendente",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
+   "service": "api.cockpit_view.portfolio → robots.portfolio.snapshot pela ponte somente leitura (TerminalGateway) ou portfolio.read_guardian",
+   "route": "GET /api/cockpit",
+   "mt5_plus_now": "Visão geral › Carteira e risco até o stop; Alertas e travas (PARAR TUDO só leitura)",
    "e2e": "",
-   "notes": ""
+   "notes": "Pendente até QA com terminal real. Já verificado: --guardian E2E pelo run.sh --plus da release plus-49f6f645f3b9 (retrato sintético privado do HDK_AccountGuardian num prefixo Wine de QA, Brave headless), objeto igual a `mt5x --json portfolio --guardian`; modo ponte igual a `mt5x --json portfolio` com terminal simulado no teste test_cockpit_portfolio_and_kill_switch_follow_the_cli, sem order_send."
   },
   {
    "id": "cli:quality",

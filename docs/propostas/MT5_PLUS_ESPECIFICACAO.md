@@ -2510,6 +2510,39 @@ Matriz de paridade: 125/548 verdes. Seguem pendentes nesta tela:
 - os controles de janela do Tk;
 - as campanhas operacionais e planos JSON da linha #429 → #435.
 
+#### 18.2.1z Visão geral: carteira com risco até o stop, alertas e trava PARAR TUDO (09/12/2026)
+
+A **Visão geral** (§11.3) ganha as faixas 2, 4 e 5 com serviços que já existem, sempre em leitura:
+- **Carteira e risco até o stop:** `GET /api/cockpit` traz `mt5x portfolio` (`robots.portfolio.snapshot`), lido pela
+  mesma ponte somente leitura da API quando o terminal está conectado. Um adaptador só expõe `account_info`,
+  `positions_get`, `orders_get`, `symbol_info` e `order_calc_profit`. Sem terminal, vale o retrato do HDK_AccountGuardian
+  (`mt5x portfolio --guardian`). A tela mostra estado, risco até o stop (posições e ordens), flutuante, posições e
+  ordens sem stop e, pela ponte, a tabela por dono.
+- **Alertas e travas:**
+  - a trava PARAR TUDO, quando o arquivo de parada lido por `mt5_tools.kill_file` existe (ligar e desligar seguem no MT5
+    Extração e na F6);
+  - carteira em ALERTA, posições sem stop, risco incompleto, ativo com mais de um dono e retrato vindo do guardião;
+  - séries desatualizadas e ativos sem especificação (`mt5x status`), com ligação para a auditoria da Atividade.
+- **Robôs** por estágio e validações (`mt5x status`), relidos quando um trabalho termina.
+- **Trabalhos** em andamento, da fila da Atividade.
+- A tela relê carteira, trava e trabalhos a cada 5 s.
+- Seguem por vir:
+  - patrimônio do dia (F3) e perda do dia × limite e stop global (Safety, F3/F6);
+  - robôs em operação (F8);
+  - a Jornada do ativo, que existe só na linha #429 → #435.
+
+QA pelo `run.sh --plus` da release `plus-49f6f645f3b9` (base sintética privada, terminal ausente, prefixo Wine de QA com
+`Common\Files` vazio, Brave headless):
+- sem retrato, a carteira diz por que está indisponível;
+- com um retrato sintético do guardião, risco 400 (320 + 80) e estado ALERTA, objeto igual a
+  `mt5x --json portfolio --guardian`;
+- criar o arquivo de parada virou o alerta "PARAR TUDO está ligado" em até 5 s;
+- uma validação de 33 apareceu em Trabalhos com o progresso, e o cartão de robôs foi relido quando ela terminou;
+- nenhum erro no console.
+
+O modo pela ponte é igual a `mt5x --json portfolio` com terminal simulado no teste automatizado, sem `order_send`; falta
+QA com terminal real, por isso `cli:portfolio` segue pendente na matriz (125/548).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

@@ -1416,3 +1416,79 @@ def test_backtest_batch_matches_the_cli_and_cancels_from_the_queue(env, tmp_path
         job = client.get(f"/api/backtests/batches/{job['job_id']}").json()
     assert job["state"] == "cancelado" and job["result"]["batch_status"] == "interrupted"
     assert 0 < job["result"]["remaining"] < 6 and job["error"]["message"]
+
+
+def test_cockpit_portfolio_and_kill_switch_follow_the_cli(env, tmp_path, capsys, monkeypatch):
+    """Visão geral: carteira igual a `mt5x portfolio` (ponte) e `--guardian` (retrato), e a trava PARAR TUDO lida."""
+    from types import SimpleNamespace as NS
+    from mt5_extracao import cli, mt5_connector
+    from mt5_extracao.bootstrap import paths
+    from mt5_extracao.robots import mt5_tools
+    monkeypatch.setattr(paths, "is_windows", lambda: False)
+    prefix = tmp_path / "wine"
+    (prefix / "drive_c" / "Program Files" / "MetaTrader 5").mkdir(parents=True)
+    path = tmp_path / "config.ini"
+    path.write_text(path.read_text().replace("[MT5]\npath = \n", "[MT5]\npath = %s\nwine_prefix = %s\n" % (
+        prefix / "drive_c" / "Program Files" / "MetaTrader 5", prefix)) + "[ROBOTS]\nmax_account_risk_pct = 1\n")
+    client, ctx = env()
+    config = ["--config", str(path)]
+    # Sem terminal e sem retrato: indisponível, e a trava não tem pasta para ser conferida.
+    empty = client.get("/api/cockpit").json()
+    assert not empty["portfolio"]["available"] and "HDK_AccountGuardian" in empty["portfolio"]["message"]
+    assert empty["kill_switch"]["known"] is False
+    # Retrato do guardião: o mesmo objeto de `mt5x --json portfolio --guardian`.
+    folder = prefix / "drive_c" / "users" / "qa" / "AppData" / "Roaming" / "MetaQuotes" / "Terminal" / "Common" / "Files"
+    folder.mkdir(parents=True)
+    (folder / "HDK_portfolio_42.json").write_text(json.dumps({
+        "schema": 1, "login": 42, "updated": "2026.10.13 06:00:00", "state": "ALERTA", "reason": "1 posição sem stop",
+        "balance": 1000.0, "equity": 990.0, "floating": -10.0, "risk_open": 20.0, "risk_pending": 5.0,
+        "risk_complete": False, "positions": [{"ticket": 1}], "orders": []}), encoding="utf-8")
+    shown = client.get("/api/cockpit").json()
+    guardian = _cli_json(capsys, *config, "portfolio", "--guardian")["data"]
+    assert shown["portfolio"]["source"] == guardian["source"] == "guardian"
+    assert shown["portfolio"]["portfolio"] == guardian["portfolio"]
+    assert shown["kill_switch"] == {"known": True, "active": False, "message": "Trava PARAR TUDO desligada."}
+    (folder / mt5_tools.KILL_FILE).write_text("parar", encoding="utf-8")
+    assert client.get("/api/cockpit").json()["kill_switch"]["active"] is True
+    # Pela ponte (terminal conectado): o mesmo objeto de `mt5x --json portfolio`, sem enviar nada.
+    symbol = NS(trade_tick_size=0.00001, trade_tick_value=1.0, point=0.00001, currency_base="EUR", currency_profit="USD")
+
+    class Terminal:
+        sent = []
+
+        def terminal_info(self):
+            return NS(name="MT5", company="QA", connected=True, trade_allowed=False, build=1, ping_last=0,
+                      community_account=False)
+
+        def account_info(self):
+            return NS(login=42, server="QA-Demo", currency="USD", trade_mode=0, margin_mode=2, balance=100000.0,
+                      equity=100000.0, margin=0.0, margin_free=100000.0, profit=0.0, margin_level=0.0, name="QA",
+                      leverage=100, trade_allowed=False)
+
+        def symbol_info(self, name):
+            return symbol if name == "EURUSD" else None
+
+        def positions_get(self):
+            return (NS(ticket=1, symbol="EURUSD", magic=0, type=0, volume=2.0, price_open=1.1, sl=1.099, tp=0.0,
+                       profit=-50.0, swap=0.0, time=0, price_current=1.0995),)
+
+        def orders_get(self):
+            return (NS(ticket=9, symbol="EURUSD", magic=777, type=2, volume_current=1.0, price_open=1.09, sl=1.089,
+                       tp=0.0, time_setup=0, price_stoplimit=0.0),)
+
+        def order_calc_profit(self, kind, name, volume, price, stop):
+            return (stop - price) * (1 if kind == 0 else -1) / symbol.trade_tick_size * symbol.trade_tick_value * volume
+
+        def order_send(self, *args, **kwargs):
+            self.sent.append(args)
+
+    fake = Terminal()
+    ctx.gateway._provider = lambda: fake
+    live = client.get("/api/cockpit").json()["portfolio"]
+    monkeypatch.setattr(cli.Context, "connector", lambda self: object())
+    monkeypatch.setattr(mt5_connector, "mt5", fake)
+    bridge = _cli_json(capsys, *config, "portfolio")["data"]
+    assert live["source"] == bridge["source"] == "bridge" and live["portfolio"] == bridge["portfolio"]
+    assert live["portfolio"]["totals"]["risk_open"] == pytest.approx(200.0)
+    assert live["portfolio"]["totals"]["risk_pending"] == pytest.approx(100.0)
+    assert fake.sent == []

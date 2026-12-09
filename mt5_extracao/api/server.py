@@ -1040,6 +1040,13 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             ctx.events.add("robos", f"Backtest {key} em {run['symbol']} {run['timeframe']}: {run['metrics']['trades']} operações.")
         return result
 
+    # --- Visão geral: carteira com risco até o stop (mt5x portfolio [--guardian]) e a trava PARAR TUDO, em leitura -----
+    from . import cockpit_view as cockpit_mod
+
+    @app.get("/api/cockpit")
+    def cockpit():
+        return _preset_call(lambda config, db: cockpit_mod.cockpit(config, db, ctx.gateway))
+
     # --- Backtests: mt5x strategies, mt5x backtest e o lote robôs × ativos × TFs (diálogo do Tk e painel) ----------
     from . import backtests_view as backtests_mod
     backtest_batches = backtests_mod.BacktestBatches()

@@ -1,5 +1,24 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Visão geral: carteira, alertas e trava PARAR TUDO (PR464), 09/12/2026
+
+PR464, **rascunho** com base em `tarefa/mt5-plus-backtests` (pilha #441 → #464, todos rascunho). Branch `tarefa/mt5-plus-visao-geral`; código em `49f6f64`, e o commit seguinte só registra a linha `cli:portfolio` (ainda pendente), §18.2.1z, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona na **Visão geral**, tudo em leitura:
+- **Carteira e risco até o stop** (`mt5x portfolio`): pela ponte com o terminal conectado ou, sem ele, pelo retrato do HDK_AccountGuardian; estado, risco das posições e das ordens, flutuante, sem stop e por dono;
+- **Alertas e travas**: PARAR TUDO ligado (arquivo de parada), carteira em ALERTA, sem stop, risco incompleto, donos compartilhados, séries desatualizadas e ativos sem especificação;
+- **Robôs** por estágio e validações; **Trabalhos** em andamento; conta, posições e ordens ao vivo como antes.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-49f6f645f3b9` (retornos `plus-b77c525fff50` e anteriores).
+
+Evidência:
+- Suítes do Plus e da carteira (160 passaram, 2 pulados), com o novo `test_cockpit_portfolio_and_kill_switch_follow_the_cli` (ponte simulada igual a `mt5x portfolio`, guardião igual a `--guardian`, trava).
+- QA da release pelo launcher, base sintética privada, prefixo Wine de QA e Brave headless: sem retrato, com retrato sintético (igual à CLI), trava ligada, trabalho em andamento; sem erros no console.
+
+Matriz de paridade: 125/548 verdes. `cli:portfolio` segue pendente até QA com terminal real.
+
+Pendências da Visão geral: patrimônio do dia (F3), perda do dia × limite e stop global (Safety, F3/F6), robôs em operação (F8), Jornada do ativo (linha #429 → #435).
+
 ## MT5 Plus — Backtests: estratégia, lote e guia das estratégias (PR463), 09/12/2026
 
 PR463, **rascunho** com base em `tarefa/mt5-plus-atividade` (pilha #441 → #463, todos rascunho). Branch `tarefa/mt5-plus-backtests`; código em `b77c525`, e o commit seguinte só registra matriz de paridade, §18.2.1y, roadmap, plano e este handoff. Sem negociação.
