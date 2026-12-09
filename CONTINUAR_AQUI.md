@@ -1,5 +1,36 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Validar e comparar: campanhas por ativos × TFs (PR455), 09/12/2026
+
+PR455, **rascunho** com base em `tarefa/mt5-plus-experimentos` (pilha #441 → #455, todos rascunho). Branch `tarefa/mt5-plus-campanhas`; código em `75de201`, e o commit seguinte só registra matriz, §18.2.1q, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em Laboratório › Validar e comparar › **Campanhas**:
+- **Preparar plano:** robô, ativos (ou Todos da base), TFs (ou Todos) e janela; congela um snapshot por ativo × TF elegível e mostra cada exclusão com motivo;
+- **Executar plano** depois de confirmar a assinatura; **Parar** não começa novos testes; **Retomar plano** continua pelo checkpoint sem recalcular;
+- **Comparar resultados** com a matriz do lote e **Baixar comparação HTML**;
+- **Planos salvos** para reabrir.
+
+Mesmos serviços de `mt5x robots backtest-plan/-show/-run/-compare`. Só robôs Python executam aqui; o Tester nativo (MQL5) segue no MT5 Extração.
+
+**Achado:** a campanha "operacional" com variantes, a matriz de lotes e os mapas de calor do Tk (`robots/campaign*.py`, `laboratory/campaign_*`, `ui/campaign*.py`) existem só na linha do Pilar Operacional (#435, branch `tarefa/pilar-operacional-evidencia-presets`), fora de `master` e da base desta pilha. Entram no Plus depois que aquela linha for integrada.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-75de201cee1b` (retornos `plus-c71761ee3be3` e anteriores).
+
+Evidência:
+- 134 testes focados (Plus, plano de TFs, comparação de escopo, Tk do plano), com o novo `test_campaign_plan_preview_run_resume_and_compare_follow_the_cli`.
+- QA da release pelo launcher, base sintética privada e Brave headless: prévia, execução, comparação e HTML iguais à CLI; a CLI retomou o mesmo lote pelo checkpoint.
+
+Matriz: 64/548 verdes.
+
+Pendências de Validar e comparar:
+- campanha operacional com variantes, matriz de lotes e mapas de calor (dependem da linha #435);
+- campanhas de padrões T13.4 (`pattern-*`) e pares de preset (`paired-*`);
+- matriz ativo × TF × robô (`robots.matrix.build`, o `mt5x panel`);
+- carteira de campeões e curadoria;
+- atalho "Validar estratégias..." do detalhe do robô.
+
+Pendências do Compor continuam as do PR452. Depois: Qualificar.
+
 ## MT5 Plus — Validar e comparar: experimentos (PR454), 09/12/2026
 
 PR454, **rascunho** com base em `tarefa/mt5-plus-validar-triagem` (pilha #441 → #454, todos rascunho). Branch `tarefa/mt5-plus-experimentos`; código em `c71761e`, e o commit seguinte só registra matriz, §18.2.1p, roadmap, plano e este handoff. Sem negociação.

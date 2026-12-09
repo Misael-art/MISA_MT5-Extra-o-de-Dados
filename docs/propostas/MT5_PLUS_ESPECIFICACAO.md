@@ -2265,6 +2265,34 @@ Matriz: 58/548 verdes (`experiments create/request/evaluate/status/holdout_acces
 Continuam no MT5 Extração: campanhas de padrões T13.4 (`pattern-*`), pares de preset (`paired-*`), campanhas com
 prévia e checkpoint, matriz ativo × TF × robô, carteira de campeões e curadoria, e Qualificar.
 
+#### 18.2.1q Validar e comparar: campanhas por ativos × TFs com prévia e checkpoint (09/12/2026)
+
+Terceiro recorte de **Validar e comparar**, pelos serviços de `robots.backtest_scope` e `robots.matrix.compare_scope`,
+os mesmos de `mt5x robots backtest-plan/-show/-run/-compare` e do diálogo "Ativos e tempos gráficos" do Tk:
+- **Prévia:** `POST /api/campaigns/preview` congela um snapshot por ativo × TF elegível e grava o plano pendente, com
+  motivo explícito para cada exclusão; nada é executado. `GET /api/campaigns` lista os planos salvos
+  (`backtest_scope.list_plans`, leitura do checkpoint) e `GET /api/campaigns/{lote}` reabre como `backtest-plan-show`.
+- **Executar e retomar:** `POST /api/campaigns/runs` exige a assinatura exata do plano revisado, como
+  `--confirm-plan`. O executor confere código, capital, custos e dados e retoma pelo checkpoint do lote: o que já foi
+  gravado não é recalculado. Uma campanha por vez; `DELETE` para sem começar novos testes.
+- **Comparar:** `GET /api/campaigns/{lote}/comparison` devolve a matriz do lote com as métricas gravadas e os motivos
+  de não comparabilidade, sem escolher melhor run; `comparison.html` é o HTML de `--report`.
+- Só robôs Python executam aqui; planos MQL5 têm prévia e comparação, e o Tester nativo segue no MT5 Extração.
+
+A campanha "operacional" com variantes, a matriz de lotes e os mapas de calor do Tk (`robots/campaign*.py`,
+`laboratory/campaign_*`) vivem na linha do Pilar Operacional (#435) e ainda não estão em `master`; entram no Plus
+quando aquela linha for integrada.
+
+QA pelo `run.sh --plus` da release `plus-75de201cee1b` (base sintética privada QAWIN/QAWDO M5 e H1, Brave headless,
+`python:ema_atr`):
+- prévia em 2,1 s com 4 elegíveis e 38 excluídas, plano igual ao de `backtest-plan-show`;
+- execução confirmada pela assinatura, 4/4 em 2,3 s; `backtest-plan-run` da CLI retomou e entregou os mesmos runs;
+- comparação igual à de `backtest-plan-compare` (mesmo `comparison_sha256`) e HTML idêntico ao `--report`;
+- parar e retomar sem recalcular cobertos no teste automatizado.
+
+Matriz: 64/548 verdes (Preparar, Executar e Comparar do plano de TFs, Todos os timeframes, Atualizar e Exportar HTML
+da comparação).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
