@@ -5,6 +5,7 @@ Base SQLite sintética com relógio declarado; terminal ausente. Nada é simulad
 """
 import json
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -1020,6 +1021,44 @@ def test_data_tables_quality_resample_and_export_follow_the_cli(env, tmp_path, c
     assert zipped.read(index["arquivos"][0]) == out.read_bytes()
     leftovers = list((paths.PROJECT_ROOT / "exports").glob(".mt5p-download-*"))
     assert leftovers == []                                   # a pasta temporária é apagada depois do envio
+
+
+def test_resources_status_scan_backup_vacuum_archive_restore_follow_the_cli(env, tmp_path, capsys):
+    """Configurações › Recursos: leituras iguais a `mt5x --json resources ...` e ações só com confirmação (o --yes)."""
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    res = lambda *a: _cli_json(capsys, *config, "resources", *a)["data"]
+    shown = client.get("/api/resources/status").json()
+    cli_status = res("status")
+    same = lambda rows: sorted((r["table"], r["rows"]) for r in rows if not r["table"].startswith("_"))   # a 1ª medição cria _resource_snapshots
+    assert same(shown["tables"]) == same(cli_status["tables"]) and shown["dialect"] == cli_status["dialect"] == "sqlite"
+    assert shown["disk"]["path"] == cli_status["disk"]["path"] and set(shown) >= {"growth", "alerts", "automation", "reclaimable_bytes"}
+    scanned = client.get("/api/resources/scan").json()
+    drop = lambda d: {k: v for k, v in d.items() if k not in ("labels", "scanned_at")}          # instante da varredura
+    assert drop(scanned) == drop(res("scan"))
+    # Ações exigem confirmação explícita (HTTP 428 com a pergunta), como o --yes da CLI.
+    for path in ("backup", "vacuum", "archive", "restore"):
+        refused = client.post(f"/api/resources/{path}", json={})
+        assert refused.status_code == 428 and refused.json()["confirm"] == path
+    copy = client.post("/api/resources/backup", json={"confirm": True}).json()
+    assert copy["ok"] and Path(copy["path"]).exists()
+    assert client.get("/api/resources/backups").json() == res("backups")
+    optimized = client.post("/api/resources/vacuum", json={"confirm": True}).json()
+    assert optimized["ok"] and optimized["bytes_after"] <= optimized["bytes_before"]
+    table = ctx.db.find_table_for_symbol("Y", timeframes.parse("M5").label)
+    rows = len(ctx.db.load_ohlcv("Y", timeframes.parse("M5").label))
+    archived = client.post("/api/resources/archive", json={"confirm": True, "tables": [table]}).json()
+    assert archived["results"][0]["ok"] and table not in ctx.db.get_all_tables()
+    listed = client.get("/api/resources/archives").json()
+    assert listed == res("archives") and listed["archives"][0]["table"] == table and listed["archives"][0]["rows"] == rows
+    assert client.post("/api/resources/archive", json={"confirm": True, "tables": ["nao_existe"]}).status_code == 404
+    assert client.post("/api/resources/restore", json={"confirm": True, "path": "/etc/passwd"}).status_code == 404
+    back = client.post("/api/resources/restore", json={"confirm": True, "path": listed["archives"][0]["path"]}).json()
+    assert back["ok"] and back["rows"] == rows and len(ctx.db.load_ohlcv("Y", timeframes.parse("M5").label)) == rows
+    assert client.get("/api/resources/files").json() == res("files")
+    hist = client.get("/api/resources/history").json()
+    assert hist == res("history") and len({a["action"] for a in hist["actions"]}) == 4     # cópia, otimizar, arquivar, restaurar
+    assert {a["origin"] for a in hist["actions"]} == {"plus"}
 
 
 def test_comparison_job_can_be_cancelled(env, monkeypatch):

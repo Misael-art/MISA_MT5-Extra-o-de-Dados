@@ -2390,6 +2390,33 @@ nenhum temporário ficou em `exports/`.
 
 Matriz de paridade: 93/548 verdes (`tables`, `quality`, `resample`, `export`, resample do painel e as exportações do Tk).
 
+#### 18.2.1v Configurações › Recursos: espaço, higienização, arquivo e cópias (09/12/2026)
+
+Primeiro recorte de **Configurações** (MP-PAR-06), pelos serviços de `mt5x resources`:
+- **Leitura:**
+  - `status`: base, disco, pastas, crescimento e alertas. Grava a medição, como a CLI.
+  - `scan`: candidatas com motivo e protegidas.
+  - `archives`, `backups` e `history`.
+  - `files`: só a lista de logs e exportações mais velhos que a retenção.
+  - Os objetos são os de `mt5x --json resources ...`.
+- **Ações com confirmação explícita:** HTTP 428 com a pergunta, que a tela mostra e repete com `confirm`, como o `--yes`.
+  - `backup`: cópia conferida.
+  - `vacuum`: otimizar.
+  - `archive`: arquiva e retira a tabela da base; é reversível.
+  - `restore`: aceita só caminhos da lista de arquivos.
+  - Origem registrada no histórico: `plus`.
+- **Continuam no MT5 Extração:** as ações irreversíveis ou de risco maior (voltar a base inteira a uma cópia, aparar
+  séries, apagar arquivos e registros órfãos), a automação, a quarentena de sessões e o Google Drive.
+
+QA pelo `run.sh --plus` da release `plus-d2d0501eca85` (base sintética privada com três séries, Brave headless):
+- medição, higienização com 3 candidatas, cópia de 5,2 MB e otimizar (5,2 → 5,0 MB);
+- arquivar e restaurar `qavelho_5_minutos` com as 500 linhas, cada ação com a pergunta de confirmação e registrada no
+  histórico, mais novo primeiro;
+- status (séries, disco, pastas), scan, archives, backups, files e history iguais aos da CLI.
+
+Matriz de paridade: 107/548 verdes (`resources status/scan/archive/archives/restore/vacuum/backup/backups/history` e os
+botões equivalentes da aba Recursos do Tk).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

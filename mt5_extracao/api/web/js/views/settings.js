@@ -1,8 +1,9 @@
-// Configurações (§11.12): aparência, conexão, instâncias, configuração em leitura, diagnóstico e sessão.
+// Configurações (§11.12): aparência, conexão, instâncias, recursos (mt5x resources), configuração em leitura, diagnóstico
+// e sessão.
 import { api, card, clear, confirmedPost, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
 import { applyTheme } from "../app.js";
 
-const TABS = [["aparencia", "Aparência"], ["conexao", "Conexão e instâncias"], ["configuracao", "Configuração"], ["diagnostico", "Diagnóstico"], ["sobre", "Sobre e sessão"]];
+const TABS = [["aparencia", "Aparência"], ["conexao", "Conexão e instâncias"], ["recursos", "Recursos"], ["configuracao", "Configuração"], ["diagnostico", "Diagnóstico"], ["sobre", "Sobre e sessão"]];
 
 export function render(main, { store }) {
   const panel = h("div");
@@ -12,7 +13,7 @@ export function render(main, { store }) {
     active = id; sessionStorage.setItem("mt5p.settingsTab", id);
     clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === active ? "true" : "false", onclick: () => show(key) }, label)));
     clear(panel);
-    ({ aparencia, conexao, configuracao, diagnostico, sobre })[id](panel, store);
+    ({ aparencia, conexao, recursos, configuracao, diagnostico, sobre })[id](panel, store);
   };
   clear(main, viewHeader("Configurações", "Preferências desta janela e leitura da configuração do projeto. Alterar o config.ini, instâncias, custos, carteiras e atalhos chega nas próximas fases."), tabs, panel);
   show(active);
@@ -72,6 +73,80 @@ function conexao(panel, store) {
       soonCard("Cadastro de instâncias", "Detecção de terminais, nome, cor, prefixo e porta por instância, coletor por instância (MP-INS-01/02/07).", "F3"),
       soonCard("Custos, carteiras e rótulos de magic", "Regras de custo por mercado, carteiras operacionais e rótulos (MP-CST, MP-CAR, MP-TAG).", "F4/F6")));
   refresh();
+}
+
+// Recursos: mesmos serviços de mt5x resources. Ações pedem confirmação (HTTP 428), como o --yes da CLI.
+const bytes = (n) => {
+  if (n === null || n === undefined) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"]; let v = Number(n), i = 0;
+  while (Math.abs(v) >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return `${v.toFixed(i ? 1 : 0).replace(".", ",")} ${units[i]}`;
+};
+
+function recursos(panel) {
+  const kpis = h("div"), alerts = h("div"), tablesBox = h("div"), scanBox = h("div"), archiveBox = h("div"), backupBox = h("div"), filesBox = h("div"), historyBox = h("div");
+  const act = async (path, body, done) => {
+    try { const r = await confirmedPost(`/api/resources/${path}`, body); if (r) { toast(done(r), r.ok === false ? "bad" : ""); load(); } }
+    catch (error) { toast(error.message, "bad"); }
+  };
+  clear(panel,
+    card("Espaço e saúde da base", kpis, alerts, h("div", { class: "toolbar section" },
+      h("button", { onclick: () => act("vacuum", {}, (r) => (r.ok ? `Base: ${bytes(r.bytes_before)} → ${bytes(r.bytes_after)}` : `Não otimizada: ${r.error}`)) }, "Otimizar"),
+      h("button", { onclick: () => load() }, "Medir de novo"))),
+    h("div", { class: "section" }, card("Maiores tabelas", tablesBox)),
+    h("div", { class: "section" }, card("Higienização", h("p", { class: "hint muted" }, "Séries candidatas a sair da base pelas regras de [RESOURCES]. Arquivar guarda os dados num arquivo e retira a tabela da base; Restaurar devolve."), scanBox)),
+    h("div", { class: "grid two section" }, card("Arquivo", archiveBox), card("Cópias de segurança", backupBox)),
+    h("div", { class: "grid two section" }, card("Logs e exportações antigos", filesBox), card("Histórico de ações", historyBox)),
+    h("div", { class: "grid two section" },
+      soonCard("Voltar a uma cópia e aparar séries", "Trocar a base inteira por uma cópia, aparar linhas antigas, apagar arquivos e registros órfãos seguem no MT5 Extração (irreversíveis ou de risco maior).", "F9"),
+      soonCard("Automação, sessões e Google Drive", "Ciclo automático opt-in, quarentena de sessões e cópia cifrada no Drive seguem no MT5 Extração.", "F9")));
+  async function load() {
+    clear(kpis, h("p", { class: "muted" }, "Medindo a base e o disco…"));
+    try {
+      const s = await api("/api/resources/status");
+      const g = s.growth;
+      clear(kpis, h("dl", { class: "kv" },
+        h("dt", {}, `Base (${s.dialect})`), h("dd", {}, `${bytes(s.db_bytes)} · recuperável ao otimizar ${bytes(s.reclaimable_bytes)}`),
+        s.disk ? [h("dt", {}, "Disco"), h("dd", {}, `${bytes(s.disk.free)} livres de ${bytes(s.disk.total)} (${s.disk.free_pct.toFixed(1).replace(".", ",")}%) · ${s.disk.path}`)] : null,
+        h("dt", {}, "Crescimento"), h("dd", {}, g ? `${bytes(g.bytes_per_day)}/dia${g.days_to_full ? ` · disco cheio em ~${Math.round(g.days_to_full)} dias` : ""}` : "ainda sem medições suficientes"),
+        Object.entries(s.dirs).map(([label, info]) => [h("dt", {}, label), h("dd", {}, `${bytes(info.bytes)} · ${info.path}`)]),
+        h("dt", {}, "Automação"), h("dd", {}, s.automation.enabled ? `ligada · último ciclo ${s.automation.last_cycle || "—"}` : "desligada ([RESOURCES] auto_enabled)")));
+      clear(alerts, [...s.alerts.map((a) => h("p", { class: a.level === "info" ? "hint" : "notice" }, `[${a.level}] ${a.text}`)), ...s.warnings.map((w) => h("p", { class: "notice" }, w))]);
+      clear(tablesBox, table([{ label: "Tabela", value: (t) => t.table }, { label: "Tipo", value: (t) => t.kind }, { label: "Linhas", num: true, value: (t) => fmt.int(t.rows) },
+        { label: "Tamanho", num: true, value: (t) => bytes(t.bytes) + (t.estimated ? "*" : "") }], s.tables.slice(0, 15), { empty: "Base vazia." }));
+    } catch (error) { clear(kpis, errorBox(error)); }
+    api("/api/resources/scan").then((d) => {
+      const marks = new Map();
+      clear(scanBox, table([
+        { label: "", value: (c) => { const box = h("input", { type: "checkbox", "aria-label": `Marcar ${c.table}` }); marks.set(c.table, box); return box; } },
+        { label: "Tabela", value: (c) => c.table }, { label: "Tamanho", num: true, value: (c) => bytes(c.bytes) },
+        { label: "Motivos", wrap: true, value: (c) => Object.entries(c.reasons).map(([k, v]) => `${d.labels[k] || k}: ${v}`).join("; ") },
+      ], d.candidates, { empty: "Nenhuma candidata pelas regras atuais." }),
+        h("p", { class: "hint muted" }, `${d.candidates.length} candidata(s) · ${d.protected.length} protegida(s) apesar de cair em alguma regra.`),
+        d.candidates.length ? h("button", { onclick: () => {
+          const chosen = [...marks].filter(([, box]) => box.checked).map(([name]) => name);
+          if (!chosen.length) { toast("Marque ao menos uma tabela.", "bad"); return; }
+          act("archive", { tables: chosen }, (r) => `${r.results.filter((x) => x.ok).length} de ${r.results.length} tabela(s) arquivada(s).`);
+        } }, "Arquivar marcadas") : null);
+    }).catch((e) => clear(scanBox, errorBox(e)));
+    api("/api/resources/archives").then((d) => clear(archiveBox, table([
+      { label: "Tabela", value: (a) => a.table }, { label: "Linhas", num: true, value: (a) => fmt.int(a.rows) }, { label: "Tamanho", num: true, value: (a) => bytes(a.bytes) },
+      { label: "Arquivado em", value: (a) => a.archived_at || "—" },
+      { label: "", value: (a) => h("button", { class: "link", onclick: () => act("restore", { path: a.path }, (r) => (r.ok ? `${r.table}: restaurada (${fmt.int(r.rows)} linhas)` : `Não restaurada: ${r.error}`)) }, "Restaurar") },
+    ], d.archives, { empty: "Nenhum arquivo." }))).catch((e) => clear(archiveBox, errorBox(e)));
+    api("/api/resources/backups").then((d) => clear(backupBox, table([{ label: "Cópia", value: (b) => b.path.split("/").pop() }, { label: "Tamanho", num: true, value: (b) => bytes(b.bytes) },
+      { label: "Criada em", value: (b) => fmt.dateTime(b.created_at) }], d.backups, { empty: "Nenhuma cópia." }),
+      h("div", { class: "toolbar section" }, h("button", { onclick: () => act("backup", {}, (r) => (r.ok ? `Cópia criada (${bytes(r.bytes)})` : `Cópia não feita: ${r.error}`)) }, "Fazer cópia agora"),
+        h("span", { class: "hint muted" }, "Voltar a uma cópia segue no MT5 Extração.")))).catch((e) => clear(backupBox, errorBox(e)));
+    api("/api/resources/files").then((d) => clear(filesBox, table([{ label: "Pasta", value: (f) => f.folder }, { label: "Arquivo", value: (f) => f.path.split("/").pop() },
+      { label: "Tamanho", num: true, value: (f) => bytes(f.bytes) }, { label: "Modificado", value: (f) => fmt.dateTime(f.modified).slice(0, 10) }], d.files,
+      { empty: "Nada mais velho que a retenção de [RESOURCES] (ou limpeza desligada).", maxHeight: "260px" }),
+      h("p", { class: "hint muted" }, "Só a lista; apagar segue no MT5 Extração."))).catch((e) => clear(filesBox, errorBox(e)));
+    api("/api/resources/history").then((d) => clear(historyBox, table([{ label: "Quando", value: (a) => String(a.at).slice(0, 19) }, { label: "Ação", value: (a) => a.action },
+      { label: "Alvo", value: (a) => a.target || "—" }, { label: "Origem", value: (a) => a.origin }, { label: "", value: (a) => (a.ok ? "ok" : "falhou"), cls: (a) => (a.ok ? "" : "bad") }],
+      d.actions.slice(0, 30), { empty: "Nenhuma ação registrada.", maxHeight: "260px" }))).catch((e) => clear(historyBox, errorBox(e)));   // o serviço já entrega o mais novo primeiro
+  }
+  load();
 }
 
 function configuracao(panel) {
