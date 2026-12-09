@@ -832,6 +832,62 @@ def test_results_matrix_and_panel_follow_mt5x_panel(env, tmp_path, capsys):
     assert client.get("/api/results-matrix/positives", params={"robot": "python:nao"}).status_code == 404
 
 
+def test_pattern_campaign_flow_follows_the_t134_cli(env, tmp_path, capsys):
+    """Validar › Padrões: fontes, qualificar, congelar, campanha, tentativa, avaliação e recibos iguais à CLI T13.4."""
+    from mt5_extracao.analytics.pattern_families import compile_family
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    lab = lambda *a: _cli_json(capsys, *config, "laboratory", *a)["data"]
+    exp = lambda *a: _cli_json(capsys, *config, "experiments", *a)["data"]
+    assert client.get("/api/patterns/sources").json() == lab("pattern-sources")
+    window = {"symbol": "X", "timeframe": "M5", "family": "reversal", "start": "2025-01-06T00:00:00", "end": "2025-01-08T00:00:00"}
+    qualified = client.get("/api/patterns/qualify", params=window).json()
+    assert qualified == lab("pattern-qualify", "--symbol", "X", "--tf", "M5", "--family", "reversal",
+                            "--start", window["start"], "--end", window["end"])
+    assert qualified["eligible"], qualified["reasons"]
+    frozen = client.post("/api/patterns/freeze", json=window).json()
+    assert frozen == lab("pattern-freeze", "--symbol", "X", "--tf", "M5", "--family", "reversal",
+                         "--start", window["start"], "--end", window["end"])
+    template = client.get("/api/patterns/campaign-template", params={"manifest": [frozen["manifest_id"]]}).json()["definition"]
+    roles = template["roles"]
+    assert roles["train"]["end_utc"] <= roles["validation"]["start_utc"] < roles["validation"]["end_utc"] <= roles["holdout"]["start_utc"]
+    created = client.post("/api/patterns/campaigns", json=template).json()
+    campaign_file = tmp_path / "campanha.json"
+    campaign_file.write_text(json.dumps(template), encoding="utf-8")
+    assert exp("pattern-create", "--file", str(campaign_file)) == created
+    pid = created["protocol_id"]
+    assert [c["protocol_id"] for c in client.get("/api/patterns/campaigns").json()["items"]] == [pid]
+    versions = {"clock_version": "UTC_fixed_v1", "calendar_version": "synthetic_utc_day", "cost_model_id": "qa_cost"}
+    compiled = client.get("/api/patterns/compile", params={"family": "reversal", "symbol": "X", "timeframe": "M5", "horizon_bars": 1,
+                                                            "parameters": json.dumps({"drop_fraction": "0.001"}), **versions}).json()
+    assert compiled == compile_family("reversal", {"drop_fraction": "0.001"}, symbol="X", timeframe="M5",
+                                      horizon_bars=1, **versions).export()
+    attempt = client.post(f"/api/patterns/campaigns/{pid}/attempts", json={"key": "primeira", "definition": compiled}).json()
+    definition_file = tmp_path / "definicao.json"
+    definition_file.write_text(json.dumps(compiled), encoding="utf-8")
+    assert exp("pattern-request", "--protocol", pid, "--key", "primeira", "--definition", str(definition_file)) == attempt
+    assert attempt["state"] == "requested"
+    evaluated = client.post(f"/api/patterns/attempts/{attempt['request_id']}/evaluate",
+                            json={"manifest": frozen["manifest_id"], "session_mode": "synthetic_utc_day"}).json()
+    again = exp("pattern-evaluate", attempt["request_id"], "--manifest", frozen["manifest_id"], "--session-mode", "synthetic_utc_day")
+    assert again["receipt"] == evaluated["receipt"] and not evaluated["receipt"]["statistical_approval"]
+    assert client.get(f"/api/patterns/campaigns/{pid}").json() == exp("pattern-status", pid)
+    listed = client.get("/api/patterns/evaluations", params={"protocol": pid}).json()
+    html_file = tmp_path / "avaliacoes.html"
+    assert listed == lab("pattern-evaluations", "--protocol", pid, "--html", str(html_file))
+    assert client.get("/api/patterns/evaluations.html", params={"protocol": pid}).text == html_file.read_text(encoding="utf-8")
+    query = {"protocol": pid, "request_id": attempt["request_id"], "manifest": frozen["manifest_id"], "facts": "true"}
+    one_file = tmp_path / "recibo.html"
+    assert client.get("/api/patterns/evaluation", params=query).json() == lab(
+        "pattern-evaluation", "--protocol", pid, "--request", attempt["request_id"], "--manifest", frozen["manifest_id"],
+        "--facts", "--html", str(one_file))
+    assert client.get("/api/patterns/evaluation.html", params=query).text == one_file.read_text(encoding="utf-8")
+    assert client.get("/api/patterns/qualify", params={**window, "family": "outra"}).status_code == 422
+    assert client.get("/api/patterns/campaigns/" + "0" * 64).status_code == 404
+    bad = client.post(f"/api/patterns/campaigns/{pid}/attempts", json={"key": "fora", "definition": {**compiled, "timeframe": "H1"}})
+    assert bad.status_code == 422
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()

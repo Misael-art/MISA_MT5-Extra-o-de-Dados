@@ -142,7 +142,8 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
     assert writes == ["/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
-                      "/api/facts/sync", "/api/presets/open", "/api/session", "/api/shutdown", "/api/studies", "/api/studies/import",
+                      "/api/facts/sync", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
+                      "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/open", "/api/session", "/api/shutdown", "/api/studies", "/api/studies/import",
                       "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/link-snapshot",
                       "/api/studies/{study_id}/annotations", "/api/studies/{study_id}/protocols",
                       "/api/studies/{study_id}/protocols/{protocol_id}/evaluate",

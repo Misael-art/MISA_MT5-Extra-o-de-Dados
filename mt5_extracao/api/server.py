@@ -15,7 +15,7 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
@@ -719,6 +719,110 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return result
         return Response(result["html"], media_type="text/html; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="painel_resultados.html"'})
+
+    # --- Validar e comparar › Padrões T13.4 (laboratory pattern-* e experiments pattern-*) -----------------------
+    from . import patterns as patterns_mod
+
+    def _html(text, name):
+        return Response(text, media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/api/patterns/sources")
+    def pattern_sources():
+        return _with_db(patterns_mod.sources)
+
+    @app.get("/api/patterns/qualify")
+    def pattern_qualify(symbol: str = Query(..., max_length=64), timeframe: str = Query(..., max_length=8),
+                        family: str = Query(..., max_length=32), start: str = Query("", max_length=40),
+                        end: str = Query("", max_length=40)):
+        return _with_db(patterns_mod.qualify, symbol, timeframe, family, start, end)
+
+    @app.post("/api/patterns/freeze")
+    async def pattern_freeze(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_with_db, patterns_mod.freeze, body)
+        if isinstance(result, dict):
+            ctx.events.add("padroes", f"Recorte congelado: {result['manifest_id'][:12]} ({result['rows']} barras).")
+        return result
+
+    @app.get("/api/patterns/campaign-template")
+    def pattern_campaign_template(manifest: List[str] = Query(...)):
+        return _with_db(patterns_mod.campaign_template, manifest)
+
+    @app.get("/api/patterns/compile")
+    def pattern_compile(family: str = Query(..., max_length=32), symbol: str = Query(..., max_length=64),
+                        timeframe: str = Query(..., max_length=8), clock_version: str = Query(..., max_length=80),
+                        calendar_version: str = Query(..., max_length=80), cost_model_id: str = Query(..., max_length=80),
+                        horizon_bars: int = Query(..., ge=1, le=10000), parameters: str = Query(..., max_length=2000)):
+        try:
+            values = json.loads(parameters)
+            return patterns_mod.compile_definition(family, values, symbol=symbol, timeframe=timeframe,
+                                                   clock_version=clock_version, calendar_version=calendar_version,
+                                                   cost_model_id=cost_model_id, horizon_bars=horizon_bars)
+        except ValueError:
+            return _study_error(studies_mod.StudyError("parametro_invalido", "Parâmetros da família: objeto JSON."))
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
+    @app.get("/api/patterns/campaigns")
+    def pattern_campaigns():
+        return _with_db(patterns_mod.campaigns)
+
+    @app.post("/api/patterns/campaigns")
+    async def pattern_campaign_create(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_with_db, patterns_mod.create, body)
+        if isinstance(result, dict):
+            ctx.events.add("padroes", f"Campanha registrada: {result['definition']['name']} r{result['definition']['revision']}.")
+        return result
+
+    @app.get("/api/patterns/campaigns/{protocol_id}")
+    def pattern_campaign_status(protocol_id: str):
+        return _with_db(patterns_mod.status, protocol_id)
+
+    @app.post("/api/patterns/campaigns/{protocol_id}/attempts")
+    async def pattern_attempt(protocol_id: str, request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_with_db, patterns_mod.request, protocol_id, body)
+        if isinstance(result, dict):
+            ctx.events.add("padroes", f"Tentativa {result['request_id'][:12]} ({result['state']}) na campanha {protocol_id[:12]}.")
+        return result
+
+    @app.post("/api/patterns/attempts/{request_id}/evaluate")
+    async def pattern_evaluate(request_id: str, request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_with_db, patterns_mod.evaluate, request_id, body)
+        if isinstance(result, dict):
+            ctx.events.add("padroes", f"Tentativa {request_id[:12]} avaliada: {result['receipt']['event_count']} evento(s).")
+        return result
+
+    @app.get("/api/patterns/evaluations")
+    def pattern_evaluations(protocol: str = Query("", max_length=64), symbol: str = Query("", max_length=64),
+                            timeframe: str = Query("", max_length=8), as_of: str = Query("", max_length=40)):
+        result = _with_db(lambda db: patterns_mod.evaluations(db, protocol_id=protocol, symbol=symbol, timeframe=timeframe,
+                                                              as_of=as_of))
+        return {"evaluations": result} if isinstance(result, list) else result
+
+    @app.get("/api/patterns/evaluations.html")
+    def pattern_evaluations_html(protocol: str = Query("", max_length=64), symbol: str = Query("", max_length=64),
+                                 timeframe: str = Query("", max_length=8), as_of: str = Query("", max_length=40)):
+        result = _with_db(lambda db: patterns_mod.evaluations_html(db, protocol_id=protocol, symbol=symbol,
+                                                                   timeframe=timeframe, as_of=as_of))
+        return _html(result, "padroes-avaliacoes.html") if isinstance(result, str) else result
+
+    @app.get("/api/patterns/evaluation")
+    def pattern_evaluation(protocol: str = Query(..., max_length=64), request_id: str = Query(..., max_length=64),
+                           manifest: str = Query(..., max_length=64), as_of: str = Query("", max_length=40),
+                           facts: bool = False):
+        return _with_db(lambda db: patterns_mod.evaluation(db, protocol, request_id, manifest, as_of=as_of, facts=facts))
+
+    @app.get("/api/patterns/evaluation.html")
+    def pattern_evaluation_html(protocol: str = Query(..., max_length=64), request_id: str = Query(..., max_length=64),
+                                manifest: str = Query(..., max_length=64), as_of: str = Query("", max_length=40),
+                                facts: bool = False):
+        result = _with_db(lambda db: patterns_mod.evaluation_html(db, protocol, request_id, manifest, as_of=as_of,
+                                                                  facts=facts))
+        return _html(result, f"padrao-{request_id[:12]}.html") if isinstance(result, str) else result
 
     @app.get("/api/studies/{study_id}/protocol-template")
     def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):
