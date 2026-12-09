@@ -912,7 +912,7 @@
    "route": "POST /api/studies/jobs; POST /api/studies/{id}/verify",
    "mt5_plus_now": "Laboratório › Analisar › Calcular estudo / Conferir com o serviço canônico",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): mesmo analysis_id e181088915e8 e relatório idêntico ao da CLI com o mesmo manifesto, indicadores e corte; Conferir recalculou pelo serviço canônico e deu igual (0,25 s). Teste: test_full_path_compute_save_reopen_after_restart_and_canonical_match.",
-   "notes": "--strategy e --compare cobertos: M5+M15+ema_atr idêntico à CLI (plus-1b7732a96617); --strategy ema_atr --params '{\"fast\":10}' --compare donchian --compare bb_rsi byte a byte igual ao relatório da prévia (analysis_id c6ffe1e14ad9, release plus-69ce58e6f071 pelo launcher, 2026-12-09). --links e --stored-feature continuam na CLI e no Tk."
+   "notes": "--strategy, --compare e --stored-feature cobertos, cada um byte a byte igual ao relatório da prévia pelo launcher: M5+M15+ema_atr (plus-1b7732a96617); --strategy ema_atr --params '{\"fast\":10}' --compare donchian --compare bb_rsi (c6ffe1e14ad9, plus-69ce58e6f071); --feature ×2 --stored-feature qa.fluxo v1 (63a8c24fa125, plus-74b4f5e3cbcf, fato sintético gravado pela API do store; o percurso M1 → sessão → materialize não foi exercido). --links continua na CLI e no Tk."
   },
   {
    "id": "cli:laboratory campaign-presets",
@@ -1056,7 +1056,7 @@
    "route": "POST /api/studies/jobs",
    "mt5_plus_now": "Laboratório › Analisar › Calcular estudo (congela a janela das últimas N barras)",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): snapshot 906c1d6c… gravado no store _dataset_manifests e reaberto após reiniciar; conferência de base: igual/ampliada/revisada/removida (6 barras novas → 'fonte ampliada').",
-   "notes": "Uma série/TF por estudo; --stored-feature e vários --tf continuam na CLI e no Tk."
+   "notes": "Analisar congela pelo mesmo capture_selection: vários --tf do mesmo ativo desde plus-1b7732a96617 (PR443) e --stored-feature desde plus-74b4f5e3cbcf (PR447), com início pela janela das últimas N barras. Início/fim livres continuam na CLI e no Tk."
   },
   {
    "id": "cli:laboratory inventory",
