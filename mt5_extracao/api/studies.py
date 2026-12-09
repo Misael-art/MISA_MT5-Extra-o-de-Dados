@@ -94,6 +94,16 @@ def catalog() -> dict:
                        "channels": service.MAX_CHANNELS}}
 
 
+def stored_catalog(db) -> list:
+    """Versões gravadas na base que o Laboratório aceita como fato congelado (Tk: origem "Armazenados")."""
+    from mt5_extracao.laboratory import service
+    rows = service.catalog(db)["stored_indicators"]
+    return [{"feature_id": r["feature_id"], "algorithm_version": r["algorithm_version"], "name": r.get("name"),
+             "name_status": r.get("name_status"), "family": r.get("family"), "unit": r.get("unit"),
+             "origin": r.get("origin"), "metadata_state": r.get("metadata_state"),
+             "value_type": r.get("value_type")} for r in rows]
+
+
 def validate_request(body) -> dict:
     from mt5_extracao import timeframes
     from mt5_extracao.analytics import indicator_registry
@@ -137,12 +147,22 @@ def validate_request(body) -> dict:
             raise StudyError("parametro_invalido", f"Estratégia fora do registro: {key[:60]}")
         if key != (strategy or {}).get("key") and key not in extras:
             extras.append(key)
+    # Fatos gravados (`laboratory freeze/analyze --stored-feature ID VERSAO`): pares explícitos de definição e versão,
+    # congelados no snapshot com a disponibilidade declarada de cada decisão; nada é recalculado.
+    stored = body.get("stored_features", [])
+    try:
+        from mt5_extracao.analytics import datasets as _datasets
+        stored = [list(pair) for pair in _datasets._feature_selection(stored)] if stored else []
+    except ValueError as error:
+        raise StudyError("parametro_invalido", str(error))
+    if len(stored) > MAX_FEATURES:
+        raise StudyError("parametro_invalido", f"Escolha até {MAX_FEATURES} fatos gravados.")
     features = body.get("features", [])
     if (not isinstance(features, list) or len(features) > MAX_FEATURES
-            or (not features and strategy is None and not extras)
+            or (not features and strategy is None and not extras and not stored)
             or not all(isinstance(f, str) for f in features) or len(set(features)) != len(features)):
-        raise StudyError("parametro_invalido", f"Escolha até {MAX_FEATURES} indicadores distintos ou uma estratégia.")
-    channels = (len(features) + (strategy is not None) + len(extras)) * len(names)
+        raise StudyError("parametro_invalido", f"Escolha até {MAX_FEATURES} indicadores distintos, fatos gravados ou uma estratégia.")
+    channels = (len(features) + len(stored) + (strategy is not None) + len(extras)) * len(names)
     if channels > service.MAX_CHANNELS:
         raise StudyError("parametro_invalido", f"{channels} canais; o limite do Laboratório é {service.MAX_CHANNELS}. "
                          "Retire indicadores ou timeframes.")
@@ -157,7 +177,7 @@ def validate_request(body) -> dict:
     elif not isinstance(as_of, str) or len(as_of) > 40:
         raise StudyError("parametro_invalido", "as_of precisa ser uma data ISO com fuso explícito.")
     return {"symbol": symbol, "timeframe": names[0], "timeframes": names, "bars": bars, "features": features,
-            "strategy": strategy, "compare": extras, "as_of": as_of}
+            "stored_features": stored, "strategy": strategy, "compare": extras, "as_of": as_of}
 
 
 def plan_window(db, request: dict) -> dict:
@@ -183,7 +203,7 @@ def plan_window(db, request: dict) -> dict:
     if request.get("strategy"):
         warmups.append(service.get_strategy(request["strategy"]["key"], **request["strategy"]["params"]).min_bars)
     warmups.extend(service.get_strategy(key).min_bars for key in request.get("compare") or ())
-    warmup = max(warmups)
+    warmup = max(warmups, default=0)                 # fatos gravados não têm aquecimento: chegam congelados
     if row["rows"] <= warmup:
         raise StudyError("cobertura_insuficiente", f"{request['symbol']} {grid} tem {row['rows']} barra(s); a seleção "
                          f"exige aquecimento de {warmup}. Extraia mais histórico ou escolha indicadores com aquecimento "
@@ -214,22 +234,24 @@ def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) ->
     window = plan_window(db, request)
     guard()
     stage("congelando")
+    stored = [tuple(pair) for pair in request.get("stored_features") or ()]
     snapshots = service.capture_selection(db, symbol=request["symbol"],
                                           timeframes_selected=request.get("timeframes") or [request["timeframe"]],
-                                          start=window["start"], end=window["end"], guard=guard)
+                                          start=window["start"], end=window["end"], stored_features=stored, guard=guard)
     guard()
     stage("calculando")
     strategy = request.get("strategy") or {}
+    common = {"feature_ids": request["features"], "as_of": request["as_of"], "cancel_check": cancel_check}
+    if stored:
+        common["stored_features"] = stored
     if request.get("compare"):
         # Mesma lista que a CLI monta com --strategy/--params/--compare (e o Tk com comparison_arguments).
         items = [{"key": strategy["key"], "params": strategy.get("params") or {}}] if strategy.get("key") else []
         items.extend(request["compare"])
-        report = service.analyze(snapshots, feature_ids=request["features"], as_of=request["as_of"],
-                                 strategies=items, cancel_check=cancel_check)
+        report = service.analyze(snapshots, strategies=items, **common)
     else:
-        report = service.analyze(snapshots, feature_ids=request["features"], as_of=request["as_of"],
-                                 strategy_key=strategy.get("key"), strategy_params=strategy.get("params") or None,
-                                 cancel_check=cancel_check)
+        report = service.analyze(snapshots, strategy_key=strategy.get("key"),
+                                 strategy_params=strategy.get("params") or None, **common)
     return {"request": {**request, "window": window}, "report": report}
 
 
@@ -350,6 +372,8 @@ def save(engine, result: dict, *, title: str = "", study_id: Optional[str] = Non
         parts.append("estratégia " + chosen["key"])
     if report["selection"].get("strategies"):
         parts.append("comparação " + " × ".join(item["key"] for item in report["selection"]["strategies"]))
+    if report["selection"].get("stored_features"):
+        parts.append("fatos " + ", ".join(f"{ident}@{version}" for ident, version in report["selection"]["stored_features"]))
     tfs = "+".join(p["timeframe"] for p in report["populations"])
     default = f"{report['symbol']} {tfs} · " + ", ".join(parts)
     ensure_schema(engine)
@@ -595,6 +619,6 @@ def import_report(engine, text: str, *, title: str = "", filename: str = "") -> 
     request = {"imported": True, "filename": str(filename)[:200], "symbol": report["symbol"],
                "timeframe": report["grid_timeframe"], "timeframes": [p["timeframe"] for p in report["populations"]],
                "features": list(selection.get("feature_ids") or []), "strategy": selection.get("strategy"),
-               "strategies": selection.get("strategies"),
+               "strategies": selection.get("strategies"), "stored_features": selection.get("stored_features") or [],
                "as_of": selection.get("as_of"), "bars": len(report["times"]), "window": None}
     return save(engine, {"request": request, "report": report}, title=title or f"Importado · {filename}"[:200])

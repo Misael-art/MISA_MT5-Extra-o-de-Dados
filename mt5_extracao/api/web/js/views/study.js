@@ -52,6 +52,7 @@ export function renderStudy(container) {
   const progress = h("p", { class: "chart-meta", role: "status", "aria-live": "polite" });
   const seriesInfo = h("div", { class: "seal", "aria-label": "Série selecionada" });
   const featureList = h("div", { class: "ind-list" });
+  const storedList = h("div", { class: "ind-list", "aria-label": "Fatos gravados na base" });
   const tfList = h("div", { class: "ind-list", "aria-label": "Timeframes adicionais" });
   const strategySel = h("select", { "aria-label": "Estratégia (intenções do gerador)" }, h("option", { value: "" }, "Sem estratégia"));
   const paramsInput = h("input", { type: "text", value: "{}", "aria-label": "Parâmetros da estratégia (JSON)", title: "Objeto JSON; vazio = padrão do registro. O Laboratório valida pelo schema da estratégia.", style: "width:100%" });
@@ -79,7 +80,10 @@ export function renderStudy(container) {
       h("div", { class: "chart-layout section" },
         h("div", {}, chartBox, chartMeta),
         h("div", { class: "grid" },
-          card("Indicadores do Laboratório", h("p", { class: "hint muted" }, "Registro Python: fórmula, versão, unidade e aquecimento por indicador. Até 8."), featureList),
+          card("Indicadores do Laboratório", h("p", { class: "hint muted" }, "Registro Python: fórmula, versão, unidade e aquecimento por indicador. Até 8."), featureList,
+            h("h3", { class: "section" }, "Fatos gravados na base"),
+            h("p", { class: "hint muted" }, "Versões já materializadas (laboratory analyze --stored-feature): congeladas no snapshot com a disponibilidade declarada de cada decisão; nada é recalculado. Até 8."),
+            storedList),
           card("Timeframes e estratégia", h("p", { class: "hint muted" }, "Outros TFs gravados do mesmo ativo, na mesma janela; a grade é o menor TF. A estratégia gera intenções (compra/neutro/venda), não trades."), tfList,
             h("label", { class: "chip section" }, "Estratégia", strategySel), paramsInput,
             h("p", { class: "hint muted section" }, "Comparar outras estratégias no mesmo ativo, janela e corte (laboratory analyze --compare). Cada marcada usa os parâmetros padrão; a de cima usa os editados."),
@@ -94,6 +98,8 @@ export function renderStudy(container) {
   const selected = new Set(context.features || []);
   const extraTfs = new Set(context.extra_timeframes || []);
   const compareKeys = new Set(context.compare || []);
+  const storedKeys = new Set((context.stored_features || []).map((pair) => JSON.stringify(pair)));
+  let storedCatalog = [];
   let strategyPref = context.strategy || null;
   let seq = 0;                 // toda ação assíncrona leva um número; respostas de ações antigas são descartadas
   let job = null;              // trabalho em execução {job_id}
@@ -158,6 +164,19 @@ export function renderStudy(container) {
     writePref({ strategy: strategySel.value ? { key: strategySel.value, params: {} } : null });
   });
   paramsInput.addEventListener("change", () => { try { writePref({ strategy: strategyChoice() }); } catch { /* mensagem ao calcular */ } });
+
+  function renderStored() {
+    if (!storedCatalog.length) { clear(storedList, h("p", { class: "muted" }, "Nenhuma versão gravada nesta base.")); return; }
+    clear(storedList, storedCatalog.map((item) => {
+      const key = JSON.stringify([item.feature_id, item.algorithm_version]);
+      const name = item.name_status === "UNVERIFIED_LEGACY_NAME" ? "Nome não verificável" : item.name || item.feature_id;
+      return h("label", { title: `${item.feature_id} @ ${item.algorithm_version} · ${item.origin} · ${item.metadata_state} · unidade ${item.unit || "não declarada"}` },
+        h("input", { type: "checkbox", checked: storedKeys.has(key), onchange: (e) => {
+          if (e.target.checked) storedKeys.add(key); else storedKeys.delete(key);
+          writePref({ stored_features: [...storedKeys].map((k) => JSON.parse(k)) });
+        } }), name, h("span", { class: "muted" }, ` ${item.feature_id} @ ${item.algorithm_version} · ${item.family || "—"}`));
+    }));
+  }
 
   function renderCompare() {
     if (!catalog) return;
@@ -335,6 +354,7 @@ export function renderStudy(container) {
       h("dt", {}, report.selection.strategies ? "Estratégias" : "Estratégia"), h("dd", {}, report.selection.strategies
         ? report.selection.strategies.map((item) => `${item.key} ${JSON.stringify(item.params)}`).join(" · ") + " · comparação de intenções, não trades, fills nem PnL"
         : report.selection.strategy ? `${report.selection.strategy.key} ${JSON.stringify(report.selection.strategy.params)} · intenções do gerador, não trades, fills nem PnL` : "nenhuma"),
+      report.selection.stored_features ? [h("dt", {}, "Fatos gravados"), h("dd", { class: "mono" }, report.selection.stored_features.map(([id, version]) => `${id} @ ${version}`).join(" · "))] : [],
       h("dt", {}, "Snapshot (store)"), h("dd", { class: "mono" }, report.selection.manifests.join(", ")),
       h("dt", {}, "Corte (as_of)"), h("dd", {}, report.selection.as_of),
       h("dt", {}, "Janela congelada"), h("dd", {}, `${pop.first_open_utc} → ${pop.last_close_utc} (UTC) · ${pop.closed_rows} barras fechadas` + (forming > 0 ? ` · ${forming} barra(s) depois do corte ou em formação excluída(s)` : "")),
@@ -356,6 +376,7 @@ export function renderStudy(container) {
     ];
     clear(channelsBox, h("h3", { class: "section" }, "Canais"),
       h("p", { class: "hint muted" }, "Faixa por barra: verde = valor confirmado (barra fechada até o corte), amarelo = aquecimento do indicador, vermelho = falta de dado, cinza = série inelegível. Barras depois do corte não entram no estudo."),
+      report.selection.stored_features ? h("p", { class: "notice" }, "Canais armazenados usam fatos/versões congelados e a disponibilidade declarada em cada decisão; não são recalculados. Preços e fórmulas locais continuam descritivos. Correlação não é acerto, lucro nem regra de compra/venda.") : null,
       table(columns, report.channels));
     renderComparison(report);
   }
@@ -419,8 +440,9 @@ export function renderStudy(container) {
     let strategy;
     try { strategy = strategyChoice(); } catch (error) { progress.textContent = error.message; return; }
     const compare = [...compareKeys].filter((key) => !strategy || key !== strategy.key);
-    if (!selected.size && !strategy && !compare.length) { progress.textContent = "Escolha ao menos um indicador ou uma estratégia."; return; }
-    const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], strategy, compare };
+    const stored_features = [...storedKeys].map((key) => JSON.parse(key));
+    if (!selected.size && !strategy && !compare.length && !stored_features.length) { progress.textContent = "Escolha ao menos um indicador, um fato gravado ou uma estratégia."; return; }
+    const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], stored_features, strategy, compare };
     progress.textContent = "Enviando o pedido…";
     try {
       const created = await api("/api/studies/jobs", { method: "POST", body });
@@ -495,7 +517,7 @@ export function renderStudy(container) {
       clear(revisionsBox, h("h3", { class: "section" }, "Revisões"), table([
         { label: "Rev.", num: true, value: (r) => r.revision }, { label: "analysis_id", value: (r) => short(r.analysis_id) },
         { label: "TFs", value: (r) => (r.request.timeframes || [r.request.timeframe]).join(", ") },
-        { label: "Indicadores", value: (r) => (r.request.features || []).join(", ") || "—" },
+        { label: "Indicadores", value: (r) => [...(r.request.features || []), ...(r.request.stored_features || []).map(([id, version]) => `${id}@${version} (gravado)`)].join(", ") || "—" },
         { label: "Estratégia", value: (r) => (r.request.strategy ? r.request.strategy.key : "—") },
         { label: "Barras", num: true, value: (r) => r.request.bars ?? "—" },
         { label: "Origem", value: (r) => (r.request.imported ? `importado (${r.request.filename || "arquivo"})` : "calculado") },
@@ -513,6 +535,9 @@ export function renderStudy(container) {
         const main = data.request.strategy || (listed && !data.request.compare ? listed[0] : null);
         strategySel.value = main ? main.key : "";
         paramsInput.value = JSON.stringify(main ? main.params || {} : {});
+        storedKeys.clear();
+        (data.request.stored_features || data.report.selection.stored_features || []).forEach((pair) => storedKeys.add(JSON.stringify(pair)));
+        renderStored();
         compareKeys.clear();
         (data.request.compare || (listed ? listed.slice(main ? 1 : 0).map((item) => item.key) : [])).forEach((key) => compareKeys.add(key));
         renderCompare();
@@ -566,6 +591,12 @@ export function renderStudy(container) {
 
   // --- início --------------------------------------------------------------------------------------------
   setButtons();
+  // Fatos gravados vêm da base (sem cache): falha aqui não impede o resto da tela.
+  api("/api/studies/stored-catalog").then((data) => {
+    storedCatalog = data.available ? data.items : [];
+    for (const key of [...storedKeys]) if (!storedCatalog.find((x) => JSON.stringify([x.feature_id, x.algorithm_version]) === key)) storedKeys.delete(key);
+    if (data.available) renderStored(); else clear(storedList, h("p", { class: "muted" }, data.message || "Fatos gravados indisponíveis nesta base."));
+  }).catch((error) => clear(storedList, h("p", { class: "muted" }, `Fatos gravados indisponíveis: ${error.message}`)));
   Promise.all([api("/api/data/inventory"), api("/api/studies/catalog")]).then(([inv, cat]) => {
     catalog = cat;
     if (!selected.size) cat.default_features.slice(0, 2).forEach((f) => selected.add(f));

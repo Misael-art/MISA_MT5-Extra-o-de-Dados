@@ -257,6 +257,16 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def study_catalog():
         return ctx.cached("study_catalog", 300, studies_mod.catalog)
 
+    @app.get("/api/studies/stored-catalog")
+    def study_stored_catalog():
+        db = ctx.db
+        if db is None:
+            return {"available": False, "message": ctx.db_error, "items": []}
+        try:
+            return {"available": True, "items": studies_mod.stored_catalog(db)}
+        except ValueError as error:                    # QueryError do catálogo canônico (ex.: base sem store de fatos)
+            return {"available": False, "message": str(error), "items": []}
+
     @app.post("/api/studies/jobs")
     async def study_submit(request: Request):
         try:
