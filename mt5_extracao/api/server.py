@@ -196,7 +196,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         # Criados mais abaixo (Analisar, Validar, Campanhas); lidos na hora do pedido.
         return {"estudo": app.state.study_jobs, "validacao": app.state.validation_jobs,
                 "campanha": app.state.campaign_runs, "lote": app.state.backtest_batches,
-                "bateria": app.state.base_batteries}
+                "bateria": app.state.base_batteries, "caracteristicas": app.state.feature_materializations}
 
     @app.get("/api/settings")
     def settings():
@@ -987,6 +987,92 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if job is None:
             return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Bateria não encontrada."}, status_code=404)
         return base_mod.Batteries.public(job)
+
+    # --- Laboratório › Características (mt5x analytics features) ------------------------------------------
+    from . import features_view as features_mod
+    feature_jobs = features_mod.Materializations()
+    app.state.feature_materializations = feature_jobs
+
+    @app.get("/api/features/catalog")
+    def features_catalog():
+        return _preset_call(lambda config, db: features_mod.catalog(db))
+
+    @app.get("/api/features/list")
+    def features_list(all_versions: bool = False):
+        return _preset_call(lambda config, db: features_mod.listing(db, all_versions))
+
+    @app.get("/api/features/show")
+    def features_show(feature_id: str = Query(..., max_length=200), version: str = Query("", max_length=120)):
+        return _preset_call(lambda config, db: features_mod.show(db, feature_id, version))
+
+    @app.get("/api/features/affected")
+    def features_affected(changed: str = Query(..., max_length=2000)):
+        return _preset_call(lambda config, db: features_mod.affected(db, changed))
+
+    @app.get("/api/features/values")
+    def features_values(as_of: str = Query(..., max_length=40), symbol: str = Query("", max_length=64),
+                        tf: str = Query("", max_length=20), feature: str = Query("", max_length=200),
+                        version: str = Query("", max_length=120), date_from: str = Query("", max_length=40),
+                        date_to: str = Query("", max_length=40)):
+        return _preset_call(lambda config, db: features_mod.values(db, as_of, symbol, tf, feature, version, date_from, date_to))
+
+    @app.get("/api/features/series")
+    def features_series(symbol: str = Query(..., max_length=64), tf: str = Query(..., max_length=20),
+                        feature: List[str] = Query(...), as_of: str = Query(..., max_length=40),
+                        date_from: str = Query("", max_length=40), date_to: str = Query("", max_length=40),
+                        version: str = Query("", max_length=120), page_size: int = Query(500, ge=1, le=5000),
+                        cursor: str = Query("", max_length=2000)):
+        return _preset_call(lambda config, db: features_mod.series(db, symbol, tf, feature, as_of, date_from, date_to,
+                                                                   version, page_size, cursor))
+
+    @app.get("/api/features/context")
+    def features_context(symbol: str = Query(..., max_length=64), tf: str = Query(..., max_length=20),
+                         as_of: str = Query(..., max_length=40), features: str = Query("", max_length=8000),
+                         version: str = Query("", max_length=120)):
+        return _preset_call(lambda config, db: features_mod.context(db, symbol, tf, as_of, features, version))
+
+    @app.get("/api/features/export")
+    def features_export(symbol: str = Query(..., max_length=64), tf: str = Query(..., max_length=20),
+                        as_of: str = Query(..., max_length=40), features: str = Query("", max_length=8000),
+                        version: str = Query("", max_length=120), date_from: str = Query("", max_length=40),
+                        date_to: str = Query("", max_length=40)):
+        result = _preset_call(lambda config, db: features_mod.export(db, config, symbol, tf, as_of, features, version,
+                                                                     date_from, date_to))
+        if not isinstance(result, dict):
+            return result
+        return _download(result, "text/csv")
+
+    @app.get("/api/features/stored-sources")
+    def features_stored_sources():
+        return _preset_call(lambda config, db: features_mod.stored_sources(db))
+
+    @app.get("/api/features/macro-sources")
+    def features_macro_sources():
+        return features_mod.macro_sources()
+
+    @app.post("/api/features/materialize")
+    async def features_materialize(request: Request):
+        body = await _body(request)
+        try:
+            job = await run_in_threadpool(feature_jobs.submit, ctx, body)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("características", f"Materialização de {job['request']['symbol']} {job['request']['timeframe']} iniciada.")
+        return JSONResponse(job, status_code=202)
+
+    @app.get("/api/features/materialize/{job_id}")
+    def features_materialize_state(job_id: str):
+        job = feature_jobs.get(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Materialização não encontrada."}, status_code=404)
+        return features_mod.Materializations.public(job)
+
+    @app.delete("/api/features/materialize/{job_id}")
+    def features_materialize_drop(job_id: str):
+        job = feature_jobs.cancel(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Materialização não encontrada."}, status_code=404)
+        return features_mod.Materializations.public(job)
 
     @app.get("/api/data/tables")
     def data_tables():

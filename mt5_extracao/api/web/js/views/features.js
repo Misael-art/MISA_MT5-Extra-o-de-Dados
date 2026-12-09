@@ -1,0 +1,163 @@
+// Laboratório › Características (mt5x analytics features): catálogo e definições, materializar o registry sobre barras
+// derivadas (em segundo plano, cancelável, na Atividade), valores no corte, série paginada, contexto por decisão,
+// exportação CSV, dependentes de uma fonte e as fontes gravadas e econômicas. Mesmos serviços e o mesmo `data` da CLI;
+// a tela só formata. Nada aqui envia ordem.
+import { api, clear, errorBox, fmt, h, table, toast } from "../core.js";
+
+const STATE_CLS = { AVAILABLE: "good", UNAVAILABLE: "warn", STALE: "warn", MISSING: "muted" };
+const nowUtc = () => new Date().toISOString().slice(0, 19) + "Z";
+
+export function renderFeatures(root) {
+  const sourcesBox = h("div");
+  const materializeBox = h("div");
+  const catalogBox = h("div");
+  const queryBox = h("div");
+  const detail = h("div");
+  clear(root, h("section", { class: "card", "aria-label": "Características" }, h("h2", {}, "Características", h("span", { class: "right" }, "mt5x analytics features")),
+    h("p", { class: "hint muted" }, "O store de características do Laboratório: o que está registrado, materializado e disponível em cada corte, com versão do algoritmo, qualidade e revisão. Materializar lê barras derivadas fechadas (mt5x resample --session-aware, que precisa do terminal) e grava com a guarda de espaço de Recursos. Consultas nunca recalculam."),
+    sourcesBox, materializeBox, catalogBox, detail, queryBox));
+
+  let sources = [];
+  let listed = [];
+  let polling = null;
+
+  async function loadSources() {
+    let stored, macro;
+    try { [stored, macro] = await Promise.all([api("/api/features/stored-sources"), api("/api/features/macro-sources")]); }
+    catch (error) { clear(sourcesBox, errorBox(error)); return; }
+    sources = stored.sources;
+    clear(sourcesBox, h("div", { class: "grid two section" },
+      h("div", {}, h("h3", {}, "Séries com fatos gravados"), table([{ label: "Ativo", value: (x) => x.symbol }, { label: "TF", value: (x) => x.timeframe },
+        { label: "Janelas", num: true, value: (x) => fmt.int(x.rows) }, { label: "De", value: (x) => fmt.dateTime(x.start) }, { label: "Até", value: (x) => fmt.dateTime(x.end) }],
+        sources, { empty: "Nenhuma série com fatos. Materialize uma série derivada abaixo.", maxHeight: "220px" })),
+      h("div", {}, h("h3", {}, "Fontes econômicas (sem rede)"), table([{ label: "Fonte", value: (x) => x.id }, { label: "Nome", wrap: true, value: (x) => x.name },
+        { label: "Período", value: (x) => x.period_convention }], macro.sources, { maxHeight: "220px" }))));
+    drawMaterialize();
+    drawQuery();
+  }
+
+  function drawMaterialize() {
+    const symbol = h("input", { type: "text", placeholder: "ativo", size: 12, "aria-label": "Ativo da série derivada", value: sources[0] ? sources[0].symbol : "" });
+    const tf = h("input", { type: "text", placeholder: "M5", size: 6, "aria-label": "TF da série derivada", value: sources[0] ? sources[0].timeframe : "" });
+    const ids = h("input", { type: "text", placeholder: "IDs separados por vírgula (vazio = registry inteiro)", size: 48, "aria-label": "Características a materializar" });
+    const go = h("button", { class: "primary", onclick: () => submit() }, "Materializar");
+    const out = h("div");
+    clear(materializeBox, h("div", { class: "section" }, h("h3", {}, "Materializar o registry"),
+      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Ativo", symbol), h("label", { class: "chip" }, "TF", tf), ids, go),
+      h("p", { class: "hint muted" }, "O mesmo de mt5x analytics features materialize --symbol --tf [--features]. Uma materialização por vez; aparece em Atividade e pode ser cancelada entre lotes."), out));
+    async function submit() {
+      go.disabled = true;
+      try {
+        const job = await api("/api/features/materialize", { method: "POST", body: { symbol: symbol.value.trim(), timeframe: tf.value.trim(), features: ids.value.trim() || null } });
+        follow(job.job_id, out, go);
+      } catch (error) { clear(out, errorBox(error)); go.disabled = false; }
+    }
+  }
+
+  function follow(id, out, go) {
+    const status = h("p", { class: "hint", role: "status" }, "Materializando…");
+    const cancel = h("button", { onclick: async () => { cancel.disabled = true; try { await api(`/api/features/materialize/${id}`, { method: "DELETE" }); status.textContent = "Cancelando entre lotes…"; } catch (error) { toast(error.message, "bad"); } } }, "Cancelar");
+    clear(out, h("div", { class: "toolbar" }, status, cancel));
+    const tick = async () => {
+      let job;
+      try { job = await api(`/api/features/materialize/${id}`); } catch (error) { status.textContent = error.message; return; }
+      if (job.state === "executando") { polling = setTimeout(tick, 800); return; }
+      polling = null; go.disabled = false; cancel.remove();
+      if (job.state !== "concluido") { clear(out, h("div", { class: `notice ${job.state === "cancelado" ? "warn" : "bad"}` }, `${job.state}: ${job.error ? job.error.message : ""}`)); return; }
+      const m = job.result.materialization;
+      clear(out, h("div", { class: "seal" }, h("span", {}, `${m.symbol} ${m.timeframe}`), h("span", {}, `${m.features} característica(s)`), h("span", {}, `${fmt.int(m.bars)} barras`),
+        h("span", {}, `${fmt.int(m.inserted)} novos · ${fmt.int(m.revised)} revisados · ${fmt.int(m.unchanged)} inalterados`), h("span", {}, `avaliação ${m.evaluation}`),
+        h("span", {}, `job ${m.job.status} em ${fmt.num(m.job.duration_ms / 1000, 1)} s`), h("span", {}, `pico ${fmt.num(m.job.peak_rss_bytes / 1048576, 0)} MiB · base +${fmt.num(m.job.database_growth_bytes / 1048576, 1)} MiB`)));
+      loadSources(); loadCatalog();
+    };
+    tick();
+  }
+
+  async function loadCatalog(allVersions = false) {
+    let catalog, list;
+    try { [catalog, list] = await Promise.all([api("/api/features/catalog"), api(`/api/features/list?all_versions=${allVersions}`)]); }
+    catch (error) { clear(catalogBox, errorBox(error)); return; }
+    listed = list.features;
+    const env = catalog.envelope;
+    const all = h("input", { type: "checkbox", checked: allVersions, onchange: () => loadCatalog(all.checked) });
+    const changed = h("input", { type: "text", placeholder: "bars:M1, feature:<id>", size: 28, "aria-label": "Fontes alteradas" });
+    const affectedOut = h("div");
+    const affected = async () => {
+      try { const r = await api(`/api/features/affected?${new URLSearchParams({ changed: changed.value })}`);
+        clear(affectedOut, r.affected.length ? table([{ label: "Característica", value: (x) => `${x.feature_id}@${x.algorithm_version}` }, { label: "Nome", value: (x) => x.name }], r.affected, { maxHeight: "200px" }) : h("p", { class: "muted" }, "Nenhuma característica depende das fontes informadas."));
+      } catch (error) { clear(affectedOut, errorBox(error)); }
+    };
+    clear(catalogBox, h("div", { class: "section" }, h("h3", {}, "Catálogo e definições"),
+      env.status !== "ok" ? h("ul", { class: "notice bad" }, env.errors.map((e) => h("li", {}, `[${e.code}] ${e.message}`))) : null,
+      h("p", { class: "hint muted" }, `${env.definitions.length} definição(ões) no catálogo canônico (fórmulas e versões registradas) · ${listed.length} registrada(s) na base${allVersions ? " (todas as versões)" : " (versão mais recente de cada)"}. ${env.reasons.join(" ")}`),
+      h("div", { class: "toolbar" }, h("label", { class: "check" }, all, "todas as versões do algoritmo")),
+      table([{ label: "Característica", value: (x) => h("button", { class: "link", onclick: () => show(x) }, `${x.feature_id}`) }, { label: "Versão", value: (x) => x.algorithm_version },
+        { label: "Nome", wrap: true, value: (x) => x.name + (x.name_status === "UNVERIFIED_LEGACY_NAME" ? " [nome legado não verificável]" : "") },
+        { label: "Dependências", value: (x) => (x.dependencies || []).join(", ") || "nenhuma" }], listed, { empty: "Nenhuma característica registrada na base.", maxHeight: "320px" }),
+      h("div", { class: "toolbar section" }, h("span", { class: "label" }, "Dependentes de uma fonte alterada:"), changed, h("button", { onclick: affected }, "Listar")), affectedOut));
+    drawQuery();
+  }
+
+  async function show(item) {
+    try {
+      const r = await api(`/api/features/show?${new URLSearchParams({ feature_id: item.feature_id, version: item.algorithm_version })}`);
+      clear(detail, h("div", { class: "section" }, h("h3", { class: "ident" }, `${r.feature.feature_id}@${r.feature.algorithm_version}`, " ", h("button", { onclick: () => clear(detail) }, "Fechar")),
+        h("pre", { class: "code" }, JSON.stringify(r.feature, null, 2))));
+    } catch (error) { clear(detail, errorBox(error)); }
+  }
+
+  function drawQuery() {
+    const known = [...new Set([...sources.map((s) => `${s.symbol}|${s.timeframe}`)])];
+    const series = h("select", { "aria-label": "Série para consulta" }, known.map((k) => h("option", { value: k }, k.replace("|", " "))));
+    const feature = h("select", { "aria-label": "Característica" }, listed.map((x) => h("option", { value: x.feature_id }, x.feature_id)));
+    const asOf = h("input", { type: "text", value: nowUtc(), size: 22, "aria-label": "Corte (com fuso)" });
+    const out = h("div");
+    const pick = () => { const [symbol, tf] = series.value.split("|"); return { symbol, tf }; };
+    const run = async (label, fn) => { clear(out, h("p", { class: "muted" }, `${label}…`)); try { await fn(); } catch (error) { clear(out, errorBox(error)); } };
+    const valuesBtn = h("button", { onclick: () => run("Lendo valores", async () => {
+      const r = await api(`/api/features/values?${new URLSearchParams({ as_of: asOf.value, ...pick(), feature: feature.value })}`);
+      clear(out, h("p", { class: "hint" }, `${fmt.int(r.total)} valor(es) disponíveis no corte${r.truncated ? `; mostrando os primeiros ${r.values.length}` : ""}.`),
+        table([{ label: "Observação", value: (x) => fmt.dateTime(x.observation_time) }, { label: "Disponível em", value: (x) => fmt.dateTime(x.available_at_utc) },
+          { label: "Valor", num: true, value: (x) => (x.numeric_value === null ? (x.categorical_value ?? "—") : fmt.num(x.numeric_value, 6)) },
+          { label: "Qualidade", value: (x) => x.quality, cls: (x) => STATE_CLS[x.quality] || "" }, { label: "Revisão", num: true, value: (x) => String(x.revision) },
+          { label: "Versão", value: (x) => x.algorithm_version }], [...r.values].reverse(), { maxHeight: "360px", empty: "Nenhum valor disponível para os filtros e o corte." }));
+    }) }, "Valores no corte");
+    let cursor = null;
+    const seriesBtn = h("button", { onclick: () => { cursor = null; pageOf(); } }, "Série");
+    async function pageOf() {
+      await run("Lendo a série", async () => {
+        const q = new URLSearchParams({ ...pick(), feature: feature.value, as_of: asOf.value, page_size: "200" });
+        if (cursor) q.set("cursor", cursor);
+        const env = (await api(`/api/features/series?${q}`)).envelope;
+        if (env.status !== "ok") { clear(out, h("ul", { class: "notice bad" }, env.errors.map((e) => h("li", {}, `[${e.code}] ${e.message}`)))); return; }
+        const next = env.page.next_cursor;
+        clear(out, h("div", { class: "seal" }, h("span", {}, `base ${env.base.namespace.slice(0, 8)}`), h("span", {}, `fuso: ${env.time_context.offset_state}`), h("span", {}, `${env.page.returned} nesta página`)),
+          table([{ label: "Observação", value: (x) => fmt.dateTime(x.observation_time) }, { label: "Disponível em", value: (x) => fmt.dateTime(x.available_at) },
+            { label: "Valor", num: true, value: (x) => (x.value === null ? (x.category ?? "—") : fmt.num(x.value, 6)) }, { label: "Qualidade", value: (x) => x.quality, cls: (x) => STATE_CLS[x.quality] || "" },
+            { label: "Revisão", num: true, value: (x) => String(x.revision) }], env.values, { maxHeight: "360px" }),
+          env.reasons.length ? h("p", { class: "hint" }, env.reasons.join(" ")) : null,
+          next ? h("button", { onclick: () => { cursor = next; pageOf(); } }, "Próxima página") : h("p", { class: "hint muted" }, "Fim da série no corte."));
+      });
+    }
+    const contextBtn = h("button", { onclick: () => run("Montando o contexto", async () => {
+      const r = await api(`/api/features/context?${new URLSearchParams({ ...pick(), as_of: asOf.value })}`);
+      const row = r.context[0] || {};
+      const ids = [...new Set(Object.keys(row).filter((k) => k.includes("::")).map((k) => k.split("::")[0]))];
+      clear(out, h("p", { class: "hint" }, `Decisão ${row.decision_time || asOf.value}: valor, estado e motivo de cada característica no registry local.`),
+        table([{ label: "Característica", value: (id) => id }, { label: "Valor", num: true, value: (id) => (typeof row[`${id}::value`] === "number" ? fmt.num(row[`${id}::value`], 6) : (row[`${id}::value`] ?? "—")) },
+          { label: "Estado", value: (id) => row[`${id}::state`] || "—", cls: (id) => STATE_CLS[row[`${id}::state`]] || "" }, { label: "Motivo", wrap: true, value: (id) => row[`${id}::reason`] || "—" }], ids, { maxHeight: "420px", empty: "Sem características no contexto." }));
+    }) }, "Contexto da decisão");
+    const exportLink = h("a", { class: "btn", download: "" }, "Exportar CSV");
+    const updateLink = () => { exportLink.href = `/api/features/export?${new URLSearchParams({ ...pick(), as_of: asOf.value, features: feature.value })}`; };
+    [series, feature, asOf].forEach((el) => el.addEventListener("change", updateLink)); updateLink();
+    clear(queryBox, h("div", { class: "section" }, h("h3", {}, "Consultar no corte"),
+      known.length && listed.length ? [h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Série", series), h("label", { class: "chip" }, "Característica", feature), h("label", { class: "chip" }, "Corte", asOf)),
+        h("div", { class: "toolbar" }, valuesBtn, seriesBtn, contextBtn, exportLink),
+        h("p", { class: "hint muted" }, "values, series (paginada), context e export de mt5x analytics features. O corte leva fuso (Z = UTC); só entra o que já estava disponível nele."), out]
+        : h("p", { class: "muted" }, "Sem série com fatos ou sem características registradas: materialize uma série derivada primeiro.")));
+  }
+
+  loadSources();
+  loadCatalog();
+  return () => { if (polling) clearTimeout(polling); };
+}
