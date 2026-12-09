@@ -1611,3 +1611,27 @@ def test_resources_orphans_trim_files_restore_backup_and_doctor_follow_the_cli(e
     checks = json.loads(capsys.readouterr().out)
     assert [(c["name"], c["status"]) for c in shown["checks"]] == [(c["name"], c["status"]) for c in checks]
     assert sum(shown["summary"].values()) == len(checks)
+
+
+def test_operate_day_history_uses_the_server_day_and_the_performance_projection(env):
+    """Operar › Histórico do dia: operações de hoje (dia do servidor) pela mesma projeção de Performance."""
+    from mt5_extracao.api import operate_view
+    from mt5_extracao.collector import account_facts, projection
+    client, ctx = env()
+    assert client.get("/api/operate/history").json()["available"] is False          # sem fatos gravados
+    start, offset = operate_view.server_day_start(ctx.config)
+    assert offset == 0.0 and start % 86400 == 0 and start <= time.time() < start + 86400
+
+    def deal(ticket, position, kind, entry, at, profit=0.0, price=100.0):
+        return {"ticket": ticket, "order": ticket + 1000, "time": at, "time_msc": at * 1000, "type": kind, "entry": entry,
+                "magic": 0, "position_id": position, "reason": 0, "volume": 1.0, "price": price, "commission": -1.0,
+                "swap": 0.0, "profit": profit, "fee": 0.0, "symbol": "X", "comment": "", "external_id": ""}
+    rows = [deal(1, 10, 0, 0, start - 7200), deal(2, 10, 1, 1, start - 3600, profit=30.0),    # ontem: fica de fora
+            deal(3, 11, 0, 0, start - 600), deal(4, 11, 1, 1, start + 600, profit=-12.0),    # entrou ontem, saiu hoje
+            deal(5, 12, 1, 0, start + 900)]                                                  # aberta hoje
+    assert account_facts.ingest_deals(ctx.db.engine, 42, "QA-Demo", rows) == 5
+    shown = client.get("/api/operate/history").json()
+    ops = {o["position_id"]: o for o in projection.operations(account_facts.load_deals(ctx.db.engine, 42, "QA-Demo"))}
+    assert shown["account"] == {"login": 42, "server": "QA-Demo"} and shown["day_start"] == start
+    assert [o["position_id"] for o in shown["operations"]] == [12, 11] and shown["operations"][1] == json.loads(json.dumps(ops[11]))
+    assert shown["totals"] == {"operations": 2, "closed": 1, "open": 1, "net": ops[11]["net"]} and shown["clock_note"] is None

@@ -1,5 +1,26 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Operar em leitura: gráfico e histórico do dia (PR467), 09/12/2026
+
+PR467, **rascunho** com base em `tarefa/mt5-plus-configuracoes` (pilha #441 → #467, todos rascunho). Branch `tarefa/mt5-plus-operar`; código em `c163c02`, e o commit seguinte só registra §18.2.1ac, roadmap, plano e este handoff. Sem negociação: a boleta continua "em breve" (F6).
+
+O que funciona em **Operar**:
+- gráfico em **velas, barras ou linha**, **Captura (PNG)**;
+- com o gráfico em foco, **dígitos + Enter** trocam o TF e o **botão do meio** mede preço, pontos, % e barras (Esc sai);
+- **Histórico do dia**: operações de hoje (dia do servidor por `[APP] broker_utc_offset`) a partir dos fatos gravados da conta, como em Performance.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-c163c02ab928` (retornos `plus-13561027c361` e anteriores). Para ver o histórico, sincronize a conta em Performance.
+
+Evidência:
+- Suítes do Plus (130 passaram, 2 pulados), com o novo `test_operate_day_history_uses_the_server_day_and_the_performance_projection`.
+- QA da release pelo launcher, base e fatos sintéticos privados e Brave headless: tipos de gráfico, captura, atalho M15, régua e Esc, histórico com as 2 operações de hoje; sem erros no console.
+
+Matriz de paridade: 136/548 (Operar não tem linhas próprias).
+
+Correção de CI no mesmo fechamento: o CI ubuntu do #464 falhou em `test_no_order_send` (e, por consequência, em dois testes de `test_audit`) porque um comentário de `api/cockpit_view.py` citava o nome da chamada de envio de ordem; o comentário foi reescrito em `9a9d544` (#464) e propagado por merge até o #467 (`66f761d`). Guarda e auditoria passam localmente (11 testes). A release de prévia `plus-c163c02ab928` tem só esse comentário diferente.
+
+Pendências do Operar: boleta, intenções e trilha de auditoria (executor MQL5 sobre a Safety, F6), linhas de ordem/SL/alvo interativas, paleta de estudos (desenhos) e painéis salváveis (layouts, F5).
+
 ## MT5 Plus — Configurações: aparar, órfãos, voltar a uma cópia e diagnóstico (PR466), 09/12/2026
 
 PR466, **rascunho** com base em `tarefa/mt5-plus-dossie` (pilha #441 → #466, todos rascunho). Branch `tarefa/mt5-plus-configuracoes`; código em `1356102`, e o commit seguinte só registra matriz de paridade, §18.2.1ab, roadmap, plano e este handoff. Sem negociação.
