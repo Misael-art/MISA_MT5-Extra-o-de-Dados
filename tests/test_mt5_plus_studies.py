@@ -425,6 +425,48 @@ def test_linked_sources_freeze_and_reproduce_like_cli_links(env):
     assert refused["state"] == "erro" and refused["error"]["state"] == "vinculo_recusado"
 
 
+def test_crossings_report_html_and_snapshot_import_follow_the_cli(env, tmp_path):
+    """Pares (`laboratory crossings`), relatório HTML (`laboratory report`) e "Importar e vincular snapshot…"."""
+    from mt5_extracao import sdk
+    from mt5_extracao.analytics import feature_store
+    from mt5_extracao.laboratory import report as renderer
+    client, ctx = env()
+    job = _compute(client, symbol="Z", timeframes=["M5", "M15"], strategy={"key": "ema_atr"})
+    assert job["state"] == "concluido", job
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    stored = service.load_report(client.get(f"/api/studies/{study}/report.json").text)
+    crossed = client.get(f"/api/studies/{study}/crossings").json()
+    expected = json.loads(json.dumps(sdk.laboratory_crossings(stored), allow_nan=False))
+    assert {k: v for k, v in crossed.items() if k not in ("study_id", "revision")} == expected
+    assert crossed["price_cause"] == "UNKNOWN_NOT_INFERRED_FROM_CORRELATION" and crossed["matrices"][0]["lag_bars"] == 0
+    html = client.get(f"/api/studies/{study}/report.html")
+    assert html.status_code == 200 and "attachment" in html.headers["content-disposition"]
+    assert html.text == renderer.render(stored)
+    assert client.get("/api/studies/est_inexistente/crossings").status_code == 404
+    # Snapshot de fonte exportado de outra base e importado aqui para vincular.
+    other = DatabaseManager(db_path=str(tmp_path / "outra.db"), broker_utc_offset=0)
+    feature_store.register_definition(other, "qa.macro", "QA macro", "v1", {"janela": 1}, [], value_type="NUMBER",
+                                      unit="index", family="qa")
+    times = pd.to_datetime(ctx.db.load_ohlcv("X", timeframes.parse("M5").label).time.iloc[450:], utc=True)
+    for i, at in enumerate(times[::3]):
+        available = at + pd.Timedelta(minutes=5)
+        feature_store.save_value(other, "MACRO:QA", "M5", "qa.macro", "v1", at, float(i), available_at=available,
+                                 observed_at=available)
+    snap = datasets.capture(other, "MACRO:QA", "M5", str(times.iloc[0]), str(times.iloc[-1] + pd.Timedelta(minutes=5)),
+                            stored_features=[("qa.macro", "v1")], feature_only=True)
+    exported = tmp_path / "snapshot.json"
+    datasets.export_snapshot(other, snap.manifest_id, exported)
+    other.close()
+    imported = client.post("/api/studies/link-snapshot", json={"snapshot": exported.read_text(encoding="utf-8")}).json()
+    assert imported["manifest_id"] == snap.manifest_id and imported["features"] == [["qa.macro", "v1"]]
+    linked = _compute(client, linked_sources=[{"manifest_id": imported["manifest_id"], "features": imported["features"],
+                                               "relationship": "Snapshot importado de QA"}])
+    assert linked["state"] == "concluido", linked
+    bad = client.post("/api/studies/link-snapshot", json={"snapshot": '{"manifest": {}}'})
+    assert bad.status_code == 422 and bad.json()["state"] == "snapshot_recusado"
+    assert client.post("/api/studies/link-snapshot", json={}).status_code == 422
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()

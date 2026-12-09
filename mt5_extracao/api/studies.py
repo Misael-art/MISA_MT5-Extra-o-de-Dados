@@ -94,6 +94,45 @@ def catalog() -> dict:
                        "channels": service.MAX_CHANNELS}}
 
 
+MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024        # o mesmo teto do Tk em "Importar e vincular snapshot…"
+
+
+def import_link_snapshot(db, text: str) -> dict:
+    """Importa um snapshot exportado (pacote de dados íntegro) no store e devolve o vínculo congelado a escolher."""
+    from mt5_extracao.analytics import datasets
+    if not isinstance(text, str) or not text.strip():
+        raise StudyError("parametro_invalido", "Envie o conteúdo do snapshot JSON.")
+    if len(text.encode("utf-8")) > MAX_SNAPSHOT_BYTES:
+        raise StudyError("parametro_invalido", "Snapshot excede 64 MiB; exporte uma janela menor antes de importar.")
+    try:
+        snapshot = datasets.import_snapshot_text(db, text)
+    except ValueError as error:
+        raise StudyError("snapshot_recusado", str(error))
+    manifest = snapshot.manifest
+    return {"manifest_id": snapshot.manifest_id, "symbol": manifest.get("symbol"), "timeframe": manifest.get("timeframe"),
+            "features": [[d["feature_id"], d["algorithm_version"]] for d in snapshot.feature_definitions]}
+
+
+def crossings(db, study_id: str, revision: Optional[int] = None, cancel_check=None) -> dict:
+    """"Calcular todos os pares da análise" (Tk) / `laboratory crossings --analysis`: lê o relatório gravado."""
+    from mt5_extracao.laboratory import service
+    row = load(db.engine, study_id, revision)["row"]
+    report = service.load_report(row["report_json"])
+    try:
+        result = service.crossings(report, cancel_check=cancel_check)
+    except ValueError as error:
+        raise StudyError("cruzamentos_indisponiveis", str(error))
+    return {"study_id": study_id, "revision": row["revision"], **result}
+
+
+def report_html(db, study_id: str, revision: Optional[int] = None) -> dict:
+    """"Exportar relatório HTML…" (Tk) / `laboratory report --analysis --out`: o mesmo renderizador, sem rede."""
+    from mt5_extracao.laboratory import report as renderer, service
+    row = load(db.engine, study_id, revision)["row"]
+    report = service.load_report(row["report_json"])
+    return {"html": renderer.render(report), "analysis_id": report["analysis_id"], "revision": row["revision"]}
+
+
 def link_sources(db, *, query: str = "", page: int = 0, size: int = 50) -> dict:
     """Séries armazenadas que podem ser vinculadas ao ativo (Tk: inventário de "Fontes"); nenhuma é coletada aqui."""
     from mt5_extracao.laboratory import inventory

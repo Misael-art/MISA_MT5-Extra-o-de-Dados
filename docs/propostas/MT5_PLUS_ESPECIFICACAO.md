@@ -2054,6 +2054,39 @@ Matriz: Vincular, Retirar e as duas páginas ficam verdes (24/544).
 Continuam no MT5 Extração: Importar e vincular snapshot, Coletar fonte econômica, Materializar Super ATR, a matriz de
 pares com protocolo e avaliação, a aba Candle e o relatório HTML.
 
+#### 18.2.1k Pares da análise, relatório HTML e snapshot importado (09/12/2026)
+
+Mais três ações do diálogo "Fontes, candle e relatório…" do Tk chegam ao Analisar, pelos produtores canônicos:
+- **Pares da análise:** `GET /api/studies/{id}/crossings` roda `service.crossings` sobre o relatório gravado, como
+  `laboratory crossings --analysis`. A tela mostra todos os pares por defasagem (0/1/3/6), em páginas de 100, com
+  Spearman, pares e motivo ("—" não é zero), e a estabilidade do par escolhido em quatro blocos cronológicos.
+- **Relatório HTML:** `GET /api/studies/{id}/report.html` usa o mesmo renderizador de `laboratory report --out`,
+  portátil e sem rede, como download.
+- **Importar e vincular snapshot:** `POST /api/studies/link-snapshot` importa um snapshot exportado (pacote íntegro, até
+  64 MiB) no store e o vincula congelado por `manifest_id`. `datasets.import_snapshot` passa a delegar a
+  `import_snapshot_text`, a mesma validação para conteúdo já lido, sem arquivo temporário. As 16 suítes que usam a
+  importação passaram (344 testes).
+- **Escopo:** pares e HTML valem para o estudo gravado que está desenhado; um resultado novo não salvo os desativa.
+
+QA pelo `run.sh --plus` da release `plus-eefa4d674c1d`, base sintética privada:
+- **Snapshot:** o da fonte MACRO:QA M15, exportado de outra base, foi importado pelo seletor de arquivo e vinculado.
+- **Pares:** 9 pares por defasagem e a estabilidade em 4 blocos. O JSON é igual ao de `laboratory crossings`, e o HTML
+  é byte a byte igual ao de `laboratory report --out` (383 246 bytes).
+- **Paginação:** um estudo de 16 canais deu 256 pares em páginas de 100/100/56.
+- **Persistência:** depois de relançar a API, o estudo reabre `integro` e os cruzamentos e o Conferir continuam
+  iguais.
+- **Benchmark:** primeiro desenho de 50–57 ms; repouso, zoom e arrasto com p95 de 16,7 ms.
+
+Matriz: 31/544 verdes (+7):
+- Calcular pares, as duas páginas de pares, Exportar HTML e Importar snapshot;
+- `laboratory crossings` e `laboratory report`.
+
+Continuam no MT5 Extração:
+- Registrar e avaliar protocolo, que gravam no ledger;
+- a aba Candle e a execução vinculada;
+- coleta econômica e Super ATR;
+- recibos de avaliação e execução no HTML.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

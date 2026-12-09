@@ -1002,13 +1002,13 @@
    "target": "crossings",
    "function": "add_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.service.crossings",
+   "route": "GET /api/studies/{id}/crossings?revision=",
+   "mt5_plus_now": "Laboratório › Analisar › Pares da análise › Calcular todos os pares da análise",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-eefa4d674c1d (base sintética privada, terminal ausente). Saída igual ao `data` de `laboratory crossings --analysis <relatório exportado>` (832bdda36ff5; snapshot f2d26d796134).",
+   "notes": "Lê o relatório gravado do estudo; resultado novo não salvo precisa ser salvo antes."
   },
   {
    "id": "cli:laboratory derived",
@@ -1178,13 +1178,13 @@
    "target": "report",
    "function": "add_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.report.render",
+   "route": "GET /api/studies/{id}/report.html?revision=",
+   "mt5_plus_now": "Laboratório › Analisar › Pares da análise › Exportar relatório HTML",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-eefa4d674c1d (base sintética privada, terminal ausente). HTML byte a byte igual a `laboratory report --analysis <relatório> --out` (383246 bytes).",
+   "notes": "--evaluation e --execution (recibos opcionais no HTML) continuam na CLI e no Tk."
   },
   {
    "id": "cli:laboratory runs",
@@ -4490,13 +4490,13 @@
    "target": "calculate",
    "function": "_matrix",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.service.crossings",
+   "route": "GET /api/studies/{id}/crossings?revision=",
+   "mt5_plus_now": "Laboratório › Analisar › Pares da análise › Calcular todos os pares da análise",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-eefa4d674c1d (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless). Estudo QAWIN M5 + fonte MACRO:QA vinculada: 9 pares por defasagem (0/1/3/6), estabilidade em 4 blocos do par; JSON igual a `laboratory crossings --analysis` (832bdda36ff5); desativado para resultado não salvo; após relançar a API, igual. Teste: test_crossings_report_html_and_snapshot_import_follow_the_cli.",
+   "notes": "Escopo: pares por defasagem, páginas, estabilidade, relatório HTML e snapshot importado. Protocolo registrado/avaliado, candle e coleta econômica continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_matrix:evaluate_protocol:Avaliar protocolo registrado…",
@@ -4522,13 +4522,13 @@
    "target": "export",
    "function": "_matrix",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.report.render",
+   "route": "GET /api/studies/{id}/report.html?revision=",
+   "mt5_plus_now": "Laboratório › Analisar › Pares da análise › Exportar relatório HTML",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-eefa4d674c1d (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless). Download byte a byte igual a `laboratory report --analysis <relatório> --out` (383246 bytes); sem rede. Recibos de avaliação/execução no HTML continuam no MT5 Extração.",
+   "notes": "Escopo: pares por defasagem, páginas, estabilidade, relatório HTML e snapshot importado. Protocolo registrado/avaliado, candle e coleta econômica continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_matrix:lambda→page_matrix:Pares →",
@@ -4538,13 +4538,13 @@
    "target": "lambda→page_matrix",
    "function": "_matrix",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.service.crossings",
+   "route": "GET /api/studies/{id}/crossings?revision=",
+   "mt5_plus_now": "Laboratório › Analisar › Pares da análise › Pares →",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-eefa4d674c1d (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless). Estudo de 16 canais: 256 pares em páginas de 100/100/56; Pares → desativado na última.",
+   "notes": "Escopo: pares por defasagem, páginas, estabilidade, relatório HTML e snapshot importado. Protocolo registrado/avaliado, candle e coleta econômica continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_matrix:lambda→page_matrix:← Pares",
@@ -4554,13 +4554,13 @@
    "target": "lambda→page_matrix",
    "function": "_matrix",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.service.crossings",
+   "route": "GET /api/studies/{id}/crossings?revision=",
+   "mt5_plus_now": "Laboratório › Analisar › Pares da análise › ← Pares",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-eefa4d674c1d (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless). Volta da página 3 para a 2 (256 pares).",
+   "notes": "Escopo: pares por defasagem, páginas, estabilidade, relatório HTML e snapshot importado. Protocolo registrado/avaliado, candle e coleta econômica continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_matrix:register_protocol:Registrar protocolo JSON…",
@@ -4602,13 +4602,13 @@
    "target": "import_source",
    "function": "_sources",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "analytics.datasets.import_snapshot_text + capture_linked_sources",
+   "route": "POST /api/studies/link-snapshot · POST /api/studies/jobs (linked_sources por manifest_id)",
+   "mt5_plus_now": "Laboratório › Analisar › Fontes vinculadas › Importar e vincular snapshot…",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-eefa4d674c1d (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless). Snapshot MACRO:QA M15 exportado de outra base (4d2152b62a1f, 65 KB) importado pelo seletor de arquivo e vinculado congelado; analisado, salvo e reaberto; arquivo sem integridade recusado (snapshot_recusado).",
+   "notes": "Escopo: pares por defasagem, páginas, estabilidade, relatório HTML e snapshot importado. Protocolo registrado/avaliado, candle e coleta econômica continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/laboratory_links:_sources:lambda→change_page:Página →",

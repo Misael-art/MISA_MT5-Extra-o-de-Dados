@@ -1,5 +1,32 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — pares da análise, relatório HTML e snapshot importado (PR449), 09/12/2026
+
+PR449, **rascunho** com base em `tarefa/mt5-plus-fontes-vinculadas` (pilha #441 → #449, todos rascunho). Branch `tarefa/mt5-plus-pares-relatorio`; código em `eefa4d6`, e o commit seguinte só registra matriz, §18.2.1k e este handoff. Sem negociação.
+
+O que funciona em Laboratório › Analisar, com um estudo gravado aberto:
+- **Pares da análise:** todos os pares por defasagem, em páginas de 100, com a estabilidade em 4 blocos (como `laboratory crossings`);
+- **Exportar relatório HTML:** como `laboratory report`;
+- **Fontes vinculadas › Importar e vincular snapshot…:** pacote exportado de outra base.
+
+`datasets.import_snapshot` agora delega a `import_snapshot_text`, uma mudança pequena no serviço canônico; os 344 testes das 16 suítes que usam a importação passaram.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-eefa4d674c1d` (retornos `plus-ce21fa0d778e`, `plus-74b4f5e3cbcf` e anteriores).
+
+Evidência:
+- 125 testes focados + 344 das suítes de snapshot.
+- QA da release pelo launcher: crossings e HTML iguais à CLI, 256 pares paginados, snapshot importado e vinculado, persistência depois de relançar a API.
+- Benchmark na mesma release.
+
+Matriz: 31/544 verdes (+7).
+
+Pendências:
+- registrar e avaliar protocolo (ledger);
+- aba Candle com execução vinculada;
+- coleta econômica, Super ATR e recibos no HTML;
+- cancelar o cálculo dos pares, que hoje é limitado a 120 s pelo serviço;
+- GPU visível, Windows físico e terminal real.
+
 ## MT5 Plus — fontes vinculadas no Analisar (PR448), 09/12/2026
 
 PR448, **rascunho** com base em `tarefa/mt5-plus-fatos-gravados` (pilha #441 → #448, todos rascunho). Branch `tarefa/mt5-plus-fontes-vinculadas`; código em `ce21fa0`, e o commit seguinte só registra matriz, §18.2.1j e este handoff. Sem negociação.
