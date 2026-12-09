@@ -802,6 +802,36 @@ def test_campaign_plan_preview_run_resume_and_compare_follow_the_cli(env, tmp_pa
     assert client.post("/api/campaigns/preview", json={**body, "robot": "python:nao"}).status_code == 404
 
 
+def test_results_matrix_and_panel_follow_mt5x_panel(env, tmp_path, capsys):
+    """Validar › Matriz de resultados: a matriz ativo × TF × robô de `mt5x panel` e a fotografia HTML."""
+    import re
+    from mt5_extracao.robots import matrix, panel
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    empty = client.get("/api/results-matrix").json()
+    assert empty["cells"] == [] and empty["symbols"] == ["X", "Y", "Z"] and empty["by_status"] == {}
+    for symbol in ("X", "Z"):
+        assert _cli_json(capsys, *config, "robots", "backtest", "python:ema_atr", "--symbol", symbol, "--tf", "M5")["ok"]
+    _cli_json(capsys, *config, "validate", "--symbols", "X", "--tf", "M5", "--strategies", "ema_atr")
+    shown = client.get("/api/results-matrix").json()
+    expected = matrix.build(ctx.db, ctx.config)
+    drop = lambda d: {k: v for k, v in d.items() if k not in ("generated_at", "by_status")}
+    assert drop(shown) == json.loads(json.dumps(drop(expected), allow_nan=False))
+    assert {(c["symbol"], c["timeframe"]) for c in shown["cells"]} == {("X", "M5"), ("Z", "M5")}
+    assert "validação fora da amostra" in next(c for c in shown["cells"] if c["symbol"] == "X")["verdict"]
+    out = tmp_path / "painel.html"
+    cli_panel = _cli_json(capsys, *config, "panel", "--out", str(out))["data"]
+    assert shown["by_status"] == cli_panel["by_status"] and len(shown["cells"]) == cli_panel["cells"]
+    html = client.get("/api/results-matrix/panel.html")
+    assert html.status_code == 200 and "attachment" in html.headers["content-disposition"]
+    minute = re.compile(r'"generated_at":"[^"]*"')
+    assert minute.sub("", html.text) == minute.sub("", out.read_text(encoding="utf-8"))
+    assert minute.sub("", html.text) == minute.sub("", panel.render(expected))
+    mine = client.get("/api/results-matrix/positives", params={"robot": "python:ema_atr"}).json()
+    assert mine["items"] == json.loads(json.dumps(matrix.positives(expected, "python:ema_atr")))
+    assert client.get("/api/results-matrix/positives", params={"robot": "python:nao"}).status_code == 404
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()
