@@ -159,6 +159,7 @@ def operations(deals) -> list:
             "net": (amounts["profit"] + costs) if valid and closed else None,
             "realized": (amounts["profit"] + costs) if valid else None,
             "status": status, "reasons": reasons, "reversal": reversal, "legs": legs, "pnl_valid": valid,
+            "duration_s": (int(last.get("time") or 0) - int(first.get("time") or 0)) if closed else None,
             "deals": [int(d["ticket"]) for d in items]})
     return out
 
@@ -201,6 +202,7 @@ def _metrics(closed) -> dict:
         cumulative += value
         peak = max(peak, cumulative)
         drawdown = max(drawdown, peak - cumulative)
+    base["drawdown_current_money"] = peak - cumulative
     base.update({"gross": sum(o["gross"] for o in closed), "costs": sum(o["costs"] for o in closed),
                  "commission": sum(o["commission"] for o in closed), "fee": sum(o["fee"] for o in closed),
                  "swap": sum(o["swap"] for o in closed), "drawdown_trade_money": drawdown,
@@ -217,10 +219,23 @@ SCOPE = ("Operações = deals com o mesmo position_id; só operações fechadas 
          "drawdown em moeda pela curva por operação fechada; sem capital declarado não há percentuais (§14.2).")
 
 
-def performance(ops, start: int | None = None, end: int | None = None, magics=None, symbols=None) -> dict:
-    selected = [o for o in ops if (start is None or (o["exit_time"] or o["entry_time"]) >= start)
-                and (end is None or (o["exit_time"] or o["entry_time"]) <= end)
-                and (not magics or o["magic"] in magics) and (not symbols or o["symbol"] in symbols)]
+ORIGINS = ("manual", "automático")
+
+
+def select(ops, start: int | None = None, end: int | None = None, magics=None, symbols=None, origin=None) -> list:
+    """O recorte de Performance: período pela saída (ou entrada, se aberta), magics, ativos e origem por magic
+    (``manual`` = magic 0; ``automático`` = os demais)."""
+    if origin is not None and origin not in ORIGINS:
+        raise ValueError(f"origem desconhecida: {origin} (use {', '.join(ORIGINS)})")
+    return [o for o in ops if (start is None or (o["exit_time"] or o["entry_time"]) >= start)
+            and (end is None or (o["exit_time"] or o["entry_time"]) <= end)
+            and (not magics or o["magic"] in magics) and (not symbols or o["symbol"] in symbols)
+            and (origin is None or (o["magic"] == MANUAL_MAGIC) == (origin == "manual"))]
+
+
+def performance(ops, start: int | None = None, end: int | None = None, magics=None, symbols=None,
+                origin=None) -> dict:
+    selected = select(ops, start, end, magics, symbols, origin)
     closed = _closed(selected)
     by_magic = OrderedDict()
     for op in closed:
@@ -234,11 +249,19 @@ def performance(ops, start: int | None = None, end: int | None = None, magics=No
         ranking.append(row)
     ranking.sort(key=lambda r: r.get("net", 0.0), reverse=True)
     curve, cumulative = [], 0.0
+    by_curve, running = OrderedDict(), {}
     for op in closed:
         cumulative += op["net"]
         curve.append({"time": op["exit_time"], "value": round(cumulative, 10), "position_id": op["position_id"]})
+        running[op["magic"]] = running.get(op["magic"], 0.0) + op["net"]
+        by_curve.setdefault(op["magic"], []).append({"time": op["exit_time"], "value": round(running[op["magic"]], 10),
+                                                     "position_id": op["position_id"]})
     incomplete = [o for o in selected if o["status"] == INCOMPLETE]
+    # curves_by_magic: a mesma curva por operação fechada, separada pela origem; somadas reproduzem a consolidada.
+    # daily: o resultado por dia do Calendário (data da saída no relógio do MT5) sobre o mesmo recorte.
     return {"scope": SCOPE, "summary": _metrics(closed), "ranking": ranking, "curve": curve,
+            "curves_by_magic": [{"magic": magic, "points": points} for magic, points in by_curve.items()],
+            "daily": calendar(closed)["days"],
             "open": [o for o in selected if o["status"] == OPEN],
             "incomplete": [{"position_id": o["position_id"], "symbol": o["symbol"], "magics": o["magics"],
                             "reasons": o["reasons"], "deals": o["deals"]} for o in incomplete],

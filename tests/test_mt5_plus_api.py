@@ -150,7 +150,9 @@ def test_routes_are_read_only_except_declared_actions(make_client):
                       "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/link-snapshot",
                       "/api/studies/{study_id}/annotations", "/api/studies/{study_id}/protocols",
                       "/api/studies/{study_id}/protocols/{protocol_id}/evaluate",
-                      "/api/studies/{study_id}/verify", "/api/terminal/connect", "/api/validation/jobs",
+                      "/api/studies/{study_id}/verify", "/api/terminal/connect", "/api/trades/calendar/import", "/api/trades/compare",
+                      "/api/trades/import", "/api/trades/insights", "/api/trades/report", "/api/trades/simulate", "/api/trades/trajectory",
+                      "/api/validation/jobs",
                       "/api/validation/jobs/{job_id}"]
     verbs = ("send", "envi", "kill", "flatten", "zerar", "close", "fechar", "modify", "cancel", "start", "stop_all")
     assert not any(word in r.path for r in routes for word in verbs)

@@ -2638,6 +2638,45 @@ uma conta QA-Demo com operações de ontem e de hoje, terminal ausente, Brave he
 
 Com preços sintéticos de 6 casas, a régua conta pontos de 0,000001; com dados do terminal, as casas são as do ativo.
 
+#### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
+
+**Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).
+- **Conta** (fatos nativos gravados, `collector.projection`):
+  - filtros de origem manual × automático por magic (MP-PERF-09) e multisseleção de magics e ativos, com "Todos" e
+    "Limpar"; o selo mostra o recorte efetivo;
+  - curva por operação fechada consolidada ou por magic; as curvas por magic somam a consolidada em cada saída
+    (MP-PERF-02, conferido em teste);
+  - resultado diário (o mesmo agrupamento do Calendário sobre o recorte), distribuição ganho/perda/zero com números e
+    sequências (MP-PERF-03);
+  - cartões de melhor e pior robô, resultado do dia do servidor (`[APP] broker_utc_offset`, como em Operar) e drawdown
+    atual (do pico à última operação fechada);
+  - lucro × prejuízo por robô, ranking com colunas escolhíveis (lembradas), tela cheia e CSV das colunas visíveis
+    (MP-PERF-05/06, parte);
+  - operações com duração e CSV (MP-PERF-07, parte).
+- **Livro dos robôs** (`mt5x trades`): importar backtests gravados, runs, trajetória, relatório, insights e simulação de
+  regras por robô ou ativo, comparação de modos de execução, e status e importação do calendário econômico. As partes de
+  dados de `report`, `insights`, `simulate` e `compare` saíram de `trade_analytics/commands.py` para funções que a CLI e
+  a API chamam (`report_data`, `insights_data`, `simulate_rules`/`simulate_data`, `compare_data`); a saída da CLI não
+  mudou (`tests/test_trade_cli.py`). Uma análise do livro por vez (409); a trava entra na lista que impede voltar a uma
+  cópia. A importação do calendário lê só o caminho padrão; `calendar install|export` abrem o terminal e seguem na CLI.
+
+Matriz de paridade: 144/548 (+8: `trades`, `trades import|runs|trajectory|compare`, `trades calendar` e
+`trades calendar status|import`). `trades report|insights|simulate` também estão na tela, mas não têm linha (o
+varredor não expande aquele laço). Continuam pendentes `trades calendar install|export` (terminal real) e
+`trades fidelity|opportunities|recovery|router`, ausentes desta composição.
+
+QA pelo `run.sh --plus` na árvore de `c7fbf16`, publicada sem diferença como `plus-c7fbf16cbc55` (base sintética
+privada, três backtests Python, um run retirado do livro para a importação, fatos sintéticos de uma conta QA-Demo com
+magics 0, 111 e 222 em sete dias, CSV de eventos sintético, terminal ausente, Brave headless):
+- conta: 10 operações, líquido +87,00, dia −24,00, drawdown atual 24,00, melhor Magic 111 e pior Magic 222; origem
+  manual, Magic 111 e "Limpar" refiltraram; coluna escondida e os dois CSVs baixados;
+- livro: importação de 1 run (30 operações, parcial); relatório, simulação e comparação iguais à CLI na mesma base; a
+  trajetória do run reimportado recusa com a mesma mensagem da CLI; calendário com 3 eventos;
+- nenhum erro no console.
+
+Ficam para as fases com coletor (F3/F4): curva intradiária de 1 s, cartões ao vivo com pendentes, MFE/MAE e motivo de
+saída das operações da conta, e a conferência no formato do relatório do MT5 (§14.4).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

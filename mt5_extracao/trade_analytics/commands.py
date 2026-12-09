@@ -3,6 +3,8 @@ do cli. Cada tarefa da Fase 16 acrescenta aqui o seu subcomando (T16.12 fecha o 
 import argparse
 from mt5_extracao import profit_factor
 
+DEFAULT_BY = "day_of_week,time_bucket,event_impact,volatility_bucket"
+
 
 def add_parser(sub) -> None:
     p = sub.add_parser("trades", help="Laboratório: livro de operações dos robôs (importar, consultar, analisar)")
@@ -37,7 +39,7 @@ def add_parser(sub) -> None:
         lens.add_argument("--robot", help="lente por robô, ex.: python:donchian")
         lens.add_argument("--symbol", help="lente por ativo, ex.: WIN$N")
         if name == "report":
-            q.add_argument("--by", default="day_of_week,time_bucket,event_impact,volatility_bucket",
+            q.add_argument("--by", default=DEFAULT_BY,
                            help="dimensões separadas por vírgula")
         if name == "insights":
             q.add_argument("--save", action="store_true", help="grava em _trade_insights")
@@ -141,104 +143,153 @@ def _calendar(args, ctx) -> int:
     raise ValueError(f"subcomando desconhecido: {sub}")
 
 
-def _lab(args, ctx):
+def lens(db, config, robot=None, symbol=None):
+    """(livro filtrado, escopo) da lente por robô ou por ativo: a mesma seleção da CLI e do MT5 Plus."""
     from mt5_extracao.trade_analytics import aggregate
-    filters = {"robot_key": args.robot} if args.robot else {"symbol": args.symbol}
-    lab = aggregate.frame(ctx.db, ctx.config, **filters)
+    if bool(robot) == bool(symbol):
+        raise ValueError("Escolha uma lente: por robô ou por ativo.")
+    filters = {"robot_key": robot} if robot else {"symbol": symbol}
+    lab = aggregate.frame(db, config, **filters)
     if lab.empty:
         raise ValueError("Nenhuma operação no livro para essa seleção (veja mt5x trades runs; importe com mt5x trades "
                          "import).")
-    return lab, ("robot:" + args.robot) if args.robot else ("symbol:" + args.symbol)
+    return lab, ("robot:" + robot) if robot else ("symbol:" + symbol)
+
+
+def report_data(db, config, robot=None, symbol=None, by=DEFAULT_BY) -> dict:
+    """``mt5x trades report``: totais, contexto da população, tabelas por dimensão e a lente (robô ou ativo)."""
+    from mt5_extracao.trade_analytics import aggregate, context
+    lab, scope = lens(db, config, robot, symbol)
+    population_context = context.population(lab, aggregate._initial_equity(config))
+    total = aggregate.summarize(lab, aggregate._initial_equity(config), aggregate.min_trades(config))
+    tables = {}
+    for dim in [d.strip() for d in by.split(",") if d.strip()]:
+        if dim not in lab:
+            raise ValueError(f"dimensão desconhecida: {dim}")
+        tables[dim] = aggregate.by_dimension(lab, [dim], config).to_dict("records")
+    view = aggregate.robot_view(lab, config) if robot else aggregate.asset_view(lab, config)
+    return {"scope": scope, "total": total, "by": tables, "lens": view.to_dict("records"), "context": population_context}
+
+
+def insights_data(db, config, robot=None, symbol=None, save=False) -> dict:
+    """``mt5x trades insights [--save]``: grupos testados; só valem os confirmados na reserva final."""
+    from mt5_extracao.trade_analytics import insights
+    lab, scope = lens(db, config, robot, symbol)
+    found = insights.discover(lab, config)
+    if save:
+        insights.save(db, scope, found)
+    return {"scope": scope, "insights": [vars(i) for i in found]}
+
+
+def simulate_rules(rules=None, exclude_days=(), window=None, no_news=False, no_high_vol=False) -> list:
+    """As regras de ``mt5x trades simulate``: a lista JSON mais os atalhos, na mesma ordem da CLI."""
+    chosen = list(rules or [])
+    days = [int(d) for d in exclude_days]
+    if days:
+        chosen.append({"tipo": "excluir_dia", "dias": days})
+    if window:
+        start, end = window.split("-")
+        chosen.append({"tipo": "janela_horaria", "inicio": start.strip(), "fim": end.strip()})
+    if no_news:
+        chosen.append({"tipo": "excluir_noticia", "impacto_min": 3})
+    if no_high_vol:
+        chosen.append({"tipo": "excluir_volatilidade", "faixas": ["alta"]})
+    if not chosen:
+        raise ValueError("informe ao menos uma regra (--exclude-days, --window, --no-news, --no-high-vol ou --rules)")
+    return chosen
+
+
+def simulate_data(db, config, chosen, robot=None, symbol=None, export_proposal=False) -> dict:
+    """``mt5x trades simulate``: procura, provas do walk-forward e reserva final; ``--export`` grava a proposta."""
+    from mt5_extracao.trade_analytics import aggregate, context, export, rules
+    lab, scope = lens(db, config, robot, symbol)
+    population_context = context.population(lab, aggregate._initial_equity(config))
+    ev = rules.evaluate(lab, chosen, config)
+    path = export.proposal(scope, chosen, ev, context=population_context) if export_proposal else None
+    return {"scope": scope, "rules": chosen, "evaluation": ev, "context": population_context,
+            "proposal": str(path) if path else None}
+
+
+def compare_data(db, config, run_id, modes=None, preset=None) -> dict:
+    """``mt5x trades compare``: o mesmo run re-simulado nos modos pedidos (padrão: os de saída)."""
+    from mt5_extracao.robots import catalog
+    from mt5_extracao.trade_analytics import ledger
+    from mt5_extracao.trade_analytics.execution import runner
+    rows = ledger.load(db, run_id=run_id)
+    if rows.empty:
+        raise ValueError(f"run {run_id} não está no livro (veja mt5x trades runs)")
+    robot = None
+    try:
+        robot = catalog.get_robot(catalog.load_catalog(config, db), str(rows["robot_key"].iloc[0]))
+    except Exception:
+        robot = None
+    table = runner.compare(db, config, run_id, list(modes or []) or None, robot=robot, preset=preset)
+    result = {}
+    for key, item in table.items():
+        result[key] = {"name": item["name"], "metrics": item["metrics"], "study_only": item.get("study_only", False),
+                       "triggers": (item.get("sequence") or {}).get("triggers"),
+                       "safety_notes": item.get("safety_notes")}
+    return {"run": run_id, "modes": result}
+
+
+def _lens_args(args):
+    return {"robot": args.robot, "symbol": args.symbol}
 
 
 def _analysis(args, ctx) -> int:
     import json
     from mt5_extracao import cli
-    from mt5_extracao.trade_analytics import aggregate, context, export, insights, rules
+    from mt5_extracao.trade_analytics import context
     out, data = cli._print, cli._data
-    lab, scope = _lab(args, ctx)
-    population_context = context.population(lab, aggregate._initial_equity(ctx.config))
     if args.trades_command == "report":
-        total = aggregate.summarize(lab, aggregate._initial_equity(ctx.config), aggregate.min_trades(ctx.config))
-        out(f"{scope}: {total['n']} operações, acerto {total['win_rate'] * 100:.1f}%, fator de lucro "
+        result = report_data(ctx.db, ctx.config, by=args.by, **_lens_args(args))
+        total, population_context = result["total"], result["context"]
+        out(f"{result['scope']}: {total['n']} operações, acerto {total['win_rate'] * 100:.1f}%, fator de lucro "
             f"{profit_factor.text(total['profit_factor'])}, expectativa {total['expectancy']:.2f} (90%: {total['ci_low']} a "
             f"{total['ci_high']})")
         out(context.summary(population_context))
         out(context.details(population_context))
-        tables = {}
-        for dim in [d.strip() for d in args.by.split(",") if d.strip()]:
-            if dim not in lab:
-                raise ValueError(f"dimensão desconhecida: {dim}")
-            table = aggregate.by_dimension(lab, [dim], ctx.config)
-            tables[dim] = table.to_dict("records")
+        for dim, rows in result["by"].items():
             out(f"\n{dim}:")
-            for r in table.itertuples():
-                out(f"  {getattr(r, dim)}\t{r.n} op.\tacerto {r.win_rate * 100:.0f}%\texpectativa {r.expectancy:.2f}"
-                    + ("\t(amostra pequena)" if r.small else ""))
-        lens = aggregate.robot_view(lab, ctx.config) if args.robot else aggregate.asset_view(lab, ctx.config)
-        data(scope=scope, total=total, by=tables, lens=lens.to_dict("records"), context=population_context)
+            for r in rows:
+                out(f"  {r[dim]}\t{r['n']} op.\tacerto {r['win_rate'] * 100:.0f}%\texpectativa {r['expectancy']:.2f}"
+                    + ("\t(amostra pequena)" if r["small"] else ""))
+        data(**result)
         return cli.EXIT_OK
     if args.trades_command == "insights":
-        found = insights.discover(lab, ctx.config)
-        for i in found:
-            out(f"[{i.state}] {i.text}")
-        if not found:
+        result = insights_data(ctx.db, ctx.config, save=args.save, **_lens_args(args))
+        for i in result["insights"]:
+            out(f"[{i['state']}] {i['text']}")
+        if not result["insights"]:
             out("Nenhum grupo com operações suficientes para testar.")
-        if args.save:
-            insights.save(ctx.db, scope, found)
-        data(scope=scope, insights=[vars(i) for i in found])
+        data(**result)
         return cli.EXIT_OK
-    chosen = json.loads(args.rules) if args.rules else []
-    days = [int(d) for d in args.exclude_days.split(",") if d.strip()]
-    if days:
-        chosen.append({"tipo": "excluir_dia", "dias": days})
-    if args.window:
-        start, end = args.window.split("-")
-        chosen.append({"tipo": "janela_horaria", "inicio": start.strip(), "fim": end.strip()})
-    if args.no_news:
-        chosen.append({"tipo": "excluir_noticia", "impacto_min": 3})
-    if args.no_high_vol:
-        chosen.append({"tipo": "excluir_volatilidade", "faixas": ["alta"]})
-    if not chosen:
-        raise ValueError("informe ao menos uma regra (--exclude-days, --window, --no-news, --no-high-vol ou --rules)")
-    ev = rules.evaluate(lab, chosen, ctx.config)
+    chosen = simulate_rules(json.loads(args.rules) if args.rules else [],
+                            [d for d in args.exclude_days.split(",") if d.strip()], args.window, args.no_news,
+                            args.no_high_vol)
+    result = simulate_data(ctx.db, ctx.config, chosen, export_proposal=args.export, **_lens_args(args))
+    ev = result["evaluation"]
     for part, label in (("search", "Procura"), ("holdout", "Reserva final")):
         b, a = ev[part]["before"], ev[part]["after"]
         out(f"{label}: expectativa {b['expectancy']:.2f} -> {a['expectancy']:.2f}; fator de lucro "
             f"{profit_factor.text(b['profit_factor'])} -> {profit_factor.text(a['profit_factor'])}; queda {b['max_drawdown_pct'] * 100:.1f}% -> "
             f"{a['max_drawdown_pct'] * 100:.1f}%")
     out(f"Provas do walk-forward: melhorou em {ev['folds_improved']} de {len(ev['folds'])}. {ev['note']}")
-    path = export.proposal(scope, chosen, ev, context=population_context) if args.export else None
-    if path:
-        out(f"Proposta gravada em {path} (proposta: para virar preset passa por validate, bateria e paridade).")
-    data(scope=scope, rules=chosen, evaluation=ev, context=population_context, proposal=str(path) if path else None)
+    if result["proposal"]:
+        out(f"Proposta gravada em {result['proposal']} (proposta: para virar preset passa por validate, bateria e paridade).")
+    data(**result)
     return cli.EXIT_OK
 
 
 def _compare(args, ctx) -> int:
     from mt5_extracao import cli
-    from mt5_extracao.robots import catalog
-    from mt5_extracao.trade_analytics import ledger
-    from mt5_extracao.trade_analytics.execution import runner
     out, data = cli._print, cli._data
-    rows = ledger.load(ctx.db, run_id=args.run)
-    if rows.empty:
-        raise ValueError(f"run {args.run} não está no livro (veja mt5x trades runs)")
-    robot = None
-    try:
-        robot = catalog.get_robot(catalog.load_catalog(ctx.config, ctx.db), str(rows["robot_key"].iloc[0]))
-    except Exception:
-        robot = None
-    wanted = [m.strip() for m in args.modes.split(",") if m.strip()] or None
-    table = runner.compare(ctx.db, ctx.config, args.run, wanted, robot=robot, preset=args.preset)
-    result = {}
-    for key, item in table.items():
+    wanted = [m.strip() for m in args.modes.split(",") if m.strip()]
+    result = compare_data(ctx.db, ctx.config, args.run, wanted, args.preset)
+    for item in result["modes"].values():
         m = item["metrics"]
         out(f"{item['name']}: {m['n']} op., acerto {m['win_rate'] * 100:.1f}%, fator de lucro {profit_factor.text(m['profit_factor'])}, "
             f"expectativa {m['expectancy']:.2f}, queda {m['max_drawdown_pct'] * 100:.1f}%"
-            + ("  [só estudo]" if item.get("study_only") else ""))
-        result[key] = {"name": item["name"], "metrics": m, "study_only": item.get("study_only", False),
-                       "triggers": (item.get("sequence") or {}).get("triggers"),
-                       "safety_notes": item.get("safety_notes")}
-    data(run=args.run, modes=result)
+            + ("  [só estudo]" if item["study_only"] else ""))
+    data(**result)
     return cli.EXIT_OK

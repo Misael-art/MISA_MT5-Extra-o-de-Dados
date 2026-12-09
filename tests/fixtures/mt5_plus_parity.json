@@ -2394,12 +2394,12 @@
    "target": "trades",
    "function": "add_parser",
    "screen": "Performance",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F4",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.trades_view → funções de dados de trade_analytics.commands (as mesmas da CLI)",
+   "route": "GET /api/trades/runs; POST /api/trades/import|trajectory|report|insights|simulate|compare; GET /api/trades/calendar; POST /api/trades/calendar/import",
+   "mt5_plus_now": "Performance › Livro dos robôs",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de c7fbf16 (publicada sem diferença como release plus-c7fbf16cbc55; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras, backtests python:donchian em QAWIN e QAWDO e python:ema_atr em QAWIN, um run retirado do livro para a importação, CSV de eventos sintético, terminal ausente), Brave headless, sem erros no console. Relatório python:donchian: 65 operações, expectativa −150,43 e lente por ativo iguais a `mt5x --json trades report --robot python:donchian`; simulação Sex + notícia 52 → 39 igual à CLI. Teste: test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli.",
    "notes": ""
   },
   {
@@ -2410,12 +2410,12 @@
    "target": "calendar",
    "function": "add_parser",
    "screen": "Performance",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F4",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.trades_view.calendar_status/calendar_import → trade_analytics.calendar",
+   "route": "GET /api/trades/calendar; POST /api/trades/calendar/import",
+   "mt5_plus_now": "Performance › Livro dos robôs › Calendário econômico do livro",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de c7fbf16 (publicada sem diferença como release plus-c7fbf16cbc55; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras, backtests python:donchian em QAWIN e QAWDO e python:ema_atr em QAWIN, um run retirado do livro para a importação, CSV de eventos sintético, terminal ausente), Brave headless, sem erros no console. Status e importação pelo caminho padrão iguais à CLI; install e export (abrem o terminal) seguem na CLI. Teste: test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli.",
    "notes": ""
   },
   {
@@ -2432,7 +2432,7 @@
    "route": "",
    "mt5_plus_now": "",
    "e2e": "",
-   "notes": ""
+   "notes": "Pendente: grava o pedido e abre o terminal MT5 (precisa de terminal real); segue em mt5x trades calendar export."
   },
   {
    "id": "cli:trades calendar import",
@@ -2442,12 +2442,12 @@
    "target": "import",
    "function": "add_parser",
    "screen": "Performance",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F4",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.trades_view.calendar_import → trade_analytics.calendar.import_source (sem --path)",
+   "route": "POST /api/trades/calendar/import",
+   "mt5_plus_now": "Performance › Livro dos robôs › Importar CSV de eventos | Importar exportação do MT5",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de c7fbf16 (publicada sem diferença como release plus-c7fbf16cbc55; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras, backtests python:donchian em QAWIN e QAWDO e python:ema_atr em QAWIN, um run retirado do livro para a importação, CSV de eventos sintético, terminal ausente), Brave headless, sem erros no console. CSV de [SCREENER] events_file: 3 eventos importados; fonte mt5 sem exportação recusa com a mensagem da CLI. Caminho digitado (--path) não é aceito na tela. Teste: test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli.",
    "notes": ""
   },
   {
@@ -2464,7 +2464,7 @@
    "route": "",
    "mt5_plus_now": "",
    "e2e": "",
-   "notes": ""
+   "notes": "Pendente: instala e compila o script no MT5 (precisa de terminal real); segue em mt5x trades calendar install."
   },
   {
    "id": "cli:trades calendar status",
@@ -2474,12 +2474,12 @@
    "target": "status",
    "function": "add_parser",
    "screen": "Performance",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F4",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.trades_view.calendar_status → trade_analytics.calendar.status/merged",
+   "route": "GET /api/trades/calendar",
+   "mt5_plus_now": "Performance › Livro dos robôs › Calendário econômico do livro",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de c7fbf16 (publicada sem diferença como release plus-c7fbf16cbc55; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras, backtests python:donchian em QAWIN e QAWDO e python:ema_atr em QAWIN, um run retirado do livro para a importação, CSV de eventos sintético, terminal ausente), Brave headless, sem erros no console. Depois da importação: csv com 3 eventos de 02/10 a 06/10/2026, 1 de impacto alto, 3 unidos; igual a `mt5x --json trades calendar status`. Teste: test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli.",
    "notes": ""
   },
   {
@@ -2490,12 +2490,12 @@
    "target": "compare",
    "function": "add_parser",
    "screen": "Performance",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F4",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.trades_view.compare → trade_analytics.commands.compare_data → execution.runner.compare",
+   "route": "POST /api/trades/compare",
+   "mt5_plus_now": "Performance › Livro dos robôs › Run › Comparar modos",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de c7fbf16 (publicada sem diferença como release plus-c7fbf16cbc55; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras, backtests python:donchian em QAWIN e QAWDO e python:ema_atr em QAWIN, um run retirado do livro para a importação, CSV de eventos sintético, terminal ausente), Brave headless, sem erros no console. Cinco modos de saída do run donchian QAWIN com o líquido igual a `mt5x --json trades compare --run` (ponto fixo −4.973,67 … trailing de N barras +3.153,58); martingale recusado para robô Python. Teste: test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli.",
    "notes": ""
   },
   {
@@ -2512,7 +2512,7 @@
    "route": "",
    "mt5_plus_now": "",
    "e2e": "",
-   "notes": ""
+   "notes": "Ausente nesta composição (linha mantida de outra composição); entra quando o subcomando chegar a esta linha."
   },
   {
    "id": "cli:trades import",
@@ -2522,12 +2522,12 @@
    "target": "import",
    "function": "add_parser",
    "screen": "Performance",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F4",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.trades_view.import_runs → trade_analytics.importers.import_existing_runs",
+   "route": "POST /api/trades/import",
+   "mt5_plus_now": "Performance › Livro dos robôs › Importar backtests gravados",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de c7fbf16 (publicada sem diferença como release plus-c7fbf16cbc55; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras, backtests python:donchian em QAWIN e QAWDO e python:ema_atr em QAWIN, um run retirado do livro para a importação, CSV de eventos sintético, terminal ausente), Brave headless, sem erros no console. Importou 1 run (30 operações, parcial) e pulou 2 já no livro; a CLI depois importa 0. Teste: test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli.",
    "notes": ""
   },
   {
@@ -2544,7 +2544,7 @@
    "route": "",
    "mt5_plus_now": "",
    "e2e": "",
-   "notes": ""
+   "notes": "Ausente nesta composição (linha mantida de outra composição); entra quando o subcomando chegar a esta linha."
   },
   {
    "id": "cli:trades recovery",
@@ -2560,7 +2560,7 @@
    "route": "",
    "mt5_plus_now": "",
    "e2e": "",
-   "notes": ""
+   "notes": "Ausente nesta composição (linha mantida de outra composição); entra quando o subcomando chegar a esta linha."
   },
   {
    "id": "cli:trades router",
@@ -2576,7 +2576,7 @@
    "route": "",
    "mt5_plus_now": "",
    "e2e": "",
-   "notes": ""
+   "notes": "Ausente nesta composição (linha mantida de outra composição); entra quando o subcomando chegar a esta linha."
   },
   {
    "id": "cli:trades runs",
@@ -2586,12 +2586,12 @@
    "target": "runs",
    "function": "add_parser",
    "screen": "Performance",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F4",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.trades_view.runs → trade_analytics.ledger.runs",
+   "route": "GET /api/trades/runs",
+   "mt5_plus_now": "Performance › Livro dos robôs › Livro de operações",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de c7fbf16 (publicada sem diferença como release plus-c7fbf16cbc55; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras, backtests python:donchian em QAWIN e QAWDO e python:ema_atr em QAWIN, um run retirado do livro para a importação, CSV de eventos sintético, terminal ausente), Brave headless, sem erros no console. 3 runs (robô, ativo, TF, fonte, operações, completude) iguais a `mt5x --json trades runs`. Teste: test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli.",
    "notes": ""
   },
   {
@@ -2602,12 +2602,12 @@
    "target": "trajectory",
    "function": "add_parser",
    "screen": "Performance",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F4",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.trades_view.trajectory → trade_analytics.trajectories.service.query",
+   "route": "POST /api/trades/trajectory",
+   "mt5_plus_now": "Performance › Livro dos robôs › Run › Trajetória (unidade, limiares, corte, JSON)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de c7fbf16 (publicada sem diferença como release plus-c7fbf16cbc55; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras, backtests python:donchian em QAWIN e QAWDO e python:ema_atr em QAWIN, um run retirado do livro para a importação, CSV de eventos sintético, terminal ausente), Brave headless, sem erros no console. Run donchian QAWIN: estado observed, 35 unidades; o run reimportado recusa com a mesma mensagem de `mt5x trades trajectory` (ledger mudou; refazer a execução). Teste: test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli.",
    "notes": ""
   },
   {

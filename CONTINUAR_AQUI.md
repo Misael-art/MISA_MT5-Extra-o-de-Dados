@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Performance: recortes da conta e o livro de operações dos robôs (PR468), 09/12/2026
+
+PR468, **rascunho** com base em `tarefa/mt5-plus-operar` (pilha #441 → #468, todos rascunho). Branch `tarefa/mt5-plus-performance`; código em `c7fbf16`, e o commit seguinte só registra matriz de paridade, §18.2.1ad, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em **Performance**:
+- aba **Conta**: filtros manual × automático, magics e ativos; curva consolidada ou por magic; resultado diário com distribuição e sequências; cartões de melhor/pior robô, resultado do dia e drawdown atual; lucro × prejuízo por robô; ranking com colunas escolhíveis, tela cheia e CSV; operações com duração e CSV;
+- aba **Livro dos robôs**: o de `mt5x trades` (importar, runs, trajetória, relatório, insights, simulação de regras, comparação de modos e calendário econômico status/importação), pelas mesmas funções de dados da CLI.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-c7fbf16cbc55` (retornos `plus-c163c02ab928` e anteriores). A aba Conta precisa da conta sincronizada; o livro usa os backtests já gravados.
+
+Evidência:
+- Novos `test_performance_filters_curves_by_magic_daily_and_cards_follow_the_projection` e `test_trades_ledger_import_runs_analysis_compare_and_calendar_match_the_cli`; suítes do Plus, do livro, `test_no_order_send` e `test_audit` (118 passaram) e projeção/livro/trajetória (198 passaram, 11 pulados).
+- QA pelo launcher com base, backtests, fatos e eventos sintéticos privados e Brave headless; números do livro iguais à CLI na mesma base; sem erros no console.
+
+Matriz de paridade: 144/548 (+8 linhas de `mt5x trades`).
+
+Correção de CI no mesmo fechamento: o CI Windows do #463 falhou em `test_backtests_strategies_and_strategy_backtest_match_the_cli` porque o teste lia o CSV de `--trades-out` com `read_text()`, que converte o `\r\n` que o pandas grava no Windows (a API devolve os mesmos bytes). O teste passou a comparar os bytes em `30af4da` (#463), propagado por merge até o #468 (`344511d`). A release `plus-c7fbf16cbc55` não muda (só teste).
+
+Pendências da Performance: curva de 1 s e cartões ao vivo com pendentes, MFE/MAE e motivo de saída da conta, conferência com o relatório do MT5 (coletor, F3/F4); `trades calendar install|export` (terminal real); `trades fidelity|opportunities|recovery|router` não existem nesta composição.
+
 ## MT5 Plus — Operar em leitura: gráfico e histórico do dia (PR467), 09/12/2026
 
 PR467, **rascunho** com base em `tarefa/mt5-plus-configuracoes` (pilha #441 → #467, todos rascunho). Branch `tarefa/mt5-plus-operar`; código em `c163c02`, e o commit seguinte só registra §18.2.1ac, roadmap, plano e este handoff. Sem negociação: a boleta continua "em breve" (F6).
