@@ -569,6 +569,73 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                                 status_code=404)
         return validation_mod.ValidationJobs.public(job)
 
+    # --- Validar e comparar › Experimentos: journal de mt5x experiments e "Registro de estudos" do Tk -----------
+    from . import experiments as experiments_mod
+
+    async def _body(request: Request):
+        try:
+            return await request.json()
+        except ValueError:
+            return None
+
+    @app.get("/api/experiments")
+    def experiment_protocols():
+        return _with_db(experiments_mod.protocols)
+
+    @app.get("/api/experiments/split-suggestion")
+    def experiment_split(symbol: str = Query(..., max_length=64), timeframe: str = Query(..., max_length=8)):
+        return _with_db(experiments_mod.split_suggestion, symbol, timeframe)
+
+    @app.get("/api/experiments/composition")
+    def experiment_composition(strategy: str = Query(..., max_length=40), symbol: str = Query(..., max_length=64),
+                               timeframe: str = Query(..., max_length=8),
+                               risk_fraction: float = Query(0.01, gt=0, le=0.2)):
+        try:
+            return experiments_mod.composition(strategy, symbol, timeframe, risk_fraction)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
+    @app.post("/api/experiments/protocol-draft")
+    async def experiment_draft(request: Request):
+        body = await _body(request)
+        return await run_in_threadpool(_with_db, experiments_mod.protocol_draft, body)
+
+    @app.post("/api/experiments")
+    async def experiment_create(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_with_db, experiments_mod.create, body)
+        if isinstance(result, dict):
+            ctx.events.add("experimento", f"Protocolo registrado: {result['definition']['name']} "
+                                          f"r{result['definition']['revision']} ({result['protocol_id'][:12]}).")
+        return result
+
+    @app.get("/api/experiments/{protocol_id}")
+    def experiment_status(protocol_id: str):
+        return _with_db(experiments_mod.status, protocol_id)
+
+    @app.post("/api/experiments/{protocol_id}/requests")
+    async def experiment_request(protocol_id: str, request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, experiments_mod.request, protocol_id, body)
+        if isinstance(result, dict):
+            ctx.events.add("experimento", f"Pedido {result['request_id'][:12]} ({result['state']}) no protocolo {protocol_id[:12]}.")
+        return result
+
+    @app.post("/api/experiments/{protocol_id}/access")
+    async def experiment_access(protocol_id: str, request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_with_db, experiments_mod.holdout_access, protocol_id, body)
+        if isinstance(result, dict):
+            ctx.events.add("experimento", f"Acesso à reserva registrado no protocolo {protocol_id[:12]}.", "WARNING")
+        return result
+
+    @app.post("/api/experiments/requests/{request_id}/evaluate")
+    async def experiment_evaluate(request_id: str):
+        result = await run_in_threadpool(_preset_call, experiments_mod.evaluate, request_id)
+        if isinstance(result, dict):
+            ctx.events.add("experimento", f"Avaliação do pedido {request_id[:12]}: {result['request']['state']}.")
+        return result
+
     @app.get("/api/studies/{study_id}/protocol-template")
     def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):
         return _with_db(studies_mod.protocol_template, study_id, revision)

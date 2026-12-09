@@ -679,6 +679,61 @@ def test_validation_job_is_single_and_cancels_between_combinations(env, monkeypa
     assert client.delete("/api/validation/jobs/nao-existe").status_code == 404
 
 
+def test_experiments_draft_create_request_evaluate_access_and_status_follow_the_cli(env, tmp_path, capsys):
+    """Validar › Experimentos: rascunho por `laboratory freeze`, `experiments create/request/evaluate/holdout_access`
+    e a consulta do "Registro de estudos" (status + recibos de padrões), objeto a objeto iguais aos da CLI."""
+    from mt5_extracao import sdk
+    from mt5_extracao.composition import base_composition
+    from mt5_extracao.experiments import store
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    assert client.get("/api/experiments").json() == {"items": []}
+    split = client.get("/api/experiments/split-suggestion", params={"symbol": "X", "timeframe": "M5"}).json()
+    assert [r["role"] for r in split["roles"]] == ["train", "validation", "holdout"] and split["bars"] == 800
+    assert split["roles"][0]["end"] < split["roles"][1]["evaluation_start"] <= split["roles"][1]["end"] < split["roles"][2]["evaluation_start"]
+    draft = client.post("/api/experiments/protocol-draft", json={"symbol": "X", "timeframe": "M5", "name": "qa-plus", **split})
+    assert draft.status_code == 200, draft.text
+    definition = draft.json()["definition"]
+    for item in split["roles"]:            # mesmo snapshot que `laboratory freeze` congela (identidade pelo conteúdo)
+        frozen = _cli_json(capsys, *config, "laboratory", "freeze", "--symbol", "X", "--tf", "M5",
+                            "--start", split["start"], "--end", item["end"])
+        assert frozen["data"]["manifests"][0]["id"] == definition["roles"][item["role"]]["data_manifest_id"]
+    created = client.post("/api/experiments", json=definition).json()
+    protocol_file = tmp_path / "protocolo.json"
+    protocol_file.write_text(json.dumps(definition), encoding="utf-8")
+    assert _cli_json(capsys, *config, "experiments", "create", "--file", str(protocol_file))["data"] == created
+    pid = created["protocol_id"]
+    assert [p["protocol_id"] for p in client.get("/api/experiments").json()["items"]] == [pid]
+    composition = client.get("/api/experiments/composition", params={"strategy": "ema_atr", "symbol": "X", "timeframe": "M5",
+                                                                      "risk_fraction": 0.005}).json()
+    assert composition == base_composition("ema_atr", symbol="X", timeframe="M5", risk_fraction=0.005).to_dict()
+    asked = client.post(f"/api/experiments/{pid}/requests", json={"key": "manual-1", "composition": composition, "role": "train"}).json()
+    composition_file = tmp_path / "composicao.json"
+    composition_file.write_text(json.dumps(composition), encoding="utf-8")
+    again = _cli_json(capsys, *config, "experiments", "request", "--protocol", pid, "--key", "manual-1",
+                      "--composition", str(composition_file), "--role", "train")
+    assert again["data"] == asked and asked["state"] == "requested"
+    evaluated = client.post(f"/api/experiments/requests/{asked['request_id']}/evaluate").json()
+    assert evaluated["request"]["state"] == "run_recorded" and not evaluated["qualified_final_holdout"], evaluated
+    cli_eval = _cli_json(capsys, *config, "experiments", "evaluate", asked["request_id"])
+    assert cli_eval["data"]["run"]["run_id"] == evaluated["run"]["run_id"]          # entrega o run gravado, sem recalcular
+    wrong = dict(composition, context={"symbol": "Y", "timeframe": "M5"})
+    rejected = client.post(f"/api/experiments/{pid}/requests", json={"key": "outro-ativo", "composition": wrong}).json()
+    assert rejected["state"] == "rejected" and "ativo/timeframe" in rejected["error"]
+    access = client.post(f"/api/experiments/{pid}/access", json={"key": "consulta-1", "purpose": "tuning"}).json()
+    assert access == {"recorded": True, "qualified_final_holdout": False}
+    shown = client.get(f"/api/experiments/{pid}").json()
+    assert shown["status"] == _cli_json(capsys, *config, "experiments", "status", pid)["data"]
+    assert shown["status"]["exposure"]["holdout"]["status"] == "used_for_tuning"
+    assert shown["patterns"] == json.loads(json.dumps(sdk.pattern_evaluations(ctx.db, protocol_id=pid)))
+    assert shown["status"] == json.loads(json.dumps(store.status(ctx.db, pid), default=str))
+    assert client.get("/api/experiments/" + "0" * 64).status_code == 404
+    bad = client.post("/api/experiments", json={**definition, "revision": 0})
+    assert bad.status_code == 422 and "Revisão" in bad.json()["message"]
+    assert client.post(f"/api/experiments/{pid}/access", json={"key": "x", "role": "inexistente"}).status_code == 422
+    assert client.post("/api/experiments/protocol-draft", json={"symbol": "X", "timeframe": "M5", "roles": []}).status_code == 422
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()
