@@ -595,6 +595,90 @@ def test_compose_presets_open_detail_compare_and_package_like_the_tk(env, monkey
     assert client.post("/api/presets/open", json={"robot": robot.key, "symbol": "X", "timeframe": "M5"}).status_code == 404
 
 
+def _cli_json(capsys, *argv):
+    from mt5_extracao import cli
+    capsys.readouterr()
+    cli.main(["--json", *argv])
+    return json.loads(capsys.readouterr().out)
+
+
+def test_triage_screen_validate_and_report_match_the_cli(env, tmp_path, capsys):
+    """Validar › Triagem A/B/C: mesmas linhas de `mt5x screen`, mesmos vereditos de `mt5x validate` e o relatório."""
+    import re
+    from mt5_extracao.strategies import research
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    options = client.get("/api/validation/options", params={"timeframe": "M5"}).json()
+    assert options["symbols"] == ["X", "Y", "Z"] and "ema_atr" in [s["key"] for s in options["strategies"]]
+    screened = client.get("/api/validation/screen", params={"timeframe": "M5"}).json()
+    cli_screen = _cli_json(capsys, *config, "screen", "--tf", "M5")
+    assert screened == cli_screen["data"] and [r["symbol"] for r in screened["rows"]]
+    only = client.get("/api/validation/screen", params={"timeframe": "M5", "symbols": "Z,X"}).json()
+    assert sorted(r["symbol"] for r in only["rows"]) == ["X", "Z"]
+    # Filtro C: trabalho em segundo plano que grava o veredito como `mt5x validate`.
+    response = client.post("/api/validation/jobs", json={"timeframe": "M5", "symbols": ["X"], "strategies": ["ema_atr", "donchian"]})
+    assert response.status_code == 202, response.text
+    job = response.json()
+    deadline = time.monotonic() + 120
+    while job["state"] in ("na_fila", "executando") and time.monotonic() < deadline:
+        time.sleep(0.05)
+        job = client.get(f"/api/validation/jobs/{job['job_id']}").json()
+    assert job["state"] == "concluido" and job["current"] == job["total"] == 2, job
+    cli_validate = _cli_json(capsys, *config, "validate", "--symbols", "X", "--tf", "M5", "--strategies", "ema_atr,donchian")
+    assert job["result"] == cli_validate["data"]
+    stored = client.get("/api/validation/verdicts", params={"timeframe": "M5"}).json()["items"]
+    assert {(v["symbol"], v["strategy"]) for v in stored} == {("X", "ema_atr"), ("X", "donchian")}
+    detail = client.get("/api/validation/verdicts/X/ema_atr", params={"timeframe": "M5"}).json()
+    assert detail["result"]["checks"] == cli_validate["data"]["verdicts"][0]["checks"]
+    assert client.get("/api/validation/verdicts/X/orb", params={"timeframe": "M5"}).status_code == 404
+    # A triagem passa a citar o veredito gravado, como no Tk e na CLI.
+    assert client.get("/api/validation/screen", params={"timeframe": "M5"}).json() == \
+        _cli_json(capsys, *config, "screen", "--tf", "M5")["data"]
+    # Relatório: o mesmo HTML de `mt5x report` (só o minuto de geração pode diferir).
+    html = client.get("/api/validation/report.html", params={"timeframe": "M5"})
+    assert html.status_code == 200 and "attachment" in html.headers["content-disposition"]
+    out = tmp_path / "relatorio.html"
+    _cli_json(capsys, *config, "report", "--tf", "M5", "--out", str(out))
+    minute = re.compile(r"\d{2}/\d{2}/\d{4} \d{2}:\d{2}")
+    assert minute.sub("", html.text) == minute.sub("", out.read_text(encoding="utf-8"))
+    assert minute.sub("", html.text) == minute.sub("", research.report_html(ctx.db, ["X", "Y", "Z"], timeframes.parse("M5"), ctx.config)[0])
+    assert client.get("/api/validation/screen", params={"timeframe": "XX"}).status_code == 422
+    assert client.get("/api/validation/screen", params={"timeframe": "H4"}).json()["state"] == "sem_dados"
+    bad = client.post("/api/validation/jobs", json={"timeframe": "M5", "strategies": ["martingale"]})
+    assert bad.status_code == 422 and "martingale" in bad.json()["message"]
+
+
+def test_validation_job_is_single_and_cancels_between_combinations(env, monkeypatch):
+    from mt5_extracao.strategies import validation
+    client, ctx = env()
+    original = validation.validate
+
+    def slow(*args, **kwargs):
+        time.sleep(0.4)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(validation, "validate", slow)
+    job = client.post("/api/validation/jobs", json={"timeframe": "M5", "strategies": ["ema_atr", "donchian"]}).json()
+    assert job["total"] == 6 and job["request"]["symbols"] == ["X", "Y", "Z"]
+    busy = client.post("/api/validation/jobs", json={"timeframe": "M5"})
+    assert busy.status_code == 409 and busy.json()["state"] == "validacao_em_andamento"
+    while client.get(f"/api/validation/jobs/{job['job_id']}").json()["current"] < 1:
+        time.sleep(0.02)
+    client.delete(f"/api/validation/jobs/{job['job_id']}")
+    deadline = time.monotonic() + 30
+    while job["state"] in ("na_fila", "executando") and time.monotonic() < deadline:
+        time.sleep(0.05)
+        job = client.get(f"/api/validation/jobs/{job['job_id']}").json()
+    assert job["state"] == "cancelado" and job["current"] < job["total"], job
+    saved = len(validation.load_validations(ctx.db, timeframe="M5"))
+    assert 1 <= saved < 6          # as combinações já validadas ficam gravadas, como na CLI interrompida
+    after = client.post("/api/validation/jobs", json={"timeframe": "M5", "symbols": ["X"], "strategies": ["orb"]})
+    assert after.status_code == 202          # terminada a anterior, outra pode começar
+    client.delete(f"/api/validation/jobs/{after.json()['job_id']}")
+    while client.get(f"/api/validation/jobs/{after.json()['job_id']}").json()["state"] in ("na_fila", "executando"):
+        time.sleep(0.05)
+    assert client.delete("/api/validation/jobs/nao-existe").status_code == 404
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()

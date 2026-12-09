@@ -509,6 +509,66 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except studies_mod.StudyError as error:
             return _study_error(error)
 
+    # --- Validar e comparar: triagem A/B/C (mesmos serviços de mt5x screen/validate/report e do diálogo do Tk) ------
+    from . import validation as validation_mod
+    validation_jobs = validation_mod.ValidationJobs()
+    app.state.validation_jobs = validation_jobs
+
+    @app.get("/api/validation/options")
+    def validation_options(timeframe: str = Query("", max_length=8)):
+        return _with_db(validation_mod.options, timeframe)
+
+    @app.get("/api/validation/screen")
+    def validation_screen(timeframe: str = Query(..., max_length=8), symbols: str = Query("", max_length=4000)):
+        return _preset_call(validation_mod.screen, timeframe, symbols)
+
+    @app.get("/api/validation/verdicts")
+    def validation_verdicts(timeframe: str = Query(..., max_length=8), symbols: str = Query("", max_length=4000)):
+        return _with_db(validation_mod.verdicts, timeframe, symbols)
+
+    @app.get("/api/validation/verdicts/{symbol}/{strategy}")
+    def validation_verdict(symbol: str, strategy: str, timeframe: str = Query(..., max_length=8)):
+        return _with_db(validation_mod.verdict_detail, timeframe, symbol, strategy)
+
+    @app.get("/api/validation/report.html")
+    def validation_report(timeframe: str = Query(..., max_length=8), symbols: str = Query("", max_length=4000)):
+        result = _preset_call(validation_mod.report, timeframe, symbols)
+        if not isinstance(result, dict):
+            return result
+        return Response(result["html"], media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{result["filename"]}"'})
+
+    @app.post("/api/validation/jobs")
+    async def validation_submit(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        try:
+            job = await run_in_threadpool(validation_jobs.submit, ctx, body)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        asked = job["request"]
+        ctx.events.add("validacao", f"Filtro C pedido: {asked['timeframe']} · {len(asked['symbols'])} ativo(s) × "
+                                    f"{len(asked['strategies'])} estratégia(s).")
+        return JSONResponse(job, status_code=202)
+
+    @app.get("/api/validation/jobs/{job_id}")
+    def validation_job(job_id: str):
+        job = validation_jobs.get(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente",
+                                 "message": "Validação não encontrada (a prévia foi reiniciada?)."}, status_code=404)
+        return validation_mod.ValidationJobs.public(job)
+
+    @app.delete("/api/validation/jobs/{job_id}")
+    def validation_job_drop(job_id: str):
+        job = validation_jobs.cancel(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Validação não encontrada."},
+                                status_code=404)
+        return validation_mod.ValidationJobs.public(job)
+
     @app.get("/api/studies/{study_id}/protocol-template")
     def study_protocol_template(study_id: str, revision: Optional[int] = Query(None, ge=1)):
         return _with_db(studies_mod.protocol_template, study_id, revision)
