@@ -21,7 +21,9 @@ def _catalog(config, db) -> list:
     from mt5_extracao.robots import catalog
     key = (id(db), config.get("ROBOTS", "library_dirs", fallback="") if config is not None else "")
     now = time.monotonic()
-    if _CATALOG["key"] != key or now - _CATALOG["at"] > CATALOG_SECONDS:
+    # >=: com CATALOG_SECONDS = 0 toda chamada relê; no Windows monotonic() anda em passos de ~15,6 ms e a diferença
+    # entre duas chamadas seguidas pode ser 0, o que com > deixaria o catálogo antigo em uso.
+    if _CATALOG["key"] != key or now - _CATALOG["at"] >= CATALOG_SECONDS:
         _CATALOG.update(key=key, at=now, robots=catalog.load_catalog(config, db))
     return _CATALOG["robots"]
 
