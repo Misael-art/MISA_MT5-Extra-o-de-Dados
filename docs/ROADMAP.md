@@ -403,6 +403,11 @@ Prompts parciais mantêm seus caminhos como referências para o documento único
     dados/fidelidade → protocolo/reprodução → percurso Manual com UI/replay → observação/
     recuperação; carteira posterior. Não esperar toda F19 para iniciar referências e
     recursos; seguir [as dependências por ficha](propostas/PLANO_F20_ROBUSTEZ.md).
+18. MT5 Plus, a nova interface ([especificação](propostas/MT5_PLUS_ESPECIFICACAO.md), fases F0–F10 do Plus): F0–F2 e o
+    Analisar da F9 (T20.22-LAB1) estão em revisão nos PRs #441 → #445, em rascunho e sem negociação. As fases seguintes
+    usam os donos e gates já registrados, sem fila paralela (tabela §18): F4 espera E14-CALC-01/METRIC-01; F6 e F7
+    esperam Safety qualificada por modo de conta e E14-SCOPE/EXEC desde o primeiro envio em netting/exchange; F10
+    depende de T8.8 e da decisão D9 do proprietário.
 
 As fases F1 e F2 são independentes e podem ser executadas em paralelo por
 agentes diferentes, **desde que não editem os mesmos arquivos ao mesmo tempo**

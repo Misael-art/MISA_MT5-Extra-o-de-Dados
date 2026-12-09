@@ -1959,6 +1959,37 @@ insuficiente, fonte revisada e cálculo cancelado.
 Pendente: parâmetros editáveis por comparada (a CLI e o Tk usam o padrão), fatos persistidos e fontes vinculadas na
 mesma tela.
 
+#### 18.2.1h Primeiro desenho: onde vai o tempo (09/12/2026)
+
+`scripts/benchmark_plus_quadros.py` ganhou o cenário 0: primeiro desenho do estudo numa página nova, sem reabertura
+automática, com cache HTTP limpo e quente, e o segundo desenho na mesma página. Para cada um registra a espera do
+servidor, a transferência e o maior quadro, com o script da página, o desenho da biblioteca e o layout forçado. Grava
+também o renderizador e a carga do host no início e no fim. Para medir num navegador visível com GPU, basta abrir esse
+navegador com `--remote-debugging-port` e um perfil próprio e apontar a porta.
+
+Release `plus-69ce58e6f071`, Chromium 158 headless com SwiftShader, Jupiter com carga 0,4–0,8:
+
+| | Estudo QA final (6 canais, 4 painéis) | Comparação (10 canais, 7 painéis) |
+|---|---|---|
+| Espera do servidor na reabertura | 308–377 ms | 320–405 ms |
+| Transferência | ~1 ms, 113 KB | ~1 ms, 130 KB |
+| Maior quadro, 1º desenho na página | 81–93 ms (página 20–25, biblioteca 53–62, layout forçado 7–13) | 127–144 ms (página 24–50, biblioteca 75–107) |
+| Maior quadro, 2º desenho na mesma página | 57–67 ms | 68–79 ms |
+| Clique → pintado | 447–512 ms | 547–658 ms |
+
+Conclusões:
+- **Cache:** cache limpo e quente não diferem de forma consistente, então o pico do primeiro desenho não vem de
+  download nem de cache de código. Vem de criar os painéis e os canvas da biblioteca pela primeira vez na página; no
+  segundo desenho eles são reaproveitados (§18.2.1e).
+- **Rasterização:** neste ambiente ela é por software. A parte que resta precisa ser medida num navegador com GPU antes
+  de qualquer troca de motor (S2).
+- **Servidor:** a maior parte do clique → pintado é a reabertura no servidor. O perfil (cProfile) da reabertura da
+  comparação dá ~595 ms em frio e ~290 ms quente; `datasets.load` dos snapshots, a conferência canônica de
+  integridade, ocupa ~450 ms do frio. Dentro dela, `data_eligibility._finite` gasta ~156 ms em `pandas.apply`/`map`
+  por coluna.
+- **Candidata a otimização:** vetorizar essa verificação no serviço canônico (dono: Dados/analytics), com o mesmo
+  resultado nos testes do serviço. Ela não muda nada na interface e fica fora deste incremento.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

@@ -1,5 +1,21 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — primeiro desenho medido e ligação ao roadmap (PR446), 09/12/2026
+
+PR446, **rascunho** com base em `tarefa/mt5-plus-comparacao-estrategias` (pilha #441 → #446). Branch `tarefa/mt5-plus-medicao-roadmap`. Este PR não muda o produto:
+- `scripts/benchmark_plus_quadros.py` mede o primeiro desenho com cache limpo e quente;
+- §18.2.1h registra onde vai o tempo;
+- `PLANO_DE_TRABALHO.md` (uma linha no painel) e `ROADMAP.md` (item 18) ligam as fases do Plus aos donos e gates da tabela §18, sem fila paralela.
+
+Achados:
+- o primeiro desenho numa página nova custa 81–144 ms por quadro (criação de painéis e canvas, rasterizados por software no headless), e o segundo 57–79 ms;
+- o cache não muda o resultado;
+- a maior parte do clique → pintado é a reabertura no servidor (~300–400 ms): `datasets.load` conferindo os snapshots, com ~156 ms em `data_eligibility._finite`. Essa otimização é candidata no serviço canônico (dono Dados/analytics), fora do Plus.
+
+Como reproduzir: veja o cabeçalho de `scripts/benchmark_plus_quadros.py`. Num navegador visível com GPU, abra-o com `--remote-debugging-port` e perfil próprio e aponte a porta.
+
+Próximo incremento elegível: medir no navegador visível com GPU e no Windows físico (exigem o proprietário); no código, fatos persistidos e fontes vinculadas no Analisar (`--stored-feature`, `--links`), seguindo §18.1.8.
+
 ## MT5 Plus — comparação de estratégias no Analisar (PR445), 09/12/2026
 
 PR445, **rascunho** com base em `tarefa/mt5-plus-anotacoes-vista` (PR444 → PR443 → PR442 → PR441 → `master`, todos rascunho). Branch `tarefa/mt5-plus-comparacao-estrategias`. O código está em `22a415d`; a release `plus-69ce58e6f071` foi feita de `69ce58e`, que tem o mesmo código e só difere nos registros. O commit seguinte só registra matriz, §18.2.1g e este handoff. Sem negociação.
