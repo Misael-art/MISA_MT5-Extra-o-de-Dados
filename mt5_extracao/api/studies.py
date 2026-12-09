@@ -131,7 +131,8 @@ def _frozen(db, study_id: str, revision: Optional[int]):
     return row, service.load_report(row["report_json"])
 
 
-def report_html(db, study_id: str, revision: Optional[int] = None, *, protocol_id: str = "", key: str = "") -> dict:
+def report_html(db, study_id: str, revision: Optional[int] = None, *, protocol_id: str = "", key: str = "",
+                execution: Optional[dict] = None) -> dict:
     """"Exportar relatório HTML…" (Tk) / `laboratory report --analysis --out [--evaluation]`: o mesmo renderizador."""
     from mt5_extracao.laboratory import report as renderer
     row, report = _frozen(db, study_id, revision)
@@ -139,7 +140,7 @@ def report_html(db, study_id: str, revision: Optional[int] = None, *, protocol_i
     if protocol_id or key:
         evaluation = protocol_receipt(db, study_id, protocol_id, key, revision)["receipt"]
     try:
-        html = renderer.render(report, evaluation=evaluation)
+        html = renderer.render(report, evaluation=evaluation, execution=execution)
     except ValueError as error:
         raise StudyError("recibo_recusado", str(error))
     return {"html": html, "analysis_id": report["analysis_id"], "revision": row["revision"]}
@@ -200,12 +201,12 @@ def protocol_receipt(db, study_id: str, protocol_id: str, key: str, revision: Op
         raise StudyError("recibo_recusado", str(error))
 
 
-def candle(db, study_id: str, index: int, revision: Optional[int] = None) -> dict:
-    """Aba Candle do Tk / `laboratory candle --analysis --index`: valores, recebimentos e publicação do candle."""
+def candle(db, study_id: str, index: int, revision: Optional[int] = None, *, execution: Optional[dict] = None) -> dict:
+    """Aba Candle do Tk / `laboratory candle --analysis --index [--execution]`: valores, recebimentos e publicação."""
     from mt5_extracao import sdk
     _row, report = _frozen(db, study_id, revision)
     try:
-        return sdk.laboratory_candle(report, index)
+        return sdk.laboratory_candle(report, index, execution=execution)
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error))
 
@@ -339,9 +340,66 @@ def validate_request(body) -> dict:
         as_of = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
     elif not isinstance(as_of, str) or len(as_of) > 40:
         raise StudyError("parametro_invalido", "as_of precisa ser uma data ISO com fuso explícito.")
+    # Snapshot de uma execução gravada (`laboratory analyze --manifest <data_manifest_id do run>`): a análise usa o
+    # snapshot congelado do backtest, sem capturar outro; é o que permite vincular a execução ao candle.
+    run_snapshot = body.get("run_snapshot")
+    if run_snapshot is not None:
+        if not isinstance(run_snapshot, str) or not 0 < len(run_snapshot) <= 200:
+            raise StudyError("parametro_invalido", "run_snapshot precisa ser o run_id de uma execução gravada.")
+        if len(names) > 1 or stored:
+            raise StudyError("parametro_invalido", "O snapshot da execução tem um TF e nenhum fato gravado; retire os TFs "
+                             "adicionais e os fatos gravados para analisá-lo.")
     return {"symbol": symbol, "timeframe": names[0], "timeframes": names, "bars": bars, "features": features,
             "stored_features": stored, "strategy": strategy, "compare": extras, "as_of": as_of,
-            "linked_sources": linked, "timeline_basis": basis if linked else None}
+            "linked_sources": linked, "timeline_basis": basis if linked else None, "run_snapshot": run_snapshot}
+
+
+def _run_snapshot(db, request: dict):
+    """Carrega o snapshot congelado de uma execução; ativo e TF precisam ser os do pedido."""
+    from mt5_extracao.analytics import datasets
+    from mt5_extracao.robots import store
+    runs = store.load_runs(db, run_id=request["run_snapshot"])
+    if len(runs) != 1 or not runs[0].get("data_manifest_id"):
+        raise StudyError("execucao_ausente", "Execução não encontrada ou sem snapshot congelado nesta base.", 404)
+    run = runs[0]
+    if (run["symbol"], run["timeframe"]) != (request["symbol"], request["timeframe"]):
+        raise StudyError("contexto_diferente", f"A execução é de {run['symbol']} {run['timeframe']}; escolha essa série.", 409)
+    try:
+        snapshot = datasets.load(db, run["data_manifest_id"])
+    except ValueError as error:
+        raise StudyError("fonte_removida", f"Snapshot da execução ausente nesta base: {error}", 409)
+    period = snapshot.manifest.get("period") or {}
+    return [snapshot], {"start": period.get("first"), "end": period.get("last"), "requested_bars": None,
+                        "series_rows": period.get("rows"), "reduced": False, "run_id": run["run_id"],
+                        "manifest_id": snapshot.manifest_id, "grid_timeframe": request["timeframe"]}
+
+
+def runs_page(db, *, offset: int = 0) -> list:
+    """"Listar execuções" (Tk): as 50 mais recentes, só metadados; nenhum backtest é executado."""
+    from mt5_extracao.robots import store
+    try:
+        return store.run_index(db, limit=50, offset=offset)
+    except ValueError as error:
+        raise StudyError("parametro_invalido", str(error))
+
+
+def execution_receipt(db, study_id: str, run_id: str, revision: Optional[int] = None) -> dict:
+    """"Vincular execução selecionada" (Tk) / `laboratory execution-link`: recibo observacional, recalculado do run."""
+    from mt5_extracao import sdk
+    _row, report = _frozen(db, study_id, revision)
+    try:
+        return sdk.link_laboratory_execution(db, report, run_id)
+    except ValueError as error:
+        raise StudyError("execucao_recusada", str(error))
+
+
+def execution_summary(receipt: dict) -> dict:
+    """O que a tela precisa do recibo (os eventos por candle vêm no candle)."""
+    events = sum(len(items) for items in receipt["events_by_index"])
+    return {key: receipt[key] for key in ("run_id", "analysis_id", "trajectory_id", "source", "observation_basis",
+                                          "currency", "outside_or_after_cut", "limitations", "receipt_sha256",
+                                          "operational_acceptance", "historical_receipt_proven", "ledger_precision")} | {
+        "events": events, "candles_with_events": [i for i, items in enumerate(receipt["events_by_index"]) if items][:500]}
 
 
 def plan_window(db, request: dict) -> dict:
@@ -395,13 +453,17 @@ def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) ->
             raise Cancelled("Estudo cancelado; snapshots já confirmados ficam no store para reuso.")
 
     stage("planejando")
-    window = plan_window(db, request)
-    guard()
-    stage("congelando")
     stored = [tuple(pair) for pair in request.get("stored_features") or ()]
-    snapshots = service.capture_selection(db, symbol=request["symbol"],
-                                          timeframes_selected=request.get("timeframes") or [request["timeframe"]],
-                                          start=window["start"], end=window["end"], stored_features=stored, guard=guard)
+    if request.get("run_snapshot"):
+        stage("congelando")
+        snapshots, window = _run_snapshot(db, request)
+    else:
+        window = plan_window(db, request)
+        guard()
+        stage("congelando")
+        snapshots = service.capture_selection(db, symbol=request["symbol"],
+                                              timeframes_selected=request.get("timeframes") or [request["timeframe"]],
+                                              start=window["start"], end=window["end"], stored_features=stored, guard=guard)
     guard()
     stage("calculando")
     strategy = request.get("strategy") or {}

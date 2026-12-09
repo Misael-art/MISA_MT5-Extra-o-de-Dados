@@ -1066,13 +1066,13 @@
    "target": "execution-link",
    "function": "add_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.execution.link (sdk.link_laboratory_execution)",
+   "route": "GET /api/studies/{id}/execution?run= · GET …/execution.json?run= · candle/report.html ?run=",
+   "mt5_plus_now": "Laboratório › Analisar › Candle › Vincular execução selecionada",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a794ea45b920 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless; backtest real do motor python:ema_atr em QAWIN M5 com 3 trades e 13 observações). Recusado antes de salvar; vinculado: 13 observações em 10 candles, candle #399 com entrada, marcação e capital gravado (BRL); recibo igual a `laboratory execution-link --out`, candle igual a `candle --execution`, HTML byte a byte igual a `report --execution` (908447 bytes); após relançar a API, mesmo recibo. Outro ativo recusado (execucao_recusada). Teste: test_run_snapshot_and_execution_link_follow_the_sdk.",
+   "notes": "Mesmo recibo; o Analisar o recalcula do run em vez de ler o arquivo."
   },
   {
    "id": "cli:laboratory freeze",
@@ -4458,13 +4458,13 @@
    "target": "lambda→page_events",
    "function": "_candle",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "relatório congelado (receipt_events dos canais vinculados)",
+   "route": "— (dados do relatório aberto)",
+   "mt5_plus_now": "Laboratório › Analisar › Candle › Cronologia das fontes › Recibos →",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a794ea45b920 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless; backtest real do motor python:ema_atr em QAWIN M5 com 3 trades e 13 observações). Fonte MACRO:QA vinculada: 400 recibos em 8 páginas de 50; avanço da página 1 para a 2.",
+   "notes": "Recibo observacional: fills/SL/TP ausentes não são inferidos; sem aceite operacional."
   },
   {
    "id": "tk:ui/laboratory_links:_candle:lambda→page_events:← Recibos",
@@ -4474,13 +4474,13 @@
    "target": "lambda→page_events",
    "function": "_candle",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "relatório congelado (receipt_events dos canais vinculados)",
+   "route": "— (dados do relatório aberto)",
+   "mt5_plus_now": "Laboratório › Analisar › Candle › Cronologia das fontes › ← Recibos",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a794ea45b920 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless; backtest real do motor python:ema_atr em QAWIN M5 com 3 trades e 13 observações). Volta da página 2 para a 1; o candle do recibo abre ao clicar (índice 11).",
+   "notes": "Recibo observacional: fills/SL/TP ausentes não são inferidos; sem aceite operacional."
   },
   {
    "id": "tk:ui/laboratory_links:_candle:link_execution:Vincular execução selecionada",
@@ -4490,13 +4490,13 @@
    "target": "link_execution",
    "function": "_candle",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.execution.link (sdk.link_laboratory_execution)",
+   "route": "GET /api/studies/{id}/execution?run= · GET …/execution.json?run= · candle/report.html ?run=",
+   "mt5_plus_now": "Laboratório › Analisar › Candle › Vincular execução selecionada",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a794ea45b920 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless; backtest real do motor python:ema_atr em QAWIN M5 com 3 trades e 13 observações). Recusado antes de salvar; vinculado: 13 observações em 10 candles, candle #399 com entrada, marcação e capital gravado (BRL); recibo igual a `laboratory execution-link --out`, candle igual a `candle --execution`, HTML byte a byte igual a `report --execution` (908447 bytes); após relançar a API, mesmo recibo. Outro ativo recusado (execucao_recusada). Teste: test_run_snapshot_and_execution_link_follow_the_sdk.",
+   "notes": "Recibo observacional: fills/SL/TP ausentes não são inferidos; sem aceite operacional."
   },
   {
    "id": "tk:ui/laboratory_links:_candle:list_executions:Listar execuções",
@@ -4506,13 +4506,13 @@
    "target": "list_executions",
    "function": "_candle",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "robots.store.run_index",
+   "route": "GET /api/studies/runs",
+   "mt5_plus_now": "Laboratório › Analisar › Candle › Listar execuções",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-a794ea45b920 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless; backtest real do motor python:ema_atr em QAWIN M5 com 3 trades e 13 observações). Execução listada com robô, ativo, TF, data e id; 'Analisar o snapshot desta execução' analisou o snapshot congelado do run, byte a byte igual a `laboratory analyze --manifest <data_manifest_id> … --links`.",
+   "notes": "Recibo observacional: fills/SL/TP ausentes não são inferidos; sem aceite operacional."
   },
   {
    "id": "tk:ui/laboratory_links:_candle:show_candle:Inspecionar",
