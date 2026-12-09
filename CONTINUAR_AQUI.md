@@ -13,7 +13,7 @@ O que funciona em Laboratório › **Compor**:
 
 `native_adapter_profile` agora mora em `composition/profiles.py`, e `export_preset` delega a `export_package`: uma fonte para Tk e API.
 
-Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-706019dcff20` (retornos `plus-a794ea45b920` e anteriores). A lista vem do `[ROBOTS] library_dirs` da sua configuração e só abre Experts numa revisão HADOUKEN aprovada.
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-38f886fea71b` (retornos `plus-706019dcff20`, `plus-a794ea45b920` e anteriores). A lista vem do `[ROBOTS] library_dirs` da sua configuração e só abre Experts numa revisão HADOUKEN aprovada.
 
 **Atenção:** o checkout compartilhado do HADOUKEN (`1146fdc`) não corresponde a nenhuma revisão aprovada. O QA usou `51358a16` (S09 2.13) extraído por `git archive`.
 
@@ -23,6 +23,13 @@ Evidência:
 - Benchmark na mesma release.
 
 Matriz: 44/548 verdes.
+
+CI do Windows (falha preexistente, corrigida neste lote):
+- `test_ui_macro_capture::test_macro_periods_are_drawn_as_category_bands_not_numeric_signals` falhava com `MemoryError` (teto fixo de 1024 MiB de RSS) já no `master` `eff10e3`.
+- Causa: análises vinculadas usavam teto fixo de memória do processo, que um processo de teste já carregado ultrapassa antes de começar.
+- Correção `4c98872` (PR448): `producer_jobs.process_memory_budget_mb()` (RSS atual + 256 MiB, entre 1 e 8 GiB) em macro, vínculos, séries do Laboratório, estudos do Plus e `protocol_evaluate`. Regressão com RSS de 1,5 GiB em `test_linked_sources_freeze_and_reproduce_like_cli_links`.
+- Propagada por merges: PR449 `a48d2f0`, PR450 `e0aabf7`/`5b7d316`, PR451 `97f5973`, PR452 `38f886f`; 100 testes focados no topo. Checks dos novos SHAs aguardam a execução do CI.
+- Local, `test_ui_laboratory_series::test_chart_maximize_restore…` (710 × 750) falha também na base `312ea34` sem mudanças: geometria do gerenciador de janelas deste host; passa no CI.
 
 Pendências do Compor:
 - editar campos por perfil (lotes, parciais, temporal, sessão, cooldown);
