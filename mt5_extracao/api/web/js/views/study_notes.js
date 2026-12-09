@@ -203,16 +203,18 @@ export function createNotes({ chartBox }) {
     suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
     if (moved && it) changed(`${KIND[it.kind]} #${it.id} ${edge ? "redimensionada" : "movida"}`);
   }
-  // Cursor de mover/redimensionar sobre anotações (uma verificação por quadro).
-  let hoverFrame = 0, hoverPoint = null;
+  // Cursor de mover/redimensionar sobre anotações (uma verificação por quadro). Com botão pressionado o gráfico
+  // está sendo arrastado: o teste mediria a camada recém-movida (layout forçado a cada quadro) sem servir para nada.
+  let hoverFrame = 0, hoverPoint = null, cursor = "";
   function onHover(event) {
-    if (!study || drag || mode) return;
+    if (!study || drag || mode || event.buttons) return;
     hoverPoint = local(event);
     if (hoverFrame) return;
     hoverFrame = requestAnimationFrame(() => {
       hoverFrame = 0;
       const hit = study && chart && inPrice(hoverPoint) ? hitTest(hoverPoint) : null;
-      chartBox.style.cursor = !hit ? "" : hit.edge ? "ew-resize" : "move";
+      const next = !hit ? "" : hit.edge ? "ew-resize" : "move";
+      if (next !== cursor) { cursor = next; chartBox.style.cursor = next; }
     });
   }
 
@@ -264,7 +266,8 @@ export function createNotes({ chartBox }) {
   }
 
   // --- desenho -----------------------------------------------------------------------------------------------
-  // Incremental: é chamado a cada quadro de arrasto e de pan. Só muda o que mudou — opções de série e de linha de
+  // Posição por transform (sem layout) e linhas/regiões em camada própria do compositor: no pan a região
+  // translúcida da altura do gráfico era repintada a cada quadro. Incremental: é chamado a cada quadro de arrasto e de pan. Só muda o que mudou — opções de série e de linha de
   // preço pedem um redesenho inteiro do gráfico, e ler variável CSS depois de mexer no DOM força recálculo de estilo.
   function clearDrawing() {
     if (candles) for (const { line } of priceLines.values()) { try { candles.removePriceLine(line); } catch { /* série removida */ } }
@@ -293,18 +296,22 @@ export function createNotes({ chartBox }) {
         const x = xCoordinate(it.x);
         const el = node(it.id, "note-vline" + mark);
         el.hidden = x === null; el.title = it.text || `#${it.id}`;
-        if (x !== null) el.style.left = `${x}px`;
+        if (x !== null) el.style.transform = `translateX(${x}px)`;
       } else if (it.kind === "region") {
         const a = xCoordinate(it.x0), b = xCoordinate(it.x1);
         const el = node(it.id, "note-region" + mark);
         el.hidden = a === null || b === null;
-        if (!el.hidden) { el.style.left = `${Math.min(a, b)}px`; el.style.width = `${Math.max(1, Math.abs(b - a))}px`; }
+        if (!el.hidden) {
+          const width = `${Math.max(1, Math.abs(b - a))}px`;
+          el.style.transform = `translateX(${Math.min(a, b)}px)`;
+          if (el.style.width !== width) el.style.width = width;
+        }
         if (it.text) { if (!el.firstChild) el.append(h("span")); setText(el.firstChild, it.text); } else if (el.firstChild) el.replaceChildren();
       } else {
         const x = xCoordinate(it.x), y = candles.priceToCoordinate(it.y);
         const el = node(it.id, "note-text" + mark);
         el.hidden = x === null || y === null;
-        if (!el.hidden) { el.style.left = `${x}px`; el.style.top = `${y}px`; }
+        if (!el.hidden) el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -120%)`;
         setText(el, it.text);
       }
     }
@@ -470,7 +477,7 @@ export function createNotes({ chartBox }) {
       for (const off of unsubscribe) { try { off(); } catch { /* gráfico já removido */ } }
       unsubscribe = [];
       window.removeEventListener("mousemove", onMove);
-      drag = null; chartBox.style.cursor = "";
+      drag = null; cursor = ""; chartBox.style.cursor = "";
       clearDrawing(); study = null; owner = null; series = new Map(); selected = null;
       cells.clear(); renderList();
       enabled(false, reason);
