@@ -126,11 +126,7 @@ tbody tr:hover { background: var(--select); }
 .cal-day .d { font-size: 11px; color: var(--muted); }
 .cal-day .v { font-weight: 650; font-variant-numeric: tabular-nums; font-size: 13px; }
 .cal-day .n { font-size: 11px; color: var(--ink2); }
-.cal-day.pos { background: color-mix(in srgb, var(--good) 12%, var(--surface)); }
-.cal-day.neg { background: color-mix(in srgb, var(--bad) 10%, var(--surface)); }
-.cal-day.zero { background: var(--surface); }
 .cal-day.out { visibility: hidden; }
-.months { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
 
 /* entrada */
 body.entry { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
@@ -193,3 +189,14 @@ label.check { display: inline-flex; align-items: center; gap: 6px; white-space: 
 .contrib-row .num { text-align: right; font-variant-numeric: tabular-nums; }
 .ranking:fullscreen { overflow: auto; padding: var(--gap-lg); background: var(--surface); }
 .ranking:fullscreen .table-wrap { max-height: none; }
+/* Calendário: visão anual dia a dia e o dia aberto. A cor vem inline (escala divergente); o valor vai escrito. */
+.cal-day.open, .cal-mini.open { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cal-year { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: var(--gap-sm); }
+.cal-month h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: var(--fs-small); }
+.cal-month h3 .right { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cal-mini-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.cal-mini-grid .dow { color: var(--muted); font-size: 10px; text-align: center; }
+.cal-mini { min-height: 26px; border: 1px solid var(--grid); border-radius: 4px; font-size: 10px; line-height: 1.1; padding: 2px;
+  display: flex; align-items: center; justify-content: center; color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; }
+.cal-mini.has { color: var(--ink); font-weight: 600; cursor: pointer; min-height: 26px; }
+.cal-mini.out { visibility: hidden; }

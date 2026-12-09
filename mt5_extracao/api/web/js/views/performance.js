@@ -36,15 +36,15 @@ export function syncButton(after) {
 }
 
 const pfText = (r) => (r.profit_factor === null || r.profit_factor === undefined ? PF_STATUS[r.profit_factor_status] || "—" : fmt.num(r.profit_factor));
-const duration = (s) => {
+export const duration = (s) => {
   if (s === null || s === undefined) return "—";
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
   return d ? `${d}d ${hh}h${String(mm).padStart(2, "0")}` : hh ? `${hh}h${String(mm).padStart(2, "0")}` : mm ? `${mm}min${ss ? ` ${ss}s` : ""}` : `${ss}s`;
 };
-const magicLabel = (m) => (m === 0 ? "Manual (magic 0)" : `Magic ${m}`);
+export const magicLabel = (m) => (m === 0 ? "Manual (magic 0)" : `Magic ${m}`);
 
 // Multisseleção num menu: marcar, "Todos" (= sem filtro) e "Limpar".
-function multiPicker(label, onChange) {
+export function multiPicker(label, onChange) {
   let items = [];
   const chosen = new Set();
   const summary = h("summary", { class: "btn" });
