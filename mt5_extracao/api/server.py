@@ -418,6 +418,46 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return Response(data["text"], media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
+    @app.get("/api/studies/{study_id}/crossings")
+    async def study_crossings(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            return await run_in_threadpool(studies_mod.crossings, db, study_id, revision)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
+    @app.get("/api/studies/{study_id}/report.html")
+    def study_report_html(study_id: str, revision: Optional[int] = Query(None, ge=1)):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            data = studies_mod.report_html(db, study_id, revision)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        name = f"cruzamentos-{data['analysis_id'][:12]}.html"
+        return Response(data["html"], media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.post("/api/studies/link-snapshot")
+    async def study_link_snapshot(request: Request):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        text = body.get("snapshot") if isinstance(body, dict) else None
+        try:
+            result = await run_in_threadpool(studies_mod.import_link_snapshot, db, text)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("estudo", f"Snapshot {result['manifest_id'][:12]} importado para vínculo ({result['symbol']} {result['timeframe']}).")
+        return result
+
     @app.post("/api/studies/{study_id}/verify")
     async def study_verify(study_id: str, revision: Optional[int] = Query(None, ge=1)):
         db = ctx.db

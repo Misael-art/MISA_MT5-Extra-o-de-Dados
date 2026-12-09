@@ -64,6 +64,16 @@ export function renderStudy(container) {
   const linkChosen = h("div", { "aria-label": "Fontes vinculadas ao ativo" });
   const linkStatus = h("p", { class: "hint muted", role: "status" });
   const comparisonBox = h("div");
+  const pairsButton = h("button", { disabled: true, onclick: () => calculatePairs(), title: "Todos os pares da análise gravada, por defasagem, como laboratory crossings; sem ranking do melhor efeito" }, "Calcular todos os pares da análise");
+  const pairsLag = h("select", { "aria-label": "Defasagem dos pares", disabled: true, onchange: () => { pairsPage = 0; showPairs(); } });
+  const pairsHtml = h("a", { class: "btn", hidden: true, download: "", title: "Relatório portátil (laboratory report), sem rede" }, "Exportar relatório HTML");
+  const pairsStatus = h("span", { class: "hint muted", role: "status" });
+  const pairsTable = h("div");
+  const pairsWindows = h("div");
+  const pairsBox = h("section", { class: "section", "aria-label": "Pares da análise" }, h("h3", {}, "Pares da análise"),
+    h("p", { class: "hint muted" }, "Correlação de Spearman entre todos os canais, na mesma defasagem; mesma observação não é independente e correlação não indica causa do preço. — não é zero: veja o motivo."),
+    h("div", { class: "toolbar" }, pairsButton, h("label", { class: "chip" }, "Defasagem", pairsLag), pairsHtml, pairsStatus), pairsTable, pairsWindows);
+  const snapshotInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Snapshot de fonte para vincular", onchange: () => importSnapshot() });
   const fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de análise do Laboratório" });
   const importButton = h("button", { onclick: () => fileInput.click(), title: "Reabre um JSON exportado pelo MT5 Extração, pela CLI (analyze --out) ou por esta tela; a identidade é conferida, nada é recalculado" }, "Abrir análise…");
   const chartBox = h("div", { class: "chart-box", role: "img", "aria-label": "Gráfico do estudo" });
@@ -97,11 +107,12 @@ export function renderStudy(container) {
           card("Fontes vinculadas", h("p", { class: "hint muted" }, "Vínculo explícito de séries armazenadas (outro objeto, tema ou fonte) ao ativo, como em Fontes, candle e relatório… do MT5 Extração e laboratory analyze --links. Buscar não coleta nada; Calcular congela as fontes. Nenhuma relação econômica é inferida pelo nome."),
             linkQuery, linkResults,
             h("label", { class: "chip section" }, "Descrição", linkRelation), h("label", { class: "chip section" }, "Perspectiva", linkBasis),
-            h("div", { class: "toolbar section" }, h("button", { onclick: () => addLinks() }, "Vincular selecionadas ao ativo")),
+            h("div", { class: "toolbar section" }, h("button", { onclick: () => addLinks() }, "Vincular selecionadas ao ativo"),
+              h("button", { onclick: () => snapshotInput.click(), title: "Snapshot exportado (pacote íntegro) de outra base; entra no store e é vinculado congelado" }, "Importar e vincular snapshot…"), snapshotInput),
             linkStatus, linkChosen))),
       banner,
       h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink, importButton, fileInput),
-      verifyBox, identity, comparisonBox, channelsBox, notes.element, revisionsBox),
+      verifyBox, identity, comparisonBox, pairsBox, channelsBox, notes.element, revisionsBox),
     h("section", { class: "card section", "aria-label": "Estudos salvos" }, h("h2", {}, "Estudos salvos nesta base"), savedBox));
 
   let inventory = [];
@@ -237,6 +248,77 @@ export function renderStudy(container) {
   }
   linkQuery.addEventListener("change", () => searchLinks());
   linkBasis.addEventListener("change", () => { saveLinks(); linkStatus.textContent = "Perspectiva alterada para o próximo cálculo; o relatório aberto continua congelado."; });
+
+  // --- pares da análise (laboratory crossings) e snapshot importado para vínculo ----------------------------
+  let pairsResult = null, pairsFor = null, pairsPage = 0, pairsBusy = false, pairsRows = [];
+  function resetPairs(note) {
+    pairsResult = null; pairsFor = null; pairsPage = 0; clear(pairsLag); pairsLag.disabled = true; clear(pairsTable); clear(pairsWindows);
+    pairsStatus.textContent = note || "";
+    setButtons();
+  }
+  async function calculatePairs() {
+    if (!opened || !opened.report) return;
+    const target = `${opened.study_id}|${opened.revision}`;
+    pairsBusy = true; setButtons(); pairsStatus.textContent = "Calculando os pares da seleção…";
+    try {
+      const result = await api(`/api/studies/${encodeURIComponent(opened.study_id)}/crossings?revision=${opened.revision}`);
+      if (!opened || `${opened.study_id}|${opened.revision}` !== target) return;        // outro estudo aberto nesse meio-tempo
+      pairsResult = result; pairsFor = target; pairsPage = 0;
+      clear(pairsLag, result.matrices.map((m) => h("option", { value: String(m.lag_bars) }, `${m.lag_bars} barra(s)`)));
+      pairsLag.disabled = false; showPairs();
+    } catch (error) { pairsStatus.textContent = `Cruzamentos indisponíveis: ${error.message}`; }
+    finally { pairsBusy = false; setButtons(); }
+  }
+  function showPairs() {
+    if (!pairsResult) return;
+    const lag = Number(pairsLag.value || 0);
+    const matrix = pairsResult.matrices.find((m) => m.lag_bars === lag);
+    const names = new Map(matrix.channels.map((c) => [c.id, c.name.includes(` ${c.timeframe} `) ? c.name : `${c.name} · ${c.timeframe}`]));
+    const rows = matrix.cells.flat();
+    pairsPage = Math.max(0, Math.min(pairsPage, Math.max(0, Math.ceil(rows.length / 100) - 1)));
+    pairsRows = rows.slice(pairsPage * 100, (pairsPage + 1) * 100);
+    const pages = Math.max(1, Math.ceil(rows.length / 100));
+    clear(pairsTable, h("div", { class: "toolbar" },
+        h("button", { disabled: pairsPage === 0, onclick: () => { pairsPage -= 1; showPairs(); } }, "← Pares"),
+        h("button", { disabled: pairsPage + 1 >= pages, onclick: () => { pairsPage += 1; showPairs(); } }, "Pares →"),
+        h("span", { class: "hint muted" }, `${rows.length} pares · página ${pairsPage + 1} de ${pages} · defasagem ${lag}`)),
+      table([
+        { label: "Preditor / TF", value: (r) => names.get(r.left) || r.left }, { label: "Resposta / TF", value: (r) => names.get(r.right) || r.right },
+        { label: "Spearman", num: true, value: (r) => fmt.num(r.effect, 3) }, { label: "Pares", num: true, value: (r) => fmt.int(r.n_pairs) },
+        { label: "Estado / motivo", wrap: true, value: (r) => r.reason_text || r.reason || "Exploratória" },
+        { label: "", value: (r) => h("button", { class: "link", "aria-label": `Estabilidade de ${names.get(r.left)} × ${names.get(r.right)}`, onclick: () => showWindows(r, lag, names) }, "Estabilidade") },
+      ], pairsRows));
+    clear(pairsWindows);
+    pairsStatus.textContent = `Pares de ${pairsResult.study_id} r${pairsResult.revision} · método ${pairsResult.method}.`;
+  }
+  function showWindows(row, lag, names) {
+    const timeline = pairsResult.timelines.find((t) => t.left === row.left && t.right === row.right && t.lag_bars === lag);
+    if (!timeline) { clear(pairsWindows, h("p", { class: "muted" }, row.reason_text || row.reason || "Sem estabilidade elegível neste par.")); return; }
+    clear(pairsWindows, h("h3", { class: "section" }, `Estabilidade em blocos cronológicos · ${names.get(row.left)} × ${names.get(row.right)}`), table([
+      { label: "Início UTC", value: (w) => w.start }, { label: "Fim UTC", value: (w) => w.end },
+      { label: "Spearman", num: true, value: (w) => fmt.num(w.value, 3) }, { label: "Pares", num: true, value: (w) => fmt.int(w.n_pairs) },
+      { label: "Motivo", value: (w) => w.reason || "Exploratória" },
+    ], timeline.windows));
+  }
+  async function importSnapshot() {
+    const file = snapshotInput.files && snapshotInput.files[0];
+    snapshotInput.value = "";
+    if (!file) return;
+    const row = current();
+    if (!row) { linkStatus.textContent = "Escolha a série do ativo antes de vincular."; return; }
+    if (links.length && linkTarget !== row.symbol) { linkStatus.textContent = `Os vínculos pertencem a ${linkTarget}; retire-os antes de mudar a associação.`; return; }
+    const relationship = linkRelation.value.trim();
+    if (!relationship) { linkStatus.textContent = "Descreva o vínculo antes de importar."; return; }
+    if (file.size > 64 * 1024 * 1024) { linkStatus.textContent = "Snapshot excede 64 MiB; exporte uma janela menor antes de importar."; return; }
+    linkStatus.textContent = "Importando snapshot existente; nada é coletado nem classificado…";
+    try {
+      const result = await api("/api/studies/link-snapshot", { method: "POST", body: { snapshot: await file.text() } });
+      const item = { manifest_id: result.manifest_id, features: result.features, relationship };
+      if (!links.find((l) => JSON.stringify(l) === JSON.stringify(item))) links.push(item);
+      linkTarget = row.symbol; saveLinks(); renderLinks();
+      linkStatus.textContent = `Snapshot ${result.symbol} ${result.timeframe} (${result.manifest_id.slice(0, 12)}) importado e vinculado a ${row.symbol}. Use Calcular estudo para incluir no relatório.`;
+    } catch (error) { linkStatus.textContent = `Snapshot não vinculado: ${error.message}`; }
+  }
 
   function renderStored() {
     if (!storedCatalog.length) { clear(storedList, h("p", { class: "muted" }, "Nenhuma versão gravada nesta base.")); return; }
@@ -498,6 +580,11 @@ export function renderStudy(container) {
     reviseButton.disabled = running || !lastJob || !opened || !opened.study_id;
     verifyButton.disabled = running || !opened || !opened.report;
     exportLink.hidden = !opened || !opened.report;
+    // Pares e relatório HTML valem para o estudo gravado que está desenhado, não para um resultado novo não salvo.
+    const showingOpened = Boolean(opened && opened.report && chartBox.dataset.loaded === `study|${opened.report.analysis_id}`);
+    pairsButton.disabled = running || !showingOpened || pairsBusy;
+    pairsHtml.hidden = !showingOpened;
+    if (opened && opened.report) pairsHtml.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.html?revision=${opened.revision}`;
     if (opened && opened.report) exportLink.href = `/api/studies/${encodeURIComponent(opened.study_id)}/report.json?revision=${opened.revision}`;
   }
 
@@ -557,6 +644,7 @@ export function renderStudy(container) {
       clear(verifyBox); clear(revisionsBox);
       notes.detach("Resultado não salvo: salve o estudo para anotar (as anotações pertencem à revisão gravada).");
       renderResult(full.report, { window: full.window });
+      resetPairs("Pares valem para a análise gravada: salve o resultado para calcular.");
       setButtons();
     } catch (error) {
       if (mine !== seq) return;
@@ -591,6 +679,7 @@ export function renderStudy(container) {
       if (mine !== seq) return;
       localStorage.setItem(OPEN, JSON.stringify({ study_id: data.study_id, revision: data.revision }));
       opened = { study_id: data.study_id, revision: data.revision, report: data.report };
+      if (pairsFor !== `${data.study_id}|${data.revision}`) resetPairs();
       lastJob = null;                          // um resultado não salvo de outra seleção não vira revisão deste estudo
       const [kind, text] = STATUS[data.status] || ["", data.status];
       clear(banner, h("div", { class: `notice ${kind}`, role: "status", dataset: { status: data.status } },

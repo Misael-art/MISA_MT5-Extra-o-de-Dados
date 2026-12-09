@@ -999,9 +999,18 @@ def export_snapshot(db, manifest_id, destination):
 
 def import_snapshot(db, source):
     try:
-        bundle = json.loads(Path(source).read_text(encoding="utf-8"))
+        text = Path(source).read_text(encoding="utf-8")
+    except (ValueError, OSError) as error:
+        raise ValueError("Arquivo sem integridade; confira o pacote de dados antes de importar.") from error
+    return import_snapshot_text(db, text)
+
+
+def import_snapshot_text(db, text):
+    """Mesmo contrato de import_snapshot para o conteúdo já lido (ex.: arquivo enviado pela interface)."""
+    try:
+        bundle = json.loads(text)
         snapshot = _validated(bundle)
-    except (ValueError, TypeError, OSError) as error:
+    except (ValueError, TypeError) as error:
         raise ValueError("Arquivo sem integridade; confira o pacote de dados antes de importar.") from error
     _persist(db, bundle)
     return snapshot
