@@ -184,20 +184,24 @@ def export_manual(db,robot,preset_id,directory,*,revision=None,test_context=None
     return export_preset(db,robot,preset_id,directory,revision=revision,test_context=test_context)
 
 
-def export_preset(db,robot,preset_id,directory,*,revision=None,test_context=None):
+def export_package(db,robot,preset_id,*,revision=None,test_context=None):
+    """Pacote executável (.set + manifesto) de um Default/Manual nomeado, sem gravar arquivo."""
     record=store.get_preset(db,preset_id,revision)
     if record is None:
         raise ValueError("Preset/revisão não encontrado; reabra o snapshot antes de exportar.")
     if record.identity.category=="Manual":
-        package=get_manual(db,preset_id,record.identity.revision).package(robot,test_context,canonical_filename=True)
-    elif record.identity.category=="Default":
+        return get_manual(db,preset_id,record.identity.revision).package(robot,test_context,canonical_filename=True)
+    if record.identity.category=="Default":
         original=record.package(robot)
         context=test_context
         if context is None and original.manifest["test_context"] is not None:
             context=TestContext(**original.manifest["test_context"])
-        package=compile_package(record.composition,robot,record.identity,context,canonical_filename=True)
-    else:
-        raise ValueError("Rascunho sem Default/Manual nomeado não gera arquivo executável.")
+        return compile_package(record.composition,robot,record.identity,context,canonical_filename=True)
+    raise ValueError("Rascunho sem Default/Manual nomeado não gera arquivo executável.")
+
+
+def export_preset(db,robot,preset_id,directory,*,revision=None,test_context=None):
+    package=export_package(db,robot,preset_id,revision=revision,test_context=test_context)
     base=Path(directory).expanduser().resolve()
     folder=base/package.execution_hash[:16]
     if folder.is_symlink():

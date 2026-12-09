@@ -267,6 +267,52 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except ValueError as error:                    # QueryError do catálogo canônico
             return {"available": False, "message": str(error), "items": [], "total": 0}
 
+    # --- Compor: presets Default/Manual (mesmos serviços do percurso de presets do Tk) -----------------------
+    from . import presets as presets_mod
+
+    def _preset_call(function, *args, **kwargs):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        try:
+            return function(ctx.config, db, *args, **kwargs)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
+    @app.get("/api/presets/robots")
+    def preset_robots():
+        return _preset_call(lambda config, db: {"items": presets_mod.robots(config, db)})
+
+    @app.post("/api/presets/open")
+    async def preset_open(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        return await run_in_threadpool(_preset_call, presets_mod.open_presets, str(body.get("robot", "")),
+                                       body.get("symbol"), body.get("timeframe"))
+
+    @app.get("/api/presets/compare")
+    def preset_compare(robot: str = Query(..., max_length=200), a: str = Query(..., max_length=64),
+                       b: str = Query(..., max_length=64), ra: Optional[int] = Query(None, ge=1),
+                       rb: Optional[int] = Query(None, ge=1)):
+        return _preset_call(presets_mod.compare, robot, (a, ra), (b, rb))
+
+    @app.get("/api/presets/{preset_id}/package.zip")
+    def preset_package(preset_id: str, robot: str = Query(..., max_length=200), revision: Optional[int] = Query(None, ge=1),
+                       start: str = Query("", max_length=10), end: str = Query("", max_length=10),
+                       deposit: Optional[float] = Query(None)):
+        result = _preset_call(presets_mod.package_zip, robot, preset_id, revision, start=start, end=end, deposit=deposit)
+        if not isinstance(result, dict):
+            return result
+        return Response(result["bytes"], media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{result["filename"]}"'})
+
+    @app.get("/api/presets/{preset_id}")
+    def preset_detail(preset_id: str, robot: str = Query(..., max_length=200), revision: Optional[int] = Query(None, ge=1)):
+        return _preset_call(presets_mod.detail, robot, preset_id, revision)
+
     @app.get("/api/studies/runs")
     def study_runs(offset: int = Query(0, ge=0, le=10000000)):
         db = ctx.db

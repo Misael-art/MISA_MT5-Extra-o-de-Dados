@@ -532,6 +532,58 @@ def test_run_snapshot_and_execution_link_follow_the_sdk(env, monkeypatch):
                                                   "features": features, "run_snapshot": runs[0]["run_id"]}).status_code == 422
 
 
+def test_compose_presets_open_detail_compare_and_package_like_the_tk(env, monkeypatch, tmp_path):
+    """Compor: Default do perfil efetivo, Manual, comparação antes de aplicar e o pacote de "Exportar pacote"."""
+    import io, zipfile
+    from mt5_extracao.composition import native
+    from mt5_extracao.presets import manual
+    from mt5_extracao.presets.compiler import TestContext
+    from mt5_extracao.robots import catalog, mql
+    client, ctx = env()
+    source = tmp_path / "HDK_S09_Referencia.mq5"
+    source.write_text("// fonte pública fake para teste\n")
+    robot = catalog.Robot(native.ROBOT_KEY, catalog.MQL5, "S09", version=native.ROBOT_VERSION, path=str(source),
+                          files=[str(source)], inputs=[mql.MqlInput(n, k, "0") for n, k in native.INPUT_TYPES.items()])
+    monkeypatch.setattr(native, "APPROVED_FINGERPRINT", catalog.fingerprint(robot))
+    from mt5_extracao.api import presets as presets_mod
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None: [robot])
+    monkeypatch.setattr(presets_mod, "CATALOG_SECONDS", 0)       # o teste troca o catálogo entre chamadas
+    listed = client.get("/api/presets/robots").json()["items"]
+    assert listed == [{"key": robot.key, "name": "S09", "version": robot.version, "eligible": True, "reason": None,
+                       "profile_level": 1, "hadouken_revision": native.HADOUKEN_REVISION, "fingerprint": catalog.fingerprint(robot)}]
+    opened = client.post("/api/presets/open", json={"robot": robot.key, "symbol": "X", "timeframe": "M5"}).json()
+    assert [i["category"] for i in opened["items"]] == ["Default"] and opened["items"][0]["source_compatible"]
+    default = opened["items"][0]
+    changed = native.default_composition(robot, symbol="X", timeframe="M5").to_dict()
+    changed["strategy"]["params"]["fast"] = 12
+    from mt5_extracao.composition import Composition
+    made = manual.save_as_manual(ctx.db, robot, default["preset_id"], "Rápido", composition=Composition(changed))
+    again = client.post("/api/presets/open", json={"robot": robot.key, "symbol": "X", "timeframe": "M5"}).json()
+    assert [i["category"] for i in again["items"]] == ["Default", "Manual"]
+    detail = client.get(f"/api/presets/{default['preset_id']}", params={"robot": robot.key}).json()
+    assert detail["composition"]["strategy"]["params"]["fast"] == 20 and "InpFastPeriod" in detail["set_text"]
+    diff = client.get("/api/presets/compare", params={"robot": robot.key, "a": default["preset_id"],
+                                                      "b": made.identity.id}).json()
+    paths = {row["path"]: (row["left"], row["right"]) for row in diff["differences"]}
+    assert not diff["same_configuration"] and paths["strategy.params.fast"] == (20, 12)
+    assert paths["InpFastPeriod"] == ("20", "12")
+    # Pacote: os mesmos bytes que "Exportar pacote" grava em pasta (manual.export_preset).
+    params = {"robot": robot.key, "revision": made.identity.revision, "start": "2025-01-01", "end": "2025-02-01", "deposit": 10000}
+    zipped = client.get(f"/api/presets/{made.identity.id}/package.zip", params=params)
+    assert zipped.status_code == 200 and "attachment" in zipped.headers["content-disposition"]
+    written = manual.export_preset(ctx.db, robot, made.identity.id, tmp_path / "pacotes", revision=made.identity.revision,
+                                   test_context=TestContext("2025-01-01", "2025-02-01", deposit=10000.0, model="0"))
+    archive = zipfile.ZipFile(io.BytesIO(zipped.content))
+    names = {name.rsplit("/", 1)[-1]: archive.read(name) for name in archive.namelist()}
+    assert names[written["set_path"].name] == written["set_path"].read_bytes()
+    assert names[written["manifest_path"].name] == written["manifest_path"].read_bytes()
+    assert client.get(f"/api/presets/{made.identity.id}/package.zip", params=dict(params, deposit=-1)).status_code == 422
+    assert client.get("/api/presets/nao-existe", params={"robot": robot.key}).status_code == 404
+    assert client.get("/api/presets/robots").status_code == 200
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None: [])
+    assert client.post("/api/presets/open", json={"robot": robot.key, "symbol": "X", "timeframe": "M5"}).status_code == 404
+
+
 def test_comparison_job_can_be_cancelled(env, monkeypatch):
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     client, _ = env()
