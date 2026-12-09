@@ -195,7 +195,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def _job_registries():
         # Criados mais abaixo (Analisar, Validar, Campanhas); lidos na hora do pedido.
         return {"estudo": app.state.study_jobs, "validacao": app.state.validation_jobs,
-                "campanha": app.state.campaign_runs, "lote": app.state.backtest_batches}
+                "campanha": app.state.campaign_runs, "lote": app.state.backtest_batches,
+                "bateria": app.state.base_batteries}
 
     @app.get("/api/settings")
     def settings():
@@ -923,6 +924,69 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     MEDIA = {".csv": "text/csv", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
              ".parquet": "application/vnd.apache.parquet", ".duckdb": "application/octet-stream", ".zip": "application/zip"}
+
+    # --- Dados › Minha base (aba "Minha base" do MT5 Extração) ---------------------------------------------
+    from . import base_view as base_mod
+    base_batteries = base_mod.Batteries()
+    app.state.base_batteries = base_batteries
+
+    def _forget_base_extras():
+        with ctx._cache_lock:
+            ctx._cache.pop("base_extras", None)
+
+    @app.get("/api/data/base")
+    def data_base(sort: str = Query("", max_length=40), reverse: bool = False, selected: str = Query("", max_length=20000),
+                  fresh: bool = False):
+        db = ctx.db
+        if db is None:
+            return JSONResponse({"ok": False, "state": "base_indisponivel", "message": ctx.db_error}, status_code=503)
+        if fresh:
+            _forget_base_extras()
+        try:
+            extra = ctx.cached("base_extras", 30, lambda: base_mod.extras(db))
+            return base_mod.rows(db, extra, sort or None, reverse, [k for k in selected.split(",") if k])
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
+    @app.post("/api/data/favorites")
+    async def data_favorite(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, lambda config, db: base_mod.set_favorite(db, body))
+        if isinstance(result, dict):
+            ctx.events.add("minha base", f"{result['symbol']} {'favoritado' if result['favorite'] else 'desfavoritado'}.")
+        return result
+
+    @app.post("/api/data/benchmark")
+    async def data_benchmark(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, lambda config, db: base_mod.set_benchmark(db, body))
+        if isinstance(result, dict):
+            ctx.events.add("minha base", f"Benchmark de {result['symbol']}: {result['benchmark'] or 'nenhum'}.")
+        return result
+
+    @app.post("/api/data/battery")
+    async def data_battery(request: Request):
+        body = await _body(request)
+        try:
+            job = await run_in_threadpool(base_batteries.submit, ctx, body, _forget_base_extras)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("backtest", f"Bateria da Minha base: {job['total']} teste(s) na fila (lote {job['batch_id'][:12]}).")
+        return JSONResponse(job, status_code=202)
+
+    @app.get("/api/data/battery/{job_id}")
+    def data_battery_state(job_id: str):
+        job = base_batteries.get(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Bateria não encontrada."}, status_code=404)
+        return base_mod.Batteries.public(job)
+
+    @app.delete("/api/data/battery/{job_id}")
+    def data_battery_drop(job_id: str):
+        job = base_batteries.cancel(job_id)
+        if job is None:
+            return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Bateria não encontrada."}, status_code=404)
+        return base_mod.Batteries.public(job)
 
     @app.get("/api/data/tables")
     def data_tables():

@@ -1,7 +1,7 @@
 """Atividade no MT5 Plus (§11.9): fila de trabalhos, retrato do projeto, auditoria e catálogo de comandos.
 
 Trabalhos são os cálculos em segundo plano que esta sessão da API já executa (estudo do Laboratório, Filtro C de
-Validar, execução de plano de Campanhas e lote de Backtests), cada um com seu progresso e cancelamento; a fila só os reúne. Retrato é
+Validar, execução de plano de Campanhas, lote de Backtests e bateria da Minha base), cada um com seu progresso e cancelamento; a fila só os reúne. Retrato é
 ``mt5x status`` (``agent.status``), auditoria é ``mt5x audit [--mt5] [--fail-on]`` (``audit.run_audit``) e o catálogo
 é ``mt5x commands`` (``automation.catalog.command_tree``), com o mesmo objeto ``data`` da CLI. A consulta da conta
 para a auditoria lê o terminal pela mesma ponte somente leitura do restante da API. Nada aqui envia ordem.
@@ -12,10 +12,12 @@ from .studies import StudyError
 
 ACTIVE = ("na_fila", "executando")
 KINDS = {"estudo": "Estudo do Laboratório", "validacao": "Validação (Filtro C)", "campanha": "Campanha (plano de TFs)",
-         "lote": "Lote de backtests"}
+         "lote": "Lote de backtests", "bateria": "Bateria da Minha base"}
 WHERE = {"estudo": "Laboratório › Analisar", "validacao": "Laboratório › Validar e comparar",
-         "campanha": "Laboratório › Validar e comparar › Campanhas", "lote": "Backtests"}
-LINKS = {"estudo": "#/laboratorio", "validacao": "#/laboratorio", "campanha": "#/laboratorio", "lote": "#/backtests"}
+         "campanha": "Laboratório › Validar e comparar › Campanhas", "lote": "Backtests",
+         "bateria": "Dados › Minha base"}
+LINKS = {"estudo": "#/laboratorio", "validacao": "#/laboratorio", "campanha": "#/laboratorio", "lote": "#/backtests",
+         "bateria": "#/dados"}
 
 
 def _jsonable(value):
@@ -35,6 +37,10 @@ def _title(kind: str, job: dict) -> str:
         request = job.get("request") or {}
         return (f"{len(request.get('robots') or [])} robô(s) × {len(request.get('symbols') or [])} ativo(s) × "
                 f"{len(request.get('timeframes') or [])} TF(s) · lote {str(job.get('batch_id', ''))[:12]}")
+    if kind == "bateria":
+        request = job.get("request") or {}
+        return (f"{len(request.get('series') or [])} série(s) × {len(request.get('robots') or [])} robô(s) · "
+                f"lote {str(job.get('batch_id', ''))[:12]}")
     return f"Plano {str(job.get('batch_id', ''))[:12]} · {job.get('robot', '?')}"
 
 

@@ -2711,6 +2711,44 @@ uma conta QA-Demo com 250 operações em dois anos, uma que atravessa a meia-noi
 
 Ficam para o coletor (F3): curva de 1 s do dia e a sessão do instrumento como dia de pregão (§13.6).
 
+#### 18.2.1af Dados › Minha base: colunas do Tk, favoritos, benchmark e a bateria de backtests (09/12/2026)
+
+A tabela de **Dados** passa a ser a "Minha base" do MT5 Extração (`ui/inventory.py`), pelos mesmos serviços:
+- **Linhas e textos:** `asset_table.build_rows` por série, `sort_rows` e `display`, com:
+  - volume médio diário dos últimos 30 dias de dados (`asset_table.volumes`);
+  - o robô lucrativo do backtest mais recente de cada robô (`profit_cells`);
+  - a situação da base e o benchmark;
+  - os favoritos sempre no topo.
+- **Ordenação:** pelo cabeçalho, com o segundo clique invertendo, como no Tk; a ordem sai da API.
+- **Marcação e preferências:**
+  - marcar e desmarcar todos, com a contagem de ativos e séries;
+  - favoritar pela estrela e editar o benchmark, gravados em `_asset_prefs`;
+  - sem a tabela, os favoritos do `config/favorites.json` antigo aparecem e vão para o banco na primeira gravação, como
+    o Tk faz ao abrir.
+- **Bateria "Iniciar backtest":**
+  - cada robô escolhido em cada série marcada (séries, não o produto ativos × TFs), pelo `robots.runner.BatchRunner`;
+  - testes simultâneos limitados por `[ROBOTS] batch_max_cpu_pct|batch_max_ram_pct|batch_max_workers`;
+  - andamento, cancelar (nenhum teste novo começa) e checkpoint para retomar pela CLI;
+  - a bateria aparece em Atividade e bloqueia "voltar a uma cópia";
+  - robôs MQL5 seguem no Strategy Tester do MT5 Extração (409).
+- **Ações de cada série:** gráfico, Laboratório, qualidade, exportação e **Dossiê**, que chega com o ativo e o TF
+  escolhidos (`#/dossie?symbol=&tf=`).
+
+Matriz de paridade: 153/548 (+9 da Minha base: selecionar e desmarcar todos, ordenar, benchmark, iniciar e cancelar a
+bateria, exportar e os dois "Dashboard do ativo"). Seguem pendentes em Dados:
+- o que precisa do terminal: extrair, atualizar, ticks, book, símbolos do servidor, especificações, agendamento, coleta
+  em tempo real, controle do MT5 e a aba Ativos com sua seleção e favoritos;
+- "Preparar campanha", backtest pela célula e as colunas de Experts da Minha base.
+
+QA pelo `run.sh --plus` na árvore de `b8900e3`, publicada sem diferença como `plus-b8900e3a5268` (base sintética
+privada com volume de ticks e um backtest anterior, `batch_max_workers = 1`, terminal ausente, Brave headless):
+- favorito QAWDO no topo; Volume ordenado e invertido; IBOV em QAWIN;
+- marcar todos e duas séries;
+- bateria de 2 séries × 2 robôs com os números de `mt5x robots backtest` e a coluna Robô Lucrativo relida;
+- bateria de 33 testes cancelada (33 cancelados) e listada em Atividade;
+- exportação CSV da série (1501 linhas); Dossiê com QAWDO M5 escolhido;
+- nenhum erro no console.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
