@@ -1,5 +1,37 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Compor: presets Default e Manual (PR452), 09/12/2026
+
+PR452, **rascunho** com base em `tarefa/mt5-plus-execucao-vinculada` (pilha #441 → #452, todos rascunho). Branch `tarefa/mt5-plus-compor-presets`; código em `706019d`, e o commit seguinte só registra matriz, §18.2.1n e este handoff. Sem negociação.
+
+O que funciona em Laboratório › **Compor**:
+- escolher Expert e Ativo/TF; os Experts fora do perfil aprovado mostram o motivo;
+- **Abrir presets**, que cria o Default do contexto como o Tk;
+- Detalhe, com composição e `.set`;
+- **Comparar A × B** antes de aplicar;
+- **Baixar pacote** (`.set` + manifesto), com janela e depósito opcionais.
+
+`native_adapter_profile` agora mora em `composition/profiles.py`, e `export_preset` delega a `export_package`: uma fonte para Tk e API.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-706019dcff20` (retornos `plus-a794ea45b920` e anteriores). A lista vem do `[ROBOTS] library_dirs` da sua configuração e só abre Experts numa revisão HADOUKEN aprovada.
+
+**Atenção:** o checkout compartilhado do HADOUKEN (`1146fdc`) não corresponde a nenhuma revisão aprovada. O QA usou `51358a16` (S09 2.13) extraído por `git archive`.
+
+Evidência:
+- 195 testes (focados + suítes de preset e percurso Tk).
+- QA da release pelo launcher: elegibilidade, abrir, detalhe, comparação e pacote byte a byte igual ao "Exportar pacote" do Tk.
+- Benchmark na mesma release.
+
+Matriz: 44/548 verdes.
+
+Pendências do Compor:
+- editar campos por perfil (lotes, parciais, temporal, sessão, cooldown);
+- Salvar revisão e Salvar como Manual;
+- Renomear e Importar Manual;
+- Backtest e Replay nativos (terminal) e consultar resultados.
+
+Depois disso: Validar e comparar (triagem A/B/C, experimentos, campanhas) e Qualificar.
+
 ## MT5 Plus — execução vinculada ao candle (PR451), 09/12/2026
 
 PR451, **rascunho** com base em `tarefa/mt5-plus-protocolo-candle` (pilha #441 → #451, todos rascunho). Branch `tarefa/mt5-plus-execucao-vinculada`; código em `a794ea4`, e o commit seguinte só registra matriz, §18.2.1m e este handoff. Sem negociação.

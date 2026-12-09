@@ -5338,13 +5338,13 @@
    "target": "export_package",
    "function": "__init__",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "presets.manual.export_package (o mesmo de export_preset)",
+   "route": "GET /api/presets/{id}/package.zip?robot=&revision=&start=&end=&deposit=",
+   "mt5_plus_now": "Laboratório › Compor › Baixar pacote (.set + manifesto)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-706019dcff20 (configuração e base SQLite sintéticas privadas, terminal ausente; biblioteca [ROBOTS] library_dirs = HADOUKEN 51358a16 extraído por git archive, sem tocar o checkout; Expert HDK_S09_Referencia 2.13). Pacote do Manual com janela 2026-11-02 → 2026-11-07 e depósito 100000: .set, manifesto e pasta (40401b358912a928) byte a byte iguais aos de manual.export_preset (Exportar pacote do Tk); depósito inválido recusado.",
+   "notes": "Compor 1: abrir, detalhe, comparar e pacote. Editar campos, Salvar revisão/como Manual, Renomear, Importar Manual e Backtest/Replay nativos (terminal) continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/preset_workflow:__init__:import_package:Importar Manual…",
@@ -5434,13 +5434,13 @@
    "target": "reload",
    "function": "__init__",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "presets.defaults.ensure_default + manual.list_manual + store.selected_preset",
+   "route": "GET /api/presets/robots · POST /api/presets/open · GET /api/presets/{id} · GET /api/presets/compare",
+   "mt5_plus_now": "Laboratório › Compor › Abrir presets (detalhe e Comparar A/B)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-706019dcff20 (configuração e base SQLite sintéticas privadas, terminal ausente; biblioteca [ROBOTS] library_dirs = HADOUKEN 51358a16 extraído por git archive, sem tocar o checkout; Expert HDK_S09_Referencia 2.13). Experts fora do perfil aprovado listados com o motivo da recusa e sem abrir; S09 abriu Default v1 (393e848038ee) e o Manual 'QA rápido'; detalhe com composição e .set; comparação Default × Manual com 4 diferenças (fast 20→12 e 3 parâmetros nativos). Teste: test_compose_presets_open_detail_compare_and_package_like_the_tk.",
+   "notes": "Compor 1: abrir, detalhe, comparar e pacote. Editar campos, Salvar revisão/como Manual, Renomear, Importar Manual e Backtest/Replay nativos (terminal) continuam no MT5 Extração."
   },
   {
    "id": "tk:ui/preset_workflow:__init__:rename_dialog:Renomear",
