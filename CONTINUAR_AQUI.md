@@ -17,6 +17,8 @@ Evidência:
 
 Matriz de paridade: 136/548 (Operar não tem linhas próprias).
 
+Correção de CI no mesmo fechamento: o CI ubuntu do #464 falhou em `test_no_order_send` (e, por consequência, em dois testes de `test_audit`) porque um comentário de `api/cockpit_view.py` citava o nome da chamada de envio de ordem; o comentário foi reescrito em `9a9d544` (#464) e propagado por merge até o #467 (`66f761d`). Guarda e auditoria passam localmente (11 testes). A release de prévia `plus-c163c02ab928` tem só esse comentário diferente.
+
 Pendências do Operar: boleta, intenções e trilha de auditoria (executor MQL5 sobre a Safety, F6), linhas de ordem/SL/alvo interativas, paleta de estudos (desenhos) e painéis salváveis (layouts, F5).
 
 ## MT5 Plus — Configurações: aparar, órfãos, voltar a uma cópia e diagnóstico (PR466), 09/12/2026
