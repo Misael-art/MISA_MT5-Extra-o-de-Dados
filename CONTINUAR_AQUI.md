@@ -1,5 +1,34 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Validar e comparar: padrões T13.4 (PR457), 09/12/2026
+
+PR457, **rascunho** com base em `tarefa/mt5-plus-matriz-resultados` (pilha #441 → #457, todos rascunho). Branch `tarefa/mt5-plus-padroes`; código em `a390842`, e o commit seguinte só registra matriz de paridade, §18.2.1s, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em Laboratório › Validar e comparar › **Padrões T13.4**:
+- **1 · Recorte:** escolher série e família, Qualificar (elegibilidade, qualidade e limitações) e Congelar recorte;
+- **2 · Nova campanha:** Montar rascunho com os recortes congelados (roster e janelas 60/20/20 em UTC), revisar o JSON e Registrar campanha;
+- **3 · Campanhas:** janelas, cobertura, exposição por papel e tentativas; **Nova tentativa** (família, parâmetros, horizonte, versões de relógio/calendário e modelo de custo); **Avaliar** contra um snapshot do roster; **Recibo** com fatos e HTML.
+
+Mesmos serviços de `mt5x laboratory pattern-*` e `mt5x experiments pattern-*`; recibos são exploratórios. Os pares de preset (`paired-*`) vivem só na linha #435.
+
+**Achado:** `experiments.store.overlapping` compara janelas com `<=`, mas as janelas da campanha são semiabertas; com fim do treino = início da validação, avaliar no treino marca também a validação como acessada. É conservador (superestima exposição) e igual na CLI; a correção é do dono do journal.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-a390842b020a` (retornos `plus-a730c36fe889` e anteriores). Use base de teste: campanhas, tentativas e acessos ficam permanentes no journal.
+
+Evidência:
+- 66 testes focados (Plus e T13.4), com o novo `test_pattern_campaign_flow_follows_the_t134_cli`.
+- QA da release pelo launcher, base sintética privada e Brave headless: fluxo inteiro pela tela; fontes, campanha, tentativa, status, recibos e HTML iguais à CLI.
+
+Matriz de paridade: 76/548 verdes.
+
+Pendências de Validar e comparar:
+- pares de preset (`paired-*`), campanha operacional, matriz de lotes e mapas de calor (dependem da linha #435);
+- ações do painel vivo;
+- carteira de campeões e curadoria (fora da base desta pilha);
+- atalho "Validar estratégias..." do detalhe do robô.
+
+Pendências do Compor continuam as do PR452. Depois: Qualificar.
+
 ## MT5 Plus — Validar e comparar: matriz de resultados (PR456), 09/12/2026
 
 PR456, **rascunho** com base em `tarefa/mt5-plus-campanhas` (pilha #441 → #456, todos rascunho). Branch `tarefa/mt5-plus-matriz-resultados`; código em `a730c36`, e o commit seguinte só registra matriz de paridade, §18.2.1r, roadmap, plano e este handoff. Sem negociação.
