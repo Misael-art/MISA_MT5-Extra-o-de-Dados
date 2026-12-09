@@ -236,6 +236,29 @@ def inspect_plan(db, batch_id):
                 **checkpoint["plan"]["context"]["review"])
 
 
+def list_plans(db, limit=50):
+    """Planos de TFs revisados nesta base, mais recentes primeiro; o checkpoint do lote é a fonte (só lê)."""
+    from sqlalchemy import inspect, text
+    if not inspect(db.engine).has_table("_robot_batch_queue"):
+        return []
+    out = []
+    with db.engine.connect() as conn:
+        rows = conn.execute(text("SELECT batch_id, status, reason, updated_at, plan_json FROM _robot_batch_queue "
+                                 "ORDER BY updated_at DESC, batch_id LIMIT :n"), {"n": int(limit) * 4}).mappings()
+        for row in rows:
+            plan = json.loads(row["plan_json"])
+            review = plan.get("context", {}).get("review", {})
+            if review.get("version") != VERSION:
+                continue            # lotes de outros percursos (bateria, campanhas) não são planos de TFs
+            out.append(dict(batch_id=row["batch_id"], status=row["status"], reason=row["reason"],
+                            updated_at=row["updated_at"], signature=plan.get("signature"),
+                            **{k: review.get(k) for k in ("robot", "robot_name", "kind", "symbols", "start", "end",
+                                                          "eligible", "excluded", "model")}))
+            if len(out) >= limit:
+                break
+    return out
+
+
 def create_runner(db, config, robot, batch_id, *, on_event=None):
     """Confere o plano e devolve o executor existente; o chamador decide quando iniciar."""
     review = inspect_plan(db, batch_id)
