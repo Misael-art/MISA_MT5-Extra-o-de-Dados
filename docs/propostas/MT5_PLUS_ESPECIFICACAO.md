@@ -1817,6 +1817,32 @@ Clique → próximo quadro: 0,8 ms (o retorno "Enviando o pedido…" sai no mesm
 picos de 100 ms (desenho do resultado com tabela) e 67 ms (troca de série) são o próximo alvo. Headless não é a mesa do
 proprietário, nem Windows, nem GPU de referência; paridade com Profit Pro/BlackArrow não se declara com estes números.
 
+#### 18.2.1d Redução dos picos de desenho do Analisar (08/12/2026)
+
+Diagnóstico por Long Animation Frames (LoAF, com atribuição) e perfil de CPU do CDP, Chromium 158 headless no Jupiter,
+estudo M5+M15 com RSI, ATR/close e `ema_atr` (6 canais). O quadro do resultado de 211 ms somava:
+- 47 ms de layout forçado: identidade e tabelas de canais, com faixa por barra, eram montadas no mesmo quadro do gráfico;
+- 50 ms de `ResizeObserver`: a altura do gráfico mudava depois dos dados e repintava todos os painéis;
+- 28 ms de JSON com campos que a tela não usa (`pairs`, `source_ends`, `directions`: 60% de 269 KB).
+
+Correção (PR443, `e9c8a3d`):
+- o gráfico recebe o tamanho final antes dos dados (sem `autoSize`, com `ResizeObserver` próprio em rAF);
+- as tabelas entram no quadro seguinte;
+- a paleta é lida uma vez por desenho;
+- `.chart-box` passa a usar `contain: strict`;
+- `GET …?view=tela` serve uma projeção de exibição feita depois de `load_report`. O padrão, o `report.json` e a conferência continuam com o relatório completo, e um teste garante valores idênticos.
+
+| Quadro mais longo (LoAF) | Antes | Depois (release `plus-e9c8a3d62477`) |
+|---|---|---|
+| Calcular e desenhar o resultado | 211 ms (layout forçado 60 ms) | 75–79 ms (layout forçado 4 ms) |
+| Salvar e reabrir | 111 ms | 66–68 ms |
+| Trocar de série | 66 ms | nenhum quadro acima de 50 ms; troca completa de 144 ms para 77–84 ms |
+
+No `scripts/benchmark_plus_quadros.py`, repouso e zoom ficam em p95 16,7 ms e p99 16,8 ms (antes, zoom p99 33,3 ms). O
+arrasto variou entre rodadas (p95 de 16,7 a 33,3 ms; p99 de 33,3 a 50 ms) e não melhorou de forma demonstrável. Clique →
+próximo quadro: 0,4–14,7 ms, sempre dentro do quadro seguinte. O resto do quadro do resultado (≈ 55 ms) é o desenho da
+biblioteca para 7 painéis. Mesmos limites de 18.2.1c: headless, uma máquina, sem mesa do proprietário nem Windows.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

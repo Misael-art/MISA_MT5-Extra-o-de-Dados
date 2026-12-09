@@ -11,7 +11,7 @@ O que funciona, em Laboratório › Analisar:
 
 A prévia passa a revalidar JS/CSS a cada carga.
 
-Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-1b7732a96617` (retornos `plus-2caf42b4f331`, `plus-ab8414240adb` e `plus-7cb1e55b8b28`). Fluxo: Dados → Estudar no Laboratório → marcar M15 e uma estratégia → Calcular → Salvar → Anotar → Salvar anotações → recarregar.
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-e9c8a3d62477` (retornos `plus-1b7732a96617`, `plus-2caf42b4f331`, `plus-ab8414240adb` e `plus-7cb1e55b8b28`). Fluxo: Dados → Estudar no Laboratório → marcar M15 e uma estratégia → Calcular → Salvar → Anotar → Salvar anotações → recarregar.
 
 Evidência: 121 testes focados. O QA pelo `run.sh --plus` com base sintética privada cobriu:
 - estudo `est_abb6f09e08ed1ba1` reaberto após relançar a API, com as anotações e a série oculta;
@@ -21,9 +21,16 @@ Evidência: 121 testes focados. O QA pelo `run.sh --plus` com base sintética pr
 
 Matriz: 13/538 verdes (+2). Primeiro tempo de quadro (Chromium headless, §18.2.1c): repouso p95 16,8 ms; zoom e arrasto p95 16,7–16,8 ms e p99 ≈ 33 ms; picos de 100 ms ao desenhar o resultado e de 67 ms ao trocar de série; clique → quadro 0,8 ms.
 
+Picos reduzidos (`e9c8a3d`, §18.2.1d), no mesmo cenário headless:
+- desenho do resultado de 211 para 75–79 ms;
+- reabrir de 111 para 66–68 ms;
+- troca de série sem quadro acima de 50 ms (antes 66 ms).
+
+Causas medidas: layout forçado pelas tabelas no quadro do gráfico, redimensionamento depois dos dados e JSON 60% maior que o necessário. O arrasto não melhorou de forma demonstrável.
+
 Pendências:
 - **Tempo de quadro na mesa:** falta medir no navegador visível do proprietário e no Windows físico. O painel do navegador do app ficou oculto e o Claude in Chrome estava desconectado.
-- **Picos de desenho:** reduzir os de 100 ms e 67 ms.
+- **Desenho restante:** ≈ 55 ms da biblioteca para 7 painéis no quadro do resultado; arrasto com p99 até 50 ms.
 - **Anotações:** mover ou redimensionar arrastando; zoom gravado na vista.
 - **Comparação de várias estratégias** (`--compare`), fatos persistidos e vínculos na tela.
 - **Matriz:** o scanner não inventaria os botões do Tk declarados em tupla (`ui/laboratory_series.py:454`, anotações), então essas ações ainda não têm linha própria.
