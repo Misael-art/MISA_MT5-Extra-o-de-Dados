@@ -23,7 +23,7 @@ class MacroCapture:
         self.sources={item['name']:item for item in sdk.macro_source_capabilities()}
         today=datetime.now(timezone.utc).date()
         self.source=tk.StringVar(value=next(iter(self.sources)));self.start=tk.StringVar(value=f'{today.year}-01-01');self.end=tk.StringVar(value=today.isoformat())
-        self.memory=tk.StringVar(value=str(min(8192,max(1024,int(producer_jobs.current_rss_bytes()/1024**2)+256))))
+        self.memory=tk.StringVar(value=str(producer_jobs.process_memory_budget_mb()))
         ttk.Label(body,text='Fonte / convenção').grid(row=1,column=0,sticky='w')
         ttk.Combobox(body,textvariable=self.source,values=list(self.sources),state='readonly').grid(row=1,column=1,sticky='ew')
         for row,(label,value) in enumerate([('De (YYYY-MM-DD)',self.start),('Até exclusivo (YYYY-MM-DD)',self.end),('Teto RSS do processo (MiB)',self.memory)],2):

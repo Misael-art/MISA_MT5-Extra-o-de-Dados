@@ -332,10 +332,14 @@ def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) ->
     if stored:
         common["stored_features"] = stored
     if request.get("linked_sources"):
+        from mt5_extracao.analytics import producer_jobs
         stage("vinculando")
+        # O guarda mede o RSS do processo da API inteiro; o teto acompanha o processo, como no Tk.
+        common["max_memory_mb"] = producer_jobs.process_memory_budget_mb()
         try:
             common["linked_sources"] = service.capture_linked_sources(
-                db, target_symbol=request["symbol"], selections=request["linked_sources"], cancel_check=cancel_check)
+                db, target_symbol=request["symbol"], selections=request["linked_sources"], cancel_check=cancel_check,
+                max_memory_mb=common["max_memory_mb"])
         except ValueError as error:
             raise StudyError("vinculo_recusado", f"Fonte vinculada recusada: {error}")
         common["timeline_basis"] = request["timeline_basis"]
@@ -597,8 +601,10 @@ def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=No
         snapshots = [datasets.load(db, ident) for ident in selection["manifests"]]
         # Vínculos: os mesmos snapshots congelados das fontes (como `laboratory analyze --links`, que só aceita
         # manifest_id), na mesma perspectiva gravada.
+        from mt5_extracao.analytics import producer_jobs
+        budget = producer_jobs.process_memory_budget_mb()
         linked = service.capture_linked_sources(
-            db, target_symbol=stored["symbol"], frozen_only=True, cancel_check=cancel_check,
+            db, target_symbol=stored["symbol"], frozen_only=True, cancel_check=cancel_check, max_memory_mb=budget,
             selections=[{"manifest_id": s["manifest_id"], "features": s["features"], "relationship": s["relationship"]}
                         for s in selection["linked_sources"]]) if selection.get("linked_sources") else None
     except ValueError as error:
@@ -612,7 +618,7 @@ def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=No
     if selection.get("stored_features"):
         kwargs["stored_features"] = [tuple(pair) for pair in selection["stored_features"]]
     if linked is not None:
-        kwargs.update(linked_sources=linked, timeline_basis=selection.get("timeline_basis", "received"))
+        kwargs.update(linked_sources=linked, timeline_basis=selection.get("timeline_basis", "received"), max_memory_mb=budget)
     started = time.monotonic()
     again = service.analyze(snapshots, **kwargs)
     elapsed = round(time.monotonic() - started, 3)
