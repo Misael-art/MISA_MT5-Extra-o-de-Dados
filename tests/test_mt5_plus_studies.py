@@ -1492,3 +1492,59 @@ def test_cockpit_portfolio_and_kill_switch_follow_the_cli(env, tmp_path, capsys,
     assert live["portfolio"]["totals"]["risk_open"] == pytest.approx(200.0)
     assert live["portfolio"]["totals"]["risk_pending"] == pytest.approx(100.0)
     assert fake.sent == []
+
+
+def _dossier_snapshot(html):
+    import base64
+    import re
+    raw = re.search(r'<script id="dashboard-data" type="application/json">(.*?)</script>', html, re.S).group(1)
+    return json.loads(base64.b64decode(json.loads(raw)["content"]))
+
+
+def test_dossier_matches_the_dashboard_cli_in_asset_and_robot_modes(env, tmp_path, capsys):
+    """Dossiê: a mesma fotografia e o mesmo documento de `mt5x dashboard --html`, nos modos ativo e robô."""
+    import socket
+    from mt5_extracao.dashboard import generator
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = str(probe.getsockname()[1])
+    drop = lambda s: {k: v for k, v in s.items() if k not in ("generated_at_utc",)}
+    assert {"symbol": "X", "timeframe": "M5"} in client.get("/api/dossier/options").json()["series"]
+    as_of = "2025-01-08T12:00:00+00:00"
+    shown = client.post("/api/dossier", json={"mode": "asset", "symbol": "X", "timeframe": "M5", "as_of": as_of})
+    assert shown.status_code == 200, shown.text
+    shown = shown.json()
+    assert shown["subject"]["symbol"] == "X" and shown["sections"]
+    page = client.get(f"/api/dossier/{shown['snapshot_id']}.html")
+    html, csp = page.text, page.headers["content-security-policy"]
+    served = _dossier_snapshot(html)
+    assert csp.startswith("default-src 'none'") and csp.endswith("frame-ancestors 'none'") and "'self'" not in csp
+    assert client.get("/api/health").headers["content-security-policy"].startswith("default-src 'self'")
+    out = tmp_path / "exports" / "dossie.html"
+    out.parent.mkdir()
+    _cli_json(capsys, *config, "dashboard", "--symbol", "X", "--tf", "M5", "--as-of", as_of, "--html", str(out),
+              "--no-browser", "--seconds", "0.05", "--port", port)
+    exported = _dossier_snapshot(out.read_text(encoding="utf-8"))
+    assert drop(served) == drop(exported)                       # só o instante de geração difere
+    stored = generator.generate(ctx.db, symbol="X", timeframe="M5", as_of=as_of)
+    assert {k: v for k, v in stored.items() if k not in ("generated_at_utc", "snapshot_id", "integrity")} == \
+        {k: v for k, v in served.items() if k not in ("generated_at_utc", "snapshot_id", "integrity")}
+    download = client.get(f"/api/dossier/{shown['snapshot_id']}.html", params={"download": "true"})
+    assert download.text == html and 'filename="dossie_X_M5_2025-01-08T12_00.html"' in download.headers["content-disposition"]
+    # Modo robô: a execução gravada mais recente até o corte, como `mt5x dashboard --robot --as-of`.
+    run = client.post("/api/robots/python:ema_atr/backtest", json={"symbol": "X", "timeframe": "M5", "period": "Tudo"}).json()["run"]
+    later = "2099-01-01T00:00:00+00:00"
+    robot = client.post("/api/dossier", json={"mode": "robot", "robot": "python:ema_atr", "as_of": later}).json()
+    assert robot["subject"]["run_id"] == run["run_id"] and robot["subject"]["mode"] == "robot"
+    robot_html = client.get(f"/api/dossier/{robot['snapshot_id']}.html").text
+    out_robot = tmp_path / "exports" / "robo.html"
+    _cli_json(capsys, *config, "dashboard", "--robot", "python:ema_atr", "--as-of", later, "--html", str(out_robot),
+              "--no-browser", "--seconds", "0.05", "--port", port)
+    assert drop(_dossier_snapshot(robot_html)) == drop(_dossier_snapshot(out_robot.read_text(encoding="utf-8")))
+    # Recusas: corte sem fuso, modo ausente, fotografia desconhecida.
+    assert client.post("/api/dossier", json={"mode": "asset", "symbol": "X", "timeframe": "M5",
+                                             "as_of": "2025-01-08T12:00:00"}).status_code == 400
+    assert client.post("/api/dossier", json={"symbol": "X"}).status_code == 400
+    assert client.get("/api/dossier/nao-existe.html").status_code == 404

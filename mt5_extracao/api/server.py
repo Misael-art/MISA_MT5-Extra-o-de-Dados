@@ -1040,6 +1040,34 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             ctx.events.add("robos", f"Backtest {key} em {run['symbol']} {run['timeframe']}: {run['metrics']['trades']} operações.")
         return result
 
+    # --- Dossiê: fotografia do Dashboard Contínuo (mt5x dashboard, modo ativo ou robô) e o documento HTML ----------
+    from . import dossier_view as dossier_mod
+
+    @app.get("/api/dossier/options")
+    def dossier_options():
+        return _preset_call(dossier_mod.options)
+
+    @app.post("/api/dossier")
+    async def dossier_generate(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_with_db, dossier_mod.generate, body)
+        if isinstance(result, dict):
+            subject = result["subject"]
+            ctx.events.add("dossie", f"Fotografia {result['snapshot_id'][:12]}: "
+                                     f"{subject.get('robot_key') or subject.get('symbol')} no corte {result['as_of_utc']}.")
+        return result
+
+    @app.get("/api/dossier/{snapshot_id}.html")
+    def dossier_document(snapshot_id: str, download: bool = False):
+        try:
+            html, csp, snapshot = dossier_mod.document(snapshot_id)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        headers = {"Content-Security-Policy": csp, "Cache-Control": "no-store"}
+        if download:
+            headers["Content-Disposition"] = f'attachment; filename="{dossier_mod.filename(snapshot)}"'
+        return Response(html, media_type="text/html; charset=utf-8", headers=headers)
+
     # --- Visão geral: carteira com risco até o stop (mt5x portfolio [--guardian]) e a trava PARAR TUDO, em leitura -----
     from . import cockpit_view as cockpit_mod
 

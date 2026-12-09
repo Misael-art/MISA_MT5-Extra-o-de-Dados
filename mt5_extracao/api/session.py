@@ -103,13 +103,18 @@ class GuardMiddleware:
         await send({"type": "http.response.body", "body": body})
 
     def _with_headers(self, send):
-        extra = [(b"content-security-policy", self.csp.encode()), (b"x-content-type-options", b"nosniff"),
-                 (b"referrer-policy", b"no-referrer"), (b"x-frame-options", b"DENY")]
+        policy = (b"content-security-policy", self.csp.encode())
+        extra = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer"),
+                 (b"x-frame-options", b"DENY")]
 
         async def wrapped(message):
             if message["type"] == "http.response.start":
                 message = dict(message)
-                message["headers"] = list(message.get("headers", [])) + extra
+                headers = list(message.get("headers", []))
+                # Uma rota com CSP própria (o documento do Dossiê: sem rede, só o script embutido com hash) fica com
+                # ela; as demais recebem a da casca.
+                own = any(name.lower() == b"content-security-policy" for name, _ in headers)
+                message["headers"] = headers + ([] if own else [policy]) + extra
             await send(message)
         return wrapped
 
