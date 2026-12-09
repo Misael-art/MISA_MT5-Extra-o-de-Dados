@@ -522,7 +522,7 @@ def save_annotations(engine, study_id: str, revision: int, payload) -> dict:
         key = and_(annotations.c.study_id == study_id, annotations.c.revision == row["revision"])
         current = conn.execute(select(annotations.c.study_json).where(key)).scalar()
         if current == clean:
-            return {"ok": True, "state": "sem_mudanca", "items": len(study.items),
+            return {"ok": True, "state": "sem_mudanca", "items": len(study.items), "study": json.loads(clean),
                     "message": "Anotações iguais às gravadas."}
         values = dict(analysis_id=report["analysis_id"], study_json=clean, updated_at=_now(),
                       schema_version=SCHEMA_VERSION)
@@ -531,7 +531,21 @@ def save_annotations(engine, study_id: str, revision: int, payload) -> dict:
         else:
             conn.execute(annotations.update().where(key).values(**values))
     return {"ok": True, "state": "gravadas", "items": len(study.items), "analysis_id": report["analysis_id"],
+            "study": json.loads(clean),
             "message": f"{len(study.items)} anotação(ões) gravada(s) na revisão {row['revision']}."}
+
+
+def annotations_file(engine, study_id: str, revision: Optional[int] = None) -> dict:
+    """"Exportar estudo": o JSON gravado da revisão, no formato de ``Study.to_json`` (aceito por `laboratory study`)."""
+    row = load(engine, study_id, revision)["row"]
+    ensure_schema(engine)
+    with engine.connect() as conn:
+        text = conn.execute(select(annotations.c.study_json).where(and_(
+            annotations.c.study_id == study_id, annotations.c.revision == row["revision"]))).scalar()
+    if text is None:
+        raise StudyError("sem_anotacoes", "Esta revisão ainda não tem anotações gravadas; salve antes de exportar.",
+                         404)
+    return {"text": text, "analysis_id": row["analysis_id"], "revision": row["revision"]}
 
 
 def import_report(engine, text: str, *, title: str = "", filename: str = "") -> dict:

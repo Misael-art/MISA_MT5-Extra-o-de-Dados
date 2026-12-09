@@ -292,6 +292,49 @@ def test_annotations_follow_the_lab08_model_and_the_revision(env):
     assert client.get(f"/api/studies/{study}").json()["annotations"]["state"] == "vazio"
 
 
+def test_annotation_edits_view_and_export_survive_new_revisions(env):
+    """Mover/redimensionar, remover série e vista (zoom) gravam no formato LAB-08; a revisão anterior reabre com as
+    suas anotações e o arquivo exportado é o mesmo que `laboratory study` aceita."""
+    from mt5_extracao.laboratory.annotations import Study
+    client, _ = env()
+    job = _compute(client)
+    study = client.post("/api/studies", json={"job_id": job["job_id"]}).json()["study_id"]
+    opened = client.get(f"/api/studies/{study}").json()
+    assert client.get(f"/api/studies/{study}/study.json").status_code == 404
+    times = [pd.Timestamp(t).timestamp() / 86400 for t in opened["report"]["times"]]
+    payload = opened["annotations"]["study"]
+    payload["items"] = [{"id": 1, "kind": "region", "x0": times[100], "x1": times[150], "text": "faixa"},
+                        {"id": 2, "kind": "note", "x": times[120], "y": 100.0, "text": "olhar"}]
+    payload["removed_series"] = ["M5:volatility.atr_pct_14"]
+    payload["view"] = {"xlim": [times[80], times[200]]}
+    first = client.post(f"/api/studies/{study}/annotations", json={"study": payload}).json()
+    assert first["state"] == "gravadas" and first["study"]["view"] == {"xlim": [times[80], times[200]]}
+    # O que a tela faz ao arrastar: região inteira 10 barras à direita, borda final mais 5, nota para cima.
+    edited = first["study"]
+    edited["items"][0].update(x0=times[110], x1=times[165])
+    edited["items"][1]["y"] = 101.25
+    moved = client.post(f"/api/studies/{study}/annotations", json={"study": edited}).json()
+    assert moved["state"] == "gravadas" and moved["study"]["items"][0]["x1"] == times[165]
+    exported = client.get(f"/api/studies/{study}/study.json")
+    assert exported.status_code == 200 and "attachment" in exported.headers["content-disposition"]
+    channels = [c["id"] for c in opened["report"]["channels"]]
+    loaded = Study.from_json(exported.text, job["analysis_id"], channels)
+    assert loaded.removed == {"M5:volatility.atr_pct_14"} and loaded.view == {"xlim": [times[80], times[200]]}
+    assert [(i["kind"], i.get("x0"), i.get("y")) for i in loaded.items] == [("region", times[110], None), ("note", None, 101.25)]
+    assert loaded.to_json() == exported.text
+    # Nova revisão não leva as anotações; a anterior continua reabrindo com as suas, na mesma análise.
+    other = _compute(client, bars=200)
+    client.post("/api/studies", json={"job_id": other["job_id"], "study_id": study})
+    assert client.get(f"/api/studies/{study}").json()["annotations"]["state"] == "vazio"
+    old = client.get(f"/api/studies/{study}", params={"revision": 1}).json()
+    assert old["revision"] == 1 and old["annotations"]["state"] == "gravadas"
+    assert old["annotations"]["study"]["analysis_id"] == job["analysis_id"] == old["report"]["analysis_id"]
+    assert client.get(f"/api/studies/{study}/study.json", params={"revision": 1}).text == exported.text
+    # Arquivo de outra análise é recusado ao abrir na revisão nova.
+    refused = client.post(f"/api/studies/{study}/annotations", json={"study": json.loads(exported.text)})
+    assert refused.status_code == 422 and "outra análise" in refused.json()["message"]
+
+
 def test_import_reopens_an_exported_analysis_and_states_missing_snapshots(env, tmp_path):
     client, _ = env()
     job = _compute(client)
