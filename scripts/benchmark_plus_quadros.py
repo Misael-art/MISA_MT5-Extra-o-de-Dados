@@ -7,8 +7,14 @@ suba um Chromium com perfil temporário próprio::
     <chromium> --headless=new --remote-debugging-port=9333 --user-data-dir=<perfil-temporario> about:blank
     python scripts/benchmark_plus_quadros.py <url de entrada com a chave> 9333 <saida.json>
 
+Cenários: primeiro desenho do estudo numa página nova, com cache HTTP limpo e quente (espera do servidor,
+transferência, quadro mais longo com script da página, biblioteca e layout forçado) e o segundo na mesma página;
+repouso, zoom, arrasto, clique → quadro e troca de série. O resultado registra navegador, renderizador (SwiftShader =
+rasterização por software) e a carga do host no início e no fim.
+
 Interações reais pelo Input.dispatchMouseEvent (roda, arrasto, clique); quadros por requestAnimationFrame.
-Headless não é o navegador da mesa nem hardware de referência: registre navegador, máquina e modo com o número.
+Headless não é o navegador da mesa nem hardware de referência: registre navegador, máquina e modo com o número. Para
+medir num navegador visível com GPU, abra-o com --remote-debugging-port e um perfil próprio e aponte a porta aqui.
 Usa só websockets (já dependência do Uvicorn).
 """
 import asyncio
@@ -20,6 +26,14 @@ import websockets
 
 ENTRY, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 BASE = ENTRY.split("/entrar")[0]
+
+
+def _load():
+    try:
+        with open("/proc/loadavg", encoding="ascii") as handle:
+            return float(handle.read().split()[0])
+    except OSError:                      # fora do Linux: registre a carga do host por outro meio
+        return None
 
 
 class Cdp:
@@ -55,6 +69,41 @@ async def mouse(cdp, kind, x, y, **extra):
     await cdp.call("Input.dispatchMouseEvent", type=kind, x=x, y=y, **extra)
 
 
+# Quadros longos com atribuição (Long Animation Frames): separa script de rede/parse+desenho da página (core.js,
+# Response.json → drawReport), o desenho da biblioteca (callback de quadro) e layout forçado.
+LOAF = """(()=>{window.__loaf=[];new PerformanceObserver(l=>{for(const e of l.getEntries())window.__loaf.push({dur:+e.duration.toFixed(1),
+  render_ms:+(e.renderStart?e.startTime+e.duration-e.renderStart:0).toFixed(1),
+  scripts:e.scripts.map(s=>({invoker:s.invoker,source:(s.sourceURL||'').split('/').pop(),ms:+s.duration.toFixed(1),forced_layout_ms:+s.forcedStyleAndLayoutDuration.toFixed(1)}))})})
+  .observe({type:'long-animation-frame'});return 1})()"""
+FIRST_OPEN = """(async()=>{const b=[...document.querySelectorAll('button')].find(x=>(x.getAttribute('aria-label')||'').startsWith('Reabrir QA final'));
+  const box=document.querySelector('.chart-box');box.dataset.loaded='';const kv=document.querySelector('dl.kv');if(kv)kv.remove();
+  performance.clearResourceTimings();window.__loaf.length=0;const t=performance.now();b.click();
+  while(!(box.dataset.loaded||'').startsWith('study')&&performance.now()-t<15000) await new Promise(r=>setTimeout(r,5));
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const painted=+(performance.now()-t).toFixed(1);
+  await new Promise(r=>setTimeout(r,500));
+  const net=performance.getEntriesByType('resource').filter(e=>/\\/api\\/studies\\/est_/.test(e.name)).map(e=>({server_wait_ms:+(e.responseStart-e.requestStart).toFixed(1),
+    download_ms:+(e.responseEnd-e.responseStart).toFixed(1),kb:Math.round(e.decodedBodySize/1024)}));
+  const loaf=[...window.__loaf].sort((x,y)=>y.dur-x.dur).slice(0,2);
+  return {click_to_painted_ms:painted, rede:net, quadro_mais_longo:loaf[0]||null, segundo_quadro:loaf[1]||null};})()"""
+
+
+async def first_draw(cdp, cold):
+    """1º desenho do estudo numa página nova (sem reabertura automática) e o 2º na mesma página (painéis reaproveitados).
+    cold=True limpa o cache HTTP antes de carregar; sem diferença consistente, o pico não é de cache."""
+    await cdp.js("localStorage.removeItem('mt5p.study.open');1")
+    if cold:
+        await cdp.call("Network.enable")
+        await cdp.call("Network.clearBrowserCache")
+    await cdp.call("Page.navigate", url="about:blank")
+    await asyncio.sleep(0.3)
+    await cdp.call("Page.navigate", url=BASE + "/#/laboratorio")
+    await asyncio.sleep(4)
+    await cdp.js(LOAF)
+    first = await cdp.js(FIRST_OPEN)
+    second = await cdp.js(FIRST_OPEN)
+    return {"cache": "limpo" if cold else "quente", "primeiro": first, "segundo_na_mesma_pagina": second}
+
+
 async def main():
     targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list"))
     page = next(t for t in targets if t["type"] == "page")
@@ -68,7 +117,14 @@ async def main():
         await cdp.call("Page.navigate", url=BASE + "/#/laboratorio")
         await asyncio.sleep(4)
         result = {"browser": (await cdp.call("Browser.getVersion"))["product"], "viewport": "1600x1000",
-                  "mode": "Chromium headless (--headless=new), perfil temporário, sem GPU dedicada declarada"}
+                  "mode": "Chromium headless (--headless=new), perfil temporário, sem GPU dedicada declarada",
+                  "renderer": await cdp.js("""(()=>{const g=document.createElement('canvas').getContext('webgl');if(!g)return 'sem webgl';
+                    const e=g.getExtension('WEBGL_debug_renderer_info');return e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER)})()"""),
+                  "host_load_1min": _load()}
+        # 0: primeiro desenho do estudo, com cache limpo e quente (servidor, transferência, script, biblioteca)
+        result["primeiro_desenho"] = [await first_draw(cdp, cold) for cold in (True, False)]
+        await cdp.call("Page.navigate", url=BASE + "/#/laboratorio")
+        await asyncio.sleep(4)
         # Reabre o estudo multi-TF com anotações (estado gravado na base de QA).
         opened = await cdp.js("""(async()=>{const b=[...document.querySelectorAll('button')].find(x=>(x.getAttribute('aria-label')||'').startsWith('Reabrir QA final'));
           const t=performance.now(); b.click(); while(!/reaberto/.test(document.querySelector('p[role=status]').textContent)&&performance.now()-t<15000) await new Promise(r=>setTimeout(r,10));
@@ -112,6 +168,7 @@ async def main():
         result["troca_de_serie"] = {**switch, "quadros": await cdp.js(STATS)}
         long_tasks = await cdp.js("""(()=>performance.getEntriesByType('longtask').map(e=>+e.duration.toFixed(1)))()""")
         result["long_tasks_ms"] = long_tasks
+        result["host_load_1min_fim"] = _load()
         json.dump(result, open(OUT, "w"), ensure_ascii=False, indent=1)
         print(json.dumps(result, ensure_ascii=False, indent=1))
 
