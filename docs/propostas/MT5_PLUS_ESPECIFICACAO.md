@@ -1879,6 +1879,48 @@ teve um quadro de 79 ms e reabrir um de 61 ms; na 2ª e na 3ª, nenhum quadro pa
 ficaram em p95/p99 16,7/16,8 ms nas duas rodadas do benchmark, e a troca completa de série levou 68–80 ms. Anotação por
 clique só no painel de preço, Operar e 1100 px conferidos.
 
+#### 18.2.1f Anotações editáveis e vista gravada no Analisar (09/12/2026)
+
+O Analisar passa a ter as operações do modelo LAB-08 (`laboratory/annotations.Study`), no mesmo formato de
+`laboratory study`:
+- **Selecionar, mover e redimensionar:** sem ferramenta ativa, um clique seleciona com a precedência de `Study.hit`
+  (linhas e bordas vencem o interior de uma região). Arrastar move a geometria inteira; arrastar a borda redimensiona
+  a região, que nunca fica com largura zero. O tempo fica preso às barras do estudo, o preço ao painel de preço, e
+  cada arrasto é um passo do Desfazer.
+- **O gráfico continua respondendo:** o `mousedown` sobre uma anotação é tratado na fase de captura e não chega ao
+  gráfico; fora das anotações, o gráfico arrasta e dá zoom como antes.
+- **Teclado** (gráfico focável): setas movem (Shift: 10 barras ou 10% da escala); Alt+←/→ muda o fim da região e
+  Shift+Alt o início; Delete exclui; Esc solta; `[` e `]` trocam a seleção; Ctrl+Z desfaz. Na lista de anotações,
+  **Selecionar** leva o foco ao gráfico.
+- **Vista:** o zoom (`view.xlim`) é gravado com as anotações e reaplicado ao reabrir; não entra no Desfazer.
+- **Séries:** remover da vista (`removed_series`, fora do desenho e da legenda) e **Restaurar séries**, além de
+  ocultar.
+- **Arquivos:** **Exportar estudo** (`GET /api/studies/{id}/study.json`, o arquivo gravado) e **Abrir estudo**
+  (validado por `Study.from_json` contra a análise da revisão; recusado com mudanças não salvas ou de outra análise).
+- **Matriz:** passa a descobrir botões criados em laço sobre tupla literal. Entram as 7 ações do estudo do Tk, sai a
+  linha-fantasma `…:command`, e as 7 ficam verdes com o QA abaixo (20/544).
+
+QA pelo `run.sh --plus` da release `plus-2b424251b926` (base sintética privada, terminal ausente, Chromium 158
+headless, 1600×1000):
+- região criada por dois cliques, movida +80 px e redimensionada +38 px pela borda final sem mover o gráfico; linha
+  arrastada de 124960,08 para 124957,74;
+- arrasto fora das anotações continua movendo o gráfico;
+- teclado: → uma barra, ↑ 1% da escala, Ctrl+Z, `]` e Alt+→;
+- **Usar texto do campo**, Delete e **Desfazer** pelo botão;
+- depois de **Salvar** e de relançar a API, as 3 anotações, a série removida e a vista voltam iguais;
+- o arquivo exportado é aceito por `laboratory study` (rc 0, 3 itens, `removed_series`, `view.xlim`);
+- **Abrir estudo** restaura uma versão anterior e recusa arquivo de outra análise;
+- a revisão 2 abre sem anotações e a revisão 1 reabre pela lista com as suas, `integro`;
+- 1280×800 e 1100 px sem transbordo.
+
+Desenho incremental das anotações (`2b42425`). Antes, cada quadro de arrasto reaplicava `visible` em todas as séries
+e recriava as linhas de preço, o que redesenha o gráfico inteiro. No A/B headless com a mesma carga (load 0,7–0,9),
+arrastar uma região passou de p95 33,4 ms e 12–69 quadros acima de 25 ms por rodada para p95/p99 16,7/16,8 ms e 0–2
+quadros. Na release, repouso, zoom e arrasto do gráfico ficaram em 16,7/16,8 ms, e reabrir levou 465–471 ms.
+
+Pendente: toque (só mouse e teclado), arrastar a nota de texto fora do painel de preço, cursor (`view.cursor`) e
+medição em navegador visível com GPU.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

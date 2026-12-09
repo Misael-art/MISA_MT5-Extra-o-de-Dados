@@ -4810,13 +4810,13 @@
    "target": "edit_selected_annotation",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.annotations.Study.edit",
+   "route": "POST /api/studies/{id}/annotations?revision= (Study.from_json)",
+   "mt5_plus_now": "Laboratório › Analisar › Anotações › Usar texto do campo",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-2b424251b926 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless, estudo est_dfdb8210e3d031b4 QAWIN M5+M15, RSI+ATR/close+ema_atr). texto 'suporte' aplicado à linha #2, Desfazer devolve '—'; gravado e reaberto após relançar a API. Testes: tests/test_mt5_plus_studies.py.",
+   "notes": "Escopo LAB-08 do Plus: selecionar, mover, redimensionar borda de região, teclado e vista (zoom) gravada; anotações por revisão e analysis_id."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:export:Exportar JSON",
@@ -4842,13 +4842,13 @@
    "target": "export_study",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.annotations.Study.to_json (gravado)",
+   "route": "GET /api/studies/{id}/study.json?revision=",
+   "mt5_plus_now": "Laboratório › Analisar › Anotações › Exportar estudo",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-2b424251b926 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless, estudo est_dfdb8210e3d031b4 QAWIN M5+M15, RSI+ATR/close+ema_atr). arquivo estudo-648ca5e3e313-r1.json aceito por `laboratory study --analysis <report.json> --study <arquivo>` (rc 0: 3 itens, removed_series, view.xlim); revisão sem anotações responde 404 sem_anotacoes.",
+   "notes": "Escopo LAB-08 do Plus: selecionar, mover, redimensionar borda de região, teclado e vista (zoom) gravada; anotações por revisão e analysis_id."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:lambda→set:Cancelar análise",
@@ -4954,13 +4954,13 @@
    "target": "open_study",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.annotations.Study.from_json",
+   "route": "POST /api/studies/{id}/annotations?revision= (Study.from_json)",
+   "mt5_plus_now": "Laboratório › Analisar › Anotações › Abrir estudo",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-2b424251b926 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless, estudo est_dfdb8210e3d031b4 QAWIN M5+M15, RSI+ATR/close+ema_atr). arquivo exportado reabre 3 itens e a vista na mesma revisão; recusado com mudanças não salvas, com analysis_id de outra análise e na revisão 2 (análise diferente).",
+   "notes": "Escopo LAB-08 do Plus: selecionar, mover, redimensionar borda de região, teclado e vista (zoom) gravada; anotações por revisão e analysis_id."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:reload:Atualizar fontes",
@@ -4986,13 +4986,13 @@
    "target": "remove_detail_series",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.annotations.Study.remove_series",
+   "route": "POST /api/studies/{id}/annotations?revision= (Study.from_json)",
+   "mt5_plus_now": "Laboratório › Analisar › Canais › Desenho › remover",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-2b424251b926 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless, estudo est_dfdb8210e3d031b4 QAWIN M5+M15, RSI+ATR/close+ema_atr). M15:volatility.atr_pct_14 removida da vista (sai do desenho e da legenda), gravada em removed_series e reaberta após relançar a API; `laboratory study` lê removed_series igual.",
+   "notes": "Escopo LAB-08 do Plus: selecionar, mover, redimensionar borda de região, teclado e vista (zoom) gravada; anotações por revisão e analysis_id."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:remove_selected_annotation:Excluir anotação",
@@ -5002,13 +5002,13 @@
    "target": "remove_selected_annotation",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.annotations.Study.remove",
+   "route": "POST /api/studies/{id}/annotations?revision= (Study.from_json)",
+   "mt5_plus_now": "Laboratório › Analisar › Anotações › Excluir (ou Delete com a anotação selecionada no gráfico)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-2b424251b926 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless, estudo est_dfdb8210e3d031b4 QAWIN M5+M15, RSI+ATR/close+ema_atr). nota #3 excluída pela lista e pela tecla Delete, Desfazer devolve; exclusão gravada (2 itens) e reaberta.",
+   "notes": "Escopo LAB-08 do Plus: selecionar, mover, redimensionar borda de região, teclado e vista (zoom) gravada; anotações por revisão e analysis_id."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:restore_series:Restaurar séries",
@@ -5018,13 +5018,13 @@
    "target": "restore_series",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.annotations.Study.restore_series",
+   "route": "POST /api/studies/{id}/annotations?revision= (Study.from_json)",
+   "mt5_plus_now": "Laboratório › Analisar › Anotações › Restaurar séries (ou restaurar na tabela de canais)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-2b424251b926 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless, estudo est_dfdb8210e3d031b4 QAWIN M5+M15, RSI+ATR/close+ema_atr). M5:volatility.atr_pct_14 removida e restaurada; 'Nenhuma série removida' quando não há o que restaurar.",
+   "notes": "Escopo LAB-08 do Plus: selecionar, mover, redimensionar borda de região, teclado e vista (zoom) gravada; anotações por revisão e analysis_id."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:set:Cancelar análise",
@@ -5050,13 +5050,13 @@
    "target": "undo_annotation",
    "function": "_build_controls",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "laboratory.annotations.Study.undo (histórico da tela, até 100 passos)",
+   "route": "POST /api/studies/{id}/annotations?revision= (Study.from_json)",
+   "mt5_plus_now": "Laboratório › Analisar › Anotações › Desfazer (ou Ctrl+Z no gráfico)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-2b424251b926 (configuração e base SQLite sintéticas privadas, terminal ausente, Chromium 158 headless, estudo est_dfdb8210e3d031b4 QAWIN M5+M15, RSI+ATR/close+ema_atr). Desfazer pelo botão (texto, exclusão) e por Ctrl+Z (seta ↑ na nota); arrasto inteiro vira um passo.",
+   "notes": "Escopo LAB-08 do Plus: selecionar, mover, redimensionar borda de região, teclado e vista (zoom) gravada; anotações por revisão e analysis_id."
   },
   {
    "id": "tk:ui/laboratory_series:_build_controls:xview",
