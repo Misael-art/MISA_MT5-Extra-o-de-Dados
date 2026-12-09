@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Dados › Minha base: colunas do Tk, favoritos, benchmark e bateria de backtests (PR470), 09/12/2026
+
+PR470, **rascunho** com base em `tarefa/mt5-plus-calendario` (pilha #441 → #470, todos rascunho). Branch `tarefa/mt5-plus-minha-base`; código em `b8900e3`, e o commit seguinte só registra matriz de paridade, §18.2.1af, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em **Dados**:
+- a tabela é a "Minha base" do Tk: volume, robô lucrativo, situação, benchmark, favoritos no topo e ordenação pelo cabeçalho;
+- marcar e desmarcar todos, favoritar, editar o benchmark (gravados em `_asset_prefs`, onde o Tk lê);
+- **Iniciar backtest** das séries marcadas (robôs Python), com andamento, cancelar e a bateria em Atividade;
+- em cada série: gráfico, Laboratório, qualidade, exportar e **Dossiê** já com ativo e TF.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-b8900e3a5268` (retornos `plus-6375c5579f97` e anteriores). Atenção: favoritar e editar benchmark gravam na base configurada (a mesma do Tk), e a bateria grava backtests nela.
+
+Evidência:
+- Novo `test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory`; Plus, guardas, `asset_table`, inventário e executor (145 passaram, 1 pulado).
+- QA pelo launcher com base sintética privada e Brave headless; números da bateria iguais a `mt5x robots backtest`; sem erros no console.
+
+Matriz de paridade: 153/548 (+9 da Minha base).
+
+Pendências de Dados: tudo que precisa do terminal (extrair, atualizar, ticks, book, símbolos, especificações, agendamento, coleta em tempo real, controle do MT5, aba Ativos); "Preparar campanha", backtest pela célula e as colunas de Experts.
+
 ## MT5 Plus — Calendário: visão anual, agrupamento declarado e o dia por robô e ativo (PR469), 09/12/2026
 
 PR469, **rascunho** com base em `tarefa/mt5-plus-performance` (pilha #441 → #469, todos rascunho). Branch `tarefa/mt5-plus-calendario`; código em `6375c55`, e o commit seguinte só registra §18.2.1ae, roadmap, plano e este handoff. Sem negociação.

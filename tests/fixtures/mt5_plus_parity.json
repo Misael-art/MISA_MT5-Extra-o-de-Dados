@@ -3968,7 +3968,7 @@
    "route": "",
    "mt5_plus_now": "Inventário da base em leitura",
    "e2e": "",
-   "notes": ""
+   "notes": "Pendente: a seleção da aba Ativos alimenta extrair e atualizar, que precisam do terminal (F9)."
   },
   {
    "id": "tk:ui/inventory:__init__:analyze:Analisar",
@@ -3994,12 +3994,12 @@
    "target": "cancel_backtest",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.base_view → asset_table (build_rows/sort_rows/display, volumes, profit_cells, _asset_prefs) e robots.runner.BatchRunner",
+   "route": "DELETE /api/data/battery/{job_id}; DELETE /api/activity/jobs/bateria/{job_id}",
+   "mt5_plus_now": "Dados › Minha base › Bateria › Cancelar (e Atividade)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. Bateria de 33 testes cancelada: nenhum teste novo começou (33 cancelados); aparece em Atividade como Bateria da Minha base, cancelado. Teste: test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory.",
    "notes": ""
   },
   {
@@ -4010,12 +4010,12 @@
    "target": "check_all",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.base_view → asset_table (build_rows/sort_rows/display, volumes, profit_cells, _asset_prefs) e robots.runner.BatchRunner",
+   "route": "GET /api/data/base",
+   "mt5_plus_now": "Dados › Minha base › ☑ Selecionar todos",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. Marcou as 3 séries (\"3 ativo(s) selecionado(s)\"). Teste: test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory.",
    "notes": ""
   },
   {
@@ -4026,12 +4026,12 @@
    "target": "edit_benchmark",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.base_view → asset_table (build_rows/sort_rows/display, volumes, profit_cells, _asset_prefs) e robots.runner.BatchRunner",
+   "route": "POST /api/data/benchmark",
+   "mt5_plus_now": "Dados › Minha base › Benchmark › editar",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. IBOV vinculado a QAWIN e gravado em _asset_prefs (asset_table.load_prefs). Teste: test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory.",
    "notes": ""
   },
   {
@@ -4042,12 +4042,12 @@
    "target": "lambda→export",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.base_view → asset_table (build_rows/sort_rows/display, volumes, profit_cells, _asset_prefs) e robots.runner.BatchRunner",
+   "route": "GET /api/data/export?table=&format=",
+   "mt5_plus_now": "Dados › Minha base › Série › Exportar",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. Exportar de QAWIN M5 em CSV: 200 com 1501 linhas (cabeçalho + 1500 barras), pelo mesmo exportador de mt5x export. Teste: test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory.",
    "notes": ""
   },
   {
@@ -4058,12 +4058,12 @@
    "target": "lambda→sort_by",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.base_view → asset_table (build_rows/sort_rows/display, volumes, profit_cells, _asset_prefs) e robots.runner.BatchRunner",
+   "route": "GET /api/data/base?sort=&reverse=",
+   "mt5_plus_now": "Dados › Minha base › cabeçalho das colunas (ordenar; o segundo clique inverte)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. Volume: QAWDO (favorito) no topo, depois 209,1 mil e 68,2 mil; o segundo clique inverteu. Ordem igual a asset_table.sort_rows no teste (Ativo, Detalhes, Volume). Teste: test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory.",
    "notes": ""
   },
   {
@@ -4090,12 +4090,12 @@
    "target": "open_dashboard",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.dossier_view → dashboard.generator (mesma fotografia de mt5x dashboard)",
+   "route": "GET /api/dossier/options; POST /api/dossier",
+   "mt5_plus_now": "Dados › Minha base › Série › Dossiê (Dossiê com o ativo e o TF já escolhidos)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. Dossiê de QAWDO M5 abriu #/dossie?symbol=QAWDO&tf=M5 com QAWDO e M5 escolhidos; a fotografia é a de mt5x dashboard (linha cli:dashboard).",
    "notes": ""
   },
   {
@@ -4112,7 +4112,7 @@
    "route": "GET /api/data/inventory?fresh=true",
    "mt5_plus_now": "Dados › Atualizar lista",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): série nova gravada com a API no ar; lista em cache 4 séries, após Atualizar lista 5. Teste: tests/test_mt5_plus_api.py::test_inventory_refresh_rereads_and_names_the_timeframe",
-   "notes": "Colunas de volume e de robôs do inventário Tk ainda não aparecem."
+   "notes": "As colunas de volume e de robôs do Tk aparecem desde a Minha base (b8900e3)."
   },
   {
    "id": "tk:ui/inventory:__init__:start_backtest:Iniciar Backtest",
@@ -4122,12 +4122,12 @@
    "target": "start_backtest",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.base_view → asset_table (build_rows/sort_rows/display, volumes, profit_cells, _asset_prefs) e robots.runner.BatchRunner",
+   "route": "POST /api/data/battery; GET /api/data/battery/{job_id}",
+   "mt5_plus_now": "Dados › Minha base › Iniciar backtest (séries marcadas × robôs)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. 2 séries × donchian e ema_atr: 4 testes concluídos com operações, lucro, retorno e fator de lucro iguais a `mt5x --json robots backtest python:donchian,python:ema_atr --symbols QAWIN,QAWDO --tfs M5`; a coluna Robô Lucrativo foi relida (QAWDO −3,6%, QAWIN −5,0%). Teste: test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory.",
    "notes": ""
   },
   {
@@ -4138,12 +4138,12 @@
    "target": "uncheck_all",
    "function": "__init__",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.base_view → asset_table (build_rows/sort_rows/display, volumes, profit_cells, _asset_prefs) e robots.runner.BatchRunner",
+   "route": "GET /api/data/base",
+   "mt5_plus_now": "Dados › Minha base › ☐ Desmarcar todos",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. Desmarcou todas; marcar QAWIN e QAWDO mostrou \"2 ativo(s)\" e \"Iniciar backtest (2 séries)\". Teste: test_my_base_rows_favorites_benchmark_and_battery_follow_the_tk_inventory.",
    "notes": ""
   },
   {
@@ -4186,12 +4186,12 @@
    "target": "open_dashboard",
    "function": "_cell_menu",
    "screen": "Dados",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Inventário da base em leitura",
-   "e2e": "",
+   "service": "api.dossier_view → dashboard.generator (mesma fotografia de mt5x dashboard)",
+   "route": "GET /api/dossier/options; POST /api/dossier",
+   "mt5_plus_now": "Dados › Minha base › Série › Dossiê (sem menu de contexto por célula; a ação fica na coluna Série)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b8900e3 (publicada sem diferença como release plus-b8900e3a5268; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO/QAPETR M5 × 1500 barras com volume de ticks e um backtest python:donchian em QAPETR, [ROBOTS] batch_max_workers = 1, terminal ausente), Brave headless, sem erros no console. Mesmo caminho da linha open_dashboard da barra de ações: #/dossie?symbol=QAWDO&tf=M5 com ativo e TF escolhidos.",
    "notes": ""
   },
   {
@@ -8208,7 +8208,7 @@
    "route": "GET /api/data/inventory?fresh=true",
    "mt5_plus_now": "Dados › Atualizar lista",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): mesma evidência de Atualizar lista (mesmo callback refresh_inventory no Tk).",
-   "notes": "Sem atalho F5 dedicado; colunas de volume e de robôs ainda não aparecem."
+   "notes": "Sem atalho F5 dedicado; colunas de volume e de robôs aparecem desde a Minha base (b8900e3)."
   },
   {
    "id": "tk:ui_manager:create_menu:remove_from_favorites:Remover Selecionados dos Favoritos",
