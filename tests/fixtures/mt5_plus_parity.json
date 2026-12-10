@@ -2256,7 +2256,7 @@
    "route": "",
    "mt5_plus_now": "Catálogo em leitura",
    "e2e": "",
-   "notes": ""
+   "notes": "Pendente como comando inteiro: start, stop e monitor controlam robôs (fora do Plus sem negociação, F8) e install, compile, parity, battery --deep, check e backtest MQL5 precisam do MT5. No Plus: list, import, backtest Python, battery sem --deep, validate e backtest-plan (Campanhas)."
   },
   {
    "id": "cli:schedule",
@@ -2730,12 +2730,12 @@
    "target": "battery",
    "function": "ACTIONS",
    "screen": "Robôs",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F8/F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Catálogo em leitura",
-   "e2e": "",
+   "service": "api.robots_view.battery → robots.battery.run_battery (sem --deep), gravado em _robot_checks",
+   "route": "POST /api/robots/{key}/battery",
+   "mt5_plus_now": "Robôs › detalhe › Bateria de segurança (backtest avaliado, preset, relatório e histórico)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b91c4a4 (publicada sem diferença como release plus-b91c4a4f0888; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO M5 e M15, um plano de TFs de python:donchian gravado por sdk.preview_backtest_scope/create_backtest_scope_runner como em mt5x robots backtest-plan-run, e a biblioteca MQL5 de teste do repositório em [ROBOTS] library_dirs; terminal ausente), Brave headless, sem erros no console. Donchian/Turtle: reprovada (estática aprovada, estatística reprovada) com itens e \"o que fazer\", sobre o backtest de QAWIN M15, e listada em Baterias gravadas; DemoGuard (MQL5) reprovada com os mesmos itens de `mt5x --json robots battery mql5:demoguard` (sem check_id e horário). Teste: test_robot_battery_contract_and_files_follow_the_cli.",
    "notes": ""
   },
   {
@@ -6474,13 +6474,13 @@
    "target": "compare_scope",
    "function": "__init__",
    "screen": "Robôs",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F8/F9",
-   "service": "matrix.compare_scope",
-   "route": "GET /api/campaigns/{batch_id}/comparison",
-   "mt5_plus_now": "Robôs › detalhe › Comparar lote desta revisão (runs de um plano)",
-   "e2e": "",
-   "notes": "Botão presente para runs de um plano de TFs; sem E2E neste lote (o QA não teve run de plano)."
+   "service": "api.campaigns → comparação do plano (mesmo serviço de mt5x robots backtest-plan-compare)",
+   "route": "GET /api/campaigns/{batch_id}/comparison[.html]",
+   "mt5_plus_now": "Robôs › detalhe › backtest de um plano › Comparar lote desta revisão",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b91c4a4 (publicada sem diferença como release plus-b91c4a4f0888; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO M5 e M15, um plano de TFs de python:donchian gravado por sdk.preview_backtest_scope/create_backtest_scope_runner como em mt5x robots backtest-plan-run, e a biblioteca MQL5 de teste do repositório em [ROBOTS] library_dirs; terminal ausente), Brave headless, sem erros no console. Run de QAWIN M15 do plano ddfc351befac: \"completed 2 · excluded 19\" com o motivo de não ser comparável (especificação e moeda sintéticas desconhecidas) e a comparação HTML baixada (200, 147 kB).",
+   "notes": ""
   },
   {
    "id": "tk:ui/robot_detail:__init__:lambda→open_strategy_dialog:Validar estratégias...",
@@ -6506,12 +6506,12 @@
    "target": "open_folder",
    "function": "__init__",
    "screen": "Robôs",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F8/F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Catálogo em leitura",
-   "e2e": "",
+   "service": "api.robots_view.files → catalog (robot.files)",
+   "route": "GET /api/robots/{key}/files",
+   "mt5_plus_now": "Robôs › detalhe › Arquivos do robô (lista; não abre o gerenciador de arquivos)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b91c4a4 (publicada sem diferença como release plus-b91c4a4f0888; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO M5 e M15, um plano de TFs de python:donchian gravado por sdk.preview_backtest_scope/create_backtest_scope_runner como em mt5x robots backtest-plan-run, e a biblioteca MQL5 de teste do repositório em [ROBOTS] library_dirs; terminal ausente), Brave headless, sem erros no console. DemoGuard: a pasta da biblioteca e os 5 arquivos (fonte, include e 3 presets) com tamanho e data; robô Python sem pasta (é um módulo). Teste: test_robot_battery_contract_and_files_follow_the_cli.",
    "notes": ""
   },
   {
@@ -6570,12 +6570,12 @@
    "target": "open_dashboard",
    "function": "__init__",
    "screen": "Robôs",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F8/F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Catálogo em leitura",
-   "e2e": "",
+   "service": "api.dossier_view → dashboard.generator.generate_robot (mesma fotografia de mt5x dashboard --robot)",
+   "route": "GET /api/dossier/options; POST /api/dossier",
+   "mt5_plus_now": "Robôs › detalhe › Dossiê do robô (Dossiê já no modo robô)",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de b91c4a4 (publicada sem diferença como release plus-b91c4a4f0888; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO M5 e M15, um plano de TFs de python:donchian gravado por sdk.preview_backtest_scope/create_backtest_scope_runner como em mt5x robots backtest-plan-run, e a biblioteca MQL5 de teste do repositório em [ROBOTS] library_dirs; terminal ausente), Brave headless, sem erros no console. Dossiê do robô abriu #/dossie?robot=python:donchian com o modo Robô e python:donchian escolhidos; a fotografia é a de mt5x dashboard (linha cli:dashboard).",
    "notes": ""
   },
   {

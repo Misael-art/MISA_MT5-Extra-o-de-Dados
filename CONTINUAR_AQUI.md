@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Robôs: bateria de segurança, contrato, arquivos e Dossiê do robô (PR472), 09/12/2026
+
+PR472, **rascunho** com base em `tarefa/mt5-plus-caracteristicas` (pilha #441 → #472, todos rascunho). Branch `tarefa/mt5-plus-robos-seguranca` (a `tarefa/mt5-plus-robos` é o primeiro lote de Robôs); código em `b91c4a4`, e o commit seguinte só registra matriz de paridade, §18.2.1ah, roadmap, plano e este handoff. Sem negociação e sem controle de robôs.
+
+O que funciona no detalhe do robô:
+- **Bateria de segurança** sem `--deep` sobre o backtest escolhido, com preset, relatório e histórico (`_robot_checks`);
+- **Contrato do SDK** (`robots validate`) para MQL5;
+- **Arquivos do robô** e **Dossiê do robô** já no modo robô;
+- "Comparar lote desta revisão" agora comprovado com um plano de TFs.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-b91c4a4f0888` (retornos `plus-e9b22076bd29` e anteriores). A bateria grava o resultado na base configurada, como a CLI.
+
+Evidência:
+- Novo `test_robot_battery_contract_and_files_follow_the_cli`; Plus, guardas, contrato e bateria de robôs (136 passaram).
+- QA pelo launcher com plano de TFs sintético e a biblioteca MQL5 de teste; bateria e contrato iguais à CLI; sem erros no console.
+
+Matriz de paridade: 169/548 (+4).
+
+Pendências de Robôs: controles de sessão (iniciar, STOP, aplicar preset, relatório da sessão; F8, fora do Plus sem negociação), bateria completa e backtest MQL5 no Tester, criar preset, Super ATR de pesquisa e `cli:robots` como comando inteiro.
+
 ## MT5 Plus — Laboratório › Características: o store de `mt5x analytics features` (PR471), 09/12/2026
 
 PR471, **rascunho** com base em `tarefa/mt5-plus-minha-base` (pilha #441 → #471, todos rascunho). Branch `tarefa/mt5-plus-caracteristicas`; código em `e9b2207`, e o commit seguinte só registra matriz de paridade, §18.2.1ag, roadmap, plano e este handoff. Sem negociação.
