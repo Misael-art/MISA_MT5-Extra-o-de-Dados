@@ -1975,3 +1975,55 @@ def test_robot_battery_contract_and_files_follow_the_cli(env, tmp_path, capsys):
     assert client.get("/api/robots/python:donchian/files").json() == {"robot": "python:donchian", "path": robot.path,
                                                                       "folder": None, "files": []}
     assert client.get("/api/robots/mql5:nao_existe/files").status_code == 404
+
+
+def test_resources_limits_automation_cycle_and_folders_follow_the_tk_and_cli(env, tmp_path, capsys):
+    """Configurações › Recursos: "Salvar limites" e "Salvar" da Automação gravam em [RESOURCES] os mesmos valores do Tk
+    (resources.policy), no arquivo real mesmo com o config.ini por link; "Rodar um ciclo agora" avalia os alertas como
+    `mt5x resources auto`; as pastas do arquivo e das cópias são listadas."""
+    import configparser
+    from mt5_extracao.resources import policy
+    link = tmp_path / "config.ini"
+    real = tmp_path / "real.ini"
+    real.write_text(link.read_text())
+    link.unlink()
+    link.symlink_to(real)
+    client, ctx = env()
+    config = ["--config", str(link)]
+    before = client.get("/api/resources/settings").json()
+    assert before["automation"]["auto_enabled"] is False and before["limits"]["block_db_gb"] == "0"
+    assert [f["key"] for f in before["flags"]] == [k for k, _, _ in policy.AUTO_FLAGS]
+    saved = client.post("/api/resources/limits", json={"block_disk_free_pct": "5", "block_db_gb": "0,5",
+                                                       "retention_overrides": "X:30, Y:0"})
+    assert saved.status_code == 200, saved.text
+    assert link.is_symlink() and saved.json()["saved"] == "real.ini"
+    stored = configparser.ConfigParser(interpolation=None)
+    stored.read(real)
+    assert dict(stored["RESOURCES"]) == policy.limits_values("5", "0,5", "X:30, Y:0") == \
+        {"block_disk_free_pct": "5", "block_db_gb": "0.5", "retention_overrides": "X:30, Y:0"}
+    assert stored["DATABASE"]["type"] == "sqlite"                         # o resto do arquivo fica como estava
+    wrong = client.post("/api/resources/limits", json={"block_disk_free_pct": "120", "block_db_gb": "0"})
+    assert wrong.status_code == 400 and "entre 0 e 99" in wrong.json()["message"]
+    numbers = {**before["automation"]["numbers"], "monitor_interval_minutes": "15", "logs_keep_days": "7"}
+    form = {"flags": {"auto_enabled": False, "auto_vacuum": True}, "rules": ["vazia", "obsoleta"],
+            "archive_format": "sqlite", "numbers": numbers}
+    assert client.post("/api/resources/automation", json=form).status_code == 200
+    stored.read(real)
+    expected = policy.automation_values(form["flags"], form["rules"], "sqlite", numbers)
+    assert {k: stored["RESOURCES"][k] for k in expected} == expected and expected["auto_archive_rules"] == "obsoleta,vazia"
+    after = client.get("/api/resources/settings").json()
+    assert after["automation"]["auto_vacuum"] is True and after["automation"]["numbers"]["monitor_interval_minutes"] == "15"
+    bad = client.post("/api/resources/automation", json={**form, "numbers": {**numbers, "monitor_interval_minutes": "1"}})
+    assert bad.status_code == 400 and "Intervalo entre ciclos" in bad.json()["message"]
+    assert client.post("/api/resources/automation", json={**form, "archive_format": "zip"}).status_code == 400
+    # Ciclo com a automação desligada: só mede e avalia os alertas, como `mt5x resources auto`.
+    cycle = client.post("/api/resources/cycle").json()
+    cli_cycle = _cli_json(capsys, *config, "resources", "auto")["data"]
+    assert cycle["alerts"] == cli_cycle["alerts"] and cycle["actions"] == cli_cycle["actions"] == []
+    assert cycle["automation"]["enabled"] is False
+    # Pastas do arquivo e das cópias (ao lado da base SQLite).
+    folders = client.get("/api/resources/folders").json()
+    assert folders["arquivo"]["path"] == str(tmp_path / "arquivo") and folders["copias"]["path"] == str(tmp_path / "copias")
+    assert client.post("/api/resources/backup", json={"confirm": True}).json()["ok"]
+    copies = client.get("/api/resources/folders").json()["copias"]
+    assert copies["exists"] and [f["name"].endswith(".db") for f in copies["files"]] == [True]

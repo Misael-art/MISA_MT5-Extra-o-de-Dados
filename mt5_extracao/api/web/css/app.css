@@ -212,3 +212,8 @@ progress { width: 100%; height: 10px; accent-color: var(--accent); }
 pre.code { background: var(--field); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px;
   max-height: 360px; overflow: auto; font-size: var(--fs-small); white-space: pre-wrap; overflow-wrap: anywhere; }
 h3.ident { text-transform: none; letter-spacing: 0; }      /* identificadores aparecem como são */
+/* Configurações › Recursos › Automação: opções em coluna e números em duas colunas. */
+.auto-flags { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 0 4px; }
+.auto-rules { margin-left: 24px; }
+.auto-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; margin-top: 10px; }
+.auto-numbers label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: var(--fs-small); }
