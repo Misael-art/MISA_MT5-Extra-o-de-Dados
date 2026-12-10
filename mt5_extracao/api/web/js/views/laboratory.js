@@ -12,6 +12,7 @@ import { renderCampaigns } from "./campaigns.js";
 import { renderResultsMatrix } from "./results_matrix.js";
 import { renderPatterns } from "./patterns.js";
 import { renderFeatures } from "./features.js";
+import { renderLabQueries } from "./lab_queries.js";
 
 export function render(main) {
   const body = h("div");
@@ -26,8 +27,9 @@ export function render(main) {
   const matrixBox = h("div", { class: "section" });
   const patternsBox = h("div", { class: "section" });
   const featuresBox = h("div", { class: "section" });
-  clear(main, viewHeader("Laboratório", "Analisar: escolha uma série gravada, calcule pelo mesmo serviço do MT5 Extração, salve o estudo e reabra-o com a identidade original. Compor abre presets Default/Manual; Validar faz a triagem A/B/C com os vereditos gravados, registra experimentos no journal, roda campanhas por ativos × TFs com checkpoint, mostra a matriz de resultados e registra campanhas de padrões. Características consulta e materializa o store de características. Abaixo, as capacidades lidas dos registros existentes; o estágio só sobe com evidência."),
-    studyBox, composeBox, validateBox, experimentsBox, campaignsBox, matrixBox, patternsBox, featuresBox,
+  const queriesBox = h("div", { class: "section" });
+  clear(main, viewHeader("Laboratório", "Analisar: escolha uma série gravada, calcule pelo mesmo serviço do MT5 Extração, salve o estudo e reabra-o com a identidade original. Compor abre presets Default/Manual; Validar faz a triagem A/B/C com os vereditos gravados, registra experimentos no journal, roda campanhas por ativos × TFs com checkpoint, mostra a matriz de resultados e registra campanhas de padrões. Características consulta e materializa o store de características; Consultas da base mostra catálogo, inventário, fontes, derivadas, execuções e preset × ativos. Abaixo, as capacidades lidas dos registros existentes; o estágio só sobe com evidência."),
+    studyBox, composeBox, validateBox, experimentsBox, campaignsBox, matrixBox, patternsBox, featuresBox, queriesBox,
     h("div", { class: "grid two section" },
       soonCard("Carteira · Qualificar", "Campanha operacional com variantes, pares de preset, ações do painel vivo, carteira de campeões e qualificação para execução (§18.1.8). Hoje seguem no MT5 Extração.", "F9"),
       soonCard("Formulários gerados pelo manifesto", "Configurador guiado (LAB-09) com grupos, unidades, faixas, conflitos e comparação de revisão (MP-EXT-03).", "F6/F9")),
@@ -66,6 +68,7 @@ export function render(main) {
   const stopMatrix = renderResultsMatrix(matrixBox);
   const stopPatterns = renderPatterns(patternsBox);
   const stopFeatures = renderFeatures(featuresBox);
+  renderLabQueries(queriesBox);
   api("/api/capabilities").then((manifest) => {
     data = manifest;
     for (const [key, label] of Object.entries(data.families)) family.append(h("option", { value: key }, label));

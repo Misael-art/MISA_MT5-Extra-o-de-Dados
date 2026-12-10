@@ -2027,3 +2027,56 @@ def test_resources_limits_automation_cycle_and_folders_follow_the_tk_and_cli(env
     assert client.post("/api/resources/backup", json={"confirm": True}).json()["ok"]
     copies = client.get("/api/resources/folders").json()["copias"]
     assert copies["exists"] and [f["name"].endswith(".db") for f in copies["files"]] == [True]
+
+
+def test_lab_queries_and_study_matrices_match_the_cli(env, tmp_path, capsys):
+    """Laboratório › Consultas da base: `mt5x laboratory catalog|inventory|sources|derived|runs|compare-runs|
+    preset-assets` e `matrix|target` de um estudo salvo, com o mesmo `data` da CLI."""
+    from types import SimpleNamespace
+    from mt5_extracao import robots
+    from mt5_extracao.analytics import resampling
+    from mt5_extracao.robots import backtest
+    client, ctx = env()
+    config = ["--config", str(tmp_path / "config.ini")]
+    cli = lambda *args: {k: v for k, v in _cli_json(capsys, *config, "laboratory", *args)["data"].items()}
+    ctx.db.save_ohlcv_data("F", timeframes.parse("M1").label, _bars(3000, "1min"))
+    resampling.resample_symbol(ctx.db, "F", ["M7", "M9"], symbol_info=SimpleNamespace(name="F"))
+    assert client.get("/api/lab/catalog").json() == cli("catalog")
+    page = client.get("/api/lab/inventory", params={"page_size": 5}).json()
+    assert page == cli("inventory", "--page-size", "5") and len(page["items"]) == 5 and page["next_cursor"]
+    nxt = client.get("/api/lab/inventory", params={"page_size": 5, "cursor": page["next_cursor"]}).json()
+    assert nxt == cli("inventory", "--page-size", "5", "--cursor", page["next_cursor"])
+    assert client.get("/api/lab/inventory", params={"family": "momentum"}).json() == cli("inventory", "--family", "momentum")
+    assert client.get("/api/lab/sources").json() == cli("sources")
+    assert client.get("/api/lab/derived").json() == cli("derived")
+    assert client.get("/api/lab/derived", params={"symbol": "F", "tf": "M7", "head": 3}).json() == \
+        cli("derived", "--symbol", "F", "--tf", "M7", "--head", "3")
+    as_of = "2025-02-01T00:00:00Z"
+    synced = client.get("/api/lab/derived", params={"symbol": "F", "tf": ["M7", "M9"], "relations": True, "as_of": as_of}).json()
+    assert synced == cli("derived", "--symbol", "F", "--tf", "M7", "--tf", "M9", "--relations", "--as-of", as_of)
+    assert synced["kind"] == "stored_exact_day_comparison"
+    assert client.get("/api/lab/derived", params={"tf": "M7"}).status_code == 400
+    # Execuções gravadas, comparação e preset × ativos.
+    robot = next(r for r in robots.load_catalog(None, ctx.db) if r.key == "python:donchian")
+    runs = [backtest.run_python(ctx.db, None, robot, symbol, "M5")["run_id"] for symbol in ("X", "Y")]
+    listed = client.get("/api/lab/runs", params={"limit": 5}).json()
+    assert listed == cli("runs", "--limit", "5") and {r["run_id"] for r in listed["runs"]} == set(runs)
+    compared = client.get("/api/lab/compare-runs", params={"run": runs, "mode": "same_preset"}).json()
+    assert compared == cli("compare-runs", "--run", runs[0], "--run", runs[1], "--mode", "same_preset")
+    html = client.get("/api/lab/compare-runs.html", params={"run": runs, "mode": "same_preset"})
+    out = tmp_path / "comparacao.html"
+    cli("compare-runs", "--run", runs[0], "--run", runs[1], "--mode", "same_preset", "--html", str(out))
+    assert html.status_code == 200 and html.content == out.read_bytes()
+    assert client.get("/api/lab/compare-runs", params={"run": runs[:1], "mode": "same_preset"}).status_code == 400
+    assert client.get("/api/lab/preset-assets", params={"robot": "python:donchian"}).json() == \
+        cli("preset-assets", "--robot", "python:donchian")
+    # Matrizes do estudo salvo, iguais às da CLI sobre o mesmo relatório.
+    job = _compute(client)
+    saved = client.post("/api/studies", json={"job_id": job["job_id"], "title": "Matrizes"}).json()
+    analysis = tmp_path / "analise.json"
+    analysis.write_text(studies.load(ctx.db.engine, saved["study_id"])["row"]["report_json"], encoding="utf-8")
+    assert client.get(f"/api/studies/{saved['study_id']}/matrix", params={"lag": 1}).json() == \
+        cli("matrix", "--analysis", str(analysis), "--lag", "1")
+    assert client.get(f"/api/studies/{saved['study_id']}/target", params={"horizon": 3}).json() == \
+        cli("target", "--analysis", str(analysis), "--horizon", "3")
+    assert client.get(f"/api/studies/{saved['study_id']}/matrix", params={"lag": 2}).status_code == 400

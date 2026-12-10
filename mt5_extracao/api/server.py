@@ -1074,6 +1074,60 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Materialização não encontrada."}, status_code=404)
         return features_mod.Materializations.public(job)
 
+    # --- Laboratório › Consultas da base (mt5x laboratory catalog|inventory|sources|derived|runs|compare-runs|
+    #     preset-assets|matrix|target) -------------------------------------------------------------------------
+    from . import lab_queries as labq
+
+    @app.get("/api/lab/catalog")
+    def lab_catalog():
+        return ctx.cached("lab_catalog", 300, labq.catalog)
+
+    @app.get("/api/lab/inventory")
+    def lab_inventory(query: str = Query("", max_length=200), family: str = Query("", max_length=60),
+                      state: str = Query("", max_length=20), symbol: str = Query("", max_length=64),
+                      tf: str = Query("", max_length=20), page_size: int = Query(50, ge=1, le=500),
+                      cursor: str = Query("", max_length=2000)):
+        return _preset_call(lambda config, db: labq.inventory(db, query, family, state, symbol, tf, page_size, cursor))
+
+    @app.get("/api/lab/sources")
+    def lab_sources():
+        return _preset_call(lambda config, db: labq.sources(db))
+
+    @app.get("/api/lab/derived")
+    def lab_derived(symbol: str = Query("", max_length=64), tf: List[str] = Query([]), start: str = Query("", max_length=40),
+                    end: str = Query("", max_length=40), head: int = Query(0, ge=0, le=500), relations: bool = False,
+                    feature: List[str] = Query([]), strategy: str = Query("", max_length=60),
+                    as_of: str = Query("", max_length=40)):
+        return _preset_call(lambda config, db: labq.derived(db, symbol, tf, start, end, head, relations, feature or None,
+                                                            strategy, as_of))
+
+    @app.get("/api/lab/runs")
+    def lab_runs(offset: int = Query(0, ge=0, le=1000000), limit: int = Query(50, ge=1, le=500)):
+        return _preset_call(lambda config, db: labq.runs(db, offset, limit))
+
+    @app.get("/api/lab/compare-runs")
+    def lab_compare_runs(run: List[str] = Query(...), mode: str = Query(..., pattern="^(same_asset|same_preset)$")):
+        return _preset_call(lambda config, db: labq.compare_runs(db, run, mode))
+
+    @app.get("/api/lab/compare-runs.html")
+    def lab_compare_runs_html(run: List[str] = Query(...), mode: str = Query(..., pattern="^(same_asset|same_preset)$")):
+        result = _preset_call(lambda config, db: labq.compare_runs_html(db, run, mode))
+        if not isinstance(result, dict):
+            return result
+        return _download(result, "text/html")
+
+    @app.get("/api/lab/preset-assets")
+    def lab_preset_assets(robot: str = Query(..., max_length=200)):
+        return _preset_call(lambda config, db: labq.preset_assets(db, robot))
+
+    @app.get("/api/studies/{study_id}/matrix")
+    def lab_matrix(study_id: str, revision: Optional[int] = Query(None, ge=1), lag: int = Query(0, ge=0, le=100)):
+        return _preset_call(lambda config, db: labq.matrix(db, study_id, revision, lag))
+
+    @app.get("/api/studies/{study_id}/target")
+    def lab_target(study_id: str, revision: Optional[int] = Query(None, ge=1), horizon: int = Query(1, ge=1, le=100)):
+        return _preset_call(lambda config, db: labq.target(db, study_id, revision, horizon))
+
     @app.get("/api/data/tables")
     def data_tables():
         return _with_db(data_mod.tables)

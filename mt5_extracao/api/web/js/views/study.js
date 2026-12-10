@@ -73,6 +73,28 @@ export function renderStudy(container) {
   const pairsBox = h("section", { class: "section", "aria-label": "Pares da análise" }, h("h3", {}, "Pares da análise"),
     h("p", { class: "hint muted" }, "Correlação de Spearman entre todos os canais, na mesma defasagem; mesma observação não é independente e correlação não indica causa do preço. — não é zero: veja o motivo."),
     h("div", { class: "toolbar" }, pairsButton, h("label", { class: "chip" }, "Defasagem", pairsLag), pairsHtml, pairsStatus), pairsTable, pairsWindows);
+  // Matriz de relação (laboratory matrix --lag) e matriz-alvo (laboratory target --horizon) do estudo aberto.
+  const matrixLag = h("select", { "aria-label": "Defasagem da matriz" }, [0, 1, 3, 6].map((v) => h("option", { value: String(v) }, `${v} barra(s)`)));
+  const targetHorizon = h("select", { "aria-label": "Horizonte do alvo" }, [1, 3, 6].map((v) => h("option", { value: String(v) }, `${v} barra(s)`)));
+  const matricesOut = h("div");
+  const matricesBox = h("section", { class: "section", "aria-label": "Matrizes do estudo" }, h("h3", {}, "Matriz de relação e matriz-alvo"),
+    h("p", { class: "hint muted" }, "O mesmo de laboratory matrix e laboratory target sobre o relatório congelado do estudo salvo: indicador × indicador numa defasagem fixa, ou indicador × retorno bruto do preço no horizonte. Descritivo; não é previsão calibrada nem lucro."),
+    h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Defasagem", matrixLag), h("button", { onclick: () => showMatrix("matrix") }, "Matriz de relação"),
+      h("label", { class: "chip" }, "Horizonte", targetHorizon), h("button", { onclick: () => showMatrix("target") }, "Matriz-alvo")), matricesOut);
+  async function showMatrix(kind) {
+    if (!opened || !opened.report || !opened.study_id) { clear(matricesOut, h("p", { class: "notice" }, "Abra um estudo salvo para calcular as matrizes.")); return; }
+    clear(matricesOut, h("p", { class: "hint muted" }, "Calculando…"));
+    try {
+      const m = await api(studyUrl(kind === "matrix" ? `/matrix?lag=${matrixLag.value}` : `/target?horizon=${targetHorizon.value}`));
+      const names = new Map(m.channels.map((c) => [c.id, `${c.name} · ${c.timeframe}`]));
+      clear(matricesOut, h("div", { class: "seal" }, h("span", {}, `${m.symbol} · grade ${m.grid_timeframe}`), h("span", {}, `corte ${fmt.dateTime(m.as_of)}`),
+          h("span", {}, `${kind === "matrix" ? "defasagem" : "horizonte"} ${m.lag_bars} barra(s)`), h("span", {}, m.method), kind === "target" ? h("span", {}, `alvo ${m.target}`) : null),
+        table([{ label: kind === "matrix" ? "Preditor" : "Indicador", value: (c) => names.get(c.left) || c.left }, { label: kind === "matrix" ? "Resposta" : "Alvo", value: (c) => names.get(c.right) || c.right },
+          { label: "Spearman", num: true, value: (c) => fmt.num(c.effect, 3) }, { label: "Pares", num: true, value: (c) => fmt.int(c.n_pairs) },
+          { label: "Relação", value: (c) => c.relation || "—" }, { label: "Motivo", wrap: true, value: (c) => c.reason_text || c.reason || "—" }], m.cells.flat(), { maxHeight: "360px" }),
+        h("ul", { class: "hint muted" }, (m.limitations || []).map((x) => h("li", {}, x))));
+    } catch (error) { clear(matricesOut, errorBox(error)); }
+  }
   const protocolText = h("textarea", { rows: "10", spellcheck: "false", "aria-label": "Protocolo JSON", class: "mono", style: "width:100%" });
   const protocolFile = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de protocolo JSON", onchange: () => loadProtocolFile() });
   const protocolKey = h("input", { type: "text", maxlength: "64", placeholder: "chave-da-avaliacao", "aria-label": "Chave desta avaliação", style: "width:200px" });
@@ -143,7 +165,7 @@ export function renderStudy(container) {
             linkStatus, linkChosen))),
       banner,
       h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink, importButton, fileInput),
-      verifyBox, identity, comparisonBox, pairsBox, protocolBox, candleBox, channelsBox, notes.element, revisionsBox),
+      verifyBox, identity, comparisonBox, pairsBox, matricesBox, protocolBox, candleBox, channelsBox, notes.element, revisionsBox),
     h("section", { class: "card section", "aria-label": "Estudos salvos" }, h("h2", {}, "Estudos salvos nesta base"), savedBox));
 
   let inventory = [];
@@ -284,7 +306,7 @@ export function renderStudy(container) {
   let pairsResult = null, pairsFor = null, pairsPage = 0, pairsBusy = false, pairsRows = [];
   function resetPairs(note) {
     pairsResult = null; pairsFor = null; pairsPage = 0; clear(pairsLag); pairsLag.disabled = true; clear(pairsTable); clear(pairsWindows);
-    pairsStatus.textContent = note || "";
+    pairsStatus.textContent = note || ""; clear(matricesOut);
     protocolId = null; protocolReceiptKey = null; clear(protocolResult); protocolStatus.textContent = ""; clear(candleResult);
     linkedRun = null; runStatus.textContent = ""; receiptsPage = 0; clear(receiptsBox);
     setButtons();
