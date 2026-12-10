@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Configurações › Recursos: limites, automação, pastas e espaço ordenável (PR473), 09/12/2026
+
+PR473, **rascunho** com base em `tarefa/mt5-plus-robos-seguranca` (pilha #441 → #473, todos rascunho). Branch `tarefa/mt5-plus-recursos-automacao` (a `tarefa/mt5-plus-recursos` é o primeiro lote de Recursos); código em `a81b093`, e o commit seguinte só registra matriz de paridade, §18.2.1ai, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona em **Configurações › Recursos**:
+- **Salvar limites** (disco livre, tamanho da base, retenção por ativo) e a **Automação opt-in** (ações, regras, formato, números, Salvar e Rodar um ciclo agora), gravados em `[RESOURCES]` do `config.ini` real, como o Tk;
+- pastas do arquivo e das cópias listadas; tabela de espaço ordenável;
+- "Apagar arquivos antigos" e "Mostrar protegidas" agora com E2E.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-a81b0938a91e` (retornos `plus-b91c4a4f0888` e anteriores). **Atenção:** pela release, Salvar limites e Salvar automação gravam no `config/config.ini` do projeto (o mesmo do Tk).
+
+Evidência:
+- Novo `test_resources_limits_automation_cycle_and_folders_follow_the_tk_and_cli`; API, guardas, matriz e `resources` (87), testes do Plus do lote (7), tela de Recursos do Tk (1); métodos Salvar do Tk exercitados sem janela.
+- QA pelo launcher a partir do snapshot (logs/ e exports/ isolados) com Brave headless; sem erros no console.
+- A suíte inteira do Plus não foi repetida: memória do host no limite da reserva (apps do usuário). Fica com o CI.
+
+Matriz de paridade: 182/548 (+13).
+
+Pendências de Configurações: sessões, Google Drive, pacotes de migração, conferência de cópia e restauração (ausentes desta composição), arranjo da janela do MT5 e PARAR TUDO (F6/F8), atalhos do sistema.
+
 ## MT5 Plus — Robôs: bateria de segurança, contrato, arquivos e Dossiê do robô (PR472), 09/12/2026
 
 PR472, **rascunho** com base em `tarefa/mt5-plus-caracteristicas` (pilha #441 → #472, todos rascunho). Branch `tarefa/mt5-plus-robos-seguranca` (a `tarefa/mt5-plus-robos` é o primeiro lote de Robôs); código em `b91c4a4`, e o commit seguinte só registra matriz de paridade, §18.2.1ah, roadmap, plano e este handoff. Sem negociação e sem controle de robôs.
