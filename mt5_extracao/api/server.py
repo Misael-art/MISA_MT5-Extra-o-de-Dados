@@ -1130,6 +1130,35 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def resources_files():
         return _preset_call(resources_mod.old_files)
 
+    @app.get("/api/resources/settings")
+    def resources_settings():
+        return _preset_call(lambda config, db: resources_mod.settings(config))
+
+    @app.post("/api/resources/limits")
+    async def resources_limits(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, lambda config, db: resources_mod.save_limits(ctx, body))
+        if isinstance(result, dict):
+            ctx.events.add("recursos", f"Limites e retenção por ativo gravados em {result['saved']}.")
+        return result
+
+    @app.post("/api/resources/automation")
+    async def resources_automation(request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, lambda config, db: resources_mod.save_automation(ctx, body))
+        if isinstance(result, dict):
+            ctx.events.add("recursos", f"Automação gravada em {result['saved']}: "
+                                       f"{'ligada' if result['values']['auto_enabled'] == 'true' else 'desligada'}.")
+        return result
+
+    @app.post("/api/resources/cycle")
+    async def resources_cycle():
+        return await run_in_threadpool(_preset_call, lambda config, db: resources_mod.run_cycle(ctx))
+
+    @app.get("/api/resources/folders")
+    def resources_folders():
+        return _preset_call(resources_mod.folders)
+
     @app.get("/api/resources/history")
     def resources_history(limit: int = Query(30, ge=1, le=500)):
         return _with_db(resources_mod.history, limit)

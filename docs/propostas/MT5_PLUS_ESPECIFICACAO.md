@@ -2819,6 +2819,54 @@ ausente e Brave headless.
 - **Console:** nenhum erro.
 - **Correção antes do commit:** o teste rápido da release mostrou a pasta "." para robô Python (o caminho é um módulo).
 
+#### 18.2.1ai Configurações › Recursos: limites, automação, pastas e espaço ordenável (09/12/2026)
+
+**Recursos** ganha o que faltava das guias Espaço, Automação, Arquivo e Cópias do Tk:
+- **Salvar limites:** parar extrações por disco livre ou pelo tamanho da base, e retenção por ativo (`ATIVO:dias`).
+- **Automação (opt-in):**
+  - liga e desliga o ciclo, com as ações e as regras travadas enquanto o opt-in está desligado;
+  - ações, regras de arquivamento, formato e os doze números;
+  - **Salvar** e **Rodar um ciclo agora**.
+- As duas gravações vão para `[RESOURCES]` do `config.ini` em uso:
+  - por `config_builder.set_config_value`, trocando só a linha da chave, pelo caminho real, como o Tk;
+  - um `config.ini` por link continua link (a release de prévia usa link para o arquivo do projeto).
+- **Fonte única:** as opções e a validação saíram do módulo Tk para `resources.policy` (`AUTO_FLAGS`, `AUTO_NUMBERS`,
+  `limits_values`, `automation_values`, `num_text`), usadas pelo Tk e pela API.
+- **Rodar um ciclo agora:** é o `automation.run_cycle` de origem `ui`. Com a automação desligada só mede e avalia os
+  alertas, como `mt5x resources auto`. Os avisos vão para os eventos da sessão em vez de pop-ups do sistema. O
+  agendamento sem a interface segue no cron ou Agendador com `mt5x resources auto`.
+- **Pastas e espaço:**
+  - as pastas do arquivo e das cópias aparecem listadas (o Tk abria o gerenciador de arquivos);
+  - a tabela de espaço ordena pelo cabeçalho.
+- **Pendências do lote anterior:** "Apagar arquivos antigos" e "Mostrar protegidas" ganharam E2E. O QA rodou do snapshot
+  de revisão, com `logs/` e `exports/` isolados, nunca nas pastas do usuário.
+
+Matriz de paridade: 182/548 (+13: `resources files|auto`, Apagar arquivos antigos, Mostrar protegidas, Ligar automação,
+Salvar, Rodar um ciclo agora, Salvar limites, ordenar o espaço, as duas pastas, Tema escuro e o menu Configurações).
+Seguem pendentes:
+- sessões e Google Drive;
+- pacotes de migração e conferência de cópia e restauração (ausentes desta composição);
+- arranjo da janela do MT5 e PARAR TUDO (F6/F8);
+- atalhos do sistema.
+
+QA pelo `run.sh --plus` na árvore de `a81b093`, publicada sem diferença como `plus-a81b0938a91e`. Ambiente: base
+sintética privada com séries de outubro e QAWDO favorito, retenção de 30 dias e dois arquivos sintéticos de 60 dias em
+`logs/` e `exports/` do snapshot, terminal ausente, Brave headless.
+- **Espaço:** tabela ordenada e invertida.
+- **Limites:** 150% recusado; 5 / 0,5 / `QAWIN:30` gravados.
+- **Automação:** travada sem opt-in; intervalo 15 gravado; ciclo sem ações.
+- **Mostrar protegidas:** QAWDO aparece protegida por favorito.
+- **Pastas:** listadas.
+- **Apagar arquivos antigos:** os 2 arquivos sintéticos apagados com confirmação; os logs atuais ficaram.
+- **Tema:** escuro e claro aplicados.
+- **Console:** nenhum erro.
+
+Testes:
+- API, guardas, matriz e `resources` (87), os testes do Plus ligados ao lote (7) e o da tela de Recursos do Tk passaram.
+- Os métodos "Salvar" do Tk foram exercitados sem janela, com a validação compartilhada.
+- A suíte inteira do Plus não foi repetida neste lote: a memória disponível do host estava no limite da reserva de 4 GiB
+  (apps do usuário). Fica com o CI.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

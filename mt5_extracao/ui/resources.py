@@ -5,7 +5,6 @@ lê a base na primeira vez que é aberta e quando o usuário pede.
 
 Os números e as regras vêm de mt5_extracao/resources (sem Tkinter).
 """
-import configparser
 import logging
 import tkinter as tk
 from datetime import datetime, timedelta
@@ -37,38 +36,8 @@ ARCHIVE_ANCHORS = ("w", "w", "e", "e", "w", "w")
 ACTION_COLUMNS = ("Quando", "Ação", "Alvo", "Origem", "Resultado", "Espaço")
 ACTION_WIDTHS = (140, 90, 190, 70, 90, 160)
 
-# Opções da automação: (chave, rótulo, dica)
-AUTO_FLAGS = (
-    ("auto_vacuum", "Otimizar a base sozinho", "Roda o VACUUM quando o espaço livre dentro da base passar do limite "
-                                               "abaixo. Precisa de disco livre do tamanho da base."),
-    ("auto_clean_orphans", "Limpar registros órfãos sozinho", "Apaga registros de controle de tabelas que não "
-                                                              "existem mais. Não toca em dados de ativos."),
-    ("auto_archive", "Arquivar sozinho as séries das regras marcadas", "Arquivar é reversível: a série vai para um "
-                     "arquivo e volta com Restaurar. Favoritos, seleção, benchmarks e ativos com benchmark positivo "
-                     "nunca são arquivados."),
-    ("auto_backup", "Fazer cópia de segurança da base sozinho", "Cópia conferida do arquivo SQLite no intervalo "
-                                                               "abaixo, guardando as mais novas. Precisa de disco do "
-                                                               "tamanho da base."),
-    ("auto_trim", "Aparar sozinho o histórico antigo (retenção)", "Arquiva e retira as linhas mais velhas que os dias de "
-                                                                 "retenção abaixo (0 = guarda tudo). Reversível pela "
-                                                                 "guia Arquivo."),
-    ("auto_clean_files", "Apagar logs e exportações antigos sozinho", "Usa os dias abaixo (0 = nunca). O log em uso "
-                                                                       "nunca é apagado."),
-)
-AUTO_NUMBERS = (
-    ("monitor_interval_minutes", "Intervalo entre ciclos (min)", 5, 1440),
-    ("alert_db_gb", "Avisar quando a base passar de (GB)", 0, 100000),
-    ("alert_disk_free_pct", "Avisar quando o disco livre cair abaixo de (%)", 0, 99),
-    ("vacuum_min_mb", "Otimizar quando houver recuperável acima de (MB)", 1, 1000000),
-    ("obsolete_days", "Série obsoleta após (dias sem barra nova)", 1, 36500),
-    ("backup_interval_hours", "Cópia de segurança a cada (horas)", 1, 8760),
-    ("backup_keep", "Cópias guardadas", 1, 1000),
-    ("logs_keep_days", "Apagar logs com mais de (dias; 0 = nunca)", 0, 36500),
-    ("exports_keep_days", "Apagar exportações com mais de (dias; 0 = nunca)", 0, 36500),
-    ("retention_intraday_days", "Reter barras intradiárias por (dias; 0 = tudo)", 0, 36500),
-    ("retention_ticks_days", "Reter ticks e book por (dias; 0 = tudo)", 0, 36500),
-    ("max_series_mb", "Avisar quando uma série passar de (MB; 0 = não)", 0, 10000000),
-)
+# Opções da guia Automação: a fonte é resources.policy (lida também pelo MT5 Plus).
+AUTO_FLAGS, AUTO_NUMBERS = policy_mod.AUTO_FLAGS, policy_mod.AUTO_NUMBERS
 
 
 def _fmt_date(value):
@@ -880,25 +849,11 @@ class ResourcesPanel:
             w.state(state)
 
     def save_limits(self):
-        values = {}
-        for key, var, high in (("block_disk_free_pct", self.block_disk_var, 99),
-                               ("block_db_gb", self.block_db_var, 100000)):
-            try:
-                number = float(var.get().strip().replace(",", "."))
-                if not 0 <= number <= high:
-                    raise ValueError
-            except ValueError:
-                messagebox.showerror("Limites", f"Use um número entre 0 e {high}.", parent=self.frame)
-                return
-            values[key] = self._num_text(number)
-        cfg = configparser.ConfigParser(interpolation=None)
-        cfg[policy_mod.SECTION] = {"retention_overrides": self.overrides_var.get()}
-        errors = []
-        parsed = policy_mod._overrides(cfg, errors)
-        if errors:
-            messagebox.showerror("Retenção por ativo", "\n".join(errors), parent=self.frame)
+        try:
+            values = policy_mod.limits_values(self.block_disk_var.get(), self.block_db_var.get(), self.overrides_var.get())
+        except ValueError as e:
+            messagebox.showerror("Limites e retenção por ativo", str(e), parent=self.frame)
             return
-        values["retention_overrides"] = ", ".join(f"{s}:{d}" for s, d in parsed.items())
         if self._write_values(values):
             self.ui.log("Limites e retenção por ativo gravados. Valem nas próximas extrações.")
 
@@ -923,19 +878,14 @@ class ResourcesPanel:
     def save_automation(self):
         config = self._config()
         path = Path(getattr(self.ui.app, "config_path", "config/config.ini")).resolve()
-        values = {key: "true" if var.get() else "false" for key, var in self.auto_vars.items()}
-        values["archive_format"] = self.format_var.get()
-        values["auto_archive_rules"] = ",".join(c for c, v in self.auto_rule_vars.items() if v.get())
-        for key, label, low, high in AUTO_NUMBERS:
-            raw = self.auto_numbers[key].get().strip().replace(",", ".")
-            try:
-                number = float(raw)
-                if not low <= number <= high:
-                    raise ValueError
-            except ValueError:
-                self.auto_feedback.config(style="Bad.TLabel", text=f"\"{label}\": use um número entre {low} e {high}.")
-                return
-            values[key] = self._num_text(number)
+        try:
+            values = policy_mod.automation_values({key: var.get() for key, var in self.auto_vars.items()},
+                                                  [c for c, v in self.auto_rule_vars.items() if v.get()],
+                                                  self.format_var.get(),
+                                                  {key: var.get() for key, var in self.auto_numbers.items()})
+        except ValueError as e:
+            self.auto_feedback.config(style="Bad.TLabel", text=str(e))
+            return
         try:
             for key, value in values.items():
                 config_builder.set_config_value(path, policy_mod.SECTION, key, value)

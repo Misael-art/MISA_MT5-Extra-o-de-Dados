@@ -186,3 +186,99 @@ def doctor() -> dict:
     from mt5_extracao.bootstrap import paths
     checks = core.checks_to_dicts(core.run_checks(paths.PROJECT_ROOT.resolve(), probe_bridge_conn=True))
     return {"checks": checks, "summary": {s: sum(1 for c in checks if c["status"] == s) for s in (core.OK, core.WARN, core.FAIL)}}
+
+
+# --- limites, automação e pastas (guias Espaço, Automação, Arquivo e Cópias do Tk) ---------------------------------
+
+def settings(config) -> dict:
+    """Os valores atuais de [RESOURCES] que a tela edita, com as opções e faixas da guia Automação."""
+    from mt5_extracao.resources import hygiene, policy as policy_mod
+    p = _policy(config)
+    return _jsonable({
+        "limits": {"block_disk_free_pct": policy_mod.num_text(p.block_disk_free_pct),
+                   "block_db_gb": policy_mod.num_text(p.block_db_gb),
+                   "retention_overrides": ", ".join(f"{s}:{d}" for s, d in p.retention_overrides.items())},
+        "automation": {"auto_enabled": p.auto_enabled, **{key: getattr(p, key) for key, _, _ in policy_mod.AUTO_FLAGS},
+                       "archive_format": p.archive_format, "auto_archive_rules": list(p.auto_archive_rules),
+                       "numbers": {key: policy_mod.num_text(getattr(p, key)) for key, _, _, _ in policy_mod.AUTO_NUMBERS}},
+        "flags": [{"key": k, "label": label, "hint": hint} for k, label, hint in policy_mod.AUTO_FLAGS],
+        "numbers": [{"key": k, "label": label, "min": low, "max": high} for k, label, low, high in policy_mod.AUTO_NUMBERS],
+        "rules": [{"code": code, "label": hygiene.LABELS[code]} for code in hygiene.RULES],
+        "formats": list(policy_mod.ARCHIVE_FORMATS), "errors": list(p.errors)})
+
+
+def write_values(ctx, values: dict) -> dict:
+    """Grava as chaves em [RESOURCES] do config.ini em uso (o arquivo real, mesmo que o caminho seja um link) e na
+    configuração carregada, como o Tk; o resto do arquivo fica como está."""
+    from pathlib import Path
+    from mt5_extracao.bootstrap import config_builder
+    from mt5_extracao.resources import policy as policy_mod
+    path = Path(ctx.config_path).resolve()
+    try:
+        for key, value in values.items():
+            config_builder.set_config_value(path, policy_mod.SECTION, key, value)
+    except (OSError, ValueError) as error:
+        raise StudyError("config_nao_gravado", f"Não foi possível gravar em {path.name}: {error}", 500)
+    if not ctx.config.has_section(policy_mod.SECTION):
+        ctx.config.add_section(policy_mod.SECTION)
+    for key, value in values.items():
+        ctx.config.set(policy_mod.SECTION, key, value)
+    return {"saved": path.name, "values": values}
+
+
+def save_limits(ctx, body) -> dict:
+    """"Salvar limites": parar extrações por disco livre ou tamanho da base, e retenção por ativo."""
+    from mt5_extracao.resources import policy as policy_mod
+    body = body if isinstance(body, dict) else {}
+    try:
+        values = policy_mod.limits_values(body.get("block_disk_free_pct", ""), body.get("block_db_gb", ""),
+                                          body.get("retention_overrides", ""))
+    except ValueError as error:
+        raise StudyError("parametro_invalido", str(error), 400)
+    return write_values(ctx, values)
+
+
+def save_automation(ctx, body) -> dict:
+    """"Salvar" da guia Automação: liga/desliga o ciclo opt-in, as ações, as regras, o formato e os números."""
+    from mt5_extracao.resources import policy as policy_mod
+    body = body if isinstance(body, dict) else {}
+    flags, rules, numbers = body.get("flags") or {}, body.get("rules") or [], body.get("numbers") or {}
+    if not isinstance(flags, dict) or not isinstance(rules, list) or not isinstance(numbers, dict):
+        raise StudyError("parametro_invalido", "flags e numbers são objetos; rules é uma lista.", 400)
+    try:
+        values = policy_mod.automation_values(flags, [str(r) for r in rules], body.get("archive_format"), numbers)
+    except ValueError as error:
+        raise StudyError("parametro_invalido", str(error), 400)
+    return write_values(ctx, values)
+
+
+def run_cycle(ctx) -> dict:
+    """"Rodar um ciclo agora" (Tk, origem ui): mede, avalia os alertas e, com a automação ligada, executa as ações
+    marcadas. Os avisos vão para os eventos desta sessão em vez de pop-ups do sistema."""
+    from mt5_extracao.resources import automation
+    levels = {"aviso": "WARNING", "erro": "ERROR"}
+    result = automation.run_cycle(ctx.db, ctx.config, origin="ui",
+                                  notify_fn=lambda title, text, level: ctx.events.add("recursos", f"{title}: {text}",
+                                                                                      levels.get(level, "INFO")))
+    return _jsonable({"alerts": result["alerts"], "actions": result["actions"], "db_bytes": result["report"]["db_bytes"],
+                      "policy_errors": result["policy_errors"], "ran_at": result["ran_at"],
+                      "automation": {"enabled": _policy(ctx.config).auto_enabled,
+                                     "last_cycle": automation.last_cycle(ctx.db)}})
+
+
+def folders(config, db) -> dict:
+    """"Abrir pasta do arquivo" e "Abrir pasta das cópias" do Tk: o caminho e o conteúdo de cada pasta (só leitura)."""
+    import datetime as _dt
+    from mt5_extracao.resources import files, policy as policy_mod
+    p = _policy(config)
+    out = {}
+    for name, folder in (("arquivo", policy_mod.archive_dir(db, p)), ("copias", files.backup_dir(db, p))):
+        items = []
+        if folder.is_dir():
+            for entry in sorted(folder.iterdir()):
+                if entry.is_file():
+                    stat = entry.stat()
+                    items.append({"name": entry.name, "bytes": stat.st_size,
+                                  "modified": _dt.datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds")})
+        out[name] = {"path": str(folder), "exists": folder.is_dir(), "files": items}
+    return _jsonable(out)
