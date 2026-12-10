@@ -2867,6 +2867,40 @@ Testes:
 - A suíte inteira do Plus não foi repetida neste lote: a memória disponível do host estava no limite da reserva de 4 GiB
   (apps do usuário). Fica com o CI.
 
+#### 18.2.1aj Laboratório › Consultas da base e matrizes do estudo salvo (10/12/2026)
+
+**Laboratório** ganha a seção **Consultas da base**, com as consultas de `mt5x laboratory` pelos mesmos serviços e o
+mesmo `data` da CLI:
+- **Catálogo:** indicadores, estratégias e limites (`laboratory.service.catalog`).
+- **Inventário:** paginado por cursor, com busca, família, estado, ativo e TF (`laboratory.inventory.search`).
+- **Fontes:** as tabelas de barras que a captura aceita (`service.sources`).
+- **Derivadas de dia exato** (`laboratory.derived`): índice, resumo e comparação sincronizada na grade do tempo mais
+  curto. Não cria candles nem congela snapshot.
+- **Execuções gravadas:** páginas de 50, só metadados (`robots.store.run_index`). Comparação de 2 a 8 execuções pelo
+  mesmo ativo ou pelo mesmo preset, com o HTML de `--html` (`sdk.compare_laboratory_runs`/`export_laboratory_runs`).
+- **Preset × ativos:** prova só com a composição gravada, sem o ativo no hash (`laboratory.preset_assets.compare`).
+
+No **Analisar**, o estudo aberto ganha a **matriz de relação** (`laboratory matrix --lag`, defasagens 0, 1, 3 e 6) e a
+**matriz-alvo** (`laboratory target --horizon`, 1, 3 e 6), calculadas sobre o relatório congelado do estudo salvo.
+
+Matriz de paridade: 191/548 (+9: `laboratory catalog|inventory|sources|derived|runs|compare-runs|preset-assets|matrix|
+target`).
+
+QA pelo `run.sh --plus` na árvore de `d0d69d7`, publicada sem diferença como `plus-d0d69d737b52`. Ambiente: base
+sintética privada com M7/M9 de dia exato, dois backtests do donchian e um estudo salvo pelos serviços do Plus, terminal
+ausente, Brave headless.
+- **Catálogo:** lido.
+- **Inventário:** página 2 e filtro momentum.
+- **Fontes:** 3 tabelas de barras.
+- **Derivadas:** índice M7/M9, resumo e comparação sincronizada (427 fechamentos, cerca de 3,5 s).
+- **Execuções:** as duas comparadas, com os motivos de não serem comparáveis, e o HTML baixado.
+- **Preset × ativos:** sem composição gravada.
+- **Matrizes do estudo:** relação com defasagem 1 (9 pares) e alvo com horizonte 3.
+- **Console:** nenhum erro.
+
+A suíte inteira do Plus, com guardas, `test_resources.py` e a tela de Recursos do Tk, passou: 144 testes. Isso cobre
+também o lote anterior, que tinha ficado com o CI.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

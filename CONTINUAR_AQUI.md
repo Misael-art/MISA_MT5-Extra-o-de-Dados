@@ -1,5 +1,23 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Laboratório › Consultas da base e matrizes do estudo salvo (PR474), 10/12/2026
+
+PR474, **rascunho** com base em `tarefa/mt5-plus-recursos-automacao` (pilha #441 → #474, todos rascunho). Branch `tarefa/mt5-plus-consultas-laboratorio`; código em `d0d69d7`, e o commit seguinte só registra matriz de paridade, §18.2.1aj, roadmap, plano e este handoff. Sem negociação.
+
+O que funciona no **Laboratório**:
+- **Consultas da base**: catálogo, inventário paginado, fontes, derivadas de dia exato (resumo e comparação sincronizada), execuções gravadas com comparação e HTML, preset × ativos;
+- no **Analisar**, matriz de relação e matriz-alvo do estudo aberto.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-d0d69d737b52` (retornos `plus-a81b0938a91e` e anteriores).
+
+Evidência:
+- Novo `test_lab_queries_and_study_matrices_match_the_cli`; suíte inteira do Plus com guardas e Recursos (144 passaram, cobrindo também o PR473).
+- QA pelo launcher com derivadas, backtests e estudo sintéticos e Brave headless; sem erros no console.
+
+Matriz de paridade: 191/548 (+9).
+
+Pendências do Laboratório: carteira Ultra (`ultra-*`), relações e campanhas de presets da UI do Tk, trajetórias (`trajectory-*`), estudo multimercado, carteira de campeões, `workflow`, `analyze` (comando avulso) e o restante de `analytics features`.
+
 ## MT5 Plus — Configurações › Recursos: limites, automação, pastas e espaço ordenável (PR473), 09/12/2026
 
 PR473, **rascunho** com base em `tarefa/mt5-plus-robos-seguranca` (pilha #441 → #473, todos rascunho). Branch `tarefa/mt5-plus-recursos-automacao` (a `tarefa/mt5-plus-recursos` é o primeiro lote de Recursos); código em `a81b093`, e o commit seguinte só registra matriz de paridade, §18.2.1ai, roadmap, plano e este handoff. Sem negociação.
