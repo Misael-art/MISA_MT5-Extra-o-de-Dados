@@ -16,6 +16,8 @@ Evidência:
 
 Matriz de paridade: 191/548 (+9).
 
+CI no mesmo fechamento: o check Windows do #473 caiu por timeout (60 s por teste) no teardown de `test_ui_scope_comparison::test_legacy_run_without_scope_keeps_history_readable`, teste de tela do Tk sem relação com Recursos, que levou 66 s contra 12 s no #472; localmente o arquivo passa em 33 s. O job foi reexecutado sem mudança de código.
+
 Pendências do Laboratório: carteira Ultra (`ultra-*`), relações e campanhas de presets da UI do Tk, trajetórias (`trajectory-*`), estudo multimercado, carteira de campeões, `workflow`, `analyze` (comando avulso) e o restante de `analytics features`.
 
 ## MT5 Plus — Configurações › Recursos: limites, automação, pastas e espaço ordenável (PR473), 09/12/2026
