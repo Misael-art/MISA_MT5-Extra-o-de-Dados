@@ -2788,6 +2788,37 @@ ausente; Brave headless):
 - nenhum erro no console. O título da definição saía em maiúsculas pelo estilo de `h3` e distorcia o identificador; foi
   corrigido antes do commit.
 
+#### 18.2.1ah Robôs: bateria de segurança, contrato, arquivos e Dossiê do robô (09/12/2026)
+
+No detalhe do robô, em leitura ou com gravação local como a CLI:
+- **Bateria de segurança:** `mt5x robots battery <robô> [--preset] [--symbol]` sem `--deep` (`battery.run_battery`).
+  - Itens estáticos (código, risco, stop) e estatísticos sobre o backtest gravado escolhido, com "o que fazer".
+  - Gravada em `_robot_checks` e mostrada no histórico de baterias do robô.
+  - A bateria completa (`--deep`) repete o Strategy Tester e segue no MT5 Extração.
+- **Contrato do SDK:** `mt5x robots validate` para robôs MQL5, com os problemas encontrados.
+- **Arquivos do robô:** os arquivos que o catálogo conhece (fonte, includes, presets), com tamanho e data. Equivale ao
+  "Abrir a pasta do robô" do Tk, mas lista em vez de abrir o gerenciador de arquivos.
+- **Dossiê do robô:** abre o Dossiê já no modo robô (`#/dossie?robot=`), o "Dashboard" do Tk.
+- O "Comparar lote desta revisão", que já existia, ganhou E2E com um plano de TFs gravado.
+
+Nada aqui inicia, pausa ou para robôs; `start`, `stop`, `monitor` e os controles de sessão do Tk seguem fora do Plus sem
+negociação (F8). Matriz de paridade: 169/548 (+4: `panel:battery`, Comparar lote, Abrir a pasta e Dashboard).
+`cli:robots` segue pendente como comando inteiro, com nota do que já está no Plus.
+
+QA pelo `run.sh --plus` na árvore de `b91c4a4`, publicada sem diferença como `plus-b91c4a4f0888`. Ambiente: base
+sintética privada, um plano de TFs de `python:donchian` gravado pelos mesmos serviços de
+`mt5x robots backtest-plan-run`, a biblioteca MQL5 de teste do repositório em `[ROBOTS] library_dirs`, terminal
+ausente e Brave headless.
+- **Comparação do plano:** "completed 2 · excluded 19", com o motivo de não ser comparável, e o HTML baixado.
+- **Bateria do Donchian:** reprovada (estatística), com os itens e o histórico.
+- **DemoGuard:**
+  - contrato com 1 problema;
+  - 5 arquivos listados;
+  - bateria igual à da CLI na mesma base.
+- **Dossiê:** abriu no modo robô.
+- **Console:** nenhum erro.
+- **Correção antes do commit:** o teste rápido da release mostrou a pasta "." para robô Python (o caminho é um módulo).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

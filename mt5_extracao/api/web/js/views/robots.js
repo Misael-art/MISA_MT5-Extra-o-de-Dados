@@ -29,7 +29,7 @@ export function render(main) {
     h("div", { class: "section" }, body), detail,
     h("div", { class: "grid two section" },
       soonCard("Robôs em operação", "Cartões por implantação com estado, sinal de vida, posição, resultado do dia e só as ações válidas para o estado (MP-ROB-13).", "F8"),
-      soonCard("Bateria, Strategy Tester, presets e PLAY DEMO", "Bateria de segurança, backtest e replay no Tester e PLAY com as mesmas travas do MT5 Extração (MP-PAR-05).", "F8/F9")));
+      soonCard("Strategy Tester, bateria completa, presets e PLAY DEMO", "Backtest, replay e bateria completa (--deep) no Tester, criar preset e PLAY com as mesmas travas do MT5 Extração (MP-PAR-05). A bateria de segurança sobre o backtest gravado já está no detalhe do robô.", "F8/F9")));
   let inventory = [];
 
   async function importNow() {
@@ -97,14 +97,75 @@ export function render(main) {
         runBox,
         r.results.length ? table([{ label: "Ativo", value: (v) => v.symbol }, { label: "TF", value: (v) => v.timeframe }, { label: "Validação", value: (v) => (v.approved ? "✓ aprovada" : "✕ reprovada") },
           { label: "PF", num: true, value: (v) => num(v.profit_factor) }, { label: "Operações", num: true, value: (v) => fmt.int(v.trades) }, { label: "DD", num: true, value: (v) => pct(v.max_drawdown) }], r.results) : null,
-        h("div", { class: "toolbar section" }, h("a", { class: "btn", href: "#/laboratorio" }, "Validar estratégias… (Laboratório › Validar e comparar)"), h("a", { class: "btn", href: "#/dossie" }, "Dossiê")),
+        h("div", { class: "toolbar section" }, h("a", { class: "btn", href: "#/laboratorio" }, "Validar estratégias… (Laboratório › Validar e comparar)"),
+          h("a", { class: "btn", href: `#/dossie?${new URLSearchParams({ robot: r.key })}` }, "Dossiê do robô")),
+        safety(r),
+        r.kind === "mql5" ? contractBox(r) : null,
+        filesBox(r),
         r.runs.length ? h("details", {}, h("summary", {}, `Backtests gravados (${r.runs.length})`), table([
           { label: "Quando", value: (x) => x.created_at.slice(0, 16) }, { label: "Ativo · TF", value: (x) => `${x.symbol} · ${x.timeframe}` },
           { label: "Operações", num: true, value: (x) => fmt.int(x.metrics.trades) }, { label: "PF", num: true, value: (x) => num(x.metrics.profit_factor) },
           { label: "Resultado", num: true, value: (x) => pct(x.metrics.return_pct) }, { label: "", value: (x) => h("button", { class: "link", onclick: () => runView(x, runBox) }, "Ver") }], r.runs)) : null,
-        r.checks.length ? h("p", { class: "hint" }, `Bateria mais recente: ${r.checks[0].approved ? "aprovada" : "reprovada"} em ${String(r.checks[0].created_at).slice(0, 16)} (${r.checks[0].symbol || "—"} ${r.checks[0].timeframe || ""}).`) : null));
+        null));
       runView(r.runs[0] || null, runBox);
     } catch (error) { clear(detail, errorBox(error)); }
+  }
+
+  // Bateria de segurança (mt5x robots battery, sem --deep): itens estáticos e estatísticos sobre o backtest gravado.
+  function safety(r) {
+    const out = h("div");
+    const symbols = [...new Set(r.runs.map((x) => x.symbol))];
+    const symbol = h("select", { "aria-label": "Backtest avaliado" }, h("option", { value: "" }, "o mais recente"), symbols.map((s) => h("option", { value: s }, s)));
+    const preset = h("select", { "aria-label": "Preset da bateria" }, h("option", { value: "" }, "sem preset"), r.presets.map((p) => h("option", { value: p, selected: p === r.preset }, p)));
+    const go = h("button", { class: "primary", onclick: async () => {
+      go.disabled = true; clear(out, h("p", { class: "hint muted" }, "Rodando a bateria…"));
+      try { const res = await api(`/api/robots/${encodeURIComponent(r.key)}/battery`, { method: "POST", body: { symbol: symbol.value || null, preset: preset.value || null } }); report(res.battery, out); }
+      catch (error) { clear(out, errorBox(error)); }
+      finally { go.disabled = false; }
+    } }, "Rodar bateria");
+    const history = r.checks.length ? h("details", {}, h("summary", {}, `Baterias gravadas (${r.checks.length})`), table([
+      { label: "Quando", value: (c) => String(c.created_at).slice(0, 16) }, { label: "Backtest", value: (c) => `${c.symbol || "—"} ${c.timeframe || ""}` },
+      { label: "Preset", value: (c) => c.preset || "—" }, { label: "Estática", value: (c) => c.static_status || "—" }, { label: "Estatística", value: (c) => c.statistical_status || "—" },
+      { label: "Resultado", value: (c) => (c.approved ? "✓ aprovada" : "✕ reprovada"), cls: (c) => (c.approved ? "good" : "bad") }], r.checks)) : null;
+    return h("div", { class: "section" }, h("h3", {}, "Bateria de segurança"),
+      h("p", { class: "hint muted" }, "O mesmo de mt5x robots battery sem --deep: itens estáticos (código, risco, stop) e estatísticos sobre o backtest gravado, guardados no histórico do robô. A bateria completa repete o Strategy Tester e segue no MT5 Extração. Aprovação não é garantia de resultado."),
+      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Backtest", symbol), h("label", { class: "chip" }, "Preset", preset), go), out, history);
+  }
+
+  function report(b, out) {
+    const group = (name, status) => [h("h4", {}, `${name[0].toUpperCase()}${name.slice(1)}: ${status}`),
+      table([{ label: "", value: (i) => i.icon }, { label: "Item", value: (i) => i.name }, { label: "Detalhe", wrap: true, value: (i) => i.detail || "—" },
+        { label: "O que fazer", value: (i) => i.fix || "—" }], b.items.filter((i) => i.group === name))];
+    clear(out, h("div", { class: `notice ${b.approved ? "" : "bad"}` }, b.approved
+        ? `Aprovada: pode rodar em conta de demonstração.${b.allows_real ? "" : " Sem a parte de código conferida, nunca em conta real."} Confira os avisos (⚠).`
+        : "Reprovada: corrija os itens marcados com ✗ e rode a bateria de novo."),
+      h("p", { class: "hint" }, `Sobre o backtest de ${b.symbol || "—"} ${b.timeframe || ""}${b.preset ? ` · preset ${b.preset}` : ""} · ${String(b.created_at).slice(0, 19)}`),
+      group("estática", b.static_status), group("estatística", b.statistical_status));
+  }
+
+  // Contrato do SDK (mt5x robots validate), só para robôs MQL5.
+  function contractBox(r) {
+    const out = h("div");
+    return h("div", { class: "section" }, h("h3", {}, "Contrato do SDK"), h("div", { class: "toolbar" }, h("button", { onclick: async () => {
+      try { const c = await api(`/api/robots/${encodeURIComponent(r.key)}/contract`);
+        clear(out, c.valid ? h("p", { class: "good" }, `Contrato ${c.contract} válido.`) : [h("p", { class: "bad" }, `${c.problems.length} problema(s) no contrato ${c.contract} (docs/sdk/contrato.md):`),
+          h("ul", {}, c.problems.map((p) => h("li", {}, Object.values(p).filter(Boolean).join(" · "))))]);
+      } catch (error) { clear(out, errorBox(error)); } } }, "Validar contrato"), h("span", { class: "hint" }, "O mesmo de mt5x robots validate.")), out);
+  }
+
+  // Arquivos que o catálogo conhece do robô (o "Abrir a pasta do robô" do Tk, aqui como lista).
+  function filesBox(r) {
+    const out = h("div");
+    const box = h("details", { class: "section" }, h("summary", {}, "Arquivos do robô"), out);
+    box.addEventListener("toggle", async () => {
+      if (!box.open || out.childElementCount) return;
+      try { const f = await api(`/api/robots/${encodeURIComponent(r.key)}/files`);
+        clear(out, f.folder ? h("p", { class: "hint muted mono" }, f.folder) : null, table([{ label: "Arquivo", value: (x) => x.name }, { label: "Tipo", value: (x) => x.kind },
+          { label: "Tamanho", num: true, value: (x) => (x.size === null ? "ausente" : fmt.int(x.size)), cls: (x) => (x.exists ? "" : "bad") },
+          { label: "Modificado", value: (x) => fmt.dateTime(x.modified) }, { label: "Caminho", wrap: true, value: (x) => x.path }], f.files, { empty: "Robô Python: o código está no registro de estratégias do MT5 Extração." }));
+      } catch (error) { clear(out, errorBox(error)); }
+    });
+    return box;
   }
 
   function backtestForm(r, box) {
