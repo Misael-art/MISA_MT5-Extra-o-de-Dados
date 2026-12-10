@@ -1940,3 +1940,38 @@ def test_features_catalog_queries_export_and_materialization_match_the_cli(env, 
         time.sleep(0.02)
         job = client.get(f"/api/features/materialize/{job['job_id']}").json()
     assert job["state"] == "cancelado" and "cancelado" in job["error"]["message"]
+
+
+def test_robot_battery_contract_and_files_follow_the_cli(env, tmp_path, capsys):
+    """Robôs: bateria de segurança (`mt5x robots battery`, sem --deep), contrato MQL5 (`robots validate`) e os arquivos
+    do robô (o "Abrir a pasta" do Tk), sobre a biblioteca de teste do repositório."""
+    from mt5_extracao.robots import backtest, catalog
+    library = Path(__file__).parent / "robots_library"
+    config_path = tmp_path / "config.ini"
+    config_path.write_text(config_path.read_text() + f"[ROBOTS]\nlibrary_dirs = {library}\n")
+    client, ctx = env()
+    config = ["--config", str(config_path)]
+    robot = catalog.get_robot(catalog.load_catalog(ctx.config, ctx.db), "python:donchian")
+    backtest.run_python(ctx.db, None, robot, "X", "M5")
+    shown = client.post("/api/robots/python:donchian/battery", json={}).json()["battery"]
+    expected = _cli_json(capsys, *config, "robots", "battery", "python:donchian")["data"]["battery"]
+    volatile = ("check_id", "created_at")
+    assert {k: v for k, v in shown.items() if k not in volatile} == {k: v for k, v in expected.items() if k not in volatile}
+    assert shown["symbol"] == "X" and shown["items"] and shown["approved"] is False
+    detail = client.get("/api/robots/python:donchian").json()
+    assert {c["check_id"] for c in detail["checks"][:2]} == {shown["check_id"], expected["check_id"]}
+    refused = client.post("/api/robots/python:donchian/battery", json={"symbol": "NADA"})
+    assert refused.status_code == 400 and "Testados: X" in refused.json()["message"]
+    assert client.post("/api/robots/python:donchian/battery", json={"preset": "nao_existe"}).status_code == 404
+    # Contrato MQL5 e arquivos do robô.
+    contract = client.get("/api/robots/mql5:demoguard/contract").json()
+    assert contract == _cli_json(capsys, *config, "robots", "validate", "mql5:demoguard")["data"]
+    assert client.get("/api/robots/python:donchian/contract").status_code == 400
+    files = client.get("/api/robots/mql5:demoguard/files").json()
+    demo = catalog.get_robot(catalog.load_catalog(ctx.config, ctx.db), "mql5:demoguard")
+    assert [f["path"] for f in files["files"]] == [str(f) for f in demo.files]
+    assert {f["kind"] for f in files["files"]} == {"fonte", "include", "preset"} and all(f["exists"] for f in files["files"])
+    assert files["folder"] == str(Path(demo.path).parent)
+    assert client.get("/api/robots/python:donchian/files").json() == {"robot": "python:donchian", "path": robot.path,
+                                                                      "folder": None, "files": []}
+    assert client.get("/api/robots/mql5:nao_existe/files").status_code == 404

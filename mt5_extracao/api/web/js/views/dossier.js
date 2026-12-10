@@ -48,6 +48,10 @@ export function render(main) {
     fillTf(); switchMode();
     // Vindo de Dados › Minha base ("Dossiê"): #/dossie?symbol=X&tf=M5 já escolhe o ativo e o TF.
     const query = new URLSearchParams(location.hash.split("?")[1] || "");
+    // Vindo de Robôs ("Dossiê do robô"): #/dossie?robot=chave já escolhe o modo robô e o robô.
+    if (query.get("robot") && o.robots.some((r) => r.key === query.get("robot"))) {
+      mode.value = "robot"; robot.value = query.get("robot"); switchMode();
+    }
     if (bySymbol[query.get("symbol")]) {
       symbol.value = query.get("symbol"); fillTf();
       if ((bySymbol[symbol.value] || []).includes(query.get("tf"))) tf.value = query.get("tf");

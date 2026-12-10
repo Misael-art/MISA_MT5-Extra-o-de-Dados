@@ -1236,7 +1236,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                                          ("resample", data_tools._RESAMPLING), ("prévia de campanha", campaigns._PREVIEW),
                                          ("avaliação de experimento", experiments._EVALUATING),
                                          ("avaliação de padrão", patterns._EVALUATING),
-                                         ("livro de operações", trades_view._RUNNING)) if lock.locked()]
+                                         ("livro de operações", trades_view._RUNNING),
+                                         ("bateria de segurança", robots_view._BATTERY)) if lock.locked()]
         if busy:                                   # o serviço exige extrações e backtests parados
             return JSONResponse({"ok": False, "state": "trabalho_em_andamento",
                                  "message": f"Há {len(busy)} trabalho(s) em andamento (veja Atividade); pare-os antes de "
@@ -1271,6 +1272,24 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/robots/{key}")
     def robot_detail(key: str, preset: str = Query("", max_length=200)):
         return _preset_call(robots_mod.detail, key, preset)
+
+    @app.post("/api/robots/{key}/battery")
+    async def robot_battery(key: str, request: Request):
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, robots_mod.battery, key, body)
+        if isinstance(result, dict):
+            report = result["battery"]
+            ctx.events.add("robos", f"Bateria de segurança de {key}: {'aprovada' if report['approved'] else 'reprovada'}.",
+                           "INFO" if report["approved"] else "WARNING")
+        return result
+
+    @app.get("/api/robots/{key}/contract")
+    def robot_contract(key: str):
+        return _preset_call(robots_mod.contract, key)
+
+    @app.get("/api/robots/{key}/files")
+    def robot_files(key: str):
+        return _preset_call(robots_mod.files, key)
 
     @app.post("/api/robots/{key}/backtest")
     async def robot_backtest(key: str, request: Request):

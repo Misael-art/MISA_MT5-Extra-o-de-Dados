@@ -4,7 +4,11 @@ Detalhe como o painel do robô do Tk (``ui/robot_detail``): fatos, descrição, 
 valores do código ou de um preset e o risco correspondente, validações, backtests e baterias gravados. Rodar backtest
 é ``mt5x robots backtest <python:...> --symbol --tf [--from]`` (``backtest.run_python``) com o período do Tk; robôs MQL5
 rodam no Strategy Tester, que segue no MT5 Extração. Importar é ``mt5x robots import <arquivo ou pasta>`` com um
-caminho deste computador. Nada aqui inicia, pausa ou para robôs, nem envia ordem.
+caminho deste computador. Bateria de segurança é ``mt5x robots battery <robô> [--preset] [--symbol]`` sem ``--deep``
+(``battery.run_battery``: itens estáticos e estatísticos sobre o backtest mais recente, gravados em ``_robot_checks``);
+a bateria completa repete o Strategy Tester e segue no MT5 Extração. Contrato é ``mt5x robots validate`` (MQL5).
+Arquivos lista o que o catálogo conhece do robô (o "Abrir a pasta do robô" do Tk, sem abrir o gerenciador de arquivos).
+Nada aqui inicia, pausa ou para robôs, nem envia ordem.
 """
 import threading
 from pathlib import Path
@@ -13,6 +17,7 @@ from .studies import StudyError
 
 PERIODS = (("1 mês", 30), ("3 meses", 90), ("6 meses", 180), ("1 ano", 365), ("Tudo", None))   # study.PERIODS
 _RUNNING = threading.Lock()
+_BATTERY = threading.Lock()
 
 
 def _jsonable(value):
@@ -129,3 +134,57 @@ def import_path(db, path) -> dict:
         raise StudyError("caminho_recusado", str(error))
     return _jsonable({"robots": [{"key": r.key, "name": r.name, "kind": r.kind, "risk": r.risk.level, "notes": list(r.notes)}
                                  for r in found], "folder": folder})
+
+
+def battery(config, db, key: str, body) -> dict:
+    """``mt5x robots battery <robô> [--preset] [--symbol]`` (sem ``--deep``): o mesmo relatório, gravado como na CLI."""
+    from mt5_extracao.robots import battery as service
+    body = body if isinstance(body, dict) else {}
+    robot = _robot(config, db, key)
+    preset, symbol = body.get("preset") or None, body.get("symbol") or None
+    if (preset is not None and not isinstance(preset, str)) or (symbol is not None and not isinstance(symbol, str)):
+        raise StudyError("parametro_invalido", "preset e symbol devem ser texto.", 400)
+    if preset and preset not in robot.presets:
+        raise StudyError("preset_ausente", f"Preset '{preset}' não existe neste robô.", 404)
+    if not _BATTERY.acquire(blocking=False):
+        raise StudyError("bateria_em_andamento", "Já há uma bateria em andamento; aguarde.", 409)
+    try:
+        report = service.run_battery(db, config, robot, _catalog(config, db), preset, deep=False, symbol=symbol)
+    except (OSError, RuntimeError, ValueError) as error:
+        raise StudyError("bateria_recusada", str(error), 400)
+    finally:
+        _BATTERY.release()
+    return _jsonable({"battery": report.to_dict()})
+
+
+def contract(config, db, key: str) -> dict:
+    """``mt5x robots validate <robô>``: o contrato do SDK para robôs MQL5, com os problemas encontrados."""
+    from mt5_extracao.robots import catalog, contract as service
+    robot = _robot(config, db, key)
+    if robot.kind != catalog.MQL5:
+        raise StudyError("contrato_mql5", f"{robot.name} é uma estratégia Python: o contrato vale para robôs MQL5.", 400)
+    problems = service.validate(robot)
+    return _jsonable({"robot": robot.key, "contract": service.CONTRACT_VERSION, "valid": not problems,
+                      "problems": [vars(p) for p in problems]})
+
+
+KINDS = {".mq5": "fonte", ".ex5": "compilado", ".mqh": "include", ".set": "preset"}
+
+
+def files(config, db, key: str) -> dict:
+    """Os arquivos do robô que o catálogo conhece: caminho, tipo, tamanho e data (só leitura)."""
+    import datetime as _dt
+    robot = _robot(config, db, key)
+    out = []
+    for item in robot.files:
+        path = Path(item)
+        try:
+            stat = path.stat()
+            size, modified = stat.st_size, _dt.datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds")
+        except OSError:
+            size, modified = None, None
+        out.append({"path": str(path), "name": path.name, "kind": KINDS.get(path.suffix.lower(), path.suffix.lower() or "—"),
+                    "size": size, "modified": modified, "exists": size is not None})
+    from mt5_extracao.robots import catalog
+    folder = str(Path(robot.path).parent) if robot.path and robot.kind == catalog.MQL5 else None   # Python: módulo
+    return _jsonable({"robot": robot.key, "path": robot.path, "folder": folder, "files": out})
