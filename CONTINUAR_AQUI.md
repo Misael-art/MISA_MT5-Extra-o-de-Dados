@@ -1,5 +1,17 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Laboratório › Capacidades do Super ATR, 11/12/2026
+
+[PR #477](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/477), em rascunho sobre #476 (`30719f5`). Runtime `3a8f163`, branch `tarefa/mt5-plus-super-atr-capacidades`. Paridade 195/548 (+1).
+
+Em **Laboratório → Características → Capacidades do Super ATR**, **Inspecionar Super ATR** usa os objetos Git locais da biblioteca HADOUKEN configurada em `[ROBOTS] library_dirs`. O manifesto da composição faz parte do artefato da prévia. A API e `analytics features super-atr-capabilities --pinned-revision` devolvem o mesmo contrato: revisão, hashes, quatro saídas, estado do compilador existente e qualificação nativa pendente.
+
+No Brave visível pelo launcher com SQLite separado, foram conferidos o pin `d4d389ee`, hashes do header e do adaptador, quatro saídas e GCC 16.2.1. O checkout em uso no HADOUKEN permaneceu em `1146fdc6`, com o mesmo status. O produtor de materialização permaneceu byte a byte igual. Passaram 15 testes focados, incluindo paridade com a CLI, revisão ausente, compilador ausente, materialização existente e guarda de ordens.
+
+O atalho principal usa `plus-3a8f163f955e` após a validação, com retorno `plus-89db821d2bb5`. O atalho separado de Preset × ativos usa a base sintética própria.
+
+CI do #476 no SHA `30719f5`: lint, PostgreSQL e instaladores passaram. O teste Windows deu timeout de 60 s em `test_ui_robot_context.py::test_backtest_context_wraps_inside_actual_viewport_and_remains_scrollable[1.3333333333333333]`, no percurso Tk. Ubuntu ainda estava em execução na consulta que encontrou a falha. [Job do Windows](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48846585031/job/150200542015)
+
 ## MT5 Plus — Laboratório › Séries congeladas no corte, 11/12/2026
 
 [PR #476](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/476), em rascunho sobre `tarefa/mt5-plus-relacoes-salvas` (#475, `0231ef3`). Runtime `89db821` na branch `tarefa/mt5-plus-observacoes-congeladas`. Em **Laboratório → Características → Séries congeladas no corte**, consulte o identificador de um snapshot gravado com o corte e o período da SMA. O serviço fornece as observações e a SMA. A tela exibe um canal e até 100 janelas por página. Paridade 194/548 (+1).

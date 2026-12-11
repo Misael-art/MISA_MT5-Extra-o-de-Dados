@@ -2945,6 +2945,21 @@ Evidência do [PR #476](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/
 Paridade: 194/548 (+1). A inspeção de Super ATR aguarda a composição HADOUKEN fixada. A reconciliação de jobs continua
 em lote de escrita porque altera o journal.
 
+#### 18.2.1am Laboratório › Capacidades do Super ATR (11/12/2026)
+
+**Características → Capacidades do Super ATR** usa `GET /api/features/super-atr-capabilities`. O servidor identifica a
+biblioteca HADOUKEN pela origem Git fixada no manifesto do App, a partir de `[ROBOTS] library_dirs`. A inspeção lê o
+header e o adaptador pelos objetos locais do commit, com busca de rede e substituições de objetos desativadas.
+O manifesto da composição acompanha a prévia. A CLI oferece `analytics features super-atr-capabilities --framework
+<raiz> --pinned-revision` para o mesmo DTO. O fluxo padrão da CLI e a materialização conservam a validação do checkout.
+
+A tela mostra a revisão, SHA-256, quatro saídas, limite do produtor, versão do compilador disponível e qualificação
+nativa. A consulta é passiva e mantém a compilação e a materialização como etapas próprias.
+
+Evidência do [PR #477](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/477) em `3a8f163`: QA no Brave visível pelo launcher, com SQLite sintético separado.
+Pin `d4d389ee`, dois hashes, GCC 16.2.1 e quatro saídas. O checkout compartilhado do HADOUKEN permaneceu em `1146fdc6`.
+Passaram 15 testes focados. A prova é de leitura de capacidades. Paridade: 195/548 (+1).
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

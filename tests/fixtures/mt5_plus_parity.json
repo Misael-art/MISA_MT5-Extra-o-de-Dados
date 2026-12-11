@@ -394,12 +394,12 @@
    "target": "super-atr-capabilities",
    "function": "build_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.features_view.super_atr_capabilities → analytics.super_atr_capabilities.pinned_capabilities",
+   "route": "GET /api/features/super-atr-capabilities",
+   "mt5_plus_now": "Laboratório › Características › Capacidades do Super ATR",
+   "e2e": "Brave visível em 3a8f163 pelo launcher com SQLite separado. Pin d4d389ee, dois hashes, GCC 16.2.1 e quatro saídas. Teste compara DTO da API com CLI --pinned-revision e preserva HEAD e WIP.",
    "notes": ""
   },
   {
