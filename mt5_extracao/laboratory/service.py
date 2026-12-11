@@ -191,9 +191,9 @@ def sources(db):
 
 CLOCK_UNKNOWN = (
     "Fuso do servidor não declarado na configuração ([APP] broker_utc_offset/broker_timezone vazios); sem ele "
-    "não se sabe quando cada barra fechou em UTC. Ação: declare broker_utc_offset somente se o servidor não "
-    "muda de horário dentro da janela analisada; servidor com horário de verão exige broker_timezone com "
-    "time_basis = utc, que a captura de snapshots ainda não aceita. Sua seleção foi mantida.")
+    "não se sabe quando cada barra fechou em UTC. Declare broker_utc_offset somente para uma janela de offset "
+    "constante. Para janelas com transição de horário, use uma série com perfil de relógio histórico validado. "
+    "Sua seleção foi mantida.")
 
 
 def capture_selection(db, *, symbol, timeframes_selected, start=None, end=None, stored_features=(), guard=lambda:None):
@@ -202,7 +202,9 @@ def capture_selection(db, *, symbol, timeframes_selected, start=None, end=None, 
     if not tfs or len(tfs) > MAX_TIMEFRAMES or None in tfs or len(set(tfs)) != len(tfs):
         raise ValueError("Escolha de 1 a 8 timeframes distintos do inventário.")
     clock = db.time_context() if hasattr(db, "time_context") else {"offset_state": "declared"}
-    if clock["offset_state"] == "unknown":
+    zoned = (len(tfs) == 1 and clock["offset_state"] == "unknown"
+             and datasets.has_legacy_study_clock(db, symbol, tfs[0].name))
+    if clock["offset_state"] == "unknown" and not zoned:
         # Recusa antes de congelar: sem relógio do servidor não há fechamento UTC nem corte as-of.
         raise ValueError(CLOCK_UNKNOWN)
     # Recusa antes de persistir um snapshot desnecessariamente grande. A captura
@@ -216,7 +218,8 @@ def capture_selection(db, *, symbol, timeframes_selected, start=None, end=None, 
             raise ValueError(f"{tf.name}: {len(frame)} barras na janela; o limite é {MAX_BARS}. "
                              f"Informe início a partir de {suggested} (últimas {MAX_BARS} barras) ou um fim anterior.")
     guard()
-    return [datasets.capture(db, symbol, tf.name, start, end, stored_features=stored_features,guard=guard)
+    return [datasets.capture(db, symbol, tf.name, start, end, stored_features=stored_features,
+                             guard=guard, study_broker_clock=zoned)
             for tf in sorted(tfs, key=lambda tf: tf.minutes)]
 
 
@@ -283,12 +286,18 @@ def _channels(snapshot, feature_ids, strategies, cutoff):
     manifest = snapshot.manifest
     tf = timeframes.parse(manifest["timeframe"])
     offset = manifest["time"].get("broker_utc_offset_hours")
-    if manifest["time"].get("offset_state") != "declared" or type(offset) not in (int, float) or not np.isfinite(offset):
+    zoned = manifest["schema_version"] == datasets.ZONED_VERSION
+    if not zoned and (manifest["time"].get("offset_state") != "declared"
+                      or type(offset) not in (int, float) or not np.isfinite(offset)):
         raise ValueError("Snapshot sem offset broker conhecido; não é possível alinhar os relógios.")
     bars = snapshot.bars.reset_index(drop=True)
     if len(bars) > MAX_BARS:
         raise ValueError(f"Mais de {MAX_BARS} barras no snapshot; congele uma janela menor explicitamente.")
-    starts, ends = _bounds(bars, tf, offset)
+    if zoned:
+        starts = pd.DatetimeIndex(bars.pop("time_utc"))
+        ends = starts + pd.Timedelta(minutes=tf.minutes)
+    else:
+        starts, ends = _bounds(bars, tf, offset)
     # Nunca incluir uma barra cujo fechamento nominal ultrapasse o corte.
     keep = ends <= cutoff
     bars, starts, ends = bars.loc[keep].reset_index(drop=True), starts[keep], ends[keep]
@@ -672,7 +681,7 @@ def analyze(snapshots, *, feature_ids=DEFAULT_FEATURES, strategy_key=None, strat
         raise ValueError(f"Seleção excede {MAX_CHANNELS} canais; separe o estudo em recortes explícitos.")
     manifests = [item.manifest for item in snapshots]
     scopes = {(m["symbol"], m["source"]["namespace"], m["source"]["provider"], m["source"]["server"],
-               m["time"].get("broker_utc_offset_hours")) for m in manifests}
+               m["time"].get("broker_utc_offset_hours"), m["time"].get("clock_profile")) for m in manifests}
     if len(scopes) != 1 or len({m["timeframe"] for m in manifests}) != len(manifests):
         raise ValueError("Compare o mesmo ativo/origem/relógio e somente um snapshot por timeframe.")
     cutoff = _utc(as_of)

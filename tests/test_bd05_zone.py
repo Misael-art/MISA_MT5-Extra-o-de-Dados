@@ -6,7 +6,9 @@ import pytest
 
 import bench
 from mt5_extracao.analytics import datasets, resampling
+from mt5_extracao.api import studies
 from mt5_extracao.database_manager import DatabaseManager
+from mt5_extracao.laboratory import service
 
 SYMBOL = "EURUSD"
 ZONE = "Europe/Athens"
@@ -98,3 +100,60 @@ def test_zone_works_without_system_tz_database_and_rejects_unknown_names(tmp_pat
         _zone_db(tmp_path / "bad.sqlite", zone="Marte/Olympus")
     with pytest.raises(ValueError, match="utc"):
         DatabaseManager(db_path=str(tmp_path / "broker.sqlite"), broker_timezone=ZONE)
+
+
+@pytest.mark.parametrize("before,after,expected_first,expected_after", [
+    ("2026-03-29 02:35", "2026-03-29 04:00", "2026-03-29T00:36:00+00:00", "2026-03-29T01:01:00+00:00"),
+    ("2026-10-23 23:35", "2026-10-26 00:00", "2026-10-23T20:36:00+00:00", "2026-10-25T22:01:00+00:00"),
+])
+def test_legacy_demo_study_freezes_and_reproduces_seasonal_utc(tmp_path, before, after, expected_first, expected_after):
+    db = DatabaseManager(db_path=str(tmp_path / "demo.sqlite"))
+    local = pd.date_range(before, periods=25, freq="min").append(pd.date_range(after, periods=25, freq="min"))
+    assert db.save_ohlcv_data(SYMBOL, "1 minuto", _hourly(local),
+                              source={"provider": "mt5", "server": "MetaQuotes-Demo"})
+    request = studies.validate_request({"symbol": SYMBOL, "timeframe": "M1", "bars": 50,
+                                        "features": ["momentum.rsi_14"],
+                                        "as_of": "2026-11-01T00:00:00Z"})
+    result = studies.compute(db, request)
+    report = result["report"]
+    assert len(report["times"]) == 50
+    assert report["times"][0] == expected_first
+    assert report["times"][25] == expected_after
+    assert report["populations"][0]["clock"]["broker_timezone"] == ZONE
+    saved = studies.save(db.engine, result, title="Fuso histórico")
+    original = db.load_ohlcv(SYMBOL, "1 minuto").time.tolist()
+    assert original == local.tolist()
+    assert db.time_context()["offset_state"] == "unknown"
+    reopened = studies.reopen(db, saved["study_id"])
+    assert reopened["report"]["analysis_id"] == report["analysis_id"]
+    assert studies.verify(db, saved["study_id"])["match"]
+
+
+@pytest.mark.parametrize("stamp,problem", [
+    ("2026-03-29 03:30", "inexistente"),
+    ("2026-10-25 03:30", "repetido"),
+])
+def test_demo_legacy_study_refuses_unresolvable_wall_times(tmp_path, stamp, problem):
+    db = DatabaseManager(db_path=str(tmp_path / "demo.sqlite"))
+    assert db.save_ohlcv_data(SYMBOL, "1 minuto", _hourly(pd.to_datetime([stamp])),
+                              source={"provider": "mt5", "server": "MetaQuotes-Demo"})
+    with pytest.raises(ValueError, match=problem):
+        service.capture_selection(db, symbol=SYMBOL, timeframes_selected=["M1"])
+
+
+def test_legacy_study_does_not_infer_zone_for_other_servers(tmp_path):
+    db = DatabaseManager(db_path=str(tmp_path / "other.sqlite"))
+    assert db.save_ohlcv_data(SYMBOL, "1 minuto", _hourly(pd.date_range("2026-10-26", periods=10, freq="min")),
+                              source={"provider": "mt5", "server": "Other-Demo"})
+    with pytest.raises(ValueError, match="Fuso do servidor não declarado"):
+        service.capture_selection(db, symbol=SYMBOL, timeframes_selected=["M1"])
+
+
+def test_legacy_study_does_not_reinterpret_utc_storage(tmp_path):
+    path = str(tmp_path / "utc.sqlite")
+    writer = DatabaseManager(db_path=path, time_basis="utc", broker_utc_offset=0)
+    assert writer.save_ohlcv_data(SYMBOL, "1 minuto", _hourly(pd.date_range("2026-10-26", periods=10, freq="min")),
+                                  source={"provider": "mt5", "server": "MetaQuotes-Demo"})
+    legacy_reader = DatabaseManager(db_path=path)
+    with pytest.raises(ValueError, match="Fuso do servidor não declarado"):
+        service.capture_selection(legacy_reader, symbol=SYMBOL, timeframes_selected=["M1"])

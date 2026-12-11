@@ -19,6 +19,8 @@ from mt5_extracao import timeframes
 VERSION = 3
 FEATURE_VERSION = 4  # opt-in; capturas sem fatos de indicadores conservam o formato anterior
 FEATURE_ONLY_VERSION = 5  # opt-in: séries UTC sem inventar barras de mercado
+ZONED_VERSION = 6  # Analisar: relógio broker legado e abertura UTC congelada em cada barra
+_METAQUOTES_EURUSD_ZONE = "Europe/Athens"
 FEATURE_HISTORY_BASIS = "all_revisions_for_observations_in_selected_bar_window"
 FEATURE_ONLY_HISTORY_BASIS = "all_revisions_for_observations_in_explicit_utc_window"
 BLOCK_ROWS = 512
@@ -369,8 +371,8 @@ class Snapshot:
             "specification_status": "unknown", "historical_validity": "legacy_snapshot_without_history"})
         row = self.spec_row
         if provenance["specification_status"] == "known":
-            fact = instruments.specification(self._frames["instrument_history"], instruments.broker_utc(
-                self.bars.time.iloc[0], self._manifest["time"]["broker_utc_offset_hours"]))
+            fact = instruments.specification(self._frames["instrument_history"], _snapshot_first_utc(
+                self._frames["bars"], self._manifest["time"]))
             row = fact["payload"]
         result = to_symbol_spec(self._manifest["symbol"], row) if row else SymbolSpec(
             symbol=self._manifest["symbol"], known=False)
@@ -402,7 +404,7 @@ class SnapshotView:
             frame = frame[frame.time >= pd.Timestamp(start)]
         if end is not None:
             frame = frame[frame.time <= pd.Timestamp(end)]
-        return frame.reset_index(drop=True)
+        return frame.drop(columns="time_utc", errors="ignore").reset_index(drop=True)
 
     def get_symbol_spec(self, symbol):
         if symbol != self.snapshot._manifest["symbol"]:
@@ -411,8 +413,8 @@ class SnapshotView:
         row = self.snapshot.spec_row
         spec = self.snapshot.spec
         if spec.provenance.get("specification_status") == "known":
-            row = instruments.specification(self.snapshot._frames["instrument_history"], instruments.broker_utc(
-                self.snapshot.bars.time.iloc[0], self.snapshot._manifest["time"]["broker_utc_offset_hours"]))["payload"]
+            row = instruments.specification(self.snapshot._frames["instrument_history"], _snapshot_first_utc(
+                self.snapshot._frames["bars"], self.snapshot._manifest["time"]))["payload"]
         return dict(row, provenance=spec.provenance) if row else None
 
     def load_market_frame(self, symbol, family, start_utc=None, end_utc=None):
@@ -547,8 +549,50 @@ def _window_utc(bars, timeframe, offset):
     return first, instruments.broker_utc(close, offset)
 
 
+def _snapshot_first_utc(bars, clock):
+    from mt5_extracao.analytics import instruments
+
+    if clock["offset_state"] == "zone":
+        return bars.time_utc.iloc[0]
+    return instruments.broker_utc(bars.time.iloc[0], clock["broker_utc_offset_hours"])
+
+
+def _metaquotes_eurusd(source, symbol, timeframe):
+    return (source.get("provider"), source.get("server"), symbol, timeframe) == ("mt5", "MetaQuotes-Demo", "EURUSD", "M1")
+
+
+def has_legacy_study_clock(db, symbol, timeframe):
+    """Perfil comprovado do EURUSD M1 em docs/continuidade.md (relógio do servidor, 27/10/2026)."""
+    return (getattr(db, "time_basis", None) == "broker" and symbol == "EURUSD" and timeframe == "M1"
+            and db.time_context()["offset_state"] == "unknown"
+            and db.get_metadata("time_basis") == "broker"
+            and _metaquotes_eurusd(identity(db), symbol, timeframe))
+
+
+def _freeze_legacy_clock(bars):
+    import pytz
+    from pytz.exceptions import AmbiguousTimeError, NonExistentTimeError
+
+    try:
+        zone = pytz.timezone(_METAQUOTES_EURUSD_ZONE)
+        utc = bars.time.dt.tz_localize(zone, ambiguous="raise", nonexistent="raise").dt.tz_convert("UTC")
+    except AmbiguousTimeError as error:
+        raise ValueError("A janela inclui horário local repetido na volta do horário de verão. A chave legada "
+                         "não distingue essas barras; recupere o intervalo com timestamps UTC.") from error
+    except NonExistentTimeError as error:
+        raise ValueError("A janela inclui horário local inexistente na entrada do horário de verão. Confira a "
+                         "origem dessa barra antes de congelar o estudo.") from error
+    return bars.assign(time_utc=utc)
+
+
+def _zoned_clock():
+    return {"storage_basis": "broker", "consumer_basis": "broker", "broker_utc_offset_hours": None,
+            "offset_state": "zone", "broker_timezone": _METAQUOTES_EURUSD_ZONE,
+            "utc_basis": "frozen_bar_open", "clock_profile": "metaquotes-demo-eurusd-m1-eet-v1"}
+
+
 def capture(db, symbol, timeframe, start=None, end=None, *, source=None, families=(), stored_features=(),
-            feature_only=False, guard=None):
+            feature_only=False, guard=None, study_broker_clock=False):
     """Captura dados consistentes e grava blocos deduplicados após encerrar a leitura."""
     tf = timeframes.parse(timeframe)
     if tf is None:
@@ -568,6 +612,8 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
         db.require_fixed_offset("A captura de snapshot (datasets.capture)")
     if feature_selection and (not hasattr(db, "time_context") or db.time_context()["offset_state"] != "declared"):
         raise ValueError("Congelar indicadores exige fuso do corretor declarado; não use um offset presumido.")
+    if study_broker_clock and (families or feature_selection or source is not None or not has_legacy_study_clock(db, symbol, tf.name)):
+        raise ValueError("O relógio histórico do estudo requer as barras gravadas de EURUSD M1 da MetaQuotes-Demo.")
     origin = _schema(db)
     source = _bound_source(db, source)
     from mt5_extracao.trade_analytics import calendar
@@ -577,7 +623,11 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
         bars = db.load_ohlcv(symbol, tf.label, start, end, connection=conn)
         if bars.empty:
             raise ValueError(f"Sem barras de {symbol} {tf.name}; extraia o período antes de capturar os dados.")
-        first_utc, end_utc = _window_utc(bars, tf.name, db.broker_utc_offset)
+        if study_broker_clock:
+            bars = _freeze_legacy_clock(bars)
+            first_utc, end_utc = bars.time_utc.iloc[0], bars.time_utc.iloc[-1] + pd.Timedelta(minutes=1)
+        else:
+            first_utc, end_utc = _window_utc(bars, tf.name, db.broker_utc_offset)
         market = {family: db.load_market_frame(symbol, family, first_utc, end_utc, connection=conn)
                   for family in sorted(set(families))}
         acquisition_evidence = _acquisition_evidence(db, symbol, (tf.label, *families), conn, first_utc, end_utc, bars)
@@ -600,11 +650,12 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
         if feature_selection:
             definitions, history = _capture_features(db, conn, feature_selection, symbol, tf.name, first_utc, end_utc,guard=guard or (lambda:None))
     blocks = {}
-    instrument_context = instruments.context(instrument_history, bars, db.broker_utc_offset)
+    context_bars = bars.assign(time=bars.time_utc) if study_broker_clock else bars
+    instrument_context = instruments.context(instrument_history, context_bars, db.broker_utc_offset)
     if instrument_context["specification_status"] == "known":
-        fact = instruments.specification(instrument_history, instruments.broker_utc(bars.time.iloc[0], db.broker_utc_offset))
+        fact = instruments.specification(instrument_history, first_utc)
         spec = dict(fact["payload"], symbol=symbol)
-    version = FEATURE_VERSION if feature_selection else VERSION
+    version = ZONED_VERSION if study_broker_clock else FEATURE_VERSION if feature_selection else VERSION
     manifest = {"schema_version": version, "source": _source(source, origin), "symbol": symbol,
                 "timeframe": tf.name, "selection": {"start": selection_time(start), "end": selection_time(end)},
                 "period": {"first": str(bars.time.iloc[0]), "last": str(bars.time.iloc[-1]), "rows": len(bars)},
@@ -625,6 +676,8 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
                            "acquisition_evidence": _blocks(acquisition_evidence, "block_start", blocks),
                            "derived_bars": _blocks(derived, "bar_start_utc", blocks),
                            **{family: _blocks(frame, "event_time_utc", blocks) for family, frame in market.items()}}}
+    if study_broker_clock:
+        manifest["time"] = _zoned_clock()
     if feature_selection:
         manifest["selection"]["stored_features"] = [list(pair) for pair in feature_selection]
         manifest["derivation"]["feature_history_basis"] = FEATURE_HISTORY_BASIS
@@ -765,7 +818,7 @@ def _validated(bundle):
             raise ValueError("envelope desconhecido")
         manifest = bundle["manifest"]
         version = manifest["schema_version"]
-        if type(version) is not int or version not in (1, 2, 3, FEATURE_VERSION, FEATURE_ONLY_VERSION) or bundle["format"] != f"mt5x.dataset.v{version}":
+        if type(version) is not int or version not in (1, 2, 3, FEATURE_VERSION, FEATURE_ONLY_VERSION, ZONED_VERSION) or bundle["format"] != f"mt5x.dataset.v{version}":
             raise ValueError("versão desconhecida")
         if _hash(_json(manifest)) != bundle["manifest_id"]:
             raise ValueError("hash do manifesto divergente")
@@ -780,7 +833,7 @@ def _validated(bundle):
         frames = {}
         referenced = set()
         roles = {"bars", "events", "market_calendar"} | ({"instrument_history"} if version >= 2 else set())
-        if 3 <= version <= FEATURE_VERSION:
+        if version in (3, FEATURE_VERSION, ZONED_VERSION):
             families = manifest["derivation"]["market_families"]
             if not isinstance(families, list) or families != sorted(set(families)) or set(families) - {"ticks", "book"}:
                 raise ValueError("famílias de mercado inválidas")
@@ -820,17 +873,30 @@ def _validated(bundle):
                 manifest["period"]["first"] != str(bars.time.iloc[0]) or
                 manifest["period"]["last"] != str(bars.time.iloc[-1])):
             raise ValueError("período divergente do conteúdo")
+        if version == ZONED_VERSION:
+            if (manifest["time"] != _zoned_clock() or families or
+                    not _metaquotes_eurusd(provenance, manifest["symbol"], manifest["timeframe"])):
+                raise ValueError("perfil do relógio histórico divergente")
+            local = pd.DatetimeIndex(bars.time)
+            utc = pd.DatetimeIndex(bars.time_utc)
+            if (str(utc.tz) != "UTC" or local.tz is not None or
+                    any(times.hasnans or not times.is_monotonic_increasing or times.has_duplicates
+                        for times in (local, utc)) or
+                    not (local - utc.tz_localize(None)).isin(pd.to_timedelta([2, 3], unit="h")).all()):
+                raise ValueError("horários UTC incompatíveis com o perfil histórico")
+        elif "time_utc" in bars or manifest["time"]["offset_state"] == "zone":
+            raise ValueError("horários zonados exigem o formato de snapshot correspondente")
         if version >= 2:
             from mt5_extracao.analytics import instruments
             instruments.validate_history(frames["instrument_history"])
             if any(frames["instrument_history"].symbol != manifest["symbol"]):
                 raise ValueError("histórico pertence a outro instrumento")
-            context = instruments.context(frames["instrument_history"], bars, manifest["time"]["broker_utc_offset_hours"])
+            context_bars = bars.assign(time=bars.time_utc) if version == ZONED_VERSION else bars
+            context = instruments.context(frames["instrument_history"], context_bars, manifest["time"]["broker_utc_offset_hours"])
             if manifest["derivation"].get("instrument_context") != context:
                 raise ValueError("vigência do instrumento divergente do histórico")
             if context["specification_status"] == "known":
-                fact = instruments.specification(frames["instrument_history"], instruments.broker_utc(
-                    bars.time.iloc[0], manifest["time"]["broker_utc_offset_hours"]))
+                fact = instruments.specification(frames["instrument_history"], _snapshot_first_utc(bars, manifest["time"]))
                 expected = {k: _value(v) for k, v in dict(fact["payload"], symbol=manifest["symbol"]).items()}
                 if manifest["specification"] != expected:
                     raise ValueError("propriedades divergentes da vigência declarada")
@@ -968,6 +1034,11 @@ def bars_revision(db, manifest):
     if bars.empty:
         return {"state": "removida", "rows": 0, "frozen_rows": period["rows"],
                 "message": f"A base não tem mais barras de {manifest['symbol']} {tf.name} na janela congelada."}
+    if manifest["schema_version"] == ZONED_VERSION:
+        try:
+            bars = _freeze_legacy_clock(bars)
+        except ValueError as error:
+            return {"state": "revisada", "rows": len(bars), "frozen_rows": period["rows"], "message": str(error)}
     if _blocks(bars, "time", {}) != frozen:
         return {"state": "revisada", "rows": len(bars), "frozen_rows": period["rows"],
                 "message": f"A janela congelada mudou na base ({period['rows']} barras congeladas, {len(bars)} agora); "
