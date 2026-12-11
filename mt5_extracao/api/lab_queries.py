@@ -4,8 +4,10 @@
 (``service.sources``), ``derived`` (``laboratory.derived``: índice, resumo e comparação sincronizada dos tempos de dia
 exato gravados), ``runs`` (``robots.store.run_index``), ``compare-runs`` (``sdk.compare_laboratory_runs`` e o HTML de
 ``--html``), ``preset-assets`` (``laboratory.preset_assets.compare``) e, sobre um estudo salvo, ``matrix`` e
-``target`` (``service.relation_matrix``/``target_matrix``). Cada resposta é o ``data`` da CLI. Nada aqui calcula
-backtest, grava fatos ou envia ordem.
+``target`` (``service.relation_matrix``/``target_matrix``). As consultas do Laboratório devolvem o ``data`` da CLI.
+Relações salvas devolvem o envelope de ``sdk.query_saved_relations`` (``data.query`` de
+``analytics features relation-list``) e o DTO de ``sdk.load_feature_relation`` (``data.relation`` de
+``relation-result``). Nada aqui calcula backtest, grava fatos, reprocessa pares ou envia ordem.
 """
 import shutil
 from pathlib import Path
@@ -102,6 +104,22 @@ def preset_assets(db, robot: str) -> dict:
     if not robot:
         raise StudyError("parametro_invalido", "Escolha o robô.", 400)
     return _refused(service.compare, db, robot)
+
+
+def saved_relations(db, symbol=None, timeframe=None, analysis_id=None, page_size=25, cursor=None) -> dict:
+    """``analytics features relation-list``: índice paginado, sem recalcular o par."""
+    from mt5_extracao import sdk
+    return _jsonable(sdk.query_saved_relations(
+        db, symbol=symbol or None, timeframe=timeframe or None, analysis_id=analysis_id or None,
+        page_size=page_size, cursor=cursor or None))
+
+
+def saved_relation(db, analysis_id: str) -> dict:
+    """``analytics features relation-result``: o recibo original, sem recalcular."""
+    from mt5_extracao import sdk
+    if not isinstance(analysis_id, str) or len(analysis_id) > 64:
+        raise StudyError("parametro_invalido", "Informe o identificador hexadecimal de 64 caracteres do resultado.", 400)
+    return _refused(sdk.load_feature_relation, db, analysis_id)
 
 
 def _report(db, study_id: str, revision: Optional[int]):

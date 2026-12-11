@@ -1075,7 +1075,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return features_mod.Materializations.public(job)
 
     # --- Laboratório › Consultas da base (mt5x laboratory catalog|inventory|sources|derived|runs|compare-runs|
-    #     preset-assets|matrix|target) -------------------------------------------------------------------------
+    #     preset-assets|matrix|target) e Relações salvas (analytics features relation-list|relation-result) ------
     from . import lab_queries as labq
 
     @app.get("/api/lab/catalog")
@@ -1119,6 +1119,16 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/lab/preset-assets")
     def lab_preset_assets(robot: str = Query(..., max_length=200)):
         return _preset_call(lambda config, db: labq.preset_assets(db, robot))
+
+    @app.get("/api/lab/saved-relations")
+    def lab_saved_relations(symbol: str = Query("", max_length=64), tf: str = Query("", max_length=32),
+                            analysis_id: str = Query("", max_length=64), page_size: int = Query(25),
+                            cursor: str = Query("", max_length=8000)):
+        return _preset_call(lambda config, db: labq.saved_relations(db, symbol, tf, analysis_id, page_size, cursor))
+
+    @app.get("/api/lab/saved-relations/{analysis_id}")
+    def lab_saved_relation(analysis_id: str):
+        return _preset_call(lambda config, db: labq.saved_relation(db, analysis_id))
 
     @app.get("/api/studies/{study_id}/matrix")
     def lab_matrix(study_id: str, revision: Optional[int] = Query(None, ge=1), lag: int = Query(0, ge=0, le=100)):
