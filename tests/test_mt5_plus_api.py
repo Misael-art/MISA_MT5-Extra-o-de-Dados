@@ -203,13 +203,23 @@ def test_chart_distinguishes_explicit_terminal_and_auto(make_client):
     assert [row["close"] for row in automatic["bars"]] == seed.close.tail(10).tolist()
 
 
+def _wait_for_extraction(client):
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        job = client.get("/api/data/incremental").json()["job"]
+        if job["state"] != "executando":
+            return job
+        time.sleep(.03)
+    pytest.fail("A extração não terminou")
+
+
 @pytest.mark.parametrize("mode", ["stable", "different_server", "account_switch"])
 def test_incremental_keeps_native_origin_and_closed_bars(make_client, monkeypatch, mode):
     class EuroMT5(LiveFake):
         current_login = 1
 
         def symbol_info(self, symbol):
-            return types.SimpleNamespace(custom=False) if symbol == "EURUSD" else None
+            return types.SimpleNamespace(custom=False, name=symbol) if symbol == "EURUSD" else None
 
         def account_info(self):
             return types.SimpleNamespace(login=self.current_login, server="Fake-Demo")
@@ -231,13 +241,7 @@ def test_incremental_keeps_native_origin_and_closed_bars(make_client, monkeypatc
     def update():
         response = client.post("/api/data/incremental")
         assert response.status_code == 202, response.text
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            job = client.get("/api/data/incremental").json()["job"]
-            if job["state"] != "executando":
-                return job
-            time.sleep(.03)
-        pytest.fail("A extração não terminou")
+        return _wait_for_extraction(client)
 
     if mode == "different_server":
         response = client.post("/api/data/incremental")
@@ -260,6 +264,51 @@ def test_incremental_keeps_native_origin_and_closed_bars(make_client, monkeypatc
         assert any(row["kind"] == "extracao" for row in client.get("/api/activity/jobs").json()["items"])
         return
     assert ctx.db.load_ohlcv("EURUSD", "1 minuto").time.tolist() == seed.time.tolist()
+
+
+def test_data_extraction_first_load_then_incremental_for_selected_series(make_client):
+    from mt5_extracao import resample
+    from mt5_extracao.timeframes import Timeframe
+
+    class FxMT5(LiveFake):
+        newer_bar = False
+
+        def symbol_info(self, symbol):
+            return types.SimpleNamespace(custom=False, name=symbol) if symbol in self.symbols else None
+
+        def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+            bars = super().copy_rates_from_pos(symbol, timeframe, start_pos, count)
+            if self.newer_bar and start_pos:
+                bars["time"] += 5 * 60
+            return bars
+
+    mt5 = FxMT5(symbols=["EURUSD", "GBPUSD"])
+    client = authed(*make_client(backend=mt5))
+    db = client.app.app.state.ctx.db
+    selector = {"symbol": "GBPUSD", "timeframe": "M5"}
+    assert client.post("/api/data/incremental", json={**selector, "timeframe": "M7"}).status_code == 422
+    assert client.post("/api/data/incremental", json=selector).status_code == 202
+    first = _wait_for_extraction(client)
+    assert first["state"] == "concluido" and first["mode"] == "initial"
+    assert first["request"] == selector
+    assert first["result"]["previous_last"] is None
+    assert first["result"]["rows"] > 50
+    assert db.load_ohlcv("EURUSD", Timeframe.M5.label).empty
+
+    mt5.newer_bar = True
+    assert client.post("/api/data/incremental", json=selector).status_code == 202
+    second = _wait_for_extraction(client)
+    assert second["state"] == "concluido" and second["mode"] == "incremental"
+    assert second["result"]["rows_added"] == 1
+    assert second["result"]["previous_last"] == first["result"]["last"]
+    bars = client.get("/api/chart/bars", params={**selector, "count": 10, "source": "base"}).json()
+    assert bars["symbol"] == "GBPUSD" and bars["timeframe"] == "M5"
+
+    resample.resample_symbol(db, "GBPUSD", Timeframe.M5, [Timeframe.M15])
+    calls = len(mt5.calls)
+    response = client.post("/api/data/incremental", json={**selector, "timeframe": "M15"})
+    assert response.status_code == 409 and response.json()["state"] == "serie_montada"
+    assert len(mt5.calls) == calls
 
 
 def test_facts_sync_and_performance_from_terminal(make_client):

@@ -408,10 +408,10 @@ Prompts parciais mantêm seus caminhos como referências para o documento único
     resultados e as campanhas de padrões T13.4 de Validar, o primeiro recorte de Dados (qualidade, resample offline e
     exportação), Configurações › Recursos, o primeiro recorte de Robôs, a Atividade (trabalhos, retrato, auditoria e comandos) Backtests (estratégia, lote e guia) a Visão geral (carteira com risco até o stop, alertas e trava) o Dossiê (fotografia DASH de ativo ou robô) as ações de risco maior de Recursos com o diagnóstico a leitura do Operar (gráfico e histórico do dia) a Performance (recortes da conta e o livro de operações dos robôs) o Calendário (visão anual e o dia por robô e ativo) a Minha base de Dados (colunas do Tk, favoritos, benchmark e bateria de backtests) as Características do Laboratório (store de `analytics features`) a segurança de Robôs (bateria, contrato, arquivos e Dossiê do robô) a automação de Recursos (limites, automação opt-in e pastas) as Consultas da base do Laboratório (catálogo, inventário, derivadas, execuções e matrizes do estudo) a consulta de Relações salvas (recibos gravados) as Séries congeladas no corte (observações e SMA canônicas) e a inspeção das capacidades do Super ATR estão em revisão nos PRs #441 → #477, em rascunho e sem negociação. Qualificar e os pendentes de Validar
     dependem da linha do Pilar Operacional (#429 → #435) chegar a master. O piloto de MP-DAT-02 cobre
-    atualização incremental real de EURUSD M1, gráfico com origem explícita e estudo salvo e reproduzido
-    com o relógio sazonal da MetaQuotes-Demo, incluindo janelas que atravessam a mudança de horário
-    ([§18.2.1ao](propostas/MT5_PLUS_ESPECIFICACAO.md#1821ao-laboratório--relógio-sazonal-no-eurusd-m1-da-metaquotes-demo-11122026)).
-    Outros servidores e séries, e a recuperação de minutos ambíguos de bases legadas, continuam no pilar de Dados. As fases seguintes
+    primeira carga e atualização de séries nativas por ativo e timeframe, gráfico com origem explícita e estudo salvo
+    e reproduzido. O relógio sazonal automático cobre a MetaQuotes-Demo de M1 a H1
+    ([§18.2.1ap](propostas/MT5_PLUS_ESPECIFICACAO.md#1821ap-dados-e-laboratório--extração-e-estudo-por-ativo-e-timeframe-11122026)).
+    O calendário de outros servidores e de períodos maiores, e a recuperação de minutos ambíguos, seguem no pilar de Dados. As fases seguintes
     usam os donos e gates já registrados, sem fila paralela (tabela §18): F4 espera E14-CALC-01/METRIC-01; F6 e F7
     esperam Safety qualificada por modo de conta e E14-SCOPE/EXEC desde o primeiro envio em netting/exchange; F10
     depende de T8.8 e da decisão D9 do proprietário.

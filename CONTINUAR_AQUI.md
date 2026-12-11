@@ -1,5 +1,21 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Histórico por ativo e timeframe, 11/12/2026
+
+Branch `tarefa/mt5-plus-historico-multisserie` sobre o [PR #479](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/479).
+**Dados → Histórico de barras do MT5** seleciona o símbolo nativo e o timeframe, carrega uma série nova
+ou atualiza a existente pelo extrator canônico e abre o gráfico ou Analisar no mesmo contexto.
+
+Na cópia da base real e no Brave, a MetaQuotes-Demo acrescentou 12 barras a GBPUSD M5 e 11 a EURUSD M15.
+GBPUSD H1 gravou 241 barras na primeira carga. Os três candles finais coincidiram com o MT5. No Laboratório,
+os estudos `3a22e830aecc`, `6d14ffdc387c` e `acdd8fd7e514` reabriram e conferiram pelo serviço canônico.
+Os recortes históricos de GBPUSD M5 (217 barras) e EURUSD M15 (73) verificaram UTC+3 e UTC+2 na mesma janela.
+
+O perfil sazonal automático usa apenas a origem MetaQuotes-Demo no relógio da corretora, de M1 a H1. A
+extração também oferece os demais timeframes nativos. O tratamento do relógio sazonal em períodos
+maiores depende da semântica de fechamento da corretora. Windows físico e PostgreSQL local permanecem pendentes.
+[Especificação §18.2.1ap](docs/propostas/MT5_PLUS_ESPECIFICACAO.md#1821ap-dados-e-laboratório--extração-e-estudo-por-ativo-e-timeframe-11122026).
+
 ## MT5 Plus · Relógio sazonal de EURUSD M1, 11/12/2026
 
 Branch `tarefa/mt5-plus-fuso-eurusd` sobre o [PR #478](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/478).

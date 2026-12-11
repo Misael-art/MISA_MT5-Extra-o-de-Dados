@@ -260,7 +260,7 @@ class TerminalGateway:
 
     def symbol_is_observed(self, symbol):
         info, problem = self._call("symbol_info", symbol)
-        return not problem and getattr(info, "custom", None) is False
+        return not problem and getattr(info, "custom", None) is False and getattr(info, "name", None) == symbol
 
     # --- conexão explícita ---------------------------------------------------------------------------
 
