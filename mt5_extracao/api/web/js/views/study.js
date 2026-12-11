@@ -679,7 +679,8 @@ export function renderStudy(container) {
     if (panes) chart.panes()[0].setHeight(Math.round(height * 0.45));   // o de preço fica com a maior parte
     chart.timeScale().fitContent();
     const pop = report.populations[0];
-    chartMeta.textContent = `${label}: ${report.symbol} · grade ${report.grid_timeframe}${several ? " (" + report.populations.map((p) => p.timeframe).join(", ") + ")" : ""} · ${report.times.length} barras fechadas até o corte · eixo: fechamento nominal em UTC (relógio da base ${pop.clock.storage_basis}, offset ${pop.clock.broker_utc_offset_hours} h).`;
+    const clockLabel = pop.clock.broker_timezone ? `${pop.clock.broker_timezone}, horário sazonal` : `offset ${pop.clock.broker_utc_offset_hours} h`;
+    chartMeta.textContent = `${label}: ${report.symbol} · grade ${report.grid_timeframe}${several ? " (" + report.populations.map((p) => p.timeframe).join(", ") + ")" : ""} · ${report.times.length} barras fechadas até o corte · eixo: fechamento nominal em UTC (relógio da base ${pop.clock.storage_basis}, ${clockLabel}).`;
     chartBox.dataset.loaded = `study|${report.analysis_id}`;
     return { times, map };
   }
@@ -723,7 +724,9 @@ export function renderStudy(container) {
       h("dt", {}, "Janela congelada"), h("dd", {}, `${pop.first_open_utc} → ${pop.last_close_utc} (UTC) · ${pop.closed_rows} barras fechadas` + (forming > 0 ? ` · ${forming} barra(s) depois do corte ou em formação excluída(s)` : "")),
       extra.window ? [h("dt", {}, "Pedido"), h("dd", {}, `${extra.window.requested_bars} barras de ${fmt.int(extra.window.series_rows)} gravadas · ${extra.window.start} → ${extra.window.end} (relógio da base)` + (extra.window.reduced ? " · série menor que o pedido: janela reduzida ao histórico inteiro" : ""))] : [],
       h("dt", {}, "Fonte"), h("dd", {}, `${pop.source.provider} · namespace ${pop.source.namespace} · servidor ${pop.source.server || "não declarado"} (${pop.source.server_status || "—"}) · ${pop.source.derivation}`),
-      h("dt", {}, "Relógio"), h("dd", {}, `gravação ${pop.clock.storage_basis} · offset ${pop.clock.broker_utc_offset_hours} h (${pop.clock.offset_state})`),
+      h("dt", {}, "Relógio"), h("dd", {}, pop.clock.broker_timezone
+        ? `gravação ${pop.clock.storage_basis} · ${pop.clock.broker_timezone} · aberturas UTC congeladas`
+        : `gravação ${pop.clock.storage_basis} · offset ${pop.clock.broker_utc_offset_hours} h (${pop.clock.offset_state})`),
       h("dt", {}, "Qualidade da fonte"), h("dd", {}, quality.join(" · ") || "—"),
       h("dt", {}, "Qualificação"), h("dd", {}, "Exploratório: disponibilidade histórica não comprovada, observações não independentes, sem aceite operacional.")));
     const columns = [

@@ -1,5 +1,23 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Relógio sazonal de EURUSD M1, 11/12/2026
+
+Branch `tarefa/mt5-plus-fuso-eurusd` sobre o [PR #478](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/478).
+No Laboratório → Analisar, o EURUSD M1 da MetaQuotes-Demo com armazenamento legado e sem offset declarado
+usa o perfil `Europe/Athens`. A versão 6 do snapshot conserva os horários do servidor e fixa o equivalente UTC
+de cada abertura. Consultas que exigem outro contrato de relógio seguem seus gates.
+
+No Brave visível, cópia da base habitual com as mesmas opções de relógio: 500 barras recentes, estudo
+`86213c46b9e9`, e 241 barras reais atravessando a troca de 25/10/2026, estudo `1fab1fcf0029`.
+Ambos reabriram e conferiram com o cálculo canônico. A abertura de sexta às 23:59 do servidor correspondeu
+a 20:59 UTC, e a de segunda às 00:00 correspondeu a domingo às 22:00 UTC. A entrada de março, a hora
+inexistente e a hora repetida têm cobertura em testes. A base habitual segue com 100.000 barras.
+
+Pendência de Dados: recuperar os minutos ambíguos em relógio UTC caso haja negociação na hora repetida.
+O teste real de outubro atravessou a mudança durante a pausa semanal, com ambas as regras de horário.
+A [especificação §18.2.1ao](docs/propostas/MT5_PLUS_ESPECIFICACAO.md#1821ao-laboratório--relógio-sazonal-no-eurusd-m1-da-metaquotes-demo-11122026)
+registra a evidência do perfil. Windows físico e PostgreSQL local pendentes.
+
 ## MT5 Plus · Atualização real de EURUSD M1, 11/12/2026
 
 Branch `tarefa/mt5-plus-eurusd-incremental` sobre `tarefa/mt5-plus-super-atr-capacidades`. Ver

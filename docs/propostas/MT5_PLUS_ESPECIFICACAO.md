@@ -2978,6 +2978,24 @@ O piloto mantém MP-DAT-02 em aberto para primeira carga, demais séries, cobert
 externas, ticks e book. Antes de habilitar estudos em um histórico longo, é preciso validar as regras de fuso
 do servidor durante toda a janela e tratar histórico com transições de horário no fluxo canônico de snapshots.
 
+#### 18.2.1ao Laboratório › Relógio sazonal no EURUSD M1 da MetaQuotes-Demo (11/12/2026)
+
+O Analisar usa `Europe/Athens` para a série EURUSD M1 com origem declarada `mt5 / MetaQuotes-Demo` e base
+legada gravada em horário de servidor, quando o offset está vazio. O perfil se baseia nos recibos e horários
+de mercado do [percurso real do Laboratório](../continuidade.md#laboratório-percurso-real-relógio-do-servidor-e-matriz-real--2026-10-27-pr-212).
+No outono de 2026 a troca europeia ocorreu em 25 de outubro às 01:00 UTC.
+[Calendário da Comissão Europeia](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ%3AJOC_2021_149_R_0001).
+
+O manifesto de snapshot v6 mantém a abertura no relógio do servidor e congela a abertura correspondente em
+UTC para cada barra. O cálculo adiciona um minuto em UTC para obter o fechamento nominal. A verificação de
+reprodução usa os horários do snapshot gravado. Os indicadores e as estratégias que leem o horário local
+continuam recebendo a coluna de tempo da corretora. O banco e o INI habituais permanecem no mesmo formato.
+
+Janelas com horários locais inexistentes ou repetidos são recusadas com diagnóstico. No retorno do horário de
+verão, a chave de tempo antiga já pode ter perdido uma das ocorrências. Recuperar esse intervalo exige uma
+fonte que preserve os instantes UTC. A conversão automática deste perfil exige o servidor, ativo, timeframe e
+base de tempo comprovados. Os demais consumidores de dados mantêm seus contratos.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
