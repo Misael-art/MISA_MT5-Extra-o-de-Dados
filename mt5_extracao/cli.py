@@ -1850,7 +1850,9 @@ def build_parser():
     q=features_sub.add_parser("macro-sources",help="fontes econômicas, atribuição e convenções; sem rede")
     q.set_defaults(func=cmd_analytics)
     q=features_sub.add_parser('super-atr-capabilities',help='inspeção passiva da fonte matemática fixada e compilador existente')
-    q.add_argument('--framework',required=True);q.add_argument('--composition-manifest');q.set_defaults(func=cmd_analytics)
+    q.add_argument('--framework',required=True);q.add_argument('--composition-manifest')
+    q.add_argument('--pinned-revision', action='store_true', help='lê os objetos locais da revisão fixada, independente do checkout')
+    q.set_defaults(func=cmd_analytics)
     q=features_sub.add_parser('super-atr-materialize',help='executa o header Super ATR fixado sobre snapshot e grava no store atual')
     q.add_argument('--manifest',required=True);q.add_argument('--framework',required=True);q.add_argument('--composition-manifest')
     q.add_argument('--period',type=int,default=20);q.add_argument('--mean',type=int,choices=[0,1],default=0);q.add_argument('--deviation',type=float,default=1.)
@@ -2265,7 +2267,8 @@ def cmd_analytics(args, ctx):
     if args.features_action in ('super-atr-capabilities','super-atr-materialize'):
         from mt5_extracao import sdk
         if args.features_action=='super-atr-capabilities':
-            result=sdk.super_atr_capabilities(args.framework,args.composition_manifest);_data(capabilities=result)
+            result=sdk.super_atr_capabilities(args.framework,args.composition_manifest,pinned_revision=args.pinned_revision)
+            _data(capabilities=result)
             _print('Header fixado conferido; adaptador C++ disponível.' if result['available'] else 'Compilador C++ ausente; consulta de fatos gravados continua disponível.')
         else:
             from mt5_extracao.resources import guard
