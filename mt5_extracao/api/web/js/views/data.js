@@ -1,11 +1,12 @@
 // Dados (§11.7, MP-PAR-01/03): a "Minha base" do MT5 Extração (volume, robô lucrativo, situação, benchmark, favoritos,
 // ordenação e a bateria de backtests das séries marcadas), qualidade por bloco, resample offline e exportação, pelos
-// serviços de asset_table, robots.runner e mt5x tables/quality/resample/export. Extração, atualização, ticks e book
-// precisam do terminal e seguem no MT5 Extração. Nada aqui envia ordem.
+// serviços de asset_table, robots.runner e mt5x tables/quality/resample/export. A atualização de EURUSD M1 usa
+// o mesmo extrator do MT5 Extração.
 import { api, clear, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
 
 const FORMATS = [["csv", "CSV"], ["excel", "Excel (.xlsx)"], ["parquet", "Parquet"], ["duckdb", "DuckDB"]];
 const MULTI = [["xlsx", "Excel (uma aba por tabela)"], ["csv", "CSV em .zip (com index.json)"], ["duckdb", "DuckDB"]];
+const EURUSD_M1 = { symbol: "EURUSD", timeframe_name: "M1" };
 
 export function render(main) {
   const body = h("div");
@@ -14,9 +15,19 @@ export function render(main) {
   const resampleBox = h("div");
   const multiBox = h("div");
   const batteryBox = h("div");
+  const incrementalStatus = h("p", { class: "hint", role: "status" });
+  const incrementalButton = h("button", { class: "primary", disabled: true, onclick: startIncremental }, "Atualizar EURUSD M1");
   const count = h("span", { class: "muted", role: "status" });
   const startButton = h("button", { class: "primary", onclick: () => openBattery() }, "Iniciar backtest");
-  clear(main, viewHeader("Dados", "Minha base: as séries gravadas com volume, robô lucrativo, situação e benchmark, a qualidade dos blocos, o resample offline e a exportação, pelos mesmos serviços do MT5 Extração. Extrair, atualizar, ticks e book precisam do terminal e continuam lá até a paridade da F9."),
+  clear(main, viewHeader("Dados", "Séries gravadas, atualização pelo MT5, qualidade dos blocos, resample offline e exportação."),
+    h("section", { class: "card section", "aria-label": "Atualização incremental do MT5" },
+      h("h2", {}, "EURUSD M1 · atualização incremental"),
+      h("p", { class: "hint muted" }, "Requer EURUSD M1 gravado e MT5 conectado ao servidor da base. Grava barras fechadas e retoma blocos pendentes. ",
+        h("a", { href: "#/configuracoes" }, "Configurações do terminal")),
+      h("div", { class: "toolbar" }, incrementalButton,
+        h("button", { onclick: () => openChart(EURUSD_M1) }, "Abrir gráfico EURUSD M1"),
+        h("button", { onclick: () => openStudy(EURUSD_M1) }, "Estudar EURUSD M1")),
+      incrementalStatus),
     h("div", { class: "toolbar" }, filter, h("button", { onclick: () => load(true) }, "Atualizar lista"),
       h("button", { onclick: () => { for (const r of visible()) checked.add(r.key); draw(); } }, "☑ Selecionar todos"),
       h("button", { onclick: () => { checked.clear(); draw(); } }, "☐ Desmarcar todos"), count, h("span", { class: "spacer" }), startButton),
@@ -25,7 +36,7 @@ export function render(main) {
       h("p", { class: "hint muted" }, "Monta timeframes maiores a partir do menor já extraído, com as regras do MT5 (spread = o menor do período). As séries montadas aparecem como montadas no inventário. O modo por sessão exige o terminal e segue no MT5 Extração."), resampleBox),
     h("section", { class: "card section", "aria-label": "Exportar múltiplas tabelas" }, h("h2", {}, "Exportar múltiplas tabelas", h("span", { class: "right" }, "mesmo exportador do MT5 Extração")), multiBox),
     h("div", { class: "grid two section" },
-      soonCard("Extração e atualização", "Primeira carga, incremental, retomada por bloco, lacunas, fallback M1 e fontes públicas B3/cripto, com origem, relógio e cobertura (MP-DAT-02).", "F9"),
+      soonCard("Outras extrações", "Primeira carga, demais séries, ticks, book e fontes públicas (MP-DAT-02).", "F9"),
       soonCard("Backup e restauro", "Backup cifrado, restauro e mesclagem da base local (MP-DAT-03).", "F9")));
   let items = [];
   let base = null;
@@ -109,6 +120,45 @@ export function render(main) {
     }
   }
   let polling = null;
+  let incrementalTimer;
+  let viewOpen = true;
+  function showIncremental(job, refresh) {
+    if (!viewOpen) return;
+    if (!job) { incrementalButton.disabled = false; return; }
+    const running = job.state === "executando";
+    incrementalButton.disabled = running;
+    if (running) {
+      incrementalStatus.textContent = `${job.stage} · ${job.source.server}`;
+      incrementalTimer = setTimeout(() => readIncremental(true), 650);
+      return;
+    }
+    const outcome = job.state === "concluido" ? "Atualização concluída" : job.state === "cancelado" ? "Atualização cancelada" : "Atualização com falha";
+    const result = job.result;
+    const written = result ? ` · ${fmt.int(result.rows_added)} novas · ${fmt.int(result.rows)} na base · última ${result.last.replace("T", " ")} (hora do servidor)` : "";
+    incrementalStatus.textContent = `${outcome} · ${job.source.server}${written}${job.error ? ` · ${job.error.message}` : ""}`;
+    if (refresh && result) load(true, false);
+  }
+  async function readIncremental(refresh) {
+    try {
+      const { job } = await api("/api/data/incremental");
+      showIncremental(job, refresh);
+    } catch (error) {
+      if (!viewOpen) return;
+      incrementalStatus.textContent = error.message;
+      incrementalButton.disabled = false;
+    }
+  }
+  async function startIncremental() {
+    incrementalButton.disabled = true;
+    incrementalStatus.textContent = "Conferindo a conexão e a série gravada…";
+    try {
+      showIncremental(await api("/api/data/incremental", { method: "POST" }), true);
+    } catch (error) {
+      if (!viewOpen) return;
+      incrementalStatus.textContent = error.message;
+      incrementalButton.disabled = false;
+    }
+  }
   function follow(id) {
     const bar = h("progress", { max: "1", value: "0", "aria-label": "Andamento da bateria" });
     const stage = h("p", { class: "hint", role: "status" });
@@ -237,5 +287,10 @@ export function render(main) {
     }).catch((e) => clear(body, errorBox(e)));
   }
   load(false);
-  return () => { if (polling) clearTimeout(polling); };
+  readIncremental(false);
+  return () => {
+    viewOpen = false;
+    clearTimeout(polling);
+    clearTimeout(incrementalTimer);
+  };
 }

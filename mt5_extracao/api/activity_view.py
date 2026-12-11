@@ -13,12 +13,12 @@ from .studies import StudyError
 ACTIVE = ("na_fila", "executando")
 KINDS = {"estudo": "Estudo do Laboratório", "validacao": "Validação (Filtro C)", "campanha": "Campanha (plano de TFs)",
          "lote": "Lote de backtests", "bateria": "Bateria da Minha base",
-         "caracteristicas": "Materialização de características"}
+         "caracteristicas": "Materialização de características", "extracao": "Atualização incremental do MT5"}
 WHERE = {"estudo": "Laboratório › Analisar", "validacao": "Laboratório › Validar e comparar",
          "campanha": "Laboratório › Validar e comparar › Campanhas", "lote": "Backtests",
-         "bateria": "Dados › Minha base", "caracteristicas": "Laboratório › Características"}
+         "bateria": "Dados › Minha base", "caracteristicas": "Laboratório › Características", "extracao": "Dados › EURUSD M1"}
 LINKS = {"estudo": "#/laboratorio", "validacao": "#/laboratorio", "campanha": "#/laboratorio", "lote": "#/backtests",
-         "bateria": "#/dados", "caracteristicas": "#/laboratorio"}
+         "bateria": "#/dados", "caracteristicas": "#/laboratorio", "extracao": "#/dados"}
 
 
 def _jsonable(value):
@@ -27,7 +27,7 @@ def _jsonable(value):
 
 
 def _title(kind: str, job: dict) -> str:
-    if kind == "estudo":
+    if kind in ("estudo", "extracao"):
         request = job.get("request") or {}
         return f"{request.get('symbol', '?')} {request.get('timeframe', '?')}"
     if kind == "validacao":

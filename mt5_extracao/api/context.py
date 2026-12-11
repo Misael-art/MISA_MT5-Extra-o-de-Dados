@@ -229,14 +229,15 @@ class ApiContext:
                 return frame, {"source": "terminal", "clock": "servidor", "timeframe": tf.name}
             if source == "terminal":
                 raise LookupError("O terminal não devolveu barras para este ativo/timeframe.")
+        elif source == "terminal":
+            raise LookupError("Terminal indisponível. Conecte o MT5 ou escolha a origem Base.")
         db = self.db
         if db is None:
             raise LookupError(self.db_error or "Base indisponível e terminal desconectado.")
-        frame = db.load_ohlcv(symbol, tf.label)
+        frame = db.load_ohlcv(symbol, tf.label, limit=count)
         if frame.empty:
             raise LookupError(f"Sem barras de {symbol} em {tf.label} na base e terminal indisponível.")
-        clock = "UTC" if getattr(db, "time_basis", "broker") == "utc" else "servidor"
-        return frame.tail(count).reset_index(drop=True), {"source": "base", "clock": clock, "timeframe": tf.name}
+        return frame, {"source": "base", "clock": "servidor", "timeframe": tf.name}
 
     def chart(self, symbol: str, timeframe: str, count: int, indicator_ids=(), source: str = "auto") -> dict:
         frame, origin = self.bars(symbol, timeframe, count, source)

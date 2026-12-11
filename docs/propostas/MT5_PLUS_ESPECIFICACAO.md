@@ -2960,6 +2960,24 @@ Evidência do [PR #477](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/
 Pin `d4d389ee`, dois hashes, GCC 16.2.1 e quatro saídas. O checkout compartilhado do HADOUKEN permaneceu em `1146fdc6`.
 Passaram 15 testes focados. A prova é de leitura de capacidades. Paridade: 195/548 (+1).
 
+#### 18.2.1an Dados › Atualização incremental e estudo de EURUSD M1 (11/12/2026)
+
+Primeiro percurso real de MP-DAT-02. **Dados → Atualizar EURUSD M1** exige uma série existente, símbolo nativo e
+servidor correspondente à origem declarada da base. A extração usa `HistoricalExtractor.update_symbols` para
+retomar blocos, gravar com sobreposição idempotente e registrar qualidade e origem. O limite é a última barra
+fechada retornada pelo MT5. O trabalho fica em **Atividade**. O gráfico respeita as três origens: **Base**
+lê as últimas barras da série SQL, **Terminal** exige resposta do MT5 e **Automática** tenta o terminal e a base.
+
+QA no Brave visível em Linux/Wine com MetaQuotes-Demo e cópia privada da base real: 14.283 barras novas,
+114.283 timestamps distintos e último candle igual no gráfico e no SQLite. O Analisar recusou a configuração
+original sem fuso. Com UTC+2 observado em ticks recentes contra o relógio UTC sincronizado, declaramos o
+offset só no perfil de QA e exercitamos as 500 barras de 11/12/2026. RSI(14) e ATR/close(14) foram salvos,
+reabertos depois da recarga e reproduzidos pelo serviço canônico com o mesmo identificador de análise.
+
+O piloto mantém MP-DAT-02 em aberto para primeira carga, demais séries, cobertura de outros períodos, fontes
+externas, ticks e book. Antes de habilitar estudos em um histórico longo, é preciso validar as regras de fuso
+do servidor durante toda a janela e tratar histórico com transições de horário no fluxo canônico de snapshots.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

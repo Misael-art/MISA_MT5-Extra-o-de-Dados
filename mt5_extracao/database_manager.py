@@ -956,17 +956,17 @@ class DatabaseManager:
                     "end": self._from_storage(pd.to_datetime(end)).to_pydatetime() if end is not None else None})
         return result
 
-    def load_ohlcv(self, symbol, timeframe_name, start=None, end=None, *, connection=None):
+    def load_ohlcv(self, symbol, timeframe_name, start=None, end=None, *, connection=None, limit=None):
         """
         Barras OHLCV (time, open, high, low, close, tick_volume, spread, real_volume) do símbolo, em
-        ordem de tempo, no horário da corretora. DataFrame vazio se não houver dados.
+        ordem de tempo, no horário da corretora. Com limit, lê só as últimas barras do intervalo.
         """
         wanted = ["time", "open", "high", "low", "close", "tick_volume", "spread", "real_volume"]
         if not self.is_connected():
             return pd.DataFrame(columns=wanted)
         if connection is None:
             with self.engine.connect() as conn:
-                return self.load_ohlcv(symbol, timeframe_name, start, end, connection=conn)
+                return self.load_ohlcv(symbol, timeframe_name, start, end, connection=conn, limit=limit)
         table = self.find_table_for_symbol(symbol, timeframe_name, connection=connection)
         if table is None:
             return pd.DataFrame(columns=wanted)
@@ -983,7 +983,14 @@ class DatabaseManager:
         sql = f'SELECT {quoted} FROM {connection.dialect.identifier_preparer.quote(table)}'
         if where:
             sql += " WHERE " + " AND ".join(where)
-        df = pd.read_sql(text(sql + " ORDER BY time"), connection, params=params)
+        if limit is not None:
+            sql += " ORDER BY time DESC LIMIT :limit"
+            params["limit"] = int(limit)
+        else:
+            sql += " ORDER BY time"
+        df = pd.read_sql(text(sql), connection, params=params)
+        if limit is not None:
+            df = df.iloc[::-1].reset_index(drop=True)
         if not df.empty:
             df["time"] = self._from_storage(pd.to_datetime(df["time"]))
         return df

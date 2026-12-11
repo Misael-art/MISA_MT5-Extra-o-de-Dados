@@ -1,9 +1,8 @@
 """Aplicação FastAPI do MT5 Plus: rotas de leitura, sessão e WebSocket por tópicos (§9.2, §13.4, §18.1.3).
 
-Sem negociação nesta entrega. As únicas rotas de escrita são: trocar a chave da sessão por cookie, sincronizar os
-fatos da conta na base (`_mt5p_account_deals`, aditiva), calcular, interromper, salvar e conferir estudos do
-Laboratório (`_mt5p_studies`, aditiva; snapshots no store existente), conectar ao terminal (confirmação explícita,
-HTTP 428) e encerrar a própria API. Nenhuma rota toca ordens, posições ou robôs.
+Prévia sem negociação. A lista de ações de escrita fica no teste de contrato das rotas. A atualização incremental
+de EURUSD M1 lê barras fechadas pelo terminal e grava pelo extrator histórico do MT5 Extração. Conectar ao
+terminal exige confirmação explícita (HTTP 428).
 """
 from __future__ import annotations
 
@@ -196,7 +195,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         # Criados mais abaixo (Analisar, Validar, Campanhas); lidos na hora do pedido.
         return {"estudo": app.state.study_jobs, "validacao": app.state.validation_jobs,
                 "campanha": app.state.campaign_runs, "lote": app.state.backtest_batches,
-                "bateria": app.state.base_batteries, "caracteristicas": app.state.feature_materializations}
+                "bateria": app.state.base_batteries, "caracteristicas": app.state.feature_materializations,
+                "extracao": app.state.incremental_jobs}
 
     @app.get("/api/settings")
     def settings():
@@ -927,8 +927,23 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     # --- Dados › Minha base (aba "Minha base" do MT5 Extração) ---------------------------------------------
     from . import base_view as base_mod
+    from .incremental import IncrementalJobs
     base_batteries = base_mod.Batteries()
     app.state.base_batteries = base_batteries
+    incremental = app.state.incremental_jobs = IncrementalJobs()
+
+    @app.get("/api/data/incremental")
+    def data_incremental_state():
+        return {"job": incremental.latest()}
+
+    @app.post("/api/data/incremental")
+    def data_incremental_start():
+        try:
+            job = incremental.submit(ctx)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("extração", "Atualização incremental EURUSD M1 solicitada.")
+        return JSONResponse(job, status_code=202)
 
     def _forget_base_extras():
         with ctx._cache_lock:

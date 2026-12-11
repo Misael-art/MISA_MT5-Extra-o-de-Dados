@@ -1,5 +1,26 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Atualização real de EURUSD M1, 11/12/2026
+
+Branch `tarefa/mt5-plus-eurusd-incremental` sobre `tarefa/mt5-plus-super-atr-capacidades`. Ver
+[especificação §18.2.1an](docs/propostas/MT5_PLUS_ESPECIFICACAO.md#1821an-dados--atualização-incremental-e-estudo-de-eurusd-m1-11122026)
+e [roadmap](docs/ROADMAP.md).
+
+**Dados → Atualizar EURUSD M1 → Abrir gráfico EURUSD M1 → Estudar EURUSD M1**. Em Configurações, conecte antes
+ao mesmo servidor declarado no banco. A origem Terminal exige leitura nativa, a Base lê somente o banco e
+a Automática tenta as duas. Uma atualização truncada ou com presença de outro servidor é sinalizada, e o
+extrator canônico conserva o journal de blocos.
+
+O navegador visível confirmou o percurso com terminal MetaQuotes-Demo e uma cópia privada da base real.
+Foram de 100.000 a 114.283 barras únicas, com último candle às 22:10 (relógio do servidor), igual em SQLite
+e no gráfico. O estudo de 500 barras de 11/12/2026 usou RSI(14) e ATR/close(14), revisão 1, identificador
+`19c78e80f654`. A reabertura após recarga e a conferência canônica foram aprovadas na interface.
+
+A base e a configuração habituais foram preservadas. O perfil de QA declarou UTC+2 com base nos ticks
+observados e vale para a janela verificada. A configuração habitual ainda sem offset recusa o congelamento
+com diagnóstico explícito. O próximo passo é validar as regras do relógio do broker nas janelas pretendidas
+e estender o suporte canônico de snapshots às transições de horário. Matriz 195/548. Windows físico pendente.
+
 ## MT5 Plus — Laboratório › Capacidades do Super ATR, 11/12/2026
 
 [PR #477](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/477), em rascunho sobre #476 (`30719f5`). Runtime `3a8f163`, branch `tarefa/mt5-plus-super-atr-capacidades`. Paridade 195/548 (+1).

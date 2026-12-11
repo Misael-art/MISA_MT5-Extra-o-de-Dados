@@ -1,4 +1,6 @@
 """API do MT5 Plus (F0/F1): sessão local, Host/Origin, leitura do terminal com FakeMT5, WebSocket e tópicos."""
+import datetime as dt
+import time
 import types
 
 import pytest
@@ -140,7 +142,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     client, _ = make_client()
     routes = client.app.app.routes
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
-    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/resample", "/api/dossier", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
+    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
                       "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
                       "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/check", "/api/presets/import", "/api/presets/open",
@@ -177,6 +179,87 @@ def test_chart_uses_python_registry_and_blocks_cci(make_client):
     blocked = client.get("/api/chart/bars", params={"symbol": "WIN$N", "timeframe": "M5", "indicators": "momentum.cci_20"})
     assert blocked.status_code == 400
     assert ("IND-CCI-01" if has_cci else "fora do registro") in blocked.json()["detail"]
+
+
+def _seed_eurusd(ctx, mt5, *, server="Fake-Demo"):
+    import pandas as pd
+
+    bars = mt5.copy_rates_from_pos("EURUSD", 1, 5, 15)
+    frame = pd.DataFrame(bars)
+    frame["time"] = pd.to_datetime(frame["time"], unit="s")
+    assert ctx.db.save_ohlcv_data("EURUSD", "1 minuto", frame, source={"provider": "mt5", "server": server})
+    return frame
+
+
+def test_chart_distinguishes_explicit_terminal_and_auto(make_client):
+    client = authed(*make_client())
+    ctx = client.app.app.state.ctx
+    seed = _seed_eurusd(ctx, FakeMT5(symbols=["EURUSD"]))
+    query = "/api/chart/bars?symbol=EURUSD&timeframe=M1&count=10&source="
+    assert client.get(query + "terminal").status_code == 404
+    automatic = client.get(query + "auto").json()
+    assert automatic == client.get(query + "base").json()
+    assert automatic["source"] == "base"
+    assert [row["close"] for row in automatic["bars"]] == seed.close.tail(10).tolist()
+
+
+@pytest.mark.parametrize("mode", ["stable", "different_server", "account_switch"])
+def test_incremental_keeps_native_origin_and_closed_bars(make_client, monkeypatch, mode):
+    class EuroMT5(LiveFake):
+        current_login = 1
+
+        def symbol_info(self, symbol):
+            return types.SimpleNamespace(custom=False) if symbol == "EURUSD" else None
+
+        def account_info(self):
+            return types.SimpleNamespace(login=self.current_login, server="Fake-Demo")
+
+        def copy_rates_range(self, *args):
+            if mode == "account_switch":
+                self.current_login = 2
+            return super().copy_rates_range(*args)
+
+    import mt5_extracao.historical_extractor as historical
+    # Do not delay the account-switch test by the extractor backoff.
+    monkeypatch.setattr(historical, "time", types.SimpleNamespace(sleep=lambda seconds: None))
+    mt5 = EuroMT5(symbols=["EURUSD"])
+    client = authed(*make_client(backend=mt5))
+    ctx = client.app.app.state.ctx
+    seed = _seed_eurusd(ctx, mt5, server="Other-Demo" if mode == "different_server" else "Fake-Demo")
+    assert ctx.inventory()["items"][0]["rows"] == 15
+
+    def update():
+        response = client.post("/api/data/incremental")
+        assert response.status_code == 202, response.text
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            job = client.get("/api/data/incremental").json()["job"]
+            if job["state"] != "executando":
+                return job
+            time.sleep(.03)
+        pytest.fail("A extração não terminou")
+
+    if mode == "different_server":
+        response = client.post("/api/data/incremental")
+        assert response.status_code == 409 and response.json()["state"] == "origem_divergente"
+        assert not any(call[0] == "copy_rates_range" for call in mt5.calls)
+    elif mode == "account_switch":
+        job = update()
+        assert job["state"] == "erro" and job["result"]["rows_added"] == 0
+        assert "mudou de conta" in job["error"]["message"]
+    else:
+        job = update()
+        assert job["state"] == "concluido", job
+        assert job["result"]["rows_added"] == 4
+        assert job["source"] == {"provider": "mt5", "server": "Fake-Demo"}
+        assert job["result"]["last"] == job["result"]["closed_through"]
+        assert dt.datetime.fromisoformat(job["result"]["last"]) < dt.datetime(2024, 6, 28, 17, 59)
+        assert ctx.inventory()["items"][0]["rows"] == 19
+        job = update()
+        assert job["state"] == "concluido" and job["result"]["rows_added"] == 0
+        assert any(row["kind"] == "extracao" for row in client.get("/api/activity/jobs").json()["items"])
+        return
+    assert ctx.db.load_ohlcv("EURUSD", "1 minuto").time.tolist() == seed.time.tolist()
 
 
 def test_facts_sync_and_performance_from_terminal(make_client):
