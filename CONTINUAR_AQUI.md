@@ -1,5 +1,15 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Laboratório › Séries congeladas no corte, 11/12/2026
+
+[PR #476](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/476), em rascunho sobre `tarefa/mt5-plus-relacoes-salvas` (#475, `0231ef3`). Runtime `89db821` na branch `tarefa/mt5-plus-observacoes-congeladas`. Em **Laboratório → Características → Séries congeladas no corte**, consulte o identificador de um snapshot gravado com o corte e o período da SMA. O serviço fornece as observações e a SMA. A tela exibe um canal e até 100 janelas por página. Paridade 194/548 (+1).
+
+QA pelo launcher no Brave visível, com SQLite sintético privado. O recorte de 205 janelas teve páginas de 100, 100 e 5. Conferidos valor categórico, zero observado, ausência, indisponibilidade, reinício de página ao trocar de série, snapshot ausente, fuso inválido e reabertura do recorte. A lacuna interrompeu a SMA após `1,3333`. Invalidação coberta pelo teste da API. Em **Relações salvas**, a lista nova prevaleceu durante consultas de detalhe atrasadas, com lista vazia e com falha HTTP controlada. A paginação foi exercitada no navegador com limite de dois itens no servidor de QA. **Preset × ativos** mostrou EURUSD e GBPUSD M5, revisão `a075b97d47f1`, com curvas distintas. Passaram 26 testes focados.
+
+O incremento foi recuperado do patch local da sessão interrompida. A prévia de desenvolvimento do atalho principal usa `plus-89db821d2bb5` após a validação, com retorno `plus-0bb2d73e61c5`. O atalho separado de Preset × ativos usa seu próprio SQLite sintético. Terminal real e Windows físico continuam fora desta verificação.
+
+Próximo leitor: `super-atr-capabilities` depende da composição HADOUKEN fixada no manifesto. O checkout existente estava em `1146fdc6`, enquanto o pin do App era `d4d389ee`. `recover-jobs` modifica o journal e tem lote de escrita próprio.
+
 ## MT5 Plus — Laboratório › Relações salvas, 11/12/2026
 
 [PR #475](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/475), **rascunho** com base em `tarefa/mt5-plus-consultas-laboratorio` (pilha #441 → #475, todos rascunho). Branch `tarefa/mt5-plus-relacoes-salvas`; código em `0bb2d73`, e este commit registra a matriz, §18.2.1ak, roadmap, plano e o handoff. Sem negociação. Exportação, criação e janelas ficam no Tk.

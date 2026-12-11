@@ -362,12 +362,12 @@
    "target": "stored-observations",
    "function": "build_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
+   "service": "api.features_view.stored_observations → sdk.query_stored_observations",
+   "route": "GET /api/features/stored-observations",
+   "mt5_plus_now": "Laboratório › Características › Séries congeladas no corte",
+   "e2e": "Brave visível pelo launcher em 89db821, SQLite sintético isolado, com 205 janelas nas páginas 100/100/5. Categoria, zero, lacuna, SMA e indisponibilidade visíveis. Corte inválido, snapshot ausente e reabertura conferidos. Paridade API/CLI e invalidação em test_mt5_plus_stored_observations.",
    "notes": ""
   },
   {

@@ -2928,6 +2928,23 @@ relações QA/M1 e os backtests do caso positivo de Preset × ativos, terminal a
 Testes focados no snapshot: relações salvas, consultas já existentes de relações, preset × ativos, guarda de ordens e
 matriz de paridade (24 passaram). A suíte inteira fica com o CI.
 
+#### 18.2.1al Laboratório › Séries congeladas no corte (11/12/2026)
+
+**Características** consulta `analytics features stored-observations` por snapshot gravado, corte com fuso e período
+da SMA. A rota `GET /api/features/stored-observations` devolve o mesmo `observations` da CLI por
+`sdk.query_stored_observations`. A tela usa os valores de apresentação do serviço, exibe um canal por vez e limita
+cada página a 100 janelas. Identidade, versão, unidade, qualidade, revisão e disponibilidades da observação e da SMA
+acompanham os valores. O eixo é a janela de publicação vista retrospectivamente no corte.
+
+Em **Relações salvas**, cada resposta de detalhe pertence ao recorte apresentado quando a linha foi aberta. Durante
+a troca, os controles da lista anterior ficam indisponíveis. Um erro de transporte mantém visível o aviso do recorte
+novo após a chegada de um detalhe antigo. O último recibo válido continua disponível ao voltar à tela.
+
+Evidência do [PR #476](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/476) em `89db821`: 26 testes focados e QA pelo launcher no Brave visível com SQLite sintético separado. Foram observadas páginas de 100/100/5 janelas, categoria, zero, lacuna e indisponibilidade, reabertura e entradas inválidas. A invalidação está coberta no teste da API. O QA de relações simulou atraso e erro HTTP e forçou uma segunda página com limite menor. EURUSD e GBPUSD M5 apareceram em curvas distintas na revisão `a075b97d47f1`.
+
+Paridade: 194/548 (+1). A inspeção de Super ATR aguarda a composição HADOUKEN fixada. A reconciliação de jobs continua
+em lote de escrita porque altera o journal.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
