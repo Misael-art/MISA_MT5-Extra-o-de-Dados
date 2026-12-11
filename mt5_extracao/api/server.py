@@ -1046,6 +1046,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def features_stored_sources():
         return _preset_call(lambda config, db: features_mod.stored_sources(db))
 
+    @app.get("/api/features/stored-observations")
+    def features_stored_observations(manifest: str = Query("", max_length=80),
+                                     as_of: str = Query("", max_length=64),
+                                     mean_period: int = Query(3)):
+        return _preset_call(lambda config, db: features_mod.stored_observations(db, manifest, as_of, mean_period))
+
     @app.get("/api/features/macro-sources")
     def features_macro_sources():
         return features_mod.macro_sources()

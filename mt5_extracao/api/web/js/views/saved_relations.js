@@ -1,7 +1,7 @@
 // Laboratório › Relações e aderência › Relações salvas.
 // O mesmo leitor de mt5x analytics features relation-list / relation-result (sdk.query_saved_relations e
 // sdk.load_feature_relation). A tela só formata o recibo já gravado. Não recalcula, não abre backtest e não exporta.
-import { api, clear, errorBox, fmt, h, table } from "../core.js";
+import { api, clear, fmt, h, table } from "../core.js";
 
 const PAGE = 25;
 const FILTERS = "mt5p.savedRelations.filters";
@@ -43,7 +43,9 @@ export function renderSavedRelations(root) {
   const pageLabel = h("span", { class: "hint muted" });
   const cursors = [""];
   let page = 0;
-  let request = 0;
+  // Um detalhe só pode atualizar o recorte que apresentou a linha.
+  let listGeneration = 0;
+  let detailGeneration = 0;
   let openId = sessionStorage.getItem(SELECTED) || "";
 
   const filters = () => ({
@@ -92,36 +94,47 @@ export function renderSavedRelations(root) {
       h("pre", { class: "code" }, lines.join("\n")));
   }
 
-  async function open(analysisId) {
-    const token = ++request;
-    openId = analysisId;
-    sessionStorage.setItem(SELECTED, analysisId);
+  function mark(analysisId) {
+    for (const button of list.querySelectorAll("button[data-analysis-id]")) {
+      button.setAttribute("aria-pressed", button.dataset.analysisId === analysisId ? "true" : "false");
+    }
+  }
+
+  async function open(analysisId, listToken) {
+    if (listToken !== listGeneration) return;
+    const token = ++detailGeneration;
     clear(detail, h("p", { class: "muted" }, "Conferindo resultado e origens…"));
     try {
       const dto = await api(`/api/lab/saved-relations/${encodeURIComponent(analysisId)}`);
-      if (token !== request) return;
+      if (token !== detailGeneration || listToken !== listGeneration) return;
+      openId = analysisId;
+      sessionStorage.setItem(SELECTED, analysisId);
       showDetail(dto);
+      mark(analysisId);
     } catch (error) {
-      if (token !== request) return;
+      if (token !== detailGeneration || listToken !== listGeneration) return;
       showUnavailable(`Resultado não exibido: ${error.message}`);
     }
   }
 
   async function load(target) {
-    const token = ++request;
-    page = target;
+    const token = ++listGeneration;
+    const remembered = openId;
     remember();
     const chosen = filters();
     const params = new URLSearchParams({ page_size: String(PAGE) });
     if (chosen.symbol) params.set("symbol", chosen.symbol);
     if (chosen.timeframe) params.set("tf", chosen.timeframe);
     if (chosen.analysisId) params.set("analysis_id", chosen.analysisId);
-    if (cursors[page]) params.set("cursor", cursors[page]);
+    if (cursors[target]) params.set("cursor", cursors[target]);
+    previous.disabled = next.disabled = true;
+    pageLabel.textContent = "";
+    for (const button of list.querySelectorAll("button[data-analysis-id]")) button.disabled = true;
     status.textContent = "Carregando relações salvas…";
     clear(detail, h("p", { class: "muted" }, "Aguarde a consulta do recorte selecionado."));
     try {
       const result = await api(`/api/lab/saved-relations?${params}`);
-      if (token !== request) return;
+      if (token !== listGeneration) return;
       if (result.status !== "ok") {
         const message = (result.errors || []).map((item) => item.message).join("; ") || "Consulta indisponível.";
         status.textContent = `Consulta indisponível: ${message}`;
@@ -132,6 +145,7 @@ export function renderSavedRelations(root) {
         showUnavailable(`Consulte novamente após corrigir a causa. ${message}`);
         return;
       }
+      page = target;
       cursors[page + 1] = result.page?.next_cursor || "";
       previous.disabled = page === 0;
       next.disabled = !result.page?.next_cursor;
@@ -140,6 +154,7 @@ export function renderSavedRelations(root) {
       status.textContent = items.length
         ? `${fmt.int(result.matched)} relações salvas · página ${page + 1} · selecione uma linha para conferir as origens.`
         : (result.reasons || []).join("; ") || "Nenhuma relação corresponde ao recorte atual.";
+      const visible = items.some((row) => row.analysis_id === remembered) ? remembered : (items[0] ? items[0].analysis_id : "");
       clear(list, table([
         { label: "Ativo / TF", value: (row) => `${row.symbol} / ${row.timeframe}` },
         { label: "Série esquerda · versão", value: (row) => `${row.left?.name || "—"} · ${row.left?.algorithm_version || "—"}` },
@@ -151,8 +166,9 @@ export function renderSavedRelations(root) {
         { label: "Estado", value: (row) => row.synthetic_fixture ? "sintético" : "gravado" },
         { label: "", value: (row) => h("button", {
           type: "button",
-          "aria-pressed": row.analysis_id === openId ? "true" : "false",
-          onclick: () => open(row.analysis_id),
+          dataset: { analysisId: row.analysis_id },
+          "aria-pressed": row.analysis_id === visible ? "true" : "false",
+          onclick: () => open(row.analysis_id, token),
         }, "Conferir") },
       ], items, { maxHeight: "320px", empty: "Nenhuma relação corresponde ao recorte atual." }));
       if (!items.length) {
@@ -161,12 +177,11 @@ export function renderSavedRelations(root) {
         clear(detail, h("p", { class: "hint" }, "Nenhuma relação corresponde ao recorte atual."));
         return;
       }
-      const visible = items.some((row) => row.analysis_id === openId) ? openId : items[0].analysis_id;
-      await open(visible);
+      await open(visible, token);
     } catch (error) {
-      if (token !== request) return;
-      status.textContent = `Consulta indisponível: ${error.message}`;
-      clear(list, errorBox(error));
+      if (token !== listGeneration) return;
+      status.textContent = "Consulta indisponível.";
+      clear(list);
       showUnavailable(error.message);
     }
   }
@@ -191,5 +206,5 @@ export function renderSavedRelations(root) {
       consult, previous, next, pageLabel),
     status, list, detail));
   load(0);
-  return () => { request += 1; };
+  return () => { listGeneration += 1; detailGeneration += 1; };
 }

@@ -1,25 +1,154 @@
 // Laboratório › Características (mt5x analytics features): catálogo e definições, materializar o registry sobre barras
 // derivadas (em segundo plano, cancelável, na Atividade), valores no corte, série paginada, contexto por decisão,
-// exportação CSV, dependentes de uma fonte e as fontes gravadas e econômicas. Mesmos serviços e o mesmo `data` da CLI;
-// a tela só formata. Nada aqui envia ordem.
+// exportação CSV, dependentes de uma fonte, as fontes gravadas e econômicas e as séries congeladas no corte
+// (stored-observations). Mesmos serviços e o mesmo `data` da CLI; a tela só formata. Nada aqui envia ordem.
 import { api, clear, errorBox, fmt, h, table, toast } from "../core.js";
 
-const STATE_CLS = { AVAILABLE: "good", UNAVAILABLE: "warn", STALE: "warn", MISSING: "muted" };
+const STATE_CLS = { AVAILABLE: "good", UNAVAILABLE: "warn", STALE: "warn", MISSING: "muted", NOT_AVAILABLE_AT_CUT: "warn", INVALIDATED: "warn", VALID: "good" };
+const OBS_KEY = "mt5p.storedObservations";
+const OBS_PAGE = 100;
 const nowUtc = () => new Date().toISOString().slice(0, 19) + "Z";
+const AXIS = "O eixo são janelas de publicação vistas retrospectivamente no corte escolhido. Isso não declara que os valores eram conhecidos naquela janela.";
+
+function rememberedObservations() {
+  try { return JSON.parse(sessionStorage.getItem(OBS_KEY) || "{}"); } catch { return {}; }
+}
+
+function zoned(text) {
+  if (!text) return "—";
+  const match = String(text).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:\d{2})$/);
+  if (!match) return String(text);
+  const zone = match[3] === "Z" || match[3] === "+00:00" ? " UTC" : ` ${match[3]}`;
+  const [year, month, day] = match[1].split("-");
+  return `${day}/${month}/${year} ${match[2]}${zone}`;
+}
+
+function observationText(value, quality) {
+  if (quality === "NOT_AVAILABLE_AT_CUT") return "lacuna · ausente no corte";
+  if (quality === "UNAVAILABLE") return "indisponível";
+  if (quality === "INVALIDATED") return "invalidado";
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (value === 0) return "0 · zero observado";
+    return fmt.num(value, 4);
+  }
+  return typeof value === "string" ? value : "—";
+}
+
+function meanText(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? "0" : fmt.num(value, 4);
+  return "—";
+}
+
+function observationTable(report) {
+  if (!report.channels.length || !report.times.length) return h("p", { class: "hint" }, "Nenhuma janela neste snapshot.");
+  const series = h("select", { "aria-label": "Série congelada" }, report.channels.map((channel, index) =>
+    h("option", { value: index }, `${channel.name || channel.feature_id} · ${channel.algorithm_version}`)));
+  const pageStatus = h("span", { role: "status", class: "hint" });
+  const result = h("div");
+  const previous = h("button", { type: "button", onclick: () => draw(page - 1) }, "Anterior");
+  const next = h("button", { type: "button", onclick: () => draw(page + 1) }, "Próxima");
+  let page = 0;
+  const draw = (target) => {
+    page = target;
+    const item = report.channels[Number(series.value)];
+    const start = page * OBS_PAGE;
+    const end = Math.min(start + OBS_PAGE, report.times.length);
+    const rows = report.times.slice(start, end).map((time, offset) => {
+      const index = start + offset;
+      return { time, value: item.display_values[index], quality: item.qualities[index], revision: item.revisions[index],
+        available: item.available_at[index], mean: item.mean[index], meanAt: item.mean_available_at[index] };
+    });
+    previous.disabled = start === 0;
+    next.disabled = end === report.times.length;
+    pageStatus.textContent = `Janelas ${fmt.int(start + 1)} a ${fmt.int(end)} de ${fmt.int(report.times.length)}`;
+    clear(result,
+      h("p", { class: "hint" }, `${item.feature_id} · versão ${item.algorithm_version} · unidade ${item.unit || "não declarada"} · ${fmt.int(item.available)} valor(es) numérico(s) no corte.`),
+      table([
+        { label: "Janela", value: (row) => zoned(row.time) },
+        { label: "Valor", value: (row) => observationText(row.value, row.quality) },
+        { label: "Qualidade", value: (row) => row.quality || "—", cls: (row) => STATE_CLS[row.quality] || "" },
+        { label: "Revisão", num: true, value: (row) => row.revision ?? "—" },
+        { label: "Disponível em", value: (row) => zoned(row.available) },
+        { label: "SMA", num: true, value: (row) => meanText(row.mean) },
+        { label: "SMA disponível em", value: (row) => zoned(row.meanAt) },
+      ], rows, { maxHeight: "360px" }));
+  };
+  series.addEventListener("change", () => draw(0));
+  draw(0);
+  return h("div", { class: "section", "aria-label": "Janelas da série" },
+    h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Série", series), previous, next, pageStatus), result);
+}
 
 export function renderFeatures(root) {
   const sourcesBox = h("div");
+  const observationsBox = h("div");
   const materializeBox = h("div");
   const catalogBox = h("div");
   const queryBox = h("div");
   const detail = h("div");
   clear(root, h("section", { class: "card", "aria-label": "Características" }, h("h2", {}, "Características", h("span", { class: "right" }, "mt5x analytics features")),
     h("p", { class: "hint muted" }, "O store de características do Laboratório: o que está registrado, materializado e disponível em cada corte, com versão do algoritmo, qualidade e revisão. Materializar lê barras derivadas fechadas (mt5x resample --session-aware, que precisa do terminal) e grava com a guarda de espaço de Recursos. Consultas nunca recalculam."),
-    sourcesBox, materializeBox, catalogBox, detail, queryBox));
+    sourcesBox, observationsBox, materializeBox, catalogBox, detail, queryBox));
 
   let sources = [];
   let listed = [];
   let polling = null;
+  let observationRequest;
+
+  function drawObservations() {
+    const remembered = rememberedObservations();
+    const manifest = h("input", { type: "text", placeholder: "identificador do snapshot", size: 28, spellcheck: "false", "aria-label": "Snapshot", value: remembered.manifest || "" });
+    const asOf = h("input", { type: "text", value: remembered.asOf || nowUtc(), size: 24, "aria-label": "Corte com fuso" });
+    const period = h("input", { type: "text", value: remembered.period || "3", size: 4, inputmode: "numeric", "aria-label": "Período da SMA" });
+    const status = h("p", { class: "hint", role: "status" }, "Informe o snapshot já gravado e o corte com fuso.");
+    const out = h("div");
+    const go = h("button", { class: "primary", type: "button" }, "Consultar séries");
+    clear(observationsBox, h("div", { class: "section", "aria-label": "Séries congeladas no corte" },
+      h("h3", {}, "Séries congeladas no corte"),
+      h("p", { class: "hint muted" }, `${AXIS} A SMA é a devolvida pelo serviço. Zero observado permanece 0. Lacuna e ausência no corte não viram zero e interrompem a média. Indisponibilidade gravada também não é preenchida.`),
+      h("div", { class: "toolbar" },
+        h("label", { class: "chip" }, "Snapshot", manifest),
+        h("label", { class: "chip" }, "Corte", asOf),
+        h("label", { class: "chip" }, "Período da SMA", period),
+        go),
+      status, out));
+    const consult = async () => {
+      observationRequest?.abort();
+      const controller = new AbortController();
+      observationRequest = controller;
+      const chosen = { manifest: manifest.value.trim(), asOf: asOf.value.trim(), period: period.value.trim() || "3" };
+      sessionStorage.setItem(OBS_KEY, JSON.stringify(chosen));
+      status.textContent = "Lendo as séries congeladas…";
+      clear(out);
+      go.disabled = true;
+      try {
+        const params = new URLSearchParams({ manifest: chosen.manifest, as_of: chosen.asOf, mean_period: chosen.period });
+        const report = (await api(`/api/features/stored-observations?${params}`, { signal: controller.signal })).observations;
+        if (controller.signal.aborted) return;
+        status.textContent = `${report.symbol} ${report.timeframe} · ${fmt.int(report.times.length)} janelas · ${fmt.int(report.channels.length)} séries.`;
+        clear(out,
+          h("div", { class: "seal" },
+            h("span", {}, `snapshot ${report.manifest_id}`),
+            h("span", {}, `corte ${zoned(report.as_of)}`),
+            h("span", {}, `SMA ${report.channels[0] ? report.channels[0].mean_period : chosen.period}`),
+            h("span", {}, report.symbol),
+            h("span", {}, report.timeframe)),
+          report.limitations?.length ? h("ul", { class: "hint muted" }, report.limitations.map((item) => h("li", {}, item))) : null,
+          observationTable(report));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        status.textContent = `Consulta indisponível: ${error.message}`;
+        clear(out, errorBox(error));
+      } finally {
+        if (!controller.signal.aborted) go.disabled = false;
+      }
+    };
+    go.addEventListener("click", consult);
+    for (const field of [manifest, asOf, period]) {
+      field.addEventListener("keydown", (event) => { if (event.key === "Enter") consult(); });
+    }
+    if (/^[0-9a-f]{64}$/.test(remembered.manifest || "")) consult();
+  }
 
   async function loadSources() {
     let stored, macro;
@@ -159,5 +288,6 @@ export function renderFeatures(root) {
 
   loadSources();
   loadCatalog();
-  return () => { if (polling) clearTimeout(polling); };
+  drawObservations();
+  return () => { observationRequest?.abort(); if (polling) clearTimeout(polling); };
 }

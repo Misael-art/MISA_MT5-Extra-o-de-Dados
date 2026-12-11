@@ -3,7 +3,8 @@
 Catálogo (``query_service.catalog``), definições (``features.list_features``/``get_feature``), dependentes de uma fonte
 (``features.affected_by``), valores no corte (``feature_store.query_as_of``), série paginada (``query_service.series``),
 contexto por decisão (``indicator_context.context``), exportação CSV (``DataExporter.export_indicator_values``), fontes
-gravadas (``sdk.stored_series_sources``) e fontes econômicas (``sdk.macro_source_capabilities``), com o mesmo objeto
+gravadas (``sdk.stored_series_sources``), observações congeladas por janela (``sdk.query_stored_observations``, o
+``data.observations`` da CLI) e fontes econômicas (``sdk.macro_source_capabilities``), com o mesmo objeto
 ``data`` da CLI. Materializar (``indicator_materializer.materialize``) grava o registry canônico sobre barras derivadas
 fechadas, com a guarda de escrita de Recursos; aqui roda em segundo plano, uma por vez, cancelável e listada em
 Atividade. Barras derivadas por sessão vêm de ``mt5x resample --session-aware``, que precisa do terminal.
@@ -129,6 +130,18 @@ def export(db, config, symbol, timeframe, as_of, feature_ids=None, algorithm_ver
 def stored_sources(db) -> dict:
     from mt5_extracao import sdk
     return {"sources": _jsonable(sdk.stored_series_sources(db))}
+
+
+def stored_observations(db, manifest_id: str, as_of: str, mean_period: int = 3) -> dict:
+    """``stored-observations``: o ``data.observations`` da CLI, sem outro cálculo nem gravação."""
+    from mt5_extracao import sdk
+    if not str(manifest_id or "").strip() or not str(as_of or "").strip():
+        raise StudyError("parametro_invalido", "Informe o snapshot e o corte com fuso.", 400)
+    if isinstance(mean_period, bool) or not isinstance(mean_period, int):
+        raise StudyError("parametro_invalido", "Período da média precisa ser inteiro entre 1 e 500.", 400)
+    result = _refused(sdk.query_stored_observations, db, str(manifest_id).strip(), as_of=str(as_of).strip(),
+                      mean_period=mean_period)
+    return {"observations": _jsonable(result)}
 
 
 def macro_sources() -> dict:
