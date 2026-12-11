@@ -145,6 +145,7 @@ export function render(main, { store }) {
     } catch (error) {
       if (mine !== request || error.name === "AbortError") return;
       if (chart) { bars = []; candles.setData([]); clearStudies(); }
+      delete chartBox.dataset.loaded;
       meta.textContent = "";
       showMessage(error.message);
     } finally {
@@ -255,13 +256,15 @@ export function render(main, { store }) {
   api("/api/chart/catalog").then((data) => {
     catalog = data;
     for (const id of [...selected]) if (!data.indicators.find((i) => i.id === id && i.plot)) selected.delete(id);
-    clear(symbol, data.symbols.length ? data.symbols.map((s) => h("option", { value: s.name }, s.name)) : h("option", { value: "" }, "Sem ativos na base nem no terminal"));
+    const names = new Set([...data.symbols.map((s) => s.name), ...data.base_series.map((s) => s.symbol)]);
+    clear(symbol, names.size ? [...names].map((name) => h("option", { value: name }, name)) : h("option", { value: "" }, "Sem ativos na base nem no terminal"));
     clear(timeframe, data.timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
     const savedSymbol = localStorage.getItem("mt5p.symbol");
-    if (savedSymbol && data.symbols.find((s) => s.name === savedSymbol)) symbol.value = savedSymbol;
+    if (names.has(savedSymbol)) symbol.value = savedSymbol;
     timeframe.value = localStorage.getItem("mt5p.tf") || "M5";
-    const savedSource = localStorage.getItem("mt5p.source");      // "Abrir no gráfico" em Dados pede a base
-    if (savedSource) { source.value = savedSource; localStorage.removeItem("mt5p.source"); }
+    const savedSource = localStorage.getItem("mt5p.source");
+    if (["auto", "terminal", "base"].includes(savedSource)) source.value = savedSource;
+    source.addEventListener("change", () => { localStorage.setItem("mt5p.source", source.value); draw(); });
     // Sem terminal, só existem as séries da base: escolhe um timeframe gravado para o ativo.
     const fitBase = () => {
       if (data.symbols_source !== "base") return;

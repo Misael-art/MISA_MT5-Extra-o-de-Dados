@@ -154,7 +154,7 @@ class TerminalGateway:
             return {"state": UNAVAILABLE, "checked_at": checked, "terminal": None, "account": None,
                     "message": "Terminal indisponível: a ponte do MT5 (ou o pacote MetaTrader5) não respondeu. "
                                "No Linux, inicie o MT5 Extração ou ./scripts/mt5-bridge.sh start."}
-        if info is None:
+        if info is None or getattr(info, "connected", None) is False:
             return {"state": DISCONNECTED, "checked_at": checked, "terminal": None, "account": None,
                     "message": "Terminal indisponível: a ponte responde, mas nenhum terminal está conectado a ela."}
         account_raw, problem = self._call("account_info")
@@ -240,14 +240,27 @@ class TerminalGateway:
                         "path": _plain(getattr(row, "path", "")), "digits": _plain(getattr(row, "digits", None))})
         return out
 
-    def rates(self, symbol: str, timeframe_value: int, count: int):
+    def rates(self, symbol: str, timeframe_value: int, count: int, *, start_pos: int = 0):
         if not self.connected():
             return None
-        _, problem = self._call("symbol_select", symbol, True)
-        data, problem = self._call("copy_rates_from_pos", symbol, timeframe_value, 0, int(count))
+        selected, problem = self._call("symbol_select", symbol, True)
+        if problem or selected is False:
+            return None
+        data, problem = self._call("copy_rates_from_pos", symbol, timeframe_value, start_pos, int(count))
         if problem or data is None:
             return None
         return data
+
+    def rates_between(self, symbol, timeframe_value, start, end):
+        """Lê um intervalo inclusivo usando a mesma coordenada de tempo retornada pelo MT5."""
+        first = int(start.replace(tzinfo=_dt.timezone.utc).timestamp())
+        last = int(end.replace(tzinfo=_dt.timezone.utc).timestamp())
+        data, problem = self._call("copy_rates_range", symbol, timeframe_value, first, last)
+        return None if problem else data
+
+    def symbol_is_observed(self, symbol):
+        info, problem = self._call("symbol_info", symbol)
+        return not problem and getattr(info, "custom", None) is False
 
     # --- conexão explícita ---------------------------------------------------------------------------
 
