@@ -1056,6 +1056,13 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def features_macro_sources():
         return features_mod.macro_sources()
 
+    @app.get("/api/features/super-atr-capabilities")
+    def features_super_atr_capabilities():
+        try:
+            return features_mod.super_atr_capabilities(ctx.config)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
     @app.post("/api/features/materialize")
     async def features_materialize(request: Request):
         body = await _body(request)

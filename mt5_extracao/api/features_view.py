@@ -132,6 +132,12 @@ def stored_sources(db) -> dict:
     return {"sources": _jsonable(sdk.stored_series_sources(db))}
 
 
+def super_atr_capabilities(config) -> dict:
+    from mt5_extracao.analytics.super_atr_capabilities import pinned_capabilities
+    from mt5_extracao.robots.catalog import library_dirs
+    return {"capabilities": _refused(pinned_capabilities, library_dirs(config))}
+
+
 def stored_observations(db, manifest_id: str, as_of: str, mean_period: int = 3) -> dict:
     """``stored-observations``: o ``data.observations`` da CLI, sem outro cálculo nem gravação."""
     from mt5_extracao import sdk

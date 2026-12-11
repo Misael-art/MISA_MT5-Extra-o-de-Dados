@@ -79,16 +79,61 @@ function observationTable(report) {
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Série", series), previous, next, pageStatus), result);
 }
 
+function renderSuperAtr(root) {
+  const status = h("p", { class: "hint", role: "status" });
+  const out = h("div");
+  let request;
+  const inspect = async () => {
+    request?.abort();
+    const controller = new AbortController();
+    request = controller;
+    button.disabled = true;
+    status.textContent = "Conferindo a revisão fixada no Git local…";
+    clear(out);
+    try {
+      const { capabilities: info } = await api("/api/features/super-atr-capabilities", { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      status.textContent = info.available ? "Revisão conferida · compilador C++ disponível." : "Revisão conferida · compilador C++ indisponível.";
+      clear(out, h("dl", { class: "kv" },
+        h("dt", {}, "Revisão do HADOUKEN"), h("dd", {}, info.framework_commit),
+        h("dt", {}, "SHA-256 do header"), h("dd", {}, info.header_sha256),
+        h("dt", {}, "SHA-256 do adaptador"), h("dd", {}, info.adapter_sha256),
+        h("dt", {}, "Compilador"), h("dd", {}, info.compiler || "Indisponível"),
+        h("dt", {}, "Limite do produtor"), h("dd", {}, `${fmt.int(info.max_bars)} barras`),
+        h("dt", {}, "Qualificação nativa MT5"), h("dd", {}, info.native_mt5_qualified ? "Qualificada" : "Pendente")),
+        table([
+          { label: "Saída", value: (item) => item.name },
+          { label: "Identificador", value: (item) => item.feature_id },
+          { label: "Tipo", value: (item) => item.value_type },
+          { label: "Unidade", value: (item) => item.unit },
+        ], info.outputs),
+        h("p", { class: "hint muted" }, "A inspeção confere os objetos locais da revisão e a versão da ferramenta instalada. A compilação e a materialização são etapas separadas."));
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      status.textContent = "Capacidades indisponíveis.";
+      clear(out, errorBox(error));
+    } finally {
+      if (!controller.signal.aborted) button.disabled = false;
+    }
+  };
+  const button = h("button", { type: "button", onclick: inspect }, "Inspecionar Super ATR");
+  clear(root, h("section", { class: "section", "aria-label": "Capacidades do Super ATR" },
+    h("h3", {}, "Capacidades do Super ATR"), button, status, out));
+  return () => request?.abort();
+}
+
 export function renderFeatures(root) {
   const sourcesBox = h("div");
   const observationsBox = h("div");
+  const superAtrBox = h("div");
   const materializeBox = h("div");
   const catalogBox = h("div");
   const queryBox = h("div");
   const detail = h("div");
   clear(root, h("section", { class: "card", "aria-label": "Características" }, h("h2", {}, "Características", h("span", { class: "right" }, "mt5x analytics features")),
     h("p", { class: "hint muted" }, "O store de características do Laboratório: o que está registrado, materializado e disponível em cada corte, com versão do algoritmo, qualidade e revisão. Materializar lê barras derivadas fechadas (mt5x resample --session-aware, que precisa do terminal) e grava com a guarda de espaço de Recursos. Consultas nunca recalculam."),
-    sourcesBox, observationsBox, materializeBox, catalogBox, detail, queryBox));
+    sourcesBox, observationsBox, superAtrBox, materializeBox, catalogBox, detail, queryBox));
+  const stopSuperAtr = renderSuperAtr(superAtrBox);
 
   let sources = [];
   let listed = [];
@@ -289,5 +334,5 @@ export function renderFeatures(root) {
   loadSources();
   loadCatalog();
   drawObservations();
-  return () => { observationRequest?.abort(); if (polling) clearTimeout(polling); };
+  return () => { observationRequest?.abort(); stopSuperAtr(); if (polling) clearTimeout(polling); };
 }
