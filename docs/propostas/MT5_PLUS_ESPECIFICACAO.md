@@ -2901,6 +2901,33 @@ ausente, Brave headless.
 A suíte inteira do Plus, com guardas, `test_resources.py` e a tela de Recursos do Tk, passou: 144 testes. Isso cobre
 também o lote anterior, que tinha ficado com o CI.
 
+#### 18.2.1ak Laboratório › Relações salvas (11/12/2026)
+
+**Laboratório** ganha a seção **Relações e aderência › Relações salvas**. Ela lista e abre recibos já gravados.
+A lista é `sdk.query_saved_relations` (`analytics features relation-list`, o `data.query` da CLI). O detalhe é
+`sdk.load_feature_relation` (`relation-result`, o `data.relation`). A tela mostra proveniência, estado, suporte
+temporal, cobertura e o motivo quando o coeficiente não existe. Filtros de ativo e timeframe são exatos. A página tem
+25 recibos, como no Tk. Selecionar uma linha e voltar à tela reabre o mesmo recibo.
+
+A consulta não recalcula o par, não abre backtest, não grava fato e não exporta. Criar par, janelas e transferência
+continuam no Laboratório do Tk.
+
+Matriz de paridade: 193/548 (+2: `analytics features relation-list|relation-result`).
+
+QA pelo `run.sh --plus` no snapshot de `3d20e1a` com o código `0bb2d73`. Ambiente: base sintética privada com três
+relações QA/M1 e os backtests do caso positivo de Preset × ativos, terminal ausente, Brave headless sem GPU.
+- **Lista:** 3 recibos, página única.
+- **Seleção:** qa.positive, coeficiente +1,0000, 160 pares e 20 sessões.
+- **Ausência:** ativo OTHER explica que não há relação no recorte.
+- **Identidade:** identificador curto recusado; identificador desconhecido de 64 hex recusado no detalhe.
+- **Reabertura:** sair para Dados e voltar trouxe o mesmo recibo; o filtro pelo identificador isolou uma linha.
+- **Preset × ativos:** revisão `a075b97d47f1` com EURUSD e GBPUSD M5 no gráfico; a execução mais nova, em
+  `09c6ed2200a9`, não autorizou a comparação; Donchian sem composição ficou fora do gráfico.
+- **Console:** nenhum erro.
+
+Testes focados no snapshot: relações salvas, consultas já existentes de relações, preset × ativos, guarda de ordens e
+matriz de paridade (24 passaram). A suíte inteira fica com o CI.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

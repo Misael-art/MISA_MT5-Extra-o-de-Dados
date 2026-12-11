@@ -282,13 +282,13 @@
    "target": "relation-list",
    "function": "build_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.lab_queries.saved_relations → sdk.query_saved_relations",
+   "route": "GET /api/lab/saved-relations",
+   "mt5_plus_now": "Laboratório › Relações e aderência › Relações salvas",
+   "e2e": "QA E2E 2026-12-11 pelo run.sh --plus do snapshot de 3d20e1a com o código 0bb2d73 (configuração e base SQLite sintéticas privadas, terminal ausente), Brave headless sem GPU, sem erros no console. Três recibos sintéticos QA/M1 em uma página de 25, com Próxima desabilitada; filtro OTHER explicou a ausência; identificador curto foi recusado como hexadecimal; filtro pelo identificador isolou um recibo. A página de tamanho 1, sem identificador repetido, e a igualdade com analytics features relation-list ficam no teste. Teste: test_saved_relations_match_the_cli_across_pages_identity_and_reopen.",
+   "notes": "Exportação, criação e janelas continuam no Tk. Esta linha é só a consulta."
   },
   {
    "id": "cli:analytics features relation-result",
@@ -298,13 +298,13 @@
    "target": "relation-result",
    "function": "build_parser",
    "screen": "Laboratório",
-   "state": "pendente",
+   "state": "verde",
    "phase": "F9",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "",
-   "e2e": "",
-   "notes": ""
+   "service": "api.lab_queries.saved_relation → sdk.load_feature_relation",
+   "route": "GET /api/lab/saved-relations/{analysis_id}",
+   "mt5_plus_now": "Laboratório › Relações e aderência › Relações salvas › Conferir",
+   "e2e": "QA E2E 2026-12-11 no mesmo navegador e na mesma base do relation-list. Conferir qa.positive mostrou +1,0000 · pearson, corte UTC, cobertura de 160 pares, 160 fontes distintas, 20 sessões e 0 excluídos, snapshot e origens, com o aviso de recibo original sem recalcular. Sair para Dados e voltar ao Laboratório reabriu o mesmo identificador. Identificador desconhecido de 64 hex responde 400. Igual a analytics features relation-result. Teste: test_saved_relations_match_the_cli_across_pages_identity_and_reopen.",
+   "notes": "A comparação de DTO com a CLI é o teste; o percurso do navegador é o E2E acima."
   },
   {
    "id": "cli:analytics features series",
@@ -1199,7 +1199,7 @@
    "service": "api.lab_queries.preset_assets → laboratory.preset_assets.compare",
    "route": "GET /api/lab/preset-assets",
    "mt5_plus_now": "Laboratório › Consultas da base › Preset × ativos",
-   "e2e": "QA E2E 2026-12-10 pelo run.sh --plus na árvore de d0d69d7 (publicada sem diferença como release plus-d0d69d737b52; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO M5, QAF M1 com M7/M9 de dia exato por resample_symbol com symbol_info sintético, dois backtests python:donchian e um estudo salvo por api.studies.compute/save; terminal ausente), Brave headless, sem erros no console. python:donchian: nenhuma execução com composição gravada, 2 sem revisão comprovada, com o aviso de prova; igual à CLI no teste. Teste: test_lab_queries_and_study_matrices_match_the_cli.",
+   "e2e": "QA E2E 2026-12-10 pelo run.sh --plus na árvore de d0d69d7 (publicada sem diferença como release plus-d0d69d737b52; configuração e base SQLite sintéticas privadas: QAWIN/QAWDO M5, QAF M1 com M7/M9 de dia exato por resample_symbol com symbol_info sintético, dois backtests python:donchian e um estudo salvo por api.studies.compute/save; terminal ausente), Brave headless, sem erros no console. python:donchian: nenhuma execução com composição gravada, 2 sem revisão comprovada, com o aviso de prova; igual à CLI no teste. Teste: test_lab_queries_and_study_matrices_match_the_cli. QA E2E 2026-12-11 no snapshot de 3d20e1a (gráfico publicado em plus-3d20e1a2fe1f; base privada: python:ema_atr EURUSD e GBPUSD M5 na revisão a075b97d47f1, execução mais nova só de EURUSD em 09c6ed2200a9, python:donchian sem composição), Brave headless sem GPU. O gráfico nomeou GBPUSD · M5 e EURUSD · M5, escala fração do capital inicial e moedas não convertidas, com o aviso de que o último run não é a prova. Donchian ficou sem comparação. O serviço foi conferido antes da página. Teste: test_laboratory_preset_assets.py.",
    "notes": ""
   },
   {

@@ -1,5 +1,34 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Laboratório › Relações salvas, 11/12/2026
+
+Branch `tarefa/mt5-plus-relacoes-salvas`, código `0bb2d73`. Rascunho sobre `tarefa/mt5-plus-consultas-laboratorio` (pilha #441 → #474, todos rascunho). O commit seguinte registra a matriz, §18.2.1ak, roadmap, plano e este handoff. Sem negociação. Exportação, criação e janelas ficam no Tk.
+
+O que funciona em **Laboratório → Relações e aderência → Relações salvas**:
+- lista paginada dos recibos já gravados (`analytics features relation-list`);
+- filtros de ativo, timeframe e identificador, com a mesma identidade da CLI;
+- detalhe do recibo (`relation-result`): proveniência, estado, suporte temporal, cobertura e motivo;
+- reabertura da linha selecionada ao voltar à tela.
+
+Como testar: atalho `mt5-plus.desktop` → `plus-development` → `releases/plus-0bb2d73e61c5` (retorno `plus-3d20e1a2fe1f`; `plus-a81b0938a91e` permanece). A consulta lê a base configurada no atalho. O QA usou base e configuração privadas.
+
+Evidência:
+- `test_mt5_plus_saved_relations.py`, `test_saved_relation_queries.py`, `test_laboratory_preset_assets.py`, `test_no_order_send.py` e `test_mt5_plus_parity.py`: 24 passaram no snapshot.
+- Brave headless, sem GPU e sem erros no console. Três relações sintéticas QA/M1. Conferir qa.positive mostrou +1,0000, 160 pares, 20 sessões e o aviso de recibo original. Filtro OTHER explicou a ausência. Identificador `curto` foi recusado. Sair para Dados e voltar reabriu o mesmo recibo. O filtro pelo identificador isolou uma linha. Próxima ficou desabilitada na página de 25; a paginação sem duplicata está no teste, com `page_size` 1.
+- Preset × ativos no mesmo navegador, com o serviço conferido antes: revisão `a075b97d47f1` com EURUSD e GBPUSD M5, escala em fração do capital inicial e moedas não convertidas, aviso de que o último run não é a prova, revisão divergente `09c6ed2200a9` só com EURUSD, e Donchian sem composição fora do gráfico.
+
+Matriz de paridade: 193/548 (+2).
+
+CI conferido, sem reexecutar checks verdes:
+- #474 em `3d20e1a`, run [48786967231](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48786967231), seis checks verdes.
+- Rerun Windows do #473, run [48442877481](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48442877481), SHA `f7543cc`, sucesso.
+- #465 no SHA `4218bf7a169950de072acb5c3db8f9bc61659cc3`: Windows falhou no run [48418753028](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48418753028) e passou no run [48418756799](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48418756799).
+- #455, run [48361745159](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48361745159), SHA `a29bdaf`, e #457, run [48361772742](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48361772742), SHA `195bffb`: os dois falharam só em `tests/test_dashboard_sections.py::test_volume_chart_click_uses_timestamp_not_shifted_render_index`, por timeout de 10 s do Node ao carregar `dashboard/static/js/charts/volume.js`. O diff desses PRs não toca esse teste nem o script. O timeout e os gates ficam.
+
+Pendências do Laboratório: exportação e criação de relações, janelas, carteira Ultra, trajetórias, campanhas de presets, estudo multimercado, carteira de campeões, workflow e o restante de `analytics features`. Qualificar continua na linha #429–#435.
+
+Próximo lote: o próximo leitor de Características ou de relações que já tenha serviço canônico, sem abrir backtest e sem depender da linha #429–#435.
+
 ## MT5 Plus — Gráfico em Preset × ativos, 11/12/2026
 
 [PR #474](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/474), branch `tarefa/mt5-plus-consultas-laboratorio`. Em **Laboratório → Consultas da base → Preset × ativos**, **Comparar ativos** desenha na mesma aba a última curva utilizável por ativo dentro da revisão selecionada pelo serviço. O eixo mostra patrimônio em percentual da base de cada curva.
