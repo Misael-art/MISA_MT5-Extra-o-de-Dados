@@ -68,12 +68,12 @@ export function render(main) {
   const stopMatrix = renderResultsMatrix(matrixBox);
   const stopPatterns = renderPatterns(patternsBox);
   const stopFeatures = renderFeatures(featuresBox);
-  renderLabQueries(queriesBox);
+  const stopQueries = renderLabQueries(queriesBox);
   api("/api/capabilities").then((manifest) => {
     data = manifest;
     for (const [key, label] of Object.entries(data.families)) family.append(h("option", { value: key }, label));
     for (const s of data.stages) stage.append(h("option", { value: s }, s));
     draw();
   }).catch((e) => clear(body, errorBox(e)));
-  return () => { stopStudy(); stopCompose(); stopValidate(); stopExperiments(); stopCampaigns(); stopMatrix(); stopPatterns(); stopFeatures(); };
+  return () => { stopStudy(); stopCompose(); stopValidate(); stopExperiments(); stopCampaigns(); stopMatrix(); stopPatterns(); stopFeatures(); stopQueries(); };
 }

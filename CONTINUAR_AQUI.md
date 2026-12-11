@@ -1,5 +1,13 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus — Gráfico em Preset × ativos, 11/12/2026
+
+[PR #474](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/474), branch `tarefa/mt5-plus-consultas-laboratorio`. Em **Laboratório → Consultas da base → Preset × ativos**, **Comparar ativos** desenha na mesma aba a última curva utilizável por ativo dentro da revisão selecionada pelo serviço. O eixo mostra patrimônio em percentual da base de cada curva.
+
+Em Brave com SQLite sintético separado, a revisão `a075b97d47f1` mostrou as curvas de EURUSD e GBPUSD em M5. A amostra tinha execuções repetidas suficientes para ocupar as oito primeiras curvas da resposta com EURUSD e uma revisão diferente mais recente. O gráfico ainda mostrou os dois ativos da mesma revisão. A consulta com Donchian gravado em um único ativo explicou a falta de comparação. Seis testes focados de Laboratório, API e guardas de ordens passaram.
+
+Para testar pelo atalho **MT5 Plus (prévia, sem negociação)**, use um robô que tenha curvas gravadas em pelo menos dois ativos com a mesma composição comprovada. O teste de navegador usou uma base isolada e o atalho mantém a configuração habitual.
+
 ## MT5 Plus — Laboratório › Consultas da base e matrizes do estudo salvo (PR474), 10/12/2026
 
 PR474, **rascunho** com base em `tarefa/mt5-plus-recursos-automacao` (pilha #441 → #474, todos rascunho). Branch `tarefa/mt5-plus-consultas-laboratorio`; código em `d0d69d7`, e o commit seguinte só registra matriz de paridade, §18.2.1aj, roadmap, plano e este handoff. Sem negociação.
