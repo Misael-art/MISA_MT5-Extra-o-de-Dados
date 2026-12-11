@@ -2,7 +2,7 @@
 
 ## MT5 Plus — Laboratório › Relações salvas, 11/12/2026
 
-Branch `tarefa/mt5-plus-relacoes-salvas`, código `0bb2d73`. Rascunho sobre `tarefa/mt5-plus-consultas-laboratorio` (pilha #441 → #474, todos rascunho). O commit seguinte registra a matriz, §18.2.1ak, roadmap, plano e este handoff. Sem negociação. Exportação, criação e janelas ficam no Tk.
+[PR #475](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/475), **rascunho** com base em `tarefa/mt5-plus-consultas-laboratorio` (pilha #441 → #475, todos rascunho). Branch `tarefa/mt5-plus-relacoes-salvas`; código em `0bb2d73`, e este commit registra a matriz, §18.2.1ak, roadmap, plano e o handoff. Sem negociação. Exportação, criação e janelas ficam no Tk.
 
 O que funciona em **Laboratório → Relações e aderência → Relações salvas**:
 - lista paginada dos recibos já gravados (`analytics features relation-list`);
