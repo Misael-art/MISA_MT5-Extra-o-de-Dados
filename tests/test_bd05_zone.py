@@ -1,4 +1,5 @@
 """BD05 2º recorte (R06): zona do corretor, fold/gap e offset desconhecido."""
+import json
 from types import SimpleNamespace
 
 import pandas as pd
@@ -178,3 +179,22 @@ def test_legacy_demo_study_analyzes_another_symbol_and_multiple_timeframes(tmp_p
     assert all(p["clock"]["broker_timezone"] == ZONE for p in report["populations"])
     saved = studies.save(db.engine, result)
     assert studies.verify(db, saved["study_id"])["match"]
+
+
+@pytest.mark.parametrize("zoned", [False, True])
+@pytest.mark.parametrize("field", ["storage_basis", "consumer_basis", "broker_utc_offset_hours", "offset_state"])
+def test_recent_snapshot_requires_clock_metadata(tmp_path, zoned, field):
+    db = DatabaseManager(db_path=str(tmp_path / "source.sqlite"), broker_utc_offset=None if zoned else 2)
+    bars = _hourly(pd.date_range("2026-10-26", periods=3, freq="min"))
+    assert db.save_ohlcv_data(SYMBOL, "1 minuto", bars, source={"provider": "mt5", "server": "MetaQuotes-Demo"})
+    snapshot = datasets.capture(db, SYMBOL, "M1", study_broker_clock=zoned)
+    path = tmp_path / "snapshot.json"
+    datasets.export_snapshot(db, snapshot.manifest_id, path)
+    assert datasets.import_snapshot(db, path).manifest_id == snapshot.manifest_id
+
+    bundle = json.loads(path.read_text(encoding="utf-8"))
+    del bundle["manifest"]["time"][field]
+    bundle["manifest_id"] = datasets._hash(datasets._json(bundle["manifest"]))
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    with pytest.raises(ValueError, match="Arquivo sem integridade"):
+        datasets.import_snapshot(db, path)

@@ -554,7 +554,7 @@ def _window_utc(bars, timeframe, offset):
 def _snapshot_first_utc(bars, clock):
     from mt5_extracao.analytics import instruments
 
-    if clock["offset_state"] == "zone":
+    if clock.get("offset_state") == "zone":
         return bars.time_utc.iloc[0]
     return instruments.broker_utc(bars.time.iloc[0], clock["broker_utc_offset_hours"])
 
@@ -834,6 +834,12 @@ def _validated(bundle):
         if set(manifest) != {"schema_version", "source", "symbol", "timeframe", "selection", "period", "time",
                              "specification", "derivation", "frames"}:
             raise ValueError("campos de manifesto desconhecidos")
+        clock = manifest["time"]
+        if not {"storage_basis", "consumer_basis", "broker_utc_offset_hours"} <= clock.keys():
+            raise ValueError("metadados do relógio ausentes")
+        # V1/V2 gravavam o offset numérico sem offset_state. O manifesto e seu hash
+        # continuam intactos, inclusive ao exportar de volta para o formato original.
+        offset_state = clock.get("offset_state") if version <= 2 else clock["offset_state"]
         provenance = manifest["source"]
         if not re.fullmatch(r"[a-f0-9]{32}", provenance["namespace"]):
             raise ValueError("origem lógica inválida")
@@ -895,7 +901,7 @@ def _validated(bundle):
                     not (local - utc.tz_localize(None)).isin(pd.to_timedelta([2, 3], unit="h")).all() or
                     (utc[1:] - utc[:-1] < pd.Timedelta(minutes=tf.minutes)).any()):
                 raise ValueError("horários UTC incompatíveis com o perfil histórico")
-        elif "time_utc" in bars or manifest["time"]["offset_state"] == "zone":
+        elif "time_utc" in bars or offset_state == "zone":
             raise ValueError("horários zonados exigem o formato de snapshot correspondente")
         if version >= 2:
             from mt5_extracao.analytics import instruments
