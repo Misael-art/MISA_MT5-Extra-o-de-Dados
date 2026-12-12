@@ -70,10 +70,23 @@ class ExitRules:
     signal_reference_distance_points: Optional[float] = None
     stepped_trailing: Optional[SteppedTrailing] = None
 
+    # Lote fixo só para simulação em que a saída é o sinal oposto.
+    signal_only_lots: Optional[float] = None
+
     def __post_init__(self):
         if self.stepped_trailing is not None and (not isinstance(self.stepped_trailing, SteppedTrailing)
                                                    or self.trailing_atr or self.move_guard_from_signal_stop):
             raise ValueError("Trailing por passo exige um único método tipado de stop móvel.")
+        if self.signal_only_lots is not None:
+            volume = self.signal_only_lots
+            if isinstance(volume, bool) or not isinstance(volume, Real) or not math.isfinite(volume) or volume <= 0:
+                raise ValueError("O lote fixo da simulação deve ser positivo e finito.")
+            other = (self.target_r, self.partial_r, self.trailing_atr, self.max_bars, self.eod_exit,
+                     self.target_points, self.stop_points, self.temporal, self.signal_stop_offset_points,
+                     self.move_guard_from_signal_stop, self.signal_target_points,
+                     self.absolute_signal_target, self.signal_reference_distance_points, self.stepped_trailing)
+            if any(other):
+                raise ValueError("A simulação por sinal contrário não combina com outras regras de saída.")
         if self.temporal is not None and not isinstance(self.temporal,TemporalPolicy):
             raise ValueError("Política temporal exige contrato tipado, sem conversão implícita.")
         for label, points in (("Alvo", self.target_points), ("Stop", self.stop_points)):
@@ -150,7 +163,7 @@ class Strategy:
             out[col] = out[col].fillna(False).astype(bool)
         rules = exit_rules_override if exit_rules_override is not None else self.exit_rules()
         # Stop fixo tipado só existe no fill; não fabricar nível futuro na barra do sinal.
-        if getattr(rules, "stop_points", None) is None:
+        if rules.stop_points is None and rules.signal_only_lots is None:
             if rules.signal_stop_offset_points > 0:
                 # Só o motor conhece point: o nível bruto pode estar além do close,
                 # mas o stop com offset ser válido. Validar o SL final antes do lote.

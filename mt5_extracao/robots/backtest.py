@@ -51,7 +51,7 @@ def _execution_code_digest():
     import importlib
     import marshal
     import types
-    from mt5_extracao.strategies import REGISTRY
+    from mt5_extracao.strategies import BACKTEST_REGISTRY
     root = Path(__file__).resolve().parents[1]
     sources = {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
                for path in sorted(root.rglob("*.py"))}
@@ -62,7 +62,7 @@ def _execution_code_digest():
     # compartilhadas. Essas flags de memória podem divergir após um restart,
     # embora o código/constantes sejam iguais; não fazem parte da identidade.
     loaded = {}
-    modules = {cls.__module__ for cls in REGISTRY.values()} | {
+    modules = {cls.__module__ for cls in BACKTEST_REGISTRY.values()} | {
         __name__, "mt5_extracao.strategies.base", "mt5_extracao.strategies.backtester",
         "mt5_extracao.strategies.indicators", "mt5_extracao.strategies.equity",
         "mt5_extracao.composition.adapter",
@@ -90,9 +90,9 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
     from dataclasses import asdict
     import numpy as np
     import pandas as pd
-    from mt5_extracao.strategies import REGISTRY
+    from mt5_extracao.strategies import BACKTEST_REGISTRY
     unknown = {"version": 1, "cache_eligible": False, "status": "unqualified"}
-    if (type(strategy) is not REGISTRY.get(getattr(strategy, "key", None)) or set(vars(strategy)) - {"params"} or
+    if (type(strategy) is not BACKTEST_REGISTRY.get(getattr(strategy, "key", None)) or set(vars(strategy)) - {"params"} or
             cashflows is not None or source != "backtest"):
         return dict(unknown, reason="custom_execution_without_reusable_contract")
     try:
@@ -144,6 +144,7 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
     from mt5_extracao import timeframes
     from mt5_extracao.strategies import get_strategy, research, specs
     from mt5_extracao.strategies.backtester import run_backtest
+    from mt5_extracao.strategies.super_atr_cross import resolve_backtest
     from mt5_extracao.analytics import datasets
     adapter = None
     if composition is not None:
@@ -164,9 +165,12 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
         raise ValueError(f"Timeframe inválido: {timeframe}")
     if adapter is not None and composition.to_dict()["context"] != {"symbol": symbol, "timeframe": tf.name}:
         raise ValueError("Composição não corresponde ao ativo/timeframe do backtest.")
+    if strategy is None:
+        strategy = get_strategy(robot.key.split(":", 1)[1], **(params or {}))
+    strategy, source_tf = resolve_backtest(strategy, tf)
     snapshot = datasets.load(db, data_manifest_id) if data_manifest_id is not None else datasets.capture(
-        db, symbol, tf.name, start, end)
-    if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != tf.name:
+        db, symbol, source_tf.name, start, end)
+    if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != source_tf.name:
         raise ValueError("Manifesto não corresponde ao ativo/timeframe; escolha a revisão correta.")
     if data_manifest_id is not None:
         for key, value in (("start", start), ("end", end)):
@@ -174,9 +178,10 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
                 raise ValueError("Manifesto não corresponde ao período pedido; capture outra seleção de dados.")
     df = snapshot.bars
     if df.empty:
-        raise ValueError(research.missing_message([symbol], tf))
-    if strategy is None:
-        strategy = get_strategy(robot.key.split(":", 1)[1], **(params or {}))
+        raise ValueError(research.missing_message([symbol], source_tf))
+    if len(df) < strategy.min_bars:
+        raise ValueError(f"Poucas barras para {strategy.info.name}: {len(df)} no período (mínimo {strategy.min_bars}). "
+                         "Escolha um período maior ou extraia mais histórico.")
     spec = snapshot.spec
     data_quality = snapshot.quality
     data_quality["eligibility"] = python_data_eligibility(strategy, len(df), data_quality)
@@ -198,7 +203,7 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
             raise ValueError(f"Não há barras a partir de {trade_from} no período pedido.")
     if adapter is None:
         result = run_backtest(df, strategy, spec, settings, start_index=start_index, cashflows=cashflows,
-                              observation_timeframe=tf.name if source not in catalog.HIDDEN_RUN_SOURCES else None,
+                              observation_timeframe=source_tf.name if source not in catalog.HIDDEN_RUN_SOURCES else None,
                               **({"check": control.check} if control is not None else {}))
     else:
         result = adapter.run(df, spec, settings, timeframe=tf.name,
@@ -221,6 +226,9 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
                    risk_per_trade=float(settings.risk_per_trade))
     if "aggregation" in snapshot.manifest["derivation"]:
         metrics["aggregation"] = snapshot.manifest["derivation"]["aggregation"]
+    if source_tf is not tf:
+        metrics.update(source_timeframe=source_tf.name, signal_model="closed_bars_next_open",
+                       risk_per_trade=None)
     if composition is not None:
         metrics.update(composition=composition.to_dict(), composition_hash=composition.config_hash,
                        composition_executor="composition_v1", compound=bool(settings.compound))
@@ -651,10 +659,13 @@ def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional
     if tf is None:
         return None
     try:
-        snapshot = datasets.load(db, data_manifest_id) if data_manifest_id is not None else datasets.capture(db, symbol, tf.name, start, end)
-        if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != tf.name:
+        from mt5_extracao.strategies.super_atr_cross import resolve_backtest
+        strategy, source_tf = resolve_backtest(get_strategy(robot.key.split(":", 1)[1]), tf)
+        snapshot = datasets.load(db, data_manifest_id) if data_manifest_id is not None else datasets.capture(
+            db, symbol, source_tf.name, start, end)
+        if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != source_tf.name:
             return None
-        expected = _python_execution_identity(snapshot, get_strategy(robot.key.split(":", 1)[1]), research.backtest_config(config))
+        expected = _python_execution_identity(snapshot, strategy, research.backtest_config(config))
     except (ValueError, OSError, KeyError):
         return None
     if not expected["cache_eligible"]:

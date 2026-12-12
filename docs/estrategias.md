@@ -37,6 +37,42 @@ No Linux use `./run.sh --cli <comando>`; no Windows `run.bat --cli <comando>` (s
 Na interface gráfica: menu **Estratégias** → *Triagem de ativos*, *Validar estratégias* ou
 *Gerar relatório e abrir no navegador*. Os símbolos selecionados na tela principal vêm preenchidos.
 
+## Super ATR · Cruzamento
+
+Em **Robôs → Super ATR · Cruzamento → Backtests**, escolha o ativo e o
+timeframe maior. O MT5 Plus também oferece o mesmo cálculo em **Backtests →
+Backtest de estratégia**. O catálogo do MT5 Extração usa a mesma estratégia Python.
+
+| Maior | Menor |
+|---|---|
+| H1 | M20 |
+| M30 | M10 |
+| M15 | M5 |
+| M10 | M3 |
+| M5 | M2 |
+| M3 | M1 |
+
+A base precisa de barras M1 nativas e da especificação do contrato do ativo.
+O simulador recompõe cada par no relógio da série. O Super ATR usa período 2,
+média simples e multiplicador 1×, com o nível na escala do preço. A troca de
+lado confirma compra quando o menor passa para cima do maior, ou venda quando
+passa para baixo. O sinal oposto encerra a posição e abre no novo sentido. A
+igualdade conserva o último lado conhecido. Após uma lacuna, a primeira
+comparação válida estabelece o lado de referência.
+
+O simulador executa na abertura M1 seguinte, com uma posição por vez. O lote
+padrão é 0,01 e respeita a especificação do ativo. A avaliação da posição
+residual no fim da janela recebe o motivo `fim dos dados`. As métricas em R
+ficam indisponíveis. A ficha do robô oferece pesquisa histórica e simulação
+no motor Python. O executor do MT5 requer stop de proteção para negociação.
+
+```bash
+./run.sh --cli backtest --symbol EURUSD --tf M15 --strategy super_atr_cross \
+  --from 2026-10-12 --to 2026-11-27 --trades-out operacoes.csv
+./run.sh --cli robots backtest python:super_atr_cross --symbols EURUSD \
+  --tfs H1,M30,M15,M10,M5,M3 --from 2026-10-12 --to 2026-11-27
+```
+
 ## As seis estratégias
 
 | Chave | Estratégia | Regime | Acerto típico | Risco:retorno | Complexidade | Timeframes |
