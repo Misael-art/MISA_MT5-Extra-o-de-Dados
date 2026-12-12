@@ -569,12 +569,17 @@ def _metaquotes_server(source):
     return (source.get("provider"), source.get("server")) == ("mt5", "MetaQuotes-Demo")
 
 
-def has_legacy_study_clock(db, timeframe):
-    """Perfil do relógio da MetaQuotes-Demo para candles de duração fixa até H1."""
-    return (getattr(db, "time_basis", None) == "broker" and _metaquotes_study_period(timeframe)
+def uses_legacy_metaquotes_clock(db):
+    """Origem e armazenamento elegíveis à interpretação sazonal da MetaQuotes-Demo."""
+    return (getattr(db, "time_basis", None) == "broker"
             and db.time_context()["offset_state"] == "unknown"
             and db.get_metadata("time_basis") == "broker"
             and _metaquotes_server(identity(db)))
+
+
+def has_legacy_study_clock(db, timeframe):
+    """Perfil do relógio da MetaQuotes-Demo para candles de duração fixa até H1."""
+    return _metaquotes_study_period(timeframe) and uses_legacy_metaquotes_clock(db)
 
 
 def _freeze_legacy_clock(bars):

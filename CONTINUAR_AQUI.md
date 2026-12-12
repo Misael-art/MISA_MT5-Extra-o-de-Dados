@@ -1,5 +1,22 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Compatibilidade do #480 e relógio H4/D1, 11/12/2026
+
+O [PR #480](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/480) recebeu
+duas correções de compatibilidade no SHA `61def59e793037a704b54662b055013aa7041b67`. A validação dos datasets v1/v2
+aceita a ausência histórica de `offset_state`, conserva bytes e fatos v2 e impede herança
+de evidência de ticks da base atual. A função pública `sdk.super_atr_capabilities` voltou a
+dois parâmetros. A CLI com `--pinned-revision` e o Plus continuam usando os objetos Git do
+pin HADOUKEN. As regressões começaram em `8651d3b` e `3a8f163`, respectivamente.
+Checks do SHA no [CI do #480](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48912781113).
+
+O recorte H4/D1 da MetaQuotes-Demo registrou aberturas de EURUSD e GBPUSD nos fins de semana
+das duas mudanças de horário. [BD05](docs/dados/BD05_TEMPO.md) descreve os limites da leitura
+e o próximo aceite. A recusa do Laboratório mantém a seleção e explica os três dados que
+faltam. Revisões salvas continuam disponíveis. Para retomar o recorte, obter o calendário
+por símbolo e a observação UTC da finalização e do recebimento nas bordas da sessão.
+Qualificar e os pendentes de Validar seguem condicionados a #429–#435 em master.
+
 ## MT5 Plus · Histórico por ativo e timeframe, 11/12/2026
 
 Branch `tarefa/mt5-plus-historico-multisserie` sobre o [PR #479](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/479).

@@ -205,6 +205,13 @@ def capture_selection(db, *, symbol, timeframes_selected, start=None, end=None, 
     zoned = clock["offset_state"] == "unknown" and all(datasets.has_legacy_study_clock(db, tf) for tf in tfs)
     if clock["offset_state"] == "unknown" and not zoned:
         # Recusa antes de congelar: sem relógio do servidor não há fechamento UTC nem corte as-of.
+        pending = ", ".join(tf.name for tf in tfs if tf.name in {"H4", "D1"})
+        if pending and datasets.uses_legacy_metaquotes_clock(db):
+            raise ValueError(
+                f"{symbol} {pending} na MetaQuotes-Demo: faltam evidências do calendário de sessões, "
+                "do fechamento em UTC e do primeiro recebimento da barra finalizada. "
+                "Para este estudo, selecione séries de M1 a H1. Sua seleção foi mantida."
+            )
         raise ValueError(CLOCK_UNKNOWN)
     # Recusa antes de persistir um snapshot desnecessariamente grande. A captura
     # continua dona da leitura consistente; a análise reconfere o limite depois.
