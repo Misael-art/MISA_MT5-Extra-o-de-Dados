@@ -181,8 +181,10 @@ def test_legacy_demo_study_analyzes_another_symbol_and_multiple_timeframes(tmp_p
     assert studies.verify(db, saved["study_id"])["match"]
 
 
-@pytest.mark.parametrize("zoned", [False, True])
-@pytest.mark.parametrize("field", ["storage_basis", "consumer_basis", "broker_utc_offset_hours", "offset_state"])
+@pytest.mark.parametrize("zoned,field", [
+    (False, "storage_basis"), (False, "consumer_basis"), (False, "broker_utc_offset_hours"),
+    (True, "storage_basis"), (True, "consumer_basis"), (True, "broker_utc_offset_hours"), (True, "offset_state"),
+])
 def test_recent_snapshot_requires_clock_metadata(tmp_path, zoned, field):
     db = DatabaseManager(db_path=str(tmp_path / "source.sqlite"), broker_utc_offset=None if zoned else 2)
     bars = _hourly(pd.date_range("2026-10-26", periods=3, freq="min"))

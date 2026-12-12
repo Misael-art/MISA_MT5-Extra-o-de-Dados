@@ -3,14 +3,23 @@
 ## MT5 Plus · Compatibilidade do #480 e relógio H4/D1, 11/12/2026
 
 O [PR #480](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/480) recebeu
-duas correções de compatibilidade no SHA `61def59e793037a704b54662b055013aa7041b67`. A validação dos datasets v1/v2
-aceita a ausência histórica de `offset_state`, conserva bytes e fatos v2 e impede herança
+correções de compatibilidade no SHA `789ce802f13db4ade973b756751dde94b17fcba4`. A validação dos datasets v1–v3
+aceita a ausência histórica de `offset_state`, obrigatório desde v4, conserva bytes e fatos v2 e impede herança
 de evidência de ticks da base atual. A função pública `sdk.super_atr_capabilities` voltou a
 dois parâmetros. A CLI com `--pinned-revision` e o Plus continuam usando os objetos Git do
 pin HADOUKEN. As regressões começaram em `8651d3b` e `3a8f163`, respectivamente.
-Checks do SHA no [CI do #480](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/48912781113).
+Confira os checks da ponta na [aba Checks do #480](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/480/checks).
 
-O recorte H4/D1 da MetaQuotes-Demo registrou aberturas de EURUSD e GBPUSD nos fins de semana
+A prévia de compatibilidade `61def59` foi exercitada em Brave aberto no host com cópia consistente
+da base. GBPUSD M2 carregou 7.198 barras e dois incrementais devolveram zero. GBPUSD M5 recebeu
+quatro barras. Limites e OHLCV final coincidiram com o terminal, os horários ficaram únicos e
+a posição corrente do MT5 ficou fora da extração. O estudo novo conferiu após recarga.
+Três revisões históricas conservaram relatório e valores. Na conferência, diferiram somente
+`analysis_id` e `formula_source_sha256`, pois o hash inclui `datasets.py`. EURUSD M1 conservou
+100.000 barras e a impressão digital medida antes da QA. O atalho precisa da validação do
+SHA de entrega e dos gates de CI correspondentes.
+
+O recorte H4/D1 do [PR #481](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/481) registrou aberturas de EURUSD e GBPUSD nos fins de semana
 das duas mudanças de horário. [BD05](docs/dados/BD05_TEMPO.md) descreve os limites da leitura
 e o próximo aceite. A recusa do Laboratório mantém a seleção e explica os três dados que
 faltam. Revisões salvas continuam disponíveis. Para retomar o recorte, obter o calendário
