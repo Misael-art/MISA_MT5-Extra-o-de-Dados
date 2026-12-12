@@ -4,7 +4,7 @@
 import { api, card, clear, cssVar, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
 import * as ws from "../ws.js";
 import { orderColumns, positionColumns } from "./overview.js";
-import { axisRange, createPaneArt, indicatorPane, indicatorStyle, individualCaption, lastValueColor, realVolumeStatus, strokeSample, visualPalette } from "./operate_visual.js";
+import { axisRange, createPaneArt, indicatorPane, indicatorScaleGroups, indicatorStyle, individualCaption, lastValueColor, realVolumeStatus, strokeSample, visualPalette } from "./operate_visual.js";
 
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
 const TF_KEYS = { 1: "M1", 5: "M5", 15: "M15", 30: "M30", 60: "H1", 240: "H4", D: "D1", W: "W1", M: "MN1", MN: "MN1" };
@@ -17,7 +17,7 @@ export function render(main, { store }) {
   const timeframe = h("select", { "aria-label": "Timeframe" });
   const count = h("input", { type: "number", min: "10", max: "5000", required: true, value: localStorage.getItem("mt5p.count") || "1000", "aria-label": "Quantidade de candles", style: "width:90px" });
   const source = h("select", { "aria-label": "Origem das barras" }, h("option", { value: "auto" }, "Origem: automática"), h("option", { value: "terminal" }, "Terminal"), h("option", { value: "base" }, "Base"));
-  const indicatorList = h("div", { class: "ind-list" });
+  const indicatorList = h("div", { class: "ind-list operate-indicator-list", "aria-label": "Indicadores por escala" });
   const positionsBox = h("div");
   const ordersBox = h("div");
   const load = h("button", { class: "primary", disabled: true, onclick: () => draw(selected) }, "Carregar");
@@ -75,6 +75,8 @@ export function render(main, { store }) {
   let legendFrame = 0;
   let catalog = null;
   let plottable = [];
+  const indicatorBoxes = new Map();
+  const scaleBoxes = [];
   const styleOrder = new Map();
   let request = 0;
   let inFlight = null;
@@ -339,6 +341,13 @@ export function render(main, { store }) {
   function selectionStatus() {
     all.checked = plottable.length > 0 && selected.size === plottable.length;
     all.indeterminate = selected.size > 0 && !all.checked;
+    for (const [id, box] of indicatorBoxes) box.checked = selected.has(id);
+    for (const { ids, box, count } of scaleBoxes) {
+      const checked = ids.filter((id) => selected.has(id)).length;
+      box.checked = checked === ids.length;
+      box.indeterminate = checked > 0 && !box.checked;
+      count.textContent = `${checked}/${ids.length}`;
+    }
     const real = loaded?.indicators.find(({ id }) => id === "volume.real");
     const note = real ? realVolumeStatus(real) : "";
     volumeNote.textContent = note;
@@ -417,17 +426,51 @@ export function render(main, { store }) {
     }
   }
 
+  function selectIndicators(ids, checked) {
+    for (const id of ids) {
+      if (checked) selected.add(id);
+      else selected.delete(id);
+    }
+    selectionStatus();
+    if (auto.checked) scheduleAuto();
+  }
+
+  function indicatorRow(ind, unit) {
+    const box = h("input", { type: "checkbox", value: ind.id, disabled: !ind.plot,
+      onchange: () => selectIndicators([ind.id], box.checked) });
+    if (ind.plot) indicatorBoxes.set(ind.id, box);
+    return h("label", { class: ind.plot ? "ind-row" : "ind-row off", title: ind.plot ? `${ind.id} · ${ind.unit}` : ind.reason },
+      box, h("span", { class: "ind-row-text" }, ind.label, unit ? h("small", {}, unit) : null),
+      ind.plot ? null : h("span", { class: "badge soon" }, ind.blocked ? "bloqueado" : "F5"));
+  }
+
   function renderIndicators() {
-    clear(indicatorList, catalog.indicators.map((ind) => {
-      const box = h("input", { type: "checkbox", value: ind.id, disabled: !ind.plot, checked: selected.has(ind.id), onchange: () => {
-        if (box.checked) selected.add(ind.id);
-        else selected.delete(ind.id);
-        selectionStatus();
-        if (auto.checked) scheduleAuto();
-      } });
-      return h("label", { class: ind.plot ? "" : "off", title: ind.plot ? `${ind.id} · ${ind.unit} · ${ind.plot === "overlay" ? "sobre o preço" : "painel inferior"}` : ind.reason },
-        box, ind.label, ind.plot ? null : h("span", { class: "badge soon" }, ind.blocked ? "bloqueado" : "F5"));
-    }));
+    const scales = indicatorScaleGroups(catalog.indicators).map(({ title, unit, items }, index) => {
+      if (items.length === 1) return indicatorRow(items[0], unit);
+      const ids = items.map(({ id }) => id);
+      const box = h("input", { type: "checkbox", "aria-label": `Selecionar ${title}`,
+        onchange: () => selectIndicators(ids, box.checked) });
+      const count = h("span", { class: "ind-scale-count", "aria-hidden": "true" });
+      scaleBoxes.push({ ids, box, count });
+      const rows = h("div", { class: "ind-scale-rows", id: `operate-indicators-scale-${index}`, hidden: true },
+        items.map((ind) => indicatorRow(ind)));
+      const toggle = h("button", { type: "button", class: "ind-scale-toggle", "aria-expanded": "false", "aria-controls": rows.id,
+        onclick: () => {
+          rows.hidden = !rows.hidden;
+          toggle.setAttribute("aria-expanded", String(!rows.hidden));
+          if (rows.hidden) return;
+          const viewport = indicatorList.getBoundingClientRect();
+          const headerRoom = toggle.getBoundingClientRect().top - viewport.top;
+          const hiddenRows = rows.getBoundingClientRect().bottom - viewport.bottom;
+          indicatorList.scrollTop += Math.max(0, Math.min(headerRoom, hiddenRows));
+        } },
+        h("span", { class: "ind-row-text" }, title, unit ? h("small", {}, unit) : null), count);
+      return h("section", { class: "ind-scale", "aria-label": title },
+        h("div", { class: "ind-scale-head" }, box, toggle), rows);
+    });
+    const unavailable = catalog.indicators.filter((ind) => !ind.plot);
+    clear(indicatorList, scales, unavailable.length ? h("details", { class: "ind-scale ind-unavailable" },
+      h("summary", {}, "Indicadores indisponíveis"), h("div", { class: "ind-scale-rows" }, unavailable.map((ind) => indicatorRow(ind)))) : null);
   }
 
   auto.addEventListener("change", () => {
@@ -444,7 +487,6 @@ export function render(main, { store }) {
   all.addEventListener("change", () => {
     selected.clear();
     if (all.checked) for (const { id } of plottable) selected.add(id);
-    for (const box of indicatorList.querySelectorAll("input:not([disabled])")) box.checked = selected.has(box.value);
     selectionStatus();
     draw(selected);
   });

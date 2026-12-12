@@ -37,6 +37,15 @@ EURUSD M15 na base de teste. O salto até largura e distância do Donchian
 funcionou na janela normal e em tela cheia. O fluxo agrupado voltou aos
 dez painéis, e 43 testes focados passaram.
 
+O cartão Indicadores reúne as séries somente quando compartilham o eixo do
+gráfico agrupado. RSI e MACD permanecem seleções distintas, assim como volumes
+real e de ticks. Cada grupo mostra a seleção parcial e pode ser selecionado
+de uma vez. Os indisponíveis ficam em uma seção própria do cartão.
+No Brave visível, o MACD abriu por teclado e mostrou os três canais da mesma
+escala. Marcar dois canais exibiu 2/3 e o estado parcial. Em modo manual a
+seleção aguardou Carregar. Em modo automático, selecionar o grupo chamou
+a API uma vez. A QA usou SQLite isolado. Passaram 43 testes focados.
+
 Na revisão visual passaram 43 testes focados, incluindo os quatro estados
 do histograma, os limites de escala e a interpolação de cruzamentos.
 O navegador usou EURUSD M15 sintético com 1.000 barras para conferir os

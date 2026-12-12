@@ -1,5 +1,4 @@
 """Geometria de Operar, sem depender da renderização de uma GPU."""
-import base64
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,10 +11,11 @@ def test_chart_visual_grammar_preserves_scale_and_splits_crossings():
     if not node:
         pytest.skip("Node indisponível para verificar o renderizador JavaScript")
     module = Path(__file__).resolve().parents[1] / "mt5_extracao/api/web/js/views/operate_visual.js"
-    encoded = base64.b64encode(module.read_bytes()).decode("ascii")
     script = r"""
 import assert from 'node:assert/strict';
-const { axisRange, createPaneArt, indicatorPane, indicatorStyle, individualCaption, realVolumeStatus, thresholdSegments } = await import(process.argv[1]);
+import { readFileSync } from 'node:fs';
+const source = 'data:text/javascript;base64,' + readFileSync(process.argv[1]).toString('base64');
+const { axisRange, createPaneArt, indicatorPane, indicatorScaleGroups, indicatorStyle, individualCaption, realVolumeStatus, thresholdSegments } = await import(source);
 globalThis.document = { documentElement: { dataset: { theme: 'dark' } } };
 const ind = (id, unit = 'price_units') => ({ id, unit });
 const style = (id) => indicatorStyle(ind(id), 0, true);
@@ -55,6 +55,31 @@ assert.match(realVolumeStatus({ id: 'volume.real', points: [{value: 0}, {value: 
 assert.match(realVolumeStatus({ id: 'volume.real', points: [] }), /sem dados/);
 assert.equal(realVolumeStatus({ id: 'volume.real', points: [{value: 0}, {value: 9}] }), '');
 assert.equal(realVolumeStatus({ id: 'price.return_1', points: [{value: 0}] }), '');
+
+const catalog = [
+  ind('momentum.rsi_14', 'points_0_100'), ind('momentum.macd_line_12_26_9'), ind('momentum.macd_signal_12_26_9'),
+  ind('momentum.macd_histogram_atr_14', 'atr_units'),
+  ind('momentum.rsi_14_slope_3', 'points_per_3_bars'), ind('momentum.ao_5_34_slope_1', 'price_units_per_bar'),
+  ind('channel.donchian_20_current_position', 'channel_fraction'), ind('trend.efficiency_ratio_20', 'fraction'),
+  ind('price.return_1', 'fraction'), ind('price.return_5', 'fraction'),
+  {...ind('volume.real', 'volume_units:instrument'), group: 'volume'},
+  {...ind('volume.ticks', 'ticks'), group: 'volume'},
+].map((item) => ({...item, plot: 'pane'}));
+catalog.push({...ind('trend.alligator_jaw_13'), plot: 'overlay'},
+  {...ind('channel.donchian_20_current_upper'), plot: 'overlay'});
+const groups = indicatorScaleGroups([...catalog, {...ind('momentum.cci_20'), plot: null}]);
+const idsInScale = id => groups.find(({items}) => items.some(item => item.id === id)).items.map(item => item.id);
+assert.deepEqual(idsInScale('momentum.rsi_14'), ['momentum.rsi_14']);
+assert.deepEqual(idsInScale('momentum.macd_line_12_26_9'), ['momentum.macd_line_12_26_9', 'momentum.macd_signal_12_26_9']);
+assert.deepEqual(idsInScale('momentum.macd_histogram_atr_14'), ['momentum.macd_histogram_atr_14']);
+assert.deepEqual(idsInScale('momentum.rsi_14_slope_3'), ['momentum.rsi_14_slope_3']);
+assert.deepEqual(idsInScale('channel.donchian_20_current_position'), ['channel.donchian_20_current_position', 'trend.efficiency_ratio_20']);
+assert.deepEqual(idsInScale('price.return_1'), ['price.return_1', 'price.return_5']);
+assert.deepEqual(idsInScale('volume.real'), ['volume.real']);
+assert.deepEqual(idsInScale('volume.ticks'), ['volume.ticks']);
+assert.equal(groups[0].title, 'Preço');
+assert.deepEqual(idsInScale('trend.alligator_jaw_13'), ['trend.alligator_jaw_13', 'channel.donchian_20_current_upper']);
+assert.equal(groups.flatMap(({items}) => items).length, catalog.length);
 
 const original = () => ({ priceRange: { minValue: 0.4, maxValue: 1.2 } });
 const channel = ind('channel.donchian_20_current_position', 'channel_fraction');
@@ -110,7 +135,7 @@ assert.equal(rectangles.length, 4);
 assert.deepEqual(lines.filter(([, alpha]) => alpha > .5), [['#E2E8F0', .63, [2, 3]]]);
 """
     result = subprocess.run(
-        [node, "--input-type=module", "-e", script, "data:text/javascript;base64," + encoded],
+        [node, "--input-type=module", "-e", script, str(module)],
         capture_output=True, text=True, timeout=10, check=False,
     )
     assert result.returncode == 0, result.stderr

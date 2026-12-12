@@ -86,6 +86,26 @@ const UNITS = {
   "volume_units:instrument": "Unid. negociadas", ticks: "Ticks",
 };
 
+export function indicatorScaleGroups(catalog) {
+  const plottable = catalog.filter((ind) => ind.plot);
+  const available = new Set(plottable.map(({ id }) => id));
+  const groups = new Map();
+  const names = { "Amplitude e distância em preço": "Amplitude e distância", "Compressão e expansão relativas": "Larguras relativas" };
+  for (const ind of plottable) {
+    const [pane, side] = indicatorPane(ind, true, available);
+    const bounded = pane === "Posição no canal e eficiência";
+    // Painéis de eixo duplo têm dois subconjuntos. O grupo de posição e eficiência usa a mesma referência numérica.
+    const key = JSON.stringify([pane, side, bounded ? "reference_0_1" : ind.unit]);
+    if (!groups.has(key)) {
+      const title = pane === "Momentum" && side === "right" ? "MACD" : names[pane] || pane;
+      const unit = bounded ? "Referência 0–1" : UNITS[ind.unit] || ind.unit || "";
+      groups.set(key, { title, unit, items: [] });
+    }
+    groups.get(key).items.push(ind);
+  }
+  return [...groups.values()].sort((a, b) => Number(b.title === "Preço") - Number(a.title === "Preço"));
+}
+
 export function individualCaption(ind) {
   const match = DONCHIAN.exec(ind.id);
   const unit = UNITS[ind.unit] || "";

@@ -2676,6 +2676,13 @@ atual ou anterior no cabeçalho e reforça o contraste da referência anterior
 quando ela tem o próprio painel. O controle **Ir para painel** funciona no
 gráfico normal e em tela cheia.
 
+O cartão **Indicadores** organiza a seleção pela escala em que o gráfico
+agrupado desenha cada série. Eixos independentes aparecem em subconjuntos
+distintos, mesmo quando compartilham o painel. A caixa de cada subconjunto
+seleciona somente suas séries e indica seleção parcial. A seleção por escala
+funciona também no modo sem agrupamento, com o carregamento manual ou
+automático já escolhido na janela.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).
