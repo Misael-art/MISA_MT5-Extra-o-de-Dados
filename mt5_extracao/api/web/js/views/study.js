@@ -3,10 +3,13 @@
 // da CLI e do SDK. Esta tela só pede, acompanha, desenha e grava o que a API devolve (INV-9): nenhum indicador é
 // calculado aqui. O estado de cada barra vem do relatório (contagem WARMUP do registro, valor nulo, corte).
 // Preferências de tela (série, indicadores, último estudo aberto) ficam no navegador; o estudo fica na base.
-import { api, card, clear, cssVar, errorBox, fmt, h, table, toast } from "../core.js";
+import { api, card, clear, errorBox, fmt, h, table, toast } from "../core.js";
 import { createNotes } from "./study_notes.js";
-
-const COLORS = ["series0", "series1", "series2", "accent", "warn", "good"];
+import { createIndicatorChart } from "./indicator_chart.js";
+import { createIndicatorPicker } from "./indicator_picker.js";
+import { realVolumeStatus } from "./operate_visual.js";
+import { chartColors, chartOptions, fullscreenButton } from "../chart_frame.js";
+import { studyChartChannels } from "./study_chart_channels.js";
 const PREF = "mt5p.study.context";
 const OPEN = "mt5p.study.open";
 const STATUS = {
@@ -51,7 +54,15 @@ export function renderStudy(container) {
   const exportLink = h("a", { class: "btn", hidden: true, download: "" }, "Exportar JSON (analyze --out)");
   const progress = h("p", { class: "chart-meta", role: "status", "aria-live": "polite" });
   const seriesInfo = h("div", { class: "seal", "aria-label": "Série selecionada" });
-  const featureList = h("div", { class: "ind-list" });
+  const featureList = h("div", { class: "ind-list operate-indicator-list", "aria-label": "Indicadores do Laboratório por escala" });
+  const picker = createIndicatorPicker(featureList, { idPrefix: "study-indicators", selectIndicators });
+  const loadPreview = h("button", { type: "button", class: "primary", onclick: () => showPreview() }, "Carregar");
+  const previewMode = h("button", { type: "button", onclick: () => showPreview() }, "Prévia da base");
+  const previewAuto = h("input", { type: "checkbox", checked: pref.autoIndicators === true });
+  const allPreview = h("input", { type: "checkbox" });
+  const grouped = h("input", { type: "checkbox", checked: pref.groupIndicators !== false });
+  const indicatorStatus = h("p", { class: "hint muted", role: "status" });
+  const volumeStatus = h("p", { class: "hint muted", role: "status", hidden: true });
   const storedList = h("div", { class: "ind-list", "aria-label": "Fatos gravados na base" });
   const tfList = h("div", { class: "ind-list", "aria-label": "Timeframes adicionais" });
   const strategySel = h("select", { "aria-label": "Estratégia (intenções do gerador)" }, h("option", { value: "" }, "Sem estratégia"));
@@ -129,7 +140,11 @@ export function renderStudy(container) {
   const snapshotInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Snapshot de fonte para vincular", onchange: () => importSnapshot() });
   const fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "Arquivo de análise do Laboratório" });
   const importButton = h("button", { onclick: () => fileInput.click(), title: "Reabre um JSON exportado pelo MT5 Extração, pela CLI (analyze --out) ou por esta tela; a identidade é conferida, nada é recalculado" }, "Abrir análise…");
-  const chartBox = h("div", { class: "chart-box", role: "img", "aria-label": "Gráfico do estudo" });
+  const chartBox = h("div", { class: "chart-box", role: "region", "aria-label": "Gráfico do estudo" });
+  const paneJump = h("select");
+  const jumpControl = h("label", { class: "operate-pane-jump", hidden: true }, "Ir para painel", paneJump);
+  const fullscreen = fullscreenButton();
+  const chartScroll = h("div", { class: "operate-chart-scroll", tabindex: 0, "aria-label": "Painéis do estudo" }, chartBox);
   const chartMsg = h("div", { class: "empty chart-msg", hidden: true });
   chartBox.append(chartMsg);
   const chartMeta = h("p", { class: "chart-meta" });
@@ -139,7 +154,10 @@ export function renderStudy(container) {
   const savedBox = h("div");
   const revisionsBox = h("div");
   const verifyBox = h("div");
-  const notes = createNotes({ chartBox });
+  const notes = createNotes({ chartBox, onSeriesVisibility: (ids) => indicatorChart?.setHidden(ids) });
+  const chartFrame = h("section", { class: "operate-chart-frame study-chart-frame", "aria-label": "Visualização do estudo" },
+    h("div", { class: "toolbar operate-chart-header" }, previewMode, fullscreen.element, jumpControl), chartScroll, chartMeta);
+  fullscreen.attach(chartFrame);
 
   clear(container,
     h("section", { class: "card", "aria-label": "Analisar" },
@@ -147,9 +165,12 @@ export function renderStudy(container) {
       h("div", { class: "toolbar" }, series, h("label", { class: "chip" }, "Barras", bars), runButton, stopButton),
       seriesInfo, progress,
       h("div", { class: "chart-layout section" },
-        h("div", {}, chartBox, chartMeta),
+        chartFrame,
         h("div", { class: "grid" },
-          card("Indicadores do Laboratório", h("p", { class: "hint muted" }, "Registro Python: fórmula, versão, unidade e aquecimento por indicador. Até 8."), featureList,
+          card("Indicadores do Laboratório",
+            h("div", { class: "toolbar operate-indicator-controls" }, loadPreview, h("label", {}, previewAuto, "Carregar automaticamente")),
+            h("div", { class: "operate-indicator-controls" }, h("label", {}, allPreview, "Carregar todos na prévia"), h("label", {}, grouped, "Plotar agrupado")),
+            indicatorStatus, volumeStatus, featureList,
             h("h3", { class: "section" }, "Fatos gravados na base"),
             h("p", { class: "hint muted" }, "Versões já materializadas (laboratory analyze --stored-feature): congeladas no snapshot com a disponibilidade declarada de cada decisão; nada é recalculado. Até 8."),
             storedList),
@@ -170,6 +191,13 @@ export function renderStudy(container) {
 
   let inventory = [];
   let catalog = null;
+  const plotCatalog = new Map();
+  const styleOrder = new Map();
+  let chartData = null;
+  let previewTimer = 0;
+  let previewApplied = new Set(context.previewFeatures || []);
+  let submitting = false;
+  let disposed = false;
   const selected = new Set(context.features || []);
   const extraTfs = new Set(context.extra_timeframes || []);
   const compareKeys = new Set(context.compare || []);
@@ -189,8 +217,7 @@ export function renderStudy(container) {
   let resizer = null;
   let size = { w: 0, h: 0 };
   let panelToken = 0;
-  let lines = [];
-  let layoutKey = "";            // disposição (canal → painel) desenhada agora; igual permite reaproveitar
+  let indicatorChart = null;
   let candles = null;
   let preview = null;
   let timer = null;
@@ -226,10 +253,13 @@ export function renderStudy(container) {
     writePref({ symbol: row.symbol, timeframe: row.timeframe_name });
     describeSeries(row, inventory.basis);
     abandon("Série trocada: o cálculo anterior foi interrompido e o resultado dele não será mostrado.");
-    drawPreview(row);
+    drawPreview(row, previewAuto.checked ? selected : previewApplied);
   }
   series.addEventListener("change", onSeriesChange);
-  bars.addEventListener("change", () => writePref({ bars: Number(bars.value) }));
+  bars.addEventListener("change", () => {
+    writePref({ bars: Number(bars.value) });
+    if (chartData?.kind === "preview" && !job && !submitting) drawPreview(current(), previewAuto.checked ? selected : previewApplied);
+  });
   const strategyChoice = () => {
     if (!strategySel.value) return null;
     let params;
@@ -541,28 +571,97 @@ export function renderStudy(container) {
   }
 
   function renderFeatures() {
-    clear(featureList, catalog.indicators.map((ind) => h("label", { title: `${ind.id} · ${ind.formula} · unidade ${ind.unit} · v${ind.algorithm_version} · aquecimento ${ind.warmup} ${ind.warmup_unit}` },
-      h("input", { type: "checkbox", checked: selected.has(ind.id), onchange: (e) => {
-        if (e.target.checked) selected.add(ind.id); else selected.delete(ind.id);
-        writePref({ features: [...selected] });
-      } }),
-      `${ind.name}`, h("span", { class: "muted" }, ` v${ind.algorithm_version} · aq. ${ind.warmup}`))));
+    picker.render(catalog.indicators.map((ind) => {
+      const plot = plotCatalog.get(ind.id);
+      const formula = `v${ind.algorithm_version} · aquecimento ${ind.warmup} ${ind.warmup_unit} · ${ind.formula}`;
+      return { id: ind.id, label: ind.name, unit: ind.unit, group: ind.family, ...plot,
+        plot: plot?.plot || "study", detail: plot?.plot ? formula : `${formula} · Somente no estudo calculado` };
+    }));
+    updateIndicatorStatus();
   }
 
+  function updateIndicatorStatus() {
+    const row = current();
+    const frozen = chartData?.kind === "report";
+    const limit = catalog?.limits.features || 8;
+    loadPreview.disabled = !row || previewAuto.checked || frozen || Boolean(job) || submitting;
+    previewAuto.disabled = !row || frozen || Boolean(job) || submitting;
+    const previewable = catalog?.indicators.filter(({ id }) => plotCatalog.get(id)?.plot) || [];
+    const chosen = previewable.filter(({ id }) => selected.has(id)).length;
+    allPreview.checked = previewable.length > 0 && chosen === previewable.length;
+    allPreview.indeterminate = chosen > 0 && !allPreview.checked;
+    allPreview.disabled = !row || frozen || !previewable.length || Boolean(job) || submitting;
+    previewMode.hidden = !frozen;
+    previewMode.disabled = !row || Boolean(job) || submitting;
+    runButton.disabled = Boolean(job) || submitting || selected.size > limit;
+    picker.update(selected);
+    const pending = !frozen && !previewAuto.checked &&
+      (previewApplied.size !== selected.size || [...selected].some((id) => !previewApplied.has(id)));
+    const studyOnly = [...selected].filter((id) => !plotCatalog.get(id)?.plot).length;
+    indicatorStatus.textContent = `${selected.size} selecionados · estudo até ${limit}` +
+      (studyOnly ? ` · ${studyOnly} apenas no cálculo` : "") +
+      (frozen ? " · resultado congelado exibido" : pending ? " · use Carregar" : "");
+  }
+
+  function selectIndicators(ids, checked) {
+    for (const id of ids) {
+      if (checked) selected.add(id);
+      else selected.delete(id);
+    }
+    writePref({ features: [...selected] });
+    updateIndicatorStatus();
+    if (previewAuto.checked && chartData?.kind !== "report" && !job && !submitting) schedulePreview();
+  }
+
+  function schedulePreview() {
+    clearTimeout(previewTimer);
+    // A seleção mais recente vale também durante o intervalo de debounce.
+    preview?.abort();
+    previewTimer = setTimeout(() => drawPreview(current(), selected), 120);
+  }
+
+  function showPreview() {
+    if (notes.dirty) { toast("Salve as anotações antes de abrir a prévia da base.", "bad"); return; }
+    drawPreview(current(), selected);
+  }
+
+  allPreview.addEventListener("change", () => {
+    const ids = catalog.indicators.filter(({ id }) => plotCatalog.get(id)?.plot).map(({ id }) => id);
+    selectIndicators(ids, allPreview.checked);
+    if (!previewAuto.checked) drawPreview(current(), selected);
+  });
+
+  previewAuto.addEventListener("change", () => {
+    writePref({ autoIndicators: previewAuto.checked });
+    clearTimeout(previewTimer);
+    if (previewAuto.checked) schedulePreview();
+    else if (preview) {
+      preview.abort();
+      chartMeta.textContent = "Carregamento automático desativado. Use Carregar para aplicar a seleção.";
+    }
+    updateIndicatorStatus();
+  });
+  grouped.addEventListener("change", () => {
+    writePref({ groupIndicators: grouped.checked });
+    if (!chartData) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    drawIndicators();
+    if (range) chart.timeScale().setVisibleLogicalRange(range);
+    chartScroll.scrollTop = 0;
+  });
+
   // --- gráfico -------------------------------------------------------------------------------------------
-  function colors() { return { bg: cssVar("surface"), ink: cssVar("ink2"), grid: cssVar("grid"), border: cssVar("border"), up: cssVar("up"), down: cssVar("down") }; }
   function ensureChart() {
     if (chart) return;
-    const c = colors();
+    const c = chartColors();
     // Tamanho controlado aqui (sem autoSize): o gráfico recebe a altura final antes dos dados e desenha uma vez,
     // em vez de desenhar no tamanho antigo e de novo quando o ResizeObserver percebe a mudança.
     chart = window.LightweightCharts.createChart(chartBox, {
       width: chartBox.clientWidth, height: chartBox.clientHeight, crosshair: { mode: 0 },
-      layout: { background: { color: c.bg }, textColor: c.ink, fontFamily: getComputedStyle(document.body).fontFamily, panes: { separatorColor: c.border } },
-      grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
-      rightPriceScale: { borderColor: c.border }, timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false },
+      ...chartOptions(c),
     });
     candles = chart.addSeries(window.LightweightCharts.CandlestickSeries, { upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down });
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl });
     // Duplo clique leva ao candle (como no Tk); não durante uma ferramenta de anotação nem na prévia da base.
     chart.subscribeDblClick((param) => {
       if (!param || param.logical === undefined || param.logical === null || chartBox.classList.contains("annotating")) return;
@@ -580,109 +679,90 @@ export function renderStudy(container) {
     });
     resizer.observe(chartBox);
   }
-  // Altura do quadro do gráfico; aplica já o tamanho final para o próximo desenho sair certo de primeira.
-  function sizeChart(height) {
-    chartBox.style.height = height ? `${height}px` : "";
-    const w = chartBox.clientWidth, h = chartBox.clientHeight;
-    if (w !== size.w || h !== size.h) { size = { w, h }; chart.resize(w, h); }
-  }
   function resetLines() {
-    for (const s of lines) chart.removeSeries(s);
-    lines = []; layoutKey = "";
-    while (chart.panes().length > 1) chart.removePane(chart.panes().length - 1);
+    indicatorChart?.reset();
+    chartData = null;
+    volumeStatus.hidden = true;
   }
-  // Um painel por indicador: o mesmo indicador em M5 e M15 divide painel e escala (comparação direta entre
-  // timeframes), em vez de um painel, com seus canvas, por canal. Indicadores diferentes nunca dividem escala, mesmo
-  // com unidade igual; canais em unidade de preço vão sobre o candle. Painel a menos é desenho a menos no resultado e
-  // no arrasto.
-  function paneLayout(channels) {
-    const index = new Map();
-    return channels.map((ch) => {
-      if (ch.unit === "price_units") return 0;
-      const key = `${ch.unit}\u0000${ch.name}`;
-      if (!index.has(key)) index.set(key, index.size + 1);
-      return index.get(key);
-    });
-  }
-  // Casas decimais pela magnitude do painel: fração de 0,0003 (ATR/close) com 2 casas virava "0.00" na escala e nos
-  // rótulos. A precisão é só de exibição; os valores do relatório não mudam.
-  function paneFormats(channels, placement) {
-    const peak = new Map();
-    channels.forEach((ch, i) => {
-      let m = peak.get(placement[i]) || 0;
-      for (const v of ch.values) if (v !== null && Math.abs(v) > m) m = Math.abs(v);
-      peak.set(placement[i], m);
-    });
-    return placement.map((pane) => {
-      if (pane === 0) return {};                        // sobre o candle: mesma escala e formato do preço
-      const m = peak.get(pane);
-      const precision = !m || m >= 1 ? 2 : Math.min(8, Math.ceil(-Math.log10(m)) + 2);
-      return { priceFormat: { type: "price", precision, minMove: 10 ** -precision } };
-    });
-  }
+
   function message(text) { chartMsg.textContent = text || ""; chartMsg.hidden = !text; }
 
-  // Ao escolher a série, o gráfico abre no mesmo contexto com as barras da base (leitura; nada é congelado).
-  async function drawPreview(row) {
+  function drawIndicators() {
+    const { bars: drawnBars, indicators } = chartData;
+    const decimals = Math.min(6, Math.max(0, ...drawnBars.slice(-50).map((bar) => (String(bar.close).split(".")[1] || "").length)));
+    candles.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove: 10 ** -decimals } });
+    indicatorChart.draw(indicators, drawnBars, grouped.checked, decimals, styleOrder);
+    // O mapa de anotações precisa refletir as instâncias atuais das séries depois de mudar o layout.
+    notes.refreshSeriesVisibility();
+    const note = [...new Set(indicators.map(realVolumeStatus).filter(Boolean))].join(" ");
+    volumeStatus.textContent = note;
+    volumeStatus.hidden = !note;
+    const w = chartBox.clientWidth, h = chartBox.clientHeight;
+    if (w !== size.w || h !== size.h) { size = { w, h }; chart.resize(w, h); }
+    updateIndicatorStatus();
+  }
+
+  // A prévia usa a API de gráfico, com abertura no relógio da base. O relatório congelado usa fechamento UTC.
+  async function drawPreview(row, wanted) {
+    if (!row || job || submitting || disposed) return;
+    clearTimeout(previewTimer);
     const mine = ++seq;
-    if (preview) preview.abort();
-    preview = new AbortController();
-    chartMeta.textContent = "Carregando barras da base…";
+    preview?.abort();
+    const controller = new AbortController();
+    preview = controller;
+    const nextApplied = new Set(wanted);
+    chartMeta.textContent = "Carregando barras e indicadores da base…";
     try {
-      const params = new URLSearchParams({ symbol: row.symbol, timeframe: row.timeframe_name, count: String(Math.min(5000, Number(bars.value) || 500)), source: "base" });
-      const data = await api(`/api/chart/bars?${params}`, { signal: preview.signal });
-      if (mine !== seq) return;
-      ensureChart(); notes.detach("Prévia da base: calcule e salve um estudo para anotar."); resetLines(); message("");
-      sizeChart(0);
+      const ids = [...wanted].filter((id) => plotCatalog.get(id)?.plot);
+      const params = new URLSearchParams({ symbol: row.symbol, timeframe: row.timeframe_name,
+        count: String(Math.min(5000, Number(bars.value) || 500)), source: "base", indicators: ids.join(",") });
+      const data = await api(`/api/chart/bars?${params}`, { signal: controller.signal });
+      if (mine !== seq || controller.signal.aborted) return;
+      ensureChart();
+      const sameWindow = chartData?.kind === "preview" && chartBox.dataset.loaded === `preview|${data.symbol}|${data.timeframe}`;
+      const range = sameWindow && chartData.bars.length === data.bars.length ? chart.timeScale().getVisibleLogicalRange() : null;
+      notes.detach("Prévia da base. Salve ou reabra um estudo para anotar.");
+      indicatorChart.setHidden([]);
+      chartData = { kind: "preview", bars: data.bars, indicators: data.indicators };
+      previewApplied = nextApplied;
+      writePref({ previewFeatures: [...previewApplied] });
+      message("");
       candles.setData(data.bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
-      chart.timeScale().fitContent();
-      chartMeta.textContent = `Prévia: ${data.symbol} · ${data.timeframe} · ${data.bars.length} barras da base · eixo: abertura no relógio ${data.clock}. Nada foi congelado; calcule para criar o estudo.`;
+      drawIndicators();
+      if (range) chart.timeScale().setVisibleLogicalRange(range);
+      else { chart.timeScale().fitContent(); chartScroll.scrollTop = 0; }
+      chartMeta.textContent = `Prévia: ${data.symbol} · ${data.timeframe} · ${data.bars.length} barras da base · eixo: abertura no relógio ${data.clock}.`;
       chartBox.dataset.loaded = `preview|${data.symbol}|${data.timeframe}`;
+      setButtons();
     } catch (error) {
-      if (mine !== seq || error.name === "AbortError") return;
-      if (chart) { candles.setData([]); resetLines(); }
-      chartMeta.textContent = "";
-      message(error.message);
+      if (mine !== seq || controller.signal.aborted || error.name === "AbortError") return;
+      if (chartData?.kind !== "report") {
+        if (chart) { candles.setData([]); resetLines(); }
+        delete chartBox.dataset.loaded;
+        message(error.message);
+      } else toast(error.message, "bad");
+      chartMeta.textContent = "Falha ao carregar a prévia.";
+      setButtons();
+    } finally {
+      if (preview === controller) preview = null;
     }
   }
 
   function drawReport(report, label) {
     ensureChart(); message("");
-    const L = window.LightweightCharts;
-    const placement = paneLayout(report.channels);
-    const panes = Math.max(0, ...placement);
-    const height = Math.max(560, 380 + panes * 140);    // cada painel de indicador com altura própria
-    // Mesma disposição de canais (reabrir, outra revisão, recalcular): reaproveita painéis e séries e só troca os
-    // dados; criar e medir painéis de novo é a parte cara do desenho.
-    const key = JSON.stringify(report.channels.map((ch, i) => [ch.id, placement[i]]));
-    const reuse = key === layoutKey && lines.length === report.channels.length;
-    if (!reuse) resetLines();
-    sizeChart(height);
-    const palette = COLORS.map(cssVar);                 // um getComputedStyle por cor, não por canal
     const times = report.times.map(epoch);
-    candles.setData(report.prices.map(([open, high, low, close], i) => (open === null ? { time: times[i] } : { time: times[i], open, high, low, close })));
-    const several = report.populations.length > 1;
-    const formats = paneFormats(report.channels, placement);
-    const map = new Map();
-    report.channels.forEach((ch, i) => {
-      const title = several ? `${ch.timeframe} ${ch.name}` : ch.name;
-      // Fonte vinculada emite um pulso por observação (sem carregar valor entre candles): marcadores, não linha.
-      const pulses = ch.linked_source ? { pointMarkersVisible: true, pointMarkersRadius: 2.5, lineVisible: false } : {};
-      const s = reuse ? lines[i] : chart.addSeries(L.LineSeries, { color: palette[i % palette.length], lineWidth: 1.5, title, priceLineVisible: false, lastValueVisible: true, ...formats[i], ...pulses }, placement[i]);
-      if (reuse) s.applyOptions({ visible: true, title, ...formats[i] });
-      map.set(ch.id, s);
-      // Valor nulo vira lacuna (sem linha contínua sobre aquecimento ou falta de dado).
-      s.setData(ch.values.map((v, k) => (v === null ? { time: times[k] } : { time: times[k], value: v })));
-      if (!reuse) lines.push(s);
-    });
-    layoutKey = key;
-    if (panes) chart.panes()[0].setHeight(Math.round(height * 0.45));   // o de preço fica com a maior parte
+    const drawnBars = report.prices.map(([open, high, low, close], i) => ({ time: times[i], open, high, low, close }));
+    chartData = { kind: "report", bars: drawnBars, indicators: studyChartChannels(report, times, plotCatalog) };
+    indicatorChart.setHidden([]);
+    candles.setData(drawnBars.map((bar) => (bar.open === null ? { time: bar.time } : bar)));
+    drawIndicators();
     chart.timeScale().fitContent();
-    const pop = report.populations[0];
+    chartScroll.scrollTop = 0;
+    const pop = report.populations[0], several = report.populations.length > 1;
     const clockLabel = pop.clock.broker_timezone ? `${pop.clock.broker_timezone}, horário sazonal` : `offset ${pop.clock.broker_utc_offset_hours} h`;
     chartMeta.textContent = `${label}: ${report.symbol} · grade ${report.grid_timeframe}${several ? " (" + report.populations.map((p) => p.timeframe).join(", ") + ")" : ""} · ${report.times.length} barras fechadas até o corte · eixo: fechamento nominal em UTC (relógio da base ${pop.clock.storage_basis}, ${clockLabel}).`;
     chartBox.dataset.loaded = `study|${report.analysis_id}`;
-    return { times, map };
+    return { times };
   }
 
   // --- estado por barra: da contagem WARMUP do registro, dos nulos e do corte -------------------------------
@@ -782,8 +862,9 @@ export function renderStudy(container) {
   }
 
   function setButtons() {
-    const running = Boolean(job);
-    runButton.disabled = running; stopButton.disabled = !running;
+    const running = Boolean(job) || submitting;
+    stopButton.disabled = !running;
+    updateIndicatorStatus();
     saveButton.disabled = running || !lastJob;
     reviseButton.disabled = running || !lastJob || !opened || !opened.study_id;
     verifyButton.disabled = running || !opened || !opened.report;
@@ -807,6 +888,9 @@ export function renderStudy(container) {
   // --- cálculo -------------------------------------------------------------------------------------------
   function abandon(note) {
     seq += 1;
+    clearTimeout(previewTimer);
+    preview?.abort();
+    submitting = false;
     if (timer) { clearTimeout(timer); timer = null; }
     if (job) { api(`/api/studies/jobs/${job.job_id}`, { method: "DELETE" }).catch(() => {}); job = null; if (note) progress.textContent = note; }
     setButtons();
@@ -823,18 +907,22 @@ export function renderStudy(container) {
     const stored_features = [...storedKeys].map((key) => JSON.parse(key));
     if (links.length && linkTarget !== row.symbol) { progress.textContent = `Os vínculos foram escolhidos para ${linkTarget}. Retire-os ou refaça a associação para ${row.symbol}.`; return; }
     if (!selected.size && !strategy && !compare.length && !stored_features.length && !links.length) { progress.textContent = "Escolha ao menos um indicador, um fato gravado, uma fonte vinculada ou uma estratégia."; return; }
+    if (selected.size > catalog.limits.features) { progress.textContent = `Escolha até ${catalog.limits.features} indicadores para calcular o estudo.`; return; }
     const runSnapshot = pendingRunSnapshot; pendingRunSnapshot = null;
     const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: runSnapshot ? [row.timeframe_name] : [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], stored_features: runSnapshot ? [] : stored_features, strategy, compare };
     if (runSnapshot) body.run_snapshot = runSnapshot;
     if (links.length) Object.assign(body, { linked_sources: links, timeline_basis: linkBasis.value });
+    submitting = true;
+    setButtons();
     progress.textContent = "Enviando o pedido…";
     try {
       const created = await api("/api/studies/jobs", { method: "POST", body });
       if (mine !== seq) { api(`/api/studies/jobs/${created.job_id}`, { method: "DELETE" }).catch(() => {}); return; }
+      submitting = false;
       job = created;
       setButtons();
       poll(mine, performance.now());
-    } catch (error) { if (mine === seq) { progress.textContent = `Pedido recusado: ${error.message}`; job = null; setButtons(); } }
+    } catch (error) { if (mine === seq) { progress.textContent = `Pedido recusado: ${error.message}`; submitting = false; job = null; setButtons(); } }
   }
 
   async function poll(mine, started) {
@@ -848,14 +936,15 @@ export function renderStudy(container) {
         timer = setTimeout(() => poll(mine, started), 200);
         return;
       }
-      job = null;
       if (state.state !== "concluido") {
+        job = null;
         progress.textContent = state.state === "cancelado" ? "Cálculo interrompido; nada foi gravado como estudo." : `Estudo não calculado (${state.error.state}): ${state.error.message}`;
         setButtons();
         return;
       }
       const full = await api(`/api/studies/jobs/${state.job_id}?report=true&view=tela`);
       if (mine !== seq) return;
+      job = null;
       lastJob = full;
       progress.textContent = `Calculado em ${full.elapsed_s} s no servidor · analysis_id ${short(full.analysis_id)} · ainda não salvo.`;
       clear(banner, h("div", { class: "notice info" }, "Resultado calculado e ainda não salvo. Salve para reabrir depois com a mesma identidade."));
@@ -938,11 +1027,12 @@ export function renderStudy(container) {
         if (catalog) renderFeatures();
         notes.detach();
         const drawn = renderResult(data.report, { study: { ...data, revision: data.revision }, window: data.request.window });
-        notes.attach({ study_id: data.study_id, revision: data.revision }, { chart, candles, times: drawn.times, series: drawn.map, saved: data.annotations });
+        notes.attach({ study_id: data.study_id, revision: data.revision }, { chart, candles, times: drawn.times, saved: data.annotations });
         progress.textContent = `Estudo ${data.study_id} revisão ${data.revision} reaberto sem recalcular · analysis_id ${short(data.report.analysis_id)}.`;
       } else {
         clear(identity); clear(comparisonBox); clear(channelsBox); notes.detach("Relatório incompatível: nada a anotar.");
         if (chart) { candles.setData([]); resetLines(); }
+        delete chartBox.dataset.loaded;
         message("Relatório incompatível: nada a desenhar.");
         progress.textContent = "";
       }
@@ -992,9 +1082,15 @@ export function renderStudy(container) {
     for (const key of [...storedKeys]) if (!storedCatalog.find((x) => JSON.stringify([x.feature_id, x.algorithm_version]) === key)) storedKeys.delete(key);
     if (data.available) renderStored(); else clear(storedList, h("p", { class: "muted" }, data.message || "Fatos gravados indisponíveis nesta base."));
   }).catch((error) => clear(storedList, h("p", { class: "muted" }, `Fatos gravados indisponíveis: ${error.message}`)));
-  Promise.all([api("/api/data/inventory"), api("/api/studies/catalog")]).then(([inv, cat]) => {
+  Promise.all([api("/api/data/inventory"), api("/api/studies/catalog"),
+    api("/api/chart/catalog").catch(() => null)]).then(([inv, cat, plot]) => {
+    if (disposed) return;
+    for (const [i, ind] of (plot?.indicators || []).entries()) {
+      plotCatalog.set(ind.id, ind);
+      styleOrder.set(ind.id, i);
+    }
     catalog = cat;
-    if (!selected.size) cat.default_features.slice(0, 2).forEach((f) => selected.add(f));
+    if (!Array.isArray(context.features)) cat.default_features.slice(0, 2).forEach((f) => selected.add(f));
     for (const id of [...selected]) if (!cat.indicators.find((i) => i.id === id)) selected.delete(id);
     renderFeatures();
     for (const item of cat.strategies) strategySel.append(h("option", { value: item.key, title: `aquecimento ${item.warmup} barras · ${JSON.stringify(item.params)}` }, `${item.name} (${item.key})`));
@@ -1013,17 +1109,17 @@ export function renderStudy(container) {
     renderTfs();
     const remembered = (() => { try { return JSON.parse(localStorage.getItem(OPEN) || "null"); } catch { return null; } })();
     if (remembered && !fromData) reopen(remembered.study_id, remembered.revision);
-    else drawPreview(current());
+    else drawPreview(current(), previewAuto.checked ? selected : previewApplied);
   }).catch((e) => container.prepend(errorBox(e)));
   loadSaved();
 
   // Tema: só recolore o que já está desenhado (redesenhar perderia anotações ainda não salvas).
   const onTheme = () => {
     if (!chart) return;
-    const c = colors();
-    chart.applyOptions({ layout: { background: { color: c.bg }, textColor: c.ink, panes: { separatorColor: c.border } }, grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } } });
+    const c = chartColors();
+    chart.applyOptions(chartOptions(c));
     candles.applyOptions({ upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down });
-    lines.forEach((line, i) => line.applyOptions({ color: cssVar(COLORS[i % COLORS.length]) }));
+    indicatorChart.theme();
   };
   document.addEventListener("mt5p:theme", onTheme);
   // "Abrir análise…": o arquivo vira estudo novo; a API confere a identidade e não recalcula nada.
@@ -1040,5 +1136,5 @@ export function renderStudy(container) {
       loadSaved();
     } catch (error) { progress.textContent = `Análise não aberta: ${error.message}`; toast(`Análise não aberta: ${error.message}`, "bad"); }
   });
-  return () => { abandon(); panelToken += 1; notes.detach(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (resizer) resizer.disconnect(); if (chart) chart.remove(); };
+  return () => { disposed = true; abandon(); panelToken += 1; notes.detach(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (resizer) resizer.disconnect(); indicatorChart?.dispose(); fullscreen.dispose(); if (chart) chart.remove(); };
 }

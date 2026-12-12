@@ -2735,6 +2735,29 @@ entradas em zonas e exigem duas amostras consecutivas.
 | Donchian anterior, distância superior | Ponto na primeira passagem acima do limite anterior, com zero visível. |
 | Donchian anterior, distância inferior | Ponto na primeira passagem abaixo do limite anterior, com zero visível. |
 
+##### Controles de gráfico nas outras áreas do Plus
+
+| Área | Controles e desenho |
+| --- | --- |
+| Laboratório → Analisar | O cartão agrupa os indicadores pelos eixos de Operar. A prévia da série gravada tem carga manual, automática e completa, limitada à janela gráfica de até 5.000 barras. O cálculo do estudo continua explícito, com até oito indicadores. O relatório fechado mantém sua grade UTC, proveniência e valores. |
+| Laboratório → Preset × ativos | A seleção do robô pode carregar automaticamente as curvas gravadas. Cada ativo pode ser ocultado e as curvas podem dividir o eixo percentual ou ficar em painéis próprios. Vale a mesma prova de composição da revisão e a referência de 100% de cada curva. |
+| Performance | Tela cheia no acumulado e no diário. A vista por robô permite escolher as curvas e separar em painéis até doze simultaneamente. |
+| Calendário | Tela cheia na curva acumulada de operações fechadas do dia. A data, a ordem das operações e o recorte vêm do mesmo serviço. |
+| Backtests e Robôs | Curva de patrimônio com zoom, tela cheia e valores no eixo, na ordem dos pontos gravados. Rodar um backtest continua uma ação explícita. |
+
+Analisar compartilha com Operar as cores, os tipos de traço, os limites por
+indicador, as legendas, o foco e a separação de eixos. Timeframes aparecem no
+rótulo quando o estudo combina mais de um. Os volumes de outro timeframe têm
+cor neutra quando o candle correspondente está fora da grade do gráfico.
+A prévia usa a abertura no relógio da base. O estudo congelado usa fechamento
+UTC. Trocar agrupamento ou tema e abrir tela cheia atua sobre o resultado já
+carregado, inclusive as escolhas de visibilidade da revisão. Fatos armazenados,
+pulsos de fontes vinculadas e intenções mantêm a semântica e a unidade próprias.
+
+Dados abre os gráficos de Operar e Analisar no contexto da série. As tabelas,
+matrizes e recibos de consulta conservam a leitura tabular. O Dossiê abre o
+documento portátil separado, compartilhado com o relatório de linha de comando.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

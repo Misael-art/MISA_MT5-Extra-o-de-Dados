@@ -1,3 +1,5 @@
+import { chartOptions, resultChartFrame, themeChart } from "../chart_frame.js";
+import { comparisonChart } from "../result_charts.js";
 // Performance (§11.5, §14, §18.1.7). Duas abas:
 // · Conta: fatos nativos da conta projetados em operações (collector.projection) com métricas de trade_analytics.stats
 //   e METRIC_VERSION; filtros de origem (manual × automático), magics e ativos; curvas por magic que somam a consolidada.
@@ -91,7 +93,7 @@ function accountTab(root, { store }) {
   clear(root, h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, syncButton(() => load()), h("span", { class: "muted" }, "Período: barra global")), body);
 
   const charts = [];
-  const dropCharts = () => { while (charts.length) charts.pop().remove(); };
+  const dropCharts = () => { while (charts.length) charts.pop()(); };
   const hidden = new Set(JSON.parse(localStorage.getItem("mt5p.rankingHidden") || "[]"));
   let seq = 0;
 
@@ -135,6 +137,22 @@ function accountTab(root, { store }) {
     const curveSwitch = h("div", { class: "toolbar" }, ["consolidada", "por robô"].map((mode) => h("button", {
       "aria-pressed": curveMode === mode ? "true" : "false", onclick: () => { curveMode = mode; draw(data); } }, mode === "consolidada" ? "Consolidada" : "Por robô")));
     const dailyBox = h("div", { class: "chart-box small", role: "img", "aria-label": "Resultado por dia (data da saída no relógio do servidor)" });
+    // Saídas no mesmo segundo: conserva a última na ordem saída → ticket.
+    const dedupe = (items) => {
+      const out = [];
+      for (const { time, value } of items) {
+        if (out.at(-1)?.time === time) out.pop();
+        out.push({ time, value });
+      }
+      return out;
+    };
+    const byMagic = curveMode === "por robô" && data.curves_by_magic.length > 0;
+    const curveFrame = byMagic ? comparisonChart(curveBox,
+      data.curves_by_magic.map((c, i) => ({ label: magicLabel(c.magic), color: COLORS[i % COLORS.length], points: dedupe(c.points) })),
+      [curveSwitch], { reference: 0 })
+      : resultChartFrame(curveBox, [curveSwitch]);
+    const dailyFrame = resultChartFrame(dailyBox);
+    charts.push(curveFrame.dispose, dailyFrame.dispose);
 
     clear(body,
       seal,
@@ -154,9 +172,9 @@ function accountTab(root, { store }) {
         metric("Abertas", fmt.int(c.open), "saldo restante; saídas parciais fora dos totais"),
         metric("Incompletas", fmt.int(data.incomplete_count), reasonCounts || "sem casos", data.incomplete_count ? "bad" : "")),
       h("div", { class: "grid two section" },
-        card("Resultado acumulado por operação fechada", curveSwitch, curveBox,
+        card("Resultado acumulado por operação fechada", curveFrame.element,
           h("p", { class: "hint" }, curveMode === "por robô" ? "Uma curva por magic; somadas em cada saída reproduzem a consolidada." : "Todas as origens do recorte juntas.")),
-        card("Resultado diário", dailyBox, distribution(s))),
+        card("Resultado diário", dailyFrame.element, distribution(s))),
       contribution(data.ranking),
       rankingSection(data.ranking),
       data.incomplete_count ? h("section", { class: "card section" }, h("h2", {}, "Incompletas (fora das métricas)"), table([
@@ -170,26 +188,23 @@ function accountTab(root, { store }) {
         soonCard("Conferência com o relatório do MT5", "Quadro com os rótulos do relatório nativo, valor MT5 Plus × MT5 e causa medida de cada diferença (§14.4). MFE/MAE por operação da conta chega com as amostras do coletor.", "F4")));
 
     const L = window.LightweightCharts;
-    const base = (box) => {
-      const chart = L.createChart(box, { autoSize: true, layout: { background: { color: cssVar("surface") }, textColor: cssVar("ink2"), attributionLogo: true },
-        grid: { vertLines: { color: cssVar("grid") }, horzLines: { color: cssVar("grid") } }, timeScale: { timeVisible: true } });
-      charts.push(chart);
-      return chart;
-    };
-    // Saídas no mesmo segundo: o eixo exige tempo crescente; mantém a última de cada segundo (ordem saída→ticket).
-    const dedupe = (items) => { const out = []; for (const p of items) { if (out.length && out[out.length - 1].time === p.time) out.pop(); out.push({ time: p.time, value: p.value }); } return out; };
-    const curve = base(curveBox);
-    if (curveMode === "consolidada") {
-      curve.addSeries(L.BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: cssVar("good"), bottomLineColor: cssVar("bad"),
-        topFillColor1: "transparent", topFillColor2: "transparent", bottomFillColor1: "transparent", bottomFillColor2: "transparent" }).setData(dedupe(data.curve));
-    } else {
-      data.curves_by_magic.forEach((c, i) => curve.addSeries(L.LineSeries, { color: cssVar(COLORS[i % COLORS.length]), lineWidth: 1.5, title: magicLabel(c.magic), priceLineVisible: false })
-        .setData(dedupe(c.points)));
+    const base = (box) => L.createChart(box, { autoSize: true, ...chartOptions() });
+    if (byMagic) curveFrame.draw();
+    else {
+      const curve = base(curveBox);
+      const colors = () => ({ topLineColor: cssVar("good"), bottomLineColor: cssVar("bad") });
+      const series = curve.addSeries(L.BaselineSeries, { baseValue: { type: "price", price: 0 }, ...colors(),
+        topFillColor1: "transparent", topFillColor2: "transparent", bottomFillColor1: "transparent", bottomFillColor2: "transparent" });
+      series.setData(dedupe(curveMode === "consolidada" ? data.curve : []));
+      curve.timeScale().fitContent();
+      charts.push(themeChart(curve, () => series.applyOptions(colors())));
     }
-    curve.timeScale().fitContent();
     const daily = base(dailyBox);
-    daily.addSeries(L.HistogramSeries, { priceLineVisible: false }).setData(data.daily.map((d) => ({ time: d.date, value: d.net, color: cssVar(d.net >= 0 ? "good" : "bad") })));
+    const bars = daily.addSeries(L.HistogramSeries, { priceLineVisible: false });
+    const setDailyColors = () => bars.setData(data.daily.map((d) => ({ time: d.date, value: d.net, color: cssVar(d.net >= 0 ? "good" : "bad") })));
+    setDailyColors();
     daily.timeScale().fitContent();
+    charts.push(themeChart(daily, setDailyColors));
   }
 
   // Ganho × perda × zero como rosca (SVG) com os números ao lado: a cor nunca é a única informação.
@@ -288,7 +303,7 @@ function accountTab(root, { store }) {
   clear(body, h("p", { class: "muted" }, "Carregando…"));
   load();
   const off = store.on((_, keys) => { if (keys.includes("period")) load(); });
-  return () => { off(); dropCharts(); };
+  return () => { seq++; off(); dropCharts(); };
 }
 
 // ---------------------------------------------------------------------------------------------- Livro dos robôs

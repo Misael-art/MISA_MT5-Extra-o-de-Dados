@@ -136,6 +136,7 @@ tbody tr:hover { background: var(--select); }
 .ind-scale-rows .ind-row:hover { background: var(--select); }
 .ind-unavailable summary { padding: 6px 8px; color: var(--muted); font-size: var(--fs-small); cursor: pointer; }
 .operate-chart-frame { min-width: 0; }
+.study-chart-frame { scroll-margin-top: 62px; }
 .operate-chart-frame .chart-box { height: var(--operate-chart-height, 560px); }
 .operate-chart-scroll { min-height: 0; max-height: max(560px, 72dvh); overflow: auto; }
 .operate-chart-header { margin-bottom: var(--gap-sm); }
@@ -145,6 +146,17 @@ tbody tr:hover { background: var(--select); }
 .operate-chart-frame:fullscreen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: var(--gap); background: var(--surface); }
 .operate-chart-frame:fullscreen .operate-chart-scroll { max-height: none; }
 .operate-chart-frame:fullscreen .chart-box { height: max(100%, var(--operate-full-height, 520px)); }
+.result-chart-frame { min-width: 0; }
+.result-chart-controls { margin-bottom: var(--gap-sm); }
+.result-chart-frame:fullscreen { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--gap-sm); padding: var(--gap); background: var(--surface); }
+.result-chart-scroll { min-height: 0; max-height: 72dvh; overflow: auto; }
+.result-chart-frame:fullscreen .result-chart-scroll { max-height: none; }
+.result-chart-frame .chart-box { height: var(--result-chart-height, 300px); }
+.result-chart-frame:fullscreen .chart-box { height: max(100%, var(--result-chart-height, 300px)); }
+.result-chart-controls { flex-wrap: wrap; }
+.result-curve-list { display: flex; flex-wrap: wrap; gap: 4px; max-height: 136px; overflow: auto; min-width: 0; }
+.operate-legend-item[hidden] { display: none; }
+
 .operate-pane-legend { position: absolute; z-index: 3; top: 4px; left: 6px; right: 6px; display: flex; flex-wrap: wrap;
   gap: 2px 4px; font-size: 11px; color: var(--ink); pointer-events: none; }
 .operate-pane-title { align-self: center; padding: 1px 4px; color: var(--ink2); background: var(--surface); font-weight: 650; border-radius: 3px; }

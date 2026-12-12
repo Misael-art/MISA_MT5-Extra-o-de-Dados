@@ -1,4 +1,4 @@
-// Gramática visual de Operar. Interpola somente coordenadas do desenho, sem inserir pontos nas séries.
+// Gramática visual dos indicadores. Interpola somente coordenadas do desenho, sem inserir pontos nas séries.
 const DASH = [6, 4], DOT = [2, 3];
 const PALETTE = {
   dark: { amber: "#F59E0B", violet: "#A78BFA", sky: "#38BDF8", slate: "#94A3B8",
@@ -19,7 +19,7 @@ export function visualPalette() {
 
 export function indicatorPane(ind, grouped, shown) {
   if (ind.plot === "overlay") return ["Preço", "right"];
-  if (!grouped) return [ind.id, "right"];
+  if (!grouped || ind.plot === "study") return [ind.id, "right"];
   const { id, unit } = ind;
   if (unit === "points_0_100") return ["Momentum", "left"];
   if (id.startsWith("momentum.macd_") && unit === "price_units") return ["Momentum", "right"];
@@ -224,7 +224,7 @@ function prepare(item, indices, directions) {
     const last = points.at(-1);
     if (!last || last.index + 1 !== index) { start = points.length; total = 0; }
     const sample = { ...point, index };
-    if (item.style.coloring === "candle") sample.direction = directions[index];
+    if (item.style.coloring === "candle") sample.direction = item.ind.neutralCandle ? 0 : directions[index];
     if (item.style.coloring === "heat") {
       if (points.length - start === 20) {
         sample.hot = point.value > total / 20;
@@ -308,7 +308,7 @@ function paintThresholdBands(ctx, size, item, levels, tones) {
 }
 
 function paintContext(ctx, size, rendered, palette, opacity) {
-  const get = (id) => rendered.get(id);
+  const get = (id) => [...rendered.values()].find(({ ind }) => ind.id === id);
   const rsi = get("momentum.rsi_14");
   const position = [...rendered.values()].find((item) => item.ind.unit === "channel_fraction") || get("trend.efficiency_ratio_20");
   if (rsi) paintThresholdBands(ctx, size, rsi, [0, 30, 50, 70, 100], [palette.rsiLow, palette.rsiHigh, palette.violet]);
@@ -323,6 +323,17 @@ function paintContext(ctx, size, rendered, palette, opacity) {
     baseline(ctx, item.study.series.priceToCoordinate(0), size.width, palette.neutral, DOT);
   }
 
+  const contexts = new Map();
+  for (const item of rendered.values()) {
+    const key = item.ind.comparisonContext ?? "";
+    if (!contexts.has(key)) contexts.set(key, new Map());
+    contexts.get(key).set(item.ind.id, item);
+  }
+  for (const context of contexts.values()) paintRelatedBands(ctx, size, context, palette, opacity);
+}
+
+function paintRelatedBands(ctx, size, context, palette, opacity) {
+  const get = (id) => context.get(id);
   const upper = get("channel.donchian_20_current_upper"), lower = get("channel.donchian_20_current_lower");
   const bb = get("volatility.bb_20_width"), kc = get("volatility.kc_20_width");
   if (upper && lower) {
@@ -480,12 +491,12 @@ export function axisRange(ind, style, original) {
 export function createPaneArt(chart, pane) {
   const scale = chart.timeScale();
   let entries = [], focused = null, redraw = () => {}, screen = null;
-  const opacity = (item) => !focused ? item.style.opacity : item.ind.id === focused ? 1 : 0.15 * item.style.opacity;
+  const opacity = (item) => !focused ? item.style.opacity : (item.instance ?? item.ind.id) === focused ? 1 : 0.15 * item.style.opacity;
   function projected() {
     if (screen) return screen;
     const range = scale.getVisibleLogicalRange();
     if (!range) return null;
-    screen = new Map(entries.map((item) => [item.ind.id, { ...item, pixels: toPixels(item, scale, range) }]));
+    screen = new Map(entries.map((item) => [item.instance ?? item.ind.id, { ...item, pixels: toPixels(item, scale, range) }]));
     return screen;
   }
   const view = (depth, draw) => ({ zOrder: () => depth, renderer: () => ({
@@ -507,9 +518,10 @@ export function createPaneArt(chart, pane) {
     }),
     view("normal", (ctx, size, rendered, palette) => {
       const spacing = Math.abs(scale.logicalToCoordinate(1) - scale.logicalToCoordinate(0));
-      const volumePair = rendered.has("volume.real") && rendered.has("volume.ticks");
+      const volumes = new Set([...rendered.values()].map(({ ind }) => ind.id));
+      const volumePair = volumes.has("volume.real") && volumes.has("volume.ticks");
       const ordered = [...rendered.values()].sort((a, b) => {
-        const order = (item) => item.ind.id === focused ? 3 : item.style.kind === "histogram" ? 0 : item.style.opacity < 1 ? 1 : 2;
+        const order = (item) => (item.instance ?? item.ind.id) === focused ? 3 : item.style.kind === "histogram" ? 0 : item.style.opacity < 1 ? 1 : 2;
         return order(a) - order(b);
       });
       for (const item of ordered) {

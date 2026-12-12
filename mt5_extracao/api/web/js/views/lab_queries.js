@@ -1,3 +1,4 @@
+import { comparisonChart } from "../result_charts.js";
 // Laboratório › Consultas da base: catálogo, inventário paginado, fontes, derivadas de dia exato, execuções gravadas
 // com comparação e preset × ativos, como mt5x laboratory catalog|inventory|sources|derived|runs|compare-runs|
 // preset-assets. Mesmos serviços e o mesmo `data` da CLI; a tela só formata. Nada aqui roda backtest ou envia ordem.
@@ -178,40 +179,21 @@ function drawPresetChart(target, group) {
   }
 
   const assets = [...byAsset.values()].slice(0, PRESET_COLORS.length).map(({ run, points }, i) => ({
-    label: `${run.symbol} · ${run.timeframe}`, basis: run.curve.basis, points, color: PRESET_COLORS[i],
+    label: `${run.symbol} · ${run.timeframe}`, points, color: PRESET_COLORS[i],
+    title: run.curve.basis === "initial_equity" ? "100% = capital inicial" : "100% = primeiro ponto gravado",
   }));
   const title = `Patrimônio por ativo · revisão ${group.body_hash.slice(0, 12)}`;
-  const box = h("div", { class: "chart-box small", role: "img", "aria-label": `${title}: ${assets.map((asset) => asset.label).join(", ")}` });
+  const box = h("div", { class: "chart-box small", role: "region", "aria-label": `${title}: ${assets.map((asset) => asset.label).join(", ")}` });
+  const comparison = comparisonChart(box, assets, [], {
+    priceFormat: { type: "custom", formatter: (value) => fmt.pct(value, 2), minMove: 0.0001 }, reference: 1,
+  });
   clear(target, h("section", { class: "section", "aria-label": "Curvas do preset por ativo" },
     h("h3", {}, title),
     h("p", { class: "hint muted" }, "Última execução com curva por ativo nesta revisão. A escala mostra o patrimônio em % da base de cada curva, sem conversão de moedas. As janelas podem diferir."),
-    h("div", { class: "toolbar", role: "list", "aria-label": "Legenda das curvas" }, assets.map(({ label, basis, color }) =>
-      h("span", { class: "chip", role: "listitem", title: basis === "initial_equity" ? "100% = capital inicial" : "100% = primeiro ponto gravado" },
-        h("span", { "aria-hidden": "true", style: `color: var(--${color})` }, "━"), label))),
     byAsset.size > assets.length ? h("p", { class: "hint muted" }, `Exibindo ${assets.length} de ${byAsset.size} ativos com curva nesta revisão.`) : null,
-    box));
-  const palette = () => ({
-    layout: { background: { color: cssVar("surface") }, textColor: cssVar("ink2"), attributionLogo: true },
-    grid: { vertLines: { color: cssVar("grid") }, horzLines: { color: cssVar("grid") } },
-  });
-  const chart = library.createChart(box, { autoSize: true, ...palette(), timeScale: { timeVisible: true } });
-  const series = assets.map(({ label, points, color }) => {
-    const line = chart.addSeries(library.LineSeries, { color: cssVar(color), title: label, lineWidth: 2,
-      priceFormat: { type: "custom", formatter: (value) => fmt.pct(value, 2), minMove: 0.0001 },
-      priceLineVisible: false, lastValueVisible: false });
-    line.setData(points);
-    return line;
-  });
-  chart.timeScale().fitContent();
-  const refreshTheme = () => {
-    chart.applyOptions(palette());
-    series.forEach((line, i) => line.applyOptions({ color: cssVar(assets[i].color) }));
-  };
-  document.addEventListener("mt5p:theme", refreshTheme);
-  return () => {
-    document.removeEventListener("mt5p:theme", refreshTheme);
-    chart.remove();
-  };
+    comparison.element));
+  comparison.draw();
+  return comparison.dispose;
 }
 
 function preset(panel) {
@@ -219,20 +201,24 @@ function preset(panel) {
   const { signal } = scope;
   const robot = h("select", { "aria-label": "Robô", disabled: true });
   const out = h("div");
-  let stopChart;
+  const auto = h("input", { type: "checkbox", checked: localStorage.getItem("mt5p.presetAssetsAuto") === "true", disabled: true });
+  let stopChart, comparisonRequest;
   const discard = () => {
     stopChart?.();
     stopChart = undefined;
     clear(out);
   };
-  robot.addEventListener("change", discard);
   const go = async () => {
+    if (!robot.value) return;
+    comparisonRequest?.abort();
+    const request = new AbortController();
+    comparisonRequest = request;
     discard();
-    robot.disabled = button.disabled = true;
+    button.disabled = true;
     clear(out, h("p", { role: "status", class: "muted" }, "Comparando execuções gravadas…"));
     try {
-      const r = await api(`/api/lab/preset-assets?${new URLSearchParams({ robot: robot.value })}`, { signal });
-      if (signal.aborted) return;
+      const r = await api(`/api/lab/preset-assets?${new URLSearchParams({ robot: robot.value })}`, { signal: request.signal });
+      if (request.signal.aborted) return;
       const groups = r.groups || [];
       const chartTarget = h("div");
       clear(out, h("div", { class: `notice ${r.reason ? "warn" : "info"}` }, r.title || r.reason || r.status),
@@ -243,21 +229,31 @@ function preset(panel) {
         (r.unproven || []).length ? h("p", { class: "hint" }, `${r.unproven.length} execução(ões) sem revisão comprovada (sem composição gravada).`) : null);
       if (groups[0]?.symbols.length >= 2) stopChart = drawPresetChart(chartTarget, groups[0]);
     } catch (error) {
-      if (!signal.aborted) clear(out, errorBox(error));
+      if (!request.signal.aborted) clear(out, errorBox(error));
     } finally {
-      robot.disabled = button.disabled = false;
+      if (comparisonRequest === request) { comparisonRequest = null; button.disabled = auto.checked; }
     }
   };
   const button = h("button", { class: "primary", disabled: true, onclick: go }, "Comparar ativos");
-  clear(panel, h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Robô", robot), button),
+  robot.addEventListener("change", () => {
+    if (auto.checked) go();
+    else { comparisonRequest?.abort(); discard(); button.disabled = false; }
+  });
+  auto.addEventListener("change", () => {
+    localStorage.setItem("mt5p.presetAssetsAuto", String(auto.checked));
+    if (auto.checked) go();
+    else { if (comparisonRequest) { comparisonRequest.abort(); discard(); } button.disabled = false; }
+  });
+  clear(panel, h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Robô", robot), button,
+    h("label", { class: "chip" }, auto, "Carregar automaticamente")),
     h("p", { class: "hint muted" }, "O mesmo de laboratory preset-assets: prova só com a composição gravada, sem o ativo no hash."), out);
   api("/api/robots", { signal }).then(({ items = [] }) => {
     if (signal.aborted) return;
     clear(robot, items.map((r) => h("option", { value: r.key }, `${r.name} (${r.key})`)));
-    if (items.length) robot.disabled = button.disabled = false;
+    if (items.length) { robot.disabled = auto.disabled = false; if (auto.checked) go(); else button.disabled = false; }
     else clear(out, h("p", { class: "hint muted" }, "Nenhum robô disponível para consulta."));
   }).catch((error) => {
     if (!signal.aborted) clear(out, errorBox(error));
   });
-  return () => { scope.abort(); discard(); };
+  return () => { scope.abort(); comparisonRequest?.abort(); discard(); };
 }

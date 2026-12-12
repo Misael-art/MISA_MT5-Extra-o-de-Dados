@@ -1,5 +1,30 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Visualização dos gráficos em todas as áreas, 12/12/2026
+
+O [PR #483](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/483)
+compartilha seleção por escala, renderização e tela cheia entre Operar e
+Laboratório → Analisar. A prévia pode carregar indicadores automaticamente
+ou sob demanda, na abertura do relógio da base. O resultado canônico usa
+fechamento UTC e seus canais congelados. O agrupamento conserva os eixos
+independentes e a visibilidade das anotações por revisão. Fatos armazenados,
+pulsos vinculados e estratégias continuam com as próprias unidades e semântica.
+
+Preset × ativos oferece auto-carregamento da comparação gravada e seleção local
+de curvas, em um eixo percentual ou em painéis. Performance por robô reusa o
+mesmo controle de comparação. Performance diária e acumulada, Calendário,
+Backtests e Robôs compartilham o visual, o tema e a tela cheia. O eixo de
+patrimônio de Backtests e Robôs acompanha a ordem dos pontos gravados.
+
+Validação em Brave visível sobre SQLite isolado no Linux. Foram exercitados
+Operar com 41 séries e volume real zerado, Analisar com carga manual e
+automática, resposta antiga descartada, mudança de eixos, estudo salvo
+e reproduzido pelo serviço canônico e ocultação preservada. Também abriram em
+tela cheia as curvas de EURUSD/GBPUSD da mesma revisão, os recortes de
+Performance e Calendário e o patrimônio de Backtests e Robôs. Doctor offline:
+15 OK, três avisos e zero falhas. Passaram 46 testes focados. CI e Windows
+físico têm validação própria.
+
 ## MT5 Plus · Indicadores e tela cheia em Operar, 12/12/2026
 
 **Operar → Indicadores** reúne Carregar, Carregar automaticamente, Carregar todos

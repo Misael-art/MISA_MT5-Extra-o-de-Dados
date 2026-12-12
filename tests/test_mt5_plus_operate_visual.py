@@ -166,3 +166,44 @@ assert.deepEqual(marks.sort(([x], [y]) => x - y), [[10, 2], [30, 1.35]]); // O p
         capture_output=True, text=True, timeout=10, check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_frozen_study_channels_keep_canonical_keys_and_missing_points():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node indisponível para verificar adaptação do relatório")
+    views = Path(__file__).resolve().parents[1] / "mt5_extracao/api/web/js/views"
+    script = r"""
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const load = (name) => import('data:text/javascript;base64,' +
+  readFileSync(process.argv[1] + '/' + name).toString('base64'));
+const { studyChartChannels } = await load('study_chart_channels.js');
+const { indicatorPane } = await load('operate_visual.js');
+const tick = { id: 'volume.ticks', plot: 'pane', group: 'volume', unit: 'ticks' };
+const rsi = { id: 'momentum.rsi_14', plot: 'pane', group: 'momentum', unit: 'points_0_100' };
+const catalog = new Map([[tick.id, tick], [rsi.id, rsi]]);
+const tf = (timeframe, reg) => ({
+  id: timeframe + ':' + reg.id, feature: reg.id, name: reg.id, timeframe, unit: reg.unit, values: [0, null, 51.25],
+});
+const stored = { ...tf('M5', rsi), id: 'M5:stored:rsi' };
+const linked = { ...tf('M5', rsi), id: 'M5:linked:rsi', linked_source: { id: 'feed' } };
+const report = { grid_timeframe: 'M5', populations: [{timeframe:'M5'}, {timeframe:'M15'}],
+  channels: [tf('M5', tick), tf('M15', tick), tf('M5', rsi), tf('M15', rsi), stored, linked] };
+const before = JSON.stringify(report);
+const [tick5, tick15, rsi5, rsi15, fact, pulse] = studyChartChannels(report, [10, 20, 30], catalog);
+assert.equal(tick5.id, tick15.id);
+assert.notEqual(tick5.key, tick15.key);
+assert.equal(tick5.neutralCandle, false);
+assert.equal(tick15.neutralCandle, true);
+assert.deepEqual(tick15.points, [{time: 10, value: 0}, {time: 30, value: 51.25}]);
+assert.equal(rsi5.comparisonContext, 'M5');
+assert.equal(rsi15.comparisonContext, 'M15');
+assert.notDeepEqual(rsi5.style, rsi15.style);
+assert.deepEqual(indicatorPane(rsi5, true, new Set()), indicatorPane(rsi15, true, new Set()));
+assert.notDeepEqual(indicatorPane(fact, true, new Set()), indicatorPane(rsi5, true, new Set()));
+assert.equal(pulse.pulse, true);
+assert.equal(pulse.key, linked.id);
+assert.equal(JSON.stringify(report), before);
+"""
+    subprocess.run([node, "--input-type=module", "-e", script, str(views)], check=True, timeout=10)

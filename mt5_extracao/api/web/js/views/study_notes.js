@@ -11,7 +11,7 @@ const MAX_ITEMS = 500;       // laboratory.annotations.MAX_ITEMS
 const TOLERANCE = 6;         // px para acertar linha ou borda
 const when = (x) => (Number.isFinite(x) ? new Date(x * DAY * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "—");
 
-export function createNotes({ chartBox }) {
+export function createNotes({ chartBox, onSeriesVisibility }) {
   const layer = h("div", { class: "notes-layer", "aria-hidden": "true" });
   chartBox.append(layer);
   chartBox.tabIndex = 0;
@@ -33,9 +33,9 @@ export function createNotes({ chartBox }) {
     h("p", { class: "hint muted" }, "Sem ferramenta ativa, clique numa anotação para selecioná-la; arraste para mover e arraste a borda de uma região para redimensionar. Só o painel de preço recebe anotações."),
     toolbar, list);
 
-  let chart = null, candles = null, times = [], study = null, owner = null, series = new Map();
+  let chart = null, candles = null, times = [], study = null, owner = null;
   let mode = null, pendingX = null, history = [], dirty = false, unsubscribe = [];
-  let priceLines = new Map(), nodes = new Map(), shown = new Map(), accent = "";   // desenho atual, por id
+  let priceLines = new Map(), nodes = new Map(), shown = new Set(), accent = "";   // desenho atual, por id
   let selected = null, drag = null, suppressClick = false;
   const cells = new Map();     // canal → célula "Desenho" na tabela de canais, atualizada a cada mudança
 
@@ -271,7 +271,7 @@ export function createNotes({ chartBox }) {
   // preço pedem um redesenho inteiro do gráfico, e ler variável CSS depois de mexer no DOM força recálculo de estilo.
   function clearDrawing() {
     if (candles) for (const { line } of priceLines.values()) { try { candles.removePriceLine(line); } catch { /* série removida */ } }
-    priceLines = new Map(); nodes = new Map(); shown = new Map(); layer.replaceChildren();
+    priceLines = new Map(); nodes = new Map(); shown = new Set(); layer.replaceChildren();
   }
   function node(id, cls) {
     let el = nodes.get(id);
@@ -317,9 +317,10 @@ export function createNotes({ chartBox }) {
     }
     for (const [id, entry] of priceLines) if (!seen.has(id)) { candles.removePriceLine(entry.line); priceLines.delete(id); }
     for (const [id, el] of nodes) if (!seen.has(id)) { el.remove(); nodes.delete(id); }
-    for (const [id, s] of series) {
-      const visible = !study.hidden_series.includes(id) && !study.removed_series.includes(id);
-      if (shown.get(id) !== visible) { s.applyOptions({ visible }); shown.set(id, visible); }
+    const hidden = new Set([...study.hidden_series, ...study.removed_series]);
+    if (hidden.size !== shown.size || [...hidden].some((id) => !shown.has(id))) {
+      shown = hidden;
+      onSeriesVisibility(hidden);
     }
   }
 
@@ -448,9 +449,9 @@ export function createNotes({ chartBox }) {
     element,
     get dirty() { return dirty; },
     // Liga às séries desenhadas do estudo aberto; `saved` = {state, study} vindo da reabertura.
-    attach(target, { chart: c, candles: k, times: t, series: s, saved }) {
+    attach(target, { chart: c, candles: k, times: t, saved }) {
       this.detach();
-      chart = c; candles = k; times = t; series = s; owner = target; history = []; dirty = false; accent = cssVar("accent");
+      chart = c; candles = k; times = t; owner = target; history = []; dirty = false; accent = cssVar("accent");
       if (!saved || !saved.study) { study = null; enabled(false, saved ? `Anotações gravadas incompatíveis: ${saved.message}` : ""); renderList(); return; }
       load(saved.study);
       exportLink.href = `/api/studies/${encodeURIComponent(target.study_id)}/study.json?revision=${target.revision}`;
@@ -478,9 +479,12 @@ export function createNotes({ chartBox }) {
       unsubscribe = [];
       window.removeEventListener("mousemove", onMove);
       drag = null; cursor = ""; chartBox.style.cursor = "";
-      clearDrawing(); study = null; owner = null; series = new Map(); selected = null;
+      clearDrawing(); study = null; owner = null; selected = null;
       cells.clear(); renderList();
       enabled(false, reason);
+    },
+    refreshSeriesVisibility() {
+      onSeriesVisibility(study ? [...study.hidden_series, ...study.removed_series] : []);
     },
     seriesCell,
     isHidden(id) { return Boolean(study && (study.hidden_series.includes(id) || study.removed_series.includes(id))); },

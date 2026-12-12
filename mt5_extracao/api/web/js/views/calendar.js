@@ -1,3 +1,4 @@
+import { chartOptions, resultChartFrame, themeChart } from "../chart_frame.js";
 // Calendário de resultados (§11.6, MP-CAL-01/02, §18.1.7): grade mensal e visão anual dia a dia, com valor e cor por dia
 // (escala divergente com texto, não só cor), o mesmo recorte de Performance e agrupamento declarado (saída ou entrada).
 // O dia aberto mostra o resultado por robô e por ativo, a curva do dia e as operações. Os números vêm de
@@ -18,7 +19,9 @@ export function render(main) {
   let month = null;
   let data = null;
   let openDate = null;
-  let chart = null;
+  let cleanupDay = null;
+  let dayRequest = 0;
+  const dropDay = () => { cleanupDay?.(); cleanupDay = null; };
   const body = h("div");
   const detail = h("div");
   const picker = accountPicker((value) => { account = value; load(); });
@@ -42,9 +45,10 @@ export function render(main) {
   let seq = 0;
   async function load() {
     const mine = ++seq;
+    dayRequest++;
     try { data = await api(`/api/calendar?${params()}`); } catch (error) { if (mine === seq) clear(body, errorBox(error)); return; }
     if (mine !== seq) return;
-    if (data.error) { clear(body, h("div", { class: "notice" }, data.error)); clear(detail); return; }
+    if (data.error) { dropDay(); clear(body, h("div", { class: "notice" }, data.error)); clear(detail); return; }
     magics.set(data.magics.map((m) => [String(m), magicLabel(m)]));
     symbols.set(data.symbols.map((s) => [s, s]));
     const last = data.days.length ? data.days[data.days.length - 1].date : new Date().toISOString().slice(0, 10);
@@ -139,14 +143,17 @@ export function render(main) {
   }
 
   async function showDay(date) {
+    const mine = ++dayRequest;
     openDate = date;
     if (data) draw();
     const p = params();
     p.set("date", date);
     let d;
-    try { d = await api(`/api/calendar/day?${p}`); } catch (error) { clear(detail, errorBox(error)); return; }
+    try { d = await api(`/api/calendar/day?${p}`); }
+    catch (error) { if (mine === dayRequest) { dropDay(); clear(detail, errorBox(error)); } return; }
+    if (mine !== dayRequest) return;
+    dropDay();
     if (d.error) { clear(detail, h("div", { class: "notice" }, d.error)); return; }
-    if (chart) { chart.remove(); chart = null; }
     const s = d.summary;
     if (!s.n) { clear(detail, card(`Dia ${fmt.isoDate(date)}`, h("p", { class: "muted" }, "Sem operações fechadas neste dia no recorte atual."))); return; }
     const groupColumns = (label) => [{ label, value: (g) => g.label }, { label: "Nº", num: true, value: (g) => fmt.int(g.n) },
@@ -154,15 +161,16 @@ export function render(main) {
       { label: "Bruto", num: true, value: (g) => fmt.signed(g.gross) }, { label: "Custos", num: true, value: (g) => fmt.num(g.costs) },
       { label: "Ganhos · perdas", num: true, value: (g) => `${g.wins} · ${g.losses}` }];
     const curveBox = h("div", { class: "chart-box small", role: "img", "aria-label": `Resultado acumulado do dia ${fmt.isoDate(date)}` });
+    const frame = resultChartFrame(curveBox);
     clear(detail, h("section", { class: "card" }, h("h2", {}, `Dia ${fmt.isoDate(date)}`, h("span", { class: "right" }, `dia da ${d.grouping}`,
-      h("button", { "aria-label": "Fechar o dia", onclick: () => { openDate = null; if (chart) { chart.remove(); chart = null; } clear(detail); draw(); } }, "Fechar"))),
+      h("button", { "aria-label": "Fechar o dia", onclick: () => { openDate = null; dayRequest++; dropDay(); clear(detail); draw(); } }, "Fechar"))),
       h("div", { class: "grid cards" },
         metric("Resultado líquido", fmt.signed(s.net), `${s.n} operação(ões) fechada(s)`, fmt.signClass(s.net)),
         metric("Bruto · custos", `${fmt.signed(s.gross)} · ${fmt.num(s.costs)}`, `comissão ${fmt.num(s.commission)} · taxa ${fmt.num(s.fee)} · swap ${fmt.num(s.swap)}`),
         metric("Ganhos · perdas · zeradas", `${s.wins} · ${s.losses} · ${s.zeros}`, `acerto ${fmt.pct(s.win_rate)} (sobre o total)`),
         metric("Execuções", `${d.by_magic.length} robô(s) · ${d.by_symbol.length} ativo(s)`, d.excluded.aberta || d.excluded.incompleta ? `fora: ${d.excluded.aberta} aberta(s), ${d.excluded.incompleta} incompleta(s)` : "nenhuma aberta ou incompleta no dia")),
       h("div", { class: "grid two section" },
-        card("Curva do dia (por operação fechada)", curveBox, h("p", { class: "hint" }, "Acumulado na ordem de saída. A curva de 1 s depende do coletor (F3).")),
+        card("Curva do dia (por operação fechada)", frame.element, h("p", { class: "hint" }, "Acumulado na ordem de saída. A curva de 1 s depende do coletor (F3).")),
         h("div", {}, card("Por robô / magic", table(groupColumns("Robô / magic"), d.by_magic)), h("div", { class: "section" }, card("Por ativo", table(groupColumns("Ativo"), d.by_symbol))))),
       h("div", { class: "section" }, card("Operações do dia", table([
         { label: "Posição", value: (o) => String(o.position_id) }, { label: "Ativo", value: (o) => o.symbol }, { label: "Lado", value: (o) => o.side },
@@ -171,16 +179,20 @@ export function render(main) {
         { label: "Bruto", num: true, value: (o) => fmt.signed(o.gross) }, { label: "Custos", num: true, value: (o) => fmt.num(o.costs) },
         { label: "Líquido", num: true, value: (o) => fmt.signed(o.net), cls: (o) => fmt.signClass(o.net) }], d.operations, { maxHeight: "360px" })))));
     const L = window.LightweightCharts;
-    chart = L.createChart(curveBox, { autoSize: true, layout: { background: { color: cssVar("surface") }, textColor: cssVar("ink2"), attributionLogo: true },
-      grid: { vertLines: { color: cssVar("grid") }, horzLines: { color: cssVar("grid") } }, timeScale: { timeVisible: true, secondsVisible: true } });
+    const options = chartOptions();
+    const chart = L.createChart(curveBox, { autoSize: true, ...options, timeScale: { ...options.timeScale, secondsVisible: true } });
     const points = [];
     for (const p2 of d.curve) { if (points.length && points[points.length - 1].time === p2.time) points.pop(); points.push({ time: p2.time, value: p2.value }); }
-    chart.addSeries(L.BaselineSeries, { baseValue: { type: "price", price: 0 }, topLineColor: cssVar("good"), bottomLineColor: cssVar("bad"),
-      topFillColor1: "transparent", topFillColor2: "transparent", bottomFillColor1: "transparent", bottomFillColor2: "transparent", pointMarkersVisible: true }).setData(points);
+    const colors = () => ({ topLineColor: cssVar("good"), bottomLineColor: cssVar("bad") });
+    const series = chart.addSeries(L.BaselineSeries, { baseValue: { type: "price", price: 0 }, ...colors(),
+      topFillColor1: "transparent", topFillColor2: "transparent", bottomFillColor1: "transparent", bottomFillColor2: "transparent", pointMarkersVisible: true });
+    series.setData(points);
+    const cleanupChart = themeChart(chart, () => { chart.timeScale().applyOptions({ secondsVisible: true }); series.applyOptions(colors()); });
+    cleanupDay = () => { frame.dispose(); cleanupChart(); };
     chart.timeScale().fitContent();
     detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   load();
-  return () => { if (chart) chart.remove(); };
+  return () => { seq++; dayRequest++; dropDay(); };
 }
