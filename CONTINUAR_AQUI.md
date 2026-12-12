@@ -1,5 +1,21 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Inspeção visual da angulação
+
+Operar e Analisar compartilham a marcação opcional no preço, o foco da
+angulação e a vista de investigação. No estudo salvo, localizar um evento
+marca a mesma barra no gráfico e na tabela. A inspeção mostra uma ficha por
+indicador, com o OHLC na precisão usada no gráfico. A vista de investigação
+reaproveita a evidência de origem registrada no relatório congelado.
+
+Validado no navegador integrado em Linux, na cópia do estudo de EURUSD M15
+com 6.712 barras. O clique na marca e a navegação por teclado sincronizaram
+preço e tabela. Foram exercitados troca de foco, tela cheia, a vista nas duas
+telas, troca de tipo de preço e a saída do piloto em M5. A inspeção exibiu
+três indicadores e OHLC com cinco casas. O relatório gravado da cópia
+conferiu byte a byte com o anterior. Passaram nove testes focados. Doctor
+offline com 15 OK, três avisos e zero falhas.
+
 ## MT5 Plus · Piloto de angulação em EURUSD M15
 
 A partir de RSI (14), histograma MACD (12, 26, 9) e ATR / close (14), a

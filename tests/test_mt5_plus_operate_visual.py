@@ -245,3 +245,43 @@ assert.deepEqual(panes, [price, momentum, volume]);
 assert.deepEqual(panes.map((pane) => pane.getStretchFactor()), [3, 1, 1]);
 """
     subprocess.run([node, "--input-type=module", "-e", script, str(modules)], check=True, timeout=10)
+
+
+def test_angular_view_keeps_one_event_per_source_and_preserves_frozen_gaps(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node indisponível para verificar a apresentação da angulação")
+    root = Path(__file__).resolve().parents[1] / "mt5_extracao/api/web/js"
+    (tmp_path / "views").mkdir()
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    for path in ("core.js", "chart_frame.js", "views/operate_visual.js", "views/angular_view.js"):
+        shutil.copyfile(root / path, tmp_path / path)
+    script = r"""
+import assert from 'node:assert/strict';
+import { angularEventsAtBars, angularInvestigation, tailLabel } from './views/angular_view.js';
+import { chartPriceDecimals } from './chart_frame.js';
+const rsi = 'momentum.rsi_14', atr = 'volatility.atr_pct_14';
+const point = (time, value, source_value, event) => ({ time, value, angular: { source_value, event } });
+const angle = { id: 'angular.rsi_14.angle', angular_output: 'angle', angular_source: rsi,
+  points: [point(900, -61, 37, -1), point(2700, 2, 49, 0)] };
+const deviation = { ...angle, id: 'angular.rsi_14.deviation', angular_output: 'deviation' };
+const volatility = { id: 'angular.atr_close.angle', angular_output: 'angle', angular_source: atr,
+  points: [point(900, 85, 0.00037, 1), point(3600, 22, 0.00039, 1)] };
+const untouched = JSON.stringify([angle, deviation, volatility]);
+const events = angularEventsAtBars([volatility, deviation, angle]);
+assert.deepEqual([...events.keys()], [900, 3600]);
+assert.equal(events.get(900).size, 2);
+assert.equal(events.get(900).get(rsi).event, -1);
+assert.equal(events.get(900).get(atr).event, 1);
+assert.equal(tailLabel(-1), 'Abaixo de P05');
+const view = angularInvestigation([volatility, angle, deviation], rsi, atr);
+assert.deepEqual(view.map(({ id }) => id), [rsi, angle.id, deviation.id, atr]);
+assert.deepEqual(view[0].points, [{ time: 900, value: 37 }, { time: 2700, value: 49 }]);
+assert.deepEqual(view[3].points, [{ time: 900, value: 0.00037 }, { time: 3600, value: 0.00039 }]);
+assert.equal(JSON.stringify([angle, deviation, volatility]), untouched);
+const native = { id: rsi, points: [{ time: 900, value: 36 }, { time: 1800, value: 41 }] };
+assert.equal(angularInvestigation([native, angle], rsi, '')[0].points, native.points);
+assert.equal(chartPriceDecimals([{ open: 1.1, high: 1.10136, low: 1.1, close: 1.101 }]), 5);
+assert.equal(chartPriceDecimals([{ open: 2e-7, close: 1e-7 }]), 6);
+"""
+    subprocess.run([node, "--input-type=module", "-e", script], cwd=tmp_path, check=True, timeout=10)

@@ -5,6 +5,14 @@ export function chartColors() {
   return { bg: cssVar("surface"), ink: cssVar("ink2"), grid: cssVar("grid"), border: cssVar("border"), up: cssVar("up"), down: cssVar("down") };
 }
 
+export function chartPriceDecimals(bars) {
+  const values = bars.slice(-50).flatMap(({ open, high, low, close }) => [open, high, low, close]);
+  return Math.min(6, Math.max(0, ...values.filter(Number.isFinite).map((value) => {
+    const [significant, exponent] = String(value).split("e");
+    return (significant.split(".")[1] || "").length - Number(exponent || 0);
+  })));
+}
+
 export function chartOptions(c = chartColors()) {
   const palette = visualPalette();
   return {

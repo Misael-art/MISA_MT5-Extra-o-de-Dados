@@ -2798,6 +2798,23 @@ As seis saídas são exploratórias e ficam em dois grupos por escala.
   anteriores conservam seus contratos. O piloto não grava as séries
   derivadas no feature store nem inicia backtests ou ordens.
 
+###### Inspeção visual dos eventos de angulação
+
+- No gráfico, **Foco** identifica a série dona da faixa P05–P95 e da média.
+  Com um indicador em foco, as demais linhas angulares ficam atenuadas e o
+  painel de desvio mostra a série escolhida. **Todos** devolve a comparação.
+- **Mostrar eventos no preço** é opcional. As marcas identificam a entrada
+  acima de P95 ou abaixo de P05 pelo formato e pela posição. É possível
+  localizar a barra clicando na marca ou pelos botões de navegação. No
+  Laboratório, a tabela destaca o evento e também permite localizar a barra.
+- **Vista de investigação** mantém preço, indicador de origem, ângulo, desvio
+  e indicador comparado no mesmo eixo de tempo e com escalas próprias. As
+  séries derivadas da evidência congelada conservam as lacunas de origem.
+  A seleção muda a apresentação. Os dados e a identidade do estudo são
+  preservados.
+- A inspeção do candle apresenta uma linha de evidência visual por indicador
+  com ângulo, desvio, média e estado do evento. O OHLC usa a precisão do gráfico.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

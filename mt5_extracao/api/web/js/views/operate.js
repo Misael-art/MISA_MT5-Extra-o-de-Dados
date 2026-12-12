@@ -6,8 +6,9 @@ import * as ws from "../ws.js";
 import { orderColumns, positionColumns } from "./overview.js";
 import { indicatorPane, realVolumeStatus } from "./operate_visual.js";
 import { createIndicatorChart, legendText } from "./indicator_chart.js";
+import { createAngularView } from "./angular_view.js";
 import { createIndicatorPicker } from "./indicator_picker.js";
-import { chartColors, chartOptions, fullscreenButton } from "../chart_frame.js";
+import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
 const TF_KEYS = { 1: "M1", 5: "M5", 15: "M15", 30: "M30", 60: "H1", 240: "H4", D: "D1", W: "W1", M: "MN1", MN: "MN1" };
@@ -45,8 +46,11 @@ export function render(main, { store }) {
     onError: (message) => { meta.textContent = message; } });
   const paneJump = h("select");
   const jumpControl = h("label", { class: "operate-pane-jump", hidden: true }, "Ir para painel", paneJump);
-  const chartHeader = h("div", { class: "toolbar operate-chart-header" },
-    symbol, timeframe, count, source, chartType, capture, fullscreen.element, jumpControl);
+  const angularView = createAngularView({ redraw: redrawCurrent,
+    step: (direction) => indicatorChart?.stepEvent(direction), resetEvent: () => indicatorChart?.clearEvent(),
+    updateMarkers: () => indicatorChart?.updateMarkers() });
+  const chartHeader = h("div", {}, h("div", { class: "toolbar operate-chart-header" },
+    symbol, timeframe, count, source, chartType, capture, fullscreen.element, jumpControl), angularView.element);
   chartBox.title = "No gráfico: digite o TF + Enter (5, 15, 60, D…). Botão do meio mede. Esc sai.";
   const chartScroll = h("div", { class: "operate-chart-scroll", tabindex: 0, "aria-label": "Área rolável dos painéis do gráfico" }, chartBox);
   const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, h("div", {}, meta, angularReadout));
@@ -111,6 +115,7 @@ export function render(main, { store }) {
     const type = { linha: L.LineSeries, barras: L.BarSeries, velas: L.CandlestickSeries }[mode];
     const options = mode === "linha" ? { color: c.ink, lineWidth: 1.5 } : { ...candleColors(c), thinBars: false };
     candles = chart.addSeries(type, { ...options, priceScaleId: "right" }, previous?.getPane().paneIndex() ?? 0);
+    indicatorChart?.setPriceSeries(candles);
     if (previous) chart.removeSeries(previous);
     candles.setSeriesOrder(0);
     updatePrice();
@@ -125,7 +130,8 @@ export function render(main, { store }) {
     const c = chartColors();
     chart = window.LightweightCharts.createChart(chartBox, { autoSize: true, crosshair: { mode: 0 }, ...chartOptions(c) });
     makeMain();
-    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, angularReadout, onLayout: endRuler });
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, angularReadout, angularView, onLayout: endRuler });
+    indicatorChart.setPriceSeries(candles);
   }
 
   function showMessage(text) {
@@ -141,8 +147,9 @@ export function render(main, { store }) {
     const note = real ? realVolumeStatus(real) : "";
     volumeNote.textContent = note;
     volumeNote.hidden = !note;
-    const shown = loaded?.indicators.filter((ind) => ind.points.length && !(ind === real && note)).length || 0;
-    const missing = (loaded?.indicators.length || 0) - shown;
+    const available = loaded?.indicators.filter((ind) => ind.points.length && !(ind === real && note)).length || 0;
+    const shown = indicatorChart?.visibleCount() ?? 0;
+    const missing = (loaded?.indicators.length || 0) - available;
     const pending = !auto.checked && (selected.size !== applied.size || [...selected].some((id) => !applied.has(id)));
     selection.textContent = `${selected.size} selecionados · ${shown} no gráfico${missing ? ` · ${missing} sem valores` : ""}${pending ? " · use Carregar" : ""}`;
   }
@@ -178,7 +185,8 @@ export function render(main, { store }) {
       showMessage("");
       const range = loadedContext === context && loaded?.source === data.source ? chart.timeScale().getVisibleLogicalRange() : null;
       // Casas decimais só para exibir o preço como veio (nenhum valor é recalculado).
-      decimals = Math.min(6, Math.max(0, ...data.bars.slice(-50).map((b) => (String(b.close).split(".")[1] || "").length)));
+      decimals = chartPriceDecimals(data.bars);
+      if (loadedContext !== context) indicatorChart.clearEvent();
       bars = data.bars;
       endRuler();
       updatePrice();
@@ -241,15 +249,18 @@ export function render(main, { store }) {
     selectionStatus();
     draw(selected);
   });
+  function redrawCurrent() {
+    if (!loaded) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    endRuler();
+    indicatorChart.draw(loaded.indicators, bars, grouped.checked, decimals, styleOrder);
+    selectionStatus();
+    if (range) chart.timeScale().setVisibleLogicalRange(range);
+  }
   grouped.addEventListener("change", () => {
     localStorage.setItem("mt5p.indicatorsGrouped", String(grouped.checked));
-    if (loaded) {
-      const range = chart.timeScale().getVisibleLogicalRange();
-      endRuler();
-      indicatorChart.draw(loaded.indicators, bars, grouped.checked, decimals, styleOrder);
-      chartScroll.scrollTop = 0;
-      if (range) chart.timeScale().setVisibleLogicalRange(range);
-    }
+    redrawCurrent();
+    chartScroll.scrollTop = 0;
   });
   chartType.addEventListener("change", () => { localStorage.setItem("mt5p.chartType", chartType.value); if (chart) makeMain(); });
   count.addEventListener("change", () => draw());

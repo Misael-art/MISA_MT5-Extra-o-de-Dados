@@ -6,9 +6,10 @@
 import { api, card, clear, errorBox, fmt, h, table, toast } from "../core.js";
 import { createNotes } from "./study_notes.js";
 import { createIndicatorChart } from "./indicator_chart.js";
+import { angularSources, createAngularView, tailLabel } from "./angular_view.js";
 import { createIndicatorPicker } from "./indicator_picker.js";
 import { realVolumeStatus } from "./operate_visual.js";
-import { chartColors, chartOptions, fullscreenButton } from "../chart_frame.js";
+import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 import { studyChartChannels } from "./study_chart_channels.js";
 const PREF = "mt5p.study.context";
 const OPEN = "mt5p.study.open";
@@ -156,6 +157,14 @@ export function renderStudy(container) {
   const chartMeta = h("p", { class: "chart-meta" });
   const angularReadout = h("div", { class: "chart-meta angular-readout", hidden: true });
   const angularEvents = h("div", { hidden: true });
+  const angularView = createAngularView({ redraw: redrawCurrent,
+    step: (direction) => indicatorChart?.stepEvent(direction), resetEvent: () => indicatorChart?.clearEvent(),
+    updateMarkers: () => indicatorChart?.updateMarkers(), canInspect: () => Boolean(opened?.report && chartData?.kind === "report" && chartBox.dataset.loaded === `study|${opened.report.analysis_id}`),
+    inspect: async (event) => {
+      if (document.fullscreenElement === chartFrame) await document.exitFullscreen().catch(() => {});
+      openAngularCandle(event.index ?? chartData?.bars.findIndex(({ time }) => time === event.time));
+    },
+  });
   const banner = h("div");
   const identity = h("div");
   const channelsBox = h("div");
@@ -164,7 +173,7 @@ export function renderStudy(container) {
   const verifyBox = h("div");
   const notes = createNotes({ chartBox, onSeriesVisibility: (ids) => indicatorChart?.setHidden(ids) });
   const chartFrame = h("section", { class: "operate-chart-frame study-chart-frame", "aria-label": "Visualização do estudo" },
-    h("div", { class: "toolbar operate-chart-header" }, previewMode, fullscreen.element, jumpControl), chartScroll, h("div", {}, chartMeta, angularReadout));
+    h("div", {}, h("div", { class: "toolbar operate-chart-header" }, previewMode, fullscreen.element, jumpControl), angularView.element), chartScroll, h("div", {}, chartMeta, angularReadout));
   fullscreen.attach(chartFrame);
 
   clear(container,
@@ -202,6 +211,8 @@ export function renderStudy(container) {
   const plotCatalog = new Map();
   const styleOrder = new Map();
   let chartData = null;
+  let candleRequest = 0;
+  let angularRows = [], angularSelected = null, angularSaved = false;
   let previewTimer = 0;
   let previewApplied = new Set(context.previewFeatures || []);
   let submitting = false;
@@ -451,29 +462,43 @@ export function renderStudy(container) {
     if (!opened || !opened.report) { clear(candleResult, h("p", { class: "muted" }, "Abra um estudo gravado para inspecionar candles.")); return; }
     if (!Number.isInteger(index) || index < 0) { clear(candleResult, h("p", { class: "muted" }, "Índice inteiro a partir de 0.")); return; }
     candleIndex.value = String(index);
+    const reading = ++candleRequest;
+    const study = opened;
     try {
       const c = await api(studyUrl(`/candle/${index}${linkedRun ? `?run=${encodeURIComponent(linkedRun)}` : ""}`));
-      const price = Object.entries(c.price).map(([k, v]) => `${k} ${fmt.num(v, 2)}`).join(" · ");
+      if (reading !== candleRequest || opened !== study || disposed) return;
+      const precision = chartPriceDecimals(chartData?.bars || [c.price]);
+      const price = [["open", "Abertura"], ["high", "Máxima"], ["low", "Mínima"], ["close", "Fechamento"]]
+        .map(([key, label]) => `${label} ${fmt.num(c.price[key], precision)}`).join(" · ");
+      const angular = new Map();
+      const ordinary = c.channels.filter((channel) => {
+        const name = angularChannelName(channel);
+        if (name === null) return true;
+        if (!angular.has(name) || channel.angular) angular.set(name, channel);
+        return false;
+      });
       clear(candleResult, h("dl", { class: "kv" },
           h("dt", {}, "Candle"), h("dd", {}, `#${c.index} · fechamento ${c.close_utc} (UTC) · ${c.symbol} ${c.timeframe}`),
           h("dt", {}, "Preço"), h("dd", {}, price),
           h("dt", {}, "Sessão"), h("dd", {}, `${c.market_session || "—"} · ${c.calendar_basis}`),
           h("dt", {}, "Perspectiva"), h("dd", {}, c.timeline_basis)),
-        table([
+        angular.size ? h("div", { class: "angular-candle-values", "aria-label": "Angulação no candle" },
+          [...angular].map(([name, channel]) => h("dl", { class: "angular-candle-value" },
+            h("dt", {}, name), h("dd", {}, channel.angular?.event ? tailLabel(channel.angular.event) : channel.angular ? "Sem entrada na cauda" : channel.state),
+            [["Ângulo", "angle"], ["Desvio", "deviation"], ["Média", "mean"]].map(([label, key]) => [
+              h("dt", {}, label), h("dd", {}, channel.angular?.[key] == null ? "—" : `${fmt.signed(channel.angular[key])}°`),
+            ])))) : null,
+        ordinary.length ? table([
           { label: "Série / TF", value: (x) => `${x.name} · ${x.timeframe}` }, { label: "Valor", num: true, value: (x) => (typeof x.value === "number" && x.value !== 0 && Math.abs(x.value) < 0.01 ? x.value.toPrecision(4) : fmt.num(x.value, 4)) },
           { label: "Unidade", value: (x) => x.unit || "—" }, { label: "Disponível / fechamento", value: (x) => x.source_end || x.observation_time || "—" },
           { label: "Estado", value: (x) => x.state || "—" }, { label: "Recebimento comprovado", value: (x) => (x.historical_receipt_proven ? "sim" : "não") },
-          ...(c.channels.some((x) => x.angular) ? [{ label: "Angulação", value: (x) => {
-            const point = x.angular;
-            if (!point) return "—";
-            const event = point.event === 1 ? " · acima de P95" : point.event === -1 ? " · abaixo de P05" : "";
-            return `${fmt.signed(point.angle)}° · desvio ${fmt.num(point.deviation)}° · média ${fmt.num(point.mean)}°${event}`;
-          } }] : []),
-        ], c.channels),
+        ], ordinary) : null,
         h("p", { class: "hint muted" }, `Recebidos neste candle: ${c.received_events.length} · janelas de publicação: ${c.publication_windows.length} · períodos de fonte ativos: ${c.source_periods.length}. Causa do preço: não inferida.`),
         c.execution ? executionView(c.execution) : null);
       renderReceipts();
-    } catch (error) { clear(candleResult, h("p", { class: "muted" }, `Candle indisponível: ${error.message}`)); }
+    } catch (error) {
+      if (reading === candleRequest && opened === study && !disposed) clear(candleResult, h("p", { class: "muted" }, `Candle indisponível: ${error.message}`));
+    }
   }
 
   // --- execução vinculada e cronologia dos recibos ---------------------------------------------------------
@@ -668,12 +693,15 @@ export function renderStudy(container) {
     }
     updateIndicatorStatus();
   });
-  grouped.addEventListener("change", () => {
-    writePref({ groupIndicators: grouped.checked });
+  function redrawCurrent() {
     if (!chartData) return;
     const range = chart.timeScale().getVisibleLogicalRange();
     drawIndicators();
     if (range) chart.timeScale().setVisibleLogicalRange(range);
+  }
+  grouped.addEventListener("change", () => {
+    writePref({ groupIndicators: grouped.checked });
+    redrawCurrent();
     chartScroll.scrollTop = 0;
   });
 
@@ -688,7 +716,10 @@ export function renderStudy(container) {
       ...chartOptions(c),
     });
     candles = chart.addSeries(window.LightweightCharts.CandlestickSeries, { upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down });
-    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, angularReadout, onLayout: () => notes.refreshPane() });
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, angularReadout, angularView,
+      onAngularEvent: (event, index) => { angularSelected = event ? { source: event.source, index } : null; renderAngularEventRows(); },
+      onLayout: () => notes.refreshPane() });
+    indicatorChart.setPriceSeries(candles);
     // Duplo clique leva ao candle (como no Tk); não durante uma ferramenta de anotação nem na prévia da base.
     chart.subscribeDblClick((param) => {
       if (!param || param.logical === undefined || param.logical === null || param.paneIndex !== candles.getPane().paneIndex() || chartBox.classList.contains("annotating")) return;
@@ -701,7 +732,11 @@ export function renderStudy(container) {
       cancelAnimationFrame(pending);
       pending = requestAnimationFrame(() => {
         const w = chartBox.clientWidth, h = chartBox.clientHeight;
-        if (chart && (w !== size.w || h !== size.h)) { size = { w, h }; chart.resize(w, h); }
+        if (chart && (w !== size.w || h !== size.h)) {
+          size = { w, h };
+          chart.resize(w, h);
+          indicatorChart.refreshEventCursor();
+        }
       });
     });
     resizer.observe(chartBox);
@@ -716,7 +751,7 @@ export function renderStudy(container) {
 
   function drawIndicators() {
     const { bars: drawnBars, indicators } = chartData;
-    const decimals = Math.min(6, Math.max(0, ...drawnBars.slice(-50).map((bar) => (String(bar.close).split(".")[1] || "").length)));
+    const decimals = chartPriceDecimals(drawnBars);
     candles.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove: 10 ** -decimals } });
     indicatorChart.draw(indicators, drawnBars, grouped.checked, decimals, styleOrder);
     // O mapa de anotações precisa refletir as instâncias atuais das séries depois de mudar o layout.
@@ -750,7 +785,9 @@ export function renderStudy(container) {
       const range = sameWindow && chartData.bars.length === data.bars.length ? chart.timeScale().getVisibleLogicalRange() : null;
       notes.detach("Prévia da base. Salve ou reabra um estudo para anotar.");
       indicatorChart.setHidden([]);
+      angularRows = [];
       angularEvents.hidden = true;
+      if (!sameWindow) indicatorChart.clearEvent();
       chartData = { kind: "preview", bars: data.bars, indicators: data.indicators };
       previewApplied = nextApplied;
       writePref({ previewFeatures: [...previewApplied] });
@@ -778,6 +815,9 @@ export function renderStudy(container) {
 
   function drawReport(report, label) {
     ensureChart(); message("");
+    angularRows = [];
+    angularEvents.hidden = true;
+    indicatorChart.clearEvent();
     const times = report.times.map(epoch);
     const drawnBars = report.prices.map(([open, high, low, close], i) => ({ time: times[i], open, high, low, close }));
     chartData = { kind: "report", bars: drawnBars, indicators: studyChartChannels(report, times, plotCatalog) };
@@ -857,6 +897,17 @@ export function renderStudy(container) {
     renderAngularEvents(report, Boolean(extra.study));
   }
 
+  function angularChannelName(channel) {
+    if (!channel.id.startsWith("M15:angular.")) return null;
+    return channel.name.replace(/^(Ângulo|Desvio angular) · /, "");
+  }
+
+  function openAngularCandle(index) {
+    if (index == null || index < 0) return;
+    inspectCandle(index);
+    candleBox.scrollIntoView({ block: "nearest" });
+  }
+
   function renderAngularEvents(report, saved) {
     const channels = new Map();
     for (const channel of report.channels.filter((item) => item.angular)) {
@@ -864,23 +915,38 @@ export function renderStudy(container) {
       if (!channels.has(source) || channel.feature.endsWith(".angle")) channels.set(source, channel);
     }
     angularEvents.hidden = !channels.size;
-    if (!channels.size) { clear(angularEvents); return; }
-    const events = [...channels.values()].flatMap((channel) => channel.angular.flatMap((point, index) =>
-      point?.event === 1 || point?.event === -1 ? [{ ...point, label: channel.name, index }] : []));
-    events.sort((a, b) => b.index - a.index);
+    angularSaved = saved;
+    angularRows = [...channels].flatMap(([source, channel]) => channel.angular.flatMap((point, index) =>
+      point?.event === 1 || point?.event === -1 ? [{ ...point, source, index }] : []));
+    angularRows.sort((a, b) => b.index - a.index);
+    renderAngularEventRows();
+  }
+
+  function renderAngularEventRows() {
+    if (angularEvents.hidden) return;
+    const current = (item) => item.index === angularSelected?.index && item.source === angularSelected?.source;
+    const latest = angularRows.slice(0, 25);
+    const pinned = latest.some(current) ? null : angularRows.find(current);
+    const select = (item) => {
+      if (angularView.settings().focus) angularView.selectFocus(item.source);
+      indicatorChart.selectEvent(chartData.bars[item.index].time, item.source);
+    };
     clear(angularEvents, h("h3", {}, "Eventos de angulação"),
-      h("p", { class: "hint muted" }, `${events.length} entradas nas caudas · últimas ${Math.min(25, events.length)} · fechamento nominal UTC`),
+      h("p", { class: "hint muted" }, `${angularRows.length} entradas nas caudas · últimas ${latest.length} · fechamento nominal UTC`),
       table([
         { label: "Fechamento UTC", value: (e) => fmt.dateTime(e.closed_at_utc) },
-        { label: "Indicador", value: (e) => e.label },
-        { label: "Evento", value: (e) => e.event === 1 ? "Acima de P95" : "Abaixo de P05" },
-        { label: "Ângulo", num: true, value: (e) => fmt.signed(e.angle) },
-        { label: "Desvio", num: true, value: (e) => fmt.signed(e.deviation) },
-        { label: "", value: (e) => saved ? h("button", { class: "link", onclick: () => {
-          inspectCandle(e.index);
-          candleBox.scrollIntoView({ block: "nearest" });
-        } }, "Ver candle") : "" },
-      ], events.slice(0, 25), { empty: "Nenhuma entrada nas caudas nesta janela." }));
+        { label: "Indicador", value: (e) => angularSources.get(e.source).label },
+        { label: "Evento", value: (e) => tailLabel(e.event) },
+        { label: "Ângulo (°)", num: true, value: (e) => fmt.signed(e.angle) },
+        { label: "Desvio (°)", num: true, value: (e) => fmt.signed(e.deviation) },
+        { label: "Ações", value: (e) => h("span", { class: "angular-event-row-actions" },
+          h("button", { class: "link", "aria-current": current(e) ? "true" : "false", onclick: () => {
+            select(e);
+            chartFrame.scrollIntoView({ block: "start" });
+            chartScroll.focus({ preventScroll: true });
+          } }, current(e) ? "Localizado no gráfico" : "Localizar no gráfico"),
+          angularSaved ? h("button", { class: "link", onclick: () => { select(e); openAngularCandle(e.index); } }, "Ver candle") : null) },
+      ], pinned ? [pinned, ...latest] : latest, { empty: "Nenhuma entrada nas caudas nesta janela." }));
   }
 
   // Comparação de intenções (selection.strategies): mesmas barras, TF, janela e corte para todas; contagens do
