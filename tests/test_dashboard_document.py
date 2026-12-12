@@ -6,6 +6,8 @@ import json
 from html.parser import HTMLParser
 from pathlib import Path
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -132,3 +134,65 @@ def test_export_remains_independent_of_database_after_generation(tmp_path, monke
     assert archived["as_of_utc"] == snapshot["as_of_utc"]
     assert archived["sections"][0]["n_observations"] == 3
     assert archived["sections"][0]["visual"]["value"] == -2.5
+
+
+def test_plus_reading_layout_reorders_live_sections_and_falls_back_when_primary_is_hidden():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node indisponível para verificar os controles do Dossiê")
+    source = Path(__file__).resolve().parents[1] / "mt5_extracao/dashboard/static/js/plus_chart_layout.js"
+    script = r"""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function section(id) {
+  const chart = {before(button) { this.button = button; }};
+  return {dataset: {sectionId: id}, matches: (value) => value === '.story-section',
+    querySelector(selector) {
+      if (selector === '.plus-chart-primary') return chart.button;
+      if (selector === '.chart') return chart;
+      return {textContent: id};
+    },
+    scrollIntoView() { this.isScrolled = true; }};
+}
+const alert = {matches: () => false};
+const a = section('volume'), b = section('regime');
+const root = {
+  children: [alert, a, b],
+  insertBefore(next, previous) {
+    this.children.splice(this.children.indexOf(next), 1);
+    this.children.splice(this.children.indexOf(previous), 0, next);
+  },
+};
+const document = {
+  head: {append() {}},
+  querySelector: () => root,
+  createElement() {
+    return {attributes: {}, setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener(event, callback) { this[event] = callback; }, focus() {}};
+  },
+};
+let mutation, resizes = 0;
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {
+  document,
+  window: {dispatchEvent() { resizes++; }},
+  Event: class {},
+  MutationObserver: class { constructor(callback) { mutation = callback; } observe() {} },
+  requestAnimationFrame: (callback) => callback(),
+});
+const first = a.querySelector('.plus-chart-primary'), second = b.querySelector('.plus-chart-primary');
+assert.equal(first.attributes['aria-pressed'], 'true');
+second.click();
+mutation();
+assert.deepEqual(root.children, [alert, b, a]);
+assert.equal(second.attributes['aria-pressed'], 'true');
+assert.equal(first.attributes['aria-pressed'], 'false');
+assert.equal(b.isScrolled, true);
+root.children.splice(1, 1);
+mutation();
+assert.equal(first.attributes['aria-pressed'], 'true');
+assert.equal(first.hidden, true);
+assert.ok(resizes >= 2);
+"""
+    subprocess.run([node, "-e", script, str(source)], check=True, timeout=10)

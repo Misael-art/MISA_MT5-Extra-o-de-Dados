@@ -58,7 +58,7 @@ export function renderStudy(container) {
   const picker = createIndicatorPicker(featureList, { idPrefix: "study-indicators", selectIndicators });
   const loadPreview = h("button", { type: "button", class: "primary", onclick: () => showPreview() }, "Carregar");
   const previewMode = h("button", { type: "button", onclick: () => showPreview() }, "Prévia da base");
-  const previewAuto = h("input", { type: "checkbox", checked: pref.autoIndicators === true });
+  const previewAuto = h("input", { type: "checkbox", checked: pref.autoIndicators !== false });
   const allPreview = h("input", { type: "checkbox" });
   const grouped = h("input", { type: "checkbox", checked: pref.groupIndicators !== false });
   const indicatorStatus = h("p", { class: "hint muted", role: "status" });
@@ -661,10 +661,10 @@ export function renderStudy(container) {
       ...chartOptions(c),
     });
     candles = chart.addSeries(window.LightweightCharts.CandlestickSeries, { upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down });
-    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl });
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout: () => notes.refreshPane() });
     // Duplo clique leva ao candle (como no Tk); não durante uma ferramenta de anotação nem na prévia da base.
     chart.subscribeDblClick((param) => {
-      if (!param || param.logical === undefined || param.logical === null || chartBox.classList.contains("annotating")) return;
+      if (!param || param.logical === undefined || param.logical === null || param.paneIndex !== candles.getPane().paneIndex() || chartBox.classList.contains("annotating")) return;
       if (!opened || !opened.report || chartBox.dataset.loaded !== `study|${opened.report.analysis_id}`) return;
       inspectCandle(Math.round(param.logical));
       candleBox.scrollIntoView({ block: "nearest" });

@@ -5,7 +5,7 @@ import { api, card, clear, cssVar, errorBox, fmt, h, soonCard, table, viewHeader
 import * as ws from "../ws.js";
 import { orderColumns, positionColumns } from "./overview.js";
 import { indicatorPane, realVolumeStatus } from "./operate_visual.js";
-import { createIndicatorChart } from "./indicator_chart.js";
+import { createIndicatorChart, legendText } from "./indicator_chart.js";
 import { createIndicatorPicker } from "./indicator_picker.js";
 import { chartColors, chartOptions, fullscreenButton } from "../chart_frame.js";
 
@@ -24,7 +24,7 @@ export function render(main, { store }) {
   const positionsBox = h("div");
   const ordersBox = h("div");
   const load = h("button", { class: "primary", disabled: true, onclick: () => draw(selected) }, "Carregar");
-  const auto = h("input", { type: "checkbox", disabled: true, checked: localStorage.getItem("mt5p.indicatorsAuto") === "true" });
+  const auto = h("input", { type: "checkbox", disabled: true, checked: localStorage.getItem("mt5p.indicatorsAuto") !== "false" });
   const all = h("input", { type: "checkbox", disabled: true });
   const grouped = h("input", { type: "checkbox", checked: localStorage.getItem("mt5p.indicatorsGrouped") !== "false" });
   const selection = h("p", { class: "hint muted operate-selection" });
@@ -103,7 +103,7 @@ export function render(main, { store }) {
     const mode = chartType.value || "velas";
     const type = { linha: L.LineSeries, barras: L.BarSeries, velas: L.CandlestickSeries }[mode];
     const options = mode === "linha" ? { color: c.ink, lineWidth: 1.5 } : { ...candleColors(c), thinBars: false };
-    candles = chart.addSeries(type, { ...options, priceScaleId: "right" }, 0);
+    candles = chart.addSeries(type, { ...options, priceScaleId: "right" }, previous?.getPane().paneIndex() ?? 0);
     if (previous) chart.removeSeries(previous);
     candles.setSeriesOrder(0);
     updatePrice();
@@ -118,7 +118,7 @@ export function render(main, { store }) {
     const c = chartColors();
     chart = window.LightweightCharts.createChart(chartBox, { autoSize: true, crosshair: { mode: 0 }, ...chartOptions(c) });
     makeMain();
-    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl });
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout: endRuler });
   }
 
   function showMessage(text) {
@@ -284,7 +284,7 @@ export function render(main, { store }) {
   const point = () => 1 / 10 ** decimals;
   function endRuler() { measuring = null; ruler.hidden = true; clear(rulerLine); }
   chartBox.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest(".operate-legend-item")) return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest(".operate-legend-item, .chart-primary")) return;
     if (e.key === "Escape") { typed = ""; keyHint.hidden = true; endRuler(); return; }
     if (e.key === "Enter" && typed) {
       const tf = TF_KEYS[typed];
@@ -304,7 +304,7 @@ export function render(main, { store }) {
     }
   });
   const at = (e) => {
-    const pane = chart?.panes()[0].getHTMLElement()?.cells[1]?.getBoundingClientRect();
+    const pane = candles?.getPane().getHTMLElement()?.cells[1]?.getBoundingClientRect();
     if (!pane || e.clientX < pane.left || e.clientX > pane.right || e.clientY < pane.top || e.clientY > pane.bottom) return null;
     const box = chartBox.getBoundingClientRect();
     const x = e.clientX - box.left, y = e.clientY - box.top;

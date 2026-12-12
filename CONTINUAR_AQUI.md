@@ -1,5 +1,27 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Carga automática e painel principal
+
+Operar, Analisar e Preset × ativos começam com carga automática. O estado
+manual escolhido pelo usuário é lembrado. A abertura de uma prévia ou curva
+gravada continua separada do cálculo explícito do estudo ou do backtest.
+
+Operar e Analisar começam com o painel de preço ampliado. O seletor à esquerda
+promove outro painel e move o anterior para baixo, na instância já desenhada.
+A régua e as anotações continuam no preço mesmo quando ele fica abaixo.
+Em Preset × ativos e Performance por robô, a escolha aparece com curvas em
+painéis separados. Performance alterna também acumulado e diário no topo.
+O Dossiê aplica a seleção à visualização aberta pelo Plus. O HTML portátil
+para download conserva o conteúdo e a identidade da fotografia original.
+
+No Brave visível sobre SQLite isolado, sete rotas abriram com seus gráficos.
+O painel de preço voltou ao topo em Operar e Analisar. Foram confirmadas a
+troca e a altura do painel em Preset × ativos, o acumulado e o diário em
+Performance, a anotação no painel de preço deslocado, a captura PNG e a tela
+cheia. Para o Dossiê, os testes locais cobriram a promoção, a integridade da
+fotografia e a igualdade do download. Passaram 10 testes focados. Doctor
+offline: 15 OK, três avisos e zero falhas.
+
 ## MT5 Plus · Visualização dos gráficos em todas as áreas, 12/12/2026
 
 O [PR #483](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/483)

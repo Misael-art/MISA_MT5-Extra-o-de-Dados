@@ -2,7 +2,7 @@ import { comparisonChart } from "../result_charts.js";
 // Laboratório › Consultas da base: catálogo, inventário paginado, fontes, derivadas de dia exato, execuções gravadas
 // com comparação e preset × ativos, como mt5x laboratory catalog|inventory|sources|derived|runs|compare-runs|
 // preset-assets. Mesmos serviços e o mesmo `data` da CLI; a tela só formata. Nada aqui roda backtest ou envia ordem.
-import { api, clear, cssVar, errorBox, fmt, h, table, toast } from "../core.js";
+import { api, clear, errorBox, fmt, h, table, toast } from "../core.js";
 
 const TABS = [["catalogo", "Catálogo"], ["inventario", "Inventário"], ["fontes", "Fontes"], ["derivadas", "Derivadas"], ["execucoes", "Execuções"], ["preset", "Preset × ativos"]];
 const STATES = ["", "STORED", "COMPUTABLE", "STORED_ONLY", "UNAVAILABLE"];
@@ -201,7 +201,7 @@ function preset(panel) {
   const { signal } = scope;
   const robot = h("select", { "aria-label": "Robô", disabled: true });
   const out = h("div");
-  const auto = h("input", { type: "checkbox", checked: localStorage.getItem("mt5p.presetAssetsAuto") === "true", disabled: true });
+  const auto = h("input", { type: "checkbox", checked: localStorage.getItem("mt5p.presetAssetsAuto") !== "false", disabled: true });
   let stopChart, comparisonRequest;
   const discard = () => {
     stopChart?.();

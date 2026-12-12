@@ -85,9 +85,9 @@ export function render(main) {
     const href = `/api/dossier/${s.snapshot_id}.html`;
     clear(result, card(`Fotografia ${s.snapshot_id.slice(0, 12)}`,
       h("p", {}, `${who} · corte ${s.as_of_utc.replace("T", " ").slice(0, 19)} UTC · dados até ${s.data_cutoff_utc ? s.data_cutoff_utc.replace("T", " ").slice(0, 19) + " UTC" : "—"}`),
-      h("div", { class: "toolbar" }, h("a", { class: "btn", href, target: "_blank", rel: "noopener" }, "Abrir o dossiê"),
+      h("div", { class: "toolbar" }, h("a", { class: "btn", href: `${href}?plus_layout=true`, target: "_blank", rel: "noopener" }, "Abrir o dossiê"),
         h("a", { class: "btn", href: `${href}?download=true`, download: "" }, "Baixar HTML"),
-        h("span", { class: "hint" }, "O mesmo documento de mt5x dashboard --html: abre sem rede.")),
+        h("span", { class: "hint" }, "O HTML para baixar usa o formato portátil de mt5x dashboard --html.")),
       s.errors.length ? h("ul", { class: "notice bad" }, s.errors.map((e) => h("li", {}, `${e.code}: ${e.message}`))) : null,
       h("h3", {}, "Seções"),
       table([{ label: "Seção", value: (x) => x.title || x.id }, { label: "Tipo", value: (x) => x.kind }, { label: "Estado", value: (x) => x.state || "—" },

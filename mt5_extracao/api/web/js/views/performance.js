@@ -1,4 +1,4 @@
-import { chartOptions, resultChartFrame, themeChart } from "../chart_frame.js";
+import { chartOptions, primaryChartButton, resultChartFrame, themeChart } from "../chart_frame.js";
 import { comparisonChart } from "../result_charts.js";
 // Performance (§11.5, §14, §18.1.7). Duas abas:
 // · Conta: fatos nativos da conta projetados em operações (collector.projection) com métricas de trade_analytics.stats
@@ -84,6 +84,7 @@ function accountTab(root, { store }) {
   let account = "";
   let origin = "";
   let curveMode = "consolidada";
+  let primaryChart = "acumulado";
   const body = h("div");
   const picker = accountPicker((value) => { account = value; load(); });
   const originSelect = h("select", { "aria-label": "Origem", onchange: () => { origin = originSelect.value; load(); } },
@@ -147,12 +148,27 @@ function accountTab(root, { store }) {
       return out;
     };
     const byMagic = curveMode === "por robô" && data.curves_by_magic.length > 0;
+    const primaryCurve = primaryChartButton("Resultado acumulado", () => markPrimary("acumulado", true));
+    const primaryDaily = primaryChartButton("Resultado diário", () => markPrimary("diario", true));
     const curveFrame = byMagic ? comparisonChart(curveBox,
       data.curves_by_magic.map((c, i) => ({ label: magicLabel(c.magic), color: COLORS[i % COLORS.length], points: dedupe(c.points) })),
-      [curveSwitch], { reference: 0 })
-      : resultChartFrame(curveBox, [curveSwitch]);
-    const dailyFrame = resultChartFrame(dailyBox);
+      [primaryCurve, curveSwitch], { reference: 0 })
+      : resultChartFrame(curveBox, [primaryCurve, curveSwitch]);
+    const dailyFrame = resultChartFrame(dailyBox, [primaryDaily]);
     charts.push(curveFrame.dispose, dailyFrame.dispose);
+    const curveCard = card("Resultado acumulado por operação fechada", curveFrame.element,
+      h("p", { class: "hint" }, curveMode === "por robô" ? "Uma curva por magic; somadas em cada saída reproduzem a consolidada." : "Todas as origens do recorte juntas."));
+    const dailyCard = card("Resultado diário", dailyFrame.element, distribution(s));
+    function markPrimary(key, scroll = false) {
+      primaryChart = key;
+      const curveIsPrimary = key === "acumulado";
+      curveCard.dataset.primary = String(curveIsPrimary);
+      dailyCard.dataset.primary = String(!curveIsPrimary);
+      primaryCurve.setAttribute("aria-pressed", String(curveIsPrimary));
+      primaryDaily.setAttribute("aria-pressed", String(!curveIsPrimary));
+      if (scroll && !document.fullscreenElement) (curveIsPrimary ? curveCard : dailyCard).scrollIntoView({ block: "start" });
+    }
+    markPrimary(primaryChart);
 
     clear(body,
       seal,
@@ -171,10 +187,7 @@ function accountTab(root, { store }) {
         metric("Maiores sequências", `${s.streaks ? s.streaks.wins : 0} ganhos · ${s.streaks ? s.streaks.losses : 0} perdas`, "ordem: saída, depois ticket"),
         metric("Abertas", fmt.int(c.open), "saldo restante; saídas parciais fora dos totais"),
         metric("Incompletas", fmt.int(data.incomplete_count), reasonCounts || "sem casos", data.incomplete_count ? "bad" : "")),
-      h("div", { class: "grid two section" },
-        card("Resultado acumulado por operação fechada", curveFrame.element,
-          h("p", { class: "hint" }, curveMode === "por robô" ? "Uma curva por magic; somadas em cada saída reproduzem a consolidada." : "Todas as origens do recorte juntas.")),
-        card("Resultado diário", dailyFrame.element, distribution(s))),
+      h("div", { class: "performance-charts section" }, curveCard, dailyCard),
       contribution(data.ranking),
       rankingSection(data.ranking),
       data.incomplete_count ? h("section", { class: "card section" }, h("h2", {}, "Incompletas (fora das métricas)"), table([

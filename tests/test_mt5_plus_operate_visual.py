@@ -207,3 +207,41 @@ assert.equal(pulse.key, linked.id);
 assert.equal(JSON.stringify(report), before);
 """
     subprocess.run([node, "--input-type=module", "-e", script, str(views)], check=True, timeout=10)
+
+
+def test_primary_pane_reuses_the_graph_and_moves_the_previous_primary_down():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node indisponível para verificar a promoção de painéis")
+    modules = Path(__file__).resolve().parents[1] / "mt5_extracao/api/web/js"
+    script = r"""
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const source = (name) => readFileSync(process.argv[1] + '/' + name, 'utf8');
+const data = (code) => 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+const { promoteChartPane } = await import(data(source('chart_frame.js')
+  .replace('./core.js', data(source('core.js')))
+  .replace('./views/operate_visual.js', data(source('views/operate_visual.js')))));
+const panes = [];
+const chart = { panes: () => panes.slice() };
+const makePane = (name, factor) => ({
+  name,
+  getStretchFactor: () => factor,
+  setStretchFactor(next) { factor = next; },
+  moveTo(index) {
+    panes.splice(panes.indexOf(this), 1);
+    panes.splice(index, 0, this);
+  },
+});
+const price = makePane('price', 3), volume = makePane('volume', 1), momentum = makePane('momentum', 1);
+panes.push(price, volume, momentum);
+promoteChartPane(chart, volume);
+assert.deepEqual(panes, [volume, price, momentum]);
+promoteChartPane(chart, momentum, 2.7);
+assert.deepEqual(panes, [momentum, volume, price]);
+assert.deepEqual(panes.map((pane) => pane.getStretchFactor()), [2.7, 1, 1]);
+promoteChartPane(chart, price);
+assert.deepEqual(panes, [price, momentum, volume]);
+assert.deepEqual(panes.map((pane) => pane.getStretchFactor()), [3, 1, 1]);
+"""
+    subprocess.run([node, "--input-type=module", "-e", script, str(modules)], check=True, timeout=10)

@@ -61,8 +61,18 @@ export function createNotes({ chartBox, onSeriesVisibility }) {
   function item(id) { return (study && study.items.find((i) => i.id === id)) || null; }
 
   // --- geometria: coordenadas locais, painel de preço e barra mais próxima --------------------------------
-  function local(event) { const box = chartBox.getBoundingClientRect(); return { px: event.clientX - box.left, py: event.clientY - box.top }; }
-  function inPrice({ px, py }) { return px >= 0 && px <= chart.timeScale().width() && py >= 0 && py <= chart.panes()[0].getHeight(); }
+  function priceCell() { return candles?.getPane().getHTMLElement()?.cells[1]; }
+  function local(event) {
+    const box = priceCell()?.getBoundingClientRect();
+    return box ? { px: event.clientX - box.left, py: event.clientY - box.top } : { px: -1, py: -1 };
+  }
+  function inPrice({ px, py }) {
+    return px >= 0 && px <= chart.timeScale().width() && py >= 0 && py <= candles.getPane().getHeight();
+  }
+  function refreshPane() {
+    const cell = priceCell();
+    if (cell && layer.parentElement !== cell) cell.append(layer);
+  }
   function barAt(px) {
     const logical = chart.timeScale().coordinateToLogical(px);
     if (logical === null || logical === undefined || !times.length) return null;
@@ -84,7 +94,7 @@ export function createNotes({ chartBox, onSeriesVisibility }) {
   function hitTest({ px, py }) {
     let best = null;
     const consider = (distance, id, edge = null) => { if (distance <= 1 && (!best || distance < best.d)) best = { d: distance, id, edge }; };
-    const box = chartBox.getBoundingClientRect();
+    const box = priceCell().getBoundingClientRect();
     for (const node of layer.children) {
       if (!node.classList.contains("note-text")) continue;
       const r = node.getBoundingClientRect();
@@ -110,6 +120,7 @@ export function createNotes({ chartBox, onSeriesVisibility }) {
   // aceita o painel de preço; a repetição exata no mesmo ponto (duplo clique) é ignorada.
   let lastClick = null;
   function onClick(event) {
+    if (event.target.closest(".chart-primary, .operate-legend-item")) return;
     if (suppressClick) { suppressClick = false; return; }
     if (!mode || !study || !chart) return;
     const p = local(event);
@@ -146,7 +157,7 @@ export function createNotes({ chartBox, onSeriesVisibility }) {
   // Fase de captura no quadro do gráfico: um mousedown sobre uma anotação não chega à biblioteca (não vira
   // arrasto do gráfico); fora delas, o gráfico arrasta e dá zoom como sempre.
   function onDown(event) {
-    if (event.button !== 0 || !study || !chart || mode) return;
+    if (event.button !== 0 || !study || !chart || mode || event.target.closest(".chart-primary, .operate-legend-item")) return;
     const p = local(event);
     if (!inPrice(p)) return;
     const hit = hitTest(p);
@@ -171,7 +182,7 @@ export function createNotes({ chartBox, onSeriesVisibility }) {
     drag.frame = 0;
     const it = item(drag.id);
     if (!it) return;
-    const pane = chart.panes()[0].getHeight();
+    const pane = candles.getPane().getHeight();
     const bar = barAt(Math.min(chart.timeScale().width(), Math.max(0, drag.last.px)));
     const price = candles.coordinateToPrice(Math.min(pane, Math.max(0, drag.last.py)));   // preso ao painel de preço
     if (bar === null || drag.startBar === null) return;
@@ -258,7 +269,7 @@ export function createNotes({ chartBox, onSeriesVisibility }) {
       remember(); Object.assign(it, next); changed(`${KIND[it.kind]} #${it.id} ${event.altKey ? "redimensionada" : "movida"}`);
     } else if ((key === "ArrowUp" || key === "ArrowDown") && "y" in it) {
       event.preventDefault();
-      const top = candles.coordinateToPrice(0), bottom = candles.coordinateToPrice(chart.panes()[0].getHeight());
+      const top = candles.coordinateToPrice(0), bottom = candles.coordinateToPrice(candles.getPane().getHeight());
       if (top === null || bottom === null) return;
       const step = Math.abs(top - bottom) / 100 * steps;           // 1% da escala visível (Shift: 10%)
       remember(); it.y += key === "ArrowUp" ? step : -step; changed(`${KIND[it.kind]} #${it.id} movida`);
@@ -283,6 +294,7 @@ export function createNotes({ chartBox, onSeriesVisibility }) {
   function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
   function draw() {
     if (!study || !chart) { clearDrawing(); return; }
+    refreshPane();
     const seen = new Set();
     for (const it of study.items) {
       seen.add(it.id);
@@ -486,6 +498,7 @@ export function createNotes({ chartBox, onSeriesVisibility }) {
     refreshSeriesVisibility() {
       onSeriesVisibility(study ? [...study.hidden_series, ...study.removed_series] : []);
     },
+    refreshPane,
     seriesCell,
     isHidden(id) { return Boolean(study && (study.hidden_series.includes(id) || study.removed_series.includes(id))); },
     toggleSeries,

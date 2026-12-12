@@ -53,3 +53,17 @@ export function themeChart(chart, updateSeries) {
   document.addEventListener("mt5p:theme", update);
   return () => { document.removeEventListener("mt5p:theme", update); chart.remove(); };
 }
+
+export function primaryChartButton(title, onSelect) {
+  const label = `Tornar ${title} o gráfico principal`;
+  return h("button", { type: "button", class: "chart-primary", title: label, "aria-label": label,
+    "aria-pressed": false, onclick: onSelect });
+}
+
+export function promoteChartPane(chart, pane, stretch = 3) {
+  pane.moveTo(0);
+  for (const other of chart.panes()) {
+    const factor = other === pane ? stretch : 1;
+    if (other.getStretchFactor() !== factor) other.setStretchFactor(factor);
+  }
+}

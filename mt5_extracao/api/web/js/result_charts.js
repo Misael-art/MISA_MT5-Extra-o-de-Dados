@@ -1,5 +1,5 @@
 import { cssVar, fmt, h } from "./core.js";
-import { chartOptions, resultChartFrame, themeChart } from "./chart_frame.js";
+import { chartOptions, primaryChartButton, promoteChartPane, resultChartFrame, themeChart } from "./chart_frame.js";
 
 export function comparisonChart(box, curves, controls = [], { priceFormat, reference } = {}) {
   const L = window.LightweightCharts;
@@ -13,6 +13,23 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
   const selection = h("div", { class: "result-curve-list", role: "group", "aria-label": "Curvas visíveis" }, checks.map(({ label }) => label));
   const frame = resultChartFrame(box, [controls, h("label", { class: "chip" }, group, "Plotar agrupado"), selection, status]);
   let chart, cleanup, entries = [], previousLayout = null;
+  let primaryIndex = null, controlFrame = 0;
+
+  function markPrimary(entry, scroll = false) {
+    primaryIndex = entry.index;
+    promoteChartPane(chart, entry.series.getPane());
+    if (scroll) box.parentElement.scrollTop = 0;
+    cancelAnimationFrame(controlFrame);
+    controlFrame = requestAnimationFrame(() => {
+      for (const item of entries) {
+        if (!item.control) continue;
+        const cell = item.series.getPane().getHTMLElement()?.cells[1];
+        if (!cell) continue;
+        if (cell !== item.control.parentElement) cell.append(item.control);
+        item.button.setAttribute("aria-pressed", String(item.index === primaryIndex));
+      }
+    });
+  }
   const active = () => checks.flatMap(({ input }, i) => input.checked ? [i] : []);
 
   function draw() {
@@ -27,9 +44,10 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
       return;
     }
     const range = chart?.timeScale().getVisibleRange();
+    cancelAnimationFrame(controlFrame);
     cleanup?.();
     previousLayout = layout;
-    box.style.setProperty("--result-chart-height", `${Math.max(300, 170 * (group.checked ? 1 : visible.length))}px`);
+    box.style.setProperty("--result-chart-height", `${Math.max(300, 290 + (visible.length - 1) * 135 * Number(!group.checked))}px`);
     chart = L.createChart(box, { autoSize: true, ...chartOptions() });
     const indices = group.checked ? curves.map((_, index) => index) : visible;
     entries = indices.map((index, pane) => {
@@ -42,8 +60,14 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
       if (reference !== undefined && (!group.checked || pane === 0)) series.createPriceLine({
         price: reference, lineWidth: 1, lineStyle: L.LineStyle.Dotted, color: cssVar("muted"), axisLabelVisible: false,
       });
-      return { series, index };
+      const entry = { series, index };
+      if (!group.checked && visible.length > 1) {
+        entry.button = primaryChartButton(label, () => markPrimary(entry, true));
+        entry.control = h("div", { class: "result-pane-label" }, entry.button, h("span", { class: "operate-pane-title" }, label));
+      }
+      return entry;
     });
+    if (!group.checked && entries.length) markPrimary(entries.find((entry) => entry.index === primaryIndex) || entries[0]);
     if (range && entries.some(({ index }) => curves[index].points.length)) chart.timeScale().setVisibleRange(range);
     else chart.timeScale().fitContent();
     cleanup = themeChart(chart, () => entries.forEach(({ series, index }) => series.applyOptions({ color: cssVar(curves[index].color) })));
@@ -51,7 +75,7 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
 
   selection.addEventListener("change", draw);
   group.addEventListener("change", draw);
-  return { element: frame.element, draw, dispose() { frame.dispose(); cleanup?.(); } };
+  return { element: frame.element, draw, dispose() { cancelAnimationFrame(controlFrame); frame.dispose(); cleanup?.(); } };
 }
 
 // A curva existente já representa a sequência gravada de patrimônio. O eixo

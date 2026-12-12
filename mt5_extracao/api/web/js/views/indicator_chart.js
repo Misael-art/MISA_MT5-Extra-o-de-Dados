@@ -1,10 +1,15 @@
 import { clear, cssVar, fmt, h } from "../core.js";
+import { primaryChartButton, promoteChartPane } from "../chart_frame.js";
 import { axisRange, candleDirection, createPaneArt, indicatorPane, indicatorStyle, individualCaption,
   indicatorVisualNote, lastValueColor, realVolumeStatus, strokeSample, visualPalette } from "./operate_visual.js";
 
-export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl }) {
+const PRICE = "Preço";
+
+export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout }) {
+  const pricePane = chart.panes()[0];
   let studies = [], paneArt = [], legends = [], jumpTargets = [];
   let layoutKey = "", legendFrame = 0;
+  let primaryKey = PRICE, individual = false;
   let hidden = new Set();
 
   function jump() {
@@ -15,13 +20,14 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
 
   function reset() {
     cancelAnimationFrame(legendFrame);
-    chartBox.querySelectorAll(".operate-pane-legend").forEach((legend) => legend.remove());
+    for (const scene of paneArt) scene.legend?.remove();
     for (const { art } of paneArt) art?.remove();
     paneArt = [];
     legends = [];
     jumpTargets = [];
     jumpControl.hidden = true;
     clear(paneJump);
+    pricePane.moveTo(0);
     for (const { series } of studies) chart.removeSeries(series);
     studies = [];
     layoutKey = "";
@@ -29,8 +35,8 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
   }
 
   function draw(indicators, bars, grouped, decimals, styleOrder) {
-    const individual = !grouped;
-    const groups = new Map([["Preço", { index: 0, axes: new Map(), items: [] }]]);
+    individual = !grouped;
+    const groups = new Map([[PRICE, { name: PRICE, index: 0, axes: new Map(), items: [] }]]);
     const visible = indicators.filter((ind) => ind.points.length && !realVolumeStatus(ind));
     const shown = new Set(visible.map(({ id }) => id));
     for (const ind of visible) {
@@ -38,7 +44,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       const [paneName, axis] = indicatorPane(ind, grouped, shown);
       const key = paneName;
       const style = indicatorStyle(ind, styleOrder.get(ind.id) ?? ind.order ?? 0, grouped);
-      if (!groups.has(key)) groups.set(key, { index: groups.size, axes: new Map(), items: [] });
+      if (!groups.has(key)) groups.set(key, { name: key, index: groups.size, axes: new Map(), items: [] });
       const pane = groups.get(key);
       pane.items.push({ ind, instance, axis, style: { ...style, ...ind.style } });
       let peak = pane.axes.get(axis) || 0;
@@ -62,7 +68,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     const directions = shown.has("volume.ticks") ? bars.map(candleDirection) : [];
     const palette = visualPalette();
     let n = 0;
-    for (const { index, axes, items } of plan) {
+    for (const { name, index, axes, items } of plan) {
       for (const item of items) {
         const { ind, axis, style } = item;
         const peak = axes.get(axis);
@@ -89,7 +95,6 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       }
       if (!reuse) {
         const pane = chart.panes()[index];
-        pane.setStretchFactor(index === 0 ? (individual ? 2.7 : 3) : 1);
         for (const axis of ["left", "right"]) {
           const bounded = items.some((item) => item.axis === axis && item.ind.unit === "points_0_100");
           // Reserva espaço acima do traço para o cabeçalho dos painéis individuais.
@@ -97,7 +102,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
             : bounded ? { top: 0.04, bottom: 0.04 } : { top: 0.2, bottom: 0.1 };
           chart.priceScale(axis, index).applyOptions({ scaleMargins });
         }
-        paneArt.push({ art: items.length ? createPaneArt(chart, pane) : null, axes, items, index, focused: null, badges: new Map() });
+        paneArt.push({ name, pane, art: items.length ? createPaneArt(chart, pane) : null, axes, items, focused: null, badges: new Map() });
       }
       const scene = paneArt[index];
       scene.items = items;
@@ -106,59 +111,90 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       scene.art?.set(items.filter((item) => !item.ind.pulse && !hidden.has(item.instance)), indices, directions);
       setPaneBadges(scene);
     }
-    if (reuse) return;
-    updateAxisColors();
-    layoutKey = key;
+    if (!reuse) {
+      for (const scene of paneArt) buildLegend(scene);
+      updateAxisColors();
+      layoutKey = key;
+    }
+    if (!reuse || !paneArt.some((scene) => scene.name === primaryKey && selectable(scene))) {
+      markPrimary(paneArt.find((scene) => scene.name === primaryKey && selectable(scene)) || paneArt[0]);
+    }
+  }
+
+  function selectable(scene) {
+    return scene.name === PRICE || scene.items.some((item) => !hidden.has(item.instance));
+  }
+
+  function markPrimary(scene, scroll = false) {
+    primaryKey = scene.name;
+    promoteChartPane(chart, scene.pane, individual ? 2.7 : 3);
+    if (scroll) chartScroll.scrollTop = 0;
+    mountLegends();
+  }
+
+  function mountLegends() {
+    cancelAnimationFrame(legendFrame);
     legendFrame = requestAnimationFrame(() => {
-      for (const [name, { index, axes, items }] of groups) {
-        const row = chart.panes()[index].getHTMLElement();
-        const solo = individual && index > 0;
-        const caption = solo && items.length === 1 ? individualCaption(items[0].ind) : null;
-        const paneTitle = name === (items[0]?.ind.key ?? items[0]?.ind.id) || name === items[0]?.ind.id
-          ? items[0].ind.label : name;
-        if (individual && row) jumpTargets.push({ row, caption: caption ? [caption.title, caption.reference].filter(Boolean).join(" · ") : paneTitle });
-        if (!items.length || !row?.cells[1]) continue;
-        const scene = paneArt[index];
-        const dual = axes.has("left") && axes.has("right");
-        const legend = h("div", { class: solo ? "operate-pane-legend operate-pane-legend-individual" : "operate-pane-legend", dataset: { pane: name } },
-          !solo ? h("span", { class: "operate-pane-title" }, paneTitle) : null, items.map((item) => {
-          const { ind, instance, axis, style, study } = item;
-          const title = (caption && !ind.key ? caption.title : null) || `${ind.label}${dual ? (axis === "left" ? " (esq.)" : " (dir.)") : ""}`;
-          const sample = h("canvas", { class: "operate-legend-swatch", width: 36, height: 20, "aria-hidden": true });
-          const label = h("button", { type: "button", class: "operate-legend-item", hidden: hidden.has(instance), dataset: { indicator: ind.id, channel: instance, axis, geometry: style.kind } },
-            sample, h("span", { class: "operate-legend-name" }, title),
-            caption?.reference ? h("span", { class: "operate-legend-reference" }, caption.reference) : null,
-            caption?.unit ? h("span", { class: "operate-legend-unit" }, caption.unit) : null);
-          study.label = label;
-          setLegendValue(label, item);
-          const focus = () => {
-            scene.focused = instance; scene.art.focus(instance); setPaneBadges(scene);
-            legend.dataset.focused = instance;
-          };
-          const blur = () => {
-            if (scene.focused !== instance) return;
-            scene.focused = null; scene.art.focus(null); setPaneBadges(scene);
-            delete legend.dataset.focused;
-          };
-          label.addEventListener("pointerenter", focus);
-          label.addEventListener("pointerleave", () => { if (!label.matches(":focus-visible")) blur(); });
-          label.addEventListener("focus", focus);
-          label.addEventListener("blur", () => { if (!label.matches(":hover")) blur(); });
-          legends.push({ sample, style });
-          return label;
-        }));
-        row.cells[1].append(legend);
+      jumpTargets = [];
+      const scenes = [...paneArt].sort((a, b) => a.pane.paneIndex() - b.pane.paneIndex());
+      for (const scene of scenes) {
+        const row = scene.pane.getHTMLElement();
+        const cell = row?.cells[1];
+        if (!cell) continue;
+        if (scene.legend.parentElement !== cell) cell.append(scene.legend);
+        scene.primary?.setAttribute("aria-pressed", String(scene.name === primaryKey));
+        if (individual) jumpTargets.push({ row, caption: scene.caption });
       }
-      if (jumpTargets.length > 1) {
-        clear(paneJump, jumpTargets.map(({ caption }, index) => h("option", { value: index }, caption)));
-        jumpControl.hidden = false;
-      }
+      clear(paneJump, jumpTargets.map(({ caption }, index) => h("option", { value: index }, caption)));
+      jumpControl.hidden = jumpTargets.length <= 1;
       paintSwatches();
+      onLayout?.();
     });
   }
 
-  function legendText(label) {
-    return [...label.children].slice(1).map((node) => node.textContent).join(" · ");
+  function buildLegend(scene) {
+    const { name, axes, items } = scene;
+    const solo = individual && name !== PRICE;
+    const caption = solo && items.length === 1 ? individualCaption(items[0].ind) : null;
+    const paneTitle = name === (items[0]?.ind.key ?? items[0]?.ind.id) || name === items[0]?.ind.id
+      ? items[0].ind.label : name;
+    scene.caption = caption ? [caption.title, caption.reference].filter(Boolean).join(" · ") : paneTitle;
+    const dual = axes.has("left") && axes.has("right");
+    const primary = paneArt.length > 1 ? primaryChartButton(scene.caption, () => {
+      if (scene.name !== primaryKey && selectable(scene)) markPrimary(scene, true);
+    }) : null;
+    scene.primary = primary;
+    if (primary) primary.disabled = !selectable(scene);
+
+    const legend = h("div", { class: solo ? "operate-pane-legend operate-pane-legend-individual" : "operate-pane-legend", dataset: { pane: name } },
+      primary, !solo && (items.length || primary) ? h("span", { class: "operate-pane-title" }, paneTitle) : null,
+      items.map((item) => {
+        const { ind, instance, axis, style, study } = item;
+        const title = (caption && !ind.key ? caption.title : null) || `${ind.label}${dual ? (axis === "left" ? " (esq.)" : " (dir.)") : ""}`;
+        const sample = h("canvas", { class: "operate-legend-swatch", width: 36, height: 20, "aria-hidden": true });
+        const label = h("button", { type: "button", class: "operate-legend-item", hidden: hidden.has(instance), dataset: { indicator: ind.id, channel: instance, axis, geometry: style.kind } },
+          sample, h("span", { class: "operate-legend-name" }, title),
+          caption?.reference ? h("span", { class: "operate-legend-reference" }, caption.reference) : null,
+          caption?.unit ? h("span", { class: "operate-legend-unit" }, caption.unit) : null);
+        study.label = label;
+        setLegendValue(label, item);
+        const focus = () => {
+          scene.focused = instance; scene.art.focus(instance); setPaneBadges(scene);
+          legend.dataset.focused = instance;
+        };
+        const blur = () => {
+          if (scene.focused !== instance) return;
+          scene.focused = null; scene.art.focus(null); setPaneBadges(scene);
+          delete legend.dataset.focused;
+        };
+        label.addEventListener("pointerenter", focus);
+        label.addEventListener("pointerleave", () => { if (!label.matches(":focus-visible")) blur(); });
+        label.addEventListener("focus", focus);
+        label.addEventListener("blur", () => { if (!label.matches(":hover")) blur(); });
+        legends.push({ sample, style });
+        return label;
+      }));
+    scene.legend = legend;
   }
 
   function setLegendValue(label, { ind, lastValue }) {
@@ -178,7 +214,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     for (const axis of scene.axes.keys()) {
       const item = primaryOnAxis(scene, axis);
       // O eixo do preço já tem o último preço. Uma sobreposição ganha badge ao receber foco.
-      const next = (scene.index || scene.focused ? item?.study : null) || null;
+      const next = (scene.name !== PRICE || scene.focused ? item?.study : null) || null;
       const previous = scene.badges.get(axis);
       if (previous === next) continue;
       if (previous) {
@@ -195,11 +231,11 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
 
   function updateAxisColors() {
     const palette = visualPalette(), plain = cssVar("ink2");
-    paneArt.forEach((scene, index) => {
+    paneArt.forEach((scene) => {
       for (const axis of ["left", "right"]) {
         const primary = scene.items.find((item) => item.axis === axis);
         const tone = scene.axes.size > 1 ? palette[primary?.style.tone] : null;
-        chart.priceScale(axis, index).applyOptions({ textColor: tone || plain });
+        chart.priceScale(axis, scene.pane.paneIndex()).applyOptions({ textColor: tone || plain });
       }
       for (const { study, style, value, direction } of scene.items) {
         study.series.applyOptions({ color: lastValueColor(style, value, palette, direction) });
@@ -229,6 +265,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
         if (study.label) study.label.hidden = !visible;
       }
       if (!changed) continue;
+      if (scene.primary) scene.primary.disabled = !selectable(scene);
       if (hidden.has(scene.focused)) {
         scene.focused = null;
         scene.art?.focus(null);
@@ -238,10 +275,16 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       scene.art?.set(scene.items.filter((item) => !item.ind.pulse && !hidden.has(item.instance)), scene.indices, scene.directions);
       setPaneBadges(scene);
     }
+    const current = paneArt.find((scene) => scene.name === primaryKey);
+    if (current && !selectable(current)) markPrimary(paneArt[0]);
   }
 
   return { draw, reset, setHidden,
     theme() { updateAxisColors(); paintSwatches(); },
     dispose() { cancelAnimationFrame(legendFrame); paneJump.removeEventListener("change", jump); },
   };
+}
+
+export function legendText(label) {
+  return [...label.children].slice(1).map((node) => node.textContent).join(" · ");
 }

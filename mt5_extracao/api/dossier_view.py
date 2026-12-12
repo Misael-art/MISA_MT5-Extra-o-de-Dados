@@ -2,9 +2,9 @@
 
 É ``mt5x dashboard --symbol --tf --as-of [--from] [--to] [--version]`` (modo ativo, ``dashboard.generator.generate``)
 e ``mt5x dashboard --robot --as-of [--run]`` (modo robô, ``generate_robot``), com o mesmo documento HTML
-autossuficiente de ``--html`` (``dashboard.document.render``) — o contrato DASH não muda. A fotografia gerada fica na
-memória desta sessão da API (as últimas ``MAX_SNAPSHOTS``) para que o resumo, "Abrir" e "Baixar" mostrem exatamente a
-mesma. O documento é servido com a CSP dele (sem rede, só o script embutido com hash), como no servidor do Dashboard.
+autossuficiente de ``--html`` (``dashboard.document.render``). A fotografia gerada fica na memória desta sessão
+da API (as últimas ``MAX_SNAPSHOTS``). A abertura pelo Plus acrescenta controles de apresentação sobre a
+mesma fotografia. O download usa o documento portátil canônico. O documento é servido com a CSP dele (sem rede, só o script embutido com hash), como no servidor do Dashboard.
 Nada aqui coleta dados, roda backtest ou envia ordem.
 """
 import threading
@@ -79,15 +79,15 @@ def summary(snapshot) -> dict:
                          for s in snapshot.get("sections", [])]}
 
 
-def document(snapshot_id: str):
-    """(html, csp) da fotografia guardada; a mesma renderização de ``--html`` e do servidor do Dashboard."""
+def document(snapshot_id: str, *, plus_layout=False):
+    """(html, csp) da fotografia guardada, com controles de leitura opcionais do Plus."""
     from mt5_extracao.dashboard.document import render
     with _LOCK:
         snapshot = _SNAPSHOTS.get(snapshot_id)
     if snapshot is None:
         raise StudyError("fotografia_ausente", "Fotografia não encontrada nesta sessão; gere o dossiê de novo.", 404)
     try:
-        html, csp = render(snapshot)
+        html, csp = render(snapshot, plus_layout=plus_layout)
     except ValueError as error:
         raise StudyError("recusado_pelo_dossie", str(error), 409)
     return html, csp + "; frame-ancestors 'none'", snapshot

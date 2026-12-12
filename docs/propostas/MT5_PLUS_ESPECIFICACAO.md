@@ -2754,9 +2754,23 @@ UTC. Trocar agrupamento ou tema e abrir tela cheia atua sobre o resultado já
 carregado, inclusive as escolhas de visibilidade da revisão. Fatos armazenados,
 pulsos de fontes vinculadas e intenções mantêm a semântica e a unidade próprias.
 
+A carga automática de indicadores e de curvas gravadas começa ligada em
+Operar, Analisar e Preset × ativos. A preferência manual do usuário é lembrada.
+As telas de resultado carregam os dados do recorte selecionado. Calcular um
+estudo ou rodar um backtest continua uma ação explícita.
+
+Quando há mais de um painel, o seletor à esquerda promove o escolhido ao topo
+e aumenta sua altura, com o anterior logo abaixo. Operar e Analisar começam no
+preço. Comparações em painéis separados começam na primeira curva visível.
+Em Performance, a curva acumulada começa em destaque e pode trocar de lugar
+com o resultado diário. A troca reaproveita séries, eixos e janela visível.
+A régua e as anotações seguem o preço quando ele está em outro painel.
+
 Dados abre os gráficos de Operar e Analisar no contexto da série. As tabelas,
-matrizes e recibos de consulta conservam a leitura tabular. O Dossiê abre o
-documento portátil separado, compartilhado com o relatório de linha de comando.
+matrizes e recibos de consulta conservam a leitura tabular. A abertura do
+Dossiê pelo Plus desenha a fotografia automaticamente e permite ampliar e
+subir um gráfico da narrativa. O download HTML e a identidade da fotografia
+continuam sendo os da linha de comando.
 
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
