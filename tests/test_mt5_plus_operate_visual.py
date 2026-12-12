@@ -15,7 +15,8 @@ def test_chart_visual_grammar_preserves_scale_and_splits_crossings():
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const source = 'data:text/javascript;base64,' + readFileSync(process.argv[1]).toString('base64');
-const { axisRange, createPaneArt, indicatorPane, indicatorScaleGroups, indicatorStyle, individualCaption, realVolumeStatus, thresholdSegments } = await import(source);
+const { axisRange, candleDirection, createPaneArt, indicatorPane, indicatorScaleGroups, indicatorStyle,
+  individualCaption, lastValueColor, realVolumeStatus, thresholdSegments, visualPalette } = await import(source);
 globalThis.document = { documentElement: { dataset: { theme: 'dark' } } };
 const ind = (id, unit = 'price_units') => ({ id, unit });
 const style = (id) => indicatorStyle(ind(id), 0, true);
@@ -94,9 +95,10 @@ const levels = thresholdSegments({ x: 10, y: 3, value: 90 }, { x: 30, y: 9, valu
 assert.deepEqual(levels.map((part) => part[1].value), [70, 30, 10]);
 
 let primitive, requests = 0;
-const rectangles = [], lines = [];
+const rectangles = [], lines = [], marks = [];
 const context = new Proxy({
   fillRect(x, y, w, h) { rectangles.push([this.fillStyle, this.globalAlpha, w, h]); },
+  arc(x, y, r) { marks.push([x, r]); },
   setLineDash(dash) { this.customDash = dash; },
   stroke() { lines.push([this.strokeStyle, this.globalAlpha, this.customDash]); },
 }, { get(target, key) { return target[key] ?? (() => {}); } });
@@ -133,6 +135,31 @@ background.renderer().draw(target);
 assert.deepEqual(rectangles.slice(0, 2), [['#34D399', .065, 100, 30], ['#F87171', .065, 100, 30]]);
 assert.equal(rectangles.length, 4);
 assert.deepEqual(lines.filter(([, alpha]) => alpha > .5), [['#E2E8F0', .63, [2, 3]]]);
+
+art.focus(null);
+rectangles.length = 0;
+const tick = {...ind('volume.ticks', 'ticks'), group:'volume'};
+const volumes = [10, 10, 30, 7];
+const candleDirections = [{open:1,close:2}, {open:2,close:1}, {open:2,close:2}, {}].map(candleDirection);
+assert.deepEqual(candleDirections, [1, -1, 0, 0]);
+art.set([entry(tick, volumes)], new Map(volumes.map((_, i) => [i, i])), candleDirections);
+plots.renderer().draw(target);
+const palette = visualPalette();
+assert.deepEqual(rectangles.map(([color, , , height]) => [color, height]),
+  [[palette.rsiLow, 10], [palette.rsiHigh, 10], [palette.slate, 30], [palette.slate, 7]]);
+assert.equal(lastValueColor(style(tick.id), 10, palette, -1), palette.rsiHigh);
+assert.equal(lastValueColor(style('volume.real'), 10, palette, -1), palette.volume);
+assert.equal(style('momentum.ao_5_34_acceleration_1').kind, 'histogram');
+
+marks.length = 0;
+art.set([entry(rsi, [45, 73, 75, 50, 23, 26])], new Map(Array.from({length:6}, (_, i) => [i, i])));
+plots.renderer().draw(target);
+assert.deepEqual(marks, [[40, 2], [10, 2]]);
+marks.length = 0;
+const breach = ind('channel.donchian_20_previous_distance_upper');
+art.set([entry(breach, [-2, 1, 2, 4])], new Map([[0, 0], [1, 1], [3, 3]]));
+plots.renderer().draw(target);
+assert.deepEqual(marks.sort(([x], [y]) => x - y), [[10, 2], [30, 1.35]]); // O ponto isolado não recebe marcador de entrada.
 """
     result = subprocess.run(
         [node, "--input-type=module", "-e", script, str(module)],

@@ -46,6 +46,15 @@ escala. Marcar dois canais exibiu 2/3 e o estado parcial. Em modo manual a
 seleção aguardou Carregar. Em modo automático, selecionar o grupo chamou
 a API uma vez. A QA usou SQLite isolado. Passaram 43 testes focados.
 
+A revisão por indicador de Operar está na especificação. O volume de ticks usa
+a direção do candle de mesmo horário e a contagem continua em ticks. RSI e
+posição no canal marcam a entrada nos extremos. As distâncias do Donchian
+anterior marcam a primeira passagem pelo limite, e a segunda diferença do
+AO tem barras estreitas ao lado do histograma agrupado.
+O Brave visível exibiu os 42 indicadores com GBPUSD M15 em uma base SQLite
+isolada. Em EURUSD M15, a inspeção do canvas confirmou as três cores do
+volume de ticks nos temas escuro e claro. Passaram 43 testes focados.
+
 Na revisão visual passaram 43 testes focados, incluindo os quatro estados
 do histograma, os limites de escala e a interpolação de cruzamentos.
 O navegador usou EURUSD M15 sintético com 1.000 barras para conferir os

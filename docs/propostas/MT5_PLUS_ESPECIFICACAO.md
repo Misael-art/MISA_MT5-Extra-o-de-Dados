@@ -2683,6 +2683,58 @@ seleciona somente suas séries e indica seleção parcial. A seleção por escal
 funciona também no modo sem agrupamento, com o carregamento manual ou
 automático já escolhido na janela.
 
+##### Revisão visual por indicador em Operar
+
+O recorte abaixo cobre os 42 indicadores plotáveis do catálogo. O volume de
+ticks continua sendo uma contagem. A cor usa a abertura e o fechamento do
+candle de mesmo horário. Os marcadores de distância, posição e RSI assinalam
+entradas em zonas e exigem duas amostras consecutivas.
+
+| Indicador | Tratamento visual |
+| --- | --- |
+| RSI (14) | Escala 0–100, zonas de 30 e 70 e ponto na entrada em cada extremo. |
+| RSI slope (3) | Área bicolor centrada no zero, com mudança de cor no cruzamento. |
+| ATR (14) | Linha âmbar e preenchimento leve, com destaque acima da média móvel visual de referência. |
+| ATR / close (14) | Faixa âmbar de base em fração do preço. |
+| Bollinger width (20, 2) | Linha sólida em fração e faixa de compressão quando fica abaixo de Keltner. |
+| Bollinger position (20, 2) | Linha sólida na referência 0–1 e ponto de entrada fora da faixa. |
+| Keltner width (20, 1.5) | Linha intercalada em fração com a mesma faixa de comparação. |
+| Keltner position (20, 1.5) | Linha intercalada na referência 0–1 e ponto de entrada fora da faixa. |
+| MACD line (12, 26, 9) | Linha clara contínua e zero na escala de preço do painel. |
+| MACD signal (12, 26, 9) | Linha âmbar tracejada na mesma escala do MACD. |
+| MACD histogram (12, 26, 9) | Barras em torno do zero com cor de polaridade e intensidade de aceleração. |
+| MACD histogram / ATR (14) | Mesma codificação de barras em escala de múltiplos do ATR. |
+| Return (1 bar) | Histograma fino centrado em zero com cor de sinal. |
+| Return (5 bars) | Linha contínua com mudança de cor no zero. |
+| Return (20 bars) | Linha tracejada de cor estável para distinguir o horizonte longo. |
+| EMA (20) distance / ATR (14) | Linha bicolor centrada em zero, em múltiplos do ATR. |
+| Kaufman ER (20) | Linha pontilhada neutra na referência 0–1. |
+| Real volume | Barras lilás, em unidades negociadas, com aviso no recorte sem volume informado. |
+| Tick volume | Barras verdes, vermelhas ou cinza pela direção do candle. O valor no eixo repete a cor. |
+| Alligator jaw (13) | Linha azul sobre o preço. |
+| Alligator teeth (8) | Linha vermelha tracejada sobre o preço. |
+| Alligator lips (5) | Linha verde mais espessa sobre o preço. |
+| Alligator separation | Linha tracejada em unidades de preço no painel de amplitudes. |
+| AO (5, 34) | Histograma de impulso centrado em zero. |
+| AO slope (1) | Linha contínua bicolor em unidades de preço por barra. |
+| AO second difference | Barras estreitas centradas em zero e deslocadas ao lado das barras do AO no modo agrupado. |
+| AC (5, 34, 5) | Linha bicolor tracejada ao lado do AO e histograma na visão individual. |
+| AC slope (1) | Linha tracejada bicolor na escala das inclinações em preço. |
+| Donchian atual, limite superior | Borda azul em degraus na faixa sobre o preço. |
+| Donchian atual, limite inferior | Borda ciano em degraus na faixa sobre o preço. |
+| Donchian atual, centro | Degrau fino pontilhado no centro do canal. |
+| Donchian atual, largura | Degrau sólido em unidades de preço, junto às demais amplitudes. |
+| Donchian atual, posição | Degrau sólido na referência 0–1 com ponto na entrada fora da faixa. |
+| Donchian atual, distância superior | Distância assinada ao limite superior, em azul e com guia de zero. |
+| Donchian atual, distância inferior | Distância assinada ao limite inferior, em ciano e com guia de zero. |
+| Donchian anterior, limite superior | Degrau azul tracejado de menor opacidade sobre o preço. |
+| Donchian anterior, limite inferior | Degrau ciano tracejado de menor opacidade sobre o preço. |
+| Donchian anterior, centro | Degrau tracejado de baixa ênfase no centro da referência anterior. |
+| Donchian anterior, largura | Degrau tracejado em preço, com violeta mais forte na visão individual. |
+| Donchian anterior, posição | Degrau tracejado na referência 0–1, com ponto na entrada fora da faixa. |
+| Donchian anterior, distância superior | Ponto na primeira passagem acima do limite anterior, com zero visível. |
+| Donchian anterior, distância inferior | Ponto na primeira passagem abaixo do limite anterior, com zero visível. |
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).
