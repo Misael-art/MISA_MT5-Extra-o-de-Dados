@@ -421,13 +421,17 @@ class RobotDetail:
     def _symbol_changed(self):
         """TFs locais crescentes; preserva a seleção, inclusive quando seu alias muda."""
         available = [item["timeframe"] for item in self.ui.symbol_series.get(self.symbol_var.get(), [])]
+        source_tf = self.robot.backtest_source_timeframe if self.robot else None
+        if source_tf:
+            available = [timeframes.parse(tf).label for tf in self.robot.timeframes] if any(
+                timeframes.parse(label) is timeframes.parse(source_tf) for label in available) else []
         current_label = self.timeframe_var.get()
         if current_label in available:
             available = [current_label] + available
         labels = timeframes.ordered_unique(available)
         from mt5_extracao.robots.backtest_scope import ALL
-        self.timeframe_combo.configure(values=labels + [ALL] if labels else [])
-        if current_label == ALL and labels:
+        self.timeframe_combo.configure(values=labels + [ALL] if labels and not source_tf else labels)
+        if current_label == ALL and labels and not source_tf:
             return
         if self.timeframe_var.get() not in labels:
             current = timeframes.parse(self.timeframe_var.get())
@@ -435,7 +439,8 @@ class RobotDetail:
                                and timeframes.parse(label) == current), None)
             wanted = set(self.robot.timeframes) if self.robot else set()
             preferred = [label for label in labels if getattr(timeframes.parse(label), "name", "") in wanted]
-            self.timeframe_var.set(equivalent or (preferred or labels or [""])[-1])
+            default_tf = timeframes.Timeframe.M15.label if source_tf and timeframes.Timeframe.M15.label in labels else None
+            self.timeframe_var.set(equivalent or default_tf or (preferred or labels or [""])[-1])
 
     def run_backtest(self):
         robot, symbol, timeframe = self.robot, self.symbol_var.get(), self.timeframe_var.get()
@@ -450,7 +455,8 @@ class RobotDetail:
             return self.ui.robots_panel.controls.open_scope(robot, symbol=symbol, start=start, end=end,
                 is_current=lambda: bool(self.robot and self.robot.key == robot.key)
                 and self.symbol_var.get() == symbol and self.timeframe_var.get() == ALL)
-        item = next((i for i in self.ui.symbol_series.get(symbol, []) if i["timeframe"] == timeframe), None)
+        source_tf = timeframes.parse(robot.backtest_source_timeframe) or timeframes.parse(timeframe)
+        item = next((i for i in self.ui.symbol_series.get(symbol, []) if timeframes.parse(i["timeframe"]) == source_tf), None)
         days = dict(study.PERIODS).get(self.period_var.get())
         start = study.period_start(item["end"], days) if item else None
         db, config = self.ui.app.db_manager, getattr(self.ui.app, "config", None)

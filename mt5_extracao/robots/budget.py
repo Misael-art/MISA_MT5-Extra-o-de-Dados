@@ -258,6 +258,11 @@ class Budget:
             if any(entry["key"] == key for entry in entries):
                 raise ValueError("Combinação repetida no lote; remova a duplicata antes de executar.")
             entries.append(dict(key=key, robot=robot.key, symbol=symbol, timeframe=tf.name, kind=robot.kind))
+            source_tf = getattr(robot, "backtest_source_timeframe", None)
+            if robot.kind == catalog.PYTHON and source_tf:
+                entries[-1]["source_timeframe"] = source_tf
+                if tf.name not in robot.timeframes:
+                    entries[-1]["preparation_error"] = f"{robot.name} não suporta o timeframe {tf.name}."
             if execution is not None:
                 entries[-1]["execution"] = json.loads(_json(execution))
             signatures.append(dict(key=key, robot=robot.key, kind=robot.kind,
@@ -291,16 +296,15 @@ class Budget:
         manifests = {}
         for entry in entries:
             self.check()
-            if entry["kind"] == catalog.PYTHON and self.db is not None:
+            if entry["kind"] == catalog.PYTHON and self.db is not None and not entry.get("preparation_error"):
                 try:
-                    source = (entry["symbol"], entry["timeframe"])
+                    source = (entry["symbol"], entry.get("source_timeframe", entry["timeframe"]))
                     if source not in manifests:
                         if manifest_ids is None:
                             snapshot = datasets.capture(self.db, *source, start, end)
                         else:
                             snapshot = datasets.load(self.db, manifest_ids[entry["key"]])
-                            if (snapshot.manifest["symbol"] != entry["symbol"] or
-                                    snapshot.manifest["timeframe"] != entry["timeframe"] or
+                            if ((snapshot.manifest["symbol"], snapshot.manifest["timeframe"]) != source or
                                     any(value is not None and datasets.selection_time(value) != snapshot.manifest["selection"][name]
                                         for name, value in (("start", start), ("end", end)))):
                                 raise ValueError("Revisão congelada não corresponde à série/período do plano.")
@@ -309,7 +313,7 @@ class Budget:
                 except (ValueError, OSError):
                     if manifest_ids is not None:
                         raise
-                    entry["preparation_error"] = ("Sem revisão utilizável de {} {}; ".format(entry["symbol"], entry["timeframe"]) +
+                    entry["preparation_error"] = ("Sem revisão utilizável de {} {}; ".format(*source) +
                                                   "confira o histórico e inicie outro lote após corrigir os dados.")
             if entry["kind"] == catalog.MQL5:
                 entry.update(start=native_start.isoformat(), end=native_end.isoformat())

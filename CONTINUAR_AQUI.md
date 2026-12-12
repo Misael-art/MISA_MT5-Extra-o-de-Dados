@@ -1,5 +1,26 @@
 # Retomar MT5X em um host limpo
 
+## Robôs · Cruzamento Super ATR
+
+O robô Python `super_atr_cross` foi incluído nos catálogos de Robôs e
+Backtests. Usa OHLC M1 e os pares H1/M20, M30/M10, M15/M5, M10/M3, M5/M2
+e M3/M1. A decisão usa dois níveis Super ATR (2, SMA, 1×) fechados, a
+execução ocorre na abertura M1 seguinte e o cruzamento oposto inverte a
+posição. Lote fixo, spread histórico da barra e avaliação residual rotulada.
+O simulador não se conecta ao executor de ordens. A especificação do ativo
+pode ser carregada com `mt5x specs --symbols EURUSD`.
+
+A recorrência produziu os mesmos níveis em 19.867 barras nos nove tempos
+do par quando comparada ao header HADOUKEN de revisão `d4d389e` pelo
+adaptador de pesquisa C++. No recorte EURUSD de 12/10 a 27/11/2026, 50.300
+barras M1 do MetaQuotes-Demo e lote 0,01, M15/M5 teve 481 operações,
+35,6% de acerto, PF 1,025 e resultado de +4,18 USD. H1/M20 teve 115
+operações, PF 1,522 e +38,75 USD. M30/M10 e M5/M2 fecharam negativos.
+A especificação do contrato foi observada no terminal demo e a amostra
+usou spread da barra, com comissão e slippage zerados. A simulação é
+exploratória e o desempenho deve ser verificado em amostra inédita com
+custos calibrados antes de qualquer qualificação de uso operacional.
+
 ## MT5 Plus · Aclive e declive na angulação
 
 Operar e Analisar usam setas verde-água para aclive e rosa para declive.
