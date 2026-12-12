@@ -171,7 +171,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                    indicators: str = Query("", max_length=2000), source: str = Query("auto")):
         if source not in ("auto", "terminal", "base"):
             raise HTTPException(400, "Origem inválida.")
-        ids = [item for item in indicators.split(",") if item][:12]
+        ids = list(dict.fromkeys(item for item in indicators.split(",") if item))
         try:
             return ctx.chart(symbol, timeframe, count, ids, source)
         except (ValueError, LookupError) as error:

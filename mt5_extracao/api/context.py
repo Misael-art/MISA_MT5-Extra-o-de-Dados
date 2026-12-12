@@ -185,8 +185,7 @@ class ApiContext:
 
     # --- gráfico -----------------------------------------------------------------------------------------
 
-    def chart_catalog(self) -> dict:
-        from mt5_extracao import timeframes
+    def _chart_indicators(self) -> list:
         from mt5_extracao.capabilities import manifest
         data = self.cached("manifest", 300, manifest.build)
         indicators = []
@@ -197,6 +196,11 @@ class ApiContext:
             indicators.append({"id": entry["aliases"]["indicators"], "label": entry["label"], "unit": entry.get("unit"),
                                "group": entry.get("group"), "plot": plot, "reason": reason,
                                "stage": entry["stage"], "blocked": entry.get("blocked")})
+        return indicators
+
+    def chart_catalog(self) -> dict:
+        from mt5_extracao import timeframes
+
         by_label = {tf.label: tf.name for tf in timeframes.Timeframe}
         series = [{"symbol": item["symbol"], "timeframe": by_label.get(item["timeframe"], item["timeframe"])}
                   for item in self.inventory()["items"]]
@@ -209,7 +213,7 @@ class ApiContext:
             source = "base"
         return {"timeframes": [{"name": tf.name, "label": tf.label} for tf in timeframes.Timeframe],
                 "main_timeframes": [tf.name for tf in timeframes.MAIN],
-                "indicators": indicators, "symbols": symbols[:2000], "symbols_source": source, "base_series": series,
+                "indicators": self._chart_indicators(), "symbols": symbols[:2000], "symbols_source": source, "base_series": series,
                 "default_count": 1000, "max_count": MAX_BARS}
 
     def bars(self, symbol: str, timeframe: str, count: int = 1000, source: str = "auto") -> tuple:
@@ -253,7 +257,7 @@ class ApiContext:
         if not indicator_ids:
             return []
         from mt5_extracao.analytics import indicator_registry as registry
-        catalog = {item["id"]: item for item in self.chart_catalog()["indicators"]}
+        catalog = {item["id"]: item for item in self._chart_indicators()}
         wanted = []
         for ident in indicator_ids:
             item = catalog.get(ident)
@@ -262,7 +266,7 @@ class ApiContext:
             if item["plot"] is None:
                 raise ValueError(f"{item['label']}: {item['reason']}")
             wanted.append(item)
-        records = registry.compute_core(frame, feature_ids=[item["id"] for item in wanted])
+        records = registry.iter_core(frame, feature_ids=[item["id"] for item in wanted])
         by_id = {item["id"]: {**item, "points": [], "states": {}} for item in wanted}
         position = {index: pos for pos, index in enumerate(frame.index)}
         for record in records:

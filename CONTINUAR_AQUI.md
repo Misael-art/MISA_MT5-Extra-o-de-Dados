@@ -1,5 +1,26 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Indicadores e tela cheia em Operar, 12/12/2026
+
+**Operar → Indicadores** reúne Carregar, Carregar automaticamente, Carregar todos
+e Plotar agrupado. A carga usa o catálogo plotável e os valores do registro
+canônico. O gráfico preserva as sobreposições no preço, divide eixos entre
+unidades compatíveis e usa eixos independentes para RSI e MACD no mesmo painel.
+As legendas mostram o último valor disponível. O botão Tela cheia preserva a
+instância do gráfico e permite rolar os painéis.
+
+A base SQLite isolada de QA foi aberta pelo launcher do Plus no Brave visível
+em Linux. Na série de 1.000 barras, os 42 indicadores plotáveis tiveram valores.
+O modo agrupado distribuiu as séries em 16 painéis com indicadores. A QA conferiu
+carga manual, automática e completa, seleção removida, resposta atrasada,
+eixos independentes, captura PNG, tela cheia, recarga e viewport de 1.100 px.
+Passaram 42 testes focados da API, capacidades e launcher. Doctor offline
+teve 15 OK, três avisos e zero falhas. A base habitual fica fora desse ensaio.
+
+O recorte fica sobre a qualidade por bloco do [PR #482](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/482).
+Para retomar MP-DAT-02, o próximo recorte continua sendo avaliar o fallback M1
+com proveniência explícita e evidência de calendário e cobertura.
+
 ## MT5 Plus · Qualidade da extração por bloco, 12/12/2026
 
 MP-DAT-02 expõe os horários duplicados recebidos da origem em **Dados → Qualidade** e

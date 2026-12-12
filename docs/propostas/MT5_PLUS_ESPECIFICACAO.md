@@ -2638,6 +2638,15 @@ uma conta QA-Demo com operações de ontem e de hoje, terminal ausente, Brave he
 
 Com preços sintéticos de 6 casas, a régua conta pontos de 0,000001; com dados do terminal, as casas são as do ativo.
 
+Em **Indicadores**, **Carregar** aplica a seleção. **Carregar automaticamente** aplica as mudanças da lista e
+desabilita o botão manual. **Carregar todos** aplica o catálogo plotável e pode limpar a seleção. Séries sem
+valores ficam identificadas em **Estado dos indicadores**. O cálculo continua no registro Python.
+
+**Plotar agrupado** mantém as sobreposições (como as médias do Alligator) no preço. Indicadores comparáveis
+dividem o mesmo eixo. RSI e MACD podem ocupar o mesmo painel, com o RSI à esquerda em 0–100 e o MACD à direita
+em unidades de preço. As legendas identificam a linha ou o histograma e seu último valor disponível.
+**Tela cheia** amplia a área rolável dos painéis e mantém o gráfico atual.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

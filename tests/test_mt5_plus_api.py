@@ -181,6 +181,19 @@ def test_chart_uses_python_registry_and_blocks_cci(make_client):
     assert ("IND-CCI-01" if has_cci else "fora do registro") in blocked.json()["detail"]
 
 
+def test_chart_can_load_the_entire_plottable_catalog(make_client):
+    client = authed(*make_client(backend=LiveFake()))
+    catalog = client.get("/api/chart/catalog").json()["indicators"]
+    ids = [item["id"] for item in catalog if item["plot"]]
+    assert len(ids) > 12
+    query = {"symbol": "WIN$N", "timeframe": "M5", "count": 200}
+    response = client.get("/api/chart/bars", params={**query, "indicators": ",".join([*ids, ids[0]])})
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["indicators"]] == ids
+    single = client.get("/api/chart/bars", params={**query, "indicators": ids[-1]})
+    assert response.json()["indicators"][-1] == single.json()["indicators"][0]
+
+
 def _seed_eurusd(ctx, mt5, *, server="Fake-Demo"):
     import pandas as pd
 
