@@ -6,8 +6,9 @@ import * as ws from "../ws.js";
 import { orderColumns, positionColumns } from "./overview.js";
 import { indicatorPane, realVolumeStatus } from "./operate_visual.js";
 import { createIndicatorChart, legendText } from "./indicator_chart.js";
+import { createAngularView } from "./angular_view.js";
 import { createIndicatorPicker } from "./indicator_picker.js";
-import { chartColors, chartOptions, fullscreenButton } from "../chart_frame.js";
+import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
 const TF_KEYS = { 1: "M1", 5: "M5", 15: "M15", 30: "M30", 60: "H1", 240: "H4", D: "D1", W: "W1", M: "MN1", MN: "MN1" };
@@ -29,6 +30,13 @@ export function render(main, { store }) {
   const grouped = h("input", { type: "checkbox", checked: localStorage.getItem("mt5p.indicatorsGrouped") !== "false" });
   const selection = h("p", { class: "hint muted operate-selection" });
   const volumeNote = h("p", { class: "hint muted operate-volume-note", hidden: true, role: "status" });
+  const angularReadout = h("div", { class: "chart-meta angular-readout", hidden: true });
+  const pilot = h("button", { type: "button", hidden: true, onclick: () => {
+    source.value = "base";
+    localStorage.setItem("mt5p.source", source.value);
+    for (const ind of plottable) if (ind.angular_output) selected.add(ind.id);
+    draw(selected);
+  } }, "Angulação na base");
   const indicatorStates = h("ul", { class: "operate-indicator-states" });
   const stateDetails = h("details", { hidden: true }, h("summary", {}, "Estado dos indicadores"), indicatorStates);
   const chartType = h("select", { "aria-label": "Tipo de gráfico" }, CHART_TYPES.map(([v, l]) => h("option", { value: v }, l)));
@@ -38,11 +46,14 @@ export function render(main, { store }) {
     onError: (message) => { meta.textContent = message; } });
   const paneJump = h("select");
   const jumpControl = h("label", { class: "operate-pane-jump", hidden: true }, "Ir para painel", paneJump);
-  const chartHeader = h("div", { class: "toolbar operate-chart-header" },
-    symbol, timeframe, count, source, chartType, capture, fullscreen.element, jumpControl);
+  const angularView = createAngularView({ redraw: redrawCurrent,
+    step: (direction) => indicatorChart?.stepEvent(direction), resetEvent: () => indicatorChart?.clearEvent(),
+    updateMarkers: () => indicatorChart?.updateMarkers() });
+  const chartHeader = h("div", {}, h("div", { class: "toolbar operate-chart-header" },
+    symbol, timeframe, count, source, chartType, capture, fullscreen.element, jumpControl), angularView.element);
   chartBox.title = "No gráfico: digite o TF + Enter (5, 15, 60, D…). Botão do meio mede. Esc sai.";
   const chartScroll = h("div", { class: "operate-chart-scroll", tabindex: 0, "aria-label": "Área rolável dos painéis do gráfico" }, chartBox);
-  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, meta);
+  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, h("div", {}, meta, angularReadout));
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
   clear(main, viewHeader("Operar", "Gráfico em leitura com barras do terminal ou da base e indicadores calculados pelo registro Python. A boleta e a negociação pelo gráfico chegam com o executor MQL5 (F6/F7)."),
@@ -53,7 +64,7 @@ export function render(main, { store }) {
           h("div", { class: "toolbar operate-indicator-controls" }, load, h("label", {}, auto, "Carregar automaticamente")),
           h("div", { class: "operate-indicator-controls" },
             h("label", {}, all, "Carregar todos"), h("label", {}, grouped, "Plotar agrupado")),
-          selection, volumeNote, indicatorList, stateDetails),
+          pilot, selection, volumeNote, indicatorList, stateDetails),
         soonCard("Boleta", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. Nenhum botão de ordem existe nesta prévia.", "F6"))),
     h("div", { class: "grid two section" }, card("Posições abertas", positionsBox), card("Ordens pendentes", ordersBox)),
     h("section", { class: "card section" }, h("h2", {}, "Histórico do dia"),
@@ -104,6 +115,7 @@ export function render(main, { store }) {
     const type = { linha: L.LineSeries, barras: L.BarSeries, velas: L.CandlestickSeries }[mode];
     const options = mode === "linha" ? { color: c.ink, lineWidth: 1.5 } : { ...candleColors(c), thinBars: false };
     candles = chart.addSeries(type, { ...options, priceScaleId: "right" }, previous?.getPane().paneIndex() ?? 0);
+    indicatorChart?.setPriceSeries(candles);
     if (previous) chart.removeSeries(previous);
     candles.setSeriesOrder(0);
     updatePrice();
@@ -118,7 +130,8 @@ export function render(main, { store }) {
     const c = chartColors();
     chart = window.LightweightCharts.createChart(chartBox, { autoSize: true, crosshair: { mode: 0 }, ...chartOptions(c) });
     makeMain();
-    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout: endRuler });
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, angularReadout, angularView, onLayout: endRuler });
+    indicatorChart.setPriceSeries(candles);
   }
 
   function showMessage(text) {
@@ -134,8 +147,9 @@ export function render(main, { store }) {
     const note = real ? realVolumeStatus(real) : "";
     volumeNote.textContent = note;
     volumeNote.hidden = !note;
-    const shown = loaded?.indicators.filter((ind) => ind.points.length && !(ind === real && note)).length || 0;
-    const missing = (loaded?.indicators.length || 0) - shown;
+    const available = loaded?.indicators.filter((ind) => ind.points.length && !(ind === real && note)).length || 0;
+    const shown = indicatorChart?.visibleCount() ?? 0;
+    const missing = (loaded?.indicators.length || 0) - available;
     const pending = !auto.checked && (selected.size !== applied.size || [...selected].some((id) => !applied.has(id)));
     selection.textContent = `${selected.size} selecionados · ${shown} no gráfico${missing ? ` · ${missing} sem valores` : ""}${pending ? " · use Carregar" : ""}`;
   }
@@ -171,7 +185,8 @@ export function render(main, { store }) {
       showMessage("");
       const range = loadedContext === context && loaded?.source === data.source ? chart.timeScale().getVisibleLogicalRange() : null;
       // Casas decimais só para exibir o preço como veio (nenhum valor é recalculado).
-      decimals = Math.min(6, Math.max(0, ...data.bars.slice(-50).map((b) => (String(b.close).split(".")[1] || "").length)));
+      decimals = chartPriceDecimals(data.bars);
+      if (loadedContext !== context) indicatorChart.clearEvent();
       bars = data.bars;
       endRuler();
       updatePrice();
@@ -184,7 +199,7 @@ export function render(main, { store }) {
       selectionStatus();
       const notes = data.indicators.map((ind) => {
         const states = Object.entries(ind.states).map(([k, v]) => `${k} ${v}`).join(", ");
-        return `${ind.label} (v${ind.algorithm_version || "?"}: ${states}${ind.dropped_by_shift ? `; ${ind.dropped_by_shift} valor(es) além da última barra não desenhado(s)` : ""})`;
+        return `${ind.label} (v${ind.algorithm_version || "?"}: ${states}${ind.reason ? ` · ${ind.reason}` : ""}${ind.dropped_by_shift ? `; ${ind.dropped_by_shift} valor(es) além da última barra não desenhado(s)` : ""})`;
       });
       clear(indicatorStates, notes.map((note) => h("li", {}, note)));
       stateDetails.hidden = notes.length === 0;
@@ -234,15 +249,18 @@ export function render(main, { store }) {
     selectionStatus();
     draw(selected);
   });
+  function redrawCurrent() {
+    if (!loaded) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    endRuler();
+    indicatorChart.draw(loaded.indicators, bars, grouped.checked, decimals, styleOrder);
+    selectionStatus();
+    if (range) chart.timeScale().setVisibleLogicalRange(range);
+  }
   grouped.addEventListener("change", () => {
     localStorage.setItem("mt5p.indicatorsGrouped", String(grouped.checked));
-    if (loaded) {
-      const range = chart.timeScale().getVisibleLogicalRange();
-      endRuler();
-      indicatorChart.draw(loaded.indicators, bars, grouped.checked, decimals, styleOrder);
-      chartScroll.scrollTop = 0;
-      if (range) chart.timeScale().setVisibleLogicalRange(range);
-    }
+    redrawCurrent();
+    chartScroll.scrollTop = 0;
   });
   chartType.addEventListener("change", () => { localStorage.setItem("mt5p.chartType", chartType.value); if (chart) makeMain(); });
   count.addEventListener("change", () => draw());
@@ -256,6 +274,7 @@ export function render(main, { store }) {
     const surface = cssVar("surface"), ink = cssVar("ink");
     ctx.save();
     ctx.scale(image.width / chartBox.clientWidth, image.height / chartBox.clientHeight);
+    indicatorChart.captureLinks(ctx);
     ctx.font = `11px ${getComputedStyle(chartBox).fontFamily}`;
     ctx.textBaseline = "middle";
     for (const label of chartBox.querySelectorAll(".operate-pane-legend-individual, .operate-pane-title, .operate-legend-item")) {
@@ -366,7 +385,8 @@ export function render(main, { store }) {
   api("/api/chart/catalog").then((data) => {
     if (disposed) return;
     catalog = data;
-    plottable = data.indicators.filter((ind) => ind.plot);
+    const knownPlot = data.indicators.filter((ind) => ind.plot);
+    plottable = knownPlot;
     const shown = new Set(plottable.map(({ id }) => id));
     const orders = new Map();
     for (const ind of plottable) {
@@ -392,11 +412,20 @@ export function render(main, { store }) {
       const tfs = data.base_series.filter((x) => x.symbol === symbol.value).map((x) => x.timeframe);
       if (tfs.length && !tfs.includes(timeframe.value)) timeframe.value = tfs[0];
     };
-    symbol.addEventListener("change", () => { fitBase(); draw(); });
-    timeframe.addEventListener("change", () => draw());
+    const updateIndicatorContext = () => {
+      const hasBase = data.base_series.some((row) => row.symbol === symbol.value && row.timeframe === timeframe.value);
+      const forContext = (ind) => !ind.pilot || (hasBase && ind.pilot.symbol === symbol.value && ind.pilot.timeframe === timeframe.value);
+      plottable = knownPlot.filter(forContext);
+      pilot.hidden = !plottable.some((ind) => ind.angular_output);
+      all.disabled = !plottable.length;
+      indicatorPicker.render(catalog.indicators.filter(forContext));
+      selectionStatus();
+    };
+    symbol.addEventListener("change", () => { fitBase(); updateIndicatorContext(); draw(); });
+    timeframe.addEventListener("change", () => { updateIndicatorContext(); draw(); });
     fitBase();
     symbol.title = `Lista vinda de: ${data.symbols_source}`;
-    indicatorPicker.render(catalog.indicators);
+    updateIndicatorContext();
     auto.disabled = !symbol.value || !plottable.length;
     all.disabled = auto.disabled;
     load.disabled = auto.checked || auto.disabled;

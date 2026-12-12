@@ -17,10 +17,23 @@ export function visualPalette() {
   return PALETTE[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
 }
 
+// O sinal do ângulo é independente da cauda em que o evento entrou.
+export function angularDirection(point) {
+  return Number.isFinite(point?.angle) ? Math.sign(point.angle) : 0;
+}
+
+export function angularMark(point, palette) {
+  const sign = angularDirection(point);
+  return sign > 0 ? { sign, label: "Aclive", symbol: "▲", tone: palette.positive }
+    : sign < 0 ? { sign, label: "Declive", symbol: "▼", tone: palette.negative }
+    : { sign, label: "Sem inclinação", symbol: "●", tone: palette.slate };
+}
+
 export function indicatorPane(ind, grouped, shown) {
   if (ind.plot === "overlay") return ["Preço", "right"];
   if (!grouped || ind.plot === "study") return [ind.id, "right"];
   const { id, unit } = ind;
+  if (ind.angular_output) return [ind.angular_output === "angle" ? "Ângulos normalizados" : "Desvios angulares", "right"];
   if (unit === "points_0_100") return ["Momentum", "left"];
   if (id.startsWith("momentum.macd_") && unit === "price_units") return ["Momentum", "right"];
   if (unit === "channel_fraction" || id === "trend.efficiency_ratio_20") return ["Posição no canal e eficiência", "right"];
@@ -81,6 +94,7 @@ const DONCHIAN_LABELS = {
   distance_upper: "Distância da banda superior", distance_lower: "Distância da banda inferior",
 };
 const UNITS = {
+  degrees: "Graus (°)",
   price_units: "Unid. de preço", channel_fraction: "Fração do canal", fraction: "Fração",
   atr_units: "Múltiplos do ATR", points_0_100: "Pontos (0–100)", points_per_3_bars: "Pontos por 3 barras",
   price_units_per_bar: "Unid. de preço por barra", price_units_per_bar_squared: "Unid. de preço por barra²",
@@ -120,6 +134,13 @@ export function indicatorStyle(ind, order, grouped) {
   const { id } = ind;
   const base = { tone: ["amber", "violet", "sky", "slate"][order % 4], width: 2,
     dash: [[], DASH, DOT][order % 3], kind: "line", opacity: 1 };
+  if (ind.angular_output) {
+    const slot = ind.angular_source === "momentum.rsi_14" ? 0 : ind.angular_source.startsWith("momentum.") ? 1 : 2;
+    const tone = ["violet", "sky", "amber"][slot];
+    return { ...base, tone, zero: true,
+      ...(ind.angular_output === "angle" ? { angularBand: true, width: 1.7, dash: [[], DASH, DOT][slot] }
+        : { kind: "histogram", barWidth: grouped ? 0.22 : 0.56, barOffset: grouped ? (slot - 1) * 0.25 : 0 }) };
+  }
   const donchian = DONCHIAN.exec(id);
   const alligator = /^trend\.alligator_(jaw|teeth|lips)_/.exec(id);
   if (donchian) {
@@ -151,6 +172,7 @@ export function candleDirection(bar) {
 }
 
 export function indicatorVisualNote(id) {
+  if (id.startsWith("angular.")) return "Inclinação em 3 barras, referências das 100 barras anteriores. A marca registra a entrada além do percentil 5 ou 95.";
   if (id === "volume.ticks") return "A barra fica verde no candle de alta, vermelha no de baixa e cinza quando abertura e fechamento coincidem.";
   if (id === "momentum.rsi_14") return "O ponto marca a entrada abaixo de 30 ou acima de 70.";
   if (id.endsWith("_position")) return "O ponto marca a entrada fora da faixa de 0 a 1.";
@@ -305,6 +327,47 @@ function paintThresholdBands(ctx, size, item, levels, tones) {
   }
   ctx.globalAlpha = 0.31;
   for (const y of ys.slice(1, 4)) baseline(ctx, y, size.width, tones[2]);
+}
+
+function paintAngularBand(ctx, { pixels, study, style }, palette) {
+  const references = (field) => pixels.flatMap((point) => {
+    const value = point.angular?.[field];
+    if (!Number.isFinite(value)) return [];
+    const y = study.series.priceToCoordinate(value);
+    return y === null ? [] : [{ ...point, y, value }];
+  });
+  ctx.globalAlpha = 0.12;
+  ctx.fillStyle = palette[style.tone];
+  band(ctx, references("upper"), references("lower"));
+  ctx.globalAlpha = 0.8;
+  ctx.beginPath();
+  ctx.strokeStyle = palette[style.tone];
+  ctx.setLineDash(DOT);
+  contiguous(references("mean"), (a, b) => { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); });
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function paintAngularEvents(ctx, item, palette, opacity, spacing, shared) {
+  const offset = shared ? (item.style.barOffset || 0) * spacing : 0;
+  ctx.globalAlpha = opacity;
+  for (const point of item.pixels) {
+    if (point.angular?.event !== 1 && point.angular?.event !== -1) continue;
+    const { sign, tone } = angularMark(point.angular, palette);
+    const x = point.x + offset, y = point.y;
+    ctx.fillStyle = tone;
+    ctx.strokeStyle = palette.neutral;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (sign) {
+      ctx.moveTo(x, y - 4.5 * sign);
+      ctx.lineTo(x - 3.5, y + 2.5 * sign);
+      ctx.lineTo(x + 3.5, y + 2.5 * sign);
+      ctx.closePath();
+    } else ctx.arc(x, y, 3, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  }
 }
 
 function paintContext(ctx, size, rendered, palette, opacity) {
@@ -478,6 +541,7 @@ export function axisRange(ind, style, original) {
   const info = original();
   if (!info?.priceRange) return info;
   const { minValue, maxValue } = info.priceRange;
+  if (style.angularBand) return { ...info, priceRange: { minValue: -90, maxValue: 90 } };
   if (ind.unit === "points_0_100") return { ...info, priceRange: { minValue: 0, maxValue: 100 } };
   if (ind.unit === "channel_fraction" || ind.id === "trend.efficiency_ratio_20") {
     return { ...info, priceRange: { minValue: Math.min(minValue, 0), maxValue: Math.max(maxValue, 1) } };
@@ -514,6 +578,9 @@ export function createPaneArt(chart, pane) {
   const views = [
     view("bottom", (ctx, size, rendered, palette) => {
       paintContext(ctx, size, rendered, palette, opacity);
+      const angular = [...rendered.values()].filter((item) => item.style.angularBand);
+      const reference = angular.find((item) => (item.instance ?? item.ind.id) === focused) || angular[0];
+      if (reference) paintAngularBand(ctx, reference, palette);
       for (const item of rendered.values()) paintFill(ctx, item, palette, opacity(item));
     }),
     view("normal", (ctx, size, rendered, palette) => {
@@ -527,6 +594,7 @@ export function createPaneArt(chart, pane) {
       for (const item of ordered) {
         if (item.style.kind === "histogram") paintHistogram(ctx, item, palette, opacity(item), spacing, volumePair, rendered.size > 1);
         else paintLine(ctx, item, palette, opacity(item));
+        if (item.ind.angular_output) paintAngularEvents(ctx, item, palette, opacity(item), spacing, rendered.size > 1);
       }
       screen = null;
     }),

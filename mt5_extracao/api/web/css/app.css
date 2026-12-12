@@ -301,3 +301,41 @@ h3.ident { text-transform: none; letter-spacing: 0; }      /* identificadores ap
 .auto-rules { margin-left: 24px; }
 .auto-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; margin-top: 10px; }
 .auto-numbers label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: var(--fs-small); }
+
+.angular-readout { white-space: pre-line; font-variant-numeric: tabular-nums; }
+
+.angular-controls { padding-bottom: 6px; }
+.angular-controls[hidden], .angular-event-actions[hidden] { display: none; }
+.angular-reference { color: var(--ink2); font-size: 0.75rem; }
+.operate-pane-legend-individual .angular-reference { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.angular-event-cursor { position: absolute; z-index: 2; inset-block: 0 28px; width: 0;
+  border-left: 2px dashed var(--accent); pointer-events: none; }
+.angular-event-row-actions { display: inline-flex; flex-wrap: wrap; gap: 0 0.75rem; }
+tr:has(.angular-event-row-actions [aria-current="true"]) { background: var(--select); }
+.angular-candle-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 0.65rem; }
+.angular-candle-value { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.25rem 0.75rem;
+  margin: 0; padding: 0.6rem; border: 1px solid var(--border); border-radius: 6px; }
+.angular-candle-value dt:first-child { font-weight: 600; }
+.angular-candle-value dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+
+.angular-links-layer { position: absolute; inset-inline-start: 0; width: 100%; z-index: 2; pointer-events: none; }
+.angular-links-layer[hidden], .angular-links-controls[hidden], .angular-links-legend[hidden],
+.angular-controls .chip[hidden] { display: none; }
+.angular-links-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.55rem; padding: 0.2rem 0; }
+:root { --angular-link-01: #106789; --angular-link-02: #8d5404; --angular-link-12: #7044a1; --angular-link-012: #0b7561; }
+:root[data-theme="dark"] { --angular-link-01: #65c8ef; --angular-link-02: #efba72; --angular-link-12: #c3a4f8; --angular-link-012: #72dfc1; }
+.angular-link-badge { display: inline-flex; align-items: center; gap: 0.45rem;
+  color: var(--ink); font-size: var(--fs-small); border: 1px solid var(--border); border-radius: 999px; padding: 0.1rem 0.5rem; }
+.angular-link-badge::before { content: ""; width: 0.55rem; height: 0.55rem; border: 1.5px solid var(--link-tone); border-radius: 50%; }
+.angular-link-color-01 { --link-tone: var(--angular-link-01); }
+.angular-link-color-02 { --link-tone: var(--angular-link-02); }
+.angular-link-color-12 { --link-tone: var(--angular-link-12); }
+.angular-link-color-012 { --link-tone: var(--angular-link-012); }
+.angular-link-evidence { flex-basis: 100%; }
+
+.angular-direction-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.65rem; margin: 0.3rem 0; }
+.angular-direction { font-weight: 650; white-space: nowrap; color: var(--muted); }
+.angular-direction-1 { color: #087c71; }
+.angular-direction--1 { color: #b63056; }
+:root[data-theme="dark"] .angular-direction-1 { color: #2dd4bf; }
+:root[data-theme="dark"] .angular-direction--1 { color: #fb7185; }

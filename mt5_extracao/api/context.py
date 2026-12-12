@@ -187,6 +187,7 @@ class ApiContext:
 
     def _chart_indicators(self) -> list:
         from mt5_extracao.capabilities import manifest
+        from mt5_extracao.laboratory import angular
         data = self.cached("manifest", 300, manifest.build)
         indicators = []
         for entry in data["entries"]:
@@ -196,7 +197,7 @@ class ApiContext:
             indicators.append({"id": entry["aliases"]["indicators"], "label": entry["label"], "unit": entry.get("unit"),
                                "group": entry.get("group"), "plot": plot, "reason": reason,
                                "stage": entry["stage"], "blocked": entry.get("blocked")})
-        return indicators
+        return indicators + angular.chart_definitions()
 
     def chart_catalog(self) -> dict:
         from mt5_extracao import timeframes
@@ -251,12 +252,14 @@ class ApiContext:
                  "volume": float(v) if v == v else None}
                 for t, o, h, l, c, v in zip(times, frame["open"], frame["high"], frame["low"], frame["close"],
                                              frame.get("tick_volume", frame["close"] * float("nan")))]
-        return {"symbol": symbol, **origin, "bars": bars, "indicators": self._indicators(frame, times, indicator_ids)}
+        return {"symbol": symbol, **origin, "bars": bars, "indicators": self._indicators(
+            frame, times, indicator_ids, symbol=symbol, timeframe=origin["timeframe"], source=origin["source"])}
 
-    def _indicators(self, frame, times, indicator_ids) -> list:
+    def _indicators(self, frame, times, indicator_ids, *, symbol, timeframe, source) -> list:
         if not indicator_ids:
             return []
         from mt5_extracao.analytics import indicator_registry as registry
+        from mt5_extracao.laboratory import angular
         catalog = {item["id"]: item for item in self._chart_indicators()}
         wanted = []
         for ident in indicator_ids:
@@ -266,7 +269,8 @@ class ApiContext:
             if item["plot"] is None:
                 raise ValueError(f"{item['label']}: {item['reason']}")
             wanted.append(item)
-        records = registry.iter_core(frame, feature_ids=[item["id"] for item in wanted])
+        native = [item["id"] for item in wanted if item["id"] not in angular.FEATURES]
+        records = registry.iter_core(frame, feature_ids=native)
         by_id = {item["id"]: {**item, "points": [], "states": {}} for item in wanted}
         position = {index: pos for pos, index in enumerate(frame.index)}
         for record in records:
@@ -281,6 +285,11 @@ class ApiContext:
                 target["dropped_by_shift"] = target.get("dropped_by_shift", 0) + 1
                 continue
             target["points"].append({"time": times[pos], "value": record["value"]})
+        pilot = [item for item in wanted if item["id"] in angular.FEATURES]
+        if pilot:
+            db = self.db if source == "base" else None
+            by_id.update(angular.chart_series(db, frame, times, pilot, symbol=symbol, timeframe=timeframe,
+                source=source, as_of=_dt.datetime.now(_dt.timezone.utc)))
         return list(by_id.values())
 
     # --- robôs -------------------------------------------------------------------------------------------

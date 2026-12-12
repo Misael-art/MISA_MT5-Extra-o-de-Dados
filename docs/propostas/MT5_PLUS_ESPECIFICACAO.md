@@ -2772,6 +2772,88 @@ Dossiê pelo Plus desenha a fotografia automaticamente e permite ampliar e
 subir um gráfico da narrativa. O download HTML e a identidade da fotografia
 continuam sendo os da linha de comando.
 
+##### Piloto de angulação em EURUSD M15
+
+Operar → Indicadores → **Angulação na base** usa a série EURUSD M15 da base.
+Laboratório → Analisar → **Selecionar piloto de angulação** seleciona os
+ângulos e os desvios de RSI (14), histograma MACD (12, 26, 9) e ATR / close (14).
+As seis saídas são exploratórias e ficam em dois grupos por escala.
+
+- A inclinação é a diferença em três barras consecutivas dividida por três.
+  A escala é a mediana das 100 inclinações absolutas anteriores. O ângulo é
+  `degrees(arctan(inclinação / escala))`.
+- O desvio subtrai a média dos 100 ângulos anteriores. A mesma janela fornece
+  P05 e P95, com interpolação linear. O marcador identifica a entrada acima de
+  P95 ou abaixo de P05, com banda anterior conhecida. Persistência na mesma
+  cauda mantém o valor sem repetir a marca.
+- O cálculo usa o fechamento nominal UTC e reinicia as janelas após lacunas
+  na grade. A barra em formação, o aquecimento e a escala zerada têm estado
+  explícito. O timestamp de abertura em Operar conserva o eixo da base.
+- O estudo congela os canais e as referências, e registra um hash de
+  integridade dos valores e eventos. A conferência recalcula do mesmo snapshot
+  e compara as séries e os eventos. A prova usa a disponibilidade nominal da
+  barra. Amostra, relógio e origem ficam no relatório.
+- O piloto reutiliza o registro nativo como fonte das três séries e tem
+  versão própria. As definições, hashes e materializações dos indicadores
+  anteriores conservam seus contratos. O piloto não grava as séries
+  derivadas no feature store nem inicia backtests ou ordens.
+
+###### Inspeção visual dos eventos de angulação
+
+- No gráfico, **Foco** identifica a série dona da faixa P05–P95 e da média.
+  Com um indicador em foco, as demais linhas angulares ficam atenuadas e o
+  painel de desvio mostra a série escolhida. **Todos** devolve a comparação.
+- **Mostrar eventos no preço** é opcional. As marcas identificam a entrada
+  acima de P95 ou abaixo de P05 pelo formato e pela posição. É possível
+  localizar a barra clicando na marca ou pelos botões de navegação. No
+  Laboratório, a tabela destaca o evento e também permite localizar a barra.
+- **Vista de investigação** mantém preço, indicador de origem, ângulo, desvio
+  e indicador comparado no mesmo eixo de tempo e com escalas próprias. As
+  séries derivadas da evidência congelada conservam as lacunas de origem.
+  A seleção muda a apresentação. Os dados e a identidade do estudo são
+  preservados.
+- A inspeção do candle apresenta uma linha de evidência visual por indicador
+  com ângulo, desvio, média e estado do evento. O OHLC usa a precisão do gráfico.
+
+###### Vínculos entre painéis de angulação
+
+Com **Plotar agrupado** desmarcado, **Vínculos angulares** mostra um círculo
+em torno da marca de cada indicador participante e um traço pontilhado entre
+os painéis. Cada combinação de dois indicadores tem uma cor estável. A
+participação dos três usa uma cor comum. A legenda identifica a combinação.
+Quando ângulo e desvio estão visíveis, o desenho usa o ângulo para representar
+o evento uma vez. A captura PNG de Operar inclui os vínculos.
+
+- **Eventos na mesma barra** liga entradas em P05 ou P95 no mesmo candle,
+  inclusive quando as duas entradas têm sentidos opostos.
+- **Defasagens do estudo** usa pares de direção angular avaliados que o
+  relatório congelado marcou consistentes no próprio corte temporal. A
+  apresentação exige a distância nominal exata e sinais compatíveis com a
+  direção da associação. Exibe defasagem, correlação e suporte fora da amostra.
+  O vínculo é exploratório e o gráfico conserva o cálculo e o relatório
+  gravados. Operar oferece as coincidências de barra.
+
+A seta e a cor da marca indicam a inclinação do indicador. **▲ Aclive**
+usa verde-água e **▼ Declive** usa rosa. Uma inclinação nula recebe um
+ponto neutro. P05 e P95 continuam visíveis nos detalhes como posição na
+faixa histórica. Um aclive pode entrar abaixo de P05 se as inclinações
+anteriores eram mais altas. A cor do círculo continua identificando o
+conjunto de indicadores. O filtro deixa isolar vínculos em que todos
+sobem, todos descem ou as direções são diferentes.
+
+**Resposta histórica do preço por direção angular**, em Analisar, compara
+RSI, histograma MACD, ATR/close e barras com dois ou mais indicadores em
+evento. Mostra tamanho da amostra, frequência de alta, retorno mediano e
+frequência de viradas em 15, 60 e 120 minutos. A referência usa barras
+elegíveis sem evento. Na comparação conjunta, todos os indicadores
+selecionados precisam ter direção e estado do evento disponíveis. As
+janelas de preço usam barras fechadas e contínuas no mesmo dia UTC.
+A frequência de viradas usa o subconjunto que também tem retorno anterior
+de mesma duração e diferente de zero. A leitura é descritiva e começa do
+relatório congelado, sem mudar sua identidade. Os horizontes podem
+sobrepor barras. O protocolo registrado conduz a validação temporal
+separada antes de uma hipótese de filtro ou saída.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

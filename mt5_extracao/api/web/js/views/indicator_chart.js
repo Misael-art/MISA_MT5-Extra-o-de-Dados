@@ -1,16 +1,100 @@
 import { clear, cssVar, fmt, h } from "../core.js";
 import { primaryChartButton, promoteChartPane } from "../chart_frame.js";
-import { axisRange, candleDirection, createPaneArt, indicatorPane, indicatorStyle, individualCaption,
+import { angularEndpoints, angularLinkGroups, createAngularLinkControls, createAngularLinkLayer } from "./angular_links.js";
+import { angularEventsAtBars, angularInvestigation, angularSources, createAngularNavigation, tailLabel } from "./angular_view.js";
+import { angularMark, axisRange, candleDirection, createPaneArt, indicatorPane, indicatorStyle, individualCaption,
   indicatorVisualNote, lastValueColor, realVolumeStatus, strokeSample, visualPalette } from "./operate_visual.js";
 
 const PRICE = "Preço";
+const itemKey = ({ key, id }) => key ?? id;
 
-export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout }) {
+export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout, angularReadout, angularView, onAngularEvent }) {
   const pricePane = chart.panes()[0];
   let studies = [], paneArt = [], legends = [], jumpTargets = [];
   let layoutKey = "", legendFrame = 0;
   let primaryKey = PRICE, individual = false;
   let hidden = new Set();
+  let angularActive = false, lastCursor = "";
+  let angularFocus = "", guided = false, sourceIndicators = [], barIndices = new Map();
+  let angularData = [], pinnedEvent = null, evaluatedLinks = null;
+  const linkControls = angularView && createAngularLinkControls(updateLinks);
+  const linkLayer = angularView && createAngularLinkLayer(chart, chartBox, chartScroll);
+  if (linkControls) angularView.element.append(linkControls.element);
+
+  function updateLinks() {
+    if (!linkControls) return;
+    const endpoints = angularEndpoints(paneArt, hidden);
+    const mode = linkControls.use({ individual, count: endpoints.length, relations: evaluatedLinks });
+    const groups = linkControls.filterGroups(angularLinkGroups(endpoints, barIndices, mode, evaluatedLinks ?? []));
+    linkLayer.set(groups);
+    linkControls.show(groups, mode, evaluatedLinks);
+  }
+  const navigation = angularView && createAngularNavigation({ chart, chartBox, pricePane,
+    onEvent: (event, index) => {
+      pinnedEvent = event;
+      linkLayer?.focus(event);
+      lastCursor = "";
+      showAngular({});
+      onAngularEvent?.(event, index);
+    }, notify: angularView.present });
+
+  function updateNavigation() {
+    if (!navigation) return;
+    const options = angularView.settings();
+    const visible = angularData.filter((item) => !hidden.has(item.key ?? item.id));
+    navigation.setData(angularEventsAtBars(visible), barIndices, options);
+  }
+
+  function sceneFocus(scene, hovered = null) {
+    return hovered || scene.items.find(({ ind, instance }) => ind.angular_source === angularFocus && !hidden.has(instance))?.instance || null;
+  }
+
+  function setSceneFocus(scene, hovered = null) {
+    const current = sceneFocus(scene, hovered);
+    scene.focused = current;
+    scene.art?.focus(current);
+    if (current) scene.legend.dataset.focused = current;
+    else delete scene.legend.dataset.focused;
+    if (scene.angularReference) {
+      const source = scene.items.find((item) => item.instance === current && !hidden.has(current))
+        || scene.items.find((item) => item.ind.angular_output === "angle" && !hidden.has(item.instance));
+      scene.angularReference.textContent = source ? `${angularSources.get(source.ind.angular_source).label} · P05–P95 e média` : "";
+      scene.angularReference.hidden = !source;
+    }
+    setPaneBadges(scene);
+  }
+
+  function showAngular({ time, paneIndex }) {
+    if (!angularReadout) return;
+    const stamp = pinnedEvent?.time ?? time;
+    const key = pinnedEvent ? `evento|${stamp}|${pinnedEvent.source}` : `${stamp}|${paneIndex}`;
+    if (lastCursor === key) return;
+    lastCursor = key;
+    const scene = paneArt.find(({ pane }) => pane.paneIndex() === paneIndex);
+    const sample = (item) => item.angularPoints?.get(stamp);
+    const fromPane = (scene?.items || []).filter((item) => !hidden.has(item.instance) && sample(item));
+    const source = pinnedEvent?.source || angularFocus;
+    const fallback = angularData.filter((item) => item.angular_source === source && !hidden.has(itemKey(item)));
+    const single = fallback.find((item) => item.angular_output === "angle") || fallback[0];
+    const items = fromPane.length && !pinnedEvent ? fromPane : single ? [{ ind: single, angularPoints: single.angularPoints }] : [];
+    const palette = visualPalette();
+    const lines = items.filter((item) => sample(item)).map((item) => {
+      const point = sample(item);
+      const event = point.event ? ` · ${angularMark(point, palette).label} · ${tailLabel(point.event)}` : "";
+      return `${pinnedEvent ? "Evento selecionado · " : ""}${item.ind.label} · origem ${point.source_value?.toPrecision(5) ?? "—"} · ângulo ${fmt.signed(point.angle)}° · desvio ${fmt.num(point.deviation)}° · média ${fmt.num(point.mean)}° · P05/P95 ${fmt.num(point.lower)}/${fmt.num(point.upper)}° · inclinação ${point.slope.toPrecision(4)} · escala ${point.scale.toPrecision(4)} · ${fmt.dateTime(point.closed_at_utc)} UTC${event}`;
+    });
+    angularReadout.textContent = lines.join("\n");
+    angularReadout.hidden = !lines.length;
+  }
+  function readAngular(active) {
+    if (!angularReadout) return;
+    lastCursor = "";
+    angularReadout.hidden = true;
+    if (active === angularActive) return;
+    angularActive = active;
+    if (active) chart.subscribeCrosshairMove(showAngular);
+    else chart.unsubscribeCrosshairMove(showAngular);
+  }
 
   function jump() {
     const row = jumpTargets[Number(paneJump.value)]?.row;
@@ -31,19 +115,40 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     for (const { series } of studies) chart.removeSeries(series);
     studies = [];
     layoutKey = "";
+    readAngular(false);
     while (chart.panes().length > 1) chart.removePane(chart.panes().length - 1);
   }
 
-  function draw(indicators, bars, grouped, decimals, styleOrder) {
-    individual = !grouped;
+  function clearData() {
+    reset();
+    sourceIndicators = angularData = [];
+    evaluatedLinks = null;
+    barIndices = new Map();
+    angularView?.sync([]);
+    navigation?.clear();
+    updateNavigation();
+    updateLinks();
+  }
+
+  function draw(indicators, bars, grouped, decimals, styleOrder, links = null) {
+    evaluatedLinks = links;
+    angularView?.sync(indicators);
+    const options = angularView?.settings();
+    angularFocus = options?.focus || "";
+    if (options?.guided && !guided) primaryKey = PRICE;
+    guided = Boolean(options?.guided);
+    if (guided) indicators = angularInvestigation(indicators, angularFocus, options.comparison);
+    sourceIndicators = indicators;
+    if (angularFocus) indicators = indicators.filter((item) => item.angular_output !== "deviation" || item.angular_source === angularFocus);
+    individual = !grouped && !options?.guided;
     const groups = new Map([[PRICE, { name: PRICE, index: 0, axes: new Map(), items: [] }]]);
     const visible = indicators.filter((ind) => ind.points.length && !realVolumeStatus(ind));
     const shown = new Set(visible.map(({ id }) => id));
     for (const ind of visible) {
       const instance = ind.key ?? ind.id;
-      const [paneName, axis] = indicatorPane(ind, grouped, shown);
+      const [paneName, axis] = ind.displayPane ? [ind.displayPane, "right"] : indicatorPane(ind, !individual, shown);
       const key = paneName;
-      const style = indicatorStyle(ind, styleOrder.get(ind.id) ?? ind.order ?? 0, grouped);
+      const style = indicatorStyle(ind, styleOrder.get(ind.id) ?? ind.order ?? 0, !individual);
       if (!groups.has(key)) groups.set(key, { name: key, index: groups.size, axes: new Map(), items: [] });
       const pane = groups.get(key);
       pane.items.push({ ind, instance, axis, style: { ...style, ...ind.style } });
@@ -52,7 +157,9 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       pane.axes.set(axis, peak);
     }
     const plan = [...groups.values()];
-    const key = JSON.stringify([individual, plan.map(({ items }) => items.map(({ ind, instance, axis, style }) => [instance, ind.label, axis, style.kind, Boolean(ind.pulse)]))]);
+    const key = JSON.stringify([individual, guided, plan.map(({ name, items }) => [
+      name, items.map(({ ind, instance, axis, style }) => [instance, ind.label, axis, style.kind, Boolean(ind.pulse)]),
+    ])]);
     const reuse = layoutKey === key;
     if (!reuse) {
       reset();
@@ -62,9 +169,12 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     const dense = plan.length > 6;
     const paneHeight = individual ? 136 : dense ? 110 : 128;
     const fullPaneHeight = individual ? 124 : dense ? 96 : 110;
-    chartBox.style.setProperty("--operate-chart-height", `${Math.max(560, 370 + (plan.length - 1) * paneHeight)}px`);
-    chartBox.style.setProperty("--operate-full-height", `${Math.max(520, 270 + (plan.length - 1) * fullPaneHeight)}px`);
+    chartBox.style.setProperty("--operate-chart-height", `${guided ? 565 : Math.max(560, 370 + (plan.length - 1) * paneHeight)}px`);
+    chartBox.style.setProperty("--operate-full-height", `${guided ? 455 : Math.max(520, 270 + (plan.length - 1) * fullPaneHeight)}px`);
     const indices = new Map(bars.map(({ time }, index) => [time, index]));
+    barIndices = indices;
+    angularData = sourceIndicators.filter((item) => item.angular_output).map((item) => ({ ...item,
+      angularPoints: new Map(item.points.map(({ time, angular }) => [time, angular])) }));
     const directions = shown.has("volume.ticks") ? bars.map(candleDirection) : [];
     const palette = visualPalette();
     let n = 0;
@@ -92,6 +202,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
         if (reuse) series.applyOptions(options);
         series.setData(ind.points);
         item.study = studies[n++];
+        if (ind.angular_output) item.angularPoints = angularData.find((item) => (item.key ?? item.id) === itemKey(ind))?.angularPoints;
       }
       if (!reuse) {
         const pane = chart.panes()[index];
@@ -111,11 +222,16 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       scene.art?.set(items.filter((item) => !item.ind.pulse && !hidden.has(item.instance)), indices, directions);
       setPaneBadges(scene);
     }
+    readAngular(visible.some((ind) => ind.angular_output));
     if (!reuse) {
       for (const scene of paneArt) buildLegend(scene);
       updateAxisColors();
       layoutKey = key;
     }
+    for (const scene of paneArt) if (scene.items.some(({ ind }) => ind.angular_output)) setSceneFocus(scene);
+    updateNavigation();
+    updateLinks();
+    if (pinnedEvent) showAngular({});
     if (!reuse || !paneArt.some((scene) => scene.name === primaryKey && selectable(scene))) {
       markPrimary(paneArt.find((scene) => scene.name === primaryKey && selectable(scene)) || paneArt[0]);
     }
@@ -127,7 +243,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
 
   function markPrimary(scene, scroll = false) {
     primaryKey = scene.name;
-    promoteChartPane(chart, scene.pane, individual ? 2.7 : 3);
+    promoteChartPane(chart, scene.pane, guided ? 1.6 : individual ? 2.7 : 3);
     if (scroll) chartScroll.scrollTop = 0;
     mountLegends();
   }
@@ -148,6 +264,8 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       clear(paneJump, jumpTargets.map(({ caption }, index) => h("option", { value: index }, caption)));
       jumpControl.hidden = jumpTargets.length <= 1;
       paintSwatches();
+      navigation?.position();
+      linkLayer?.schedule();
       onLayout?.();
     });
   }
@@ -166,6 +284,8 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     scene.primary = primary;
     if (primary) primary.disabled = !selectable(scene);
 
+    scene.angularReference = items.some(({ ind }) => ind.angular_output === "angle")
+      ? h("span", { class: "angular-reference", hidden: true }) : null;
     const legend = h("div", { class: solo ? "operate-pane-legend operate-pane-legend-individual" : "operate-pane-legend", dataset: { pane: name } },
       primary, !solo && (items.length || primary) ? h("span", { class: "operate-pane-title" }, paneTitle) : null,
       items.map((item) => {
@@ -178,22 +298,15 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
           caption?.unit ? h("span", { class: "operate-legend-unit" }, caption.unit) : null);
         study.label = label;
         setLegendValue(label, item);
-        const focus = () => {
-          scene.focused = instance; scene.art.focus(instance); setPaneBadges(scene);
-          legend.dataset.focused = instance;
-        };
-        const blur = () => {
-          if (scene.focused !== instance) return;
-          scene.focused = null; scene.art.focus(null); setPaneBadges(scene);
-          delete legend.dataset.focused;
-        };
+        const focus = () => setSceneFocus(scene, instance);
+        const blur = () => { if (scene.focused === instance) setSceneFocus(scene); };
         label.addEventListener("pointerenter", focus);
         label.addEventListener("pointerleave", () => { if (!label.matches(":focus-visible")) blur(); });
         label.addEventListener("focus", focus);
         label.addEventListener("blur", () => { if (!label.matches(":hover")) blur(); });
         legends.push({ sample, style });
         return label;
-      }));
+      }), scene.angularReference);
     scene.legend = legend;
   }
 
@@ -266,22 +379,26 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       }
       if (!changed) continue;
       if (scene.primary) scene.primary.disabled = !selectable(scene);
-      if (hidden.has(scene.focused)) {
-        scene.focused = null;
-        scene.art?.focus(null);
-        const legend = scene.items[0]?.study.label?.parentElement;
-        if (legend) delete legend.dataset.focused;
-      }
       scene.art?.set(scene.items.filter((item) => !item.ind.pulse && !hidden.has(item.instance)), scene.indices, scene.directions);
-      setPaneBadges(scene);
+      setSceneFocus(scene, hidden.has(scene.focused) ? null : scene.focused);
     }
+    updateNavigation();
+    updateLinks();
     const current = paneArt.find((scene) => scene.name === primaryKey);
     if (current && !selectable(current)) markPrimary(paneArt[0]);
   }
 
-  return { draw, reset, setHidden,
-    theme() { updateAxisColors(); paintSwatches(); },
-    dispose() { cancelAnimationFrame(legendFrame); paneJump.removeEventListener("change", jump); },
+  return { draw, reset: clearData, setHidden,
+    visibleCount() { return paneArt.reduce((n, scene) => n + scene.items.filter(({ instance }) => !hidden.has(instance)).length, 0); },
+    setPriceSeries(series) { navigation?.setPriceSeries(series); },
+    selectEvent(time, source) { navigation?.select(time, source); },
+    stepEvent(direction) { navigation?.step(direction); },
+    clearEvent() { navigation?.clear(); },
+    updateMarkers() { navigation?.setOptions(angularView.settings()); },
+    refreshEventCursor() { navigation?.positionAfterResize(); linkLayer?.schedule(); },
+    captureLinks(ctx) { linkLayer?.capture(ctx); },
+    theme() { updateAxisColors(); paintSwatches(); navigation?.theme(); linkLayer?.schedule(); },
+    dispose() { readAngular(false); navigation?.dispose(); linkLayer?.dispose(); cancelAnimationFrame(legendFrame); paneJump.removeEventListener("change", jump); },
   };
 }
 

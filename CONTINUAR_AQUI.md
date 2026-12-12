@@ -1,5 +1,77 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Aclive e declive na angulação
+
+Operar e Analisar usam setas verde-água para aclive e rosa para declive.
+O evento continua definido pela entrada em P05 ou P95. O filtro dos
+vínculos permite isolar aclives, declives e direções diferentes. A
+compatibilidade com a correlação defasada usa o sinal do ângulo medido.
+Em Analisar, a resposta histórica do preço por direção é uma leitura
+descritiva do relatório congelado em 15, 60 e 120 minutos. A comparação
+com barras sem evento e a frequência de viradas ajudam a formular
+hipóteses para um protocolo registrado, com reserva inédita.
+
+Na cópia da janela de EURUSD M15, o navegador confirmou 40 coincidências
+só em aclive, 24 só em declive e 18 com direções diferentes. O recorte de
+60 minutos reteve 39, 24 e 18 barras, respectivamente. As frequências de
+viradas foram 64,1%, 45,8% e 44,4%, ante 49,8% nas 2.980 barras elegíveis
+da referência. O painel descreve a janela examinada, ainda sem reserva
+nova para esta hipótese. O gráfico de Operar também carregou os controles.
+O relatório gravado conferiu byte a byte. Onze testes focados passaram.
+Doctor offline com 15 OK e três avisos.
+
+## MT5 Plus · Vínculos entre painéis de angulação
+
+Operar e Analisar exibem marcas circulares e linhas pontilhadas opcionais
+com os indicadores em painéis separados. Coincidências entre dois ou três
+indicadores compartilham a cor da combinação. O Laboratório também usa as
+defasagens de direção angular consistentes que constam do relatório salvo,
+com conferência da grade de 15 minutos. O gráfico reaproveita os eventos
+existentes e conserva os relatórios e a origem das séries.
+
+Validado em Operar e Analisar no navegador integrado em Linux. Na cópia do
+estudo salvo de EURUSD M15 com 6.712 barras, 82 barras tiveram eventos em
+comum e 12 reuniram os três indicadores. A vista de defasagens desenhou 16
+vínculos de RSI para histograma MACD, separados por seis barras, com
+correlação de −0,122 em 1.548 pares fora da amostra. O relatório salvo
+conferiu byte a byte com o original. Passaram dez testes focados.
+
+## MT5 Plus · Inspeção visual da angulação
+
+Operar e Analisar compartilham a marcação opcional no preço, o foco da
+angulação e a vista de investigação. No estudo salvo, localizar um evento
+marca a mesma barra no gráfico e na tabela. A inspeção mostra uma ficha por
+indicador, com o OHLC na precisão usada no gráfico. A vista de investigação
+reaproveita a evidência de origem registrada no relatório congelado.
+
+Validado no navegador integrado em Linux, na cópia do estudo de EURUSD M15
+com 6.712 barras. O clique na marca e a navegação por teclado sincronizaram
+preço e tabela. Foram exercitados troca de foco, tela cheia, a vista nas duas
+telas, troca de tipo de preço e a saída do piloto em M5. A inspeção exibiu
+três indicadores e OHLC com cinco casas. O relatório gravado da cópia
+conferiu byte a byte com o anterior. Passaram nove testes focados. Doctor
+offline com 15 OK, três avisos e zero falhas.
+
+## MT5 Plus · Piloto de angulação em EURUSD M15
+
+A partir de RSI (14), histograma MACD (12, 26, 9) e ATR / close (14), a
+prévia calcula ângulo normalizado e desvio angular. A inclinação usa três
+barras e a escala, a média e as caudas são estimadas com referências
+anteriores de 100 barras. O Laboratório congela ângulos, faixas e eventos
+no relatório e permite inspecionar cada entrada nas caudas pelo candle.
+
+No Brave visível em Linux, a cópia SQLite da base habitual tinha 962 barras
+de EURUSD M15 com o mesmo hash do original. Operar desenhou os seis canais
+com marcadores. Em Analisar, o estudo foi salvo, reaberto após recarga e
+conferido com o serviço canônico. Valores e metadados dos eventos coincidiram
+com Operar em cada barra. Foram 47 eventos de RSI (25 superiores e 22
+inferiores), 27 de histograma MACD (11 e 16) e 19 de ATR / close (10 e 9).
+
+O piloto tem digest próprio para preservar a identidade dos estudos
+anteriores. A qualificação preditiva e as relações temporais entre
+indicadores ficam para um protocolo próprio. Passaram oito testes focados.
+Doctor offline com 15 OK, três avisos e zero falhas. CI da branch e o Windows físico têm validação própria.
+
 ## MT5 Plus · Carga automática e painel principal
 
 Operar, Analisar e Preset × ativos começam com carga automática. O estado
