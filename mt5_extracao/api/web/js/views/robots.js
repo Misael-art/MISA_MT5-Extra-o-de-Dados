@@ -1,23 +1,12 @@
 // Robôs (§8, §11.7): catálogo, detalhe como o painel do robô do Tk, backtest Python, reler e importar, pelos serviços de
 // mt5x robots. Iniciar, pausar, zerar e parar ficam para a F8 (executor e travas); nada aqui opera robôs ou envia ordem.
+import { equityChart } from "../result_charts.js";
 import { api, clear, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
 
 const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace(".", ","));
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
 
-function equity(points) {
-  const values = (points || []).map((p) => (typeof p === "number" ? p : p.equity ?? p[1])).filter((v) => Number.isFinite(v));
-  if (values.length < 2) return null;
-  const min = Math.min(...values), max = Math.max(...values), w = 640, hgt = 120, span = max - min || 1;
-  const d = values.map((v, i) => `${(i / (values.length - 1) * w).toFixed(1)},${(hgt - (v - min) / span * hgt).toFixed(1)}`).join(" ");
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", `0 0 ${w} ${hgt}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Curva de patrimônio do backtest");
-  svg.style.width = "100%"; svg.style.maxWidth = "640px";
-  const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-  line.setAttribute("points", d); line.setAttribute("fill", "none"); line.setAttribute("stroke", "currentColor"); line.setAttribute("stroke-width", "1.5");
-  svg.append(line);
-  return svg;
-}
+
 
 export function render(main) {
   const body = h("div");
@@ -31,6 +20,8 @@ export function render(main) {
       soonCard("Robôs em operação", "Cartões por implantação com estado, sinal de vida, posição, resultado do dia e só as ações válidas para o estado (MP-ROB-13).", "F8"),
       soonCard("Strategy Tester, bateria completa, presets e PLAY DEMO", "Backtest, replay e bateria completa (--deep) no Tester, criar preset e PLAY com as mesmas travas do MT5 Extração (MP-PAR-05). A bateria de segurança sobre o backtest gravado já está no detalhe do robô.", "F8/F9")));
   let inventory = [];
+  let equityView = null;
+  let openRequest = 0;
 
   async function importNow() {
     try {
@@ -56,16 +47,19 @@ export function render(main) {
   }
 
   function runView(run, box) {
+    equityView?.dispose(); equityView = null;
     if (!run) { clear(box, h("p", { class: "hint muted" }, "Escolha o ativo e o período e clique em \"Rodar backtest\".")); return; }
+    equityView = equityChart(run.equity);
     const m = run.metrics;
     const compare = h("div");
     clear(box, h("div", { class: "toolbar" },
       [["Operações", fmt.int(m.trades)], ["Acerto", pct(m.win_rate)], ["Profit factor", num(m.profit_factor)], ["Expectativa (R)", num(m.expectancy_r)],
         ["Resultado", pct(m.return_pct)], ["Queda máxima", pct(m.max_drawdown_pct)]].map(([k, v]) => h("span", { class: "chip" }, `${k} ${v}`))),
-      equity(run.equity),
+      equityView?.element,
       h("p", { class: "hint" }, `${run.symbol} ${run.timeframe} · ${fmt.int(run.bars)} barras · ${run.data_start.slice(0, 10)} a ${run.data_end.slice(0, 10)} · rodado em ${run.created_at.slice(0, 16)}`),
       h("ul", { class: "hint muted" }, run.notes.map((n) => h("li", {}, n))),
       run.batch_id ? h("button", { onclick: () => showCompare(run.batch_id, compare) }, "Comparar lote desta revisão") : null, compare);
+    equityView?.draw();
   }
 
   async function showCompare(batch, box) {
@@ -77,9 +71,12 @@ export function render(main) {
   }
 
   async function open(key, preset = "") {
+    const mine = ++openRequest;
+    equityView?.dispose(); equityView = null;
     clear(detail, h("p", { class: "muted" }, "Carregando robô…"));
     try {
       const r = await api(`/api/robots/${encodeURIComponent(key)}?${new URLSearchParams(preset ? { preset } : {})}`);
+      if (mine !== openRequest) return;
       const source = h("select", { "aria-label": "Valores de" }, h("option", { value: "" }, "Padrões do código"), r.presets.map((p) => h("option", { value: p, selected: p === r.preset }, `Preset ${p}`)));
       source.addEventListener("change", () => open(key, source.value));
       const runBox = h("div");
@@ -108,7 +105,7 @@ export function render(main) {
           { label: "Resultado", num: true, value: (x) => pct(x.metrics.return_pct) }, { label: "", value: (x) => h("button", { class: "link", onclick: () => runView(x, runBox) }, "Ver") }], r.runs)) : null,
         null));
       runView(r.runs[0] || null, runBox);
-    } catch (error) { clear(detail, errorBox(error)); }
+    } catch (error) { if (mine === openRequest) clear(detail, errorBox(error)); }
   }
 
   // Bateria de segurança (mt5x robots battery, sem --deep): itens estáticos e estatísticos sobre o backtest gravado.
@@ -176,8 +173,10 @@ export function render(main) {
     const fill = () => clear(tf, inventory.filter((x) => x.symbol === symbol.value && x.timeframe_name).map((x) => h("option", { value: x.timeframe_name }, x.timeframe_name)));
     symbol.addEventListener("change", fill); fill();
     const go = h("button", { class: "primary", disabled: !symbols.length, onclick: async () => {
-      go.disabled = true; clear(box, h("p", { class: "hint muted" }, `Rodando ${r.name} em ${symbol.value} (${tf.value})…`));
-      try { const res = await api(`/api/robots/${encodeURIComponent(r.key)}/backtest`, { method: "POST", body: { symbol: symbol.value, timeframe: tf.value, period: period.value } }); runView(res.run, box); load(false); }
+      const mine = openRequest;
+      go.disabled = true; equityView?.dispose(); equityView = null;
+      clear(box, h("p", { class: "hint muted" }, `Rodando ${r.name} em ${symbol.value} (${tf.value})…`));
+      try { const res = await api(`/api/robots/${encodeURIComponent(r.key)}/backtest`, { method: "POST", body: { symbol: symbol.value, timeframe: tf.value, period: period.value } }); if (mine === openRequest) { runView(res.run, box); load(false); } }
       catch (error) { clear(box, h("p", { class: "notice bad" }, `Não foi possível rodar: ${error.message}. O resultado exibido não foi atualizado.`)); }
       finally { go.disabled = false; }
     } }, "Rodar backtest");
@@ -186,4 +185,5 @@ export function render(main) {
   }
 
   api("/api/data/inventory").then((inv) => { inventory = inv.items || []; }).catch(() => {}).finally(() => load(false));
+  return () => { openRequest++; equityView?.dispose(); };
 }

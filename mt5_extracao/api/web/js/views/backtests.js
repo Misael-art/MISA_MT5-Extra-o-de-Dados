@@ -1,25 +1,14 @@
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
 // backtest" do Tk, ação Backtest do painel e mt5x robots backtest em lote) e as estratégias (mt5x strategies).
 // Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração. Nada aqui envia ordem.
+import { equityChart } from "../result_charts.js";
 import { api, card, clear, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
 
 const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace(".", ","));
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
 const STATE = { na_fila: "Na fila", executando: "Executando", concluido: "Concluído", cancelado: "Cancelado", erro: "Erro" };
 
-function equity(points) {
-  const values = (points || []).map((p) => p[1]).filter((v) => Number.isFinite(v));
-  if (values.length < 2) return null;
-  const min = Math.min(...values), max = Math.max(...values), w = 640, hgt = 120, span = max - min || 1;
-  const d = values.map((v, i) => `${(i / (values.length - 1) * w).toFixed(1)},${(hgt - (v - min) / span * hgt).toFixed(1)}`).join(" ");
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", `0 0 ${w} ${hgt}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Curva de patrimônio do backtest");
-  svg.style.width = "100%"; svg.style.maxWidth = "640px";
-  const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-  line.setAttribute("points", d); line.setAttribute("fill", "none"); line.setAttribute("stroke", "currentColor"); line.setAttribute("stroke-width", "1.5");
-  svg.append(line);
-  return svg;
-}
+
 
 function saveText(filename, text) {
   const link = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" })), download: filename });
@@ -68,6 +57,7 @@ export function render(main) {
   }
 
   // --- backtest de estratégia (mt5x backtest) ------------------------------------------------------------------
+  let equityView = null;
   function drawStrategyForm(info, options) {
     const bySymbol = {};
     for (const s of options.series) (bySymbol[s.symbol] = bySymbol[s.symbol] || []).push(s.timeframe);
@@ -102,13 +92,16 @@ export function render(main) {
     async function run() {
       go.disabled = true;
       status.textContent = "Rodando o backtest…";
+      equityView?.dispose(); equityView = null;
       clear(result);
       const params = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim().replace(",", ".")]));
       try {
         const r = await api("/api/backtests/strategy", { method: "POST", body: { strategy: strategy.value, symbol: symbol.value, timeframe: tf.value, params, date_from: from.value || null, date_to: to.value || null } });
+        if (!alive) return;
         status.textContent = `${r.view.description} em ${r.symbol} ${r.timeframe}: ${fmt.int(r.bars)} barras (${r.data_start.slice(0, 10)} a ${r.data_end.slice(0, 10)}).`;
         const exits = Object.entries(r.metrics.exit_reasons || {}).map(([k, n]) => `${k} ${n}`).join(", ");
-        clear(result, chips(r.metrics), equity(r.view.equity),
+        equityView = equityChart(r.view.equity);
+        clear(result, chips(r.metrics), equityView?.element,
           exits ? h("p", { class: "hint" }, `Saídas: ${exits}`) : null,
           h("ul", { class: "hint muted" }, r.view.notes.map((n) => h("li", {}, n))),
           h("div", { class: "toolbar" }, h("button", { onclick: () => saveText(`operacoes_${r.strategy}_${r.symbol}_${r.timeframe}.csv`, r.view.trades_csv) }, "Baixar operações (CSV)"),
@@ -120,6 +113,7 @@ export function render(main) {
             { label: "Resultado", num: true, value: (t) => num(t.pnl), cls: (t) => fmt.signClass(t.pnl) }, { label: "R", num: true, value: (t) => num(t.r_multiple) },
             { label: "Barras", num: true, value: (t) => fmt.int(t.bars) }, { label: "Motivo", value: (t) => t.exit_reason }],
             r.view.trades.slice().reverse(), { empty: "Nenhuma operação no período.", maxHeight: "420px" }));
+        equityView?.draw();
       } catch (e) { status.textContent = ""; clear(result, errorBox(e)); }
       finally { go.disabled = false; }
     }
@@ -205,5 +199,5 @@ export function render(main) {
     }
   }
 
-  return () => { alive = false; clearTimeout(timer); };
+  return () => { alive = false; clearTimeout(timer); equityView?.dispose(); };
 }

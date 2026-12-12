@@ -1534,6 +1534,16 @@ def test_dossier_matches_the_dashboard_cli_in_asset_and_robot_modes(env, tmp_pat
         {k: v for k, v in served.items() if k not in ("generated_at_utc", "snapshot_id", "integrity")}
     download = client.get(f"/api/dossier/{shown['snapshot_id']}.html", params={"download": "true"})
     assert download.text == html and 'filename="dossie_X_M5_2025-01-08T12_00.html"' in download.headers["content-disposition"]
+    plus_view = client.get(f"/api/dossier/{shown['snapshot_id']}.html", params={"plus_layout": "true"})
+    assert plus_view.status_code == 200
+    assert ".plus-chart-primary" in plus_view.text and ".plus-chart-primary" not in html
+    assert _dossier_snapshot(plus_view.text) == served
+    assert "connect-src 'none'" in plus_view.headers["content-security-policy"]
+    assert plus_view.headers["content-security-policy"] != csp
+    plus_download = client.get(f"/api/dossier/{shown['snapshot_id']}.html",
+                               params={"download": "true", "plus_layout": "true"})
+    assert plus_download.content == download.content
+
     # Modo robô: a execução gravada mais recente até o corte, como `mt5x dashboard --robot --as-of`.
     run = client.post("/api/robots/python:ema_atr/backtest", json={"symbol": "X", "timeframe": "M5", "period": "Tudo"}).json()["run"]
     later = "2099-01-01T00:00:00+00:00"

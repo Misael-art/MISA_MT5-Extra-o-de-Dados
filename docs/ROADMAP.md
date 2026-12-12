@@ -416,6 +416,8 @@ Prompts parciais mantêm seus caminhos como referências para o documento único
     BD05 observou aberturas H4/D1 reais de EURUSD e GBPUSD na MetaQuotes-Demo em março e outubro.
     O fechamento em UTC e o primeiro recebimento da barra finalizada aguardam evidência por símbolo e sessão.
     Analisar informa essa pendência para o perfil sazonal legado. [Registro BD05](dados/BD05_TEMPO.md).
+    O PR #483 estende a apresentação de Operar a Analisar e aplica os controles de curvas a
+    Preset × ativos, Performance, Calendário, Backtests e Robôs. [Escopo por tela](propostas/MT5_PLUS_ESPECIFICACAO.md#controles-de-gráfico-nas-outras-áreas-do-plus).
     O calendário dos demais períodos, outros servidores e a recuperação de minutos ambíguos seguem no pilar de Dados. As fases seguintes
     usam os donos e gates já registrados, sem fila paralela (tabela §18): F4 espera E14-CALC-01/METRIC-01; F6 e F7
     esperam Safety qualificada por modo de conta e E14-SCOPE/EXEC desde o primeiro envio em netting/exchange; F10

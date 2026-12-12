@@ -171,7 +171,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                    indicators: str = Query("", max_length=2000), source: str = Query("auto")):
         if source not in ("auto", "terminal", "base"):
             raise HTTPException(400, "Origem inválida.")
-        ids = [item for item in indicators.split(",") if item][:12]
+        ids = list(dict.fromkeys(item for item in indicators.split(",") if item))
         try:
             return ctx.chart(symbol, timeframe, count, ids, source)
         except (ValueError, LookupError) as error:
@@ -1444,9 +1444,9 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return result
 
     @app.get("/api/dossier/{snapshot_id}.html")
-    def dossier_document(snapshot_id: str, download: bool = False):
+    def dossier_document(snapshot_id: str, download: bool = False, plus_layout: bool = False):
         try:
-            html, csp, snapshot = dossier_mod.document(snapshot_id)
+            html, csp, snapshot = dossier_mod.document(snapshot_id, plus_layout=plus_layout and not download)
         except studies_mod.StudyError as error:
             return _study_error(error)
         headers = {"Content-Security-Policy": csp, "Cache-Control": "no-store"}

@@ -11,7 +11,7 @@ const MAX_ITEMS = 500;       // laboratory.annotations.MAX_ITEMS
 const TOLERANCE = 6;         // px para acertar linha ou borda
 const when = (x) => (Number.isFinite(x) ? new Date(x * DAY * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "—");
 
-export function createNotes({ chartBox }) {
+export function createNotes({ chartBox, onSeriesVisibility }) {
   const layer = h("div", { class: "notes-layer", "aria-hidden": "true" });
   chartBox.append(layer);
   chartBox.tabIndex = 0;
@@ -33,9 +33,9 @@ export function createNotes({ chartBox }) {
     h("p", { class: "hint muted" }, "Sem ferramenta ativa, clique numa anotação para selecioná-la; arraste para mover e arraste a borda de uma região para redimensionar. Só o painel de preço recebe anotações."),
     toolbar, list);
 
-  let chart = null, candles = null, times = [], study = null, owner = null, series = new Map();
+  let chart = null, candles = null, times = [], study = null, owner = null;
   let mode = null, pendingX = null, history = [], dirty = false, unsubscribe = [];
-  let priceLines = new Map(), nodes = new Map(), shown = new Map(), accent = "";   // desenho atual, por id
+  let priceLines = new Map(), nodes = new Map(), shown = new Set(), accent = "";   // desenho atual, por id
   let selected = null, drag = null, suppressClick = false;
   const cells = new Map();     // canal → célula "Desenho" na tabela de canais, atualizada a cada mudança
 
@@ -61,8 +61,18 @@ export function createNotes({ chartBox }) {
   function item(id) { return (study && study.items.find((i) => i.id === id)) || null; }
 
   // --- geometria: coordenadas locais, painel de preço e barra mais próxima --------------------------------
-  function local(event) { const box = chartBox.getBoundingClientRect(); return { px: event.clientX - box.left, py: event.clientY - box.top }; }
-  function inPrice({ px, py }) { return px >= 0 && px <= chart.timeScale().width() && py >= 0 && py <= chart.panes()[0].getHeight(); }
+  function priceCell() { return candles?.getPane().getHTMLElement()?.cells[1]; }
+  function local(event) {
+    const box = priceCell()?.getBoundingClientRect();
+    return box ? { px: event.clientX - box.left, py: event.clientY - box.top } : { px: -1, py: -1 };
+  }
+  function inPrice({ px, py }) {
+    return px >= 0 && px <= chart.timeScale().width() && py >= 0 && py <= candles.getPane().getHeight();
+  }
+  function refreshPane() {
+    const cell = priceCell();
+    if (cell && layer.parentElement !== cell) cell.append(layer);
+  }
   function barAt(px) {
     const logical = chart.timeScale().coordinateToLogical(px);
     if (logical === null || logical === undefined || !times.length) return null;
@@ -84,7 +94,7 @@ export function createNotes({ chartBox }) {
   function hitTest({ px, py }) {
     let best = null;
     const consider = (distance, id, edge = null) => { if (distance <= 1 && (!best || distance < best.d)) best = { d: distance, id, edge }; };
-    const box = chartBox.getBoundingClientRect();
+    const box = priceCell().getBoundingClientRect();
     for (const node of layer.children) {
       if (!node.classList.contains("note-text")) continue;
       const r = node.getBoundingClientRect();
@@ -110,6 +120,7 @@ export function createNotes({ chartBox }) {
   // aceita o painel de preço; a repetição exata no mesmo ponto (duplo clique) é ignorada.
   let lastClick = null;
   function onClick(event) {
+    if (event.target.closest(".chart-primary, .operate-legend-item")) return;
     if (suppressClick) { suppressClick = false; return; }
     if (!mode || !study || !chart) return;
     const p = local(event);
@@ -146,7 +157,7 @@ export function createNotes({ chartBox }) {
   // Fase de captura no quadro do gráfico: um mousedown sobre uma anotação não chega à biblioteca (não vira
   // arrasto do gráfico); fora delas, o gráfico arrasta e dá zoom como sempre.
   function onDown(event) {
-    if (event.button !== 0 || !study || !chart || mode) return;
+    if (event.button !== 0 || !study || !chart || mode || event.target.closest(".chart-primary, .operate-legend-item")) return;
     const p = local(event);
     if (!inPrice(p)) return;
     const hit = hitTest(p);
@@ -171,7 +182,7 @@ export function createNotes({ chartBox }) {
     drag.frame = 0;
     const it = item(drag.id);
     if (!it) return;
-    const pane = chart.panes()[0].getHeight();
+    const pane = candles.getPane().getHeight();
     const bar = barAt(Math.min(chart.timeScale().width(), Math.max(0, drag.last.px)));
     const price = candles.coordinateToPrice(Math.min(pane, Math.max(0, drag.last.py)));   // preso ao painel de preço
     if (bar === null || drag.startBar === null) return;
@@ -258,7 +269,7 @@ export function createNotes({ chartBox }) {
       remember(); Object.assign(it, next); changed(`${KIND[it.kind]} #${it.id} ${event.altKey ? "redimensionada" : "movida"}`);
     } else if ((key === "ArrowUp" || key === "ArrowDown") && "y" in it) {
       event.preventDefault();
-      const top = candles.coordinateToPrice(0), bottom = candles.coordinateToPrice(chart.panes()[0].getHeight());
+      const top = candles.coordinateToPrice(0), bottom = candles.coordinateToPrice(candles.getPane().getHeight());
       if (top === null || bottom === null) return;
       const step = Math.abs(top - bottom) / 100 * steps;           // 1% da escala visível (Shift: 10%)
       remember(); it.y += key === "ArrowUp" ? step : -step; changed(`${KIND[it.kind]} #${it.id} movida`);
@@ -271,7 +282,7 @@ export function createNotes({ chartBox }) {
   // preço pedem um redesenho inteiro do gráfico, e ler variável CSS depois de mexer no DOM força recálculo de estilo.
   function clearDrawing() {
     if (candles) for (const { line } of priceLines.values()) { try { candles.removePriceLine(line); } catch { /* série removida */ } }
-    priceLines = new Map(); nodes = new Map(); shown = new Map(); layer.replaceChildren();
+    priceLines = new Map(); nodes = new Map(); shown = new Set(); layer.replaceChildren();
   }
   function node(id, cls) {
     let el = nodes.get(id);
@@ -283,6 +294,7 @@ export function createNotes({ chartBox }) {
   function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
   function draw() {
     if (!study || !chart) { clearDrawing(); return; }
+    refreshPane();
     const seen = new Set();
     for (const it of study.items) {
       seen.add(it.id);
@@ -317,9 +329,10 @@ export function createNotes({ chartBox }) {
     }
     for (const [id, entry] of priceLines) if (!seen.has(id)) { candles.removePriceLine(entry.line); priceLines.delete(id); }
     for (const [id, el] of nodes) if (!seen.has(id)) { el.remove(); nodes.delete(id); }
-    for (const [id, s] of series) {
-      const visible = !study.hidden_series.includes(id) && !study.removed_series.includes(id);
-      if (shown.get(id) !== visible) { s.applyOptions({ visible }); shown.set(id, visible); }
+    const hidden = new Set([...study.hidden_series, ...study.removed_series]);
+    if (hidden.size !== shown.size || [...hidden].some((id) => !shown.has(id))) {
+      shown = hidden;
+      onSeriesVisibility(hidden);
     }
   }
 
@@ -448,9 +461,9 @@ export function createNotes({ chartBox }) {
     element,
     get dirty() { return dirty; },
     // Liga às séries desenhadas do estudo aberto; `saved` = {state, study} vindo da reabertura.
-    attach(target, { chart: c, candles: k, times: t, series: s, saved }) {
+    attach(target, { chart: c, candles: k, times: t, saved }) {
       this.detach();
-      chart = c; candles = k; times = t; series = s; owner = target; history = []; dirty = false; accent = cssVar("accent");
+      chart = c; candles = k; times = t; owner = target; history = []; dirty = false; accent = cssVar("accent");
       if (!saved || !saved.study) { study = null; enabled(false, saved ? `Anotações gravadas incompatíveis: ${saved.message}` : ""); renderList(); return; }
       load(saved.study);
       exportLink.href = `/api/studies/${encodeURIComponent(target.study_id)}/study.json?revision=${target.revision}`;
@@ -478,10 +491,14 @@ export function createNotes({ chartBox }) {
       unsubscribe = [];
       window.removeEventListener("mousemove", onMove);
       drag = null; cursor = ""; chartBox.style.cursor = "";
-      clearDrawing(); study = null; owner = null; series = new Map(); selected = null;
+      clearDrawing(); study = null; owner = null; selected = null;
       cells.clear(); renderList();
       enabled(false, reason);
     },
+    refreshSeriesVisibility() {
+      onSeriesVisibility(study ? [...study.hidden_series, ...study.removed_series] : []);
+    },
+    refreshPane,
     seriesCell,
     isHidden(id) { return Boolean(study && (study.hidden_series.includes(id) || study.removed_series.includes(id))); },
     toggleSeries,

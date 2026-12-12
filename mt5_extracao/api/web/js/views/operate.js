@@ -4,34 +4,56 @@
 import { api, card, clear, cssVar, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
 import * as ws from "../ws.js";
 import { orderColumns, positionColumns } from "./overview.js";
+import { indicatorPane, realVolumeStatus } from "./operate_visual.js";
+import { createIndicatorChart, legendText } from "./indicator_chart.js";
+import { createIndicatorPicker } from "./indicator_picker.js";
+import { chartColors, chartOptions, fullscreenButton } from "../chart_frame.js";
 
-const COLORS = ["series0", "series1", "series2", "accent", "warn", "good"];
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
 const TF_KEYS = { 1: "M1", 5: "M5", 15: "M15", 30: "M30", 60: "H1", 240: "H4", D: "D1", W: "W1", M: "MN1", MN: "MN1" };
 const CHART_TYPES = [["velas", "Velas"], ["barras", "Barras"], ["linha", "Linha"]];
 
 export function render(main, { store }) {
-  const chartBox = h("div", { class: "chart-box", role: "img", "aria-label": "Gráfico de preço" });
+  const chartBox = h("div", { class: "chart-box", role: "region", "aria-label": "Gráfico de preço e indicadores" });
   const meta = h("p", { class: "chart-meta", role: "status" });
   const symbol = h("select", { "aria-label": "Ativo" });
   const timeframe = h("select", { "aria-label": "Timeframe" });
-  const count = h("input", { type: "number", min: "50", max: "5000", step: "50", value: localStorage.getItem("mt5p.count") || "1000", "aria-label": "Quantidade de candles", style: "width:90px" });
+  const count = h("input", { type: "number", min: "10", max: "5000", required: true, value: localStorage.getItem("mt5p.count") || "1000", "aria-label": "Quantidade de candles", style: "width:90px" });
   const source = h("select", { "aria-label": "Origem das barras" }, h("option", { value: "auto" }, "Origem: automática"), h("option", { value: "terminal" }, "Terminal"), h("option", { value: "base" }, "Base"));
-  const indicatorList = h("div", { class: "ind-list" });
+  const indicatorList = h("div", { class: "ind-list operate-indicator-list", "aria-label": "Indicadores por escala" });
   const positionsBox = h("div");
   const ordersBox = h("div");
-  const load = h("button", { class: "primary", onclick: () => draw() }, "Carregar");
+  const load = h("button", { class: "primary", disabled: true, onclick: () => draw(selected) }, "Carregar");
+  const auto = h("input", { type: "checkbox", disabled: true, checked: localStorage.getItem("mt5p.indicatorsAuto") !== "false" });
+  const all = h("input", { type: "checkbox", disabled: true });
+  const grouped = h("input", { type: "checkbox", checked: localStorage.getItem("mt5p.indicatorsGrouped") !== "false" });
+  const selection = h("p", { class: "hint muted operate-selection" });
+  const volumeNote = h("p", { class: "hint muted operate-volume-note", hidden: true, role: "status" });
+  const indicatorStates = h("ul", { class: "operate-indicator-states" });
+  const stateDetails = h("details", { hidden: true }, h("summary", {}, "Estado dos indicadores"), indicatorStates);
   const chartType = h("select", { "aria-label": "Tipo de gráfico" }, CHART_TYPES.map(([v, l]) => h("option", { value: v }, l)));
   chartType.value = localStorage.getItem("mt5p.chartType") || "velas";
-  const capture = h("button", { onclick: () => screenshot() }, "Captura (PNG)");
+  const capture = h("button", { onclick: () => screenshot(), disabled: true }, "Captura (PNG)");
+  const fullscreen = fullscreenButton({ onChange: () => endRuler(),
+    onError: (message) => { meta.textContent = message; } });
+  const paneJump = h("select");
+  const jumpControl = h("label", { class: "operate-pane-jump", hidden: true }, "Ir para painel", paneJump);
+  const chartHeader = h("div", { class: "toolbar operate-chart-header" },
+    symbol, timeframe, count, source, chartType, capture, fullscreen.element, jumpControl);
+  chartBox.title = "No gráfico: digite o TF + Enter (5, 15, 60, D…). Botão do meio mede. Esc sai.";
+  const chartScroll = h("div", { class: "operate-chart-scroll", tabindex: 0, "aria-label": "Área rolável dos painéis do gráfico" }, chartBox);
+  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, meta);
+  fullscreen.attach(chartFrame);
   const historyBox = h("div");
   clear(main, viewHeader("Operar", "Gráfico em leitura com barras do terminal ou da base e indicadores calculados pelo registro Python. A boleta e a negociação pelo gráfico chegam com o executor MQL5 (F6/F7)."),
-    h("div", { class: "toolbar" }, symbol, timeframe, count, source, chartType, load, capture,
-      h("span", { class: "hint" }, "Com o gráfico em foco: dígitos + Enter trocam o TF (5, 15, 60, D…); botão do meio mede; Esc sai.")),
     h("div", { class: "chart-layout" },
-      h("div", {}, chartBox, meta),
+      chartFrame,
       h("div", { class: "grid" },
-        card("Indicadores", h("p", { class: "hint muted" }, "Lista do registro de indicadores (manifesto). CCI fica bloqueado até IND-CCI-01."), indicatorList),
+        card("Indicadores",
+          h("div", { class: "toolbar operate-indicator-controls" }, load, h("label", {}, auto, "Carregar automaticamente")),
+          h("div", { class: "operate-indicator-controls" },
+            h("label", {}, all, "Carregar todos"), h("label", {}, grouped, "Plotar agrupado")),
+          selection, volumeNote, indicatorList, stateDetails),
         soonCard("Boleta", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. Nenhum botão de ordem existe nesta prévia.", "F6"))),
     h("div", { class: "grid two section" }, card("Posições abertas", positionsBox), card("Ordens pendentes", ordersBox)),
     h("section", { class: "card section" }, h("h2", {}, "Histórico do dia"),
@@ -50,25 +72,22 @@ export function render(main, { store }) {
 
   let chart = null;
   let candles = null;
-  let studies = [];
+  let indicatorChart = null;
   let catalog = null;
-  let request = 0;              // cada consulta tem um número; resposta de consulta antiga é descartada
+  let plottable = [];
+  const indicatorPicker = createIndicatorPicker(indicatorList, { idPrefix: "operate-indicators", selectIndicators });
+  const styleOrder = new Map();
+  let request = 0;
   let inFlight = null;
+  let autoTimer = 0;
+  let disposed = false;
+  let loaded = null;
+  let loadedContext = "";
+  let priceMeta = "";
   const selected = new Set(JSON.parse(localStorage.getItem("mt5p.indicators") || "[]"));
+  let applied = new Set();
   const chartMsg = h("div", { class: "empty chart-msg", hidden: true });
   chartBox.append(chartMsg);
-
-  function colors() {
-    return { bg: cssVar("surface"), ink: cssVar("ink2"), grid: cssVar("grid"), border: cssVar("border"), up: cssVar("up"), down: cssVar("down") };
-  }
-
-  function chartOptions(c) {
-    return {
-      layout: { background: { color: c.bg }, textColor: c.ink, fontFamily: getComputedStyle(document.body).fontFamily, attributionLogo: true, panes: { separatorColor: c.border, separatorHoverColor: c.grid } },
-      grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
-      rightPriceScale: { borderColor: c.border }, timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false },
-    };
-  }
 
   function candleColors(c) {
     return { upColor: c.up, downColor: c.down, borderUpColor: c.up, borderDownColor: c.down, wickUpColor: c.up, wickDownColor: c.down };
@@ -79,26 +98,27 @@ export function render(main, { store }) {
   let decimals = 2;
   function makeMain() {
     const L = window.LightweightCharts;
-    const c = colors();
-    if (candles) chart.removeSeries(candles);
-    candles = chartType.value === "linha" ? chart.addSeries(L.LineSeries, { color: c.ink, lineWidth: 1.5, priceLineVisible: true }, 0)
-      : chart.addSeries(chartType.value === "barras" ? L.BarSeries : L.CandlestickSeries,
-        chartType.value === "barras" ? { upColor: c.up, downColor: c.down, thinBars: false } : candleColors(c), 0);
+    const c = chartColors();
+    const previous = candles;
+    const mode = chartType.value || "velas";
+    const type = { linha: L.LineSeries, barras: L.BarSeries, velas: L.CandlestickSeries }[mode];
+    const options = mode === "linha" ? { color: c.ink, lineWidth: 1.5 } : { ...candleColors(c), thinBars: false };
+    candles = chart.addSeries(type, { ...options, priceScaleId: "right" }, previous?.getPane().paneIndex() ?? 0);
+    if (previous) chart.removeSeries(previous);
+    candles.setSeriesOrder(0);
+    updatePrice();
+  }
+  function updatePrice() {
     candles.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove: 1 / 10 ** decimals } });
     candles.setData(chartType.value === "linha" ? bars.map(({ time, close }) => ({ time, value: close }))
       : bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
   }
   function ensureChart() {
     if (chart) return;
-    const c = colors();
+    const c = chartColors();
     chart = window.LightweightCharts.createChart(chartBox, { autoSize: true, crosshair: { mode: 0 }, ...chartOptions(c) });
     makeMain();
-  }
-
-  function clearStudies() {
-    for (const series of studies) chart.removeSeries(series);
-    studies = [];
-    while (chart.panes().length > 1) chart.removePane(chart.panes().length - 1);
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout: endRuler });
   }
 
   function showMessage(text) {
@@ -106,67 +126,155 @@ export function render(main, { store }) {
     chartMsg.hidden = !text;
   }
 
-  async function draw() {
-    if (!symbol.value) return;
+  function selectionStatus() {
+    all.checked = plottable.length > 0 && selected.size === plottable.length;
+    all.indeterminate = selected.size > 0 && !all.checked;
+    indicatorPicker.update(selected);
+    const real = loaded?.indicators.find(({ id }) => id === "volume.real");
+    const note = real ? realVolumeStatus(real) : "";
+    volumeNote.textContent = note;
+    volumeNote.hidden = !note;
+    const shown = loaded?.indicators.filter((ind) => ind.points.length && !(ind === real && note)).length || 0;
+    const missing = (loaded?.indicators.length || 0) - shown;
+    const pending = !auto.checked && (selected.size !== applied.size || [...selected].some((id) => !applied.has(id)));
+    selection.textContent = `${selected.size} selecionados · ${shown} no gráfico${missing ? ` · ${missing} sem valores` : ""}${pending ? " · use Carregar" : ""}`;
+  }
+
+  function scheduleAuto() {
+    clearTimeout(autoTimer);
+    // Invalida já na seleção para uma resposta antiga não aparecer durante a espera.
+    request++;
+    inFlight?.abort();
+    inFlight = null;
+    autoTimer = setTimeout(() => draw(selected), 120);
+    meta.textContent = "Carregando…";
+  }
+
+  async function draw(indicators = auto.checked ? selected : applied) {
+    clearTimeout(autoTimer);
+    autoTimer = 0;
+    if (!symbol.value || !count.reportValidity()) { meta.textContent = priceMeta; return; }
+    applied = new Set(plottable.filter(({ id }) => indicators.has(id)).map(({ id }) => id));
+    selectionStatus();
     localStorage.setItem("mt5p.symbol", symbol.value); localStorage.setItem("mt5p.tf", timeframe.value); localStorage.setItem("mt5p.count", count.value);
-    localStorage.setItem("mt5p.indicators", JSON.stringify([...selected]));
+    localStorage.setItem("mt5p.indicators", JSON.stringify([...applied]));
     const mine = ++request;
     if (inFlight) inFlight.abort();
     inFlight = new AbortController();
     meta.textContent = "Carregando…";
     try {
-      const params = new URLSearchParams({ symbol: symbol.value, timeframe: timeframe.value, count: count.value, source: source.value, indicators: [...selected].join(",") });
+      const context = JSON.stringify([symbol.value, timeframe.value, count.value, source.value]);
+      const params = new URLSearchParams({ symbol: symbol.value, timeframe: timeframe.value, count: count.value, source: source.value, indicators: [...applied].join(",") });
       const data = await api(`/api/chart/bars?${params}`, { signal: inFlight.signal });
       if (mine !== request) return;                       // chegou depois de uma seleção nova
       ensureChart();
       showMessage("");
-      const L = window.LightweightCharts;
+      const range = loadedContext === context && loaded?.source === data.source ? chart.timeScale().getVisibleLogicalRange() : null;
       // Casas decimais só para exibir o preço como veio (nenhum valor é recalculado).
       decimals = Math.min(6, Math.max(0, ...data.bars.slice(-50).map((b) => (String(b.close).split(".")[1] || "").length)));
       bars = data.bars;
-      makeMain();
-      clearStudies();
-      let pane = 0;
-      data.indicators.forEach((ind, i) => {
-        const color = cssVar(COLORS[i % COLORS.length]);
-        const paneIndex = ind.plot === "overlay" ? 0 : ++pane;
-        const series = chart.addSeries(L.LineSeries, { color, lineWidth: 1.5, title: ind.label, priceLineVisible: false, lastValueVisible: true }, paneIndex);
-        series.setData(ind.points);
-        studies.push(series);
-      });
-      chart.timeScale().fitContent();
+      endRuler();
+      updatePrice();
+      indicatorChart.draw(data.indicators, bars, grouped.checked, decimals, styleOrder);
+      if (range) chart.timeScale().setVisibleLogicalRange(range);
+      else { chart.timeScale().fitContent(); chartScroll.scrollTop = 0; }
+      loaded = data;
+      loadedContext = context;
+      capture.disabled = !bars.length;
+      selectionStatus();
       const notes = data.indicators.map((ind) => {
         const states = Object.entries(ind.states).map(([k, v]) => `${k} ${v}`).join(", ");
         return `${ind.label} (v${ind.algorithm_version || "?"}: ${states}${ind.dropped_by_shift ? `; ${ind.dropped_by_shift} valor(es) além da última barra não desenhado(s)` : ""})`;
       });
-      meta.textContent = `${data.symbol} · ${data.timeframe} · ${data.bars.length} barras · origem: ${data.source} · relógio do eixo: ${data.clock}` + (notes.length ? ` · ${notes.join(" · ")}` : "");
+      clear(indicatorStates, notes.map((note) => h("li", {}, note)));
+      stateDetails.hidden = notes.length === 0;
+      meta.textContent = priceMeta = `${data.symbol} · ${data.timeframe} · ${data.bars.length} barras · origem: ${data.source} · relógio do eixo: ${data.clock}`;
       chartBox.dataset.request = String(mine);
       chartBox.dataset.loaded = `${data.symbol}|${data.timeframe}`;
     } catch (error) {
       if (mine !== request || error.name === "AbortError") return;
-      if (chart) { bars = []; candles.setData([]); clearStudies(); }
+      if (chart) { bars = []; candles.setData([]); indicatorChart.reset(); }
+      loaded = null;
+      capture.disabled = true;
+      stateDetails.hidden = true;
+      chartBox.style.removeProperty("--operate-chart-height");
+      chartBox.style.removeProperty("--operate-full-height");
+      selectionStatus();
       delete chartBox.dataset.loaded;
-      meta.textContent = "";
+      meta.textContent = priceMeta = "";
       showMessage(error.message);
     } finally {
       if (mine === request) inFlight = null;
     }
   }
 
-  function renderIndicators() {
-    clear(indicatorList, catalog.indicators.map((ind) => {
-      const box = h("input", { type: "checkbox", disabled: !ind.plot, checked: selected.has(ind.id), onchange: (e) => { if (e.target.checked) selected.add(ind.id); else selected.delete(ind.id); } });
-      return h("label", { class: ind.plot ? "" : "off", title: ind.plot ? `${ind.id} · ${ind.unit} · ${ind.plot === "overlay" ? "sobre o preço" : "painel inferior"}` : ind.reason },
-        box, ind.label, ind.plot ? null : h("span", { class: "badge soon" }, ind.blocked ? "bloqueado" : "F5"));
-    }));
+  function selectIndicators(ids, checked) {
+    for (const id of ids) {
+      if (checked) selected.add(id);
+      else selected.delete(id);
+    }
+    selectionStatus();
+    if (auto.checked) scheduleAuto();
   }
 
+  auto.addEventListener("change", () => {
+    localStorage.setItem("mt5p.indicatorsAuto", String(auto.checked));
+    load.disabled = auto.checked || !symbol.value;
+    selectionStatus();
+    if (auto.checked) draw(selected);
+    else if (autoTimer) {
+      clearTimeout(autoTimer);
+      autoTimer = 0;
+      meta.textContent = priceMeta;
+    }
+  });
+  all.addEventListener("change", () => {
+    selected.clear();
+    if (all.checked) for (const { id } of plottable) selected.add(id);
+    selectionStatus();
+    draw(selected);
+  });
+  grouped.addEventListener("change", () => {
+    localStorage.setItem("mt5p.indicatorsGrouped", String(grouped.checked));
+    if (loaded) {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      endRuler();
+      indicatorChart.draw(loaded.indicators, bars, grouped.checked, decimals, styleOrder);
+      chartScroll.scrollTop = 0;
+      if (range) chart.timeScale().setVisibleLogicalRange(range);
+    }
+  });
   chartType.addEventListener("change", () => { localStorage.setItem("mt5p.chartType", chartType.value); if (chart) makeMain(); });
+  count.addEventListener("change", () => draw());
 
   // --- captura ---------------------------------------------------------------------------------------------
   function screenshot() {
-    if (!chart || !bars.length) return;
-    const link = h("a", { href: chart.takeScreenshot().toDataURL("image/png"), download: `grafico_${symbol.value}_${timeframe.value}.png`.replace(/[^A-Za-z0-9._-]+/g, "_") });
+    if (!loaded || !bars.length) return;
+    const image = chart.takeScreenshot(true);
+    const ctx = image.getContext("2d");
+    const origin = chartBox.getBoundingClientRect();
+    const surface = cssVar("surface"), ink = cssVar("ink");
+    ctx.save();
+    ctx.scale(image.width / chartBox.clientWidth, image.height / chartBox.clientHeight);
+    ctx.font = `11px ${getComputedStyle(chartBox).fontFamily}`;
+    ctx.textBaseline = "middle";
+    for (const label of chartBox.querySelectorAll(".operate-pane-legend-individual, .operate-pane-title, .operate-legend-item")) {
+      const { left, top, width, height } = label.getBoundingClientRect();
+      const x = left - origin.left - chartBox.clientLeft, y = top - origin.top - chartBox.clientTop;
+      const header = label.classList.contains("operate-pane-legend-individual");
+      ctx.fillStyle = header ? getComputedStyle(label).backgroundColor : surface;
+      ctx.fillRect(x, y, width, height);
+      if (header) continue;
+      ctx.fillStyle = ink;
+      if (label.classList.contains("operate-pane-title")) {
+        ctx.fillText(label.textContent, x + 4, y + height / 2);
+      } else {
+        ctx.drawImage(label.firstElementChild, x + 4, y + (height - 10) / 2, 18, 10);
+        ctx.fillText(legendText(label), x + 25, y + height / 2, Math.max(1, width - 25));
+      }
+    }
+    ctx.restore();
+    const link = h("a", { href: image.toDataURL("image/png"), download: `grafico_${loaded.symbol}_${loaded.timeframe}.png`.replace(/[^A-Za-z0-9._-]+/g, "_") });
     document.body.append(link); link.click(); link.remove();
   }
 
@@ -176,7 +284,7 @@ export function render(main, { store }) {
   const point = () => 1 / 10 ** decimals;
   function endRuler() { measuring = null; ruler.hidden = true; clear(rulerLine); }
   chartBox.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest(".operate-legend-item, .chart-primary")) return;
     if (e.key === "Escape") { typed = ""; keyHint.hidden = true; endRuler(); return; }
     if (e.key === "Enter" && typed) {
       const tf = TF_KEYS[typed];
@@ -196,9 +304,11 @@ export function render(main, { store }) {
     }
   });
   const at = (e) => {
+    const pane = candles?.getPane().getHTMLElement()?.cells[1]?.getBoundingClientRect();
+    if (!pane || e.clientX < pane.left || e.clientX > pane.right || e.clientY < pane.top || e.clientY > pane.bottom) return null;
     const box = chartBox.getBoundingClientRect();
     const x = e.clientX - box.left, y = e.clientY - box.top;
-    return { x, y, price: candles ? candles.coordinateToPrice(y) : null, logical: chart ? chart.timeScale().coordinateToLogical(x) : null };
+    return { x, y, price: candles.coordinateToPrice(e.clientY - pane.top), logical: chart.timeScale().coordinateToLogical(e.clientX - pane.left) };
   };
   chartBox.addEventListener("mousedown", (e) => {
     if (e.button !== 1 || !chart || !bars.length) return;
@@ -210,7 +320,7 @@ export function render(main, { store }) {
   chartBox.addEventListener("mousemove", (e) => {
     if (!measuring) return;
     const now = at(e);
-    if (measuring.price === null || now.price === null) return;
+    if (!now || measuring.price === null || now.price === null) return;
     const delta = now.price - measuring.price;
     const pct = measuring.price ? (delta / measuring.price) * 100 : null;
     const nBars = measuring.logical === null || now.logical === null ? null : Math.round(now.logical - measuring.logical);
@@ -254,8 +364,19 @@ export function render(main, { store }) {
   loadHistory();
 
   api("/api/chart/catalog").then((data) => {
+    if (disposed) return;
     catalog = data;
-    for (const id of [...selected]) if (!data.indicators.find((i) => i.id === id && i.plot)) selected.delete(id);
+    plottable = data.indicators.filter((ind) => ind.plot);
+    const shown = new Set(plottable.map(({ id }) => id));
+    const orders = new Map();
+    for (const ind of plottable) {
+      const [key] = indicatorPane(ind, true, shown);
+      const order = orders.get(key) || 0;
+      styleOrder.set(ind.id, order);
+      orders.set(key, order + 1);
+    }
+    const availableIds = new Set(plottable.map(({ id }) => id));
+    for (const id of selected) if (!availableIds.has(id)) selected.delete(id);
     const names = new Set([...data.symbols.map((s) => s.name), ...data.base_series.map((s) => s.symbol)]);
     clear(symbol, names.size ? [...names].map((name) => h("option", { value: name }, name)) : h("option", { value: "" }, "Sem ativos na base nem no terminal"));
     clear(timeframe, data.timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
@@ -275,17 +396,21 @@ export function render(main, { store }) {
     timeframe.addEventListener("change", () => draw());
     fitBase();
     symbol.title = `Lista vinda de: ${data.symbols_source}`;
-    renderIndicators();
-    if (symbol.value) draw();
+    indicatorPicker.render(catalog.indicators);
+    auto.disabled = !symbol.value || !plottable.length;
+    all.disabled = auto.disabled;
+    load.disabled = auto.checked || auto.disabled;
+    selectionStatus();
+    if (symbol.value) draw(selected);
     else showMessage("Sem ativos: conecte o terminal ou extraia dados no MT5 Extração.");
-  }).catch((error) => main.prepend(errorBox(error)));
+  }).catch((error) => { if (!disposed) main.prepend(errorBox(error)); });
 
   const onTheme = () => {
     if (!chart) return;
-    const c = colors();
+    const c = chartColors();
     chart.applyOptions(chartOptions(c));
-    makeMain();
-    studies.forEach((series, i) => series.applyOptions({ color: cssVar(COLORS[i % COLORS.length]) }));
+    candles.applyOptions(chartType.value === "linha" ? { color: c.ink } : candleColors(c));
+    indicatorChart.theme();
   };
   document.addEventListener("mt5p:theme", onTheme);
   const offPositions = ws.subscribe("positions:principal", (m) => {
@@ -297,5 +422,16 @@ export function render(main, { store }) {
     if (m.type !== "state") return;
     clear(ordersBox, m.data.available ? table(orderColumns(), m.data.items, { empty: "Nenhuma ordem pendente." }) : h("p", { class: "muted" }, "Indisponível: terminal sem conexão."));
   });
-  return () => { request += 1; if (inFlight) inFlight.abort(); document.removeEventListener("mt5p:theme", onTheme); offPositions(); offOrders(); if (chart) chart.remove(); };
+  return () => {
+    disposed = true;
+    request++;
+    inFlight?.abort();
+    clearTimeout(autoTimer);
+    indicatorChart?.dispose();
+    document.removeEventListener("mt5p:theme", onTheme);
+    fullscreen.dispose();
+    offPositions();
+    offOrders();
+    chart?.remove();
+  };
 }

@@ -1,5 +1,125 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Carga automática e painel principal
+
+Operar, Analisar e Preset × ativos começam com carga automática. O estado
+manual escolhido pelo usuário é lembrado. A abertura de uma prévia ou curva
+gravada continua separada do cálculo explícito do estudo ou do backtest.
+
+Operar e Analisar começam com o painel de preço ampliado. O seletor à esquerda
+promove outro painel e move o anterior para baixo, na instância já desenhada.
+A régua e as anotações continuam no preço mesmo quando ele fica abaixo.
+Em Preset × ativos e Performance por robô, a escolha aparece com curvas em
+painéis separados. Performance alterna também acumulado e diário no topo.
+O Dossiê aplica a seleção à visualização aberta pelo Plus. O HTML portátil
+para download conserva o conteúdo e a identidade da fotografia original.
+
+No Brave visível sobre SQLite isolado, sete rotas abriram com seus gráficos.
+O painel de preço voltou ao topo em Operar e Analisar. Foram confirmadas a
+troca e a altura do painel em Preset × ativos, o acumulado e o diário em
+Performance, a anotação no painel de preço deslocado, a captura PNG e a tela
+cheia. Para o Dossiê, os testes locais cobriram a promoção, a integridade da
+fotografia e a igualdade do download. Passaram 10 testes focados. Doctor
+offline: 15 OK, três avisos e zero falhas.
+
+## MT5 Plus · Visualização dos gráficos em todas as áreas, 12/12/2026
+
+O [PR #483](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/483)
+compartilha seleção por escala, renderização e tela cheia entre Operar e
+Laboratório → Analisar. A prévia pode carregar indicadores automaticamente
+ou sob demanda, na abertura do relógio da base. O resultado canônico usa
+fechamento UTC e seus canais congelados. O agrupamento conserva os eixos
+independentes e a visibilidade das anotações por revisão. Fatos armazenados,
+pulsos vinculados e estratégias continuam com as próprias unidades e semântica.
+
+Preset × ativos oferece auto-carregamento da comparação gravada e seleção local
+de curvas, em um eixo percentual ou em painéis. Performance por robô reusa o
+mesmo controle de comparação. Performance diária e acumulada, Calendário,
+Backtests e Robôs compartilham o visual, o tema e a tela cheia. O eixo de
+patrimônio de Backtests e Robôs acompanha a ordem dos pontos gravados.
+
+Validação em Brave visível sobre SQLite isolado no Linux. Foram exercitados
+Operar com 41 séries e volume real zerado, Analisar com carga manual e
+automática, resposta antiga descartada, mudança de eixos, estudo salvo
+e reproduzido pelo serviço canônico e ocultação preservada. Também abriram em
+tela cheia as curvas de EURUSD/GBPUSD da mesma revisão, os recortes de
+Performance e Calendário e o patrimônio de Backtests e Robôs. Doctor offline:
+15 OK, três avisos e zero falhas. Passaram 46 testes focados. CI e Windows
+físico têm validação própria.
+
+## MT5 Plus · Indicadores e tela cheia em Operar, 12/12/2026
+
+**Operar → Indicadores** reúne Carregar, Carregar automaticamente, Carregar todos
+e Plotar agrupado. A carga usa o catálogo plotável e os valores do registro
+canônico. O gráfico preserva as sobreposições no preço, divide eixos entre
+unidades compatíveis e usa eixos independentes para RSI e MACD no mesmo painel.
+As legendas mostram o último valor disponível. O botão Tela cheia preserva a
+instância do gráfico e permite rolar os painéis.
+
+A revisão visual mantém os seis agrupamentos de preço, momentum, inclinação,
+amplitude, volatilidade relativa e posição no canal. O desenho acrescenta
+degraus e faixas, histograma do MACD por polaridade e aceleração, guias de
+RSI, compressão Bollinger × Keltner, marcadores fora dos limites e foco da
+legenda. O efeito de inclinação usa a série RSI slope (3) do catálogo e conserva
+seus pontos. A mudança visual no ATR usa as 20 observações anteriores, sem
+modificar os valores calculados pelo registro.
+
+O agrupamento padrão combina as famílias do catálogo por unidade e concentra o
+conjunto em dez painéis com indicadores. O desenho reforça linhas de zero,
+separadores e zonas extremas. Os distintivos do eixo mostram uma série por
+escala e acompanham o foco. Volume real com zeros em todo o recorte é explicado
+no cartão de Indicadores e não abre painel.
+O Brave visível confirmou 41 séries e dez painéis em EURUSD M15 com volume
+real zerado, além de 42 séries em GBPUSD M15 com volume real informado e zeros
+intercalados. Os dois volumes dividiram o painel por eixos. A QA usou SQLite
+isolado, 1.000 barras por série, captura PNG, foco, tela cheia e largura de
+1.100 px. Passaram 43 testes focados. Doctor offline teve zero falhas.
+
+Na visão sem agrupamento, os painéis individuais apresentam faixa de cabeçalho
+com nome, unidade e janela do Donchian. A referência anterior isolada tem
+traço mais grosso, cor própria e opacidade plena. **Ir para painel** leva
+direto à série em Operar, inclusive em tela cheia.
+O Brave visível conferiu 32 painéis individuais e o painel de preço com
+EURUSD M15 na base de teste. O salto até largura e distância do Donchian
+funcionou na janela normal e em tela cheia. O fluxo agrupado voltou aos
+dez painéis, e 43 testes focados passaram.
+
+O cartão Indicadores reúne as séries somente quando compartilham o eixo do
+gráfico agrupado. RSI e MACD permanecem seleções distintas, assim como volumes
+real e de ticks. Cada grupo mostra a seleção parcial e pode ser selecionado
+de uma vez. Os indisponíveis ficam em uma seção própria do cartão.
+No Brave visível, o MACD abriu por teclado e mostrou os três canais da mesma
+escala. Marcar dois canais exibiu 2/3 e o estado parcial. Em modo manual a
+seleção aguardou Carregar. Em modo automático, selecionar o grupo chamou
+a API uma vez. A QA usou SQLite isolado. Passaram 43 testes focados.
+
+A revisão por indicador de Operar está na especificação. O volume de ticks usa
+a direção do candle de mesmo horário e a contagem continua em ticks. RSI e
+posição no canal marcam a entrada nos extremos. As distâncias do Donchian
+anterior marcam a primeira passagem pelo limite, e a segunda diferença do
+AO tem barras estreitas ao lado do histograma agrupado.
+O Brave visível exibiu os 42 indicadores com GBPUSD M15 em uma base SQLite
+isolada. Em EURUSD M15, a inspeção do canvas confirmou as três cores do
+volume de ticks nos temas escuro e claro. Passaram 43 testes focados.
+
+Na revisão visual passaram 43 testes focados, incluindo os quatro estados
+do histograma, os limites de escala e a interpolação de cruzamentos.
+O navegador usou EURUSD M15 sintético com 1.000 barras para conferir os
+seis painéis, o foco da legenda, a captura PNG e o conjunto completo.
+
+A base SQLite isolada de QA foi aberta pelo launcher do Plus no Brave visível
+em Linux. Na série de 1.000 barras, os 42 indicadores plotáveis tiveram valores.
+O modo agrupado distribuiu as séries em 16 painéis com indicadores. A QA conferiu
+carga manual, automática e completa, seleção removida, resposta atrasada,
+eixos independentes, captura PNG, tela cheia, recarga e viewport de 1.100 px.
+Passaram 42 testes focados da API, capacidades e launcher. Doctor offline
+teve 15 OK, três avisos e zero falhas. A base habitual fica fora desse ensaio.
+
+O [PR #483](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/483) fica
+sobre a qualidade por bloco do [PR #482](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/482).
+Para retomar MP-DAT-02, o próximo recorte continua sendo avaliar o fallback M1
+com proveniência explícita e evidência de calendário e cobertura.
+
 ## MT5 Plus · Qualidade da extração por bloco, 12/12/2026
 
 MP-DAT-02 expõe os horários duplicados recebidos da origem em **Dados → Qualidade** e

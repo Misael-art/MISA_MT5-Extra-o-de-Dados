@@ -2638,6 +2638,140 @@ uma conta QA-Demo com operações de ontem e de hoje, terminal ausente, Brave he
 
 Com preços sintéticos de 6 casas, a régua conta pontos de 0,000001; com dados do terminal, as casas são as do ativo.
 
+Em **Indicadores**, **Carregar** aplica a seleção. **Carregar automaticamente** aplica as mudanças da lista e
+desabilita o botão manual. **Carregar todos** aplica o catálogo plotável e pode limpar a seleção. Séries sem
+valores ficam identificadas em **Estado dos indicadores**. O cálculo continua no registro Python.
+
+**Plotar agrupado** mantém as sobreposições (como as médias do Alligator) no preço. Indicadores comparáveis
+dividem o mesmo eixo. RSI e MACD podem ocupar o mesmo painel, com o RSI à esquerda em 0–100 e o MACD à direita
+em unidades de preço. As legendas identificam a linha ou o histograma e seu último valor disponível.
+**Tela cheia** amplia a área rolável dos painéis e mantém o gráfico atual.
+
+Nos seis grupos de preço, momentum, inclinação, amplitude, volatilidade relativa e
+posição no canal, a forma distingue séries com funções diferentes. Donchian usa
+degraus, faixa translúcida na janela atual e menor opacidade na anterior. O MACD
+mostra histograma centrado em zero. RSI e MACD usam cores próprias nos eixos.
+A inclinação, a compressão Bollinger × Keltner e os limites do RSI têm mudanças
+de cor no cruzamento desenhado. A cor de amplitude do ATR compara o valor com a
+média das 20 barras válidas consecutivas anteriores. Focar uma etiqueta da
+legenda destaca a série e atenua as outras do painel.
+
+O agrupamento é o padrão de uma sessão nova e pode ser desligado. Larguras e
+distâncias dos canais dividem o eixo em unidades de preço. As larguras relativas
+e a posição no canal usam escalas próprias. O MACD clássico conserva suas três
+séries em unidades de preço e o MACD por ATR usa o painel normalizado. Retornos
+de 1, 5 e 20 barras dividem um eixo. Em painéis com duas unidades, cada unidade
+tem seu próprio eixo.
+
+O distintivo colorido do eixo mostra a série de referência e acompanha o foco
+da legenda. O zero se destaca no grid e as faixas de RSI e posição identificam
+os extremos. A referência anterior do Donchian usa traço interrompido com 56%
+de opacidade. O volume real sem amostras ou composto apenas de zeros no recorte
+fica indicado no cartão de indicadores. Zeros numa série com volume informado
+continuam no gráfico.
+
+Sem agrupamento, cada indicador de painel inferior tem cabeçalho com nome e
+unidade em uma faixa reservada acima do desenho. Donchian identifica a janela
+atual ou anterior no cabeçalho e reforça o contraste da referência anterior
+quando ela tem o próprio painel. O controle **Ir para painel** funciona no
+gráfico normal e em tela cheia.
+
+O cartão **Indicadores** organiza a seleção pela escala em que o gráfico
+agrupado desenha cada série. Eixos independentes aparecem em subconjuntos
+distintos, mesmo quando compartilham o painel. A caixa de cada subconjunto
+seleciona somente suas séries e indica seleção parcial. A seleção por escala
+funciona também no modo sem agrupamento, com o carregamento manual ou
+automático já escolhido na janela.
+
+##### Revisão visual por indicador em Operar
+
+O recorte abaixo cobre os 42 indicadores plotáveis do catálogo. O volume de
+ticks continua sendo uma contagem. A cor usa a abertura e o fechamento do
+candle de mesmo horário. Os marcadores de distância, posição e RSI assinalam
+entradas em zonas e exigem duas amostras consecutivas.
+
+| Indicador | Tratamento visual |
+| --- | --- |
+| RSI (14) | Escala 0–100, zonas de 30 e 70 e ponto na entrada em cada extremo. |
+| RSI slope (3) | Área bicolor centrada no zero, com mudança de cor no cruzamento. |
+| ATR (14) | Linha âmbar e preenchimento leve, com destaque acima da média móvel visual de referência. |
+| ATR / close (14) | Faixa âmbar de base em fração do preço. |
+| Bollinger width (20, 2) | Linha sólida em fração e faixa de compressão quando fica abaixo de Keltner. |
+| Bollinger position (20, 2) | Linha sólida na referência 0–1 e ponto de entrada fora da faixa. |
+| Keltner width (20, 1.5) | Linha intercalada em fração com a mesma faixa de comparação. |
+| Keltner position (20, 1.5) | Linha intercalada na referência 0–1 e ponto de entrada fora da faixa. |
+| MACD line (12, 26, 9) | Linha clara contínua e zero na escala de preço do painel. |
+| MACD signal (12, 26, 9) | Linha âmbar tracejada na mesma escala do MACD. |
+| MACD histogram (12, 26, 9) | Barras em torno do zero com cor de polaridade e intensidade de aceleração. |
+| MACD histogram / ATR (14) | Mesma codificação de barras em escala de múltiplos do ATR. |
+| Return (1 bar) | Histograma fino centrado em zero com cor de sinal. |
+| Return (5 bars) | Linha contínua com mudança de cor no zero. |
+| Return (20 bars) | Linha tracejada de cor estável para distinguir o horizonte longo. |
+| EMA (20) distance / ATR (14) | Linha bicolor centrada em zero, em múltiplos do ATR. |
+| Kaufman ER (20) | Linha pontilhada neutra na referência 0–1. |
+| Real volume | Barras lilás, em unidades negociadas, com aviso no recorte sem volume informado. |
+| Tick volume | Barras verdes, vermelhas ou cinza pela direção do candle. O valor no eixo repete a cor. |
+| Alligator jaw (13) | Linha azul sobre o preço. |
+| Alligator teeth (8) | Linha vermelha tracejada sobre o preço. |
+| Alligator lips (5) | Linha verde mais espessa sobre o preço. |
+| Alligator separation | Linha tracejada em unidades de preço no painel de amplitudes. |
+| AO (5, 34) | Histograma de impulso centrado em zero. |
+| AO slope (1) | Linha contínua bicolor em unidades de preço por barra. |
+| AO second difference | Barras estreitas centradas em zero e deslocadas ao lado das barras do AO no modo agrupado. |
+| AC (5, 34, 5) | Linha bicolor tracejada ao lado do AO e histograma na visão individual. |
+| AC slope (1) | Linha tracejada bicolor na escala das inclinações em preço. |
+| Donchian atual, limite superior | Borda azul em degraus na faixa sobre o preço. |
+| Donchian atual, limite inferior | Borda ciano em degraus na faixa sobre o preço. |
+| Donchian atual, centro | Degrau fino pontilhado no centro do canal. |
+| Donchian atual, largura | Degrau sólido em unidades de preço, junto às demais amplitudes. |
+| Donchian atual, posição | Degrau sólido na referência 0–1 com ponto na entrada fora da faixa. |
+| Donchian atual, distância superior | Distância assinada ao limite superior, em azul e com guia de zero. |
+| Donchian atual, distância inferior | Distância assinada ao limite inferior, em ciano e com guia de zero. |
+| Donchian anterior, limite superior | Degrau azul tracejado de menor opacidade sobre o preço. |
+| Donchian anterior, limite inferior | Degrau ciano tracejado de menor opacidade sobre o preço. |
+| Donchian anterior, centro | Degrau tracejado de baixa ênfase no centro da referência anterior. |
+| Donchian anterior, largura | Degrau tracejado em preço, com violeta mais forte na visão individual. |
+| Donchian anterior, posição | Degrau tracejado na referência 0–1, com ponto na entrada fora da faixa. |
+| Donchian anterior, distância superior | Ponto na primeira passagem acima do limite anterior, com zero visível. |
+| Donchian anterior, distância inferior | Ponto na primeira passagem abaixo do limite anterior, com zero visível. |
+
+##### Controles de gráfico nas outras áreas do Plus
+
+| Área | Controles e desenho |
+| --- | --- |
+| Laboratório → Analisar | O cartão agrupa os indicadores pelos eixos de Operar. A prévia da série gravada tem carga manual, automática e completa, limitada à janela gráfica de até 5.000 barras. O cálculo do estudo continua explícito, com até oito indicadores. O relatório fechado mantém sua grade UTC, proveniência e valores. |
+| Laboratório → Preset × ativos | A seleção do robô pode carregar automaticamente as curvas gravadas. Cada ativo pode ser ocultado e as curvas podem dividir o eixo percentual ou ficar em painéis próprios. Vale a mesma prova de composição da revisão e a referência de 100% de cada curva. |
+| Performance | Tela cheia no acumulado e no diário. A vista por robô permite escolher as curvas e separar em painéis até doze simultaneamente. |
+| Calendário | Tela cheia na curva acumulada de operações fechadas do dia. A data, a ordem das operações e o recorte vêm do mesmo serviço. |
+| Backtests e Robôs | Curva de patrimônio com zoom, tela cheia e valores no eixo, na ordem dos pontos gravados. Rodar um backtest continua uma ação explícita. |
+
+Analisar compartilha com Operar as cores, os tipos de traço, os limites por
+indicador, as legendas, o foco e a separação de eixos. Timeframes aparecem no
+rótulo quando o estudo combina mais de um. Os volumes de outro timeframe têm
+cor neutra quando o candle correspondente está fora da grade do gráfico.
+A prévia usa a abertura no relógio da base. O estudo congelado usa fechamento
+UTC. Trocar agrupamento ou tema e abrir tela cheia atua sobre o resultado já
+carregado, inclusive as escolhas de visibilidade da revisão. Fatos armazenados,
+pulsos de fontes vinculadas e intenções mantêm a semântica e a unidade próprias.
+
+A carga automática de indicadores e de curvas gravadas começa ligada em
+Operar, Analisar e Preset × ativos. A preferência manual do usuário é lembrada.
+As telas de resultado carregam os dados do recorte selecionado. Calcular um
+estudo ou rodar um backtest continua uma ação explícita.
+
+Quando há mais de um painel, o seletor à esquerda promove o escolhido ao topo
+e aumenta sua altura, com o anterior logo abaixo. Operar e Analisar começam no
+preço. Comparações em painéis separados começam na primeira curva visível.
+Em Performance, a curva acumulada começa em destaque e pode trocar de lugar
+com o resultado diário. A troca reaproveita séries, eixos e janela visível.
+A régua e as anotações seguem o preço quando ele está em outro painel.
+
+Dados abre os gráficos de Operar e Analisar no contexto da série. As tabelas,
+matrizes e recibos de consulta conservam a leitura tabular. A abertura do
+Dossiê pelo Plus desenha a fotografia automaticamente e permite ampliar e
+subir um gráfico da narrativa. O download HTML e a identidade da fotografia
+continuam sendo os da linha de comando.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

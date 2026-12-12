@@ -46,7 +46,7 @@ def _encoded(snapshot):
             "integrity": snapshot["integrity"]}
 
 
-def render(snapshot):
+def render(snapshot, *, plus_layout=False):
     """Compila a fotografia validada; nenhuma consulta, cache, CDN ou arquivo de dados."""
     generator.validate(snapshot)
     raw_resources = _load_resources()
@@ -55,6 +55,9 @@ def render(snapshot):
         raise ValueError("RENDERER_CHANGED: recursos mudaram desde a geração; gere outra fotografia.")
     resources = {name: raw.decode("utf-8") for name, raw in raw_resources.items()}
     code = "\n;\n".join(resources[name] for name in RESOURCES if name.endswith(".js"))
+    if plus_layout:
+        # Ferramentas da abertura no Plus. Não entram no artefato portátil nem na identidade da fotografia.
+        code += "\n;\n" + (ROOT / "static/js/plus_chart_layout.js").read_text(encoding="utf-8")
     code = code.replace("</script", "<\\/script")
     digest = base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()
     csp = ("default-src 'none'; script-src 'sha256-" + digest + "'; style-src 'unsafe-inline'; "
