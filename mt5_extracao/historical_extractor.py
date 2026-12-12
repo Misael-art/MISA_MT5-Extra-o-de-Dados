@@ -435,12 +435,12 @@ class HistoricalExtractor:
         quality = None
         try:
             quality = data_quality.check_quality(df, TIMEFRAME_MINUTES.get(timeframe_val, 1), *self.session)
-            if data_quality.has_problems(quality):
-                log.warning(f"[{symbol}] Qualidade do bloco {block_start:%Y-%m-%d}: {data_quality.summarize(quality)}")
             from mt5_extracao.analytics import data_eligibility
             tf = mt5.parse(timeframe_name)
             quality.update(data_eligibility.acquisition(block_df, "bars", origin=origin, symbol=symbol,
                            received_at=datetime.now(timezone.utc).isoformat(), timeframe=tf.name if tf else None))
+            if data_quality.has_problems(quality):
+                log.warning(f"[{symbol}] Qualidade do bloco {block_start:%Y-%m-%d}: {data_quality.summarize(quality)}")
         except Exception as q_err:
             log.warning(f"[{symbol}] Não foi possível verificar a qualidade do bloco: {q_err}")
 

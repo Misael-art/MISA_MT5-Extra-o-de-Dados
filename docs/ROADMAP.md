@@ -411,6 +411,8 @@ Prompts parciais mantêm seus caminhos como referências para o documento único
     primeira carga e atualização de séries nativas por ativo e timeframe, gráfico com origem explícita e estudo salvo
     e reproduzido. O relógio sazonal automático cobre a MetaQuotes-Demo de M1 a H1
     ([§18.2.1ap](propostas/MT5_PLUS_ESPECIFICACAO.md#1821ap-dados-e-laboratório--extração-e-estudo-por-ativo-e-timeframe-11122026)).
+    Em Dados, o relatório de qualidade por bloco exibe os horários repetidos recebidos da fonte,
+    além das lacunas na janela de sessão e das duplicidades medidas na série persistida.
     BD05 observou aberturas H4/D1 reais de EURUSD e GBPUSD na MetaQuotes-Demo em março e outubro.
     O fechamento em UTC e o primeiro recebimento da barra finalizada aguardam evidência por símbolo e sessão.
     Analisar informa essa pendência para o perfil sazonal legado. [Registro BD05](dados/BD05_TEMPO.md).

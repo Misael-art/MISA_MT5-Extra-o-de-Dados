@@ -1,5 +1,18 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Qualidade da extração por bloco, 12/12/2026
+
+MP-DAT-02 expõe os horários duplicados recebidos da origem em **Dados → Qualidade** e
+`mt5x quality --details`, com o mesmo resumo e exemplos. A deduplicação e os relatórios
+antigos permanecem compatíveis. Os testes de integração exercitam o extrator canônico
+com uma fonte de teste e SQLite isolado, com e sem lacuna intradiária.
+
+O cancelamento e a retomada por bloco já foram exercitados em navegador visível e pelas
+rotas canônicas em replay controlado. A prova ao vivo aguarda terminal conectado.
+Lacunas entre blocos e completude exigem evidência de calendário e cobertura. O próximo
+recorte de MP-DAT-02 é avaliar o fallback M1 com proveniência explícita. Ticks, book,
+fontes externas e especificações permanecem no mesmo item do roadmap.
+
 ## MT5 Plus · Compatibilidade do #480 e relógio H4/D1, 11/12/2026
 
 O [PR #480](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/480) recebeu

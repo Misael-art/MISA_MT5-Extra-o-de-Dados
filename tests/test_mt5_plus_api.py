@@ -504,3 +504,43 @@ def test_backend_absent_without_bridge_is_quiet(tmp_path, monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         assert all(gateway.status()["state"] == "backend_ausente" for _ in range(3))
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+@pytest.mark.parametrize("missing_bar", [True, False])
+def test_quality_shows_source_duplicates_alongside_intraday_gaps(make_client, capsys, missing_bar):
+    from mt5_extracao import cli
+
+    class GappedMT5(LiveFake):
+        cutoff = int(dt.datetime(2025, 1, 6, 10, 30, tzinfo=dt.timezone.utc).timestamp())
+
+        def symbol_info(self, symbol):
+            return types.SimpleNamespace(custom=False, name=symbol)
+
+        def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+            return self.copy_rates_range(symbol, timeframe, self.cutoff, self.cutoff)
+
+        def copy_rates_range(self, symbol, timeframe, begin, end):
+            bars = [dict(time=self.cutoff - minute * 60, open=1., high=2., low=1., close=1.5,
+                         tick_volume=10, real_volume=1, spread=1) for minute in (25, 20, 15, 15, *(() if missing_bar else (10,)), 5, 0)]
+            return [row for row in bars if begin <= row["time"] <= end]
+
+    client = authed(*make_client(backend=GappedMT5(symbols=["GBPUSD"])))
+    ctx = client.app.app.state.ctx
+    assert client.post("/api/data/incremental", json={"symbol": "GBPUSD", "timeframe": "M5"}).status_code == 202
+    job = _wait_for_extraction(client)
+    assert job["state"] == "concluido" and job["result"]["rows"] == (5 if missing_bar else 6)
+    table = ctx.db.get_table_name_for_symbol("GBPUSD", "5 minutos")
+    response = client.get("/api/data/quality", params={"table": table, "all": "true", "details": "true"})
+    assert response.status_code == 200
+    quality = response.json()
+    block, = quality["blocks"]
+    assert block["report"]["duplicate_time"]["count"] == 0
+    assert block["report"]["gaps"]["count"] == int(missing_bar)
+    assert block["examples"].get("gaps", []) == (
+        ["2025-01-06 10:15:00 -> 2025-01-06 10:25:00"] if missing_bar else [])
+    assert block["examples"]["duplicate_bar_times"] == ["2025-01-06T10:15:00"]
+    assert "horários duplicados na origem: 1" in block["summary"]
+    assert block["problems"]
+    capsys.readouterr()
+    assert cli.main(["--config", str(ctx.config_path), "quality", "--table", table, "--all", "--details"]) == 0
+    assert capsys.readouterr().out.rstrip("\n") == "\n".join(quality["lines"])

@@ -18,6 +18,8 @@ import numpy as np
 import pandas as pd
 
 MAX_EXAMPLES = 20
+_REPORT_KEYS = ("invalid_ohlc", "nonfinite_ohlc", "invalid_time", "unordered_time", "invalid_volume",
+                "zero_volume", "duplicate_time", "gaps")
 
 
 def _parse_hhmm(text: str) -> _time:
@@ -32,9 +34,7 @@ def _examples(times) -> list:
 def check_quality(df: pd.DataFrame, bar_minutes: int = 1, session_start: str = "09:00",
                   session_end: str = "18:30") -> dict:
     """Retorna um dicionário com contagens e até 20 exemplos de cada problema."""
-    report = {key: {"count": 0, "examples": []} for key in
-              ("invalid_ohlc", "nonfinite_ohlc", "invalid_time", "unordered_time", "invalid_volume",
-               "zero_volume", "duplicate_time", "gaps")}
+    report = {key: {"count": 0, "examples": []} for key in _REPORT_KEYS}
     report.update(rows=0, bars_per_day={"days": 0, "min": 0, "max": 0, "mean": 0.0})
     if df is None or df.empty:
         return report
@@ -101,13 +101,28 @@ def check_quality(df: pd.DataFrame, bar_minutes: int = 1, session_start: str = "
 
 def summarize(report: dict) -> str:
     """Resumo de uma linha para log."""
+    duplicate_bar_times = report.get("duplicate_bar_times")
+    source_summary = (f"; horários duplicados na origem: {len(duplicate_bar_times)}"
+                      if duplicate_bar_times is not None else "")
     return (f"{report['rows']} barras; OHLC inválido: {report['invalid_ohlc']['count']}; "
             f"volume zero: {report['zero_volume']['count']}; duplicadas: {report['duplicate_time']['count']}; "
             f"lacunas no pregão: {report['gaps']['count']}; barras/dia: {report['bars_per_day']['min']}"
             f"–{report['bars_per_day']['max']}; OHLC ausente/não finito: {report.get('nonfinite_ohlc', {}).get('count', 0)}; "
             f"horários inválidos: {report.get('invalid_time', {}).get('count', 0)}; "
             f"fora de ordem: {report.get('unordered_time', {}).get('count', 0)}; "
-            f"volume inválido: {report.get('invalid_volume', {}).get('count', 0)}")
+            f"volume inválido: {report.get('invalid_volume', {}).get('count', 0)}{source_summary}")
+
+
+def issue_examples(report: dict) -> dict:
+    """Exemplos do diagnóstico armazenado, incluindo os horários repetidos na origem."""
+    examples = {}
+    for key in _REPORT_KEYS:
+        items = report.get(key, {}).get("examples")
+        if items:
+            examples[key] = items
+    if duplicate_bar_times := report.get("duplicate_bar_times"):
+        examples["duplicate_bar_times"] = duplicate_bar_times[:MAX_EXAMPLES]
+    return examples
 
 
 def blocks_price_analysis(report: dict) -> bool:
@@ -119,5 +134,5 @@ def blocks_price_analysis(report: dict) -> bool:
 def has_problems(report: Optional[dict]) -> bool:
     if not report:
         return False
-    return blocks_price_analysis(report) or any(report.get(k, {}).get("count", 0)
-                                               for k in ("zero_volume", "invalid_volume", "gaps"))
+    return bool(report.get("duplicate_bar_times")) or blocks_price_analysis(report) or any(
+        report.get(key, {}).get("count", 0) for key in ("zero_volume", "invalid_volume", "gaps"))
