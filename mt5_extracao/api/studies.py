@@ -21,7 +21,7 @@ import threading
 import time
 from typing import Optional
 
-from mt5_extracao.laboratory import angular
+from mt5_extracao.laboratory import angular, angular_outcomes
 
 from sqlalchemy import Column, Integer, MetaData, String, Table, Text, and_, func, inspect, insert, select
 from sqlalchemy.exc import IntegrityError
@@ -541,6 +541,8 @@ def screen_view(report: dict) -> dict:
                 continue
             view["angular_lag_links"].append(dict(left=left, right=right, lag_bars=pair["lag_bars"],
                 correlation=holdout["holdout_correlation"], holdout_pairs=holdout["holdout_pairs"]))
+    if angular_summary := angular_outcomes.describe(report):
+        view["angular_outcomes"] = angular_summary
     view["display_projection"] = {"omitted": list(SCREEN_OMITTED), "pairs": len(report.get("pairs") or []),
                                   "strategy_pairs": "pares sem defasagem entre estratégias do mesmo TF, inalterados",
                                   "full": "GET /api/studies/{id}/report.json"}

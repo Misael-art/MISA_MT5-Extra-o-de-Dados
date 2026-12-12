@@ -332,3 +332,10 @@ tr:has(.angular-event-row-actions [aria-current="true"]) { background: var(--sel
 .angular-link-color-12 { --link-tone: var(--angular-link-12); }
 .angular-link-color-012 { --link-tone: var(--angular-link-012); }
 .angular-link-evidence { flex-basis: 100%; }
+
+.angular-direction-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.65rem; margin: 0.3rem 0; }
+.angular-direction { font-weight: 650; white-space: nowrap; color: var(--muted); }
+.angular-direction-1 { color: #087c71; }
+.angular-direction--1 { color: #b63056; }
+:root[data-theme="dark"] .angular-direction-1 { color: #2dd4bf; }
+:root[data-theme="dark"] .angular-direction--1 { color: #fb7185; }

@@ -298,13 +298,14 @@ def test_angular_links_keep_one_ring_per_source_and_require_exact_lag(tmp_path):
         shutil.copyfile(root / path, tmp_path / path)
     script = r"""
 import assert from 'node:assert/strict';
+import { angularMark } from './views/operate_visual.js';
 import { angularEndpoints, angularLinkGroups } from './views/angular_links.js';
 const rsi = 'momentum.rsi_14', macd = 'momentum.macd_histogram_12_26_9', atr = 'volatility.atr_pct_14';
-const pt = (time, event) => ({ time, value: 60 * event, angular: { event, closed_at_utc: new Date(time * 1000).toISOString() } });
+const pt = (time, sign, event = sign) => ({ time, value: 60 * sign, angular: { angle: 60 * sign, event, closed_at_utc: new Date(time * 1000).toISOString() } });
 const item = (id, source, output, points) => ({ instance: id,
   ind: { id, angular_source: source, angular_output: output, points }, study: { series: id } });
-const rsiAngle = item('rsi-angle', rsi, 'angle', [pt(900, -1), pt(7200, 1)]);
-const rsiDeviation = item('rsi-deviation', rsi, 'deviation', [pt(900, -1), pt(7200, 1)]);
+const rsiAngle = item('rsi-angle', rsi, 'angle', [pt(900, -1, 1), pt(7200, 1)]);
+const rsiDeviation = item('rsi-deviation', rsi, 'deviation', [pt(900, -1, 1), pt(7200, 1)]);
 const macdAngle = item('macd-angle', macd, 'angle', [pt(900, 1), pt(6300, 1), pt(14400, -1)]);
 const atrAngle = item('atr-angle', atr, 'angle', [pt(900, 1), pt(6300, -1), pt(7200, 1)]);
 const scenes = [rsiDeviation, rsiAngle, macdAngle, atrAngle].map((entry) => ({ pane: entry.instance, items: [entry] }));
@@ -315,6 +316,11 @@ assert.deepEqual(angularEndpoints(scenes, new Set(['rsi-angle', 'atr-angle'])).m
 const simultaneous = angularLinkGroups(data, indices, 'coincident');
 assert.deepEqual(simultaneous.map((g) => g.key), ['012', '02', '12']);
 assert.equal(simultaneous[0].points.length, 3);
+assert.deepEqual(simultaneous[0].points.map((p) => p.sign), [-1, 1, 1]);
+const palette = { positive: 'green', negative: 'pink', slate: 'gray' };
+assert.deepEqual(angularMark({ angle: 10, event: -1 }, palette), { sign: 1, label: 'Aclive', symbol: '▲', tone: 'green' });
+assert.deepEqual(angularMark({ angle: -10, event: 1 }, palette), { sign: -1, label: 'Declive', symbol: '▼', tone: 'pink' });
+assert.equal(angularMark({ angle: 0, event: 1 }, palette).sign, 0);
 assert.equal(simultaneous[0].edges, null);
 const pair = { left: rsi, right: macd, lag_bars: 6, correlation: -.12 };
 const pair2 = { left: rsi, right: atr, lag_bars: 6, correlation: .17 };

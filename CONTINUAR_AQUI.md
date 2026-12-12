@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Aclive e declive na angulação
+
+Operar e Analisar usam setas verde-água para aclive e rosa para declive.
+O evento continua definido pela entrada em P05 ou P95. O filtro dos
+vínculos permite isolar aclives, declives e direções diferentes. A
+compatibilidade com a correlação defasada usa o sinal do ângulo medido.
+Em Analisar, a resposta histórica do preço por direção é uma leitura
+descritiva do relatório congelado em 15, 60 e 120 minutos. A comparação
+com barras sem evento e a frequência de viradas ajudam a formular
+hipóteses para um protocolo registrado, com reserva inédita.
+
+Na cópia da janela de EURUSD M15, o navegador confirmou 40 coincidências
+só em aclive, 24 só em declive e 18 com direções diferentes. O recorte de
+60 minutos reteve 39, 24 e 18 barras, respectivamente. As frequências de
+viradas foram 64,1%, 45,8% e 44,4%, ante 49,8% nas 2.980 barras elegíveis
+da referência. O painel descreve a janela examinada, ainda sem reserva
+nova para esta hipótese. O gráfico de Operar também carregou os controles.
+O relatório gravado conferiu byte a byte. Onze testes focados passaram.
+Doctor offline com 15 OK e três avisos.
+
 ## MT5 Plus · Vínculos entre painéis de angulação
 
 Operar e Analisar exibem marcas circulares e linhas pontilhadas opcionais

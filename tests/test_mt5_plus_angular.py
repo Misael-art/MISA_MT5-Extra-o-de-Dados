@@ -94,3 +94,36 @@ def test_screen_projects_only_consistent_direction_lags_between_different_angula
     assert screen['angular_lag_links'] == [dict(left='momentum.rsi_14', right='momentum.macd_histogram_12_26_9',
                                                 lag_bars=6, correlation=-.122, holdout_pairs=420)]
     assert report == untouched
+
+def test_screen_describes_price_by_angle_sign_with_matched_horizons_and_no_gap():
+    clocks = ["00:00", "00:15", "00:30", "00:45", "01:00", "01:15", "01:45", "02:00"]
+    prices = [100, 101, 100, 99, 102, 103, 99, 98]
+    rsi = "momentum.rsi_14"
+    macd = "momentum.macd_histogram_12_26_9"
+    rsi_points = [(0, 2), (-1, 10), (1, -10), (0, 1), (1, 20), (1, 20), None, (1, 20)]
+    macd_points = [(0, 2), (1, 8), (-1, 10), (0, -1), (0, 3), (-1, -20), None, (1, 10)]
+
+    def channel(feature, points):
+        return dict(id=f"M15:{feature}", feature=feature,
+                    angular=[dict(event=tail, angle=angle) if point else None
+                             for point in points for tail, angle in [point or (None, None)]])
+
+    report = dict(times=[f"2025-01-06T{clock}:00+00:00" for clock in clocks],
+                  prices=[[p, p, p, p] for p in prices],
+                  channels=[channel("angular.rsi_14.angle", rsi_points),
+                            channel("angular.macd_histogram.angle", macd_points),
+                            channel("angular.rsi_14.deviation", macd_points)])
+    unchanged = json.dumps(report)
+    rows = {(row["source"], row["horizon"], row["direction"]): row
+            for row in studies.screen_view(report)["angular_outcomes"]}
+    assert rows[rsi, 1, "up"]["n"] == 2  # Inclui uma entrada P05 positiva; exclui lacuna e fim da janela.
+    assert rows[rsi, 1, "up"]["up_rate"] == .5
+    assert rows[rsi, 1, "up"]["reversal_rate"] == .5
+    assert rows[rsi, 1, "down"]["n"] == 1  # Entrada P95 com ângulo negativo.
+    assert rows[macd, 1, "down"]["n"] == 0
+    assert rows["coincident", 1, "mixed"]["n"] == 1
+    assert rows["coincident", 1, "up"]["n"] == 1
+    assert rows["coincident", 1, "reference"]["n"] == 2  # A barra de evento único não entra na referência.
+    assert rows["coincident", 4, "up"]["n"] == 1
+    assert rows["coincident", 8, "up"]["median_return"] is None
+    assert json.dumps(report) == unchanged

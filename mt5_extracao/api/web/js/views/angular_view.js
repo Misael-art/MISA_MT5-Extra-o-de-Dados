@@ -1,5 +1,5 @@
 import { clear, fmt, h } from "../core.js";
-import { visualPalette } from "./operate_visual.js";
+import { angularDirection, angularMark, visualPalette } from "./operate_visual.js";
 
 export const angularSources = new Map([
   ["momentum.rsi_14", { label: "RSI (14)", unit: "points_0_100", tone: "violet" }],
@@ -7,6 +7,11 @@ export const angularSources = new Map([
   ["volatility.atr_pct_14", { label: "ATR / close (14)", unit: "fraction", tone: "amber" }],
 ]);
 export const tailLabel = (sign) => sign > 0 ? "Acima de P95" : sign < 0 ? "Abaixo de P05" : "—";
+
+export function directionBadge(point) {
+  const { sign, label, symbol } = angularMark(point, visualPalette());
+  return h("span", { class: `angular-direction angular-direction-${sign}` }, symbol, " ", label);
+}
 
 export function angularEventsAtBars(indicators) {
   const events = new Map();
@@ -56,7 +61,10 @@ export function createAngularView({ redraw, updateMarkers, step, canInspect, ins
   const selection = h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Foco", focus),
     h("label", { class: "chip" }, show, "Mostrar eventos no preço"),
     h("label", { class: "chip" }, guided, "Vista de investigação"), compareBox);
-  const element = h("div", { class: "angular-controls", hidden: true }, selection, actions);
+  const element = h("div", { class: "angular-controls", hidden: true }, selection,
+    h("div", { class: "angular-direction-legend", "aria-label": "Legenda da direção do ângulo" },
+      directionBadge({ angle: 1 }), directionBadge({ angle: -1 }),
+      h("span", { class: "hint muted" }, "Direção do indicador. A entrada na cauda é mostrada nos detalhes.")), actions);
 
   function choices(preferred) {
     const comparables = ids.filter((id) => id !== focus.value);
@@ -96,8 +104,8 @@ export function createAngularView({ redraw, updateMarkers, step, canInspect, ins
       actions.hidden = !show.checked && !event;
       previous.disabled = next.disabled = !count;
       previous.hidden = next.hidden = !show.checked;
-      status.textContent = event ? `${angularSources.get(event.source).label} · ${tailLabel(event.event)} · ${fmt.dateTime(event.closed_at_utc)} UTC`
-        : count ? `${count} ${count === 1 ? "barra marcada" : "barras marcadas"} · ▲ Acima de P95 · ▼ Abaixo de P05` : "Sem eventos de angulação no recorte.";
+      status.textContent = event ? `${angularSources.get(event.source).label} · ${angularMark(event, visualPalette()).label} · ${tailLabel(event.event)} · ${fmt.dateTime(event.closed_at_utc)} UTC`
+        : count ? `${count} ${count === 1 ? "barra marcada" : "barras marcadas"}` : "Sem eventos de angulação no recorte.";
       if (details) {
         details.hidden = !event || !canInspect();
         details.onclick = event && !details.hidden ? () => inspect(event) : null;
@@ -156,14 +164,16 @@ export function createAngularNavigation({ chart, chartBox, pricePane, onEvent, n
       if (focus && !bucket.has(focus)) continue;
       times.push(time);
       for (const event of focus ? [bucket.get(focus)] : bucket.values()) {
-        const id = `angular:${time}:${event.event}`;
+        const id = `angular:${time}:${angularDirection(event)}`;
         if (!markersById.has(id)) markersById.set(id, event);
       }
     }
     if (series && !markers && markersById.size) markers = window.LightweightCharts.createSeriesMarkers(series, [], { autoScale: false });
-    markers?.setMarkers([...markersById].map(([id, event]) => ({ id, time: event.time, size: 0.6,
-      position: event.event > 0 ? "aboveBar" : "belowBar", shape: event.event > 0 ? "arrowUp" : "arrowDown",
-      color: palette[angularSources.get(event.source).tone] })));
+    markers?.setMarkers([...markersById].map(([id, event]) => {
+      const { sign, tone } = angularMark(event, palette);
+      return { id, time: event.time, size: 0.6, position: sign < 0 ? "belowBar" : "aboveBar",
+        shape: sign > 0 ? "arrowUp" : sign < 0 ? "arrowDown" : "circle", color: tone };
+    }));
     notify({ count: times.length, event: active });
   }
 

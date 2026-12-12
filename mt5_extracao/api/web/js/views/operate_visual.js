@@ -17,6 +17,18 @@ export function visualPalette() {
   return PALETTE[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
 }
 
+// O sinal do ângulo é independente da cauda em que o evento entrou.
+export function angularDirection(point) {
+  return Number.isFinite(point?.angle) ? Math.sign(point.angle) : 0;
+}
+
+export function angularMark(point, palette) {
+  const sign = angularDirection(point);
+  return sign > 0 ? { sign, label: "Aclive", symbol: "▲", tone: palette.positive }
+    : sign < 0 ? { sign, label: "Declive", symbol: "▼", tone: palette.negative }
+    : { sign, label: "Sem inclinação", symbol: "●", tone: palette.slate };
+}
+
 export function indicatorPane(ind, grouped, shown) {
   if (ind.plot === "overlay") return ["Preço", "right"];
   if (!grouped || ind.plot === "study") return [ind.id, "right"];
@@ -340,17 +352,19 @@ function paintAngularEvents(ctx, item, palette, opacity, spacing, shared) {
   const offset = shared ? (item.style.barOffset || 0) * spacing : 0;
   ctx.globalAlpha = opacity;
   for (const point of item.pixels) {
-    const sign = point.angular?.event;
-    if (sign !== 1 && sign !== -1) continue;
+    if (point.angular?.event !== 1 && point.angular?.event !== -1) continue;
+    const { sign, tone } = angularMark(point.angular, palette);
     const x = point.x + offset, y = point.y;
-    ctx.fillStyle = palette[item.style.tone];
+    ctx.fillStyle = tone;
     ctx.strokeStyle = palette.neutral;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x, y - 4 * sign);
-    ctx.lineTo(x - 3.5, y + 2 * sign);
-    ctx.lineTo(x + 3.5, y + 2 * sign);
-    ctx.closePath();
+    if (sign) {
+      ctx.moveTo(x, y - 4.5 * sign);
+      ctx.lineTo(x - 3.5, y + 2.5 * sign);
+      ctx.lineTo(x + 3.5, y + 2.5 * sign);
+      ctx.closePath();
+    } else ctx.arc(x, y, 3, 0, 2 * Math.PI);
     ctx.fill();
     ctx.stroke();
   }

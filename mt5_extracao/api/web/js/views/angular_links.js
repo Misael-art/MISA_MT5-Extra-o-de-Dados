@@ -1,5 +1,6 @@
 import { clear, fmt, h } from "../core.js";
 import { angularSources } from "./angular_view.js";
+import { angularDirection } from "./operate_visual.js";
 
 const sourceOrder = [...angularSources.keys()];
 const keyFor = (points) => [...new Set(points.map(({ source }) => sourceOrder.indexOf(source)))].sort().join("");
@@ -73,17 +74,23 @@ export function angularLinkGroups(endpoints, indices, mode, relations = []) {
   const events = endpoints.flatMap((endpoint) => endpoint.points.flatMap(({ time, value, angular }) => {
     const index = indices.get(time);
     if (!Number.isInteger(index) || (angular?.event !== 1 && angular?.event !== -1)) return [];
-    return [{ endpoint, source: endpoint.source, index, time, value, sign: angular.event, close: Date.parse(angular.closed_at_utc) }];
+    return [{ endpoint, source: endpoint.source, index, time, value, sign: angularDirection(angular), close: Date.parse(angular.closed_at_utc) }];
   }));
   return mode === "coincident" ? sameBar(events) : lagged(events, relations);
 }
 
 export function createAngularLinkControls(onChange) {
   const control = h("select", { "aria-label": "Vínculos angulares", onchange: onChange });
+  const direction = h("select", { "aria-label": "Direção dos vínculos", onchange: onChange },
+    h("option", { value: "" }, "Todas as direções"),
+    h("option", { value: "up" }, "Só aclive"),
+    h("option", { value: "down" }, "Só declive"),
+    h("option", { value: "mixed" }, "Direções diferentes"));
+  const filter = h("label", { class: "chip", hidden: true }, "Filtrar vínculos", direction);
   const legend = h("div", { class: "angular-links-legend", "aria-label": "Legenda dos vínculos de angulação" });
   const status = h("span", { class: "hint muted", role: "status" });
   const element = h("div", { class: "angular-links-controls", hidden: true },
-    h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Vínculos angulares", control), status), legend);
+    h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Vínculos angulares", control), filter, status), legend);
   let hasStudy = null;
   function use({ individual, count, relations }) {
     element.hidden = count < 2;
@@ -97,16 +104,18 @@ export function createAngularLinkControls(onChange) {
         study ? h("option", { value: "lagged" }, "Defasagens do estudo") : null);
       control.value = previous === "coincident" || (study && previous === "lagged") ? previous : "off";
     }
-    return control.disabled ? "off" : control.value;
+    const mode = control.disabled ? "off" : control.value;
+    filter.hidden = mode === "off";
+    return mode;
   }
   function show(groups, mode, relations) {
     if (control.disabled) status.textContent = element.hidden ? "" : "Desmarque Plotar agrupado para ligar painéis separados.";
     else if (mode === "coincident") status.textContent = groups.length
-      ? `${fmt.int(groups.length)} barras com eventos em comum no recorte carregado` : "Sem coincidências de eventos no recorte carregado.";
+      ? `${fmt.int(groups.length)} barras com eventos em comum no recorte carregado` : "Sem coincidências para esta seleção.";
     else if (mode === "lagged") status.textContent = !relations?.length
       ? "O estudo não marcou defasagens angulares consistentes."
       : groups.length ? `${fmt.int(groups.length)} vínculos exploratórios de direção angular no recorte carregado`
-        : "Sem pares de eventos compatíveis com as defasagens avaliadas.";
+        : "Sem pares de eventos compatíveis com esta seleção.";
     else status.textContent = "";
     const present = new Set(groups.map(({ key }) => key));
     const entries = keyOrder.filter((key) => present.has(key)).map((key) => h("span", {
@@ -120,7 +129,15 @@ export function createAngularLinkControls(onChange) {
       `${sourceName(r.left)} → ${sourceName(r.right)} · ${r.lag_bars} barras / ${r.lag_bars * 15} min · r ${fmt.signed(r.correlation, 3)} · ${fmt.int(r.holdout_pairs)} pares fora da amostra`)));
     legend.hidden = !entries.length;
   }
-  return { element, use, show };
+  function filterGroups(groups) {
+    if (!direction.value) return groups;
+    return groups.filter(({ points }) => {
+      if (direction.value === "up") return points.every((point) => point.sign === 1);
+      if (direction.value === "down") return points.every((point) => point.sign === -1);
+      return new Set(points.map((point) => point.sign)).size > 1;
+    });
+  }
+  return { element, use, show, filterGroups };
 }
 
 const ringRadius = 6;

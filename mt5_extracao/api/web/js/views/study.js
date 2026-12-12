@@ -6,7 +6,7 @@
 import { api, card, clear, errorBox, fmt, h, table, toast } from "../core.js";
 import { createNotes } from "./study_notes.js";
 import { createIndicatorChart } from "./indicator_chart.js";
-import { angularSources, createAngularView, tailLabel } from "./angular_view.js";
+import { angularSources, createAngularView, directionBadge, tailLabel } from "./angular_view.js";
 import { createIndicatorPicker } from "./indicator_picker.js";
 import { realVolumeStatus } from "./operate_visual.js";
 import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
@@ -157,6 +157,7 @@ export function renderStudy(container) {
   const chartMeta = h("p", { class: "chart-meta" });
   const angularReadout = h("div", { class: "chart-meta angular-readout", hidden: true });
   const angularEvents = h("div", { hidden: true });
+  const angularOutcomes = h("details", { class: "section", hidden: true });
   const angularView = createAngularView({ redraw: redrawCurrent,
     step: (direction) => indicatorChart?.stepEvent(direction), resetEvent: () => indicatorChart?.clearEvent(),
     updateMarkers: () => indicatorChart?.updateMarkers(), canInspect: () => Boolean(opened?.report && chartData?.kind === "report" && chartBox.dataset.loaded === `study|${opened.report.analysis_id}`),
@@ -203,7 +204,7 @@ export function renderStudy(container) {
             linkStatus, linkChosen))),
       banner,
       h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink, importButton, fileInput),
-      verifyBox, identity, angularEvents, comparisonBox, pairsBox, matricesBox, protocolBox, candleBox, channelsBox, notes.element, revisionsBox),
+      verifyBox, identity, angularEvents, angularOutcomes, comparisonBox, pairsBox, matricesBox, protocolBox, candleBox, channelsBox, notes.element, revisionsBox),
     h("section", { class: "card section", "aria-label": "Estudos salvos" }, h("h2", {}, "Estudos salvos nesta base"), savedBox));
 
   let inventory = [];
@@ -274,7 +275,7 @@ export function renderStudy(container) {
     for (const id of selected) if (!inStudyContext({ id })) selected.delete(id);
     writePref({ features: [...selected] });
     renderFeatures();
-    angularEvents.hidden = true;
+    angularEvents.hidden = angularOutcomes.hidden = true;
     abandon("Série trocada: o cálculo anterior foi interrompido e o resultado dele não será mostrado.");
     drawPreview(row, previewAuto.checked ? selected : previewApplied);
   }
@@ -484,7 +485,7 @@ export function renderStudy(container) {
           h("dt", {}, "Perspectiva"), h("dd", {}, c.timeline_basis)),
         angular.size ? h("div", { class: "angular-candle-values", "aria-label": "Angulação no candle" },
           [...angular].map(([name, channel]) => h("dl", { class: "angular-candle-value" },
-            h("dt", {}, name), h("dd", {}, channel.angular?.event ? tailLabel(channel.angular.event) : channel.angular ? "Sem entrada na cauda" : channel.state),
+            h("dt", {}, name), h("dd", {}, channel.angular ? [directionBadge(channel.angular), " · ", channel.angular.event ? tailLabel(channel.angular.event) : "Sem entrada na cauda"] : channel.state),
             [["Ângulo", "angle"], ["Desvio", "deviation"], ["Média", "mean"]].map(([label, key]) => [
               h("dt", {}, label), h("dd", {}, channel.angular?.[key] == null ? "—" : `${fmt.signed(channel.angular[key])}°`),
             ])))) : null,
@@ -786,7 +787,7 @@ export function renderStudy(container) {
       notes.detach("Prévia da base. Salve ou reabra um estudo para anotar.");
       indicatorChart.setHidden([]);
       angularRows = [];
-      angularEvents.hidden = true;
+      angularEvents.hidden = angularOutcomes.hidden = true;
       if (!sameWindow) indicatorChart.clearEvent();
       chartData = { kind: "preview", bars: data.bars, indicators: data.indicators };
       previewApplied = nextApplied;
@@ -816,7 +817,7 @@ export function renderStudy(container) {
   function drawReport(report, label) {
     ensureChart(); message("");
     angularRows = [];
-    angularEvents.hidden = true;
+    angularEvents.hidden = angularOutcomes.hidden = true;
     indicatorChart.clearEvent();
     const times = report.times.map(epoch);
     const drawnBars = report.prices.map(([open, high, low, close], i) => ({ time: times[i], open, high, low, close }));
@@ -896,6 +897,7 @@ export function renderStudy(container) {
       table(columns, report.channels));
     renderComparison(report);
     renderAngularEvents(report, Boolean(extra.study));
+    renderAngularOutcomes(report.angular_outcomes);
   }
 
   function angularChannelName(channel) {
@@ -937,7 +939,8 @@ export function renderStudy(container) {
       table([
         { label: "Fechamento UTC", value: (e) => fmt.dateTime(e.closed_at_utc) },
         { label: "Indicador", value: (e) => angularSources.get(e.source).label },
-        { label: "Evento", value: (e) => tailLabel(e.event) },
+        { label: "Direção", value: directionBadge },
+        { label: "Cauda", value: (e) => tailLabel(e.event) },
         { label: "Ângulo (°)", num: true, value: (e) => fmt.signed(e.angle) },
         { label: "Desvio (°)", num: true, value: (e) => fmt.signed(e.deviation) },
         { label: "Ações", value: (e) => h("span", { class: "angular-event-row-actions" },
@@ -948,6 +951,37 @@ export function renderStudy(container) {
           } }, current(e) ? "Localizado no gráfico" : "Localizar no gráfico"),
           angularSaved ? h("button", { class: "link", onclick: () => { select(e); openAngularCandle(e.index); } }, "Ver candle") : null) },
       ], pinned ? [pinned, ...latest] : latest, { empty: "Nenhuma entrada nas caudas nesta janela." }));
+  }
+
+  function renderAngularOutcomes(rows) {
+    angularOutcomes.hidden = !rows?.length;
+    if (angularOutcomes.hidden) return;
+    const sources = [...new Set(rows.map((row) => row.source))];
+    const source = h("select", { "aria-label": "Grupo da resposta do preço" }, sources.map((id) =>
+      h("option", { value: id }, angularSources.get(id)?.label ?? "Dois ou mais indicadores na mesma barra")));
+    const horizon = h("select", { "aria-label": "Horizonte da resposta do preço" },
+      [1, 4, 8].map((bars) => h("option", { value: bars }, `${bars * 15} min`)));
+    horizon.value = "4";
+    const labels = { up: "Aclive", down: "Declive", mixed: "Direções diferentes", flat: "Sem inclinação", reference: "Referência sem evento" };
+    const result = h("div");
+    function draw() {
+      const selected = rows.filter((row) => row.source === source.value && row.horizon === Number(horizon.value));
+      clear(result, table([
+        { label: "Direção do evento", value: (row) => row.direction === "up" || row.direction === "down"
+          ? directionBadge({ angle: row.direction === "up" ? 1 : -1 }) : labels[row.direction] },
+        { label: "Barras", num: true, value: (row) => fmt.int(row.n) },
+        { label: "Preço em alta", num: true, value: (row) => fmt.pct(row.up_rate) },
+        { label: "Retorno mediano (pb)", num: true, value: (row) => row.median_return == null ? "—" : fmt.signed(row.median_return * 10000) },
+        { label: "Viradas", num: true, value: (row) => row.reversal_n ? `${fmt.pct(row.reversal_rate)} · ${fmt.int(row.reversal_n)} barras elegíveis` : "—" },
+      ], selected));
+    }
+    source.addEventListener("change", draw);
+    horizon.addEventListener("change", draw);
+    clear(angularOutcomes, h("summary", {}, "Resposta histórica do preço por direção angular"),
+      h("p", { class: "hint muted" }, "Estatística descritiva da janela do estudo. A referência usa barras elegíveis sem evento. Virada é a inversão do retorno entre janelas de mesma duração antes e depois da barra. Lacunas e mudanças de dia UTC ficam de fora. Os horizontes podem se sobrepor."),
+      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Grupo", source),
+        h("label", { class: "chip" }, "Horizonte", horizon)), result);
+    draw();
   }
 
   // Comparação de intenções (selection.strategies): mesmas barras, TF, janela e corte para todas; contagens do

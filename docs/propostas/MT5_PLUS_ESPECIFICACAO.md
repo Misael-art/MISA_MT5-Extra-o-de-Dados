@@ -2833,6 +2833,27 @@ o evento uma vez. A captura PNG de Operar inclui os vínculos.
   O vínculo é exploratório e o gráfico conserva o cálculo e o relatório
   gravados. Operar oferece as coincidências de barra.
 
+A seta e a cor da marca indicam a inclinação do indicador. **▲ Aclive**
+usa verde-água e **▼ Declive** usa rosa. Uma inclinação nula recebe um
+ponto neutro. P05 e P95 continuam visíveis nos detalhes como posição na
+faixa histórica. Um aclive pode entrar abaixo de P05 se as inclinações
+anteriores eram mais altas. A cor do círculo continua identificando o
+conjunto de indicadores. O filtro deixa isolar vínculos em que todos
+sobem, todos descem ou as direções são diferentes.
+
+**Resposta histórica do preço por direção angular**, em Analisar, compara
+RSI, histograma MACD, ATR/close e barras com dois ou mais indicadores em
+evento. Mostra tamanho da amostra, frequência de alta, retorno mediano e
+frequência de viradas em 15, 60 e 120 minutos. A referência usa barras
+elegíveis sem evento. Na comparação conjunta, todos os indicadores
+selecionados precisam ter direção e estado do evento disponíveis. As
+janelas de preço usam barras fechadas e contínuas no mesmo dia UTC.
+A frequência de viradas usa o subconjunto que também tem retorno anterior
+de mesma duração e diferente de zero. A leitura é descritiva e começa do
+relatório congelado, sem mudar sua identidade. Os horizontes podem
+sobrepor barras. O protocolo registrado conduz a validação temporal
+separada antes de uma hipótese de filtro ou saída.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

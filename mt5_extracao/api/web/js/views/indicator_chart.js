@@ -2,7 +2,7 @@ import { clear, cssVar, fmt, h } from "../core.js";
 import { primaryChartButton, promoteChartPane } from "../chart_frame.js";
 import { angularEndpoints, angularLinkGroups, createAngularLinkControls, createAngularLinkLayer } from "./angular_links.js";
 import { angularEventsAtBars, angularInvestigation, angularSources, createAngularNavigation, tailLabel } from "./angular_view.js";
-import { axisRange, candleDirection, createPaneArt, indicatorPane, indicatorStyle, individualCaption,
+import { angularMark, axisRange, candleDirection, createPaneArt, indicatorPane, indicatorStyle, individualCaption,
   indicatorVisualNote, lastValueColor, realVolumeStatus, strokeSample, visualPalette } from "./operate_visual.js";
 
 const PRICE = "Preço";
@@ -25,7 +25,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     if (!linkControls) return;
     const endpoints = angularEndpoints(paneArt, hidden);
     const mode = linkControls.use({ individual, count: endpoints.length, relations: evaluatedLinks });
-    const groups = angularLinkGroups(endpoints, barIndices, mode, evaluatedLinks ?? []);
+    const groups = linkControls.filterGroups(angularLinkGroups(endpoints, barIndices, mode, evaluatedLinks ?? []));
     linkLayer.set(groups);
     linkControls.show(groups, mode, evaluatedLinks);
   }
@@ -77,9 +77,10 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     const fallback = angularData.filter((item) => item.angular_source === source && !hidden.has(itemKey(item)));
     const single = fallback.find((item) => item.angular_output === "angle") || fallback[0];
     const items = fromPane.length && !pinnedEvent ? fromPane : single ? [{ ind: single, angularPoints: single.angularPoints }] : [];
+    const palette = visualPalette();
     const lines = items.filter((item) => sample(item)).map((item) => {
       const point = sample(item);
-      const event = point.event ? ` · ${tailLabel(point.event)}` : "";
+      const event = point.event ? ` · ${angularMark(point, palette).label} · ${tailLabel(point.event)}` : "";
       return `${pinnedEvent ? "Evento selecionado · " : ""}${item.ind.label} · origem ${point.source_value?.toPrecision(5) ?? "—"} · ângulo ${fmt.signed(point.angle)}° · desvio ${fmt.num(point.deviation)}° · média ${fmt.num(point.mean)}° · P05/P95 ${fmt.num(point.lower)}/${fmt.num(point.upper)}° · inclinação ${point.slope.toPrecision(4)} · escala ${point.scale.toPrecision(4)} · ${fmt.dateTime(point.closed_at_utc)} UTC${event}`;
     });
     angularReadout.textContent = lines.join("\n");
