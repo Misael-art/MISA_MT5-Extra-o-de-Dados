@@ -28,6 +28,15 @@ intercalados. Os dois volumes dividiram o painel por eixos. A QA usou SQLite
 isolado, 1.000 barras por série, captura PNG, foco, tela cheia e largura de
 1.100 px. Passaram 43 testes focados. Doctor offline teve zero falhas.
 
+Na visão sem agrupamento, os painéis individuais apresentam faixa de cabeçalho
+com nome, unidade e janela do Donchian. A referência anterior isolada tem
+traço mais grosso, cor própria e opacidade plena. **Ir para painel** leva
+direto à série em Operar, inclusive em tela cheia.
+O Brave visível conferiu 32 painéis individuais e o painel de preço com
+EURUSD M15 na base de teste. O salto até largura e distância do Donchian
+funcionou na janela normal e em tela cheia. O fluxo agrupado voltou aos
+dez painéis, e 43 testes focados passaram.
+
 Na revisão visual passaram 43 testes focados, incluindo os quatro estados
 do histograma, os limites de escala e a interpolação de cruzamentos.
 O navegador usou EURUSD M15 sintético com 1.000 barras para conferir os

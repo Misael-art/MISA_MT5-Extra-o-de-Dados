@@ -4,7 +4,7 @@
 import { api, card, clear, cssVar, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
 import * as ws from "../ws.js";
 import { orderColumns, positionColumns } from "./overview.js";
-import { axisRange, createPaneArt, indicatorPane, indicatorStyle, lastValueColor, realVolumeStatus, strokeSample, visualPalette } from "./operate_visual.js";
+import { axisRange, createPaneArt, indicatorPane, indicatorStyle, individualCaption, lastValueColor, realVolumeStatus, strokeSample, visualPalette } from "./operate_visual.js";
 
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
 const TF_KEYS = { 1: "M1", 5: "M5", 15: "M15", 30: "M30", 60: "H1", 240: "H4", D: "D1", W: "W1", M: "MN1", MN: "MN1" };
@@ -32,8 +32,10 @@ export function render(main, { store }) {
   chartType.value = localStorage.getItem("mt5p.chartType") || "velas";
   const capture = h("button", { onclick: () => screenshot(), disabled: true }, "Captura (PNG)");
   const fullscreen = h("button", { onclick: toggleFullscreen, "aria-pressed": false }, "Tela cheia");
+  const paneJump = h("select");
+  const jumpControl = h("label", { class: "operate-pane-jump", hidden: true }, "Ir para painel", paneJump);
   const chartHeader = h("div", { class: "toolbar operate-chart-header" },
-    symbol, timeframe, count, source, chartType, capture, fullscreen);
+    symbol, timeframe, count, source, chartType, capture, fullscreen, jumpControl);
   chartBox.title = "No gráfico: digite o TF + Enter (5, 15, 60, D…). Botão do meio mede. Esc sai.";
   const chartScroll = h("div", { class: "operate-chart-scroll", tabindex: 0, "aria-label": "Área rolável dos painéis do gráfico" }, chartBox);
   const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, meta);
@@ -68,6 +70,7 @@ export function render(main, { store }) {
   let studies = [];
   let paneArt = [];
   let legends = [];
+  let jumpTargets = [];
   let layoutKey = "";
   let legendFrame = 0;
   let catalog = null;
@@ -84,6 +87,11 @@ export function render(main, { store }) {
   let applied = new Set();
   const chartMsg = h("div", { class: "empty chart-msg", hidden: true });
   chartBox.append(chartMsg);
+
+  paneJump.addEventListener("change", () => {
+    const row = jumpTargets[Number(paneJump.value)]?.row;
+    if (row) chartScroll.scrollTop += row.getBoundingClientRect().top - chartScroll.getBoundingClientRect().top;
+  });
 
   function colors() {
     return { bg: cssVar("surface"), ink: cssVar("ink2"), grid: cssVar("grid"), border: cssVar("border"), up: cssVar("up"), down: cssVar("down") };
@@ -137,6 +145,9 @@ export function render(main, { store }) {
     for (const { art } of paneArt) art?.remove();
     paneArt = [];
     legends = [];
+    jumpTargets = [];
+    jumpControl.hidden = true;
+    clear(paneJump);
     for (const { series } of studies) chart.removeSeries(series);
     studies = [];
     layoutKey = "";
@@ -144,6 +155,7 @@ export function render(main, { store }) {
   }
 
   function drawStudies(indicators) {
+    const individual = !grouped.checked;
     const groups = new Map([["Preço", { index: 0, axes: new Map(), items: [] }]]);
     const visible = indicators.filter((ind) => ind.points.length && !realVolumeStatus(ind));
     const shown = new Set(visible.map(({ id }) => id));
@@ -157,7 +169,7 @@ export function render(main, { store }) {
       pane.axes.set(axis, peak);
     }
     const plan = [...groups.values()];
-    const key = JSON.stringify(plan.map(({ items }) => items.map(({ ind, axis, style }) => [ind.id, axis, style.kind])));
+    const key = JSON.stringify([individual, plan.map(({ items }) => items.map(({ ind, axis, style }) => [ind.id, axis, style.kind]))]);
     const reuse = layoutKey === key;
     if (!reuse) {
       clearStudies();
@@ -165,8 +177,10 @@ export function render(main, { store }) {
       chart.applyOptions({ leftPriceScale: { visible: plan.some(({ axes }) => axes.has("left")) } });
     }
     const dense = plan.length > 6;
-    chartBox.style.setProperty("--operate-chart-height", `${Math.max(560, 370 + (plan.length - 1) * (dense ? 110 : 128))}px`);
-    chartBox.style.setProperty("--operate-full-height", `${Math.max(520, 270 + (plan.length - 1) * (dense ? 96 : 110))}px`);
+    const paneHeight = individual ? 136 : dense ? 110 : 128;
+    const fullPaneHeight = individual ? 124 : dense ? 96 : 110;
+    chartBox.style.setProperty("--operate-chart-height", `${Math.max(560, 370 + (plan.length - 1) * paneHeight)}px`);
+    chartBox.style.setProperty("--operate-full-height", `${Math.max(520, 270 + (plan.length - 1) * fullPaneHeight)}px`);
     const indices = new Map(bars.map(({ time }, index) => [time, index]));
     const palette = visualPalette();
     let n = 0;
@@ -194,10 +208,13 @@ export function render(main, { store }) {
       }
       if (!reuse) {
         const pane = chart.panes()[index];
-        pane.setStretchFactor(index === 0 ? 3 : 1);
+        pane.setStretchFactor(index === 0 ? (individual ? 2.7 : 3) : 1);
         for (const axis of ["left", "right"]) {
           const bounded = items.some((item) => item.axis === axis && item.ind.unit === "points_0_100");
-          chart.priceScale(axis, index).applyOptions({ scaleMargins: bounded ? { top: 0.04, bottom: 0.04 } : { top: 0.2, bottom: 0.1 } });
+          // Reserva espaço acima do traço para o cabeçalho dos painéis individuais.
+          const scaleMargins = individual && index ? { top: 0.29, bottom: 0.12 }
+            : bounded ? { top: 0.04, bottom: 0.04 } : { top: 0.2, bottom: 0.1 };
+          chart.priceScale(axis, index).applyOptions({ scaleMargins });
         }
         paneArt.push({ art: items.length ? createPaneArt(chart, pane) : null, axes, items, index, focused: null, badges: new Map() });
       }
@@ -211,18 +228,22 @@ export function render(main, { store }) {
     layoutKey = key;
     legendFrame = requestAnimationFrame(() => {
       for (const [name, { index, axes, items }] of groups) {
-        if (!items.length) continue;
-        const cell = chart.panes()[index].getHTMLElement()?.cells[1];
-        if (!cell) continue;
+        const row = chart.panes()[index].getHTMLElement();
+        const solo = individual && index > 0;
+        const caption = solo ? individualCaption(items[0].ind) : null;
+        if (individual && row) jumpTargets.push({ row, caption: caption ? [caption.title, caption.reference].filter(Boolean).join(" · ") : "Preço" });
+        if (!items.length || !row?.cells[1]) continue;
         const scene = paneArt[index];
         const dual = axes.has("left") && axes.has("right");
-        const legend = h("div", { class: "operate-pane-legend", dataset: { pane: name } },
-          grouped.checked ? h("span", { class: "operate-pane-title" }, name) : null, items.map((item) => {
+        const legend = h("div", { class: solo ? "operate-pane-legend operate-pane-legend-individual" : "operate-pane-legend", dataset: { pane: name } },
+          !individual ? h("span", { class: "operate-pane-title" }, name) : null, items.map((item) => {
           const { ind, axis, style, study } = item;
-          const title = `${ind.label}${dual ? (axis === "left" ? " (esq.)" : " (dir.)") : ""}`;
+          const title = caption?.title || `${ind.label}${dual ? (axis === "left" ? " (esq.)" : " (dir.)") : ""}`;
           const sample = h("canvas", { class: "operate-legend-swatch", width: 36, height: 20, "aria-hidden": true });
           const label = h("button", { type: "button", class: "operate-legend-item", dataset: { indicator: ind.id, axis, geometry: style.kind } },
-            sample, h("span", { class: "operate-legend-name" }, title));
+            sample, h("span", { class: "operate-legend-name" }, title),
+            caption?.reference ? h("span", { class: "operate-legend-reference" }, caption.reference) : null,
+            caption?.unit ? h("span", { class: "operate-legend-unit" }, caption.unit) : null);
           study.label = label;
           setLegendValue(label, item.lastValue);
           const focus = () => {
@@ -241,14 +262,22 @@ export function render(main, { store }) {
           legends.push({ sample, style });
           return label;
         }));
-        cell.append(legend);
+        row.cells[1].append(legend);
+      }
+      if (jumpTargets.length > 1) {
+        clear(paneJump, jumpTargets.map(({ caption }, index) => h("option", { value: index }, caption)));
+        jumpControl.hidden = false;
       }
       paintSwatches();
     });
   }
 
+  function legendText(label) {
+    return [...label.children].slice(1).map((node) => node.textContent).join(" · ");
+  }
+
   function setLegendValue(label, value) {
-    label.title = `${label.textContent} · ${value}`;
+    label.title = `${legendText(label)} · ${value}`;
     label.setAttribute("aria-label", label.title);
   }
 
@@ -425,6 +454,7 @@ export function render(main, { store }) {
       const range = chart.timeScale().getVisibleLogicalRange();
       endRuler();
       drawStudies(loaded.indicators);
+      chartScroll.scrollTop = 0;
       if (range) chart.timeScale().setVisibleLogicalRange(range);
     }
   });
@@ -458,17 +488,19 @@ export function render(main, { store }) {
     ctx.scale(image.width / chartBox.clientWidth, image.height / chartBox.clientHeight);
     ctx.font = `11px ${getComputedStyle(chartBox).fontFamily}`;
     ctx.textBaseline = "middle";
-    for (const label of chartBox.querySelectorAll(".operate-pane-title, .operate-legend-item")) {
+    for (const label of chartBox.querySelectorAll(".operate-pane-legend-individual, .operate-pane-title, .operate-legend-item")) {
       const { left, top, width, height } = label.getBoundingClientRect();
       const x = left - origin.left - chartBox.clientLeft, y = top - origin.top - chartBox.clientTop;
-      ctx.fillStyle = surface;
+      const header = label.classList.contains("operate-pane-legend-individual");
+      ctx.fillStyle = header ? getComputedStyle(label).backgroundColor : surface;
       ctx.fillRect(x, y, width, height);
+      if (header) continue;
       ctx.fillStyle = ink;
       if (label.classList.contains("operate-pane-title")) {
         ctx.fillText(label.textContent, x + 4, y + height / 2);
       } else {
         ctx.drawImage(label.firstElementChild, x + 4, y + (height - 10) / 2, 18, 10);
-        ctx.fillText(label.children[1].textContent, x + 25, y + height / 2);
+        ctx.fillText(legendText(label), x + 25, y + height / 2, Math.max(1, width - 25));
       }
     }
     ctx.restore();

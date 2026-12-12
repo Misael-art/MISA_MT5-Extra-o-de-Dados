@@ -15,7 +15,7 @@ def test_chart_visual_grammar_preserves_scale_and_splits_crossings():
     encoded = base64.b64encode(module.read_bytes()).decode("ascii")
     script = r"""
 import assert from 'node:assert/strict';
-const { axisRange, createPaneArt, indicatorPane, indicatorStyle, realVolumeStatus, thresholdSegments } = await import(process.argv[1]);
+const { axisRange, createPaneArt, indicatorPane, indicatorStyle, individualCaption, realVolumeStatus, thresholdSegments } = await import(process.argv[1]);
 globalThis.document = { documentElement: { dataset: { theme: 'dark' } } };
 const ind = (id, unit = 'price_units') => ({ id, unit });
 const style = (id) => indicatorStyle(ind(id), 0, true);
@@ -23,6 +23,18 @@ const before = style('channel.donchian_20_previous_upper');
 assert.equal(before.kind, 'step');
 assert.equal(before.opacity, 0.56);
 assert.deepEqual(before.dash, [6, 4]);
+const previousWidth = { ...ind('channel.donchian_20_previous_width'), plot: 'pane' };
+const soloWidth = indicatorStyle(previousWidth, 0, false);
+assert.equal(soloWidth.opacity, 1);
+assert.ok(soloWidth.width > before.width);
+assert.equal(soloWidth.tone, 'donchianPast');
+assert.deepEqual(soloWidth.dash, before.dash);
+assert.equal(indicatorStyle({ ...ind('channel.donchian_20_previous_upper'), plot: 'overlay' }, 0, false).opacity, 0.56);
+assert.deepEqual(individualCaption(previousWidth), {
+  title: 'Donchian (20) · Largura do canal', unit: 'Unid. de preço', reference: 'Janela anterior',
+});
+assert.equal(individualCaption(ind('channel.donchian_20_current_distance_lower')).reference, 'Janela atual');
+assert.equal(individualCaption({ ...ind('momentum.rsi_14', 'points_0_100'), label: 'RSI (14)' }).unit, 'Pontos (0–100)');
 assert.deepEqual(style('momentum.macd_signal_12_26_9').dash, [6, 4]);
 assert.equal(style('trend.alligator_lips_5').width, 1.8);
 assert.equal(style('price.return_1').kind, 'histogram');

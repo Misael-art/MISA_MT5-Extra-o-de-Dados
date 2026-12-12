@@ -120,6 +120,9 @@ tbody tr:hover { background: var(--select); }
 .operate-chart-frame .chart-box { height: var(--operate-chart-height, 560px); }
 .operate-chart-scroll { min-height: 0; max-height: max(560px, 72dvh); overflow: auto; }
 .operate-chart-header { margin-bottom: var(--gap-sm); }
+.operate-pane-jump { display: inline-flex; align-items: center; gap: 6px; color: var(--ink2); font-size: var(--fs-small); }
+.operate-pane-jump[hidden] { display: none; }
+.operate-pane-jump select { max-width: min(280px, 56vw); }
 .operate-chart-frame:fullscreen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: var(--gap); background: var(--surface); }
 .operate-chart-frame:fullscreen .operate-chart-scroll { max-height: none; }
 .operate-chart-frame:fullscreen .chart-box { height: max(100%, var(--operate-full-height, 520px)); }
@@ -132,6 +135,15 @@ tbody tr:hover { background: var(--select); }
 .operate-legend-item:hover, .operate-legend-item:focus-visible { border-color: var(--accent); }
 .operate-legend-swatch { display: block; width: 18px; height: 10px; flex: 0 0 18px; }
 .operate-legend-name { overflow-wrap: anywhere; text-align: left; }
+.operate-pane-legend-individual { top: 0; left: 0; right: 0; height: 29px; align-items: center; flex-wrap: nowrap; padding: 2px 6px;
+  background: color-mix(in srgb, var(--surface), var(--accent) 7%); border-bottom: 1px solid var(--border); }
+.operate-pane-legend-individual .operate-legend-item { min-width: 0; padding: 2px 5px; background: transparent;
+  border-color: transparent; gap: 7px; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.operate-pane-legend-individual .operate-legend-item:is(:hover, :focus-visible) { border-color: var(--accent); }
+.operate-pane-legend-individual .operate-legend-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.operate-legend-reference, .operate-legend-unit { flex-shrink: 0; color: var(--ink2); font-size: 11px; font-weight: 500; }
+.operate-legend-reference { border-left: 1px solid var(--border); padding-left: 7px; }
+@media (max-width: 520px) { .operate-pane-legend-individual .operate-legend-unit { display: none; } }
 .operate-indicator-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .toolbar.operate-indicator-controls { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
 .toolbar.operate-indicator-controls button { padding-inline: 8px; }

@@ -2,12 +2,12 @@
 const DASH = [6, 4], DOT = [2, 3];
 const PALETTE = {
   dark: { amber: "#F59E0B", violet: "#A78BFA", sky: "#38BDF8", slate: "#94A3B8",
-    donchian: "#60A5FA", channelLow: "#38C9D6", channelMid: "#A4B8D9", bollinger: "#91A4FF", keltner: "#39D7CC",
+    donchian: "#60A5FA", donchianPast: "#BAAEFF", channelLow: "#38C9D6", channelMid: "#A4B8D9", bollinger: "#91A4FF", keltner: "#39D7CC",
     volume: "#D98CEE", ticks: "#A995FF", returnLong: "#B3DEA5", neutral: "#E2E8F0", right: "#CBD5E1",
     jaw: "#3B82F6", teeth: "#EF5350", lips: "#22C55E", rise: "#26A69A", fall: "#EF5350",
     positive: "#2DD4BF", negative: "#FB7185", rsiHigh: "#F87171", rsiLow: "#34D399", hot: "#FB923C" },
   light: { amber: "#915200", violet: "#7040B9", sky: "#076A92", slate: "#53657C",
-    donchian: "#2763AE", channelLow: "#087982", channelMid: "#556E90", bollinger: "#4A55B4", keltner: "#087E75",
+    donchian: "#2763AE", donchianPast: "#6042AD", channelLow: "#087982", channelMid: "#556E90", bollinger: "#4A55B4", keltner: "#087E75",
     volume: "#962775", ticks: "#633BB8", returnLong: "#34681F", neutral: "#26364A", right: "#44546A",
     jaw: "#2559BD", teeth: "#B72832", lips: "#16723A", rise: "#08786D", fall: "#BA3039",
     positive: "#087C71", negative: "#B63056", rsiHigh: "#C03945", rsiLow: "#087B54", hot: "#BD4E11" },
@@ -74,20 +74,42 @@ const ALLIGATOR = {
   lips: { tone: "lips", width: 1.8, smooth: true },
 };
 
+const DONCHIAN = /^channel\.donchian_20_(current|previous)_(upper|lower|mid|width|position|distance_upper|distance_lower)$/;
+const DONCHIAN_LABELS = {
+  width: "Largura do canal", position: "Posição no canal",
+  distance_upper: "Distância da banda superior", distance_lower: "Distância da banda inferior",
+};
+const UNITS = {
+  price_units: "Unid. de preço", channel_fraction: "Fração do canal", fraction: "Fração",
+  atr_units: "Múltiplos do ATR", points_0_100: "Pontos (0–100)", points_per_3_bars: "Pontos por 3 barras",
+  price_units_per_bar: "Unid. de preço por barra", price_units_per_bar_squared: "Unid. de preço por barra²",
+  "volume_units:instrument": "Unid. negociadas", ticks: "Ticks",
+};
+
+export function individualCaption(ind) {
+  const match = DONCHIAN.exec(ind.id);
+  const unit = UNITS[ind.unit] || "";
+  if (!match || !DONCHIAN_LABELS[match[2]]) return { title: ind.label, unit, reference: "" };
+  const [, reference, output] = match;
+  return { title: `Donchian (20) · ${DONCHIAN_LABELS[output]}`, unit,
+    reference: reference === "previous" ? "Janela anterior" : "Janela atual" };
+}
+
 export function indicatorStyle(ind, order, grouped) {
   const { id } = ind;
   const base = { tone: ["amber", "violet", "sky", "slate"][order % 4], width: 2,
     dash: [[], DASH, DOT][order % 3], kind: "line", opacity: 1 };
-  const donchian = /^channel\.donchian_20_(current|previous)_(upper|lower|mid|width|position|distance_upper|distance_lower)$/.exec(id);
+  const donchian = DONCHIAN.exec(id);
   const alligator = /^trend\.alligator_(jaw|teeth|lips)_/.exec(id);
   if (donchian) {
     const [, reference, output] = donchian;
     const prior = reference === "previous";
+    const solo = !grouped && ind.plot !== "overlay";
     const tone = { width: "sky", lower: "channelLow", mid: "channelMid", distance_upper: "donchian", distance_lower: "channelLow" };
-    return { ...base, kind: "step", tone: tone[output] || "donchian",
-      width: prior ? 1.35 : output === "mid" ? 1 : output === "position" ? 1.4 : 1.6,
+    return { ...base, kind: "step", tone: solo && prior ? "donchianPast" : tone[output] || "donchian",
+      width: solo ? 1.9 : prior ? 1.35 : output === "mid" ? 1 : output === "position" ? 1.4 : 1.6,
       dash: prior ? DASH : output === "mid" ? DOT : [],
-      opacity: prior ? 0.56 : 1, markers: output === "position", zero: output.startsWith("distance_") };
+      opacity: prior && !solo ? 0.56 : 1, markers: output === "position", zero: output.startsWith("distance_") };
   }
   if (alligator) return { ...base, dash: [], ...ALLIGATOR[alligator[1]] };
   if (/^momentum\.rsi_\d+_slope_\d+$/.test(id)) return { ...base, tone: "positive", width: 1.8, dash: [], coloring: "zero", fill: 0.18, zero: true };

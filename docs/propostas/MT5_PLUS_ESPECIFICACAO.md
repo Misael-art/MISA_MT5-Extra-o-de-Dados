@@ -2670,6 +2670,12 @@ de opacidade. O volume real sem amostras ou composto apenas de zeros no recorte
 fica indicado no cartão de indicadores. Zeros numa série com volume informado
 continuam no gráfico.
 
+Sem agrupamento, cada indicador de painel inferior tem cabeçalho com nome e
+unidade em uma faixa reservada acima do desenho. Donchian identifica a janela
+atual ou anterior no cabeçalho e reforça o contraste da referência anterior
+quando ela tem o próprio painel. O controle **Ir para painel** funciona no
+gráfico normal e em tela cheia.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).
