@@ -4,8 +4,8 @@
 import { api, card, clear, cssVar, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
 import * as ws from "../ws.js";
 import { orderColumns, positionColumns } from "./overview.js";
+import { axisRange, createPaneArt, indicatorStyle, strokeSample, visualPalette } from "./operate_visual.js";
 
-const COLORS = ["series0", "series1", "series2", "operate-violet", "warn", "operate-pink", "operate-teal", "bad"];
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
 const TF_KEYS = { 1: "M1", 5: "M5", 15: "M15", 30: "M30", 60: "H1", 240: "H4", D: "D1", W: "W1", M: "MN1", MN: "MN1" };
 const CHART_TYPES = [["velas", "Velas"], ["barras", "Barras"], ["linha", "Linha"]];
@@ -25,14 +25,6 @@ function indicatorPane(ind, grouped) {
   if (unit === "price_units" && /^momentum\.(ao|ac)_/.test(id)) return ["AO e AC", "right"];
   if (unit === "price_units_per_bar") return ["Inclinação em preço", "right"];
   return [id, "right"];
-}
-
-function studyOptions(item, format) {
-  const color = cssVar(item.color);
-  return {
-    color, priceScaleId: item.axis, priceLineVisible: false, lastValueVisible: false,
-    priceFormat: format, ...(item.histogram ? { base: 0 } : { lineWidth: 2, lineStyle: item.stroke }),
-  };
 }
 
 export function render(main, { store }) {
@@ -90,6 +82,8 @@ export function render(main, { store }) {
   let chart = null;
   let candles = null;
   let studies = [];
+  let paneArt = [];
+  let legends = [];
   let layoutKey = "";
   let legendFrame = 0;
   let catalog = null;
@@ -114,7 +108,7 @@ export function render(main, { store }) {
   function chartOptions(c) {
     return {
       layout: { background: { color: c.bg }, textColor: c.ink, fontFamily: getComputedStyle(document.body).fontFamily, attributionLogo: true, panes: { separatorColor: c.border, separatorHoverColor: c.grid } },
-      grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
+      grid: { vertLines: { color: visualPalette().neutral + "14" }, horzLines: { color: visualPalette().neutral + "14" } },
       leftPriceScale: { borderColor: c.border }, rightPriceScale: { borderColor: c.border },
       timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false, lockVisibleTimeRangeOnResize: true },
     };
@@ -154,6 +148,9 @@ export function render(main, { store }) {
   function clearStudies() {
     cancelAnimationFrame(legendFrame);
     chartBox.querySelectorAll(".operate-pane-legend").forEach((legend) => legend.remove());
+    for (const { art } of paneArt) art?.remove();
+    paneArt = [];
+    legends = [];
     for (const { series } of studies) chart.removeSeries(series);
     studies = [];
     layoutKey = "";
@@ -161,88 +158,108 @@ export function render(main, { store }) {
   }
 
   function drawStudies(indicators) {
-    const L = window.LightweightCharts;
     const groups = new Map([["Preço", { index: 0, axes: new Map(), items: [] }]]);
     for (const ind of indicators) {
       if (!ind.points.length) continue;
       const [key, axis] = indicatorPane(ind, grouped.checked);
       if (!groups.has(key)) groups.set(key, { index: groups.size, axes: new Map(), items: [] });
       const pane = groups.get(key);
-      const order = styleOrder.get(ind.id);
-      const histogram = ind.group === "volume" || ind.id.includes("macd_histogram")
-        || /^momentum\.ao_\d+_\d+$/.test(ind.id) || (!grouped.checked && /^momentum\.ac_\d+_\d+_\d+$/.test(ind.id));
-      const item = { ind, axis, histogram, color: COLORS[order % COLORS.length], stroke: [0, 2, 1][order % 3] };
-      pane.items.push(item);
+      pane.items.push({ ind, axis, style: indicatorStyle(ind, styleOrder.get(ind.id), grouped.checked) });
       let peak = pane.axes.get(axis) || 0;
       for (const { value } of ind.points) peak = Math.max(peak, Math.abs(value));
       pane.axes.set(axis, peak);
     }
     const plan = [...groups.values()];
-    const key = JSON.stringify(plan.map(({ items }) => items.map(({ ind, axis, histogram }) => [ind.id, axis, histogram])));
+    const key = JSON.stringify(plan.map(({ items }) => items.map(({ ind, axis, style }) => [ind.id, axis, style.kind])));
     const reuse = layoutKey === key;
     if (!reuse) {
       clearStudies();
-      // A biblioteca usa a mesma largura de coluna para todos os painéis, inclusive os sem série naquele eixo.
+      // Os dois lados da tabela precisam existir em todos os painéis que compartilham uma coluna.
       chart.applyOptions({ leftPriceScale: { visible: plan.some(({ axes }) => axes.has("left")) } });
     }
-    chartBox.style.height = `${Math.max(560, 370 + (plan.length - 1) * 128)}px`;
+    chartBox.style.setProperty("--operate-chart-height", `${Math.max(560, 370 + (plan.length - 1) * 128)}px`);
+    chartBox.style.setProperty("--operate-full-height", `${Math.max(520, 270 + (plan.length - 1) * 110)}px`);
+    const indices = new Map(bars.map(({ time }, index) => [time, index]));
     let n = 0;
     for (const { index, axes, items } of plan) {
       for (const item of items) {
-        const { ind, axis, histogram } = item;
+        const { ind, axis, style } = item;
         const peak = axes.get(axis);
-        const rsi = ind.unit === "points_0_100";
         const volume = ind.group === "volume";
         let precision = !peak || peak >= 1 ? 2 : Math.min(9, Math.ceil(-Math.log10(peak)) + 2);
         if (index === 0) precision = decimals;
         item.lastValue = volume ? fmt.int(ind.points.at(-1).value) : fmt.num(ind.points.at(-1).value, precision);
-        const format = volume ? { type: "volume" } : { type: "price", precision, minMove: 10 ** -precision };
-        const options = studyOptions(item, format);
-        if (rsi) options.autoscaleInfoProvider = () => ({ priceRange: { minValue: 0, maxValue: 100 } });
-        const series = reuse ? studies[n].series : chart.addSeries(histogram ? L.HistogramSeries : L.LineSeries, options, index);
-        if (reuse) {
-          series.applyOptions(options);
-          if (studies[n].valueLabel) studies[n].valueLabel.textContent = item.lastValue;
-        }
-        else {
-          const guides = [];
-          studies.push({ color: item.color, series, guides });
-          if (rsi) for (const price of [30, 70]) {
-            guides.push(series.createPriceLine({ price, color: cssVar("axis"), lineWidth: 1, lineStyle: L.LineStyle.Dashed, axisLabelVisible: false }));
-          }
-        }
+        const priceFormat = volume ? { type: "volume" } : { type: "price", precision, minMove: 10 ** -precision };
+        // Os valores e escalas ficam no gráfico nativo. A camada de desenho só representa esses pontos.
+        const options = { priceFormat, priceScaleId: axis, lineVisible: false, priceLineVisible: false,
+          lastValueVisible: false, crosshairMarkerVisible: false,
+          autoscaleInfoProvider: (original) => axisRange(ind, style, original) };
+        const series = reuse ? studies[n].series : chart.addSeries(window.LightweightCharts.LineSeries, options, index);
+        if (!reuse) studies.push({ series });
+        else if (studies[n].valueLabel) studies[n].valueLabel.textContent = item.lastValue;
+        if (reuse) series.applyOptions(options);
         series.setData(ind.points);
         item.study = studies[n++];
       }
-      if (!reuse && index) {
-        chart.panes()[index].setStretchFactor(1);
+      if (!reuse) {
+        const pane = chart.panes()[index];
+        pane.setStretchFactor(index === 0 ? 3 : 1);
         for (const axis of ["left", "right"]) {
           const bounded = items.some((item) => item.axis === axis && item.ind.unit === "points_0_100");
-          const scaleMargins = bounded ? { top: 0.04, bottom: 0.04 } : { top: 0.2, bottom: 0.1 };
-          chart.priceScale(axis, index).applyOptions({ scaleMargins });
+          chart.priceScale(axis, index).applyOptions({ scaleMargins: bounded ? { top: 0.04, bottom: 0.04 } : { top: 0.2, bottom: 0.1 } });
         }
+        paneArt.push({ art: items.length ? createPaneArt(chart, pane) : null, axes });
       }
+      paneArt[index].art?.set(items, indices);
     }
     if (reuse) return;
-    chart.panes()[0].setStretchFactor(3);
-    chart.priceScale("right", 0).applyOptions({ scaleMargins: { top: 0.2, bottom: 0.1 } });
+    updateAxisColors();
     layoutKey = key;
     legendFrame = requestAnimationFrame(() => {
       for (const [name, { index, axes, items }] of groups) {
         if (!items.length) continue;
         const cell = chart.panes()[index].getHTMLElement()?.cells[1];
         if (!cell) continue;
+        const art = paneArt[index].art;
         const dual = axes.has("left") && axes.has("right");
         const legend = h("div", { class: "operate-pane-legend", dataset: { pane: name } }, items.map((item) => {
-          const { ind, axis, color, histogram, stroke, study } = item;
+          const { ind, axis, style, study } = item;
+          const title = `${ind.label}${dual ? (axis === "left" ? " (esq.)" : " (dir.)") : ""}`;
           study.valueLabel = h("b", { class: "num" }, item.lastValue);
-          return h("span", { dataset: { indicator: ind.id, axis } },
-            h("i", { "aria-hidden": true, class: histogram ? "histogram" : "", style: `--swatch:var(--${color});--stroke:${["solid", "dotted", "dashed"][stroke]}` }),
-            `${ind.label}${dual ? (axis === "left" ? " (esq.)" : " (dir.)") : ""}`, study.valueLabel);
+          const sample = h("canvas", { class: "operate-legend-swatch", width: 36, height: 20, "aria-hidden": true });
+          const label = h("button", { type: "button", class: "operate-legend-item", dataset: { indicator: ind.id, axis, geometry: style.kind } },
+            sample, h("span", { class: "operate-legend-name" }, title), study.valueLabel);
+          const focus = () => { art.focus(ind.id); legend.dataset.focused = ind.id; };
+          const blur = () => { art.focus(null); delete legend.dataset.focused; };
+          label.addEventListener("pointerenter", focus);
+          label.addEventListener("pointerleave", () => { if (!label.matches(":focus-visible")) blur(); });
+          label.addEventListener("focus", focus);
+          label.addEventListener("blur", () => { if (!label.matches(":hover")) blur(); });
+          legends.push({ sample, style });
+          return label;
         }));
         cell.append(legend);
       }
+      paintSwatches();
     });
+  }
+
+  function updateAxisColors() {
+    const palette = visualPalette(), plain = cssVar("ink2");
+    paneArt.forEach(({ axes }, index) => {
+      chart.priceScale("left", index).applyOptions({ textColor: axes.has("left") ? palette.violet : plain });
+      chart.priceScale("right", index).applyOptions({ textColor: axes.has("left") && axes.has("right") ? palette.right : plain });
+    });
+  }
+
+  function paintSwatches() {
+    const palette = visualPalette();
+    for (const { sample, style } of legends) {
+      const ctx = sample.getContext("2d");
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
+      ctx.clearRect(0, 0, 18, 10);
+      strokeSample(ctx, style, palette, 0, 5, 17);
+    }
   }
 
   function showMessage(text) {
@@ -316,7 +333,8 @@ export function render(main, { store }) {
       loaded = null;
       capture.disabled = true;
       stateDetails.hidden = true;
-      chartBox.style.height = "";
+      chartBox.style.removeProperty("--operate-chart-height");
+      chartBox.style.removeProperty("--operate-full-height");
       selectionStatus();
       delete chartBox.dataset.loaded;
       meta.textContent = priceMeta = "";
@@ -388,7 +406,7 @@ export function render(main, { store }) {
   // --- captura ---------------------------------------------------------------------------------------------
   function screenshot() {
     if (!loaded || !bars.length) return;
-    const image = chart.takeScreenshot();
+    const image = chart.takeScreenshot(true);
     const ctx = image.getContext("2d");
     const origin = chartBox.getBoundingClientRect();
     const surface = cssVar("surface"), ink = cssVar("ink");
@@ -396,16 +414,14 @@ export function render(main, { store }) {
     ctx.scale(image.width / chartBox.clientWidth, image.height / chartBox.clientHeight);
     ctx.font = `11px ${getComputedStyle(chartBox).fontFamily}`;
     ctx.textBaseline = "middle";
-    for (const label of chartBox.querySelectorAll(".operate-pane-legend span")) {
+    for (const label of chartBox.querySelectorAll(".operate-legend-item")) {
       const { left, top, width, height } = label.getBoundingClientRect();
       const x = left - origin.left - chartBox.clientLeft, y = top - origin.top - chartBox.clientTop;
-      const mark = label.firstElementChild;
       ctx.fillStyle = surface;
       ctx.fillRect(x, y, width, height);
-      ctx.fillStyle = getComputedStyle(mark).getPropertyValue("--swatch").trim();
-      ctx.fillRect(x + 4, y + height / 2 - 1, 10, 2);
+      ctx.drawImage(label.firstElementChild, x + 4, y + (height - 10) / 2, 18, 10);
       ctx.fillStyle = ink;
-      ctx.fillText(`${mark.nextSibling.textContent} ${label.lastElementChild.textContent}`, x + 18, y + height / 2);
+      ctx.fillText(label.children[1].textContent + " " + label.lastElementChild.textContent, x + 25, y + height / 2);
     }
     ctx.restore();
     const link = h("a", { href: image.toDataURL("image/png"), download: `grafico_${loaded.symbol}_${loaded.timeframe}.png`.replace(/[^A-Za-z0-9._-]+/g, "_") });
@@ -418,7 +434,7 @@ export function render(main, { store }) {
   const point = () => 1 / 10 ** decimals;
   function endRuler() { measuring = null; ruler.hidden = true; clear(rulerLine); }
   chartBox.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest(".operate-legend-item")) return;
     if (e.key === "Escape") { typed = ""; keyHint.hidden = true; endRuler(); return; }
     if (e.key === "Enter" && typed) {
       const tf = TF_KEYS[typed];
@@ -543,10 +559,8 @@ export function render(main, { store }) {
     const c = colors();
     chart.applyOptions(chartOptions(c));
     candles.applyOptions(chartType.value === "linha" ? { color: c.ink } : candleColors(c));
-    studies.forEach(({ series, color, guides }) => {
-      series.applyOptions({ color: cssVar(color) });
-      for (const line of guides) line.applyOptions({ color: cssVar("axis") });
-    });
+    updateAxisColors();
+    paintSwatches();
   };
   document.addEventListener("mt5p:theme", onTheme);
   const offPositions = ws.subscribe("positions:principal", (m) => {

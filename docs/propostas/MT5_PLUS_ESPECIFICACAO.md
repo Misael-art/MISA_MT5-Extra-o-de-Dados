@@ -2647,6 +2647,15 @@ dividem o mesmo eixo. RSI e MACD podem ocupar o mesmo painel, com o RSI à esque
 em unidades de preço. As legendas identificam a linha ou o histograma e seu último valor disponível.
 **Tela cheia** amplia a área rolável dos painéis e mantém o gráfico atual.
 
+Nos seis grupos de preço, momentum, inclinação, amplitude, volatilidade relativa e
+posição no canal, a forma distingue séries com funções diferentes. Donchian usa
+degraus, faixa translúcida na janela atual e menor opacidade na anterior. O MACD
+mostra histograma centrado em zero. RSI e MACD usam cores próprias nos eixos.
+A inclinação, a compressão Bollinger × Keltner e os limites do RSI têm mudanças
+de cor no cruzamento desenhado. A cor de amplitude do ATR compara o valor com a
+média das 20 barras válidas consecutivas anteriores. Focar uma etiqueta da
+legenda destaca a série e atenua as outras do painel.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

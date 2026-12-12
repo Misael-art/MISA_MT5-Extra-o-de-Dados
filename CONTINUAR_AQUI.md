@@ -9,6 +9,19 @@ unidades compatíveis e usa eixos independentes para RSI e MACD no mesmo painel.
 As legendas mostram o último valor disponível. O botão Tela cheia preserva a
 instância do gráfico e permite rolar os painéis.
 
+A revisão visual mantém os seis agrupamentos de preço, momentum, inclinação,
+amplitude, volatilidade relativa e posição no canal. O desenho acrescenta
+degraus e faixas, histograma do MACD por polaridade e aceleração, guias de
+RSI, compressão Bollinger × Keltner, marcadores fora dos limites e foco da
+legenda. O efeito de inclinação usa a série RSI slope (3) do catálogo e conserva
+seus pontos. A mudança visual no ATR usa as 20 observações anteriores, sem
+modificar os valores calculados pelo registro.
+
+Na revisão visual passaram 43 testes focados, incluindo os quatro estados
+do histograma, os limites de escala e a interpolação de cruzamentos.
+O navegador usou EURUSD M15 sintético com 1.000 barras para conferir os
+seis painéis, o foco da legenda, a captura PNG e o conjunto completo.
+
 A base SQLite isolada de QA foi aberta pelo launcher do Plus no Brave visível
 em Linux. Na série de 1.000 barras, os 42 indicadores plotáveis tiveram valores.
 O modo agrupado distribuiu as séries em 16 painéis com indicadores. A QA conferiu

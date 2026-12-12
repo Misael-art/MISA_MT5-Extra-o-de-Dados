@@ -116,20 +116,22 @@ tbody tr:hover { background: var(--select); }
 .ind-list { display: grid; gap: 4px; max-height: 280px; overflow: auto; }
 .ind-list label { display: flex; gap: 6px; align-items: center; font-size: var(--fs-small); }
 .ind-list label.off { color: var(--muted); }
-:root { --operate-violet: #7049b6; --operate-pink: #b23673; --operate-teal: #057483; }
-:root[data-theme="dark"] { --operate-violet: #b49aeb; --operate-pink: #ed87ba; --operate-teal: #57c9d6; }
 .operate-chart-frame { min-width: 0; }
+.operate-chart-frame .chart-box { height: var(--operate-chart-height, 560px); }
 .operate-chart-scroll { min-height: 0; max-height: max(560px, 72dvh); overflow: auto; }
 .operate-chart-header { margin-bottom: var(--gap-sm); }
 .operate-chart-frame:fullscreen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: var(--gap); background: var(--surface); }
 .operate-chart-frame:fullscreen .operate-chart-scroll { max-height: none; }
-.operate-chart-frame:fullscreen .chart-box { min-height: 100%; }
+.operate-chart-frame:fullscreen .chart-box { height: max(100%, var(--operate-full-height, 520px)); }
 .operate-pane-legend { position: absolute; z-index: 3; top: 4px; left: 6px; right: 6px; display: flex; flex-wrap: wrap;
   gap: 2px 4px; font-size: 11px; color: var(--ink); pointer-events: none; }
-.operate-pane-legend span { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px; background: var(--surface); border-radius: 3px; }
-.operate-pane-legend b { color: var(--ink2); font-weight: 500; }
-.operate-pane-legend i { display: inline-block; width: 13px; border-top: 2px var(--stroke) var(--swatch); }
-.operate-pane-legend i.histogram { width: 9px; height: 8px; border: 0; background: var(--swatch); }
+.operate-legend-item { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px; min-height: 17px; max-width: 100%;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 4px;
+  font-size: inherit; line-height: 1.15; pointer-events: auto; }
+.operate-legend-item:hover, .operate-legend-item:focus-visible { border-color: var(--accent); }
+.operate-legend-item b { color: var(--ink2); font-weight: 500; }
+.operate-legend-swatch { display: block; width: 18px; height: 10px; flex: 0 0 18px; }
+.operate-legend-name { overflow-wrap: anywhere; text-align: left; }
 .operate-indicator-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .toolbar.operate-indicator-controls { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
 .toolbar.operate-indicator-controls button { padding-inline: 8px; }

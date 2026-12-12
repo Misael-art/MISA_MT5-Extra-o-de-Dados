@@ -1,0 +1,399 @@
+// Gramática visual de Operar. Interpola somente coordenadas do desenho, sem inserir pontos nas séries.
+const DASH = [6, 4], DOT = [2, 3];
+const PALETTE = {
+  dark: { amber: "#F59E0B", violet: "#A78BFA", sky: "#38BDF8", slate: "#94A3B8",
+    donchian: "#60A5FA", bollinger: "#C084FC", neutral: "#E2E8F0", right: "#CBD5E1",
+    jaw: "#3B82F6", teeth: "#EF5350", lips: "#22C55E", rise: "#26A69A", fall: "#EF5350",
+    positive: "#2DD4BF", negative: "#FB7185", rsiHigh: "#F87171", rsiLow: "#34D399", hot: "#FB923C" },
+  light: { amber: "#915200", violet: "#7040B9", sky: "#076A92", slate: "#53657C",
+    donchian: "#2763AE", bollinger: "#7835A8", neutral: "#26364A", right: "#44546A",
+    jaw: "#2559BD", teeth: "#B72832", lips: "#16723A", rise: "#08786D", fall: "#BA3039",
+    positive: "#087C71", negative: "#B63056", rsiHigh: "#C03945", rsiLow: "#087B54", hot: "#BD4E11" },
+};
+
+export function visualPalette() {
+  return PALETTE[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
+}
+
+const RULES = {
+  "momentum.rsi_14": { tone: "violet", coloring: "rsi", smooth: true },
+  "momentum.macd_line_12_26_9": { tone: "neutral", width: 1.6 },
+  "momentum.macd_signal_12_26_9": { tone: "amber", width: 1.2, dash: DASH },
+  "volatility.atr_14": { tone: "amber", coloring: "heat", fill: 0.08, smooth: true },
+  "volatility.atr_pct_14": { tone: "slate", width: 1.4, fill: 0.18 },
+  "volatility.bb_20_width": { tone: "bollinger", width: 1.8 },
+  "volatility.kc_20_width": { tone: "sky", width: 1.5, dash: DASH },
+  "volatility.bb_20_position": { tone: "bollinger", width: 1.6, markers: true },
+  "volatility.kc_20_position": { tone: "sky", width: 1.4, dash: DASH, markers: true },
+};
+const ALLIGATOR = {
+  jaw: { tone: "jaw", width: 1.6, smooth: true },
+  teeth: { tone: "teeth", width: 1.4, dash: DASH, smooth: true },
+  lips: { tone: "lips", width: 1.8, smooth: true },
+};
+
+export function indicatorStyle(ind, order, grouped) {
+  const { id } = ind;
+  const base = { tone: ["amber", "violet", "sky", "slate"][order % 4], width: 2,
+    dash: [[], DASH, DOT][order % 3], kind: "line", opacity: 1 };
+  const donchian = /^channel\.donchian_20_(current|previous)_(upper|lower|mid|width|position|distance_upper|distance_lower)$/.exec(id);
+  const alligator = /^trend\.alligator_(jaw|teeth|lips)_/.exec(id);
+  if (donchian) {
+    const [, reference, output] = donchian;
+    const prior = reference === "previous";
+    const dotted = prior || output === "mid";
+    return { ...base, kind: "step", tone: output === "width" ? "sky" : "donchian",
+      width: dotted ? 1 : output === "position" ? 1.4 : 1.6, dash: dotted ? DOT : [],
+      opacity: prior ? 0.35 : 1, markers: output === "position" };
+  }
+  if (alligator) return { ...base, dash: [], ...ALLIGATOR[alligator[1]] };
+  if (/^momentum\.rsi_\d+_slope_\d+$/.test(id)) return { ...base, tone: "positive", width: 1.8, dash: [], coloring: "zero", fill: 0.18 };
+  if (id.includes("macd_histogram")) return { ...base, kind: "histogram", tone: "rise", coloring: "impulse" };
+  if (ind.group === "volume" || /^momentum\.ao_\d+_\d+$/.test(id) || (!grouped && /^momentum\.ac_\d+_\d+_\d+$/.test(id))) {
+    return { ...base, kind: "histogram" };
+  }
+  return { ...base, ...(RULES[id] ? { dash: [], ...RULES[id] } : {}) };
+}
+
+// Trecho dividido exatamente em coordenadas de exibição, sem fabricar amostra ou timestamp.
+export function thresholdSegments(a, b, thresholds) {
+  const cut = [0, 1];
+  for (const level of thresholds) {
+    const t = (level - a.value) / (b.value - a.value);
+    if (t > 0 && t < 1) cut.push(t);
+  }
+  cut.sort((x, y) => x - y);
+  const at = (t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t,
+    value: a.value + (b.value - a.value) * t });
+  return cut.slice(1).map((end, i) => [at(cut[i]), at(end)]);
+}
+
+export function strokeSample(ctx, style, palette, x, y, width) {
+  const color = palette[style.tone];
+  ctx.save();
+  ctx.lineWidth = style.width;
+  ctx.globalAlpha = style.opacity;
+  ctx.strokeStyle = ctx.fillStyle = color;
+  if (style.kind === "histogram") {
+    ctx.fillRect(x + 1, y - 4, 3, 4);
+    ctx.fillStyle = style.coloring === "impulse" ? palette.fall : color;
+    ctx.fillRect(x + 6, y, 3, 4);
+    ctx.fillStyle = color;
+    ctx.fillRect(x + 11, y - 3, 3, 3);
+  } else {
+    if (style.fill) { ctx.globalAlpha *= style.fill * 3; ctx.fillRect(x, y, width, 4); ctx.globalAlpha = style.opacity; }
+    ctx.setLineDash(style.dash.map((length) => length * 0.55));
+    ctx.beginPath();
+    ctx.moveTo(x, style.kind === "step" ? y + 2 : y);
+    if (style.kind === "step") { ctx.lineTo(x + width / 2, y + 2); ctx.lineTo(x + width / 2, y - 2); }
+    ctx.lineTo(x + width, style.kind === "step" ? y - 2 : y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function contiguous(points, visit) {
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    if (a.index + 1 === b.index) visit(a, b, i);
+  }
+}
+
+// Média de referência das 20 barras válidas anteriores à observação. Uma lacuna reinicia a janela.
+function prepare(item, indices) {
+  const points = [];
+  let total = 0, start = 0;
+  for (const point of item.ind.points) {
+    const index = indices.get(point.time);
+    if (index === undefined) continue;
+    const last = points.at(-1);
+    if (!last || last.index + 1 !== index) { start = points.length; total = 0; }
+    const sample = { ...point, index };
+    if (item.style.coloring === "heat") {
+      if (points.length - start === 20) {
+        sample.hot = point.value > total / 20;
+        total -= points[start++].value;
+      }
+      total += point.value;
+    }
+    sample.prior = last?.index + 1 === index ? last.value : null;
+    points.push(sample);
+  }
+  return { ...item, points };
+}
+
+function lowerBound(points, index) {
+  let low = 0, high = points.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (points[mid].index < index) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+function toPixels(item, scale, range) {
+  const { points, study } = item;
+  const start = lowerBound(points, Math.floor(range.from) - 1);
+  const end = lowerBound(points, Math.ceil(range.to) + 2);
+  const pixels = [];
+  for (let i = start; i < end; i++) {
+    // O índice vem da lista de barras. Os indicadores usam um subconjunto desse mesmo eixo.
+    const point = points[i], x = scale.logicalToCoordinate(point.index), y = study.series.priceToCoordinate(point.value);
+    if (x !== null && y !== null) pixels.push({ ...point, x, y });
+  }
+  return pixels;
+}
+
+function baseline(ctx, y, width, tone, dash = DASH) {
+  if (y === null) return;
+  ctx.strokeStyle = tone;
+  ctx.lineWidth = 1;
+  ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke();
+}
+
+function band(ctx, upper, lower, { step = false, below = false } = {}) {
+  const matching = new Map(lower.map((p) => [p.index, p]));
+  ctx.beginPath();
+  contiguous(upper, (a, b) => {
+    let c = matching.get(a.index), d = matching.get(b.index);
+    if (!c || !d) return;
+    let x1 = a.x, x2 = b.x, y1 = a.y, y2 = step ? a.y : b.y;
+    let bottom1 = c.y, bottom2 = step ? c.y : d.y;
+    if (below) {
+      const l = a.value - c.value, r = b.value - d.value;
+      if (l >= 0 && r >= 0) return;
+      if ((l < 0) !== (r < 0)) {
+        const t = l / (l - r), x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+        if (l < 0) { x2 = x; y2 = bottom2 = y; }
+        else { x1 = x; y1 = bottom1 = y; }
+      }
+    }
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.lineTo(x2, bottom2);
+    ctx.lineTo(x1, bottom1);
+    ctx.closePath();
+  });
+  ctx.fill();
+}
+
+function paintContext(ctx, size, rendered, palette, opacity) {
+  const get = (id) => rendered.get(id);
+  const rsi = get("momentum.rsi_14"), position = [...rendered.values()].find((item) => item.ind.unit === "channel_fraction");
+  const macd = [...rendered.values()].find((item) => /^momentum\.macd_.*12_26_9$/.test(item.ind.id));
+  const slope = [...rendered.values()].find((item) => item.style.coloring === "zero");
+  const yFor = (item, value) => item.study.series.priceToCoordinate(value);
+  ctx.globalAlpha = 0.28;
+  if (rsi) for (const level of [30, 50, 70]) baseline(ctx, yFor(rsi, level), size.width, palette.violet);
+  if (slope) baseline(ctx, yFor(slope, 0), size.width, palette.slate, []);
+  if (macd) baseline(ctx, yFor(macd, 0), size.width, palette.right);
+  if (position) {
+    const y0 = yFor(position, 0), y1 = yFor(position, 1);
+    if (y0 !== null && y1 !== null) {
+      ctx.globalAlpha = 0.05;
+      ctx.fillStyle = palette.slate;
+      ctx.fillRect(0, Math.min(y0, y1), size.width, Math.abs(y0 - y1));
+      ctx.globalAlpha = 0.28;
+      for (const level of [0, 0.5, 1]) baseline(ctx, yFor(position, level), size.width, palette.slate);
+    }
+  }
+
+  const upper = get("channel.donchian_20_current_upper"), lower = get("channel.donchian_20_current_lower");
+  const bb = get("volatility.bb_20_width"), kc = get("volatility.kc_20_width");
+  if (upper && lower) {
+    ctx.globalAlpha = 0.07 * Math.min(opacity(upper), opacity(lower));
+    ctx.fillStyle = palette.donchian;
+    band(ctx, upper.pixels, lower.pixels, { step: true });
+  }
+  if (bb && kc) {
+    ctx.globalAlpha = 0.12 * Math.min(opacity(bb), opacity(kc));
+    ctx.fillStyle = palette.amber;
+    band(ctx, bb.pixels, kc.pixels, { below: true });
+  }
+
+  const jaw = get("trend.alligator_jaw_13"), teeth = get("trend.alligator_teeth_8"), lips = get("trend.alligator_lips_5");
+  if (jaw && teeth && lips) {
+    const j = new Map(jaw.pixels.map((p) => [p.index, p.value]));
+    const t = new Map(teeth.pixels.map((p) => [p.index, p.value]));
+    ctx.globalAlpha = 0.04 * Math.min(opacity(jaw), opacity(teeth), opacity(lips));
+    for (const up of [true, false]) {
+      ctx.fillStyle = up ? palette.rise : palette.fall;
+      ctx.beginPath();
+      contiguous(lips.pixels, (a, b) => {
+        const tooth = t.get(a.index), base = j.get(a.index);
+        if (up ? a.value > tooth && tooth > base : a.value < tooth && tooth < base) ctx.rect(a.x, 0, b.x - a.x, size.height);
+      });
+      ctx.fill();
+    }
+  }
+}
+
+function paintFill(ctx, item, palette, opacity) {
+  const { style, pixels, study } = item;
+  if (!style.fill) return;
+  const zero = study.series.priceToCoordinate(0);
+  if (zero === null) return;
+  const slope = style.coloring === "zero";
+  for (const sign of slope ? [1, -1] : [1]) {
+    ctx.globalAlpha = opacity * style.fill;
+    ctx.fillStyle = palette[slope ? (sign > 0 ? "positive" : "negative") : style.tone];
+    ctx.beginPath();
+    contiguous(pixels, (a, b) => {
+      const parts = slope ? thresholdSegments(a, b, [0]) : [[a, b]];
+      for (const [left, right] of parts) {
+        if (slope && sign * (left.value + right.value) <= 0) continue;
+        ctx.moveTo(left.x, zero);
+        ctx.lineTo(left.x, left.y);
+        ctx.lineTo(right.x, right.y);
+        ctx.lineTo(right.x, zero);
+        ctx.closePath();
+      }
+    });
+    ctx.fill();
+  }
+}
+
+function paintHistogram(ctx, item, palette, opacity, spacing) {
+  const { style, pixels, study } = item;
+  const zero = study.series.priceToCoordinate(0);
+  if (zero === null) return;
+  const width = 0.6 * spacing;
+  for (const p of pixels) {
+    const signed = style.coloring === "impulse";
+    const positive = p.value > 0;
+    const accelerating = p.prior !== null && (positive ? p.value > p.prior : p.value < p.prior);
+    ctx.globalAlpha = opacity * (!signed || accelerating ? 1 : 0.4);
+    ctx.fillStyle = palette[signed ? (positive ? "rise" : "fall") : style.tone];
+    ctx.fillRect(p.x - width / 2, Math.min(p.y, zero), width, Math.abs(zero - p.y));
+  }
+}
+
+function paintLine(ctx, item, palette, opacity) {
+  const { style, pixels } = item;
+  const levels = style.coloring === "zero" ? [0] : style.coloring === "rsi" ? [30, 70] : [];
+  ctx.globalAlpha = opacity;
+  ctx.lineWidth = style.width;
+  ctx.lineJoin = ctx.lineCap = "round";
+  ctx.setLineDash(style.dash);
+  let last = null, tone = "";
+  const lineTo = (a, b, nextTone, before, after) => {
+    if (nextTone !== tone) {
+      if (last) ctx.stroke();
+      ctx.beginPath();
+      ctx.strokeStyle = palette[nextTone];
+      tone = nextTone;
+      last = null;
+    }
+    if (!last || last.x !== a.x || last.y !== a.y) ctx.moveTo(a.x, a.y);
+    if (style.kind === "step") ctx.lineTo(b.x, a.y);
+    if (style.smooth && before && after) {
+      // Limita os controles ao intervalo do segmento para manter a forma sem ultrapassar os valores.
+      const limit = (y) => Math.min(Math.max(a.y, b.y), Math.max(Math.min(a.y, b.y), y));
+      const dx = (b.x - a.x) / 3;
+      ctx.bezierCurveTo(a.x + dx, limit(a.y + (b.y - before.y) / 6),
+        b.x - dx, limit(b.y - (after.y - a.y) / 6), b.x, b.y);
+    } else ctx.lineTo(b.x, b.y);
+    last = b;
+  };
+  contiguous(pixels, (a, b, i) => {
+    const parts = levels.length ? thresholdSegments(a, b, levels) : [[a, b]];
+    for (const [left, right] of parts) {
+      const middle = (left.value + right.value) / 2;
+      let color = style.tone;
+      if (style.coloring === "zero") color = middle < 0 ? "negative" : "positive";
+      if (style.coloring === "rsi") color = middle > 70 ? "rsiHigh" : middle < 30 ? "rsiLow" : style.tone;
+      if (a.hot) color = "hot";
+      const before = parts.length === 1 && a.index - 1 === pixels[i - 2]?.index ? pixels[i - 2] : null;
+      const after = parts.length === 1 && b.index + 1 === pixels[i + 1]?.index ? pixels[i + 1] : null;
+      lineTo(left, right, color, before, after);
+    }
+  });
+  if (last) ctx.stroke();
+  for (let i = 0; i < pixels.length; i++) {
+    const p = pixels[i];
+    if (pixels[i - 1]?.index === p.index - 1 || pixels[i + 1]?.index === p.index + 1) continue;
+    ctx.fillStyle = palette[style.tone];
+    ctx.beginPath(); ctx.arc(p.x, p.y, style.width, 0, Math.PI * 2); ctx.fill();
+  }
+  if (style.markers) {
+    ctx.fillStyle = palette[style.tone];
+    ctx.beginPath();
+    for (const p of pixels) if (p.value < 0 || p.value > 1) {
+      ctx.moveTo(p.x + 1.5, p.y);
+      ctx.arc(p.x, p.y, 1.5, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  }
+}
+
+export function axisRange(ind, style, original) {
+  const info = original();
+  if (!info?.priceRange) return info;
+  const { minValue, maxValue } = info.priceRange;
+  if (ind.unit === "points_0_100") return { ...info, priceRange: { minValue: 0, maxValue: 100 } };
+  if (ind.unit === "channel_fraction") return { ...info, priceRange: { minValue: Math.min(minValue, 0), maxValue: Math.max(maxValue, 1) } };
+  if (style.fill || style.kind === "histogram") {
+    return { ...info, priceRange: { minValue: Math.min(minValue, 0), maxValue: Math.max(maxValue, 0) } };
+  }
+  return info;
+}
+
+export function createPaneArt(chart, pane) {
+  const scale = chart.timeScale();
+  let entries = [], focused = null, redraw = () => {}, screen = null;
+  const opacity = (item) => !focused ? item.style.opacity : item.ind.id === focused ? 1 : 0.15 * item.style.opacity;
+  function projected() {
+    if (screen) return screen;
+    const range = scale.getVisibleLogicalRange();
+    if (!range) return null;
+    screen = new Map(entries.map((item) => [item.ind.id, { ...item, pixels: toPixels(item, scale, range) }]));
+    return screen;
+  }
+  const view = (depth, draw) => ({ zOrder: () => depth, renderer: () => ({
+    draw(target) {
+      const rendered = projected();
+      if (!rendered?.size) return;
+      target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+        const palette = visualPalette();
+        context.save();
+        draw(context, mediaSize, rendered, palette);
+        context.restore();
+      });
+    },
+  }) });
+  const views = [
+    view("bottom", (ctx, size, rendered, palette) => {
+      paintContext(ctx, size, rendered, palette, opacity);
+      for (const item of rendered.values()) paintFill(ctx, item, palette, opacity(item));
+    }),
+    view("normal", (ctx, size, rendered, palette) => {
+      const spacing = Math.abs(scale.logicalToCoordinate(1) - scale.logicalToCoordinate(0));
+      const ordered = [...rendered.values()].sort((a, b) => {
+        const order = (item) => item.ind.id === focused ? 3 : item.style.kind === "histogram" ? 0 : item.style.opacity < 1 ? 1 : 2;
+        return order(a) - order(b);
+      });
+      for (const item of ordered) {
+        if (item.style.kind === "histogram") paintHistogram(ctx, item, palette, opacity(item), spacing);
+        else paintLine(ctx, item, palette, opacity(item));
+      }
+      screen = null;
+    }),
+  ];
+  const primitive = {
+    attached({ requestUpdate }) { redraw = requestUpdate; },
+    updateAllViews() { screen = null; },
+    paneViews: () => views,
+  };
+  pane.attachPrimitive(primitive);
+  return {
+    set(items, indices) {
+      entries = items.map((item) => prepare(item, indices));
+      screen = null;
+      redraw();
+    },
+    focus(id) { if (focused !== id) { focused = id; redraw(); } },
+    remove() { pane.detachPrimitive(primitive); },
+  };
+}
