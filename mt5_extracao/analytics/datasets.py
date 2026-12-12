@@ -837,9 +837,9 @@ def _validated(bundle):
         clock = manifest["time"]
         if not {"storage_basis", "consumer_basis", "broker_utc_offset_hours"} <= clock.keys():
             raise ValueError("metadados do relógio ausentes")
-        # V1/V2 gravavam o offset numérico sem offset_state. O manifesto e seu hash
-        # continuam intactos, inclusive ao exportar de volta para o formato original.
-        offset_state = clock.get("offset_state") if version <= 2 else clock["offset_state"]
+        # V1/V2 e o V3 anterior ao BD05 gravavam o offset sem offset_state.
+        # Desde V4 o estado é obrigatório. O manifesto importado mantém seu hash.
+        offset_state = clock.get("offset_state") if version <= 3 else clock["offset_state"]
         provenance = manifest["source"]
         if not re.fullmatch(r"[a-f0-9]{32}", provenance["namespace"]):
             raise ValueError("origem lógica inválida")
