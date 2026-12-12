@@ -17,6 +17,17 @@ legenda. O efeito de inclinação usa a série RSI slope (3) do catálogo e cons
 seus pontos. A mudança visual no ATR usa as 20 observações anteriores, sem
 modificar os valores calculados pelo registro.
 
+O agrupamento padrão combina as famílias do catálogo por unidade e concentra o
+conjunto em dez painéis com indicadores. O desenho reforça linhas de zero,
+separadores e zonas extremas. Os distintivos do eixo mostram uma série por
+escala e acompanham o foco. Volume real com zeros em todo o recorte é explicado
+no cartão de Indicadores e não abre painel.
+O Brave visível confirmou 41 séries e dez painéis em EURUSD M15 com volume
+real zerado, além de 42 séries em GBPUSD M15 com volume real informado e zeros
+intercalados. Os dois volumes dividiram o painel por eixos. A QA usou SQLite
+isolado, 1.000 barras por série, captura PNG, foco, tela cheia e largura de
+1.100 px. Passaram 43 testes focados. Doctor offline teve zero falhas.
+
 Na revisão visual passaram 43 testes focados, incluindo os quatro estados
 do histograma, os limites de escala e a interpolação de cruzamentos.
 O navegador usou EURUSD M15 sintético com 1.000 barras para conferir os

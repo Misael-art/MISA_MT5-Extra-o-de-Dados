@@ -2656,6 +2656,20 @@ de cor no cruzamento desenhado. A cor de amplitude do ATR compara o valor com a
 média das 20 barras válidas consecutivas anteriores. Focar uma etiqueta da
 legenda destaca a série e atenua as outras do painel.
 
+O agrupamento é o padrão de uma sessão nova e pode ser desligado. Larguras e
+distâncias dos canais dividem o eixo em unidades de preço. As larguras relativas
+e a posição no canal usam escalas próprias. O MACD clássico conserva suas três
+séries em unidades de preço e o MACD por ATR usa o painel normalizado. Retornos
+de 1, 5 e 20 barras dividem um eixo. Em painéis com duas unidades, cada unidade
+tem seu próprio eixo.
+
+O distintivo colorido do eixo mostra a série de referência e acompanha o foco
+da legenda. O zero se destaca no grid e as faixas de RSI e posição identificam
+os extremos. A referência anterior do Donchian usa traço interrompido com 56%
+de opacidade. O volume real sem amostras ou composto apenas de zeros no recorte
+fica indicado no cartão de indicadores. Zeros numa série com volume informado
+continuam no gráfico.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

@@ -2,11 +2,13 @@
 const DASH = [6, 4], DOT = [2, 3];
 const PALETTE = {
   dark: { amber: "#F59E0B", violet: "#A78BFA", sky: "#38BDF8", slate: "#94A3B8",
-    donchian: "#60A5FA", bollinger: "#C084FC", neutral: "#E2E8F0", right: "#CBD5E1",
+    donchian: "#60A5FA", channelLow: "#38C9D6", channelMid: "#A4B8D9", bollinger: "#91A4FF", keltner: "#39D7CC",
+    volume: "#D98CEE", ticks: "#A995FF", returnLong: "#B3DEA5", neutral: "#E2E8F0", right: "#CBD5E1",
     jaw: "#3B82F6", teeth: "#EF5350", lips: "#22C55E", rise: "#26A69A", fall: "#EF5350",
     positive: "#2DD4BF", negative: "#FB7185", rsiHigh: "#F87171", rsiLow: "#34D399", hot: "#FB923C" },
   light: { amber: "#915200", violet: "#7040B9", sky: "#076A92", slate: "#53657C",
-    donchian: "#2763AE", bollinger: "#7835A8", neutral: "#26364A", right: "#44546A",
+    donchian: "#2763AE", channelLow: "#087982", channelMid: "#556E90", bollinger: "#4A55B4", keltner: "#087E75",
+    volume: "#962775", ticks: "#633BB8", returnLong: "#34681F", neutral: "#26364A", right: "#44546A",
     jaw: "#2559BD", teeth: "#B72832", lips: "#16723A", rise: "#08786D", fall: "#BA3039",
     positive: "#087C71", negative: "#B63056", rsiHigh: "#C03945", rsiLow: "#087B54", hot: "#BD4E11" },
 };
@@ -15,16 +17,56 @@ export function visualPalette() {
   return PALETTE[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
 }
 
+export function indicatorPane(ind, grouped, shown) {
+  if (ind.plot === "overlay") return ["Preço", "right"];
+  if (!grouped) return [ind.id, "right"];
+  const { id, unit } = ind;
+  if (unit === "points_0_100") return ["Momentum", "left"];
+  if (id.startsWith("momentum.macd_") && unit === "price_units") return ["Momentum", "right"];
+  if (unit === "channel_fraction" || id === "trend.efficiency_ratio_20") return ["Posição no canal e eficiência", "right"];
+  if (unit === "atr_units") return ["Normalizados por ATR", "right"];
+  if (unit === "price_units" && (id.startsWith("channel.") || id === "volatility.atr_14" || id === "trend.alligator_separation")) {
+    return ["Amplitude e distância em preço", "right"];
+  }
+  if (unit === "fraction" && id.startsWith("volatility.")) return ["Compressão e expansão relativas", "right"];
+  if (unit === "fraction" && id.startsWith("price.return_")) return ["Retornos", "right"];
+  if (id.startsWith("momentum.rsi_") && id.includes("_slope_")) {
+    return ["Inclinações", shown.has("momentum.ao_5_34_slope_1") || shown.has("momentum.ac_5_34_5_slope_1") ? "left" : "right"];
+  }
+  if (unit === "price_units_per_bar") return ["Inclinações", "right"];
+  if (/^momentum\.(ao|ac)_/.test(id) && unit === "price_units") return ["AO e AC", "right"];
+  if (id.startsWith("momentum.ao_") && unit === "price_units_per_bar_squared") {
+    return ["AO e AC", shown.has("momentum.ao_5_34") || shown.has("momentum.ac_5_34_5") ? "left" : "right"];
+  }
+  if (ind.group === "volume") return ["Volume", id === "volume.real" && shown.has("volume.ticks") ? "left" : "right"];
+  return [id, "right"];
+}
+
+export function realVolumeStatus(ind) {
+  if (ind.id !== "volume.real") return "";
+  if (!ind.points.length) return "Volume real sem dados neste recorte.";
+  if (ind.points.every(({ value }) => value === 0)) return "Volume real registrou apenas zeros neste recorte.";
+  return "";
+}
+
 const RULES = {
   "momentum.rsi_14": { tone: "violet", coloring: "rsi", smooth: true },
-  "momentum.macd_line_12_26_9": { tone: "neutral", width: 1.6 },
-  "momentum.macd_signal_12_26_9": { tone: "amber", width: 1.2, dash: DASH },
+  "momentum.macd_line_12_26_9": { tone: "neutral", width: 1.6, zero: true },
+  "momentum.macd_signal_12_26_9": { tone: "amber", width: 1.2, dash: DASH, zero: true },
   "volatility.atr_14": { tone: "amber", coloring: "heat", fill: 0.08, smooth: true },
-  "volatility.atr_pct_14": { tone: "slate", width: 1.4, fill: 0.18 },
+  "volatility.atr_pct_14": { tone: "amber", width: 1.4, fill: 0.13 },
   "volatility.bb_20_width": { tone: "bollinger", width: 1.8 },
-  "volatility.kc_20_width": { tone: "sky", width: 1.5, dash: DASH },
+  "volatility.kc_20_width": { tone: "keltner", width: 1.5, dash: DASH },
   "volatility.bb_20_position": { tone: "bollinger", width: 1.6, markers: true },
-  "volatility.kc_20_position": { tone: "sky", width: 1.4, dash: DASH, markers: true },
+  "volatility.kc_20_position": { tone: "keltner", width: 1.4, dash: DASH, markers: true },
+  "price.return_1": { tone: "rise", kind: "histogram", coloring: "signed", barWidth: 0.36, zero: true },
+  "price.return_5": { tone: "positive", coloring: "zero", width: 1.8, zero: true },
+  "price.return_20": { tone: "returnLong", width: 1.4, dash: DASH, zero: true },
+  "trend.ema20_distance_atr14": { tone: "positive", coloring: "zero", width: 1.5, zero: true },
+  "trend.alligator_separation": { tone: "channelMid", width: 1.4, dash: DASH },
+  "trend.efficiency_ratio_20": { tone: "channelMid", width: 1.3, dash: DOT },
+  "volume.real": { tone: "volume", kind: "histogram", barWidth: 0.4 },
+  "volume.ticks": { tone: "ticks", kind: "histogram" },
 };
 const ALLIGATOR = {
   jaw: { tone: "jaw", width: 1.6, smooth: true },
@@ -41,18 +83,29 @@ export function indicatorStyle(ind, order, grouped) {
   if (donchian) {
     const [, reference, output] = donchian;
     const prior = reference === "previous";
-    const dotted = prior || output === "mid";
-    return { ...base, kind: "step", tone: output === "width" ? "sky" : "donchian",
-      width: dotted ? 1 : output === "position" ? 1.4 : 1.6, dash: dotted ? DOT : [],
-      opacity: prior ? 0.35 : 1, markers: output === "position" };
+    const tone = { width: "sky", lower: "channelLow", mid: "channelMid", distance_upper: "donchian", distance_lower: "channelLow" };
+    return { ...base, kind: "step", tone: tone[output] || "donchian",
+      width: prior ? 1.35 : output === "mid" ? 1 : output === "position" ? 1.4 : 1.6,
+      dash: prior ? DASH : output === "mid" ? DOT : [],
+      opacity: prior ? 0.56 : 1, markers: output === "position", zero: output.startsWith("distance_") };
   }
   if (alligator) return { ...base, dash: [], ...ALLIGATOR[alligator[1]] };
-  if (/^momentum\.rsi_\d+_slope_\d+$/.test(id)) return { ...base, tone: "positive", width: 1.8, dash: [], coloring: "zero", fill: 0.18 };
-  if (id.includes("macd_histogram")) return { ...base, kind: "histogram", tone: "rise", coloring: "impulse" };
-  if (ind.group === "volume" || /^momentum\.ao_\d+_\d+$/.test(id) || (!grouped && /^momentum\.ac_\d+_\d+_\d+$/.test(id))) {
-    return { ...base, kind: "histogram" };
+  if (/^momentum\.rsi_\d+_slope_\d+$/.test(id)) return { ...base, tone: "positive", width: 1.8, dash: [], coloring: "zero", fill: 0.18, zero: true };
+  if (id.includes("macd_histogram") || /^momentum\.ao_\d+_\d+$/.test(id) || (!grouped && /^momentum\.ac_\d+_\d+_\d+$/.test(id))) {
+    return { ...base, kind: "histogram", tone: "rise", coloring: "impulse", zero: true };
+  }
+  if (/^momentum\.(ao|ac)_/.test(id)) {
+    return { ...base, tone: "positive", width: 1.5, dash: id.startsWith("momentum.ac_") ? DASH : [], coloring: "zero", zero: true };
   }
   return { ...base, ...(RULES[id] ? { dash: [], ...RULES[id] } : {}) };
+}
+
+export function lastValueColor(style, value, palette) {
+  if (style.coloring === "rsi" && value > 70) return palette.rsiHigh;
+  if (style.coloring === "rsi" && value < 30) return palette.rsiLow;
+  if (style.coloring === "impulse" || style.coloring === "signed") return palette[value < 0 ? "fall" : "rise"];
+  if (style.coloring === "zero") return palette[value < 0 ? "negative" : "positive"];
+  return palette[style.tone];
 }
 
 // Trecho dividido exatamente em coordenadas de exibição, sem fabricar amostra ou timestamp.
@@ -76,7 +129,7 @@ export function strokeSample(ctx, style, palette, x, y, width) {
   ctx.strokeStyle = ctx.fillStyle = color;
   if (style.kind === "histogram") {
     ctx.fillRect(x + 1, y - 4, 3, 4);
-    ctx.fillStyle = style.coloring === "impulse" ? palette.fall : color;
+    ctx.fillStyle = style.coloring === "impulse" || style.coloring === "signed" ? palette.fall : color;
     ctx.fillRect(x + 6, y, 3, 4);
     ctx.fillStyle = color;
     ctx.fillRect(x + 11, y - 3, 3, 3);
@@ -179,25 +232,32 @@ function band(ctx, upper, lower, { step = false, below = false } = {}) {
   ctx.fill();
 }
 
+function paintThresholdBands(ctx, size, item, levels, tones) {
+  const ys = levels.map((value) => item.study.series.priceToCoordinate(value));
+  if (ys.some((y) => y === null)) return;
+  ctx.globalAlpha = 0.065;
+  for (const [i, from, to] of [[0, ys[0], ys[1]], [1, ys[3], ys[4]]]) {
+    ctx.fillStyle = tones[i];
+    ctx.fillRect(0, Math.min(from, to), size.width, Math.abs(from - to));
+  }
+  ctx.globalAlpha = 0.31;
+  for (const y of ys.slice(1, 4)) baseline(ctx, y, size.width, tones[2]);
+}
+
 function paintContext(ctx, size, rendered, palette, opacity) {
   const get = (id) => rendered.get(id);
-  const rsi = get("momentum.rsi_14"), position = [...rendered.values()].find((item) => item.ind.unit === "channel_fraction");
-  const macd = [...rendered.values()].find((item) => /^momentum\.macd_.*12_26_9$/.test(item.ind.id));
-  const slope = [...rendered.values()].find((item) => item.style.coloring === "zero");
-  const yFor = (item, value) => item.study.series.priceToCoordinate(value);
-  ctx.globalAlpha = 0.28;
-  if (rsi) for (const level of [30, 50, 70]) baseline(ctx, yFor(rsi, level), size.width, palette.violet);
-  if (slope) baseline(ctx, yFor(slope, 0), size.width, palette.slate, []);
-  if (macd) baseline(ctx, yFor(macd, 0), size.width, palette.right);
+  const rsi = get("momentum.rsi_14");
+  const position = [...rendered.values()].find((item) => item.ind.unit === "channel_fraction") || get("trend.efficiency_ratio_20");
+  if (rsi) paintThresholdBands(ctx, size, rsi, [0, 30, 50, 70, 100], [palette.rsiLow, palette.rsiHigh, palette.violet]);
   if (position) {
-    const y0 = yFor(position, 0), y1 = yFor(position, 1);
-    if (y0 !== null && y1 !== null) {
-      ctx.globalAlpha = 0.05;
-      ctx.fillStyle = palette.slate;
-      ctx.fillRect(0, Math.min(y0, y1), size.width, Math.abs(y0 - y1));
-      ctx.globalAlpha = 0.28;
-      for (const level of [0, 0.5, 1]) baseline(ctx, yFor(position, level), size.width, palette.slate);
-    }
+    paintThresholdBands(ctx, size, position, [0, 0.2, 0.5, 0.8, 1], [palette.bollinger, palette.keltner, palette.slate]);
+  }
+  const zeroAxes = new Set();
+  for (const item of rendered.values()) {
+    if (!item.style.zero || zeroAxes.has(item.axis)) continue;
+    zeroAxes.add(item.axis);
+    ctx.globalAlpha = item.axis === "right" ? 0.63 : 0.50;
+    baseline(ctx, item.study.series.priceToCoordinate(0), size.width, palette.neutral, DOT);
   }
 
   const upper = get("channel.donchian_20_current_upper"), lower = get("channel.donchian_20_current_lower");
@@ -255,18 +315,20 @@ function paintFill(ctx, item, palette, opacity) {
   }
 }
 
-function paintHistogram(ctx, item, palette, opacity, spacing) {
+function paintHistogram(ctx, item, palette, opacity, spacing, volumePair) {
   const { style, pixels, study } = item;
   const zero = study.series.priceToCoordinate(0);
   if (zero === null) return;
-  const width = 0.6 * spacing;
+  const paired = volumePair && item.ind.group === "volume";
+  const width = (paired ? 0.34 : style.barWidth || 0.6) * spacing;
+  const offset = paired ? (item.axis === "left" ? -0.18 : 0.18) * spacing : 0;
   for (const p of pixels) {
     const signed = style.coloring === "impulse";
     const positive = p.value > 0;
     const accelerating = p.prior !== null && (positive ? p.value > p.prior : p.value < p.prior);
     ctx.globalAlpha = opacity * (!signed || accelerating ? 1 : 0.4);
-    ctx.fillStyle = palette[signed ? (positive ? "rise" : "fall") : style.tone];
-    ctx.fillRect(p.x - width / 2, Math.min(p.y, zero), width, Math.abs(zero - p.y));
+    ctx.fillStyle = lastValueColor(style, p.value, palette);
+    ctx.fillRect(p.x + offset - width / 2, Math.min(p.y, zero), width, Math.abs(zero - p.y));
   }
 }
 
@@ -333,8 +395,10 @@ export function axisRange(ind, style, original) {
   if (!info?.priceRange) return info;
   const { minValue, maxValue } = info.priceRange;
   if (ind.unit === "points_0_100") return { ...info, priceRange: { minValue: 0, maxValue: 100 } };
-  if (ind.unit === "channel_fraction") return { ...info, priceRange: { minValue: Math.min(minValue, 0), maxValue: Math.max(maxValue, 1) } };
-  if (style.fill || style.kind === "histogram") {
+  if (ind.unit === "channel_fraction" || ind.id === "trend.efficiency_ratio_20") {
+    return { ...info, priceRange: { minValue: Math.min(minValue, 0), maxValue: Math.max(maxValue, 1) } };
+  }
+  if (style.fill || style.zero || style.kind === "histogram") {
     return { ...info, priceRange: { minValue: Math.min(minValue, 0), maxValue: Math.max(maxValue, 0) } };
   }
   return info;
@@ -370,12 +434,13 @@ export function createPaneArt(chart, pane) {
     }),
     view("normal", (ctx, size, rendered, palette) => {
       const spacing = Math.abs(scale.logicalToCoordinate(1) - scale.logicalToCoordinate(0));
+      const volumePair = rendered.has("volume.real") && rendered.has("volume.ticks");
       const ordered = [...rendered.values()].sort((a, b) => {
         const order = (item) => item.ind.id === focused ? 3 : item.style.kind === "histogram" ? 0 : item.style.opacity < 1 ? 1 : 2;
         return order(a) - order(b);
       });
       for (const item of ordered) {
-        if (item.style.kind === "histogram") paintHistogram(ctx, item, palette, opacity(item), spacing);
+        if (item.style.kind === "histogram") paintHistogram(ctx, item, palette, opacity(item), spacing, volumePair);
         else paintLine(ctx, item, palette, opacity(item));
       }
       screen = null;

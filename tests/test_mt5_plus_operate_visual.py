@@ -15,16 +15,34 @@ def test_chart_visual_grammar_preserves_scale_and_splits_crossings():
     encoded = base64.b64encode(module.read_bytes()).decode("ascii")
     script = r"""
 import assert from 'node:assert/strict';
-const { axisRange, createPaneArt, indicatorStyle, thresholdSegments } = await import(process.argv[1]);
+const { axisRange, createPaneArt, indicatorPane, indicatorStyle, realVolumeStatus, thresholdSegments } = await import(process.argv[1]);
 globalThis.document = { documentElement: { dataset: { theme: 'dark' } } };
 const ind = (id, unit = 'price_units') => ({ id, unit });
 const style = (id) => indicatorStyle(ind(id), 0, true);
 const before = style('channel.donchian_20_previous_upper');
 assert.equal(before.kind, 'step');
-assert.equal(before.opacity, 0.35);
-assert.deepEqual(before.dash, [2, 3]);
+assert.equal(before.opacity, 0.56);
+assert.deepEqual(before.dash, [6, 4]);
 assert.deepEqual(style('momentum.macd_signal_12_26_9').dash, [6, 4]);
 assert.equal(style('trend.alligator_lips_5').width, 1.8);
+assert.equal(style('price.return_1').kind, 'histogram');
+assert.equal(style('price.return_5').kind, 'line');
+assert.equal(style('trend.ema20_distance_atr14').zero, true);
+
+const place = (id, unit, shown = [], group) => indicatorPane({ id, unit, group }, true, new Set(shown));
+assert.deepEqual(place('channel.donchian_20_current_width', 'price_units'),
+  place('channel.donchian_20_previous_distance_upper', 'price_units'));
+assert.notEqual(place('channel.donchian_20_current_position', 'channel_fraction')[0],
+  place('channel.donchian_20_current_width', 'price_units')[0]);
+assert.deepEqual(place('momentum.macd_line_12_26_9', 'price_units'), place('momentum.macd_histogram_12_26_9', 'price_units'));
+assert.notEqual(place('momentum.macd_histogram_atr_14', 'atr_units')[0], place('momentum.macd_signal_12_26_9', 'price_units')[0]);
+assert.deepEqual(place('price.return_1', 'fraction'), place('price.return_5', 'fraction'));
+assert.deepEqual(place('volume.real', 'volume_units:instrument', ['volume.ticks'], 'volume'), ['Volume', 'left']);
+assert.deepEqual(place('volume.real', 'volume_units:instrument', [], 'volume'), ['Volume', 'right']);
+assert.match(realVolumeStatus({ id: 'volume.real', points: [{value: 0}, {value: 0}] }), /apenas zeros/);
+assert.match(realVolumeStatus({ id: 'volume.real', points: [] }), /sem dados/);
+assert.equal(realVolumeStatus({ id: 'volume.real', points: [{value: 0}, {value: 9}] }), '');
+assert.equal(realVolumeStatus({ id: 'price.return_1', points: [{value: 0}] }), '');
 
 const original = () => ({ priceRange: { minValue: 0.4, maxValue: 1.2 } });
 const channel = ind('channel.donchian_20_current_position', 'channel_fraction');
@@ -42,7 +60,8 @@ let primitive, requests = 0;
 const rectangles = [], lines = [];
 const context = new Proxy({
   fillRect(x, y, w, h) { rectangles.push([this.fillStyle, this.globalAlpha, w, h]); },
-  stroke() { lines.push([this.strokeStyle, this.globalAlpha]); },
+  setLineDash(dash) { this.customDash = dash; },
+  stroke() { lines.push([this.strokeStyle, this.globalAlpha, this.customDash]); },
 }, { get(target, key) { return target[key] ?? (() => {}); } });
 const target = { useMediaCoordinateSpace: (draw) => draw({ context, mediaSize: { width: 100, height: 80 } }) };
 const timeScale = () => ({
@@ -53,7 +72,7 @@ const pane = { attachPrimitive(p) { primitive = p; p.attached({ requestUpdate: (
 const art = createPaneArt({ timeScale }, pane);
 const hist = ind('momentum.macd_histogram_12_26_9');
 const slope = ind('momentum.rsi_14_slope_3', 'points_per_3_bars');
-const entry = (indicator, values) => ({ ind: { ...indicator, points: values.map((value, time) => ({ time, value })) },
+const entry = (indicator, values, axis = 'right') => ({ axis, ind: { ...indicator, points: values.map((value, time) => ({ time, value })) },
   style: style(indicator.id), study: { series: { priceToCoordinate: (price) => 40 - price } } });
 art.set([entry(hist, [2, 3, 1, -2, -4, -1]), entry(slope, [-2, 2])], new Map(Array.from({length: 6}, (_, i) => [i, i])));
 const [background, plots] = primitive.paneViews();
@@ -63,13 +82,20 @@ assert.deepEqual(rectangles.map(([color, alpha, width]) => [color, alpha, width]
   ['#26A69A', .4, 6], ['#26A69A', 1, 6], ['#26A69A', .4, 6],
   ['#EF5350', 1, 6], ['#EF5350', 1, 6], ['#EF5350', .4, 6],
 ]);
-assert.deepEqual(lines, [['#FB7185', 1], ['#2DD4BF', 1]]);
+assert.deepEqual(lines, [['#FB7185', 1, []], ['#2DD4BF', 1, []]]);
 lines.length = rectangles.length = 0;
 art.focus(slope.id);
 plots.renderer().draw(target);
-assert.deepEqual(lines, [['#FB7185', 1], ['#2DD4BF', 1]]);
+assert.deepEqual(lines, [['#FB7185', 1, []], ['#2DD4BF', 1, []]]);
 assert.deepEqual(rectangles[1], ['#26A69A', .15, 6, 3]);
 assert.equal(requests, 2);
+lines.length = rectangles.length = 0;
+art.set([entry(hist, [2, -2]), entry(rsi, [25, 75], 'left'),
+  entry(channel, [0.1, 0.9])], new Map([[0, 0], [1, 1]]));
+background.renderer().draw(target);
+assert.deepEqual(rectangles.slice(0, 2), [['#34D399', .065, 100, 30], ['#F87171', .065, 100, 30]]);
+assert.equal(rectangles.length, 4);
+assert.deepEqual(lines.filter(([, alpha]) => alpha > .5), [['#E2E8F0', .63, [2, 3]]]);
 """
     result = subprocess.run(
         [node, "--input-type=module", "-e", script, "data:text/javascript;base64," + encoded],

@@ -125,11 +125,11 @@ tbody tr:hover { background: var(--select); }
 .operate-chart-frame:fullscreen .chart-box { height: max(100%, var(--operate-full-height, 520px)); }
 .operate-pane-legend { position: absolute; z-index: 3; top: 4px; left: 6px; right: 6px; display: flex; flex-wrap: wrap;
   gap: 2px 4px; font-size: 11px; color: var(--ink); pointer-events: none; }
+.operate-pane-title { align-self: center; padding: 1px 4px; color: var(--ink2); background: var(--surface); font-weight: 650; border-radius: 3px; }
 .operate-legend-item { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px; min-height: 17px; max-width: 100%;
   color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 4px;
   font-size: inherit; line-height: 1.15; pointer-events: auto; }
 .operate-legend-item:hover, .operate-legend-item:focus-visible { border-color: var(--accent); }
-.operate-legend-item b { color: var(--ink2); font-weight: 500; }
 .operate-legend-swatch { display: block; width: 18px; height: 10px; flex: 0 0 18px; }
 .operate-legend-name { overflow-wrap: anywhere; text-align: left; }
 .operate-indicator-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -138,6 +138,7 @@ tbody tr:hover { background: var(--select); }
 .toolbar.operate-indicator-controls input { margin-inline: 0; }
 .operate-indicator-controls label { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-small); }
 .operate-selection { margin: 8px 0; }
+.operate-volume-note { margin: -4px 0 var(--gap-sm); }
 .operate-indicator-states { margin: 6px 0 0; padding-left: 18px; max-height: 180px; overflow: auto; font-size: var(--fs-small); }
 .ind-list + details { margin-top: var(--gap-sm); }
 
