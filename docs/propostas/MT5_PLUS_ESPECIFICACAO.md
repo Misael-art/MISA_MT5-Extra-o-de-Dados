@@ -3005,8 +3005,11 @@ servidor e a última barra fechada. As séries montadas pelo resample offline ma
 Em **Laboratório → Analisar**, o perfil sazonal Europe/Athens vale para a origem
 `mt5 / MetaQuotes-Demo` em armazenamento legado no relógio da corretora. O snapshot registra as
 aberturas UTC nos timeframes nativos de duração fixa de M1 até H1. A duração em UTC conserva o
-fechamento nominal durante as mudanças de uma hora. Estudos de tempos maiores necessitam do
-contrato de fechamento por calendário da corretora quando a janela atravessa a transição.
+fechamento nominal durante as mudanças de uma hora. Em H4/D1, o perfil sazonal legado informa
+que faltam calendário de sessão, fechamento em UTC e primeiro recebimento da barra finalizada.
+As leituras de EURUSD e GBPUSD de março e outubro confirmam as aberturas no relógio civil do
+servidor. O [registro BD05](../dados/BD05_TEMPO.md) descreve o que falta para usar H4/D1 no
+alinhamento causal. Históricos e gráficos continuam disponíveis nas origens que já os fornecem.
 
 Em cópia privada de SQLite e Brave visível, o MT5 real acrescentou 12 barras a GBPUSD M5 e 11 a
 EURUSD M15. A primeira carga de GBPUSD H1 gravou 241 barras. O último OHLCV de cada série coincidiu

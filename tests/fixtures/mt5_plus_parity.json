@@ -1088,7 +1088,7 @@
    "route": "POST /api/studies/jobs",
    "mt5_plus_now": "Laboratório › Analisar › Calcular estudo (congela a janela das últimas N barras)",
    "e2e": "QA E2E 2026-12-08 pelo run.sh --plus da release plus-2caf42b4f331 (configuração e base SQLite sintéticas privadas, terminal ausente, relógio declarado −3 h): snapshot 906c1d6c… gravado no store _dataset_manifests e reaberto após reiniciar; conferência de base: igual/ampliada/revisada/removida (6 barras novas → 'fonte ampliada').",
-   "notes": "Analisar congela pelo mesmo capture_selection: vários --tf do mesmo ativo desde plus-1b7732a96617 (PR443) e --stored-feature desde plus-74b4f5e3cbcf (PR447), com início pela janela das últimas N barras. Início/fim livres continuam na CLI e no Tk."
+   "notes": "Analisar congela pelo mesmo capture_selection: vários --tf do mesmo ativo desde plus-1b7732a96617 (PR443) e --stored-feature desde plus-74b4f5e3cbcf (PR447), com início pela janela das últimas N barras. Na MetaQuotes-Demo, o perfil sazonal legado cobre M1–H1. H4/D1 informam o bloqueio por calendário, fechamento UTC e disponibilidade pendentes em BD05. Início/fim livres continuam na CLI e no Tk."
   },
   {
    "id": "cli:laboratory inventory",

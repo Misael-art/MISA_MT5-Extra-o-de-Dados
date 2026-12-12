@@ -1,6 +1,41 @@
 # BD05 — Tempo, sessões e derivação entre timeframes
 
-## Estado atual (23/10/2026, 2º recorte) — PARCIAL
+## Piloto MetaQuotes-Demo H4/D1 (11/12/2026) — fechamento pendente
+
+Leitura nativa por `TerminalGateway.rates_between` no MT5 real via Wine, com o servidor conferido
+antes e depois de cada consulta. EURUSD e GBPUSD devolveram a mesma sequência de aberturas
+no relógio civil do servidor nos dois fins de semana. As conversões abaixo aplicam
+`Europe/Athens`, já verificado no piloto M1–H1. São hipóteses de abertura UTC para H4/D1.
+
+| Transição | Última abertura H4 de sexta → primeira de segunda | Aberturas D1 de sexta → segunda |
+|---|---|---|
+| 29/03, avance uma hora | 27/03 20:00 → 30/03 00:00, candidatos 27/03 18:00Z → 29/03 21:00Z | 27/03 00:00 → 30/03 00:00, candidatos 26/03 22:00Z → 29/03 21:00Z |
+| 25/10, retorne uma hora | 23/10 20:00 → 26/10 00:00, candidatos 23/10 17:00Z → 25/10 22:00Z | 23/10 00:00 → 26/10 00:00, candidatos 22/10 21:00Z → 25/10 22:00Z |
+
+No M1 de outubro, ambos os símbolos têm uma abertura às 23:59 de sexta e retomam às 00:00
+de segunda, correspondendo a 20:59Z e 22:00Z de domingo no perfil intradiário. O intervalo
+passa pela hora repetida sem amostra negociada nessa hora. A leitura de março confirma as
+aberturas maiores, com cobertura M1 insuficiente para medir as bordas. Testes determinísticos
+de BD05 cobrem hora repetida sem desambiguação e horário inexistente.
+
+| Etapa | Autoridade e limite atual |
+|---|---|
+| Extração e seleção | Histórico no MT5 usa símbolo e TF nativos e confirma o servidor. A posição 1 delimita candles anteriores ao corrente, com timestamp de abertura civil. Resample conserva origem e fica fora da atualização nativa. |
+| Calendário | `analytics.calendar` segmenta as sessões observadas em M1 com offset fixo e um limiar de lacuna. A lacuna fornece bordas observadas; fechamento oficial e disponibilidade da barra final precisam de evidência adicional. |
+| Snapshot e trajetória | `analytics.datasets` v6 congela as aberturas UTC do perfil M1–H1. `trade_analytics.trajectories.clocks` calcula limites nominais pela duração ou calendário mensal. A conversão de abertura sozinha não qualifica H4/D1. |
+| Gráfico e Analisar | O gráfico da base usa coordenada civil do servidor. O estudo alinha pelo fechamento nominal em UTC e usa o último valor cujo fechamento está no corte. O relatório exploratório declara a falta de prova de recebimento histórico. |
+| Persistência e conferência | O estudo guarda os hashes dos snapshots, seleção, corte, versões e relatório. A conferência relê as mesmas revisões congeladas. Revisões históricas continuam legíveis durante o piloto. |
+
+O próximo recorte precisa cruzar calendário por símbolo/servidor com observações temporizadas
+do terminal para medir quando o último H4/D1 ficou completo, incluindo intervalo intrassessão,
+fim de semana e reabertura. Registrar em UTC o último instante em que a barra ainda mudava
+e o primeiro recebimento finalizado. O consumidor causal deve exigir o fechamento e a
+disponibilidade no corte, inclusive entre TFs. Abertura posterior a uma pausa e duração nominal
+são insuficientes para isso. A captura exploratória com perfil sazonal legado explica o bloqueio
+para H4/D1 antes de criar snapshots. H2/H3/H6/H8/H12, W1/MN1, outros servidores e a recuperação
+dos minutos ambíguos seguem no backlog. W1 e MN1 exigem regras próprias de calendário.
+
+## Estado do 2º recorte (23/10/2026) — PARCIAL
 
 **Zona do corretor (R06), dono T1.6 (base de tempo):** nova chave `[APP] broker_timezone` (IANA;
 `DEFAULTS`, `config.ini.example`, fallback vazio). Com zona, a base exige `time_basis = utc`: a

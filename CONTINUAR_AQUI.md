@@ -1,5 +1,31 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Compatibilidade do #480 e relógio H4/D1, 11/12/2026
+
+O [PR #480](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/480) recebeu
+correções de compatibilidade no SHA `789ce802f13db4ade973b756751dde94b17fcba4`. A validação dos datasets v1–v3
+aceita a ausência histórica de `offset_state`, obrigatório desde v4, conserva bytes e fatos v2 e impede herança
+de evidência de ticks da base atual. A função pública `sdk.super_atr_capabilities` voltou a
+dois parâmetros. A CLI com `--pinned-revision` e o Plus continuam usando os objetos Git do
+pin HADOUKEN. As regressões começaram em `8651d3b` e `3a8f163`, respectivamente.
+Confira os checks da ponta na [aba Checks do #480](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/480/checks).
+
+A prévia de compatibilidade `61def59` foi exercitada em Brave aberto no host com cópia consistente
+da base. GBPUSD M2 carregou 7.198 barras e dois incrementais devolveram zero. GBPUSD M5 recebeu
+quatro barras. Limites e OHLCV final coincidiram com o terminal, os horários ficaram únicos e
+a posição corrente do MT5 ficou fora da extração. O estudo novo conferiu após recarga.
+Três revisões históricas conservaram relatório e valores. Na conferência, diferiram somente
+`analysis_id` e `formula_source_sha256`, pois o hash inclui `datasets.py`. EURUSD M1 conservou
+100.000 barras e a impressão digital medida antes da QA. O atalho precisa da validação do
+SHA de entrega e dos gates de CI correspondentes.
+
+O recorte H4/D1 do [PR #481](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/481) registrou aberturas de EURUSD e GBPUSD nos fins de semana
+das duas mudanças de horário. [BD05](docs/dados/BD05_TEMPO.md) descreve os limites da leitura
+e o próximo aceite. A recusa do Laboratório mantém a seleção e explica os três dados que
+faltam. Revisões salvas continuam disponíveis. Para retomar o recorte, obter o calendário
+por símbolo e a observação UTC da finalização e do recebimento nas bordas da sessão.
+Qualificar e os pendentes de Validar seguem condicionados a #429–#435 em master.
+
 ## MT5 Plus · Histórico por ativo e timeframe, 11/12/2026
 
 Branch `tarefa/mt5-plus-historico-multisserie` sobre o [PR #479](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/479).

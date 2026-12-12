@@ -200,3 +200,19 @@ def test_recent_snapshot_requires_clock_metadata(tmp_path, zoned, field):
     path.write_text(json.dumps(bundle), encoding="utf-8")
     with pytest.raises(ValueError, match="Arquivo sem integridade"):
         datasets.import_snapshot(db, path)
+
+
+@pytest.mark.parametrize("periods,pending", [(["H4"], "H4"), (["M5", "D1"], "D1"), (["H4", "D1"], "H4, D1")])
+def test_legacy_demo_study_explains_unqualified_session_closes(tmp_path, periods, pending):
+    from sqlalchemy import text
+    from mt5_extracao.timeframes import parse
+
+    db = DatabaseManager(db_path=str(tmp_path / "demo.sqlite"))
+    bars = _hourly(pd.to_datetime(["2026-10-23 00:00", "2026-10-26 00:00"]))
+    for name in periods:
+        assert db.save_ohlcv_data(SYMBOL, parse(name).label, bars,
+                                  source={"provider": "mt5", "server": "MetaQuotes-Demo"})
+    with pytest.raises(ValueError, match=f"{SYMBOL} {pending} na MetaQuotes-Demo.*primeiro recebimento"):
+        service.capture_selection(db, symbol=SYMBOL, timeframes_selected=periods)
+    with db.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM _dataset_manifests")).scalar_one() == 0
