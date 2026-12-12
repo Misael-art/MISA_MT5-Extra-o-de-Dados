@@ -5,12 +5,37 @@ import { axisRange, candleDirection, createPaneArt, indicatorPane, indicatorStyl
 
 const PRICE = "Preço";
 
-export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout }) {
+export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout, angularReadout }) {
   const pricePane = chart.panes()[0];
   let studies = [], paneArt = [], legends = [], jumpTargets = [];
   let layoutKey = "", legendFrame = 0;
   let primaryKey = PRICE, individual = false;
   let hidden = new Set();
+  let angularActive = false, lastCursor = "";
+
+  function showAngular({ time, paneIndex }) {
+    const key = `${time}|${paneIndex}`;
+    if (lastCursor === key) return;
+    lastCursor = key;
+    const scene = paneArt.find(({ pane }) => pane.paneIndex() === paneIndex);
+    const sample = (item) => item.angularPoints?.get(time);
+    const lines = (scene?.items || []).filter((item) => !hidden.has(item.instance) && sample(item)).map((item) => {
+      const point = sample(item);
+      const event = point.event === 1 ? " · entrada acima de P95" : point.event === -1 ? " · entrada abaixo de P05" : "";
+      return `${item.ind.label} · origem ${point.source_value?.toPrecision(5) ?? "—"} · ângulo ${fmt.signed(point.angle)}° · desvio ${fmt.num(point.deviation)}° · média ${fmt.num(point.mean)}° · P05/P95 ${fmt.num(point.lower)}/${fmt.num(point.upper)}° · inclinação ${point.slope.toPrecision(4)} · escala ${point.scale.toPrecision(4)} · ${fmt.dateTime(point.closed_at_utc)} UTC${event}`;
+    });
+    angularReadout.textContent = lines.join("\n");
+    angularReadout.hidden = !lines.length;
+  }
+  function readAngular(active) {
+    if (!angularReadout) return;
+    lastCursor = "";
+    angularReadout.hidden = true;
+    if (active === angularActive) return;
+    angularActive = active;
+    if (active) chart.subscribeCrosshairMove(showAngular);
+    else chart.unsubscribeCrosshairMove(showAngular);
+  }
 
   function jump() {
     const row = jumpTargets[Number(paneJump.value)]?.row;
@@ -31,6 +56,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     for (const { series } of studies) chart.removeSeries(series);
     studies = [];
     layoutKey = "";
+    readAngular(false);
     while (chart.panes().length > 1) chart.removePane(chart.panes().length - 1);
   }
 
@@ -92,6 +118,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
         if (reuse) series.applyOptions(options);
         series.setData(ind.points);
         item.study = studies[n++];
+        if (ind.angular_output) item.angularPoints = new Map(ind.points.map(({ time, angular }) => [time, angular]));
       }
       if (!reuse) {
         const pane = chart.panes()[index];
@@ -111,6 +138,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       scene.art?.set(items.filter((item) => !item.ind.pulse && !hidden.has(item.instance)), indices, directions);
       setPaneBadges(scene);
     }
+    readAngular(visible.some((ind) => ind.angular_output));
     if (!reuse) {
       for (const scene of paneArt) buildLegend(scene);
       updateAxisColors();
@@ -281,7 +309,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
 
   return { draw, reset, setHidden,
     theme() { updateAxisColors(); paintSwatches(); },
-    dispose() { cancelAnimationFrame(legendFrame); paneJump.removeEventListener("change", jump); },
+    dispose() { readAngular(false); cancelAnimationFrame(legendFrame); paneJump.removeEventListener("change", jump); },
   };
 }
 

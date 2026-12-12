@@ -21,6 +21,8 @@ import threading
 import time
 from typing import Optional
 
+from mt5_extracao.laboratory import angular
+
 from sqlalchemy import Column, Integer, MetaData, String, Table, Text, and_, func, inspect, insert, select
 from sqlalchemy.exc import IntegrityError
 
@@ -84,7 +86,7 @@ def catalog() -> dict:
     items = [{"id": d["feature_id"], "name": d["name"], "family": d["family"], "unit": d["unit"],
               "algorithm_version": d["algorithm_version"], "formula": d["formula"], "parameters": d["parameters"],
               "warmup": d["warmup_count"], "warmup_unit": d["warmup_unit"], "availability": d["availability_rule"],
-              "source": d["source_id"]} for d in indicator_registry.definitions()]
+              "source": d["source_id"]} for d in [*indicator_registry.definitions(), *angular.definitions()]]
     strategies = [{"key": item["key"], "name": item["name"], "params": item["params"], "warmup": item["warmup"],
                    "parameters": item["parameters"], "basis": item["basis"]} for item in service.catalog()["strategies"]]
     return {"kind": KIND, "laboratory_version": service.VERSION, "formula_source_sha256": service.formula_source_hash(),
@@ -117,7 +119,7 @@ def crossings(db, study_id: str, revision: Optional[int] = None, cancel_check=No
     """"Calcular todos os pares da análise" (Tk) / `laboratory crossings --analysis`: lê o relatório gravado."""
     from mt5_extracao.laboratory import service
     row = load(db.engine, study_id, revision)["row"]
-    report = service.load_report(row["report_json"])
+    report = angular.load_report(row["report_json"])
     try:
         result = service.crossings(report, cancel_check=cancel_check)
     except ValueError as error:
@@ -126,9 +128,9 @@ def crossings(db, study_id: str, revision: Optional[int] = None, cancel_check=No
 
 
 def _frozen(db, study_id: str, revision: Optional[int]):
-    from mt5_extracao.laboratory import service
+
     row = load(db.engine, study_id, revision)["row"]
-    return row, service.load_report(row["report_json"])
+    return row, angular.load_report(row["report_json"])
 
 
 def report_html(db, study_id: str, revision: Optional[int] = None, *, protocol_id: str = "", key: str = "",
@@ -206,7 +208,12 @@ def candle(db, study_id: str, index: int, revision: Optional[int] = None, *, exe
     from mt5_extracao import sdk
     _row, report = _frozen(db, study_id, revision)
     try:
-        return sdk.laboratory_candle(report, index, execution=execution)
+        result = sdk.laboratory_candle(report, index, execution=execution)
+        evidence = {channel["id"]: channel["angular"][index] for channel in report["channels"] if "angular" in channel}
+        for channel in result["channels"]:
+            if channel["id"] in evidence:
+                channel["angular"] = evidence[channel["id"]]
+        return result
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error))
 
@@ -257,7 +264,7 @@ def stored_catalog(db) -> list:
 
 def validate_request(body) -> dict:
     from mt5_extracao import timeframes
-    from mt5_extracao.analytics import indicator_registry
+
     from mt5_extracao.laboratory import service
     if not isinstance(body, dict):
         raise StudyError("parametro_invalido", "O pedido precisa ser um objeto JSON.")
@@ -332,9 +339,14 @@ def validate_request(body) -> dict:
                          "Retire indicadores ou timeframes.")
     for ident in features:
         try:
-            indicator_registry.get_definition(ident)
+            angular.get_definition(ident)
         except (KeyError, ValueError):
             raise StudyError("parametro_invalido", f"Indicador fora do registro: {ident[:60]}")
+    if any(ident in angular.FEATURES for ident in features):
+        if symbol != angular.SYMBOL or names != [angular.TF]:
+            raise StudyError("parametro_invalido", "O piloto de angulação exige somente EURUSD M15.")
+        if stored or linked or strategy or extras:
+            raise StudyError("parametro_invalido", "Calcule o piloto em um estudo de indicadores sem estratégias ou fontes adicionais.")
     as_of = body.get("as_of")
     if as_of is None:
         as_of = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
@@ -409,7 +421,7 @@ def plan_window(db, request: dict) -> dict:
     diagnóstico do próprio Laboratório (``WARMUP_EXCEEDS_WINDOW``), sem ser escondido.
     """
     from mt5_extracao import timeframes
-    from mt5_extracao.analytics import indicator_registry
+
     from mt5_extracao.laboratory import derived, service
     names = request.get("timeframes") or [request["timeframe"]]
     inventory = {item["timeframe"]: item for item in db.data_inventory() if item["symbol"] == request["symbol"]}
@@ -421,11 +433,14 @@ def plan_window(db, request: dict) -> dict:
                              "em Dados (MT5 Extração) ou retire este timeframe.", 404, timeframe=name)
         rows[name] = row
     grid, row = names[0], rows[names[0]]
-    warmups = [indicator_registry.get_definition(f)["warmup_count"] for f in request["features"]]
+    warmups = [angular.get_definition(f)["warmup_count"] for f in request["features"]]
     if request.get("strategy"):
         warmups.append(service.get_strategy(request["strategy"]["key"], **request["strategy"]["params"]).min_bars)
     warmups.extend(service.get_strategy(key).min_bars for key in request.get("compare") or ())
     warmup = max(warmups, default=0)                 # fatos gravados não têm aquecimento: chegam congelados
+    if any(f in angular.FEATURES for f in request["features"]) and request["bars"] < warmup:
+        raise StudyError("cobertura_insuficiente", f"A janela do piloto exige pelo menos {warmup} barras.", 422,
+                         warmup=warmup, timeframe=grid)
     if row["rows"] <= warmup:
         raise StudyError("cobertura_insuficiente", f"{request['symbol']} {grid} tem {row['rows']} barra(s); a seleção "
                          f"exige aquecimento de {warmup}. Extraia mais histórico ou escolha indicadores com aquecimento "
@@ -487,9 +502,9 @@ def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) ->
         # Mesma lista que a CLI monta com --strategy/--params/--compare (e o Tk com comparison_arguments).
         items = [{"key": strategy["key"], "params": strategy.get("params") or {}}] if strategy.get("key") else []
         items.extend(request["compare"])
-        report = service.analyze(snapshots, strategies=items, **common)
+        report = angular.analyze(snapshots, strategies=items, **common)
     else:
-        report = service.analyze(snapshots, strategy_key=strategy.get("key"),
+        report = angular.analyze(snapshots, strategy_key=strategy.get("key"),
                                  strategy_params=strategy.get("params") or None, **common)
     return {"request": {**request, "window": window}, "report": report}
 
@@ -695,14 +710,14 @@ def load(engine, study_id: str, revision: Optional[int] = None) -> dict:
 def reopen(db, study_id: str, revision: Optional[int] = None) -> dict:
     """Reabre sem recalcular e diz, com estado explícito, se o relatório, o snapshot e a base ainda conferem."""
     from mt5_extracao.analytics import datasets
-    from mt5_extracao.laboratory import service
+
     loaded = load(db.engine, study_id, revision)
     row = loaded["row"]
     base = {"study_id": study_id, "revision": row["revision"], "title": row["title"], "created_at": row["created_at"],
             "kind": row["kind"], "request": json.loads(row["request_json"]), "revisions": loaded["revisions"],
             "stored_analysis_id": row["analysis_id"]}
     try:
-        report = service.load_report(row["report_json"])
+        report = angular.load_report(row["report_json"])
     except ValueError as error:
         return {**base, "status": "incompativel", "report": None, "checks": [
             {"check": "relatorio", "state": "incompativel", "message": str(error)}]}
@@ -710,7 +725,7 @@ def reopen(db, study_id: str, revision: Optional[int] = None) -> dict:
     if report["analysis_id"] != row["analysis_id"]:
         checks.append({"check": "identidade", "state": "incompativel",
                        "message": "analysis_id gravado no índice difere do relatório."})
-    current = service.formula_source_hash()
+    current = angular.formula_source_hash(report["selection"].get("feature_ids", ()))
     checks.append({"check": "formulas", "state": "igual" if current == report["formula_source_sha256"] else "alteradas",
                    "frozen": report["formula_source_sha256"], "current": current,
                    "message": "Fórmulas iguais às do congelamento." if current == report["formula_source_sha256"] else
@@ -738,7 +753,7 @@ def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=No
     from mt5_extracao.analytics import datasets
     from mt5_extracao.laboratory import service
     loaded = load(db.engine, study_id, revision)
-    stored = service.load_report(loaded["row"]["report_json"])
+    stored = angular.load_report(loaded["row"]["report_json"])
     selection = stored["selection"]
     try:
         snapshots = [datasets.load(db, ident) for ident in selection["manifests"]]
@@ -763,15 +778,19 @@ def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=No
     if linked is not None:
         kwargs.update(linked_sources=linked, timeline_basis=selection.get("timeline_basis", "received"), max_memory_mb=budget)
     started = time.monotonic()
-    again = service.analyze(snapshots, **kwargs)
+    again = angular.analyze(snapshots, **kwargs)
     elapsed = round(time.monotonic() - started, 3)
     differing = sorted(key for key in set(stored) | set(again) if stored.get(key) != again.get(key))
     channels = []
     for left in stored["channels"]:
         right = next((c for c in again["channels"] if c["id"] == left["id"]), None)
-        channels.append({"id": left["id"], "values_equal": right is not None and right["values"] == left["values"],
-                         "available": left["available"], "total": left["total"]})
-    return {"study_id": study_id, "revision": loaded["row"]["revision"], "producer": "laboratory.service.analyze",
+        comparison = {"id": left["id"], "values_equal": right is not None and right["values"] == left["values"],
+                      "available": left["available"], "total": left["total"]}
+        if left.get("feature") in angular.FEATURES:
+            comparison["events_equal"] = right is not None and right["angular"] == left["angular"]
+        channels.append(comparison)
+    return {"study_id": study_id, "revision": loaded["row"]["revision"], "producer": ("laboratory.angular.analyze" if any(f in angular.FEATURES for f in selection["feature_ids"])
+                         else "laboratory.service.analyze"),
             "stored_analysis_id": stored["analysis_id"], "recomputed_analysis_id": again["analysis_id"],
             "match": not differing, "differing_keys": differing, "channels": channels,
             "formula_source_sha256": {"stored": stored["formula_source_sha256"],
@@ -804,10 +823,10 @@ def load_annotations(engine, study_id: str, revision: int, report: dict) -> dict
 
 def save_annotations(engine, study_id: str, revision: int, payload) -> dict:
     """Valida pelo modelo do Tk (``Study.from_json``) contra a análise da revisão e grava; idempotente."""
-    from mt5_extracao.laboratory import service
+
     from mt5_extracao.laboratory.annotations import MAX_ITEMS, Study
     row = load(engine, study_id, revision)["row"]
-    report = service.load_report(row["report_json"])
+    report = angular.load_report(row["report_json"])
     text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, allow_nan=False)
     if len(text) > 2 * 1024 * 1024:
         raise StudyError("parametro_invalido", "Anotações acima de 2 MiB.")
@@ -864,7 +883,7 @@ def import_report(engine, text: str, *, title: str = "", filename: str = "") -> 
     if len(text.encode("utf-8")) > MAX_IMPORT_BYTES:
         raise StudyError("parametro_invalido", "Arquivo acima de 32 MiB.")
     try:
-        report = service.load_report(text)
+        report = angular.load_report(text)
     except ValueError as error:
         raise StudyError("incompativel", str(error))
     selection = report["selection"]

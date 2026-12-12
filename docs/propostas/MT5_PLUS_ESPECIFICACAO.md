@@ -2772,6 +2772,32 @@ Dossiê pelo Plus desenha a fotografia automaticamente e permite ampliar e
 subir um gráfico da narrativa. O download HTML e a identidade da fotografia
 continuam sendo os da linha de comando.
 
+##### Piloto de angulação em EURUSD M15
+
+Operar → Indicadores → **Angulação na base** usa a série EURUSD M15 da base.
+Laboratório → Analisar → **Selecionar piloto de angulação** seleciona os
+ângulos e os desvios de RSI (14), histograma MACD (12, 26, 9) e ATR / close (14).
+As seis saídas são exploratórias e ficam em dois grupos por escala.
+
+- A inclinação é a diferença em três barras consecutivas dividida por três.
+  A escala é a mediana das 100 inclinações absolutas anteriores. O ângulo é
+  `degrees(arctan(inclinação / escala))`.
+- O desvio subtrai a média dos 100 ângulos anteriores. A mesma janela fornece
+  P05 e P95, com interpolação linear. O marcador identifica a entrada acima de
+  P95 ou abaixo de P05, com banda anterior conhecida. Persistência na mesma
+  cauda mantém o valor sem repetir a marca.
+- O cálculo usa o fechamento nominal UTC e reinicia as janelas após lacunas
+  na grade. A barra em formação, o aquecimento e a escala zerada têm estado
+  explícito. O timestamp de abertura em Operar conserva o eixo da base.
+- O estudo congela os canais e as referências, e registra um hash de
+  integridade dos valores e eventos. A conferência recalcula do mesmo snapshot
+  e compara as séries e os eventos. A prova usa a disponibilidade nominal da
+  barra. Amostra, relógio e origem ficam no relatório.
+- O piloto reutiliza o registro nativo como fonte das três séries e tem
+  versão própria. As definições, hashes e materializações dos indicadores
+  anteriores conservam seus contratos. O piloto não grava as séries
+  derivadas no feature store nem inicia backtests ou ordens.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

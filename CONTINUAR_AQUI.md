@@ -1,5 +1,25 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Piloto de angulação em EURUSD M15
+
+A partir de RSI (14), histograma MACD (12, 26, 9) e ATR / close (14), a
+prévia calcula ângulo normalizado e desvio angular. A inclinação usa três
+barras e a escala, a média e as caudas são estimadas com referências
+anteriores de 100 barras. O Laboratório congela ângulos, faixas e eventos
+no relatório e permite inspecionar cada entrada nas caudas pelo candle.
+
+No Brave visível em Linux, a cópia SQLite da base habitual tinha 962 barras
+de EURUSD M15 com o mesmo hash do original. Operar desenhou os seis canais
+com marcadores. Em Analisar, o estudo foi salvo, reaberto após recarga e
+conferido com o serviço canônico. Valores e metadados dos eventos coincidiram
+com Operar em cada barra. Foram 47 eventos de RSI (25 superiores e 22
+inferiores), 27 de histograma MACD (11 e 16) e 19 de ATR / close (10 e 9).
+
+O piloto tem digest próprio para preservar a identidade dos estudos
+anteriores. A qualificação preditiva e as relações temporais entre
+indicadores ficam para um protocolo próprio. Passaram oito testes focados.
+Doctor offline com 15 OK, três avisos e zero falhas. CI da branch e o Windows físico têm validação própria.
+
 ## MT5 Plus · Carga automática e painel principal
 
 Operar, Analisar e Preset × ativos começam com carga automática. O estado

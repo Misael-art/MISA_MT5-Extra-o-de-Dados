@@ -17,7 +17,7 @@ export function studyChartChannels(report, times, catalog) {
     if (order) Object.assign(style, { dash: order % 2 ? [6, 4] : [2, 3], width: 1 + order % 3 });
     const points = [];
     channel.values.forEach((value, index) => {
-      if (Number.isFinite(value)) points.push({ time: times[index], value });
+      if (Number.isFinite(value)) points.push({ time: times[index], value, ...(channel.angular ? { angular: channel.angular[index] } : {}) });
     });
     return { ...registered, id, key, label, unit, plot: registered?.plot || "study", comparisonContext: timeframe,
       pulse, style, neutralCandle, points, order: index,

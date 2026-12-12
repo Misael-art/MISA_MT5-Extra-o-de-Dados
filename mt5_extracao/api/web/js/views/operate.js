@@ -29,6 +29,13 @@ export function render(main, { store }) {
   const grouped = h("input", { type: "checkbox", checked: localStorage.getItem("mt5p.indicatorsGrouped") !== "false" });
   const selection = h("p", { class: "hint muted operate-selection" });
   const volumeNote = h("p", { class: "hint muted operate-volume-note", hidden: true, role: "status" });
+  const angularReadout = h("div", { class: "chart-meta angular-readout", hidden: true });
+  const pilot = h("button", { type: "button", hidden: true, onclick: () => {
+    source.value = "base";
+    localStorage.setItem("mt5p.source", source.value);
+    for (const ind of plottable) if (ind.angular_output) selected.add(ind.id);
+    draw(selected);
+  } }, "Angulação na base");
   const indicatorStates = h("ul", { class: "operate-indicator-states" });
   const stateDetails = h("details", { hidden: true }, h("summary", {}, "Estado dos indicadores"), indicatorStates);
   const chartType = h("select", { "aria-label": "Tipo de gráfico" }, CHART_TYPES.map(([v, l]) => h("option", { value: v }, l)));
@@ -42,7 +49,7 @@ export function render(main, { store }) {
     symbol, timeframe, count, source, chartType, capture, fullscreen.element, jumpControl);
   chartBox.title = "No gráfico: digite o TF + Enter (5, 15, 60, D…). Botão do meio mede. Esc sai.";
   const chartScroll = h("div", { class: "operate-chart-scroll", tabindex: 0, "aria-label": "Área rolável dos painéis do gráfico" }, chartBox);
-  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, meta);
+  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, h("div", {}, meta, angularReadout));
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
   clear(main, viewHeader("Operar", "Gráfico em leitura com barras do terminal ou da base e indicadores calculados pelo registro Python. A boleta e a negociação pelo gráfico chegam com o executor MQL5 (F6/F7)."),
@@ -53,7 +60,7 @@ export function render(main, { store }) {
           h("div", { class: "toolbar operate-indicator-controls" }, load, h("label", {}, auto, "Carregar automaticamente")),
           h("div", { class: "operate-indicator-controls" },
             h("label", {}, all, "Carregar todos"), h("label", {}, grouped, "Plotar agrupado")),
-          selection, volumeNote, indicatorList, stateDetails),
+          pilot, selection, volumeNote, indicatorList, stateDetails),
         soonCard("Boleta", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. Nenhum botão de ordem existe nesta prévia.", "F6"))),
     h("div", { class: "grid two section" }, card("Posições abertas", positionsBox), card("Ordens pendentes", ordersBox)),
     h("section", { class: "card section" }, h("h2", {}, "Histórico do dia"),
@@ -118,7 +125,7 @@ export function render(main, { store }) {
     const c = chartColors();
     chart = window.LightweightCharts.createChart(chartBox, { autoSize: true, crosshair: { mode: 0 }, ...chartOptions(c) });
     makeMain();
-    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout: endRuler });
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, angularReadout, onLayout: endRuler });
   }
 
   function showMessage(text) {
@@ -184,7 +191,7 @@ export function render(main, { store }) {
       selectionStatus();
       const notes = data.indicators.map((ind) => {
         const states = Object.entries(ind.states).map(([k, v]) => `${k} ${v}`).join(", ");
-        return `${ind.label} (v${ind.algorithm_version || "?"}: ${states}${ind.dropped_by_shift ? `; ${ind.dropped_by_shift} valor(es) além da última barra não desenhado(s)` : ""})`;
+        return `${ind.label} (v${ind.algorithm_version || "?"}: ${states}${ind.reason ? ` · ${ind.reason}` : ""}${ind.dropped_by_shift ? `; ${ind.dropped_by_shift} valor(es) além da última barra não desenhado(s)` : ""})`;
       });
       clear(indicatorStates, notes.map((note) => h("li", {}, note)));
       stateDetails.hidden = notes.length === 0;
@@ -366,7 +373,8 @@ export function render(main, { store }) {
   api("/api/chart/catalog").then((data) => {
     if (disposed) return;
     catalog = data;
-    plottable = data.indicators.filter((ind) => ind.plot);
+    const knownPlot = data.indicators.filter((ind) => ind.plot);
+    plottable = knownPlot;
     const shown = new Set(plottable.map(({ id }) => id));
     const orders = new Map();
     for (const ind of plottable) {
@@ -392,11 +400,20 @@ export function render(main, { store }) {
       const tfs = data.base_series.filter((x) => x.symbol === symbol.value).map((x) => x.timeframe);
       if (tfs.length && !tfs.includes(timeframe.value)) timeframe.value = tfs[0];
     };
-    symbol.addEventListener("change", () => { fitBase(); draw(); });
-    timeframe.addEventListener("change", () => draw());
+    const updateIndicatorContext = () => {
+      const hasBase = data.base_series.some((row) => row.symbol === symbol.value && row.timeframe === timeframe.value);
+      const forContext = (ind) => !ind.pilot || (hasBase && ind.pilot.symbol === symbol.value && ind.pilot.timeframe === timeframe.value);
+      plottable = knownPlot.filter(forContext);
+      pilot.hidden = !plottable.some((ind) => ind.angular_output);
+      all.disabled = !plottable.length;
+      indicatorPicker.render(catalog.indicators.filter(forContext));
+      selectionStatus();
+    };
+    symbol.addEventListener("change", () => { fitBase(); updateIndicatorContext(); draw(); });
+    timeframe.addEventListener("change", () => { updateIndicatorContext(); draw(); });
     fitBase();
     symbol.title = `Lista vinda de: ${data.symbols_source}`;
-    indicatorPicker.render(catalog.indicators);
+    updateIndicatorContext();
     auto.disabled = !symbol.value || !plottable.length;
     all.disabled = auto.disabled;
     load.disabled = auto.checked || auto.disabled;

@@ -301,3 +301,5 @@ h3.ident { text-transform: none; letter-spacing: 0; }      /* identificadores ap
 .auto-rules { margin-left: 24px; }
 .auto-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 18px; margin-top: 10px; }
 .auto-numbers label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: var(--fs-small); }
+
+.angular-readout { white-space: pre-line; font-variant-numeric: tabular-nums; }
