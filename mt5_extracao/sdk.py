@@ -115,10 +115,7 @@ def collect_macro_observations(db, *, source_id, start, end, **kwargs):
     return macro_sources.collect(db,source_id=source_id,start=start,end=end,**kwargs)
 
 
-def super_atr_capabilities(framework_root, manifest_path=None, *, pinned_revision=False):
-    if pinned_revision:
-        from .analytics.super_atr_capabilities import pinned_capabilities
-        return pinned_capabilities((framework_root,), manifest_path)
+def super_atr_capabilities(framework_root, manifest_path=None):
     from .analytics import super_atr
     return super_atr.capabilities(framework_root,manifest_path)
 
