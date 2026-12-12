@@ -2267,7 +2267,11 @@ def cmd_analytics(args, ctx):
     if args.features_action in ('super-atr-capabilities','super-atr-materialize'):
         from mt5_extracao import sdk
         if args.features_action=='super-atr-capabilities':
-            result=sdk.super_atr_capabilities(args.framework,args.composition_manifest,pinned_revision=args.pinned_revision)
+            if args.pinned_revision:
+                from mt5_extracao.analytics.super_atr_capabilities import pinned_capabilities
+                result = pinned_capabilities((args.framework,), args.composition_manifest)
+            else:
+                result = sdk.super_atr_capabilities(args.framework, args.composition_manifest)
             _data(capabilities=result)
             _print('Header fixado conferido; adaptador C++ disponível.' if result['available'] else 'Compilador C++ ausente; consulta de fatos gravados continua disponível.')
         else:

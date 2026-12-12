@@ -202,8 +202,7 @@ def capture_selection(db, *, symbol, timeframes_selected, start=None, end=None, 
     if not tfs or len(tfs) > MAX_TIMEFRAMES or None in tfs or len(set(tfs)) != len(tfs):
         raise ValueError("Escolha de 1 a 8 timeframes distintos do inventário.")
     clock = db.time_context() if hasattr(db, "time_context") else {"offset_state": "declared"}
-    zoned = (len(tfs) == 1 and clock["offset_state"] == "unknown"
-             and datasets.has_legacy_study_clock(db, symbol, tfs[0].name))
+    zoned = clock["offset_state"] == "unknown" and all(datasets.has_legacy_study_clock(db, tf) for tf in tfs)
     if clock["offset_state"] == "unknown" and not zoned:
         # Recusa antes de congelar: sem relógio do servidor não há fechamento UTC nem corte as-of.
         raise ValueError(CLOCK_UNKNOWN)
@@ -681,7 +680,7 @@ def analyze(snapshots, *, feature_ids=DEFAULT_FEATURES, strategy_key=None, strat
         raise ValueError(f"Seleção excede {MAX_CHANNELS} canais; separe o estudo em recortes explícitos.")
     manifests = [item.manifest for item in snapshots]
     scopes = {(m["symbol"], m["source"]["namespace"], m["source"]["provider"], m["source"]["server"],
-               m["time"].get("broker_utc_offset_hours"), m["time"].get("clock_profile")) for m in manifests}
+               m["time"].get("broker_utc_offset_hours"), m["time"].get("broker_timezone")) for m in manifests}
     if len(scopes) != 1 or len({m["timeframe"] for m in manifests}) != len(manifests):
         raise ValueError("Compare o mesmo ativo/origem/relógio e somente um snapshot por timeframe.")
     cutoff = _utc(as_of)

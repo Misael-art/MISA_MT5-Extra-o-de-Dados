@@ -152,10 +152,25 @@ def test_version_two_export_keeps_facts_and_legacy_v1_still_imports(db, tmp_path
     snapshot = datasets.capture(db, "X", "H1")
     path = tmp_path / "v2.json"
     datasets.export_snapshot(db, snapshot.manifest_id, path)
+    bundle = json.loads(path.read_text(encoding="utf-8"))
+    manifest = bundle["manifest"]
+    manifest["schema_version"] = 2
+    del manifest["time"]["offset_state"]
+    del manifest["derivation"]["data_quality"]
+    del manifest["derivation"]["market_families"]
+    for role in ("acquisition_evidence", "derived_bars"):
+        del manifest["frames"][role]
+    bundle["blocks"] = {h: bundle["blocks"][h] for ids in manifest["frames"].values() for h in ids}
+    bundle.update(format="mt5x.dataset.v2", manifest_id=datasets._hash(datasets._json(manifest)))
+    path.write_text(datasets._json(bundle), encoding="utf-8")
     target = DatabaseManager(db_path=str(tmp_path / "target.sqlite"))
     try:
         imported = datasets.import_snapshot(target, path)
-        assert imported.spec.volume_step == 1 and imported.manifest_id == snapshot.manifest_id
+        assert imported.manifest_id == bundle["manifest_id"]
+        assert imported.spec.volume_step == imported.view().get_symbol_spec("X")["volume_step"] == 1
+        output_v2 = tmp_path / "v2-export.json"
+        datasets.export_snapshot(target, imported.manifest_id, output_v2)
+        assert output_v2.read_bytes() == path.read_bytes()
         assert not inspect(target.engine).has_table(instruments.TABLE)
         legacy = datasets.import_snapshot(target, Path(__file__).parent / "fixtures/datasets/v1.json")
         assert legacy.manifest["schema_version"] == 1

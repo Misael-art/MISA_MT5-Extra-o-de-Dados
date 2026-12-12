@@ -309,6 +309,23 @@ def test_existing_format_two_does_not_inherit_live_tick_evidence(db, tmp_path):
     assert not q.evaluate(read.quality, ("complete_real_ticks",))["eligible"]
 
 
+def test_v3_snapshot_from_before_bd05_keeps_frozen_evidence_without_offset_state(db, tmp_path):
+    fixture = Path(__file__).parent / "fixtures/data_quality/dataset_v3_legacy_quality.json"
+    bundle = json.loads(fixture.read_text(encoding="utf-8"))
+    manifest = bundle["manifest"]
+    assert manifest["schema_version"] == 3
+    del manifest["time"]["offset_state"]
+    bundle["manifest_id"] = datasets._hash(datasets._json(manifest))
+    path = tmp_path / "legacy-v3.json"
+    path.write_text(datasets._json(bundle), encoding="utf-8")
+    snapshot = datasets.import_snapshot(db, path)
+    assert snapshot.manifest_id == bundle["manifest_id"]
+    assert snapshot.quality == manifest["derivation"]["data_quality"]
+    output = tmp_path / "legacy-v3-export.json"
+    datasets.export_snapshot(db, snapshot.manifest_id, output)
+    assert output.read_bytes() == path.read_bytes()
+
+
 def test_native_quality_excerpt_is_explicit_evidence_not_a_model_default():
     fixture = Path(__file__).parent / "fixtures/data_quality/native_quality_row.html"
     actual = q.tester_report(fixture.read_text(), "4")

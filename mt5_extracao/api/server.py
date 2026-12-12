@@ -1,7 +1,7 @@
 """Aplicação FastAPI do MT5 Plus: rotas de leitura, sessão e WebSocket por tópicos (§9.2, §13.4, §18.1.3).
 
 Prévia sem negociação. A lista de ações de escrita fica no teste de contrato das rotas. A atualização incremental
-de EURUSD M1 lê barras fechadas pelo terminal e grava pelo extrator histórico do MT5 Extração. Conectar ao
+lê barras fechadas pelo terminal e grava pelo extrator histórico do MT5 Extração. Conectar ao
 terminal exige confirmação explícita (HTTP 428).
 """
 from __future__ import annotations
@@ -927,22 +927,25 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     # --- Dados › Minha base (aba "Minha base" do MT5 Extração) ---------------------------------------------
     from . import base_view as base_mod
-    from .incremental import IncrementalJobs
+    from mt5_extracao.timeframes import Timeframe
+    from .incremental import IncrementalJobs, validate_series
     base_batteries = base_mod.Batteries()
     app.state.base_batteries = base_batteries
     incremental = app.state.incremental_jobs = IncrementalJobs()
 
     @app.get("/api/data/incremental")
     def data_incremental_state():
-        return {"job": incremental.latest()}
+        return {"job": incremental.latest(), "timeframes": [{"name": tf.name, "label": tf.label} for tf in Timeframe]}
 
     @app.post("/api/data/incremental")
-    def data_incremental_start():
+    async def data_incremental_start(request: Request):
         try:
-            job = incremental.submit(ctx)
+            body = await _body(request) if await request.body() else {}
+            symbol, tf = validate_series(body)
+            job = await run_in_threadpool(incremental.submit, ctx, symbol, tf)
         except studies_mod.StudyError as error:
             return _study_error(error)
-        ctx.events.add("extração", "Atualização incremental EURUSD M1 solicitada.")
+        ctx.events.add("extração", f"Extração de {symbol} {tf.name} solicitada.")
         return JSONResponse(job, status_code=202)
 
     def _forget_base_extras():

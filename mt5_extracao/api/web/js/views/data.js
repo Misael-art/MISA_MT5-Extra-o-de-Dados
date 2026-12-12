@@ -1,12 +1,11 @@
 // Dados (§11.7, MP-PAR-01/03): a "Minha base" do MT5 Extração (volume, robô lucrativo, situação, benchmark, favoritos,
 // ordenação e a bateria de backtests das séries marcadas), qualidade por bloco, resample offline e exportação, pelos
-// serviços de asset_table, robots.runner e mt5x tables/quality/resample/export. A atualização de EURUSD M1 usa
+// serviços de asset_table, robots.runner e mt5x tables/quality/resample/export. A atualização usa
 // o mesmo extrator do MT5 Extração.
 import { api, clear, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
 
 const FORMATS = [["csv", "CSV"], ["excel", "Excel (.xlsx)"], ["parquet", "Parquet"], ["duckdb", "DuckDB"]];
 const MULTI = [["xlsx", "Excel (uma aba por tabela)"], ["csv", "CSV em .zip (com index.json)"], ["duckdb", "DuckDB"]];
-const EURUSD_M1 = { symbol: "EURUSD", timeframe_name: "M1" };
 
 export function render(main) {
   const body = h("div");
@@ -15,18 +14,24 @@ export function render(main) {
   const resampleBox = h("div");
   const multiBox = h("div");
   const batteryBox = h("div");
+  const seriesNames = h("datalist", { id: "mt5p-extraction-symbols" });
+  const extractionSymbol = h("input", { "aria-label": "Símbolo para extração", value: "EURUSD",
+    maxlength: 64, list: seriesNames.id, required: true });
+  const extractionTimeframe = h("select", { "aria-label": "Timeframe para extração", required: true });
   const incrementalStatus = h("p", { class: "hint", role: "status" });
-  const incrementalButton = h("button", { class: "primary", disabled: true, onclick: startIncremental }, "Atualizar EURUSD M1");
+  const incrementalButton = h("button", { class: "primary", type: "submit", disabled: true }, "Atualizar série");
+  const seriesChart = h("button", { type: "button", disabled: true, onclick: () => openChart(extractionSeries()) }, "Abrir gráfico da série");
+  const seriesStudy = h("button", { type: "button", disabled: true, onclick: () => openStudy(extractionSeries()) }, "Estudar série");
   const count = h("span", { class: "muted", role: "status" });
   const startButton = h("button", { class: "primary", onclick: () => openBattery() }, "Iniciar backtest");
   clear(main, viewHeader("Dados", "Séries gravadas, atualização pelo MT5, qualidade dos blocos, resample offline e exportação."),
     h("section", { class: "card section", "aria-label": "Atualização incremental do MT5" },
-      h("h2", {}, "EURUSD M1 · atualização incremental"),
-      h("p", { class: "hint muted" }, "Requer EURUSD M1 gravado e MT5 conectado ao servidor da base. Grava barras fechadas e retoma blocos pendentes. ",
+      h("h2", {}, "Histórico de barras do MT5"),
+      h("p", { class: "hint muted" }, "Use o símbolo exato do MT5. A primeira carga usa uma janela conforme o timeframe. Atualizações acrescentam barras fechadas e retomam blocos pendentes. ",
         h("a", { href: "#/configuracoes" }, "Configurações do terminal")),
-      h("div", { class: "toolbar" }, incrementalButton,
-        h("button", { onclick: () => openChart(EURUSD_M1) }, "Abrir gráfico EURUSD M1"),
-        h("button", { onclick: () => openStudy(EURUSD_M1) }, "Estudar EURUSD M1")),
+      h("form", { class: "toolbar", onsubmit: startIncremental },
+        h("label", {}, "Símbolo ", extractionSymbol), seriesNames,
+        h("label", {}, "Timeframe ", extractionTimeframe), incrementalButton, seriesChart, seriesStudy),
       incrementalStatus),
     h("div", { class: "toolbar" }, filter, h("button", { onclick: () => load(true) }, "Atualizar lista"),
       h("button", { onclick: () => { for (const r of visible()) checked.add(r.key); draw(); } }, "☑ Selecionar todos"),
@@ -36,7 +41,7 @@ export function render(main) {
       h("p", { class: "hint muted" }, "Monta timeframes maiores a partir do menor já extraído, com as regras do MT5 (spread = o menor do período). As séries montadas aparecem como montadas no inventário. O modo por sessão exige o terminal e segue no MT5 Extração."), resampleBox),
     h("section", { class: "card section", "aria-label": "Exportar múltiplas tabelas" }, h("h2", {}, "Exportar múltiplas tabelas", h("span", { class: "right" }, "mesmo exportador do MT5 Extração")), multiBox),
     h("div", { class: "grid two section" },
-      soonCard("Outras extrações", "Primeira carga, demais séries, ticks, book e fontes públicas (MP-DAT-02).", "F9"),
+      soonCard("Outras extrações", "Ticks, book e fontes públicas (MP-DAT-02).", "F9"),
       soonCard("Backup e restauro", "Backup cifrado, restauro e mesclagem da base local (MP-DAT-03).", "F9")));
   let items = [];
   let base = null;
@@ -122,37 +127,65 @@ export function render(main) {
   let polling = null;
   let incrementalTimer;
   let viewOpen = true;
+
+  function extractionSeries() {
+    return { symbol: extractionSymbol.value.trim(), timeframe_name: extractionTimeframe.value };
+  }
+
+  function syncSeriesActions() {
+    const { symbol, timeframe_name } = extractionSeries();
+    const saved = items.some((row) => row.symbol === symbol && row.timeframe_name === timeframe_name && row.rows > 0);
+    seriesChart.disabled = seriesStudy.disabled = !saved;
+  }
+  extractionSymbol.addEventListener("input", syncSeriesActions);
+  extractionTimeframe.addEventListener("change", syncSeriesActions);
+
   function showIncremental(job, refresh) {
     if (!viewOpen) return;
     if (!job) { incrementalButton.disabled = false; return; }
     const running = job.state === "executando";
     incrementalButton.disabled = running;
+    const series = `${job.request.symbol} ${job.request.timeframe}`;
     if (running) {
-      incrementalStatus.textContent = `${job.stage} · ${job.source.server}`;
+      incrementalStatus.textContent = `${job.stage} · ${series} · ${job.source.server}`;
       incrementalTimer = setTimeout(() => readIncremental(true), 650);
       return;
     }
     const outcome = job.state === "concluido" ? "Atualização concluída" : job.state === "cancelado" ? "Atualização cancelada" : "Atualização com falha";
     const result = job.result;
-    const written = result ? ` · ${fmt.int(result.rows_added)} novas · ${fmt.int(result.rows)} na base · última ${result.last.replace("T", " ")} (hora do servidor)` : "";
-    incrementalStatus.textContent = `${outcome} · ${job.source.server}${written}${job.error ? ` · ${job.error.message}` : ""}`;
+    const written = result ? ` · ${fmt.int(result.rows_added)} novas · ${fmt.int(result.rows)} na base` : "";
+    const last = result?.last ? ` · última ${result.last.replace("T", " ")} (hora do servidor)` : "";
+    incrementalStatus.textContent = `${outcome} · ${series} · ${job.source.server}${written}${last}${job.error ? ` · ${job.error.message}` : ""}`;
     if (refresh && result) load(true, false);
   }
   async function readIncremental(refresh) {
     try {
-      const { job } = await api("/api/data/incremental");
+      const { job, timeframes } = await api("/api/data/incremental");
+      if (!viewOpen) return;
+      if (!extractionTimeframe.options.length) {
+        clear(extractionTimeframe, timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
+        if (job?.request) {
+          extractionSymbol.value = job.request.symbol;
+          extractionTimeframe.value = job.request.timeframe;
+        }
+        syncSeriesActions();
+      }
       showIncremental(job, refresh);
     } catch (error) {
       if (!viewOpen) return;
       incrementalStatus.textContent = error.message;
-      incrementalButton.disabled = false;
+      incrementalButton.disabled = !extractionTimeframe.options.length;
     }
   }
-  async function startIncremental() {
+  async function startIncremental(event) {
+    event.preventDefault();
+    const { symbol, timeframe_name } = extractionSeries();
+    if (!symbol || !timeframe_name) return;
     incrementalButton.disabled = true;
     incrementalStatus.textContent = "Conferindo a conexão e a série gravada…";
     try {
-      showIncremental(await api("/api/data/incremental", { method: "POST" }), true);
+      showIncremental(await api("/api/data/incremental",
+        { method: "POST", body: { symbol, timeframe: timeframe_name } }), true);
     } catch (error) {
       if (!viewOpen) return;
       incrementalStatus.textContent = error.message;
@@ -282,6 +315,8 @@ export function render(main) {
     api(`/api/data/base?${q}`).then((data) => {
       base = data;
       items = data.rows.map((r) => ({ ...r, table: r.key }));
+      clear(seriesNames, [...new Set(items.map((r) => r.symbol))].map((name) => h("option", { value: name })));
+      syncSeriesActions();
       for (const key of [...checked]) if (!items.some((r) => r.key === key)) checked.delete(key);
       draw(); if (tools) renderResample(); renderMulti();
     }).catch((e) => clear(body, errorBox(e)));

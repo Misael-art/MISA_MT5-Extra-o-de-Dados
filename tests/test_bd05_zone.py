@@ -1,4 +1,5 @@
 """BD05 2º recorte (R06): zona do corretor, fold/gap e offset desconhecido."""
+import json
 from types import SimpleNamespace
 
 import pandas as pd
@@ -157,3 +158,45 @@ def test_legacy_study_does_not_reinterpret_utc_storage(tmp_path):
     legacy_reader = DatabaseManager(db_path=path)
     with pytest.raises(ValueError, match="Fuso do servidor não declarado"):
         service.capture_selection(legacy_reader, symbol=SYMBOL, timeframes_selected=["M1"])
+
+
+def test_legacy_demo_study_analyzes_another_symbol_and_multiple_timeframes(tmp_path):
+    db = DatabaseManager(db_path=str(tmp_path / "multi.sqlite"))
+    symbol = "GBPUSD"
+    for minutes, label in ((5, "5 minutos"), (15, "15 minutos")):
+        local = pd.date_range("2026-10-23 21:00", periods=180 // minutes, freq=f"{minutes}min").append(
+            pd.date_range("2026-10-26 00:00", periods=180 // minutes, freq=f"{minutes}min"))
+        assert db.save_ohlcv_data(symbol, label, _hourly(local),
+                                  source={"provider": "mt5", "server": "MetaQuotes-Demo"})
+    request = studies.validate_request({"symbol": symbol, "timeframe": "M5", "timeframes": ["M5", "M15"],
+                                        "bars": 72, "features": ["momentum.rsi_14"],
+                                        "as_of": "2026-10-26T04:00:00Z"})
+    result = studies.compute(db, request)
+    report = result["report"]
+    assert report["times"][0] == "2026-10-23T18:05:00+00:00"
+    assert report["times"][36] == "2026-10-25T22:05:00+00:00"
+    assert [p["timeframe"] for p in report["populations"]] == ["M5", "M15"]
+    assert all(p["clock"]["broker_timezone"] == ZONE for p in report["populations"])
+    saved = studies.save(db.engine, result)
+    assert studies.verify(db, saved["study_id"])["match"]
+
+
+@pytest.mark.parametrize("zoned,field", [
+    (False, "storage_basis"), (False, "consumer_basis"), (False, "broker_utc_offset_hours"),
+    (True, "storage_basis"), (True, "consumer_basis"), (True, "broker_utc_offset_hours"), (True, "offset_state"),
+])
+def test_recent_snapshot_requires_clock_metadata(tmp_path, zoned, field):
+    db = DatabaseManager(db_path=str(tmp_path / "source.sqlite"), broker_utc_offset=None if zoned else 2)
+    bars = _hourly(pd.date_range("2026-10-26", periods=3, freq="min"))
+    assert db.save_ohlcv_data(SYMBOL, "1 minuto", bars, source={"provider": "mt5", "server": "MetaQuotes-Demo"})
+    snapshot = datasets.capture(db, SYMBOL, "M1", study_broker_clock=zoned)
+    path = tmp_path / "snapshot.json"
+    datasets.export_snapshot(db, snapshot.manifest_id, path)
+    assert datasets.import_snapshot(db, path).manifest_id == snapshot.manifest_id
+
+    bundle = json.loads(path.read_text(encoding="utf-8"))
+    del bundle["manifest"]["time"][field]
+    bundle["manifest_id"] = datasets._hash(datasets._json(bundle["manifest"]))
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    with pytest.raises(ValueError, match="Arquivo sem integridade"):
+        datasets.import_snapshot(db, path)

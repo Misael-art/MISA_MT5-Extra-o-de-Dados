@@ -2996,6 +2996,24 @@ verão, a chave de tempo antiga já pode ter perdido uma das ocorrências. Recup
 fonte que preserve os instantes UTC. A conversão automática deste perfil exige o servidor, ativo, timeframe e
 base de tempo comprovados. Os demais consumidores de dados mantêm seus contratos.
 
+#### 18.2.1ap Dados e Laboratório › Extração e estudo por ativo e timeframe (11/12/2026)
+
+Em **Dados → Histórico de barras do MT5**, selecione o símbolo nativo e o timeframe. O Plus usa o
+extrator canônico para carregar uma série nova ou retomar a série existente. Cada trabalho fixa o
+servidor e a última barra fechada. As séries montadas pelo resample offline mantêm sua fonte de origem.
+
+Em **Laboratório → Analisar**, o perfil sazonal Europe/Athens vale para a origem
+`mt5 / MetaQuotes-Demo` em armazenamento legado no relógio da corretora. O snapshot registra as
+aberturas UTC nos timeframes nativos de duração fixa de M1 até H1. A duração em UTC conserva o
+fechamento nominal durante as mudanças de uma hora. Estudos de tempos maiores necessitam do
+contrato de fechamento por calendário da corretora quando a janela atravessa a transição.
+
+Em cópia privada de SQLite e Brave visível, o MT5 real acrescentou 12 barras a GBPUSD M5 e 11 a
+EURUSD M15. A primeira carga de GBPUSD H1 gravou 241 barras. O último OHLCV de cada série coincidiu
+com a consulta ao terminal. Os três estudos reabriram e reproduziram o resultado pelo serviço
+canônico. Dois recortes reais, GBPUSD M5 e EURUSD M15, atravessaram a troca de 25/10/2026 e
+confirmaram conversão de UTC+3 para UTC+2 e sua reprodução a partir dos snapshots.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
