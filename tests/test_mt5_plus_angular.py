@@ -74,3 +74,23 @@ def test_angular_chart_and_saved_study_reproduce_values_and_events(env):
     refused = client.post("/api/studies/jobs", json={**body, "timeframes": ["M15", "M5"]})
     assert refused.status_code == 422
     assert "somente EURUSD M15" in refused.json()["message"]
+
+
+def test_screen_projects_only_consistent_direction_lags_between_different_angular_sources():
+    rsi_angle, rsi_deviation = 'M15:angular.rsi_14.angle', 'M15:angular.rsi_14.deviation'
+    macd, atr = 'M15:angular.macd_histogram.angle', 'M15:angular.atr_close.angle'
+    split = {'verdict': 'HOLDOUT_CONSISTENT', 'holdout_correlation': -.122, 'holdout_pairs': 420}
+    candidates = [
+        (rsi_angle, macd, 6, split), (rsi_angle, atr, 0, None), (rsi_deviation, atr, 3, split),
+        (atr, atr, 1, split), (atr, macd, 3, {**split, 'verdict': 'FIT_WEAK'}),
+    ]
+    report = {'channels': [{'id': ident, 'feature': ident.removeprefix('M15:')}
+                           for ident in (rsi_angle, rsi_deviation, macd, atr)],
+              'pairs': [dict(left=left, right=right, lag_bars=lag, out_of_sample=oos)
+                        for left, right, lag, oos in candidates]}
+    untouched = json.loads(json.dumps(report))
+    screen = studies.screen_view(report)
+    assert 'pairs' not in screen
+    assert screen['angular_lag_links'] == [dict(left='momentum.rsi_14', right='momentum.macd_histogram_12_26_9',
+                                                lag_bars=6, correlation=-.122, holdout_pairs=420)]
+    assert report == untouched

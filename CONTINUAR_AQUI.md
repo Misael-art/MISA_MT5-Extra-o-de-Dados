@@ -1,5 +1,21 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Vínculos entre painéis de angulação
+
+Operar e Analisar exibem marcas circulares e linhas pontilhadas opcionais
+com os indicadores em painéis separados. Coincidências entre dois ou três
+indicadores compartilham a cor da combinação. O Laboratório também usa as
+defasagens de direção angular consistentes que constam do relatório salvo,
+com conferência da grade de 15 minutos. O gráfico reaproveita os eventos
+existentes e conserva os relatórios e a origem das séries.
+
+Validado em Operar e Analisar no navegador integrado em Linux. Na cópia do
+estudo salvo de EURUSD M15 com 6.712 barras, 82 barras tiveram eventos em
+comum e 12 reuniram os três indicadores. A vista de defasagens desenhou 16
+vínculos de RSI para histograma MACD, separados por seis barras, com
+correlação de −0,122 em 1.548 pares fora da amostra. O relatório salvo
+conferiu byte a byte com o original. Passaram dez testes focados.
+
 ## MT5 Plus · Inspeção visual da angulação
 
 Operar e Analisar compartilham a marcação opcional no preço, o foco da

@@ -317,3 +317,18 @@ tr:has(.angular-event-row-actions [aria-current="true"]) { background: var(--sel
   margin: 0; padding: 0.6rem; border: 1px solid var(--border); border-radius: 6px; }
 .angular-candle-value dt:first-child { font-weight: 600; }
 .angular-candle-value dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+
+.angular-links-layer { position: absolute; inset-inline-start: 0; width: 100%; z-index: 2; pointer-events: none; }
+.angular-links-layer[hidden], .angular-links-controls[hidden], .angular-links-legend[hidden],
+.angular-controls .chip[hidden] { display: none; }
+.angular-links-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem 0.55rem; padding: 0.2rem 0; }
+:root { --angular-link-01: #106789; --angular-link-02: #8d5404; --angular-link-12: #7044a1; --angular-link-012: #0b7561; }
+:root[data-theme="dark"] { --angular-link-01: #65c8ef; --angular-link-02: #efba72; --angular-link-12: #c3a4f8; --angular-link-012: #72dfc1; }
+.angular-link-badge { display: inline-flex; align-items: center; gap: 0.45rem;
+  color: var(--ink); font-size: var(--fs-small); border: 1px solid var(--border); border-radius: 999px; padding: 0.1rem 0.5rem; }
+.angular-link-badge::before { content: ""; width: 0.55rem; height: 0.55rem; border: 1.5px solid var(--link-tone); border-radius: 50%; }
+.angular-link-color-01 { --link-tone: var(--angular-link-01); }
+.angular-link-color-02 { --link-tone: var(--angular-link-02); }
+.angular-link-color-12 { --link-tone: var(--angular-link-12); }
+.angular-link-color-012 { --link-tone: var(--angular-link-012); }
+.angular-link-evidence { flex-basis: 100%; }

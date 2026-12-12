@@ -527,6 +527,20 @@ def screen_view(report: dict) -> dict:
                               if pair["lag_bars"] == 0 and pair["left"] != pair["right"]
                               and pair["left"] in strategy_ids and pair["right"] in strategy_ids
                               and strategy_ids[pair["left"]] == strategy_ids[pair["right"]]]
+    # Projeção para desenhar defasagens avaliadas de direção angular. O estudo e seus pares ficam congelados.
+    angle_sources = {channel["id"]: angular.FEATURES[channel["feature"]][0] for channel in report["channels"]
+                     if channel.get("feature") in angular.FEATURES and angular.FEATURES[channel["feature"]][1] == "angle"}
+    if len(angle_sources) > 1:
+        view["angular_lag_links"] = []
+        for pair in report.get("pairs") or ():
+            left, right = angle_sources.get(pair["left"]), angle_sources.get(pair["right"])
+            holdout = pair.get("out_of_sample") or {}
+            if (not left or not right or left == right or pair["lag_bars"] <= 0
+                    or holdout.get("verdict") != "HOLDOUT_CONSISTENT"
+                    or holdout.get("holdout_correlation") is None):
+                continue
+            view["angular_lag_links"].append(dict(left=left, right=right, lag_bars=pair["lag_bars"],
+                correlation=holdout["holdout_correlation"], holdout_pairs=holdout["holdout_pairs"]))
     view["display_projection"] = {"omitted": list(SCREEN_OMITTED), "pairs": len(report.get("pairs") or []),
                                   "strategy_pairs": "pares sem defasagem entre estratégias do mesmo TF, inalterados",
                                   "full": "GET /api/studies/{id}/report.json"}

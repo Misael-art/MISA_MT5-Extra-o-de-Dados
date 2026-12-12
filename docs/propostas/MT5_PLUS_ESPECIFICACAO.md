@@ -2815,6 +2815,24 @@ As seis saídas são exploratórias e ficam em dois grupos por escala.
 - A inspeção do candle apresenta uma linha de evidência visual por indicador
   com ângulo, desvio, média e estado do evento. O OHLC usa a precisão do gráfico.
 
+###### Vínculos entre painéis de angulação
+
+Com **Plotar agrupado** desmarcado, **Vínculos angulares** mostra um círculo
+em torno da marca de cada indicador participante e um traço pontilhado entre
+os painéis. Cada combinação de dois indicadores tem uma cor estável. A
+participação dos três usa uma cor comum. A legenda identifica a combinação.
+Quando ângulo e desvio estão visíveis, o desenho usa o ângulo para representar
+o evento uma vez. A captura PNG de Operar inclui os vínculos.
+
+- **Eventos na mesma barra** liga entradas em P05 ou P95 no mesmo candle,
+  inclusive quando as duas entradas têm sentidos opostos.
+- **Defasagens do estudo** usa pares de direção angular avaliados que o
+  relatório congelado marcou consistentes no próprio corte temporal. A
+  apresentação exige a distância nominal exata e sinais compatíveis com a
+  direção da associação. Exibe defasagem, correlação e suporte fora da amostra.
+  O vínculo é exploratório e o gráfico conserva o cálculo e o relatório
+  gravados. Operar oferece as coincidências de barra.
+
 #### 18.2.1ad Performance: recortes da conta e o livro de operações dos robôs (09/12/2026)
 
 **Performance** (§11.5) ganha duas abas, sem negociação e sem recálculo na tela (INV-9).

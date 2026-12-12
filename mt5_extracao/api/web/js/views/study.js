@@ -750,10 +750,10 @@ export function renderStudy(container) {
   function message(text) { chartMsg.textContent = text || ""; chartMsg.hidden = !text; }
 
   function drawIndicators() {
-    const { bars: drawnBars, indicators } = chartData;
+    const { bars: drawnBars, indicators, angularLinks } = chartData;
     const decimals = chartPriceDecimals(drawnBars);
     candles.applyOptions({ priceFormat: { type: "price", precision: decimals, minMove: 10 ** -decimals } });
-    indicatorChart.draw(indicators, drawnBars, grouped.checked, decimals, styleOrder);
+    indicatorChart.draw(indicators, drawnBars, grouped.checked, decimals, styleOrder, angularLinks);
     // O mapa de anotações precisa refletir as instâncias atuais das séries depois de mudar o layout.
     notes.refreshSeriesVisibility();
     const note = [...new Set(indicators.map(realVolumeStatus).filter(Boolean))].join(" ");
@@ -820,7 +820,8 @@ export function renderStudy(container) {
     indicatorChart.clearEvent();
     const times = report.times.map(epoch);
     const drawnBars = report.prices.map(([open, high, low, close], i) => ({ time: times[i], open, high, low, close }));
-    chartData = { kind: "report", bars: drawnBars, indicators: studyChartChannels(report, times, plotCatalog) };
+    chartData = { kind: "report", bars: drawnBars, indicators: studyChartChannels(report, times, plotCatalog),
+      angularLinks: report.angular_lag_links };
     indicatorChart.setHidden([]);
     candles.setData(drawnBars.map((bar) => (bar.open === null ? { time: bar.time } : bar)));
     drawIndicators();

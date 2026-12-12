@@ -274,6 +274,7 @@ export function render(main, { store }) {
     const surface = cssVar("surface"), ink = cssVar("ink");
     ctx.save();
     ctx.scale(image.width / chartBox.clientWidth, image.height / chartBox.clientHeight);
+    indicatorChart.captureLinks(ctx);
     ctx.font = `11px ${getComputedStyle(chartBox).fontFamily}`;
     ctx.textBaseline = "middle";
     for (const label of chartBox.querySelectorAll(".operate-pane-legend-individual, .operate-pane-title, .operate-legend-item")) {

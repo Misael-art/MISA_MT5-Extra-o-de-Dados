@@ -285,3 +285,45 @@ assert.equal(chartPriceDecimals([{ open: 1.1, high: 1.10136, low: 1.1, close: 1.
 assert.equal(chartPriceDecimals([{ open: 2e-7, close: 1e-7 }]), 6);
 """
     subprocess.run([node, "--input-type=module", "-e", script], cwd=tmp_path, check=True, timeout=10)
+
+
+def test_angular_links_keep_one_ring_per_source_and_require_exact_lag(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node indisponível para verificar os vínculos angulares")
+    root = Path(__file__).resolve().parents[1] / "mt5_extracao/api/web/js"
+    (tmp_path / "views").mkdir()
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    for path in ("core.js", "views/operate_visual.js", "views/angular_view.js", "views/angular_links.js"):
+        shutil.copyfile(root / path, tmp_path / path)
+    script = r"""
+import assert from 'node:assert/strict';
+import { angularEndpoints, angularLinkGroups } from './views/angular_links.js';
+const rsi = 'momentum.rsi_14', macd = 'momentum.macd_histogram_12_26_9', atr = 'volatility.atr_pct_14';
+const pt = (time, event) => ({ time, value: 60 * event, angular: { event, closed_at_utc: new Date(time * 1000).toISOString() } });
+const item = (id, source, output, points) => ({ instance: id,
+  ind: { id, angular_source: source, angular_output: output, points }, study: { series: id } });
+const rsiAngle = item('rsi-angle', rsi, 'angle', [pt(900, -1), pt(7200, 1)]);
+const rsiDeviation = item('rsi-deviation', rsi, 'deviation', [pt(900, -1), pt(7200, 1)]);
+const macdAngle = item('macd-angle', macd, 'angle', [pt(900, 1), pt(6300, 1), pt(14400, -1)]);
+const atrAngle = item('atr-angle', atr, 'angle', [pt(900, 1), pt(6300, -1), pt(7200, 1)]);
+const scenes = [rsiDeviation, rsiAngle, macdAngle, atrAngle].map((entry) => ({ pane: entry.instance, items: [entry] }));
+const indices = new Map([[900, 0], [6300, 6], [7200, 7], [14400, 13]]);
+const data = angularEndpoints(scenes, new Set());
+assert.deepEqual(data.map((p) => p.series), ['rsi-angle', 'macd-angle', 'atr-angle']);
+assert.deepEqual(angularEndpoints(scenes, new Set(['rsi-angle', 'atr-angle'])).map((p) => p.series), ['rsi-deviation', 'macd-angle']);
+const simultaneous = angularLinkGroups(data, indices, 'coincident');
+assert.deepEqual(simultaneous.map((g) => g.key), ['012', '02', '12']);
+assert.equal(simultaneous[0].points.length, 3);
+assert.equal(simultaneous[0].edges, null);
+const pair = { left: rsi, right: macd, lag_bars: 6, correlation: -.12 };
+const pair2 = { left: rsi, right: atr, lag_bars: 6, correlation: .17 };
+const connected = angularLinkGroups(data, indices, 'lagged', [pair, pair2]);
+assert.equal(connected.length, 1);
+assert.equal(connected[0].key, '012');
+assert.equal(connected[0].edges.length, 2);
+assert.equal(connected[0].edges[0].b.time, 6300);
+assert.deepEqual(angularLinkGroups(data, indices, 'lagged', [{ ...pair, correlation: .12 }]), []);
+assert.deepEqual(angularLinkGroups(data, indices, 'off'), []);
+"""
+    subprocess.run([node, "--input-type=module", "-e", script], cwd=tmp_path, check=True, timeout=10)
