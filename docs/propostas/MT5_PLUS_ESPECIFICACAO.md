@@ -3017,6 +3017,18 @@ com a consulta ao terminal. Os três estudos reabriram e reproduziram o resultad
 canônico. Dois recortes reais, GBPUSD M5 e EURUSD M15, atravessaram a troca de 25/10/2026 e
 confirmaram conversão de UTC+3 para UTC+2 e sua reprodução a partir dos snapshots.
 
+#### 18.2.1aq Dados › Lacunas e duplicidades na extração (12/12/2026)
+
+**Dados → Qualidade** e `mt5x quality --details` mostram os horários repetidos que o extrator recebeu e
+registrou em `duplicate_bar_times`, mesmo quando a série persistida tem timestamps únicos. A ocorrência
+na origem sinaliza o bloco, inclusive quando é o único problema detectado. Relatórios antigos continuam
+legíveis com os campos que gravaram.
+
+O diagnóstico de lacunas usa a janela de sessão configurada para a coleta, dentro de cada bloco.
+Completude da série, limites entre blocos e calendário efetivo da corretora seguem com aceite próprio.
+A prova dirigida iniciou a extração canônica com um terminal simulado e conferiu o diário, o resumo,
+os exemplos e a igualdade da API com a CLI, com e sem lacuna intradiária, em SQLite isolado.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

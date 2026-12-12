@@ -489,9 +489,8 @@ def cmd_quality(args, ctx):
         if flag == "!" or args.all:
             _print(f"{flag} {block_start[:10]}  {data_quality.summarize(report)}")
             if flag == "!" and args.details:
-                for key in ("invalid_ohlc", "nonfinite_ohlc", "invalid_time", "unordered_time",
-                            "invalid_volume", "zero_volume", "duplicate_time", "gaps"):
-                    for ex in report.get(key, {}).get("examples", []):
+                for key, examples in data_quality.issue_examples(report).items():
+                    for ex in examples:
                         _print(f"      {key}: {ex}")
     _print(f"\n{len(reports)} bloco(s) verificados, {problems} com problemas.")
     return EXIT_OK

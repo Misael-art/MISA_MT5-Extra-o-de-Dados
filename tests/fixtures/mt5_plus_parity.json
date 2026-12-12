@@ -1852,7 +1852,7 @@
    "screen": "Dados",
    "state": "verde",
    "phase": "F9",
-   "service": "api.data_tools.quality → quality_reports + data_quality.summarize/has_problems",
+   "service": "api.data_tools.quality → quality_reports + data_quality.summarize/has_problems/issue_examples",
    "route": "GET /api/data/quality",
    "mt5_plus_now": "Dados › Série › Qualidade",
    "e2e": "QA E2E 2026-12-09 pelo run.sh --plus da release plus-ab6809abb3fd (configuração e base SQLite sintéticas privadas: QAWIN/QAWDO M5, blocos de qualidade gravados com uma lacuna, terminal ausente), Brave headless: 2 blocos, 1 com lacuna e o exemplo do gap; linhas iguais às impressas por `mt5x quality --all --details`. Teste: test_data_tables_quality_resample_and_export_follow_the_cli.",

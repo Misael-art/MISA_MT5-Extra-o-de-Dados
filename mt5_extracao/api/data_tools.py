@@ -50,21 +50,19 @@ def quality(db, table: str, *, show_all=False, details=False) -> dict:
     table = _table(db, table)
     reports = db.quality_reports(table)
     blocks, lines, problems = [], [], 0
-    keys = ("invalid_ohlc", "nonfinite_ohlc", "invalid_time", "unordered_time", "invalid_volume", "zero_volume",
-            "duplicate_time", "gaps")
     for block_start, report in reports:
         bad = data_quality.has_problems(report)
         problems += bad
         summary = data_quality.summarize(report)
-        examples = {key: report.get(key, {}).get("examples", []) for key in keys if report.get(key, {}).get("examples")}
+        examples = data_quality.issue_examples(report) if details else {}
         blocks.append({"block_start": block_start, "problems": bad, "summary": summary,
-                       "examples": examples if details else {}, "report": report})
+                       "examples": examples, "report": report})
         if bad or show_all:
             flag = "!" if bad else " "
             lines.append(f"{flag} {block_start[:10]}  {summary}")
             if bad and details:
-                for key in keys:
-                    for ex in report.get(key, {}).get("examples", []):
+                for key, items in examples.items():
+                    for ex in items:
                         lines.append(f"      {key}: {ex}")
     lines.append(f"\n{len(reports)} bloco(s) verificados, {problems} com problemas." if reports else
                  f"Nenhum relatório de qualidade para '{table}' (extraia dados primeiro).")

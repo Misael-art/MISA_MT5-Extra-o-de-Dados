@@ -240,9 +240,12 @@ export function render(main) {
         q.blocks.length ? table([
           { label: "Bloco", value: (b) => b.block_start.slice(0, 10) }, { label: "", value: (b) => (b.problems ? "!" : "✅"), cls: (b) => (b.problems ? "bad" : "") },
           { label: "Resumo", wrap: true, value: (b) => b.summary },
-          { label: "Exemplos", wrap: true, value: (b) => Object.entries(b.examples).map(([k, v]) => `${k}: ${v.slice(0, 3).join(", ")}`).join(" · ") || "—" },
+          { label: "Exemplos", wrap: true, value: (b) => Object.entries(b.examples)
+            .map(([k, v]) => `${({ duplicate_bar_times: "horários duplicados na origem", gaps: "lacunas" })[k] || k}: ${v.slice(0, 3).join(", ")}`).join(" · ") || "—" },
         ], q.blocks, { maxHeight: "360px" }) : null,
-        h("p", { class: "hint muted" }, q.lines[q.lines.length - 1].trim())));
+        h("p", { class: "hint muted" }, q.lines[q.lines.length - 1].trim()),
+        q.blocks.length ? h("p", { class: "hint muted" },
+          "As lacunas são medidas dentro de cada bloco, na janela de sessão usada na coleta. A cobertura total depende do calendário e da origem.") : null));
     } catch (error) { clear(detail, errorBox(error)); }
   }
   function showExport(r) {
