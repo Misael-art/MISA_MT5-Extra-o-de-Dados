@@ -17,7 +17,8 @@ eixos independentes, captura PNG, tela cheia, recarga e viewport de 1.100 px.
 Passaram 42 testes focados da API, capacidades e launcher. Doctor offline
 teve 15 OK, três avisos e zero falhas. A base habitual fica fora desse ensaio.
 
-O recorte fica sobre a qualidade por bloco do [PR #482](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/482).
+O [PR #483](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/483) fica
+sobre a qualidade por bloco do [PR #482](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/482).
 Para retomar MP-DAT-02, o próximo recorte continua sendo avaliar o fallback M1
 com proveniência explícita e evidência de calendário e cobertura.
 

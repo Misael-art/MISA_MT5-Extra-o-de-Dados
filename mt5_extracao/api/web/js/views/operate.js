@@ -180,7 +180,11 @@ export function render(main, { store }) {
     const plan = [...groups.values()];
     const key = JSON.stringify(plan.map(({ items }) => items.map(({ ind, axis, histogram }) => [ind.id, axis, histogram])));
     const reuse = layoutKey === key;
-    if (!reuse) clearStudies();
+    if (!reuse) {
+      clearStudies();
+      // A biblioteca usa a mesma largura de coluna para todos os painéis, inclusive os sem série naquele eixo.
+      chart.applyOptions({ leftPriceScale: { visible: plan.some(({ axes }) => axes.has("left")) } });
+    }
     chartBox.style.height = `${Math.max(560, 370 + (plan.length - 1) * 128)}px`;
     let n = 0;
     for (const { index, axes, items } of plan) {
@@ -215,15 +219,13 @@ export function render(main, { store }) {
         for (const axis of ["left", "right"]) {
           const bounded = items.some((item) => item.axis === axis && item.ind.unit === "points_0_100");
           const scaleMargins = bounded ? { top: 0.04, bottom: 0.04 } : { top: 0.2, bottom: 0.1 };
-          chart.priceScale(axis, index).applyOptions({ visible: axes.has(axis), scaleMargins });
+          chart.priceScale(axis, index).applyOptions({ scaleMargins });
         }
       }
     }
     if (reuse) return;
     chart.panes()[0].setStretchFactor(3);
-    // A biblioteca reserva a coluna esquerda pelo primeiro painel, mesmo com o RSI no painel abaixo.
-    chart.priceScale("left", 0).applyOptions({ visible: plan.some(({ axes }) => axes.has("left")) });
-    chart.priceScale("right", 0).applyOptions({ visible: true, scaleMargins: { top: 0.2, bottom: 0.1 } });
+    chart.priceScale("right", 0).applyOptions({ scaleMargins: { top: 0.2, bottom: 0.1 } });
     layoutKey = key;
     legendFrame = requestAnimationFrame(() => {
       for (const [name, { index, axes, items }] of groups) {
