@@ -181,11 +181,14 @@ function accountTab(root, { store }) {
       seal,
       h("p", { class: "hint muted" }, data.scope),
       h("div", { class: "grid cards section" },
-        metric("Resultado líquido", fmt.signed(s.net ?? 0), "Σ das operações fechadas", fmt.signClass(s.net)),
-        metric(`Resultado do dia (${fmt.isoDate(c.today.date)})`, fmt.signed(c.today.net), `${c.today.n} operação(ões) fechada(s) no dia do servidor${c.broker_utc_offset === null ? " · relógio não declarado: dia em UTC" : ""}`, fmt.signClass(c.today.net)),
+        metric("Resultado líquido", fmt.signed(s.net),
+          s.n ? "Σ das operações fechadas" : "Sem operações fechadas elegíveis", fmt.signClass(s.net)),
+        metric(`Resultado do dia (${fmt.isoDate(c.today.date)})`, fmt.signed(c.today.n ? c.today.net : null), `${c.today.n} operação(ões) fechada(s) no dia do servidor${c.broker_utc_offset === null ? " · relógio não declarado: dia em UTC" : ""}`, fmt.signClass(c.today.net)),
         robotCard("Melhor robô", c.best), robotCard("Pior robô", c.worst),
-        metric("Resultado bruto", fmt.signed(s.gross ?? 0), "sem comissão, taxa e swap"),
-        metric("Custos", fmt.num(s.costs ?? 0), `comissão ${fmt.num(s.commission)} · taxa ${fmt.num(s.fee)} · swap ${fmt.num(s.swap)}`),
+        metric("Resultado bruto", fmt.signed(s.n ? s.gross : null), "sem comissão, taxa e swap"),
+        metric("Custos", fmt.num(s.n ? s.costs : null), s.n
+          ? `comissão ${fmt.num(s.commission)} · taxa ${fmt.num(s.fee)} · swap ${fmt.num(s.swap)}`
+          : "Sem operações fechadas elegíveis"),
         metric("Taxa de acerto (sobre o total)", fmt.pct(s.win_rate), `${s.wins ?? 0} ganhos · ${s.losses ?? 0} perdas · ${s.zeros ?? 0} zeradas`),
         metric("Taxa de acerto (sobre decididas)", fmt.pct(s.win_rate_decided),
           s.win_rate_decided == null ? "Sem operações decididas" : "Ganhadoras ÷ (ganhadoras + perdedoras)"),

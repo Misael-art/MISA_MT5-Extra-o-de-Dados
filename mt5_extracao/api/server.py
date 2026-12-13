@@ -1872,7 +1872,7 @@ def _sync_facts(ctx, days):
 
     A identidade (login + servidor) é lida antes e depois da leitura; se mudar ou ficar indeterminada, nada é
     gravado. Estados: ``falha`` (erro na leitura), ``indisponivel`` (terminal sem conexão ou None do MT5),
-    ``vazio`` (consulta saudável sem deals), ``parcial`` (há saídas cuja entrada ficou antes da janela) e ``ok``.
+    ``vazio`` (consulta saudável sem deals), ``parcial`` (há operações incompletas na leitura) e ``ok``.
     Sincronizações simultâneas são serializadas; a gravação é idempotente por login + servidor + ticket.
     """
     from mt5_extracao.collector import account_facts, projection
@@ -1907,15 +1907,25 @@ def _sync_facts(ctx, days):
             return {**base, "ok": True, "state": "vazio", "read": 0,
                     "message": f"Consulta saudável sem deals em {days} dia(s); nada a gravar."}
         added = account_facts.ingest_deals(db.engine, before[0], before[1], rows)
-        uncovered = sorted(o["position_id"] for o in projection.operations(rows)
-                           if any(r["code"] == "entrada_fora_da_janela" for r in o["reasons"]))
-        state = "parcial" if uncovered else "ok"
+        incomplete = [op for op in projection.operations(rows) if op["status"] == projection.INCOMPLETE]
+        reasons = {}
+        uncovered = []
+        for op in incomplete:
+            codes = {reason["code"] for reason in op["reasons"]}
+            if "entrada_fora_da_janela" in codes:
+                uncovered.append(op["position_id"])
+            for code in sorted(codes):
+                reasons[code] = reasons.get(code, 0) + 1
+        state = "parcial" if incomplete else "ok"
         message = f"{added} deal(s) novo(s) de {len(rows)} lido(s) em {days} dia(s)."
+        if incomplete:
+            details = ", ".join(f"{projection.REASONS[code]}: {count}" for code, count in sorted(reasons.items()))
+            message += f" Histórico parcial: {len(incomplete)} posição(ões) incompleta(s) na leitura ({details})."
         if uncovered:
-            message += (f" Histórico parcial: {len(uncovered)} posição(ões) com entrada antes da janela; amplie o "
-                        "período para cobri-las.")
+            message += " Amplie o período para procurar as entradas fora da janela."
         return {**base, "ok": True, "state": state, "added": added, "read": len(rows),
-                "uncovered_positions": uncovered[:200], "message": message}
+                "uncovered_positions": sorted(uncovered)[:200], "incomplete_count": len(incomplete),
+                "incomplete_reasons": reasons, "message": message}
 
 
 def _facts_for(ctx, login, server):
