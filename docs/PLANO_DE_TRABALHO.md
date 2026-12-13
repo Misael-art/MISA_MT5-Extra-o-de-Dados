@@ -1,5 +1,10 @@
 # Plano de trabalho detalhado
 
+**F2/F9 · Cancelar e retomar em Dados.** O Plus cancela a extração de
+uma série pela mesma fila da Atividade. O SQLite de ensaio conservou
+19 barras após o cancelamento e a retomada. A matriz ainda exige a
+seleção múltipla e os demais fluxos de extração.
+
 **F1 · Estado conflável do terminal.** A primeira publicação de cada
 assinatura é um snapshot, seguida por estados numerados. O cliente
 descarta duplicatas e reconhece estados da conexão atual. Na perda

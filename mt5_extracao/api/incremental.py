@@ -91,9 +91,10 @@ class IncrementalJobs:
             job = self._jobs.get(job_id)
             if job is None:
                 return None
-            if job["state"] == "executando":
+            if job["state"] == "executando" and not job["cancel_requested"]:
                 self._extractor.cancel_extraction()
-                job["stage"] = "Cancelamento solicitado. Blocos já gravados são preservados."
+                job["cancel_requested"] = True
+                job["stage"] = "Cancelamento solicitado. O bloco em leitura pode terminar e ser gravado."
             return job.copy()
 
     def submit(self, ctx, symbol, tf):
@@ -133,7 +134,7 @@ class IncrementalJobs:
             job = {"job_id": job_id, "request": {"symbol": symbol, "timeframe": tf.name}, "state": "executando",
                    "mode": "initial" if anchor is None else "incremental",
                    "created": time.monotonic(), "stage": "Lendo as barras fechadas do MT5", "current": 0, "total": 1,
-                   "source": history.data_source(), "error": None, "result": None}
+                   "source": history.data_source(), "cancel_requested": False, "error": None, "result": None}
             self._jobs[job_id] = job
             self._extractor = extractor
             try:

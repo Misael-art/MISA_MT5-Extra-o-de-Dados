@@ -16,7 +16,7 @@ KINDS = {"estudo": "Estudo do Laboratório", "validacao": "Validação (Filtro C
          "caracteristicas": "Materialização de características", "extracao": "Atualização incremental do MT5"}
 WHERE = {"estudo": "Laboratório › Analisar", "validacao": "Laboratório › Validar e comparar",
          "campanha": "Laboratório › Validar e comparar › Campanhas", "lote": "Backtests",
-         "bateria": "Dados › Minha base", "caracteristicas": "Laboratório › Características", "extracao": "Dados › EURUSD M1"}
+         "bateria": "Dados › Minha base", "caracteristicas": "Laboratório › Características", "extracao": "Dados › Histórico de barras do MT5"}
 LINKS = {"estudo": "#/laboratorio", "validacao": "#/laboratorio", "campanha": "#/laboratorio", "lote": "#/backtests",
          "bateria": "#/dados", "caracteristicas": "#/laboratorio", "extracao": "#/dados"}
 
@@ -58,6 +58,7 @@ def _row(kind: str, job: dict, now: float) -> dict:
             "title": _title(kind, job), "state": job["state"],
             "stage": job.get("stage") if kind != "campanha" else job["state"],
             "current": current, "total": job.get("total"), "active": running,
+            "cancel_requested": kind == "extracao" and job.get("cancel_requested", False),
             "elapsed_s": round(now - job["created"], 1) if running else job.get("elapsed_s"),
             "message": error.get("message")}
 
