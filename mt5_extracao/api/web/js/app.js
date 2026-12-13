@@ -111,7 +111,7 @@ function route() {
 }
 
 // --- rodapé ---------------------------------------------------------------------------------------------
-const footerState = { ws: false, rss: null, checked: null };
+const footerState = { ws: false, rss: null, checked: null, appSha: null };
 function renderFooter() {
   const now = new Date();
   clear(document.getElementById("footer"),
@@ -119,6 +119,7 @@ function renderFooter() {
     h("span", {}, `Terminal verificado: ${footerState.checked ? footerState.checked.slice(11, 19) + " UTC" : "—"}`),
     h("span", {}, `Relógio local: ${now.toLocaleTimeString("pt-BR")}`),
     h("span", {}, `API: ${footerState.rss ? fmt.num(footerState.rss, 0) + " MiB" : "—"}`),
+    footerState.appSha ? h("span", { title: footerState.appSha }, `Versão ${footerState.appSha.slice(0, 12)}`) : null,
     h("span", { class: "spacer" }),
     h("span", {}, h("span", { class: "badge ro" }, "SEM NEGOCIAÇÃO"), " nenhuma ordem é enviada pelo MT5 Plus"));
 }
@@ -131,7 +132,12 @@ async function boot() {
   ws.start();
   ws.onStatus((s) => { footerState.ws = s.connected; renderFooter(); });
   ws.subscribe("terminal", (m) => { if (m.type === "state") { store.set({ terminal: m.data }); footerState.checked = m.data.checked_at; renderFooter(); } });
-  ws.subscribe("health", (m) => { if (m.type === "state") { footerState.rss = m.data.rss_mib; renderFooter(); } });
+  ws.subscribe("health", (m) => {
+    if (m.type !== "state") return;
+    footerState.rss = m.data.rss_mib;
+    footerState.appSha = m.data.app_sha;
+    renderFooter();
+  });
   store.on(renderTopbar);
   api("/api/terminal").then((t) => store.set({ terminal: t })).catch(() => {});
   window.addEventListener("hashchange", route);

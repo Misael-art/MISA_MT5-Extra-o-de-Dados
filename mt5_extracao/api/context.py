@@ -8,6 +8,7 @@ from __future__ import annotations
 import collections
 import configparser
 import datetime as _dt
+import json
 import logging
 import os
 import re
@@ -23,6 +24,17 @@ API_VERSION = "0.1.0"
 SECRET_HINTS = ("pass", "senha", "token", "secret", "segredo", "key", "chave", "credential", "login")
 LOG_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+ - ([\w.]+) - (\w+) - (.*)$")
 MAX_BARS = 5000
+
+
+def _release_sha():
+    from mt5_extracao.bootstrap import paths
+
+    try:
+        manifest = json.loads((paths.PROJECT_ROOT / "mt5x-release.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    sha = manifest.get("app") if isinstance(manifest, dict) else None
+    return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else None
 
 
 class Events:
@@ -82,6 +94,7 @@ class ApiContext:
         self._db_error = None
         self._db_lock = threading.Lock()
         self.events = Events()
+        self.release_sha = _release_sha()
         self.started = time.time()
         self.log_dir = Path(log_dir) if log_dir else None
         self._cache = {}
@@ -128,7 +141,7 @@ class ApiContext:
             rss = round(psutil.Process().memory_info().rss / 2 ** 20, 1)
         except Exception:
             pass
-        return {"status": "ok", "product": PRODUCT, "api_version": API_VERSION, "readonly": True,
+        return {"status": "ok", "product": PRODUCT, "api_version": API_VERSION, "app_sha": self.release_sha, "readonly": True,
                 "pid": os.getpid(), "rss_mib": rss, "uptime_s": round(time.time() - self.started, 1),
                 "database": "ok" if self._db is not None else (self._db_error or "não aberta ainda"),
                 "events_seq": self.events.seq}

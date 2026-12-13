@@ -10,6 +10,7 @@ O estado da sessão fica num arquivo 0600 na pasta de runtime do usuário; a cha
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -24,12 +25,15 @@ from pathlib import Path
 
 log = logging.getLogger("mt5_extracao.api")
 
-STATE_NAME = "mt5-plus-session.json"
+def state_path(config: str) -> Path:
+    from mt5_extracao.bootstrap import paths
+    from mt5_extracao.services import resolve_config_path
 
-
-def state_path() -> Path:
     base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    return Path(base) / STATE_NAME
+    installation = os.path.normcase(str(paths.PROJECT_ROOT.resolve()))
+    config_path = os.path.normcase(str(Path(resolve_config_path(config)).resolve()))
+    key = hashlib.sha256(os.fsencode(installation) + b"\0" + os.fsencode(config_path)).hexdigest()[:20]
+    return Path(base) / f"mt5-plus-session-{key}.json"
 
 
 def _alive(state: dict) -> bool:
@@ -42,25 +46,30 @@ def _alive(state: dict) -> bool:
         return False
 
 
-def _read_state():
+def _read_state(path: Path):
     try:
-        return json.loads(state_path().read_text(encoding="utf-8"))
+        state = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return state if isinstance(state, dict) else None
 
 
-def _write_state(port: int, key: str):
-    path = state_path()
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump({"port": port, "key": key, "pid": os.getpid()}, handle)
+def _write_state(path: Path, port: int, key: str):
+    handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    candidate = Path(handle.name)
+    try:
+        with handle:
+            json.dump({"port": port, "key": key, "pid": os.getpid()}, handle)
+        os.replace(candidate, path)
+    finally:
+        candidate.unlink(missing_ok=True)
 
 
-def _clear_state():
-    state = _read_state()
+def _clear_state(path: Path):
+    state = _read_state(path)
     if state and state.get("pid") == os.getpid():
         try:
-            state_path().unlink()
+            path.unlink()
         except OSError:
             pass
 
@@ -86,7 +95,8 @@ def main(argv=None) -> int:
     from mt5_extracao.logging_setup import setup_logging
     setup_logging(filename="mt5_plus.log", console_level=logging.WARNING)
 
-    previous = _read_state()
+    session_file = state_path(args.config)
+    previous = _read_state(session_file)
     if previous and not args.new and _alive(previous):
         url = f"http://127.0.0.1:{int(previous['port'])}/entrar#k={previous['key']}"
         log.info("MT5 Plus já em execução (pid %s); reabrindo a janela.", previous.get("pid"))
@@ -116,7 +126,7 @@ def main(argv=None) -> int:
             time.sleep(0.05)
         if server.should_exit:
             return
-        _write_state(port, guard.key)
+        _write_state(session_file, port, guard.key)
         ctx.events.add("sessão", f"API do MT5 Plus em 127.0.0.1:{port} (sem negociação).")
         _open(guard.entry_url(), not args.no_browser)
 
@@ -134,7 +144,7 @@ def main(argv=None) -> int:
     try:
         server.run(sockets=[sock])
     finally:
-        _clear_state()
+        _clear_state(session_file)
     return 0
 
 

@@ -99,6 +99,21 @@ def test_entry_page_exchanges_key_for_http_only_cookie(make_client):
     assert client.get("/api/health").json()["readonly"] is True
 
 
+def test_health_identifies_the_installed_release_without_disclosing_manifest(make_client, tmp_path, monkeypatch):
+    import json
+
+    from mt5_extracao.bootstrap import paths
+
+    monkeypatch.setattr(paths, "PROJECT_ROOT", tmp_path)
+    manifest = tmp_path / "mt5x-release.json"
+    sha = "1234567890abcdef" * 2 + "12345678"
+    manifest.write_text(json.dumps({"app": sha, "other": "metadado privado"}), encoding="utf-8")
+    response = authed(*make_client()).get("/api/health")
+    assert response.json()["app_sha"] == sha and "metadado privado" not in response.text
+    manifest.write_text('{"app":"desconhecido"}', encoding="utf-8")
+    assert authed(*make_client()).get("/api/health").json()["app_sha"] is None
+
+
 def test_terminal_unavailable_is_a_state_not_an_error(make_client):
     client, guard = authed(*make_client(backend=None)), None
     data = client.get("/api/terminal").json()

@@ -32,10 +32,33 @@ def test_run_sh_plus_starts_api_without_bridge(tmp_path):
 def test_session_state_file_is_private(tmp_path, monkeypatch):
     from mt5_extracao.api import __main__ as launcher
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    launcher._write_state(12345, "chave")
-    path = launcher.state_path()
+    path = launcher.state_path("config/config.ini")
+    launcher._write_state(path, 12345, "chave")
     assert path.parent == tmp_path
     if os.name != "nt":
         assert (path.stat().st_mode & 0o777) == 0o600
-    assert launcher._read_state()["port"] == 12345
+    assert launcher._read_state(path)["port"] == 12345
     assert launcher._alive({"port": 1, "key": "x"}) is False
+
+
+
+def test_launcher_reuses_sessions_only_from_the_same_installation_and_config(tmp_path, monkeypatch):
+    from mt5_extracao.api import __main__ as launcher
+    from mt5_extracao.bootstrap import paths
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(paths, "PROJECT_ROOT", tmp_path / "plus-anterior")
+    habitual = str(tmp_path / "config.ini")
+    qa = str(tmp_path / "qa.ini")
+    older = launcher.state_path(habitual)
+    launcher._write_state(older, 12345, "anterior")
+    assert launcher.state_path(habitual) == older
+    assert launcher.state_path(qa) != older
+
+    monkeypatch.setattr(paths, "PROJECT_ROOT", tmp_path / "plus-novo")
+    newer = launcher.state_path(habitual)
+    assert newer != older and launcher._read_state(newer) is None
+    launcher._write_state(newer, 23456, "nova")
+    launcher._clear_state(newer)
+    assert launcher._read_state(older)["port"] == 12345
+    assert launcher._read_state(newer) is None
