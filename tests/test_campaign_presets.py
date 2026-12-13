@@ -87,7 +87,7 @@ def test_three_views_use_the_campaign_and_freeze_ultra_rules_before_the_reserve(
     assert ultra["pattern_coverage"] == {"tagged": 9, "total": 19}
     output = tmp_path / "presets.json"
     campaign_presets.write(output, report)
-    restored = json.loads(output.read_text())
+    restored = json.loads(output.read_text(encoding="utf-8"))
     assert restored.pop("sha256") == digest(restored) and not restored["activation_authorized"]
 
     losses = _trades(("2026-08-12", "2026-09-16"), 12, (12, -1, 9), "rompimento")
