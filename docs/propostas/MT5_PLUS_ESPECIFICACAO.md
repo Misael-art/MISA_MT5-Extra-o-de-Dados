@@ -3245,6 +3245,23 @@ Completude da série, limites entre blocos e calendário efetivo da corretora se
 A prova dirigida iniciou a extração canônica com um terminal simulado e conferiu o diário, o resumo,
 os exemplos e a igualdade da API com a CLI, com e sem lacuna intradiária, em SQLite isolado.
 
+#### 18.2.1ar Robôs · Continuidade da leitura Super ATR M1
+
+O monitor comum do Plus e do Extração publica sinais a partir de barras
+fechadas. Exige que a resposta de histórico alcance a barra aberta
+vista na consulta curta e contenha pelo menos uma barra fechada. Lotes
+parciais ou atrasados mantêm a indicação de espera até uma nova consulta.
+
+A origem «ao vivo» exige observar a transição para o próximo minuto com
+a mesma conta e uma leitura contínua. Os sinais recompostos após uma
+lacuna ou reconexão são apresentados como histórico do terminal. A
+regressão do serviço cobre entrada e saída nos dois sentidos, troca de
+conta durante a leitura e retomada. A rota HTTP foi testada com terminal
+simulado para resposta parcial, lote atrasado e recuperação. O aceite
+com cruzamentos em avanço de cotações segue no [handoff][super-atr-handoff].
+
+[super-atr-handoff]: ../../CONTINUAR_AQUI.md#mt5-plus--fila-de-retomada
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

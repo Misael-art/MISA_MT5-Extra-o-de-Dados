@@ -124,6 +124,31 @@ def test_connected_terminal_is_read_only(make_client):
     assert positions["available"] and positions["items"][0]["symbol"] == "WIN$N"
 
 
+@pytest.mark.parametrize("count", [1, 2])
+def test_super_atr_retries_partial_or_older_terminal_history(make_client, count):
+    fake = LiveFake()
+    bars = [{"time": 1719400020 + 60 * i, "open": 1.0, "high": 1.1,
+             "low": 0.9, "close": 1.0} for i in range(181)]
+
+    def read_rates(_symbol, _tf, _start, size):
+        if size == 3:
+            return bars[-3:]
+        return bars[-1:] if count == 1 else bars[:-1]
+
+    fake.copy_rates_from_pos = read_rates
+    client = authed(*make_client(backend=fake))
+    path = "/api/robots/super-atr/signals?symbol=WIN%24N"
+    report = client.get(path)
+    assert report.status_code == 200
+    assert report.json()["state"] == "aguardando_dados"
+    assert "events" not in report.json()
+
+    fake.copy_rates_from_pos = lambda *_: bars
+    recovered = client.get(path).json()
+    assert recovered["state"] == "ok", recovered
+    assert recovered["events"] == []
+
+
 def test_connect_requires_explicit_confirmation(make_client):
     client = authed(*make_client(backend=None))
     response = client.post("/api/terminal/connect", json={})

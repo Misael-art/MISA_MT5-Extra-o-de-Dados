@@ -46,6 +46,8 @@ def test_new_buy_sell_signal_only_at_the_next_open_and_exits_opposite():
     assert poll_connector(monitor, peer, "EURUSD", "M15") == snapshot
     assert peer.counts[-1] == 3
     for index, expected_entry, expected_exit in ((first, "compra", "venda"), (second, "venda", "compra")):
+        peer.current = index
+        poll_connector(monitor, peer, "EURUSD", "M15")
         peer.current = index + 1
         report = poll_connector(monitor, peer, "EURUSD", "M15")
         assert report["position"] == expected_entry
@@ -79,3 +81,29 @@ def test_account_switch_during_read_discards_snapshot_and_history_is_not_relabel
     peer.bars = pd.concat([peer.bars.iloc[:348], peer.bars.iloc[[348]], peer.bars.iloc[348:]], ignore_index=True)
     broken = monitor.poll("EURUSD", "M10", peer.identity, peer.rates)
     assert broken["state"] == "aguardando_dados" and "events" not in broken
+
+
+
+def test_gap_and_same_account_reconnection_do_not_label_history_as_live():
+    bars = random_walk(900, vol=.001, start_price=1.1, freq="1min", wick=.0001)
+    theoretical = SuperAtrCross(timeframe_maior="M15").gerar_sinais(bars)
+    first, second = theoretical.index[(theoretical.entry_long | theoretical.entry_short)
+                                      & (theoretical.index > 250)][:2]
+    peer = Terminal(bars, first - 1)
+    monitor = SuperAtrSignals()
+    poll_connector(monitor, peer, "EURUSD", "M15")
+    peer.current = first + 1
+    missed = poll_connector(monitor, peer, "EURUSD", "M15")
+    assert missed["events"][0]["at"] == bars.time.iat[first + 1].isoformat(timespec="minutes")
+    assert missed["events"][0]["live"] is False
+
+    peer.current = second
+    poll_connector(monitor, peer, "EURUSD", "M15")
+    account = peer.account
+    peer.account = None
+    assert poll_connector(monitor, peer, "EURUSD", "M15")["state"] == "terminal_indisponivel"
+    peer.account = account
+    peer.current = second + 1
+    restored = poll_connector(monitor, peer, "EURUSD", "M15")
+    assert restored["events"][0]["at"] == bars.time.iat[second + 1].isoformat(timespec="minutes")
+    assert restored["events"][0]["live"] is False
