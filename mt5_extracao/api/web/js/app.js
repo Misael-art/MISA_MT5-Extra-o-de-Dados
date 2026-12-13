@@ -130,8 +130,23 @@ async function boot() {
   renderTopbar();
   try { store.tokens = await api("/api/tokens"); applyTheme(); } catch { /* tema padrão do CSS */ }
   ws.start();
-  ws.onStatus((s) => { footerState.ws = s.connected; renderFooter(); });
-  ws.subscribe("terminal", (m) => { if (m.type === "state") { store.set({ terminal: m.data }); footerState.checked = m.data.checked_at; renderFooter(); } });
+  let terminalFromSocket = false;
+  ws.onStatus((s) => {
+    const disconnected = footerState.ws && !s.connected;
+    footerState.ws = s.connected;
+    if (disconnected) {
+      footerState.checked = null;
+      store.set({ terminal: null });
+    }
+    renderFooter();
+  });
+  ws.subscribe("terminal", (m) => {
+    if (m.type !== "state") return;
+    terminalFromSocket = true;
+    store.set({ terminal: m.data });
+    footerState.checked = m.data.checked_at;
+    renderFooter();
+  });
   ws.subscribe("health", (m) => {
     if (m.type !== "state") return;
     footerState.rss = m.data.rss_mib;
@@ -139,7 +154,9 @@ async function boot() {
     renderFooter();
   });
   store.on(renderTopbar);
-  api("/api/terminal").then((t) => store.set({ terminal: t })).catch(() => {});
+  api("/api/terminal").then((t) => {
+    if (!terminalFromSocket) store.set({ terminal: t });
+  }).catch(() => {});
   window.addEventListener("hashchange", route);
   document.addEventListener("keydown", (e) => {
     if (e.ctrlKey && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
