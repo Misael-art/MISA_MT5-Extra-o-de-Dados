@@ -43,6 +43,14 @@ Em **Robôs → Super ATR · Cruzamento → Backtests**, escolha o ativo e o
 timeframe maior. O MT5 Plus também oferece o mesmo cálculo em **Backtests →
 Backtest de estratégia**. O catálogo do MT5 Extração usa a mesma estratégia Python.
 
+Para acompanhar o terminal conectado, abra **Robôs → Super ATR · Cruzamento →
+Sinais em tempo real** no MT5 Plus. No MT5 Extração, escolha **Tempo real** no
+detalhe do robô. Informe o símbolo do terminal e o par de tempos. As duas
+telas consultam M1 enquanto estão abertas e verificam o próximo fechamento a
+cada segundo. O primeiro carregamento distingue os eventos históricos dos
+que forem observados durante o acompanhamento. O horário mostrado é o do
+servidor, e a posição sinalizada pertence à estratégia.
+
 | Maior | Menor |
 |---|---|
 | H1 | M20 |
