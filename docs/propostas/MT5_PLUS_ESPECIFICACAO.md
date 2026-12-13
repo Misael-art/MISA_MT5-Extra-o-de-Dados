@@ -3323,6 +3323,21 @@ Os orçamentos de latência e os ensaios com mais de uma instância
 seguem abertos. O caminho de sequência de mercado tem qualificação
 própria na F5.
 
+#### 18.2.1aw Dados · Cancelamento e retomada de uma série
+
+Dados oferece cancelamento da extração de barras pelo mesmo
+registro de trabalhos da Atividade. O pedido se aplica ao trabalho
+identificado pela API. O extrator preserva as gravações confirmadas
+e pode concluir o bloco em curso. A interface acompanha o estado
+final e reabilita a atualização da série.
+
+No launcher com Brave visível, terminal simulado e SQLite isolado,
+EURUSD M1 começou com 15 barras. O bloco em curso terminou após o
+cancelamento e gravou quatro barras. A retomada encontrou as mesmas
+19 barras e acrescentou zero. A regressão também verificou o pedido
+duplicado. A extração por seleção múltipla e por intervalo livre
+continua pendente na matriz.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

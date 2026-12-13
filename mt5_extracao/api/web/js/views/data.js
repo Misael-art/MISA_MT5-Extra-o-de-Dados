@@ -20,6 +20,7 @@ export function render(main) {
   const extractionTimeframe = h("select", { "aria-label": "Timeframe para extração", required: true });
   const incrementalStatus = h("p", { class: "hint", role: "status" });
   const incrementalButton = h("button", { class: "primary", type: "submit", disabled: true }, "Atualizar série");
+  const cancelExtractionButton = h("button", { type: "button", disabled: true, onclick: cancelExtraction }, "Cancelar extração");
   const seriesChart = h("button", { type: "button", disabled: true, onclick: () => openChart(extractionSeries()) }, "Abrir gráfico da série");
   const seriesStudy = h("button", { type: "button", disabled: true, onclick: () => openStudy(extractionSeries()) }, "Estudar série");
   const count = h("span", { class: "muted", role: "status" });
@@ -31,7 +32,7 @@ export function render(main) {
         h("a", { href: "#/configuracoes" }, "Configurações do terminal")),
       h("form", { class: "toolbar", onsubmit: startIncremental },
         h("label", {}, "Símbolo ", extractionSymbol), seriesNames,
-        h("label", {}, "Timeframe ", extractionTimeframe), incrementalButton, seriesChart, seriesStudy),
+        h("label", {}, "Timeframe ", extractionTimeframe), incrementalButton, cancelExtractionButton, seriesChart, seriesStudy),
       incrementalStatus),
     h("div", { class: "toolbar" }, filter, h("button", { onclick: () => load(true) }, "Atualizar lista"),
       h("button", { onclick: () => { for (const r of visible()) checked.add(r.key); draw(); } }, "☑ Selecionar todos"),
@@ -126,6 +127,9 @@ export function render(main) {
   }
   let polling = null;
   let incrementalTimer;
+  let extractionRead = 0;
+  let extractionJob = null;
+  let cancellationInFlight = false;
   let viewOpen = true;
 
   function extractionSeries() {
@@ -142,16 +146,21 @@ export function render(main) {
 
   function showIncremental(job, refresh) {
     if (!viewOpen) return;
-    if (!job) { incrementalButton.disabled = false; return; }
-    const running = job.state === "executando";
+    clearTimeout(incrementalTimer);
+    extractionJob = job;
+    const running = job?.state === "executando";
     incrementalButton.disabled = running;
+    cancelExtractionButton.disabled = !running || job.cancel_requested || cancellationInFlight;
+    if (!job) { incrementalStatus.textContent = ""; return; }
     const series = `${job.request.symbol} ${job.request.timeframe}`;
     if (running) {
       incrementalStatus.textContent = `${job.stage} · ${series} · ${job.source.server}`;
       incrementalTimer = setTimeout(() => readIncremental(true), 650);
       return;
     }
-    const outcome = job.state === "concluido" ? "Atualização concluída" : job.state === "cancelado" ? "Atualização cancelada" : "Atualização com falha";
+    const label = job.mode === "initial" ? "Primeira carga" : "Atualização";
+    const state = job.state === "concluido" ? "concluída" : job.state === "cancelado" ? "cancelada" : "com falha";
+    const outcome = `${label} ${state}`;
     const result = job.result;
     const written = result ? ` · ${fmt.int(result.rows_added)} novas · ${fmt.int(result.rows)} na base` : "";
     const last = result?.last ? ` · última ${result.last.replace("T", " ")} (hora do servidor)` : "";
@@ -159,9 +168,10 @@ export function render(main) {
     if (refresh && result) load(true, false);
   }
   async function readIncremental(refresh) {
+    const read = ++extractionRead;
     try {
       const { job, timeframes } = await api("/api/data/incremental");
-      if (!viewOpen) return;
+      if (!viewOpen || read !== extractionRead) return;
       if (!extractionTimeframe.options.length) {
         clear(extractionTimeframe, timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
         if (job?.request) {
@@ -172,15 +182,37 @@ export function render(main) {
       }
       showIncremental(job, refresh);
     } catch (error) {
-      if (!viewOpen) return;
+      if (!viewOpen || read !== extractionRead) return;
       incrementalStatus.textContent = error.message;
-      incrementalButton.disabled = !extractionTimeframe.options.length;
+      const running = extractionJob?.state === "executando";
+      incrementalButton.disabled = running || !extractionTimeframe.options.length;
+      cancelExtractionButton.disabled = !running || extractionJob.cancel_requested || cancellationInFlight;
+      if (running) incrementalTimer = setTimeout(() => readIncremental(refresh), 1500);
+    }
+  }
+  async function cancelExtraction() {
+    if (cancelExtractionButton.disabled || extractionJob?.state !== "executando") return;
+    const id = extractionJob.job_id;
+    ++extractionRead;
+    clearTimeout(incrementalTimer);
+    cancellationInFlight = true;
+    cancelExtractionButton.disabled = true;
+    incrementalStatus.textContent = "Solicitando cancelamento…";
+    try {
+      await api(`/api/activity/jobs/extracao/${encodeURIComponent(id)}`, { method: "DELETE" });
+    } catch (error) {
+      if (viewOpen) toast(error.message, "bad");
+    } finally {
+      cancellationInFlight = false;
+      if (viewOpen) readIncremental(true);
     }
   }
   async function startIncremental(event) {
     event.preventDefault();
     const { symbol, timeframe_name } = extractionSeries();
-    if (!symbol || !timeframe_name) return;
+    if (!symbol || !timeframe_name || incrementalButton.disabled) return;
+    ++extractionRead;
+    clearTimeout(incrementalTimer);
     incrementalButton.disabled = true;
     incrementalStatus.textContent = "Conferindo a conexão e a série gravada…";
     try {
@@ -188,8 +220,9 @@ export function render(main) {
         { method: "POST", body: { symbol, timeframe: timeframe_name } }), true);
     } catch (error) {
       if (!viewOpen) return;
-      incrementalStatus.textContent = error.message;
-      incrementalButton.disabled = false;
+      toast(error.message, "bad");
+      await readIncremental(true);
+      if (viewOpen && extractionJob?.state !== "executando") incrementalStatus.textContent = error.message;
     }
   }
   function follow(id) {

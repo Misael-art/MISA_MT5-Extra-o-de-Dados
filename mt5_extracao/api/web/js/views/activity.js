@@ -48,7 +48,7 @@ export function render(main) {
     { label: "Etapa", wrap: true, value: (j) => (j.message || (j.active ? j.stage : "")) || "—" },
     { label: "Progresso", num: true, value: progress },
     { label: "Tempo", num: true, value: (j) => (j.elapsed_s === null || j.elapsed_s === undefined ? "—" : `${fmt.num(j.elapsed_s, 1)} s`) },
-    { label: "", value: (j) => (j.active ? h("button", { onclick: () => cancelJob(j) }, "Cancelar") : "") }],
+    { label: "", value: (j) => (j.active ? h("button", { disabled: j.cancel_requested, onclick: () => cancelJob(j) }, "Cancelar") : "") }],
     jobs, { empty: "Nenhum trabalho nesta sessão.", maxHeight: "320px" }));
   async function loadJobs() {
     const wasActive = jobs.some((j) => j.active);

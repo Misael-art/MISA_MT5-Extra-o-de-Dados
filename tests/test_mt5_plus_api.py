@@ -326,6 +326,61 @@ def test_incremental_keeps_native_origin_and_closed_bars(make_client, monkeypatc
     assert ctx.db.load_ohlcv("EURUSD", "1 minuto").time.tolist() == seed.time.tolist()
 
 
+def test_cancel_extraction_preserves_inflight_block_and_can_resume(make_client, monkeypatch):
+    from threading import Event
+
+    from mt5_extracao.historical_extractor import HistoricalExtractor
+
+    entered = Event()
+    release = Event()
+    cancellations = []
+    original_cancel = HistoricalExtractor.cancel_extraction
+
+    def cancel_once(extractor):
+        cancellations.append(extractor)
+        original_cancel(extractor)
+
+    monkeypatch.setattr(HistoricalExtractor, "cancel_extraction", cancel_once)
+
+    class DelayedMT5(LiveFake):
+        def symbol_info(self, symbol):
+            return types.SimpleNamespace(custom=False, name=symbol)
+
+        def copy_rates_range(self, *args):
+            entered.set()
+            assert release.wait(8), "test must release the in-flight terminal read"
+            return super().copy_rates_range(*args)
+
+    mt5 = DelayedMT5(symbols=["EURUSD"])
+    client = authed(*make_client(backend=mt5))
+    ctx = client.app.app.state.ctx
+    seed = _seed_eurusd(ctx, mt5)
+    selector = {"symbol": "EURUSD", "timeframe": "M1"}
+    response = client.post("/api/data/incremental", json=selector)
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+    try:
+        assert entered.wait(3)
+        for _ in range(2):
+            canceled = client.delete(f"/api/activity/jobs/extracao/{job_id}").json()
+            assert canceled["state"] == "executando" and canceled["cancel_requested"]
+        latest = client.get("/api/data/incremental").json()["job"]
+        assert latest["cancel_requested"]
+        assert len(cancellations) == 1
+    finally:
+        release.set()
+
+    stopped = _wait_for_extraction(client)
+    assert stopped["state"] == "cancelado" and stopped["result"]["rows_added"] == 4
+    saved = ctx.db.load_ohlcv("EURUSD", "1 minuto")
+    assert saved.time.head(len(seed)).tolist() == seed.time.tolist()
+    assert saved.time.is_unique
+    assert client.post("/api/data/incremental", json=selector).status_code == 202
+    resumed = _wait_for_extraction(client)
+    assert resumed["state"] == "concluido" and resumed["result"]["rows_added"] == 0
+    assert ctx.db.load_ohlcv("EURUSD", "1 minuto").time.tolist() == saved.time.tolist()
+
+
 def test_data_extraction_first_load_then_incremental_for_selected_series(make_client):
     from mt5_extracao import resample
     from mt5_extracao.timeframes import Timeframe

@@ -8524,11 +8524,11 @@
    "screen": "Atividade",
    "state": "pendente",
    "phase": "F2",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Logs e eventos em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "api.incremental.IncrementalJobs → historical_extractor.HistoricalExtractor.cancel_extraction",
+   "route": "GET /api/data/incremental; DELETE /api/activity/jobs/extracao/{job_id}",
+   "mt5_plus_now": "Dados › Histórico de barras do MT5 › Cancelar extração; Atividade › Fila de trabalhos",
+   "e2e": "Launcher no Brave visível com Fake-Demo e SQLite isolado. EURUSD M1: 15 barras iniciais, quatro do bloco em curso e zero na retomada. API confirmou cancelamento idempotente. Teste: test_cancel_extraction_preserves_inflight_block_and_can_resume.",
+   "notes": "Cancelamento validado para uma série de barras. Seleção múltipla e equivalência das demais modalidades legadas pendentes."
   },
   {
    "id": "tk:ui_manager:extract_historical_data:lambda→cancel_detection:Cancelar Detecção",
