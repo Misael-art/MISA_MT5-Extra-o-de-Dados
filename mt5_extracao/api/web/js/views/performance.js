@@ -16,7 +16,7 @@ export function accountPicker(onChange) {
   const select = h("select", { "aria-label": "Conta", onchange: () => onChange(select.value) });
   api("/api/facts/accounts").then((data) => {
     const items = data.accounts || [];
-    clear(select, h("option", { value: "" }, "Conta do terminal conectado"),
+    clear(select, h("option", { value: "" }, "Conta conectada ou única conta gravada"),
       items.map((a) => h("option", { value: `${a.login}|${a.server}` }, `${a.login} · ${a.server} (${a.deals} deals gravados)`)));
   }).catch(() => {});
   return select;
@@ -86,7 +86,14 @@ function accountTab(root, { store }) {
   let curveMode = "consolidada";
   let primaryChart = "acumulado";
   const body = h("div");
-  const picker = accountPicker((value) => { account = value; load(); });
+  const picker = accountPicker((value) => {
+    account = value;
+    magics.set([]);
+    symbols.set([]);
+    dropCharts();
+    clear(body);
+    load();
+  });
   const originSelect = h("select", { "aria-label": "Origem", onchange: () => { origin = originSelect.value; load(); } },
     h("option", { value: "" }, "Manual e automático"), h("option", { value: "manual" }, "Só manual (magic 0)"), h("option", { value: "automático" }, "Só automático"));
   const magics = multiPicker("Robôs/magics", () => load());

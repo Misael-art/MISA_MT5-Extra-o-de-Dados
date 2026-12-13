@@ -527,6 +527,41 @@ def test_sync_is_idempotent_concurrent_preserves_native_fields_and_isolates_acco
     assert perf["account"] == {"login": 777, "server": "Outra-Demo"} and perf["summary"]["n"] == 1
 
 
+@pytest.mark.parametrize(("path", "params"), [
+    ("/api/performance", {}),
+    ("/api/calendar", {}),
+    ("/api/calendar/day", {"date": "2024-06-26"}),
+    ("/api/operate/history", {}),
+])
+def test_account_history_never_falls_back_to_a_different_identity(make_client, path, params):
+    from mt5_extracao.collector import account_facts
+
+    fake = SwitchingFake(login=91001, server="Demo-A")
+    client = authed(*make_client(backend=fake))
+    db = client.app.app.state.ctx.db
+    rows = [vars(row) for row in fake.history_deals_get(None, None)]
+    account_facts.ingest_deals(db.engine, 91001, "Demo-A", rows)
+    assert client.get(path, params=params).json()["account"] == {"login": 91001, "server": "Demo-A"}
+
+    for incomplete in ({"login": 91002}, {"server": "Demo-B"}, {"login": 0, "server": "Demo-B"},
+                       {"login": 2**63, "server": "Demo-B"}, {"login": 91002, "server": " "}):
+        result = client.get(path, params={**params, **incomplete}).json()
+        assert result["state"] == "conta_invalida" and result["available"] is False
+        assert "account" not in result
+
+    fake.server = "Demo-B"
+    assert client.get(path, params=params).json()["state"] == "historico_ausente"
+    fake.login = 0
+    assert client.get(path, params=params).json()["account"] == {"login": 91001, "server": "Demo-A"}
+
+    account_facts.ingest_deals(db.engine, 91001, "Demo-B", rows)
+    assert client.get(path, params=params).json()["state"] == "conta_ambigua"
+    explicit = client.get(path, params={**params, "login": 91001, "server": "Demo-B"}).json()
+    assert explicit["account"] == {"login": 91001, "server": "Demo-B"}
+    absent = client.get(path, params={**params, "login": 91001, "server": "Demo-C"}).json()
+    assert absent["state"] == "historico_ausente" and absent["available"] is False
+
+
 @pytest.mark.parametrize("body", [{"days": "abc"}, {"days": 0}, {"days": 99999}, {"days": True}, {"days": 1.5}, [1, 2]])
 def test_sync_validates_its_parameters(make_client, body):
     client = authed(*make_client(backend=SwitchingFake()))

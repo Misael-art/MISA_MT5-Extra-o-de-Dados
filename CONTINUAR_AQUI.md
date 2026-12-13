@@ -14,7 +14,7 @@ Os 353 pendentes concentram-se em F9 (284) e F2 (47), além de F8/F9
 | F1 · Leitura | Parcial. Aceitar recuperação e frescor por tópico, incluindo ordem de eventos, lacunas e escopo. Medir aquisição → pixel com fonte simulada e Wine para fechar NFR-P1. |
 | F2 · Cockpit | Parcial. Navegação e configurações em prévia. Testar contexto de seleção, layout salvo, teclado, leitor de tela e escala nas dimensões do contrato. |
 | F3 · Coletor | Parcial. Deals gravados. Completar identidade multi-instância, reconciliação, retenção e restauração. O ensaio de 8 h exige duas instâncias qualificadas. |
-| F4 · Performance e Calendário | Parcial. D16 exposto em Performance e no detalhe diário. Comparar custos, parciais e sessões com o relatório DEMO após os P0 aplicáveis e a qualificação de F3. |
+| F4 · Performance e Calendário | Parcial. D16 exposto em Performance e no detalhe diário. Histórico ambíguo exige conta explícita. Comparar custos, parciais e sessões com o relatório DEMO após os P0 aplicáveis e a qualificação de F3. |
 | F5 · Gráfico | Parcial. Próximos passos independentes em leitura são presets e vínculos de painéis. Fita, DOM e métricas de agressão exigem a capacidade do feed e a revisão IND-AGGR-01. |
 | F6–F8 · Operação | Qualificação depende de F3–F5 e Safety por conta e capacidade. O executor simples precede planos, OCO e implantação de robôs. Qualificar DEMO no Tester e em terminal próprio. |
 | F9 · Pesquisa e dados | Parcial. Fechar os percursos Dados → gráfico → estudo com prova canônica. A ação Qualificar depende das evidências nativas do Pilar Operacional (#429–#435). |
