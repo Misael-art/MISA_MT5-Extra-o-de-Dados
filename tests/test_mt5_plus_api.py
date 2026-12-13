@@ -185,25 +185,32 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     assert not any(word in r.path for r in routes for word in verbs)
 
 
-def test_chart_uses_python_registry_and_blocks_cci(make_client):
+def test_chart_uses_python_registry_and_the_versioned_cci(make_client):
     client = authed(*make_client(backend=LiveFake()))
     catalog = client.get("/api/chart/catalog").json()
     by_id = {i["id"]: i for i in catalog["indicators"]}
-    has_cci = "momentum.cci_20" in by_id          # o CCI só existe no registro da composição com IND-CCI-01
-    if has_cci:
-        assert by_id["momentum.cci_20"]["plot"] is None and "IND-CCI-01" in by_id["momentum.cci_20"]["reason"]
+    assert by_id["momentum.cci_20"]["plot"] == "pane"
+    assert by_id["momentum.cci_20"]["unit"] == "cci_points"
     assert by_id["channel.donchian_20_current_upper"]["plot"] == "overlay"
     assert by_id["momentum.rsi_14"]["plot"] == "pane"
     data = client.get("/api/chart/bars", params={"symbol": "WIN$N", "timeframe": "M5", "count": 200,
-                                                  "indicators": "momentum.rsi_14,trend.alligator_jaw_13"}).json()
+                                                  "indicators": "momentum.rsi_14,trend.alligator_jaw_13,momentum.cci_20"}).json()
     assert data["source"] == "terminal" and len(data["bars"]) == 200
     rsi = next(i for i in data["indicators"] if i["id"] == "momentum.rsi_14")
     assert rsi["points"] and rsi["states"]["WARMUP"] > 0
     jaw = next(i for i in data["indicators"] if i["id"] == "trend.alligator_jaw_13")
     assert jaw["dropped_by_shift"] == 8                     # deslocamento declarado, sem horário inventado
-    blocked = client.get("/api/chart/bars", params={"symbol": "WIN$N", "timeframe": "M5", "indicators": "momentum.cci_20"})
-    assert blocked.status_code == 400
-    assert ("IND-CCI-01" if has_cci else "fora do registro") in blocked.json()["detail"]
+
+    from statistics import fmean
+    cci = next(i for i in data["indicators"] if i["id"] == "momentum.cci_20")
+    assert cci["algorithm_version"] == "2.0" and cci["states"]["WARMUP"] == 19
+    assert len(cci["points"]) == 181
+    assert cci["points"][0]["time"] == data["bars"][19]["time"]
+    for end, point in enumerate(cci["points"], 20):
+        window = [fmean([bar["high"], bar["low"], bar["close"]]) for bar in data["bars"][end-20:end]]
+        mean = fmean(window)
+        deviation = fmean(abs(value - mean) for value in window)
+        assert point["value"] == pytest.approx((window[-1] - mean) / (.015 * deviation) if deviation else 0.0)
 
 
 def test_chart_can_load_the_entire_plottable_catalog(make_client):

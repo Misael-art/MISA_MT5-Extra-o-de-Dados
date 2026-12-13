@@ -80,6 +80,26 @@ def _compute(client, **overrides):
     return _wait(client, response.json()["job_id"])
 
 
+def test_versioned_cci_is_preserved_in_a_reopened_study(env):
+    from mt5_extracao.strategies.indicators import cci
+
+    client, ctx = env()
+    feature = "momentum.cci_20"
+    job = _compute(client, features=[feature])
+    assert job["state"] == "concluido", job
+    report = client.get(f"/api/studies/jobs/{job['job_id']}", params={"report": "true"}).json()["report"]
+    channel, = report["channels"]
+    assert channel["feature"] == feature and channel["algorithm_version"] == "2.0"
+    assert channel["unit"] == "cci_points" and channel["values"][:19] == [None] * 19
+    snapshot, = [datasets.load(ctx.db, m) for m in report["selection"]["manifests"]]
+    assert channel["values"][19:] == pytest.approx(cci(snapshot.bars, 20).tolist()[19:])
+
+    saved = client.post("/api/studies", json={"job_id": job["job_id"], "title": "CCI 2.0"}).json()
+    assert saved["state"] == "criado"
+    reopened = client.get(f"/api/studies/{saved['study_id']}").json()
+    assert reopened["status"] == "integro" and reopened["report"] == report
+
+
 def test_full_path_compute_save_reopen_after_restart_and_canonical_match(env):
     client, ctx = env()
     catalog = client.get("/api/studies/catalog").json()

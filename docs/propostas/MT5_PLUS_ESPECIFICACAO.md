@@ -3280,6 +3280,24 @@ O teste foi sintético. A janela de retomada continua limitada aos
 eventos mantidos pela API. Recuperação integral entre processos e
 publicação dos tópicos de mercado continuam pendentes na F1/F5.
 
+#### 18.2.1at Operar e Analisar · CCI versionado
+
+O Plus incorpora o contrato de IND-CCI-01 do App #314 em
+MP-CHT-06. O registro canônico calcula o CCI de 20 barras com preço
+típico e desvio absoluto médio da mesma janela, versão 2.0.
+Operar e Analisar apresentam a série em pontos CCI, com escala
+própria e referências −100, 0 e +100. As referências são visuais.
+
+A validação cobre o primeiro valor elegível, janela plana, lacunas,
+deslocamento de preços, extremos, respeito ao corte e reprodução do
+estudo salvo. O materializador registra a revisão 2.0 de forma
+aditiva e distingue dados ausentes do zero. No Brave visível pelo
+launcher, Operar desenhou o painel CCI. Em Analisar, a base SQLite
+sintética QACCI M5 teve 301 de 320 valores disponíveis e 19 em
+aquecimento. A revisão 1 foi reaberta íntegra, com CCI 2.0.
+A validação nativa com iCCI e o aceite em Windows físico continuam
+pendentes.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

@@ -139,8 +139,5 @@
      "aliases": {"composition_filters": "session_v1"}, "visual": ["faixa_zona"]},
     {"key": "filter.cooldown_v1", "family": "filtro", "class": "estatico", "label": "Pausa após fechamento",
      "aliases": {"composition_filters": "cooldown_v1"}, "visual": []}
-  ],
-  "indicator_blocks": {
-    "momentum.cci_20": "IND-CCI-01: correção registrada pendente; não aparece no gráfico até a correção."
-  }
+  ]
 }
