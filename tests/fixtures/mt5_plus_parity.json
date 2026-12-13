@@ -8572,11 +8572,11 @@
    "screen": "Atividade",
    "state": "pendente",
    "phase": "F2",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Logs e eventos em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "api.incremental.IncrementalJobs → historical_extractor.HistoricalExtractor.extract_data",
+   "route": "POST /api/data/incremental",
+   "mt5_plus_now": "Dados › Histórico de barras do MT5 › Período definido › Extrair período",
+   "e2e": "Launcher em navegador visível com Fake-Demo e SQLite isolado. EURUSD M1 em 27/06/2024: 540 barras novas e 15 de outro dia preservadas. Repetição com zero duplicações e recorte do domingo sem barras.",
+   "notes": "Uma série nativa por trabalho. Seleção múltipla, detecção do histórico mais antigo e opções de escrita legadas pendentes."
   },
   {
    "id": "tk:ui_manager:extract_historical_data:update_extraction_logic:Atualizar até agora",
@@ -8588,11 +8588,11 @@
    "screen": "Atividade",
    "state": "pendente",
    "phase": "F2",
-   "service": "",
-   "route": "",
-   "mt5_plus_now": "Logs e eventos em leitura",
-   "e2e": "",
-   "notes": ""
+   "service": "api.incremental.IncrementalJobs → historical_extractor.HistoricalExtractor.update_symbols",
+   "route": "POST /api/data/incremental",
+   "mt5_plus_now": "Dados › Histórico de barras do MT5 › Atualizar até agora › Atualizar série",
+   "e2e": "Testes test_data_extraction_first_load_then_incremental_for_selected_series e test_cancel_extraction_preserves_inflight_block_and_can_resume.",
+   "notes": "Uma série por trabalho. Equivalência de seleção múltipla e das variantes legadas pendente."
   },
   {
    "id": "tk:ui_manager:open_shortcuts_dialog:create:Criar atalhos",

@@ -307,6 +307,12 @@ Qualificar e os pendentes de Validar seguem condicionados a #429–#435 em maste
 
 ## MT5 Plus · Histórico por ativo e timeframe, 11/12/2026
 
+O modo **Período definido** aceita duas datas no relógio do servidor.
+Usa a mesma fila, mantém as barras fora do intervalo e corta o fim
+na última barra fechada. O ensaio de uma série EURUSD M1 preservou
+15 barras de outro dia e acrescentou 540. A seleção múltipla
+e as opções do diálogo Tk seguem na matriz.
+
 Branch `tarefa/mt5-plus-historico-multisserie` sobre o [PR #479](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/479).
 **Dados → Histórico de barras do MT5** seleciona o símbolo nativo e o timeframe, carrega uma série nova
 ou atualiza a existente pelo extrator canônico e abre o gráfico ou Analisar no mesmo contexto.

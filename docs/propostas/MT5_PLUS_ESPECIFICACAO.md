@@ -3220,6 +3220,14 @@ base de tempo comprovados. Os demais consumidores de dados mantêm seus contrato
 
 #### 18.2.1ap Dados e Laboratório › Extração e estudo por ativo e timeframe (11/12/2026)
 
+**Extração por período (13/12/2026).** Dados aceita datas de
+início e fim inclusivas no relógio do servidor. A extração usa os
+blocos, origem e cancelamento do extrator canônico, com corte na
+última barra fechada. O aceite em navegador visível verificou uma
+série nativa. Seleção múltipla e modalidades legadas permanecem
+na matriz.
+
+
 Em **Dados → Histórico de barras do MT5**, selecione o símbolo nativo e o timeframe. O Plus usa o
 extrator canônico para carregar uma série nova ou retomar a série existente. Cada trabalho fixa o
 servidor e a última barra fechada. As séries montadas pelo resample offline mantêm sua fonte de origem.

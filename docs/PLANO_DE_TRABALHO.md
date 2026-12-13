@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**F9 · Histórico por período em Dados.** O Plus extrai uma série
+nativa entre duas datas escolhidas no relógio do servidor e aplica
+o limite da última barra fechada. A seleção manual usa a mesma
+fila, os mesmos blocos e o registro de origem da atualização
+incremental. A seleção múltipla e as demais opções do Tk seguem
+pendentes na matriz.
+
 **F4 · Cobertura dos deals.** A sincronização indica leitura parcial
 quando a projeção identifica operações incompletas, incluindo valores
 de lucro e custo ausentes. A tela de Performance distingue a ausência

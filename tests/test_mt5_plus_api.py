@@ -381,6 +381,55 @@ def test_cancel_extraction_preserves_inflight_block_and_can_resume(make_client, 
     assert ctx.db.load_ohlcv("EURUSD", "1 minuto").time.tolist() == saved.time.tolist()
 
 
+def test_explicit_extraction_period_limits_writes_and_reports_empty_period(make_client):
+    import pandas as pd
+
+    from mt5_extracao.timeframes import Timeframe
+
+    class NativeMT5(LiveFake):
+        def symbol_info(self, symbol):
+            return types.SimpleNamespace(custom=False, name=symbol) if symbol in self.symbols else None
+
+    mt5 = NativeMT5(symbols=["EURUSD"])
+    client = authed(*make_client(backend=mt5))
+    ctx = client.app.app.state.ctx
+    _seed_eurusd(ctx, mt5)
+    original = ctx.db.load_ohlcv("EURUSD", Timeframe.M1.label)
+    selector = {"symbol": "EURUSD", "timeframe": "M1"}
+
+    def extract(start, end):
+        response = client.post("/api/data/incremental",
+                               json={**selector, "period": {"start": start, "end": end}})
+        assert response.status_code == 202, response.json()
+        return _wait_for_extraction(client)
+
+    for invalid in (None, {"start": "20240627", "end": "2024-06-27"},
+                    {"start": "2024-06-28", "end": "2024-06-27"}):
+        response = client.post("/api/data/incremental", json={**selector, "period": invalid})
+        assert response.status_code == 422 and response.json()["state"] == "periodo_invalido"
+    too_late = client.post("/api/data/incremental",
+                           json={**selector, "period": {"start": "2024-06-29", "end": "2024-06-30"}})
+    assert too_late.status_code == 409 and too_late.json()["state"] == "periodo_sem_barras_fechadas"
+
+    history = extract("2024-06-27", "2024-06-27")
+    assert history["state"] == "concluido" and history["mode"] == "history"
+    assert history["request"]["period"] == {"start": "2024-06-27", "end": "2024-06-27"}
+    assert history["result"]["period_has_bars"] is True
+    assert history["result"]["period_through"] == "2024-06-27T23:59:59"
+    bars = ctx.db.load_ohlcv("EURUSD", Timeframe.M1.label)
+    assert (bars["time"].dt.date == dt.date(2024, 6, 27)).sum() == 540
+    pd.testing.assert_frame_equal(bars[bars["time"].dt.date != dt.date(2024, 6, 27)].reset_index(drop=True),
+                                  original.reset_index(drop=True))
+    assert extract("2024-06-27", "2024-06-27")["result"]["rows_added"] == 0
+    empty = extract("2024-06-23", "2024-06-23")
+    assert empty["state"] == "concluido" and empty["result"]["period_has_bars"] is False
+
+    clipped = extract("2024-06-28", "2024-06-30")
+    assert clipped["state"] == "concluido"
+    assert clipped["result"]["period_through"] == clipped["result"]["closed_through"] == "2024-06-28T17:58:00"
+    assert ctx.db.load_ohlcv("EURUSD", Timeframe.M1.label)["time"].max() == dt.datetime(2024, 6, 28, 17, 58)
+
+
 def test_data_extraction_first_load_then_incremental_for_selected_series(make_client):
     from mt5_extracao import resample
     from mt5_extracao.timeframes import Timeframe
