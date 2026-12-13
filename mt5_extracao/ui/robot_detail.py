@@ -6,6 +6,8 @@ from tkinter import ttk
 
 from mt5_extracao import study, timeframes
 from mt5_extracao.ui.components import ScrollableContent
+from mt5_extracao.ui.super_atr_signals import SuperAtrSignalsPanel
+from mt5_extracao.robots.super_atr_signals import ROBOT_KEY
 from mt5_extracao.ui.visual_tokens import SPACING
 from mt5_extracao.robots import backtest, catalog, risk
 from mt5_extracao.ui.theme import Tooltip, card, fmt_int, fmt_num, scrolled_tree
@@ -270,6 +272,7 @@ class RobotDetail:
             "<Configure>", lambda event: self.battery_text.configure(wraplength=max(1, event.width - 4)), add="+")
         self.live_text = ttk.Label(live, text="", style="Surface.TLabel", wraplength=400, justify=tk.LEFT)
         self.live_text.pack(anchor="w")
+        self.live_signals = SuperAtrSignalsPanel(live, ui)
 
         self._wrapped = (self.title, self.subtitle, self.description, self.notes, self.risk_reasons,
                          self.tests_text, self.run_status, self.live_text,
@@ -326,6 +329,7 @@ class RobotDetail:
         if robot is None:
             self.title.config(text="Robôs")
             self.subtitle.config(text="Clique em um card para ver os detalhes.")
+            self.live_signals.show(False)
             self.tabs.pack_forget()
             return
         self.tabs.pack(fill=tk.BOTH, expand=True)
@@ -345,7 +349,11 @@ class RobotDetail:
         self.files_label.config(text=f"{count} arquivo(s): fonte, includes e presets" if count > 1 else "")
         self._show_tests()
         self.battery_text.config(text=battery_text(robot))
-        self.live_text.config(text=LIVE_TEXT_PYTHON if robot.kind == catalog.PYTHON else LIVE_TEXT_MQL5)
+        has_signals = robot.key == ROBOT_KEY
+        self.live_signals.show(has_signals)
+        self.live_text.config(text=("Barras M1 do terminal. O cruzamento contrário indica saída e nova entrada. "
+                                    "A posição mostrada é a do sinal.") if has_signals else
+                              LIVE_TEXT_PYTHON if robot.kind == catalog.PYTHON else LIVE_TEXT_MQL5)
 
     def _show_values(self):
         """Parâmetros agrupados, com os valores do código ou do preset escolhido, e o risco correspondente."""

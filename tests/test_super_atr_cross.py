@@ -89,3 +89,23 @@ def test_catalog_and_plus_backtest_work_from_m1_only(env):
     trades = ledger.load(ctx.db, run_id=run["run_id"])
     assert len(trades) == run["metrics"]["trades"] and set(trades.timeframe) == {"M1"}
     assert store.load(ctx.db, run["run_id"])
+
+
+def test_live_route_reads_only_the_connected_terminal_and_respects_session(env, monkeypatch):
+    client, ctx = env()
+    route = "/api/robots/super-atr/signals?symbol=EURUSD&timeframe=M15"
+    assert client.get(route).json()["state"] == "terminal_indisponivel"
+    bars = random_walk(520, vol=.001, start_price=1.1, freq="1min", wick=.0001)
+
+    def rates(symbol, timeframe, count):
+        assert symbol == "EURUSD" and timeframe == timeframes.Timeframe.M1.mt5
+        return bars.tail(count)
+
+    monkeypatch.setattr(ctx.gateway, "account_identity", lambda: (1, "Demo"))
+    monkeypatch.setattr(ctx.gateway, "rates", rates)
+    monkeypatch.setattr(ctx, "_db", None)
+    data = client.get(route).json()
+    assert data["source"] == "terminal" and data["events"] and data["minor"] == "M5"
+    assert client.get(route.replace("M15", "H4")).status_code == 400
+    client.headers.clear()
+    assert client.get(route).status_code == 403

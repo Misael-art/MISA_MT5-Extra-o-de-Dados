@@ -1393,6 +1393,20 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             ctx.events.add("robos", f"Importado(s) {len(result['robots'])} robô(s): " + ", ".join(r["name"] for r in result["robots"][:8]))
         return result
 
+    from mt5_extracao.robots.super_atr_signals import SuperAtrSignals
+    from mt5_extracao.timeframes import Timeframe
+
+    signal_monitor = SuperAtrSignals()
+
+    @app.get("/api/robots/super-atr/signals")
+    def super_atr_live(symbol: str = Query(..., min_length=1, max_length=64), timeframe: str = Query("M15", max_length=3)):
+        try:
+            return signal_monitor.poll(
+                symbol, timeframe, ctx.gateway.account_identity,
+                lambda name, count: ctx.gateway.rates(name, Timeframe.M1.mt5, count))
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
     @app.get("/api/robots/{key}")
     def robot_detail(key: str, preset: str = Query("", max_length=200)):
         return _preset_call(robots_mod.detail, key, preset)

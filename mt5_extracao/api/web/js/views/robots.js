@@ -1,5 +1,6 @@
 // Robôs (§8, §11.7): catálogo, detalhe como o painel do robô do Tk, backtest Python, reler e importar, pelos serviços de
 // mt5x robots. Iniciar, pausar, zerar e parar ficam para a F8 (executor e travas); nada aqui opera robôs ou envia ordem.
+import { superAtrSignals } from "./super_atr_signals.js";
 import { equityChart } from "../result_charts.js";
 import { api, clear, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
 
@@ -22,6 +23,7 @@ export function render(main) {
   let inventory = [];
   let equityView = null;
   let openRequest = 0;
+  let liveView = null;
 
   async function importNow() {
     try {
@@ -72,6 +74,7 @@ export function render(main) {
 
   async function open(key, preset = "") {
     const mine = ++openRequest;
+    liveView?.dispose(); liveView = null;
     equityView?.dispose(); equityView = null;
     clear(detail, h("p", { class: "muted" }, "Carregando robô…"));
     try {
@@ -80,6 +83,7 @@ export function render(main) {
       const source = h("select", { "aria-label": "Valores de" }, h("option", { value: "" }, "Padrões do código"), r.presets.map((p) => h("option", { value: p, selected: p === r.preset }, `Preset ${p}`)));
       source.addEventListener("change", () => open(key, source.value));
       const runBox = h("div");
+      if (r.key === "python:super_atr_cross") liveView = superAtrSignals(inventory);
       const facts = [r.kind_label, r.version ? `versão ${r.version}` : "", r.regime, r.timeframes.join(", "), r.markets, `estágio: ${r.stage}`].filter(Boolean).join(" · ");
       clear(detail, h("section", { class: "card section", "aria-label": "Detalhe do robô" },
         h("h2", {}, r.name, h("span", { class: "right" }, r.key)), h("p", { class: "hint" }, facts),
@@ -89,6 +93,7 @@ export function render(main) {
         table([{ label: "Grupo", value: (i) => i.group || "—" }, { label: "Parâmetro", value: (i) => i.name }, { label: "Valor", value: (i) => i.value + (i.changed ? " *" : "") },
           { label: "Comentário", wrap: true, value: (i) => i.comment || "" }], r.inputs, { empty: "Sem parâmetros legíveis (robô sem código-fonte).", maxHeight: "300px" }),
         r.path ? h("p", { class: "hint muted mono" }, `${r.path}${r.files > 1 ? ` · ${r.files} arquivo(s): fonte, includes e presets` : ""}`) : null,
+        liveView?.panel,
         h("h3", { class: "section" }, "Testes"),
         r.can_backtest_here ? backtestForm(r, runBox) : h("p", { class: "hint" }, "Robô MQL5: backtest e replay rodam no Strategy Tester do MT5, em sessão própria; seguem no MT5 Extração (mt5x robots backtest)."),
         runBox,
@@ -193,5 +198,5 @@ export function render(main) {
   }
 
   api("/api/data/inventory").then((inv) => { inventory = inv.items || []; }).catch(() => {}).finally(() => load(false));
-  return () => { openRequest++; equityView?.dispose(); };
+  return () => { openRequest++; equityView?.dispose(); liveView?.dispose(); };
 }

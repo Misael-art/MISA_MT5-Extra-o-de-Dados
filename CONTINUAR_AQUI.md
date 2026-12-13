@@ -1,5 +1,14 @@
 # Retomar MT5X em um host limpo
 
+## Robôs · Sinais Super ATR ao vivo
+
+O acompanhamento do cruzamento lê barras M1 da sessão conectada do MT5.
+O MT5 Plus mostra a tabela no detalhe do robô. O MT5 Extração usa a aba
+Tempo real. Os dois usam o mesmo monitor e as regras causais do backtest.
+O índice 0 é a barra em formação e só serve para confirmar a passagem
+para uma nova barra. As saídas exibidas são da posição sinalizada. O
+terminal fornece cotações e histórico para o acompanhamento.
+
 ## Robôs · Cruzamento Super ATR
 
 O robô Python `super_atr_cross` foi incluído nos catálogos de Robôs e
