@@ -1,5 +1,13 @@
 # Plano de trabalho detalhado
 
+**F4 · Escopo dos fatos por conta.** Performance, Calendário e o
+histórico de Operar exigem o par login e servidor quando a conta é
+escolhida explicitamente. Com o terminal indisponível, o Plus abre
+automaticamente a única conta gravada. Quando há várias, a leitura
+aguarda seleção. As operações e os filtros da conta anterior saem
+da tela ao trocar de conta. Os gates operacionais de E14-SCOPE-01
+continuam nas fases F6 e F7.
+
 **F4 · Decisão D16.** Performance, ranking por Magic e detalhe
 do Calendário usam métricas v2. `win_rate` conserva a fórmula sobre
 o total. `win_rate_decided` exclui operações zeradas do denominador

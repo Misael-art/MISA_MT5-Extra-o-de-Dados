@@ -1923,14 +1923,26 @@ def _facts_for(ctx, login, server):
     db = ctx.db
     if db is None:
         return {"error": ctx.db_error or "Base indisponível.", "available": False}
-    if login is None or not server:
-        account = (ctx.gateway.status().get("account") or {})
-        login, server = account.get("login"), account.get("server")
-        if login is None:
+    explicit = login is not None or server is not None
+    if explicit:
+        if login is None or not 0 < login <= 2**63 - 1 or not server or not server.strip():
+            return {"error": "Informe juntos o login e o servidor da conta.",
+                    "state": "conta_invalida", "available": False}
+    else:
+        current = ctx.gateway.account_identity()
+        if current is None:
             known = account_facts.accounts(db.engine)
             if not known:
                 return {"error": "Nenhuma conta com fatos gravados. Conecte o terminal e sincronize o histórico.",
-                        "available": False}
-            login, server = known[0]["login"], known[0]["server"]
-    return {"account": {"login": login, "server": server},
-            "deals": account_facts.load_deals(db.engine, login, server)}
+                        "state": "conta_indisponivel", "available": False}
+            if len(known) > 1:
+                return {"error": "Há mais de uma conta gravada. Escolha uma em Performance ou Calendário, "
+                                 "ou conecte o terminal da conta desejada.",
+                        "state": "conta_ambigua", "available": False}
+            current = known[0]["login"], known[0]["server"]
+        login, server = current
+    deals = account_facts.load_deals(db.engine, login, server)
+    if not deals:
+        return {"error": "Esta conta ainda não tem fatos gravados. Sincronize o histórico no terminal correspondente.",
+                "state": "historico_ausente", "available": False}
+    return {"account": {"login": login, "server": server}, "deals": deals}

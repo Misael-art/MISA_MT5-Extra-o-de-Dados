@@ -24,7 +24,19 @@ export function render(main) {
   const dropDay = () => { cleanupDay?.(); cleanupDay = null; };
   const body = h("div");
   const detail = h("div");
-  const picker = accountPicker((value) => { account = value; load(); });
+  const picker = accountPicker((value) => {
+    account = value;
+    magics.set([]);
+    symbols.set([]);
+    data = null;
+    openDate = null;
+    year = null;
+    month = null;
+    dropDay();
+    clear(body);
+    clear(detail);
+    load();
+  });
   const originSelect = h("select", { "aria-label": "Origem", onchange: () => { origin = originSelect.value; load(); } },
     h("option", { value: "" }, "Manual e automático"), h("option", { value: "manual" }, "Só manual (magic 0)"), h("option", { value: "automático" }, "Só automático"));
   const magics = multiPicker("Robôs/magics", () => load());
@@ -46,8 +58,10 @@ export function render(main) {
   async function load() {
     const mine = ++seq;
     dayRequest++;
-    try { data = await api(`/api/calendar?${params()}`); } catch (error) { if (mine === seq) clear(body, errorBox(error)); return; }
+    let next;
+    try { next = await api(`/api/calendar?${params()}`); } catch (error) { if (mine === seq) clear(body, errorBox(error)); return; }
     if (mine !== seq) return;
+    data = next;
     if (data.error) { dropDay(); clear(body, h("div", { class: "notice" }, data.error)); clear(detail); return; }
     magics.set(data.magics.map((m) => [String(m), magicLabel(m)]));
     symbols.set(data.symbols.map((s) => [s, s]));
