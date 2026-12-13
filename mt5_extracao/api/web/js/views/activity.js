@@ -66,14 +66,21 @@ export function render(main) {
 
   // --- eventos e logs ----------------------------------------------------------------------------------------
   const events = [];
-  const drawEvents = () => clear(eventsBox, table([
+  let activityGeneration = 0;
+  const drawEvents = () => clear(eventsBox,
+    activityGeneration ? h("p", { class: "muted", role: "status" },
+      "Parte do histórico da sessão ficou indisponível. Exibindo os eventos disponíveis.") : null,
+    table([
     { label: "Seq", num: true, value: (e) => String(e.seq) }, { label: "Hora", value: (e) => e.time.slice(11) },
     { label: "Tipo", value: (e) => e.kind }, { label: "Nível", value: (e) => e.level, cls: (e) => levelCls(e.level) },
     { label: "Mensagem", wrap: true, value: (e) => e.message }], events, { empty: "Sem eventos ainda.", maxHeight: "320px" }));
   drawEvents();
   const off = ws.subscribe("activity", (m) => {
-    if (m.type !== "event") return;
-    if (!events.find((e) => e.seq === m.data.seq)) events.unshift(m.data);
+    if (m.gap || m.type === "gap") {
+      activityGeneration += 1;
+      events.length = 0;
+    }
+    if (m.type === "event" && !events.some((e) => e.seq === m.data.seq)) events.unshift(m.data);
     events.length = Math.min(events.length, 200);
     drawEvents();
   });
@@ -87,12 +94,15 @@ export function render(main) {
       rows, { empty: "Nenhuma linha de log.", maxHeight: "560px" }));
   };
   async function loadLog() {
+    const generation = activityGeneration;
     try {
       const data = await api(`/api/activity?limit=400&level=${encodeURIComponent(level.value)}`);
       entries = data.log;
       // Eventos já recebidos antes desta tela abrir vêm da API; os novos chegam pelo tempo real.
-      for (const e of data.events) if (!events.find((x) => x.seq === e.seq)) events.push(e);
-      events.sort((a, b) => b.seq - a.seq);
+      if (generation === activityGeneration) {
+        for (const e of data.events) if (!events.some((x) => x.seq === e.seq)) events.push(e);
+        events.sort((a, b) => b.seq - a.seq);
+      }
       drawEvents(); drawLog();
     }
     catch (e) { clear(logBox, errorBox(e)); }

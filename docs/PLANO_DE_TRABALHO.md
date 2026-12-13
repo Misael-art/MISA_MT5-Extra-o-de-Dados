@@ -1,5 +1,11 @@
 # Plano de trabalho detalhado
 
+**F1 · Retomada da Atividade.** O WebSocket mantém o cursor ao
+receber uma assinatura duplicada. Quando parte da sessão está fora
+do buffer, o Plus exibe os eventos disponíveis com aviso de lacuna.
+Validação por teste de API e navegador visível com rajada sintética.
+Histórico entre processos e os tópicos de mercado seguem abertos.
+
 **F1 · Continuidade do Super ATR.** O Plus e o Extração validam o
 histórico M1 contra a última abertura vista pelo terminal. O monitor
 registra como ao vivo somente o cruzamento confirmado na passagem

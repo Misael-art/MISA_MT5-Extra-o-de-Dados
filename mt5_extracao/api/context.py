@@ -45,10 +45,10 @@ class Events:
 
     def since(self, seq: int = 0) -> tuple:
         with self._lock:
-            items = [item for item in self._items if item["seq"] > seq]
             oldest = self._items[0]["seq"] if self._items else self._seq + 1
-            gap = seq and seq + 1 < oldest
-            return items, bool(gap), self._seq
+            gap = seq > 0 and (seq + 1 < oldest or seq > self._seq)
+            after = 0 if gap else seq
+            return [item for item in self._items if item["seq"] > after], gap, self._seq
 
     @property
     def seq(self) -> int:

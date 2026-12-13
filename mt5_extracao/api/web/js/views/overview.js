@@ -94,17 +94,29 @@ export function render(main, { store }) {
       : h("p", { class: "muted" }, "Indisponível: terminal sem conexão."));
   });
   const events = [];
+  let activityIncomplete = false;
+  const drawActivity = () => clear(activityBox,
+    activityIncomplete ? h("p", { class: "muted", role: "status" }, "Há uma lacuna no histórico da sessão.") : null,
+    events.length ? h("ul", {}, events.map((e) => h("li", {}, h("span", { class: "muted" }, e.time.slice(11), " "),
+      `${e.kind}: ${e.message}`))) : h("p", { class: "muted" }, "Aguardando eventos…"));
   const offActivity = ws.subscribe("activity", (m) => {
-    if (m.type !== "event") return;
-    if (events.find((x) => x.seq === m.data.seq)) return;
-    events.unshift(m.data); events.sort((a, b) => b.seq - a.seq); events.length = Math.min(events.length, 8);
-    clear(activityBox, h("ul", {}, events.map((e) => h("li", {}, h("span", { class: "muted" }, e.time.slice(11), " "), `${e.kind}: ${e.message}`))));
+    if (m.gap || m.type === "gap") {
+      events.length = 0;
+      activityIncomplete = true;
+    }
+    if (m.type === "event" && !events.some((x) => x.seq === m.data.seq)) {
+      events.unshift(m.data);
+      events.length = Math.min(events.length, 8);
+    }
+    drawActivity();
   });
-  clear(activityBox, h("p", { class: "muted" }, "Aguardando eventos…"));
+  drawActivity();
   api("/api/activity?limit=10").then((d) => {
-    for (const e of d.events.slice(-8).reverse()) if (!events.find((x) => x.seq === e.seq)) events.push(e);
+    if (activityIncomplete) return;
+    for (const e of d.events.slice(-8).reverse()) if (!events.some((x) => x.seq === e.seq)) events.push(e);
     events.sort((a, b) => b.seq - a.seq);
-    if (events.length) clear(activityBox, h("ul", {}, events.map((e) => h("li", {}, h("span", { class: "muted" }, e.time.slice(11), " "), `${e.kind}: ${e.message}`))));
+    events.length = Math.min(events.length, 8);
+    drawActivity();
   }).catch(() => {});
   clear(positionsBox, h("p", { class: "muted" }, "Carregando…"));
   clear(ordersBox, h("p", { class: "muted" }, "Carregando…"));

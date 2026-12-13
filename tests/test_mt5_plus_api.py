@@ -489,6 +489,57 @@ def test_websocket_requires_key_and_streams_topics(make_client):
         assert "desconhecido" in seen["error"][0]["message"]
 
 
+def test_activity_replays_the_retained_tail_after_a_gap(make_client):
+    from mt5_extracao.api.context import Events
+
+    client, guard = make_client()
+    ctx = client.app.app.state.ctx
+    ctx.events = Events(size=2)
+    for index in range(4):
+        ctx.events.add("teste", str(index))
+    headers = {session_mod.KEY_HEADER: guard.key}
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws", headers=headers) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["activity"], "since": {"activity": 1}})
+        first, second = socket.receive_json(), socket.receive_json()
+        assert (first["seq"], first["gap"]) == (3, True)
+        assert (second["seq"], second["gap"]) == (4, False)
+
+        socket.send_json({"op": "subscribe", "topics": ["activity", "terminal"], "since": {"activity": 1}})
+        assert socket.receive_json()["topic"] == "terminal"
+        ctx.events.add("teste", "novo")
+        assert socket.receive_json()["seq"] == 5
+
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws", headers=headers) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["activity"], "since": {"activity": 4}})
+        resumed = socket.receive_json()
+        assert (resumed["seq"], resumed["gap"]) == (5, False)
+
+
+def test_activity_recovers_when_the_resume_cursor_is_ahead_of_an_empty_session(make_client):
+    client, guard = make_client()
+    ctx = client.app.app.state.ctx
+    headers = {session_mod.KEY_HEADER: guard.key}
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws", headers=headers) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["activity", "terminal"], "since": {"activity": 50}})
+        gap = socket.receive_json()
+        assert (gap["topic"], gap["type"], gap["seq"]) == ("activity", "gap", 0)
+        assert socket.receive_json()["topic"] == "terminal"
+        ctx.events.add("sessão", "novo")
+        resumed = socket.receive_json()
+        assert (resumed["seq"], resumed["gap"]) == (1, False)
+
+
+@pytest.mark.parametrize("cursor", [-1, True, 1.5, "3", {}])
+def test_activity_rejects_invalid_cursors_without_stopping_other_topics(make_client, cursor):
+    client, guard = make_client()
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws",
+                                  headers={session_mod.KEY_HEADER: guard.key}) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["activity", "terminal"], "since": {"activity": cursor}})
+        invalid = socket.receive_json()
+        assert invalid["type"] == "error" and invalid["topic"] == "activity"
+        assert socket.receive_json()["topic"] == "terminal"
+
+
 def test_topic_registry_classes():
     assert {t.topic_class for t in topics.TOPICS.values()} == set(topics.CLASSES)
     topic, params = topics.resolve("account:principal")

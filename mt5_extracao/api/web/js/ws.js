@@ -21,7 +21,12 @@ function connect() {
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     status.lastMessage = Date.now();
-    if (message.type === "event" && message.seq) lastSeq.set(message.topic, message.seq);
+    if (message.type === "gap") lastSeq.delete(message.topic);
+    if (message.type === "event") {
+      const previous = lastSeq.get(message.topic) || 0;
+      if (!Number.isSafeInteger(message.seq) || (!message.gap && message.seq <= previous)) return;
+      lastSeq.set(message.topic, message.seq);
+    }
     const set = listeners.get(message.topic);
     if (set) for (const fn of set) fn(message);
     notifyStatus();
