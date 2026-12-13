@@ -20,12 +20,23 @@ Os 353 pendentes concentram-se em F9 (284) e F2 (47), além de F8/F9
 | F9 · Pesquisa e dados | Parcial. Fechar os percursos Dados → gráfico → estudo com prova canônica. A ação Qualificar depende das evidências nativas do Pilar Operacional (#429–#435). |
 | F10 · Qualificação final | Juntar orçamento NFR-P1–P11, migração, recuperação, instaladores e teste Windows físico. Aceites de conta REAL e retirada do Tkinter seguem T8.8 e D9. |
 
-No P0, confronte a referência App e os pins com os donos de
-E14-CALC-01, IND-CCI-01, IND-AGGR-01, E14-METRIC-01,
-E14-SCOPE-01 e E14-EXEC-01. A integração de código e o aceite
-nativo por conta têm evidências próprias.
+As pontas de revisão dos seis P0 estão na linhagem do Extração.
+A base de leitura do Plus ainda precisa incorporar os contratos
+pertinentes. A ancestralidade, por si só, não qualifica um
+modo de conta. Os PRs do App e seus próximos aceites são:
 
-O próximo lote independente é a recuperação de estado dos tópicos na F1.
+| Prioridade | Revisão no App | Próximo aceite no Plus |
+|---|---|---|
+| E14-CALC-01 | #313 | Reconciliar a projeção F4 com custos e fills da DEMO. |
+| IND-CCI-01 | #314 | Consumir o cálculo versionado e conferir o registro e a série antes de expor CCI. |
+| IND-AGGR-01 | #315 | Confrontar o pin de indicadores e conferir revisão intrabar e mudança de barra. |
+| E14-METRIC-01 | #316 | Qualificar frescor, cobertura e falha de histórico em F4. |
+| E14-SCOPE-01 | #317 | Confirmar escopo de conta, Magic e ativo antes de habilitar o modo de conta. |
+| E14-EXEC-01 | #318 | Provar resultado incerto, reinício e reversão com o executor qualificado. |
+
+Atividade informa lacunas e retoma o trecho disponível na F1. O próximo lote
+de leitura é qualificar sequência e frescor dos estados confláveis sob
+reconexão, com prova de recuperação e escopo por instância.
 O teste de campo do Super ATR retoma com EURUSD M15/M5 quando o feed
 voltar a avançar. Compare nas duas interfaces o sinal de compra, o de
 venda e a saída correspondente, com relógio e origem do terminal.

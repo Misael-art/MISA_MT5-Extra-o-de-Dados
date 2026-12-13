@@ -3262,6 +3262,24 @@ com cruzamentos em avanço de cotações segue no [handoff][super-atr-handoff].
 
 [super-atr-handoff]: ../../CONTINUAR_AQUI.md#mt5-plus--fila-de-retomada
 
+#### 18.2.1as Atividade · Retomada após lacuna
+
+Na F1, a reabertura do WebSocket retoma a Atividade pela última
+sequência recebida. Uma nova assinatura do mesmo tópico na mesma
+conexão mantém o cursor. Se o cursor estiver fora do histórico da
+sessão, o servidor entrega o trecho disponível com indicação de
+lacuna e retoma a partir da sequência atual. A Visão geral e a
+Atividade exibem a lacuna e os eventos que ainda podem ser lidos.
+Mensagens duplicadas ou anteriores são descartadas pelo cliente.
+
+Os testes de contrato exercitaram retenção, cursor adiantado em
+sessão vazia, nova assinatura duplicada e valores inválidos. Pelo
+launcher com SQLite isolado, o navegador exibiu os dois eventos
+retidos depois de uma rajada de quatro, junto ao aviso de lacuna.
+O teste foi sintético. A janela de retomada continua limitada aos
+eventos mantidos pela API. Recuperação integral entre processos e
+publicação dos tópicos de mercado continuam pendentes na F1/F5.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
