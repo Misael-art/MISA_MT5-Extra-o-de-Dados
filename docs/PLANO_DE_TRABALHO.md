@@ -1,5 +1,10 @@
 # Plano de trabalho detalhado
 
+**F0/F2 · Prévia identificada no atalho.** A versão do manifesto
+aparece no rodapé do Plus. As sessões são próprias da instalação e
+da configuração. A validação com duas instalações verificou a
+abertura da versão nova sem encerrar a API anterior.
+
 **F5 · IND-CCI-01 em Operar e Analisar.** A composição Plus reutiliza
 o cálculo de janela completa da revisão 2.0 do App #314. O gráfico
 usa pontos CCI e escala própria. O estudo registra a versão em seu

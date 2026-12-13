@@ -3298,6 +3298,17 @@ aquecimento. A revisão 1 foi reaberta íntegra, com CCI 2.0.
 A validação nativa com iCCI e o aceite em Windows físico continuam
 pendentes.
 
+#### 18.2.1au F0/F2 · Identidade da prévia no atalho
+
+A API do Plus publica o commit instalado do manifesto no campo
+`app_sha` da rota de saúde autenticada. O rodapé exibe essa versão.
+O launcher usa arquivos de sessão privados por instalação e
+configuração. A mudança de destino do atalho inicia outra API e
+preserva a sessão anterior até seu encerramento normal. O ensaio
+com duas árvores de instalação e SQLite isolado confirmou
+portas distintas, reabertura da nova sessão pela mesma configuração
+e o commit visível no rodapé.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de

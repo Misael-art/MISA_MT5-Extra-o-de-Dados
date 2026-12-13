@@ -57,6 +57,20 @@ base, preferências, logs, exportações e `.venv` existentes são reutilizados 
 links; não se copia banco nem instalação Wine/MT5 para publicar uma interface.
 Não publicar configuração, credenciais ou conteúdo da base no GitHub.
 
+## Abertura e identificação do MT5 Plus
+
+O launcher do Plus reutiliza a API aberta da mesma instalação e da
+mesma configuração. Trocar o destino de `plus-development` abre a
+instalação promovida, e a sessão da prévia anterior continua disponível
+até o encerramento normal. O rodapé mostra os primeiros 12 caracteres
+do commit do manifesto `mt5x-release.json`. A rota autenticada
+`/api/health` informa o SHA completo em `app_sha`.
+
+Para a verificação local, informe uma configuração de QA ao launcher.
+O arquivo de sessão muda com a instalação e com a configuração.
+A função `mt5_extracao.api.__main__.state_path(config)` fornece o
+caminho do arquivo privado da API em execução.
+
 ## Verificação da disponibilização
 
 - Conferir que todos os commits da composição são ancestrais da prévia e que
