@@ -501,6 +501,8 @@ def test_sync_distinguishes_failure_unavailable_empty_and_partial(make_client):
     fake.deals_result = only_exit
     result = client.post("/api/facts/sync", json={"days": 30}).json()
     assert (result["ok"], result["state"], result["uncovered_positions"]) == (True, "parcial", [30])
+    assert result["incomplete_count"] == 1
+    assert result["incomplete_reasons"] == {"entrada_fora_da_janela": 1}
     perf = client.get("/api/performance").json()
     assert perf["summary"]["n"] == 0 and perf["incomplete_count"] == 1
     assert client.get("/api/positions").json()["available"] is True
@@ -579,9 +581,13 @@ def test_missing_native_cost_field_stays_none_not_zero(make_client, tmp_path):
     del rows[1].commission
     fake.deals_result = rows
     client = authed(*make_client(backend=fake))
-    assert client.post("/api/facts/sync", json={"days": 30}).json()["added"] == 2
+    sync = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert sync["added"] == 2 and sync["ok"] is True and sync["state"] == "parcial"
+    assert sync["incomplete_count"] == 1 and sync["incomplete_reasons"] == {"custo_ausente": 1}
+    assert sync["uncovered_positions"] == []
     perf = client.get("/api/performance").json()
     assert perf["summary"]["n"] == 0 and perf["incomplete_reasons"] == {"custo_ausente": 1}
+    assert perf["summary"].get("net") is None
 
 
 def test_websocket_requires_key_and_streams_topics(make_client):

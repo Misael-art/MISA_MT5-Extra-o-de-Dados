@@ -2893,6 +2893,12 @@ magics 0, 111 e 222 em sete dias, CSV de eventos sintético, terminal ausente, B
 Ficam para as fases com coletor (F3/F4): curva intradiária de 1 s, cartões ao vivo com pendentes, MFE/MAE e motivo de
 saída das operações da conta, e a conferência no formato do relatório do MT5 (§14.4).
 
+**Leitura parcial e zero (13/12/2026).** A sincronização enumera os motivos e o número de operações incompletas na leitura,
+incluindo ausência de lucro ou custo. Em Performance, totais sem operação fechada
+elegível ficam ausentes. Um total apurado de zero aparece como valor monetário.
+A janela solicitada e os deals recebidos registram a leitura observada. A cobertura
+do provedor, o frescor e a reconciliação com relatório DEMO seguem pendentes.
+
 #### 18.2.1ae Calendário: visão anual, agrupamento declarado e o dia por robô e ativo (09/12/2026)
 
 **Calendário** (§11.6, MP-CAL-01/02), em leitura sobre os fatos nativos gravados:

@@ -1,5 +1,11 @@
 # Plano de trabalho detalhado
 
+**F4 · Cobertura dos deals.** A sincronização indica leitura parcial
+quando a projeção identifica operações incompletas, incluindo valores
+de lucro e custo ausentes. A tela de Performance distingue a ausência
+de operações fechadas de um resultado líquido zero. Ficam pendentes a
+prova de cobertura e frescor do provedor e a reconciliação DEMO.
+
 **F4 · Escopo dos fatos por conta.** Performance, Calendário e o
 histórico de Operar exigem o par login e servidor quando a conta é
 escolhida explicitamente. Com o terminal indisponível, o Plus abre
