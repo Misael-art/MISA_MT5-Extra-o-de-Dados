@@ -381,6 +381,82 @@ def test_cancel_extraction_preserves_inflight_block_and_can_resume(make_client, 
     assert ctx.db.load_ohlcv("EURUSD", "1 minuto").time.tolist() == saved.time.tolist()
 
 
+@pytest.mark.parametrize("behavior", ["complete", "cancel", "partial"])
+def test_historical_extraction_batches_keep_results_and_cancellation_per_series(make_client, monkeypatch, behavior):
+    from threading import Event
+
+    from mt5_extracao import historical_extractor
+
+    started, release = Event(), Event()
+    monkeypatch.setattr(historical_extractor, "time", types.SimpleNamespace(sleep=lambda seconds: None))
+
+    class BatchMT5(LiveFake):
+        def symbol_info(self, symbol):
+            return types.SimpleNamespace(custom=False, name=symbol) if symbol in self.symbols else None
+
+        def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+            bars = super().copy_rates_from_pos(symbol, timeframe, start_pos, count)
+            if symbol == "GBPUSD":
+                bars["time"] -= 15 * 60
+            return bars
+
+        def copy_rates_range(self, symbol, *args):
+            if behavior == "cancel" and symbol == "EURUSD":
+                started.set()
+                assert release.wait(8)
+            if behavior == "partial" and symbol == "GBPUSD":
+                return None
+            return super().copy_rates_range(symbol, *args)
+
+    mt5 = BatchMT5(symbols=["EURUSD", "GBPUSD", "USDJPY"])
+    client = authed(*make_client(backend=mt5))
+    db = client.app.app.state.ctx.db
+    selector = {"symbols": ["EURUSD", "GBPUSD", "USDJPY"], "timeframe": "M15",
+                "period": {"start": "2024-06-27", "end": "2024-06-27"}}
+    invalid = client.post("/api/data/incremental", json={**selector, "symbols": ["EURUSD", "INCORRETO"]})
+    assert invalid.status_code == 409 and invalid.json()["state"] == "simbolo_indisponivel"
+    assert all(name != "copy_rates_range" for name, _, _ in mt5.calls)
+    response = client.post("/api/data/incremental", json=selector)
+    assert response.status_code == 202, response.json()
+    job = response.json()
+    assert job["request"] == selector and job["total"] == 3
+    if behavior == "cancel":
+        try:
+            assert started.wait(4)
+            row = next(row for row in client.get("/api/activity/jobs").json()["items"] if row["job_id"] == job["job_id"])
+            assert "3 ativos" in row["title"] and row["current"] == 0
+            assert client.post("/api/data/incremental", json=selector).status_code == 409
+            assert client.delete(f"/api/activity/jobs/extracao/{job['job_id']}").json()["cancel_requested"]
+        finally:
+            release.set()
+
+    finished = _wait_for_extraction(client)
+    assert finished["state"] == {"complete": "concluido", "cancel": "cancelado", "partial": "erro"}[behavior]
+    rows = finished["result"]["series"]
+    assert [row["symbol"] for row in rows] == selector["symbols"]
+    assert rows[0]["result"]["rows_added"] == 36
+    expected = {"complete": ["concluido"] * 3, "partial": ["concluido", "erro", "concluido"],
+                "cancel": ["cancelado", "nao_iniciada", "nao_iniciada"]}[behavior]
+    assert [row["state"] for row in rows] == expected
+    assert len(db.load_ohlcv("GBPUSD", "15 minutos")) == (36 if behavior == "complete" else 0)
+    assert len(db.load_ohlcv("USDJPY", "15 minutos")) == (0 if behavior == "cancel" else 36)
+    if behavior != "partial":
+        assert client.post("/api/data/incremental", json=selector).status_code == 202
+        resumed = _wait_for_extraction(client)
+        assert resumed["state"] == "concluido"
+        assert [row["result"]["rows_added"] for row in resumed["result"]["series"]] == (
+            [0, 36, 36] if behavior == "cancel" else [0, 0, 0])
+    if behavior == "complete":
+        incremental = {key: value for key, value in selector.items() if key != "period"}
+        assert client.post("/api/data/incremental", json=incremental).status_code == 202
+        updated = _wait_for_extraction(client)
+        assert updated["state"] == "concluido"
+        current = [row["result"] for row in updated["result"]["series"]]
+        assert all(row["last"] == row["closed_through"] and row["rows_added"] > 0 for row in current)
+        assert current[0]["last"] == current[2]["last"] == "2024-06-28T17:30:00"
+        assert current[1]["last"] == "2024-06-28T17:15:00"
+
+
 def test_explicit_extraction_period_limits_writes_and_reports_empty_period(make_client):
     import pandas as pd
 

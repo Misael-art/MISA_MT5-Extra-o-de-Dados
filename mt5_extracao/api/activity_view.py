@@ -29,6 +29,8 @@ def _jsonable(value):
 def _title(kind: str, job: dict) -> str:
     if kind in ("estudo", "extracao"):
         request = job.get("request") or {}
+        if kind == "extracao" and request.get("symbols"):
+            return f"{len(request['symbols'])} ativos · {request['timeframe']}"
         return f"{request.get('symbol', '?')} {request.get('timeframe', '?')}"
     if kind == "validacao":
         request = job.get("request") or {}
