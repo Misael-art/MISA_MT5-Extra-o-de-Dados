@@ -1,5 +1,11 @@
 # Plano de trabalho detalhado
 
+**F5 · IND-CCI-01 em Operar e Analisar.** A composição Plus reutiliza
+o cálculo de janela completa da revisão 2.0 do App #314. O gráfico
+usa pontos CCI e escala própria. O estudo registra a versão em seu
+canal e o materializador mantém as revisões anteriores. A comparação
+com iCCI e o aceite no Windows físico seguem abertos.
+
 **F1 · Retomada da Atividade.** O WebSocket mantém o cursor ao
 receber uma assinatura duplicada. Quando parte da sessão está fora
 do buffer, o Plus exibe os eventos disponíveis com aviso de lacuna.

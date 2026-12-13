@@ -20,9 +20,9 @@ def test_study_only_methods_never_leave_research():
     for entry in data["entries"]:
         if entry["study_only"]:
             assert entry["stage"] == "Pesquisa"
-    cci = next((e for e in data["entries"] if e["key"] == "indicator.momentum.cci_20"), None)
-    if cci is not None:                            # presente só com a correção IND-CCI-01 em validação
-        assert cci["blocked"] and "IND-CCI-01" in cci["stage_reason"]
+    cci = next(e for e in data["entries"] if e["key"] == "indicator.momentum.cci_20")
+    assert not cci["blocked"] and cci["stage"] == "Pesquisa"
+    assert cci["unit"] == "cci_points"
 
 
 def _registries():

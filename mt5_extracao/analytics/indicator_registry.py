@@ -133,6 +133,12 @@ def _donchian_definitions():
 
 
 _DEFINITIONS = (
+    {**_definition("momentum.cci_20", "CCI (20)", "momentum",
+                  "(TP-last_window_mean) / (0.015 * mean(abs(TP-window_mean))); TP=(high+low+close)/3",
+                  {"period": 20, "constant": 0.015, "flat_window": "zero",
+                   "missing_policy": "full_consecutive_finite_HLC_window; known_ineligible_bar_resets"},
+                  "cci_points", 20, "bars.high_low_close", ("high", "low", "close")),
+     "algorithm_version": "2.0"},
     _definition("momentum.rsi_14", "RSI (14)", "momentum", "Wilder RSI(14) applied to close",
                 {"period": 14, "method": "Wilder", "source": "close"}, "points_0_100", 15, "bars.close",
                 ("close",)),
@@ -284,7 +290,12 @@ def _calculated_series(bars, feature_ids=None):
     oscillator_ids = {ident for ident in _BY_ID if ident.startswith(("momentum.ao_", "momentum.ac_"))}
     pivot_ids = {ident for ident in _BY_ID if ident.startswith("structure.")}
     return_ids = {ident for ident in selected if ident.startswith("price.return_")}
-    values = _legacy_calculated_series(bars) if selected - oscillator_ids - pivot_ids - return_ids else {}
+    cci_id = "momentum.cci_20"
+    values = _legacy_calculated_series(bars) if selected - oscillator_ids - pivot_ids - return_ids - {cci_id} else {}
+    if cci_id in selected:
+        cci_spec = _BY_ID[cci_id]
+        values[cci_id] = (technical.cci(bars, cci_spec["parameters"]["period"])
+                          if all(name in bars for name in cci_spec["required_columns"]) else None)
     if return_ids:
         close = _column(bars, "close")
         if close is None:
@@ -476,6 +487,9 @@ def iter_core(bars, *, feature_ids=None):
             record = {"bar_index": bar_index, "feature_id": feature_id,
                       "algorithm_version": spec["algorithm_version"], "value": value, "state": state,
                       "reason": reason}
+            if feature_id == "momentum.cci_20":
+                record["window_metadata"] = {"source_scope": "causal_prefix_including_known_ineligible_bars",
+                                             "formula_revision": "IND-CCI-01/v2"}
             if feature_id.startswith("trend.alligator_"):
                 record["display_offset_bars"] = spec["parameters"]["plot_shift_bars"]
             yield record

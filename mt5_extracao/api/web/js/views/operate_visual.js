@@ -34,6 +34,7 @@ export function indicatorPane(ind, grouped, shown) {
   if (!grouped || ind.plot === "study") return [ind.id, "right"];
   const { id, unit } = ind;
   if (ind.angular_output) return [ind.angular_output === "angle" ? "Ângulos normalizados" : "Desvios angulares", "right"];
+  if (unit === "cci_points") return ["CCI", "right"];
   if (unit === "points_0_100") return ["Momentum", "left"];
   if (id.startsWith("momentum.macd_") && unit === "price_units") return ["Momentum", "right"];
   if (unit === "channel_fraction" || id === "trend.efficiency_ratio_20") return ["Posição no canal e eficiência", "right"];
@@ -63,6 +64,7 @@ export function realVolumeStatus(ind) {
 }
 
 const RULES = {
+  "momentum.cci_20": { tone: "sky", zero: true },
   "momentum.rsi_14": { tone: "violet", coloring: "rsi", markers: "rsi", smooth: true },
   "momentum.macd_line_12_26_9": { tone: "neutral", width: 1.6, zero: true },
   "momentum.macd_signal_12_26_9": { tone: "amber", width: 1.2, dash: DASH, zero: true },
@@ -96,7 +98,7 @@ const DONCHIAN_LABELS = {
 const UNITS = {
   degrees: "Graus (°)",
   price_units: "Unid. de preço", channel_fraction: "Fração do canal", fraction: "Fração",
-  atr_units: "Múltiplos do ATR", points_0_100: "Pontos (0–100)", points_per_3_bars: "Pontos por 3 barras",
+  cci_points: "Pontos CCI", atr_units: "Múltiplos do ATR", points_0_100: "Pontos (0–100)", points_per_3_bars: "Pontos por 3 barras",
   price_units_per_bar: "Unid. de preço por barra", price_units_per_bar_squared: "Unid. de preço por barra²",
   "volume_units:instrument": "Unid. negociadas", ticks: "Ticks",
 };
@@ -372,6 +374,11 @@ function paintAngularEvents(ctx, item, palette, opacity, spacing, shared) {
 
 function paintContext(ctx, size, rendered, palette, opacity) {
   const get = (id) => [...rendered.values()].find(({ ind }) => ind.id === id);
+  const cci = get("momentum.cci_20");
+  if (cci) {
+    ctx.globalAlpha = 0.58;
+    for (const level of [-100, 100]) baseline(ctx, cci.study.series.priceToCoordinate(level), size.width, palette.sky, DOT);
+  }
   const rsi = get("momentum.rsi_14");
   const position = [...rendered.values()].find((item) => item.ind.unit === "channel_fraction") || get("trend.efficiency_ratio_20");
   if (rsi) paintThresholdBands(ctx, size, rsi, [0, 30, 50, 70, 100], [palette.rsiLow, palette.rsiHigh, palette.violet]);
@@ -542,6 +549,9 @@ export function axisRange(ind, style, original) {
   if (!info?.priceRange) return info;
   const { minValue, maxValue } = info.priceRange;
   if (style.angularBand) return { ...info, priceRange: { minValue: -90, maxValue: 90 } };
+  if (ind.unit === "cci_points") {
+    return { ...info, priceRange: { minValue: Math.min(minValue, -100), maxValue: Math.max(maxValue, 100) } };
+  }
   if (ind.unit === "points_0_100") return { ...info, priceRange: { minValue: 0, maxValue: 100 } };
   if (ind.unit === "channel_fraction" || ind.id === "trend.efficiency_ratio_20") {
     return { ...info, priceRange: { minValue: Math.min(minValue, 0), maxValue: Math.max(maxValue, 1) } };

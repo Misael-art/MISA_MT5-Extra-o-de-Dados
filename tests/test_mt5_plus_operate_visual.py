@@ -68,7 +68,12 @@ const catalog = [
 ].map((item) => ({...item, plot: 'pane'}));
 catalog.push({...ind('trend.alligator_jaw_13'), plot: 'overlay'},
   {...ind('channel.donchian_20_current_upper'), plot: 'overlay'});
-const groups = indicatorScaleGroups([...catalog, {...ind('momentum.cci_20'), plot: null}]);
+const cci = { ...ind('momentum.cci_20', 'cci_points'), label: 'CCI (20)', plot: 'pane' };
+const groups = indicatorScaleGroups([...catalog, cci]);
+assert.deepEqual(indicatorPane(cci, true, new Set()), ['CCI', 'right']);
+assert.equal(individualCaption(cci).unit, 'Pontos CCI');
+assert.deepEqual(axisRange(cci, style(cci.id), () => ({ priceRange: { minValue: -40, maxValue: 160 } })).priceRange,
+  { minValue: -100, maxValue: 160 });
 const idsInScale = id => groups.find(({items}) => items.some(item => item.id === id)).items.map(item => item.id);
 assert.deepEqual(idsInScale('momentum.rsi_14'), ['momentum.rsi_14']);
 assert.deepEqual(idsInScale('momentum.macd_line_12_26_9'), ['momentum.macd_line_12_26_9', 'momentum.macd_signal_12_26_9']);
@@ -80,7 +85,7 @@ assert.deepEqual(idsInScale('volume.real'), ['volume.real']);
 assert.deepEqual(idsInScale('volume.ticks'), ['volume.ticks']);
 assert.equal(groups[0].title, 'Preço');
 assert.deepEqual(idsInScale('trend.alligator_jaw_13'), ['trend.alligator_jaw_13', 'channel.donchian_20_current_upper']);
-assert.equal(groups.flatMap(({items}) => items).length, catalog.length);
+assert.equal(groups.flatMap(({items}) => items).length, catalog.length + 1);
 
 const original = () => ({ priceRange: { minValue: 0.4, maxValue: 1.2 } });
 const channel = ind('channel.donchian_20_current_position', 'channel_fraction');

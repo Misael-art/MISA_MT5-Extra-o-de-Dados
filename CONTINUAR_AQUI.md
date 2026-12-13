@@ -28,7 +28,7 @@ modo de conta. Os PRs do App e seus próximos aceites são:
 | Prioridade | Revisão no App | Próximo aceite no Plus |
 |---|---|---|
 | E14-CALC-01 | #313 | Reconciliar a projeção F4 com custos e fills da DEMO. |
-| IND-CCI-01 | #314 | Consumir o cálculo versionado e conferir o registro e a série antes de expor CCI. |
+| IND-CCI-01 | #314 | Cálculo 2.0 em Operar e Analisar. Falta conferir referência iCCI e ambiente Windows físico. |
 | IND-AGGR-01 | #315 | Confrontar o pin de indicadores e conferir revisão intrabar e mudança de barra. |
 | E14-METRIC-01 | #316 | Qualificar frescor, cobertura e falha de histórico em F4. |
 | E14-SCOPE-01 | #317 | Confirmar escopo de conta, Magic e ativo antes de habilitar o modo de conta. |
