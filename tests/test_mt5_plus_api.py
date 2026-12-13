@@ -511,6 +511,42 @@ def test_websocket_requires_key_and_streams_topics(make_client):
         assert "desconhecido" in seen["error"][0]["message"]
 
 
+def test_conflatable_topics_start_with_a_snapshot_and_reset_sequence_on_reconnect(make_client):
+    fake = LiveFake()
+    client, guard = make_client(backend=fake)
+    headers = {session_mod.KEY_HEADER: guard.key}
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws", headers=headers) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["terminal"]})
+        first = socket.receive_json()
+        assert (first["seq"], first["snapshot"], first["data"]["state"]) == (1, True, "conectado")
+        fake.terminal_info = lambda: None
+        changed = socket.receive_json()
+        assert (changed["seq"], changed["snapshot"], changed["data"]["state"]) == (2, False, "terminal_desconectado")
+
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws", headers=headers) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["terminal"], "since": {"terminal": 2}})
+        snapshot = socket.receive_json()
+        assert (snapshot["seq"], snapshot["snapshot"]) == (1, True)
+        assert snapshot["data"]["state"] == "terminal_desconectado"
+
+
+def test_subscribed_unknown_instance_does_not_query_the_principal_terminal(make_client, monkeypatch):
+    client, guard = make_client()
+    ctx = client.app.app.state.ctx
+
+    def unexpected():
+        raise AssertionError("A instância desconhecida não pode usar a sessão principal.")
+
+    monkeypatch.setattr(ctx.gateway, "status", unexpected)
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws",
+                                  headers={session_mod.KEY_HEADER: guard.key}) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["account:other", "positions:other", "orders:other"]})
+        for name in ("account:other", "positions:other", "orders:other"):
+            message = socket.receive_json()
+            assert message["topic"] == name and message["snapshot"]
+            assert message["data"]["available"] is False
+
+
 def test_activity_replays_the_retained_tail_after_a_gap(make_client):
     from mt5_extracao.api.context import Events
 

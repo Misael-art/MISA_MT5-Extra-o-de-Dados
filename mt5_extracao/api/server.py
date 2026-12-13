@@ -1745,7 +1745,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     async def stream(websocket: WebSocket):
         await websocket.accept()
         hub.enter()
-        subscriptions = {}           # nome completo -> (Topic, params, último digest, última leitura)
+        subscriptions = {}           # nome completo -> (Topic, parâmetros, digest, leitura, sequência)
         activity_seq = 0
         try:
             while True:
@@ -1756,7 +1756,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                 if message is not None:
                     activity_seq = await _handle(websocket, message, subscriptions, activity_seq)
                 now = time.monotonic()
-                for name, (topic, params, digest, checked) in list(subscriptions.items()):
+                for name, (topic, params, digest, checked, seq) in list(subscriptions.items()):
                     if topic.topic_class == topics_mod.DURABLE:
                         items, gap, last = ctx.events.since(activity_seq)
                         if gap and not items:
@@ -1772,11 +1772,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                         continue
                     data = await run_in_threadpool(_topic_state, ctx, hub, topic.name, params)
                     new = _digest(data)
-                    subscriptions[name] = (topic, params, new, now)
                     if new != digest:
+                        seq += 1
                         await websocket.send_json({"type": "state", "topic": name, "class": topic.topic_class,
                                                    "time": _dt.datetime.now().isoformat(timespec="seconds"),
-                                                   "data": data})
+                                                   "seq": seq, "snapshot": seq == 1, "data": data})
+                    subscriptions[name] = (topic, params, new, now, seq)
         except WebSocketDisconnect:
             pass
         except Exception as error:      # falha de uma janela não derruba a API
@@ -1816,7 +1817,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                                                "message": "Cursor de Atividade inválido."})
                     continue
                 activity_seq = cursor
-            subscriptions[name] = (topic, params, None, 0.0)
+            subscriptions[name] = (topic, params, None, 0.0, 0)
         return activity_seq
 
     return app
@@ -1827,12 +1828,12 @@ def _topic_state(ctx, hub, name, params):
         data = ctx.health()
         data["ws_clients"] = hub.clients
         return data
-    status = ctx.gateway.status()
     if name == "terminal":
-        return status
+        return ctx.gateway.status()
     if params.get("instance") != "principal":
         return {"available": False, "message": "Instância desconhecida nesta entrega (só 'principal')."}
     if name == "account":
+        status = ctx.gateway.status()
         return {"state": status["state"], "account": status.get("account")}
     if name == "positions":
         rows = ctx.gateway.positions()

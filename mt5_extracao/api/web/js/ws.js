@@ -3,6 +3,7 @@
 
 const listeners = new Map();      // tópico -> Set(callback)
 const lastSeq = new Map();        // tópico durável -> seq
+const lastState = new Map();      // tópico conflável -> seq nesta conexão
 const status = { connected: false, lastMessage: 0, attempts: 0 };
 const statusListeners = new Set();
 let socket = null;
@@ -12,15 +13,24 @@ function notifyStatus() { for (const fn of statusListeners) fn({ ...status }); }
 
 function connect() {
   const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`;
-  socket = new WebSocket(url);
-  socket.addEventListener("open", () => {
+  const channel = new WebSocket(url);
+  socket = channel;
+  channel.addEventListener("open", () => {
+    if (socket !== channel) return;
+    lastState.clear();
     status.connected = true; status.attempts = 0; notifyStatus();
     if (listeners.size) send({ op: "subscribe", topics: [...listeners.keys()], since: Object.fromEntries(lastSeq) });
   });
-  socket.addEventListener("message", (event) => {
+  channel.addEventListener("message", (event) => {
+    if (socket !== channel) return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     status.lastMessage = Date.now();
+    if (message.type === "state") {
+      const previous = lastState.get(message.topic) || 0;
+      if (!listeners.has(message.topic) || !Number.isSafeInteger(message.seq) || message.seq <= previous) return;
+      lastState.set(message.topic, message.seq);
+    }
     if (message.type === "gap") lastSeq.delete(message.topic);
     if (message.type === "event") {
       const previous = lastSeq.get(message.topic) || 0;
@@ -31,7 +41,8 @@ function connect() {
     if (set) for (const fn of set) fn(message);
     notifyStatus();
   });
-  socket.addEventListener("close", () => {
+  channel.addEventListener("close", () => {
+    if (socket !== channel) return;
     status.connected = false; notifyStatus();
     status.attempts += 1;
     clearTimeout(timer);
@@ -49,7 +60,11 @@ export function subscribe(topic, callback) {
     const set = listeners.get(topic);
     if (!set) return;
     set.delete(callback);
-    if (!set.size) { listeners.delete(topic); send({ op: "unsubscribe", topics: [topic] }); }
+    if (!set.size) {
+      listeners.delete(topic);
+      lastState.delete(topic);
+      send({ op: "unsubscribe", topics: [topic] });
+    }
   };
 }
 

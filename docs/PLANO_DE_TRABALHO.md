@@ -1,5 +1,10 @@
 # Plano de trabalho detalhado
 
+**F1 · Estado conflável do terminal.** A primeira publicação de cada
+assinatura é um snapshot, seguida por estados numerados. O cliente
+descarta duplicatas e reconhece estados da conexão atual. Na perda
+do socket, o cockpit aguarda dados atuais de conta, posições e ordens.
+
 **F0/F2 · Prévia identificada no atalho.** A versão do manifesto
 aparece no rodapé do Plus. As sessões são próprias da instalação e
 da configuração. A validação com duas instalações verificou a

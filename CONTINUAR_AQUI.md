@@ -34,9 +34,10 @@ modo de conta. Os PRs do App e seus próximos aceites são:
 | E14-SCOPE-01 | #317 | Confirmar escopo de conta, Magic e ativo antes de habilitar o modo de conta. |
 | E14-EXEC-01 | #318 | Provar resultado incerto, reinício e reversão com o executor qualificado. |
 
-Atividade informa lacunas e retoma o trecho disponível na F1. O próximo lote
-de leitura é qualificar sequência e frescor dos estados confláveis sob
-reconexão, com prova de recuperação e escopo por instância.
+Atividade informa lacunas e retoma o trecho disponível na F1. A leitura
+conflável do terminal recebe snapshot e sequência por assinatura.
+Os próximos aceites são prova de reconexão com terminal real, identidade
+multi-instância até a base e medição de terminal a pixel.
 O teste de campo do Super ATR retoma com EURUSD M15/M5 quando o feed
 voltar a avançar. Compare nas duas interfaces o sinal de compra, o de
 venda e a saída correspondente, com relógio e origem do terminal.

@@ -3309,6 +3309,20 @@ com duas árvores de instalação e SQLite isolado confirmou
 portas distintas, reabertura da nova sessão pela mesma configuração
 e o commit visível no rodapé.
 
+#### 18.2.1av F1 · Estado inicial e reconexão do terminal
+
+Cada assinatura de estado conflável começa com um snapshot e
+numera as publicações seguintes naquela conexão. Uma reconexão
+restaura um snapshot fresco antes de novas publicações. O cliente
+descarta mensagens duplicadas, antigas ou da conexão anterior.
+A Visão geral sinaliza a espera por dados atuais nos quadros de
+conta, posições e ordens durante a reconexão. Instâncias desconhecidas
+recebem indisponibilidade sem consultar a conta principal.
+
+Os orçamentos de latência e os ensaios com mais de uma instância
+seguem abertos. O caminho de sequência de mercado tem qualificação
+própria na F5.
+
 #### 18.2.2 ADR MP-ADR-01: frontend sem toolchain Node nesta fase
 
 - **Contexto.** A seção 15.1 recomenda TypeScript + React + Vite. O host não tem Node; a toolchain passa de
