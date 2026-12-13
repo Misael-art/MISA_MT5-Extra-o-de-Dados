@@ -15,8 +15,8 @@ from mt5_extracao import profit_factor
 
 MIN_TRADES = 30               # [TRADE_ANALYTICS] min_trades_cell
 # Versão das fórmulas de `metrics` (MT5 Plus §18.1.7). Mudança de fórmula muda a versão; resultado antigo não é
-# reescrito. `win_rate` = ganhadoras ÷ total é o contrato atual (D16 pendente).
-METRIC_VERSION = 1
+# reescrito. A versão 2 acrescenta a taxa sobre operações decididas (D16).
+METRIC_VERSION = 2
 
 
 def metrics(pnl, initial_equity: float = 100_000.0, r=None) -> dict:
@@ -31,7 +31,10 @@ def metrics(pnl, initial_equity: float = 100_000.0, r=None) -> dict:
     equity = initial_equity + np.concatenate([[0.0], np.cumsum(pnl)])
     peak = np.maximum.accumulate(equity)
     dd = np.where(peak > 0, (peak - equity) / peak, 0.0)
-    out = {"n": n, "win_rate": float(len(wins) / n) if n else 0.0, **pf,
+    decided = len(wins) + len(losses)
+    out = {"n": n, "metric_version": METRIC_VERSION,
+           "win_rate": len(wins) / n if n else 0.0,
+           "win_rate_decided": len(wins) / decided if decided else None, **pf,
            "payoff": float(wins.mean() / -losses.mean()) if len(wins) and len(losses) else 0.0,
            "expectancy": float(pnl.mean()) if n else 0.0, "net": float(pnl.sum()),
            "max_drawdown_pct": float(dd.max()) if n else 0.0}

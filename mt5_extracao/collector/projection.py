@@ -193,7 +193,7 @@ def _metrics(closed) -> dict:
     from mt5_extracao.trade_analytics import stats
     pnl = [o["net"] for o in closed]
     if not pnl:
-        base = {"n": 0}
+        base = {"n": 0, "win_rate_decided": None, "metric_version": stats.METRIC_VERSION}
     else:
         base = stats.metrics(pnl)
         base.pop("max_drawdown_pct", None)     # exige capital declarado (§14.2); não há capital aqui
@@ -208,14 +208,14 @@ def _metrics(closed) -> dict:
                  "swap": sum(o["swap"] for o in closed), "drawdown_trade_money": drawdown,
                  "wins": sum(1 for v in pnl if v > 0), "losses": sum(1 for v in pnl if v < 0),
                  "zeros": sum(1 for v in pnl if v == 0), "streaks": _streaks(pnl),
-                 "small_sample": len(pnl) < stats.MIN_TRADES, "min_trades": stats.MIN_TRADES,
-                 "metric_version": stats.METRIC_VERSION})
+                 "small_sample": len(pnl) < stats.MIN_TRADES, "min_trades": stats.MIN_TRADES})
     return base
 
 
 SCOPE = ("Operações = deals com o mesmo position_id; só operações fechadas com entrada e custos cobertos entram nos "
          "totais (incompletas e abertas ficam contadas à parte, com motivo); resultado líquido = lucro + swap + "
-         "comissão + taxa como o MT5 gravou, campo ausente nunca vale zero; acerto (win_rate) = ganhadoras ÷ total, contrato atual (D16 pendente); fator de lucro com status; "
+         "comissão + taxa como o MT5 gravou, campo ausente nunca vale zero; acerto sobre o total inclui as zeradas "
+         "no denominador; acerto sobre decididas usa apenas ganhadoras e perdedoras; fator de lucro com status; "
          "drawdown em moeda pela curva por operação fechada; sem capital declarado não há percentuais (§14.2).")
 
 

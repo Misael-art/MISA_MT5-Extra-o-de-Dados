@@ -1721,7 +1721,7 @@ controlados; conta real continua desligada. Atalho: `mt5-plus.desktop` → `run.
 | Manifesto federado e tabela de correspondência (MP-EXT-01/02/05) | `mt5_extracao/capabilities/` | Feito; consistência no teste. Estágio acima de Pesquisa exige recibos ainda não lidos |
 | Matriz de paridade verificável (18.1.2) | `mt5_extracao/api/parity.py`, `tests/fixtures/mt5_plus_parity.json` | Feito; linhas com destino e estado "pendente" geradas automaticamente, a completar à mão |
 | Fatos nativos da conta (18.1.4) | `mt5_extracao/collector/account_facts.py` (`_mt5p_account_deals`) | Deals feitos (sincronização explícita); ordens e fluxos de caixa como tabelas próprias pendentes |
-| Projeção, Performance e Calendário com `METRIC_VERSION` | `mt5_extracao/collector/projection.py`, `trade_analytics/stats.py` | Feito em leitura; `win_rate` inalterado (D16); conferência com relatório MT5 pendente |
+| Projeção, Performance e Calendário com `METRIC_VERSION` | `mt5_extracao/collector/projection.py`, `trade_analytics/stats.py` | D16 em Performance, ranking e detalhe diário. Métricas v2 trazem `win_rate` e `win_rate_decided`. Conferência com relatório MT5 pendente |
 | Gráfico com indicadores do registro Python | `api/context.py`, `web/js/views/operate.js` | Feito; CCI bloqueado (IND-CCI-01); pivôs e códigos de estado pendentes (F5) |
 | Frontend: navegação 11.2, barra global, Visão geral, Atividade, Configurações, temas a partir de `ui/visual_tokens.py` | `mt5_extracao/api/web/` | Feito; demais telas mostram "em breve" sem botões de ação |
 | Coletor residente, multi-instância, executor, boleta, robôs em operação, conta real | — | Fora desta entrega (F3 residente, F6+) |

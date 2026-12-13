@@ -433,7 +433,8 @@ def test_facts_sync_and_performance_from_terminal(make_client):
     assert first["added"] == 2 and again["added"] == 0
     perf = client.get("/api/performance").json()
     assert perf["summary"]["n"] == 1 and perf["summary"]["net"] == pytest.approx(48.0)
-    assert perf["summary"]["metric_version"] >= 1
+    assert perf["summary"]["metric_version"] == 2
+    assert perf["summary"]["win_rate"] == perf["summary"]["win_rate_decided"] == 1.0
     assert perf["ranking"][0]["magic"] == 7
     calendar = client.get("/api/calendar").json()
     assert calendar["days"][0]["date"] == "2024-06-26" and calendar["grouping"] == "saída"

@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**F4 · Decisão D16.** Performance, ranking por Magic e detalhe
+do Calendário usam métricas v2. `win_rate` conserva a fórmula sobre
+o total. `win_rate_decided` exclui operações zeradas do denominador
+e fica ausente quando todas são zeradas. O sinal do PnL continua
+definindo ganho, perda e zero. A conferência com relatório DEMO
+continua na fila de F4.
+
 **F2/F9 · Cancelar e retomar em Dados.** O Plus cancela a extração de
 uma série pela mesma fila da Atividade. O SQLite de ensaio conservou
 19 barras após o cancelamento e a retomada. A matriz ainda exige a
