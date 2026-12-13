@@ -1,5 +1,19 @@
 # Retomar MT5X em um host limpo
 
+## Extração · Diagnóstico Windows do PR #486
+
+A execução Windows de 2ccfbfc confirmou que os dois testes portados
+do PR #439 passaram. Em seguida, a suíte encontrou cinco falhas já
+observadas no PR #439. A conferência de modo estudo lê as fontes em
+UTF-8, o Laboratório desabilita a comparação após limpar o seletor de
+execução e o Inventário aguarda a tabela visível nos testes de
+geometria e teclado. O diálogo de backtests mantém o escopo selecionado
+quando não há períodos adicionais, inclusive quando chamado sem
+inventário complementar.
+
+A verificação em Linux exercita os cinco caminhos. O resultado
+Windows deste incremento depende do CI do SHA publicado.
+
 ## 07/12/2026 — Contexto causal por operação (LAB-MULTI-02)
 
 O Laboratório qualifica o candle completo anterior à entrada no timeframe

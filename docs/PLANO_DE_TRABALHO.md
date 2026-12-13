@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**Extração · Diagnóstico Windows.** A suíte de 2ccfbfc avançou após
+aprovar os testes de Inventário e presets do PR #439. As cinco falhas
+posteriores reproduzem o conjunto anterior. O incremento restaura
+a leitura UTF-8 do teste de modo estudo, o estado da comparação e o
+escopo do diálogo de backtests. Os testes de Inventário aguardam
+layout visível e exercitam foco e seleção reais.
+
 ## Acesso à aba Robôs com fonte ampliada
 
 O cenário de 900×620 com fonte ampliada mantém o acesso ao corpo da aba pelo

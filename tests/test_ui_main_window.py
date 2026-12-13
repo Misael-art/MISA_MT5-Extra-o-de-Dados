@@ -513,16 +513,26 @@ def test_favorites_file_is_migrated_to_the_database(ui):
     assert ui.favorite_symbols == ["WDO$N"]
 
 
+def _show_inventory(ui):
+    panel = ui.inventory_panel
+    ui.root.geometry("1280x800")
+    ui.root.deiconify()
+    ui.notebook.select(panel.frame)
+    deadline = time.monotonic() + 5
+    while not (panel.tree.winfo_viewable() and panel.tree.winfo_width() > 1) and time.monotonic() < deadline:
+        ui.pump(0.05)
+    assert panel.tree.winfo_viewable() and panel.tree.winfo_width() > 1
+    return panel
+
+
 def test_backtest_button_follows_the_checked_rows_and_runs_in_background(ui):
     """T7.2: botão desabilitado sem marcação; diálogo de robôs; bateria em segundo plano atualiza a coluna."""
     from mt5_extracao.ui.backtest_dialog import BacktestDialog
-    panel = ui.inventory_panel
-    ui.notebook.select(panel.frame)
-    ui.pump(0.3)
+    panel = _show_inventory(ui)
     iid = next(iter(panel.rows))
     assert panel.backtest_button.cget("text") == "Iniciar Backtest" and panel.backtest_button.instate(["disabled"])
     assert _click(panel.tree, panel._clicked, iid, "Seleção") == "break"
-    assert panel.backtest_button.cget("text") == "Iniciar Backtest (1 selecionado)"
+    assert panel.backtest_button.cget("text") == "Iniciar Backtest (1 ativo)"
     assert panel.backtest_button.instate(["!disabled"]) and panel.tree.set(iid, "Seleção") == "☑"
     assert panel.count_label.cget("text") == "1 ativo(s) selecionado(s)"
     panel.uncheck_all()
@@ -1255,10 +1265,8 @@ def test_inventory_attention_keeps_sort_selection_refresh_and_theme(ui):
     panel.show(ui.inventory)
     key = next(iter(panel.rows))
     assert panel.tree.item(key, "tags") == ("result.positive",)
-    ui.notebook.select(panel.frame)
-    ui.pump(0.2)
-    ui.root.focus_force()
-    panel.tree.focus_set()
+    _show_inventory(ui)
+    panel.tree.focus_force()
     end = time.monotonic() + 5
     while ui.root.focus_get() is not panel.tree and time.monotonic() < end:
         ui.pump(0.05)
