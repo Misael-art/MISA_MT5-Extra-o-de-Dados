@@ -1,5 +1,67 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Fila de retomada
+
+A matriz desta composição tem 195 de 548 ações verdes, com rota, tela e
+referência de evidência para cada uma. Os critérios de novos recursos e
+os aceites de ambiente seguem o [registro da especificação][spec-plus].
+Os 353 pendentes concentram-se em F9 (284) e F2 (47), além de F8/F9
+(15), F4 (6) e F6 (1).
+
+| Frente | Estado e próximo aceite |
+|---|---|
+| F0 · Fundação | Parcial. Conservar o gate de inventário no CI e os ADRs. Falta reunir gráfico sob carga, simulação rastreável até Performance e estudo registrado com preset na mesma instalação. |
+| F1 · Leitura | Parcial. Aceitar recuperação e frescor por tópico, incluindo ordem de eventos, lacunas e escopo. Medir aquisição → pixel com fonte simulada e Wine para fechar NFR-P1. |
+| F2 · Cockpit | Parcial. Navegação e configurações em prévia. Testar contexto de seleção, layout salvo, teclado, leitor de tela e escala nas dimensões do contrato. |
+| F3 · Coletor | Parcial. Deals gravados. Completar identidade multi-instância, reconciliação, retenção e restauração. O ensaio de 8 h exige duas instâncias qualificadas. |
+| F4 · Performance e Calendário | Parcial. Comparar custos, parciais e sessões com o relatório DEMO após os P0 aplicáveis e a qualificação de F3. |
+| F5 · Gráfico | Parcial. Próximos passos independentes em leitura são presets e vínculos de painéis. Fita, DOM e métricas de agressão exigem a capacidade do feed e a revisão IND-AGGR-01. |
+| F6–F8 · Operação | Qualificação depende de F3–F5 e Safety por conta e capacidade. O executor simples precede planos, OCO e implantação de robôs. Qualificar DEMO no Tester e em terminal próprio. |
+| F9 · Pesquisa e dados | Parcial. Fechar os percursos Dados → gráfico → estudo com prova canônica. A ação Qualificar depende das evidências nativas do Pilar Operacional (#429–#435). |
+| F10 · Qualificação final | Juntar orçamento NFR-P1–P11, migração, recuperação, instaladores e teste Windows físico. Aceites de conta REAL e retirada do Tkinter seguem T8.8 e D9. |
+
+No P0, confronte a referência App e os pins com os donos de
+E14-CALC-01, IND-CCI-01, IND-AGGR-01, E14-METRIC-01,
+E14-SCOPE-01 e E14-EXEC-01. A integração de código e o aceite
+nativo por conta têm evidências próprias.
+
+O próximo lote independente é a recuperação de estado dos tópicos na F1.
+O teste de campo do Super ATR retoma com EURUSD M15/M5 quando o feed
+voltar a avançar. Compare nas duas interfaces o sinal de compra, o de
+venda e a saída correspondente, com relógio e origem do terminal.
+
+[spec-plus]: docs/propostas/MT5_PLUS_ESPECIFICACAO.md#182-registro-de-implementação
+
+## Robôs · Sinais Super ATR ao vivo
+
+O acompanhamento do cruzamento lê barras M1 da sessão conectada do MT5.
+O MT5 Plus mostra a tabela no detalhe do robô. O MT5 Extração usa a aba
+Tempo real. Os dois usam o mesmo monitor e as regras causais do backtest.
+O índice 0 é a barra em formação e só serve para confirmar a passagem
+para uma nova barra. As saídas exibidas são da posição sinalizada. O
+terminal fornece cotações e histórico para o acompanhamento.
+
+## Robôs · Cruzamento Super ATR
+
+O robô Python `super_atr_cross` foi incluído nos catálogos de Robôs e
+Backtests. Usa OHLC M1 e os pares H1/M20, M30/M10, M15/M5, M10/M3, M5/M2
+e M3/M1. A decisão usa dois níveis Super ATR (2, SMA, 1×) fechados, a
+execução ocorre na abertura M1 seguinte e o cruzamento oposto inverte a
+posição. Lote fixo, spread histórico da barra e avaliação residual rotulada.
+O simulador não se conecta ao executor de ordens. A especificação do ativo
+pode ser carregada com `mt5x specs --symbols EURUSD`.
+
+A recorrência produziu os mesmos níveis em 19.867 barras nos nove tempos
+do par quando comparada ao header HADOUKEN de revisão `d4d389e` pelo
+adaptador de pesquisa C++. No recorte EURUSD de 12/10 a 27/11/2026, 50.300
+barras M1 do MetaQuotes-Demo e lote 0,01, M15/M5 teve 481 operações,
+35,6% de acerto, PF 1,025 e resultado de +4,18 USD. H1/M20 teve 115
+operações, PF 1,522 e +38,75 USD. M30/M10 e M5/M2 fecharam negativos.
+A especificação do contrato foi observada no terminal demo e a amostra
+usou spread da barra, com comissão e slippage zerados. A simulação é
+exploratória e o desempenho deve ser verificado em amostra inédita com
+custos calibrados antes de qualquer qualificação de uso operacional.
+
 ## MT5 Plus · Aclive e declive na angulação
 
 Operar e Analisar usam setas verde-água para aclive e rosa para declive.

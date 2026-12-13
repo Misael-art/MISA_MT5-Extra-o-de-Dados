@@ -1338,18 +1338,18 @@ def test_activity_jobs_list_and_cancel_the_session_work(env, monkeypatch):
 
 def test_backtests_strategies_and_strategy_backtest_match_the_cli(env, tmp_path, capsys):
     """Backtests: o guia de `mt5x strategies` e `mt5x backtest` com parâmetros, período e o CSV de `--trades-out`."""
-    from mt5_extracao.strategies import AVOID, REGISTRY
+    from mt5_extracao.strategies import AVOID, BACKTEST_REGISTRY
     client, ctx = env()
     config = ["--config", str(tmp_path / "config.ini")]
     info = client.get("/api/backtests/strategies").json()
-    assert [s["key"] for s in info["items"]] == list(REGISTRY) and len(info["avoid"]) == len(AVOID)
+    assert [s["key"] for s in info["items"]] == list(BACKTEST_REGISTRY) and len(info["avoid"]) == len(AVOID)
     capsys.readouterr()
     from mt5_extracao import cli
     cli.main([*config, "strategies"])
     text = capsys.readouterr().out
     for s in info["items"]:
         assert s["name"] in text and s["summary"] in text and f"risco:retorno {s['reward_risk']}" in text
-        assert s["params"] == REGISTRY[s["key"]].default_params
+        assert s["params"] == BACKTEST_REGISTRY[s["key"]].default_params
     options = client.get("/api/backtests/options").json()
     assert {"symbol": "X", "timeframe": "M5", "rows": 800} in options["series"]
     body = {"strategy": "ema_atr", "symbol": "X", "timeframe": "M5", "params": {"stop_atr": "2.5"},

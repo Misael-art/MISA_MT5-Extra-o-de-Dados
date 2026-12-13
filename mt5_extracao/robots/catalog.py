@@ -68,6 +68,8 @@ class Robot:
     checks: List[dict] = field(default_factory=list)           # baterias de segurança, a mais recente primeiro
     manifest: dict = field(default_factory=dict)               # robot.json ao lado do robô (vazio se não houver)
 
+    backtest_source_timeframe: Optional[str] = None
+
     @property
     def kind_label(self) -> str:
         return KIND_LABELS[self.kind]
@@ -170,17 +172,20 @@ def library_dirs(config) -> List[Path]:
 # --- Python ---------------------------------------------------------------------------
 
 def python_robots(config=None) -> List[Robot]:
-    from mt5_extracao.strategies import REGISTRY
+    from mt5_extracao.strategies import BACKTEST_REGISTRY
     risk_per_trade = config.getfloat("STRATEGY", "risk_per_trade", fallback=0.01) if config is not None else 0.01
     robots = []
-    for key, cls in REGISTRY.items():
+    for key, cls in BACKTEST_REGISTRY.items():
         info = cls.info
+        source_tf = getattr(cls, "source_timeframe", None)
         inputs = [mql.MqlInput(name=k, type=type(v).__name__, default=f"{v:g}" if isinstance(v, float) else str(v))
                   for k, v in cls.default_params.items()]
         robots.append(Robot(
             key=f"{PYTHON}:{key}", kind=PYTHON, name=info.name, description=info.summary, regime=info.regime,
             timeframes=tuple(info.timeframes), markets=info.markets, path=cls.__module__, inputs=inputs,
-            risk=risk_mod.rate_python(risk_per_trade),
+            backtest_source_timeframe=source_tf.name if source_tf else None,
+            risk=(risk_mod.RiskRating(risk_mod.UNKNOWN, reasons=["Simulação com lote fixo, sem stop."])
+                  if source_tf else risk_mod.rate_python(risk_per_trade)),
             notes=["Estratégia de pesquisa: faz backtest com a sua base, não opera no MT5."]))
     return robots
 

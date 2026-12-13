@@ -123,7 +123,7 @@ class Trade:
     exit_price: float
     volume: float
     pnl: float
-    r_multiple: float
+    r_multiple: Optional[float]
     bars: int
     exit_reason: str
     equity_before: float
@@ -163,7 +163,7 @@ def compute_metrics(trades: List[Trade], initial_equity: float) -> Dict[str, flo
     if pf["profit_factor_status"] == "invalid_pnl":
         raise ValueError("PnL ausente ou inválido; confira as operações antes de calcular métricas.")
     pnl = np.array([t.pnl for t in trades], dtype=float)
-    r = np.array([t.r_multiple for t in trades], dtype=float)
+    r = np.array([t.r_multiple for t in trades if t.r_multiple is not None], dtype=float)
     wins, losses = pnl[pnl > 0], pnl[pnl < 0]
     equity = initial_equity + np.concatenate([[0.0], np.cumsum(pnl)])
     peak = np.maximum.accumulate(equity)
@@ -176,8 +176,8 @@ def compute_metrics(trades: List[Trade], initial_equity: float) -> Dict[str, flo
         "win_rate": float(len(wins) / len(trades)) if trades else 0.0,
         **pf,
         "payoff": float(wins.mean() / -losses.mean()) if len(wins) and len(losses) else 0.0,
-        "expectancy_r": float(r.mean()) if len(r) else 0.0,
-        "total_r": float(r.sum()),
+        "expectancy_r": float(r.mean()) if len(r) else (None if trades else 0.0),
+        "total_r": float(r.sum()) if len(r) or not trades else None,
         "net_profit": float(pnl.sum()),
         "return_pct": float(pnl.sum() / initial_equity) if initial_equity else 0.0,
         "max_drawdown_pct": float(dd.max()),
@@ -282,12 +282,23 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     data = df.reset_index(drop=True)
     if exit_rules_override is not None and not isinstance(exit_rules_override, ExitRules):
         raise ValueError("Política de saída inválida; use as regras tipadas do motor existente.")
-    if signals is None and exit_rules_override is not None and exit_rules_override.stop_points is not None:
+    if signals is None and exit_rules_override is not None and (exit_rules_override.stop_points is not None
+                                                               or exit_rules_override.signal_only_lots is not None):
         signals = strategy.gerar_sinais(data, exit_rules_override=exit_rules_override)
     sig = (signals if signals is not None else strategy.gerar_sinais(data)).reset_index(drop=True)
     if check is not None:
         check()
     rules = exit_rules_override if exit_rules_override is not None else strategy.exit_rules()
+    signal_only = rules.signal_only_lots is not None
+    if signal_only:
+        if not spec.known:
+            raise ValueError(f"Atualize a especificação de {spec.symbol or 'contrato'} no MT5 para simular o lote fixo.")
+        fixed_volume = float(rules.signal_only_lots)
+        minimum, step, maximum = spec.volume_min, spec.volume_step, spec.volume_max
+        if not all(math.isfinite(v) and v > 0 for v in (minimum, step, maximum, spec.tick, spec.tick_value)):
+            raise ValueError("Especificação de lote/tick inválida; confira mt5x specs.")
+        if not minimum <= fixed_volume <= maximum or Decimal(str(fixed_volume)) % Decimal(str(step)):
+            raise ValueError(f"Lote fixo {fixed_volume:g} incompatível com {minimum:g}–{maximum:g} (passo {step:g}).")
     fixed_target = _fixed_point_distance(getattr(rules, "target_points", None), spec, label="Alvo")
     fixed_stop = _fixed_point_distance(getattr(rules, "stop_points", None), spec, label="Stop")
     signal_stop_levels = rules.move_guard_from_signal_stop or rules.signal_stop_offset_points > 0
@@ -384,9 +395,9 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         equity += pos["pnl"]
         trades.append(Trade(direction=pos["dir"], entry_time=times.iloc[pos["i"]], exit_time=times.iloc[i],
                             entry_price=pos["entry"], exit_price=float(price), volume=pos["volume"],
-                            pnl=float(pos["pnl"]), r_multiple=float(pos["pnl"] / pos["risk_money"]),
+                            pnl=float(pos["pnl"]), r_multiple=None if signal_only else float(pos["pnl"] / pos["risk_money"]),
                             bars=i - pos["i"] + 1, exit_reason=EXIT_REASONS[reason],
-                            equity_before=pos["equity_before"], stop_price=float(pos["initial_stop"]),
+                            equity_before=pos["equity_before"], stop_price=None if signal_only else float(pos["initial_stop"]),
                             target_price=None if pos["target"] is None else float(pos["target"])))
         pos = None
 
@@ -445,24 +456,25 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                                             or (c[s]-stop)*d <= 0)))
             invalid_signal_target = signal_target is not None and (
                 not np.isfinite(signal_target) or (signal_target-entry)*d <= 0)
-            risk_px = (entry - stop) * d
-            if not np.isfinite(risk_px) or risk_px <= 0 or invalid_signal_stop or invalid_signal_target or invalid_reference:
+            risk_px = (entry - stop) * d if not signal_only else None
+            if not signal_only and (not np.isfinite(risk_px) or risk_px <= 0
+                                    or invalid_signal_stop or invalid_signal_target or invalid_reference):
                 skipped_gap += 1     # abriu além do stop
             else:
                 base = equity + cash_total if cfg.compound else cfg.initial_equity
-                volume = spec.lots_for_risk(base * cfg.risk_per_trade, risk_px)
+                volume = fixed_volume if signal_only else spec.lots_for_risk(base * cfg.risk_per_trade, risk_px)
                 if volume <= 0:
                     skipped_min_lot += 1
                 else:
-                    target = (signal_target if signal_target is not None else
+                    target = (np.nan if signal_only else signal_target if signal_target is not None else
                               (entry + d * fixed_target) if fixed_target is not None else
                               (entry + d * rules.target_r * risk_px) if (rules.absolute_signal_target or reference_distance is not None) and rules.target_r is not None else
                               (tgt_long[s] if d > 0 else tgt_short[s]))
                     if not np.isfinite(target) and rules.target_r:
                         target = entry + d * rules.target_r * risk_px
-                    pos = {"dir": d, "entry": entry, "stop": stop, "stop_kind": "stop", "initial_stop": stop,
+                    pos = {"dir": d, "entry": entry, "stop": None if signal_only else stop, "stop_kind": "stop", "initial_stop": stop,
                            "target": target if np.isfinite(target) else None, "volume": volume,
-                           "remaining": volume, "risk_px": risk_px, "risk_money": risk_px * ppu * volume,
+                           "remaining": volume, "risk_px": risk_px, "risk_money": None if signal_only else risk_px * ppu * volume,
                            "pnl": -cfg.commission_per_lot * volume, "i": i, "partial_done": False,
                            "equity_before": equity + cash_total}
                     if entry_policy is not None:
@@ -481,7 +493,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
             d = pos["dir"]
             # preços do lado que fecha a posição: compra fecha no bid, venda no ask
             lo, hi, op = (l[i], h[i], o[i]) if d > 0 else (l[i] + spr[i], h[i] + spr[i], o[i] + spr[i])
-            stop_hit = lo <= pos["stop"] if d > 0 else hi >= pos["stop"]
+            stop_hit = pos["stop"] is not None and (lo <= pos["stop"] if d > 0 else hi >= pos["stop"])
             if stop_hit:
                 level = min(op, pos["stop"]) if d > 0 else max(op, pos["stop"])
                 close_all(i, level - d * slip, pos["stop_kind"],
@@ -584,6 +596,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     return BacktestResult(strategy=strategy.describe(), trades=trades,
                           equity=pd.Series(eq_vals, index=pd.DatetimeIndex(eq_times), dtype=float),
                           metrics={**compute_metrics(trades, cfg.initial_equity),
+                                   **({"position_sizing": "fixed_lots", "fixed_lots": fixed_volume,
+                                       "expectancy_r": None, "total_r": None} if signal_only else {}),
                                    **floating_metrics(performance, cfg.initial_equity),
                                    "floating_drawdown_basis": "unitized_initial_capital" if np.any(flows) else "account_equity"},
                           skipped_min_lot=skipped_min_lot, skipped_gap=skipped_gap, config=cfg,

@@ -702,9 +702,9 @@ def _fmt_num(x, digits=2):
 
 
 def cmd_strategies(args, ctx):
-    from mt5_extracao.strategies import AVOID, REGISTRY
+    from mt5_extracao.strategies import AVOID, BACKTEST_REGISTRY
     _print("Estratégias disponíveis (use a chave em --strategy / --strategies):\n")
-    for key, cls in REGISTRY.items():
+    for key, cls in BACKTEST_REGISTRY.items():
         i = cls.info
         _print(f"  {key:<9} {i.name}")
         _print(f"            regime: {i.regime} · acerto típico: {i.win_rate} · risco:retorno {i.reward_risk} · "
@@ -1686,16 +1686,19 @@ def cmd_specs(args, ctx):
 def cmd_backtest(args, ctx):
     from mt5_extracao.strategies import get_strategy, research, specs
     from mt5_extracao.strategies.backtester import run_backtest
+    from mt5_extracao.strategies.super_atr_cross import resolve_backtest
     tf = _parse_tf(args.tf)
-    strategy = get_strategy(args.strategy, **_parse_params(args.param))
+    strategy, source_tf = resolve_backtest(get_strategy(args.strategy, **_parse_params(args.param)), tf)
     start = _parse_date(args.date_from) if args.date_from else None
     end = _parse_date(args.date_to, end_of_day=True) if args.date_to else None
-    df = ctx.db.load_ohlcv(args.symbol, tf.label, start, end)
+    df = ctx.db.load_ohlcv(args.symbol, source_tf.label, start, end)
     if df.empty:
-        raise ValueError(research.missing_message([args.symbol], tf))
+        raise ValueError(research.missing_message([args.symbol], source_tf))
     spec = specs.load_spec(ctx.db, args.symbol)
     result = run_backtest(df, strategy, spec, research.backtest_config(ctx.config))
     m = result.metrics
+    if source_tf is not tf:
+        m.update(source_timeframe=source_tf.name, signal_model="closed_bars_next_open")
     _data(symbol=args.symbol, timeframe=tf.name, strategy=strategy.key, params=strategy.params, bars=len(df),
           data_start=df["time"].iloc[0], data_end=df["time"].iloc[-1], metrics=m, spec_known=spec.known,
           real_spread=bool(spec.spread_by_hour), skipped_min_lot=result.skipped_min_lot)
@@ -1718,7 +1721,10 @@ def cmd_backtest(args, ctx):
     if args.trades_out:
         result.trades_frame().to_csv(args.trades_out, index=False)
         _print(f"  Operações salvas em {os.path.abspath(args.trades_out)}")
-    _print("Um backtest isolado não valida a estratégia: use 'mt5x validate' (walk-forward e Monte Carlo).")
+    if m.get("position_sizing") == "fixed_lots":
+        _print("Simulação com lote fixo e saída por sinal oposto. Fim dos dados marca a posição residual.")
+    else:
+        _print("Um backtest isolado não valida a estratégia: use 'mt5x validate' (walk-forward e Monte Carlo).")
     return EXIT_OK
 
 

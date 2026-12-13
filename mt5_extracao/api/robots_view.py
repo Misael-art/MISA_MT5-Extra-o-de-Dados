@@ -84,6 +84,7 @@ def detail(config, db, key: str, preset: str = "") -> dict:
         "inputs": inputs, "results": robot.results, "checks": robot.checks[:10],
         "runs": [_run_view(r) for r in robot.runs[:20]],
         "can_backtest_here": robot.kind == "python",
+        "backtest_source_timeframe": robot.backtest_source_timeframe,
         "periods": [label for label, _ in PERIODS]})
 
 
@@ -104,9 +105,10 @@ def backtest(config, db, key: str, body) -> dict:
     start = None
     if days:                                    # como o Tk: os últimos N dias corridos até a última barra da série
         from mt5_extracao.study import period_start
-        series = next((i for i in db.data_inventory() if i["symbol"] == symbol and timeframes.parse(i["timeframe"]) == tf), None)
+        source_tf = timeframes.parse(robot.backtest_source_timeframe) or tf
+        series = next((i for i in db.data_inventory() if i["symbol"] == symbol and timeframes.parse(i["timeframe"]) == source_tf), None)
         if series is None:
-            raise StudyError("sem_dados", f"Sem série {symbol} {tf.name} na base.", 404)
+            raise StudyError("sem_dados", f"Sem série {symbol} {source_tf.name} na base.", 404)
         start = period_start(series["end"], days)
     if not _RUNNING.acquire(blocking=False):
         raise StudyError("backtest_em_andamento", "Já há um backtest em andamento; aguarde.", 409)

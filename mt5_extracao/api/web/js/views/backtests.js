@@ -70,10 +70,23 @@ export function render(main) {
     const go = h("button", { class: "primary", onclick: () => run() }, "Rodar backtest");
     const status = h("p", { class: "hint muted", role: "status" });
     const result = h("div");
-    const fillTf = () => clear(tf, (bySymbol[symbol.value] || []).map((t) => h("option", { value: t }, t)));
+    const currentStrategy = () => info.items.find((x) => x.key === strategy.value);
+    const fillTf = () => {
+      const selected = currentStrategy(), before = tf.value;
+      const available = bySymbol[symbol.value] || [];
+      const choices = selected.source_timeframe
+        ? available.includes(selected.source_timeframe) ? selected.timeframes : []
+        : available;
+      clear(tf, choices.map((t) => h("option", { value: t }, t)));
+      if (choices.includes(before)) tf.value = before;
+      else if (selected.source_timeframe && choices.includes("M15")) tf.value = "M15";
+      go.disabled = !choices.length;
+      status.textContent = choices.length || !selected.source_timeframe ? ""
+        : `Extraia ${selected.source_timeframe} de ${symbol.value} para habilitar os pares.`;
+    };
     let inputs = {};
     const fillParams = () => {
-      const s = info.items.find((x) => x.key === strategy.value);
+      const s = currentStrategy();
       inputs = {};
       clear(paramsBox, Object.entries(s.params).map(([k, v]) => {
         inputs[k] = h("input", { type: "text", inputmode: "decimal", value: String(v), size: 6, "aria-label": `Parâmetro ${k}` });
@@ -81,7 +94,7 @@ export function render(main) {
       }), h("button", { onclick: () => fillParams() }, "Valores padrão"));
     };
     symbol.addEventListener("change", fillTf);
-    strategy.addEventListener("change", fillParams);
+    strategy.addEventListener("change", () => { fillParams(); fillTf(); });
     fillTf(); fillParams();
     if (!options.series.length) { clear(strategyBox, h("p", { class: "notice" }, "A base não tem séries; extraia ou importe dados em Dados.")); return; }
     clear(strategyBox,
@@ -121,10 +134,14 @@ export function render(main) {
 
   // --- lote robôs × ativos × TFs -------------------------------------------------------------------------------
   function drawBatchForm(options) {
-    const names = Object.fromEntries(options.robots.map((r) => [r.key, r.name]));
     const robotBoxes = options.robots.map((r) => ({ robot: r, el: h("input", { type: "checkbox", disabled: !r.python, "aria-label": r.name }) }));
     const symbols = [...new Set(options.series.map((s) => s.symbol))].sort();
-    const tfs = options.timeframes.filter((t) => options.series.some((s) => s.timeframe === t));
+    const nativeTfs = new Set(options.series.map((s) => s.timeframe));
+    const pairs = options.robots.filter((r) => r.source_timeframe);
+    const tfs = [...new Set([
+      ...options.timeframes.filter((t) => nativeTfs.has(t)),
+      ...pairs.flatMap((r) => nativeTfs.has(r.source_timeframe) ? r.timeframes : []),
+    ])];
     const symbolBoxes = symbols.map((s) => ({ value: s, el: h("input", { type: "checkbox", "aria-label": s }) }));
     const tfBoxes = tfs.map((t) => ({ value: t, el: h("input", { type: "checkbox", "aria-label": `TF ${t}` }) }));
     const from = h("input", { type: "date", "aria-label": "Data inicial do lote" });
@@ -139,7 +156,7 @@ export function render(main) {
       const n = chosen(robotBoxes).length * chosen(symbolBoxes).length * chosen(tfBoxes).length;
       go.textContent = n ? `Executar ${n} backtest(s)` : "Executar backtests";
       go.disabled = !n || Boolean(job && ["na_fila", "executando"].includes(job.state));
-      note.textContent = `${chosen(symbolBoxes).length} ativo(s) × ${chosen(tfBoxes).length} TF(s) × ${chosen(robotBoxes).length} robô(s). Série que não existe na base fica "não testado"; use Dados › Resample para montar TFs.`;
+      note.textContent = `${chosen(symbolBoxes).length} ativo(s) × ${chosen(tfBoxes).length} TF(s) × ${chosen(robotBoxes).length} robô(s). Séries ausentes ficam como “não testado”. O cruzamento Super ATR usa a série M1 para montar os dois tempos.`;
     };
     const setAll = (value) => { for (const b of robotBoxes) if (!b.el.disabled) b.el.checked = value; update(); };
     for (const b of [...robotBoxes, ...symbolBoxes, ...tfBoxes]) b.el.addEventListener("change", update);

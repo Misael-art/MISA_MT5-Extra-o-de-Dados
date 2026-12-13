@@ -1,6 +1,6 @@
 """Backtests no MT5 Plus (§11.7, MP-PAR-04): estratégias, backtest de estratégia e lote robôs × ativos × TFs.
 
-Estratégias é ``mt5x strategies`` (``strategies.REGISTRY`` e ``AVOID``). Backtest de estratégia é
+Estratégias é ``mt5x strategies`` (``strategies.BACKTEST_REGISTRY`` e ``AVOID``). Backtest de estratégia é
 ``mt5x backtest --symbol --tf --strategy [--param] [--from] [--to] [--trades-out]`` (``strategies.backtester.run_backtest``),
 com o mesmo objeto ``data`` e o CSV das operações idêntico ao de ``--trades-out``. O lote é o diálogo "Iniciar backtest"
 do Tk e a ação Backtest do painel: ``mt5x robots backtest <r1,r2> --symbols --tfs [--from] [--to] [--resume]``
@@ -37,13 +37,15 @@ def _refuse(error: ValueError, state: str = "parametro_invalido", status: int = 
 
 def strategies() -> dict:
     """``mt5x strategies``: as estratégias com regime, acerto típico, risco:retorno, TFs, mercados e o que evitar."""
-    from mt5_extracao.strategies import AVOID, REGISTRY
+    from mt5_extracao.strategies import AVOID, BACKTEST_REGISTRY
     items = []
-    for key, cls in REGISTRY.items():
+    for key, cls in BACKTEST_REGISTRY.items():
         i = cls.info
+        source_tf = getattr(cls, "source_timeframe", None)
         items.append({"key": key, "name": i.name, "regime": i.regime, "win_rate": i.win_rate,
                       "reward_risk": i.reward_risk, "complexity": i.complexity, "timeframes": list(i.timeframes),
-                      "markets": i.markets, "summary": i.summary, "params": dict(cls.default_params)})
+                      "markets": i.markets, "summary": i.summary, "params": dict(cls.default_params),
+                      **({"source_timeframe": source_tf.name} if source_tf else {})})
     return {"items": items, "avoid": [{"name": n, "why": w} for n, w in AVOID],
             "warning": "Backtest não garante resultado futuro. Veja docs/estrategias.md."}
 
@@ -55,7 +57,9 @@ def options(config, db) -> dict:
     names = {tf.label: tf.name for tf in timeframes.Timeframe}
     series = [{"symbol": s["symbol"], "timeframe": names.get(s["timeframe"], s["timeframe"]), "rows": s["rows"]}
               for s in db.data_inventory()]
-    robots = [{"key": r.key, "name": r.name, "kind": r.kind, "python": r.kind == catalog.PYTHON}
+    robots = [{"key": r.key, "name": r.name, "kind": r.kind, "python": r.kind == catalog.PYTHON,
+               **({"source_timeframe": r.backtest_source_timeframe, "timeframes": list(r.timeframes)}
+                  if r.backtest_source_timeframe else {})}
               for r in catalog.load_catalog(config, db)]
     return {"series": series, "robots": robots, "timeframes": [t.name for t in timeframes.MAIN]}
 
@@ -92,22 +96,23 @@ def strategy_backtest(config, db, body) -> dict:
     """``mt5x --json backtest`` (data), mais curva, operações e o CSV de ``--trades-out``."""
     from mt5_extracao.strategies import get_strategy, research, specs
     from mt5_extracao.strategies.backtester import run_backtest
+    from mt5_extracao.strategies.super_atr_cross import resolve_backtest
     body = body if isinstance(body, dict) else {}
     symbol = str(body.get("symbol") or "").strip()
     if not symbol:
         raise StudyError("parametro_invalido", "Escolha o ativo.", 400)
     tf = _tf(body.get("timeframe"))
     try:
-        strategy = get_strategy(str(body.get("strategy") or ""), **_params(body.get("params")))
+        strategy, source_tf = resolve_backtest(get_strategy(str(body.get("strategy") or ""), **_params(body.get("params"))), tf)
     except ValueError as error:
         raise _refuse(error)
     start, end = _dates(body)
     if not _RUNNING.acquire(blocking=False):
         raise StudyError("backtest_em_andamento", "Já há um backtest de estratégia em andamento; aguarde.", 409)
     try:
-        df = db.load_ohlcv(symbol, tf.label, start, end)
+        df = db.load_ohlcv(symbol, source_tf.label, start, end)
         if df.empty:
-            raise StudyError("sem_dados", research.missing_message([symbol], tf), 404)
+            raise StudyError("sem_dados", research.missing_message([symbol], source_tf), 404)
         spec = specs.load_spec(db, symbol)
         result = run_backtest(df, strategy, spec, research.backtest_config(config))
     except StudyError:
@@ -117,6 +122,8 @@ def strategy_backtest(config, db, body) -> dict:
     finally:
         _RUNNING.release()
     m = result.metrics
+    if source_tf is not tf:
+        m.update(source_timeframe=source_tf.name, signal_model="closed_bars_next_open")
     data = _jsonable(dict(symbol=symbol, timeframe=tf.name, strategy=strategy.key, params=strategy.params, bars=len(df),
                           data_start=df["time"].iloc[0], data_end=df["time"].iloc[-1], metrics=m, spec_known=spec.known,
                           real_spread=bool(spec.spread_by_hour), skipped_min_lot=result.skipped_min_lot))
@@ -128,7 +135,10 @@ def strategy_backtest(config, db, body) -> dict:
                      f"'mt5x ticks --symbols {symbol}' e 'mt5x specs --symbols {symbol} --calibrate'.")
     if result.skipped_min_lot:
         notes.append(f"{result.skipped_min_lot} sinal(is) ignorado(s): lote para o risco configurado abaixo do mínimo.")
-    notes.append("Um backtest isolado não valida a estratégia: use Validar (walk-forward e Monte Carlo).")
+    if m.get("position_sizing") == "fixed_lots":
+        notes.append("Simulação com lote fixo e saída por sinal oposto. Se houver posição no fim da janela, a avaliação final é marcada como fim dos dados.")
+    else:
+        notes.append("Um backtest isolado não valida a estratégia: use Validar (walk-forward e Monte Carlo).")
     trades = result.trades_frame()
     equity = result.equity
     step = max(1, len(equity) // 1500)                       # curva reduzida para a tela; as métricas usam a inteira

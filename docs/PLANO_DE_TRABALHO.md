@@ -1,5 +1,13 @@
 # Plano de trabalho detalhado
 
+**F1 · Continuidade do Super ATR.** O Plus e o Extração validam o
+histórico M1 contra a última abertura vista pelo terminal. O monitor
+registra como ao vivo somente o cruzamento confirmado na passagem
+observada para o minuto seguinte. Testes de API e serviço cobrem
+reconexão, leitura incompleta e histórico atrasado. O aceite em
+feed com cruzamentos nas duas direções permanece na
+[fila de retomada](../CONTINUAR_AQUI.md#mt5-plus--fila-de-retomada).
+
 ## T20.30-HOST1-DRIVE — correção CI de 08/11/2026
 
 Owner **Recursos/Dados**. CI anterior da PR302 (`9d55fb5`, run `42400089570`): testes Ubuntu e Windows falharam por ambiente/launcher e nome SQLite incompatível com Windows; PostgreSQL, lint e instaladores passaram. O corretivo prepara `.venv` e configuração no job de testes, usa o launcher oficial de cada plataforma e um nome SQLite portátil com conferência do conteúdo. No Linux, as duas regressões diretamente alteradas passaram em 08/11; a regressão anterior de sete módulos (`104 passed`), ShellCheck e doctor offline permanece como evidência histórica. O CI do commit corretivo e o transporte de parâmetros pelo `cmd.exe` dependem de execução no Windows CI; não inferir aceite. Preservar os demais WIPs e pins. Próxima PR após estabilização: múltiplas contas com identidade/cofre isolados e escolha explícita, somente com fixtures sintéticas.

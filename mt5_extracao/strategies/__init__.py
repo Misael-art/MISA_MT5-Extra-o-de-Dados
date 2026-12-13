@@ -17,9 +17,12 @@ from .stoch_ema9 import StochEma9
 from .vwap_bands import VwapBands
 from .madrid import Madrid
 from .ha_hilo import HaHiLo
+from .super_atr_cross import SuperAtrCross
 
 REGISTRY = {cls.key: cls for cls in (EmaAtrTrend, DonchianTurtle, BollingerRsiReversion,
                                      OpeningRangeBreakout, PullbackMomentum, Squeeze, S09Reference, StochEma9, VwapBands, Madrid, HaHiLo)}
+# Robôs que requerem mais de um timeframe têm um contrato de entrada próprio.
+BACKTEST_REGISTRY = {**REGISTRY, SuperAtrCross.key: SuperAtrCross}
 
 # Práticas a evitar no início (exibidas na CLI, no relatório e na documentação)
 AVOID = (
@@ -33,9 +36,9 @@ AVOID = (
 
 def get_strategy(key: str, **params) -> Strategy:
     try:
-        cls = REGISTRY[key.strip().lower()]
+        cls = BACKTEST_REGISTRY[key.strip().lower()]
     except KeyError:
-        raise ValueError(f"Estratégia desconhecida: '{key}'. Disponíveis: {', '.join(REGISTRY)}") from None
+        raise ValueError(f"Estratégia desconhecida: '{key}'. Disponíveis: {', '.join(BACKTEST_REGISTRY)}") from None
     return cls(**params)
 
 
@@ -45,6 +48,8 @@ def parse_keys(text: str):
         return list(REGISTRY)
     keys = [k.strip().lower() for k in text.split(",") if k.strip()]
     for k in keys:
+        if k in BACKTEST_REGISTRY and k not in REGISTRY:
+            raise ValueError(f"Use Backtests para {k}; este robô exige dois timeframes e lote fixo.")
         get_strategy(k)
     return keys
 
