@@ -46,17 +46,29 @@ def test_projection_groups_by_position_and_counts_costs():
     assert {r["magic"]: r["origin"] for r in data["ranking"]} == {5: "automático", 0: "manual"}
 
 
-def test_win_rate_keeps_the_current_contract_over_total():
-    # 4 ganhos, 4 perdas e 2 zeros dão 40% (contrato atual, D16 pendente), nunca 50%.
+def test_win_rates_use_distinct_denominators():
+    # Quatro ganhos, quatro perdas e dois zeros dão 40% no total e 50% nas decididas.
     values = [10, 10, 10, 10, -5, -5, -5, -5, 0, 0]
     deals = []
     for i, value in enumerate(values):
         deals += [deal(100 + 2 * i, i + 1, 0, 0, time=1719400000 + i * 60),
                   deal(101 + 2 * i, i + 1, 1, 1, profit=value, time=1719400030 + i * 60)]
-    summary = projection.performance(projection.operations(deals))["summary"]
-    assert summary["win_rate"] == pytest.approx(0.4)
-    assert (summary["wins"], summary["losses"], summary["zeros"]) == (4, 4, 2)
-    assert summary["small_sample"] is True
+    operations = projection.operations(deals)
+    performance = projection.performance(operations)
+    for summary in (performance["summary"], performance["ranking"][0],
+                    projection.calendar_day(operations, "2024-06-26")["summary"]):
+        assert summary["win_rate"] == pytest.approx(0.4)
+        assert summary["win_rate_decided"] == pytest.approx(0.5)
+        assert summary["metric_version"] == 2
+        assert (summary["wins"], summary["losses"], summary["zeros"]) == (4, 4, 2)
+        assert summary["small_sample"] is True
+
+
+@pytest.mark.parametrize(("values", "expected_rate"), [([], None), ([0, 0], None), ([0, -5], 0.0), ([0, 1e-12], 1.0)])
+def test_win_rate_decided_distinguishes_zero_and_missing_denominator(values, expected_rate):
+    assert stats.metrics(values)["win_rate_decided"] == expected_rate
+    if not values:
+        assert projection.performance([])["summary"]["win_rate_decided"] is None
 
 
 def test_netting_reversal_is_marked_and_calendar_uses_server_exit_date():
