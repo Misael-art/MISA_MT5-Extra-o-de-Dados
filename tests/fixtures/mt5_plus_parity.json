@@ -8527,8 +8527,8 @@
    "service": "api.incremental.IncrementalJobs → historical_extractor.HistoricalExtractor.cancel_extraction",
    "route": "GET /api/data/incremental; DELETE /api/activity/jobs/extracao/{job_id}",
    "mt5_plus_now": "Dados › Histórico de barras do MT5 › Cancelar extração; Atividade › Fila de trabalhos",
-   "e2e": "Launcher no Brave visível com Fake-Demo e SQLite isolado. EURUSD M1: 15 barras iniciais, quatro do bloco em curso e zero na retomada. API confirmou cancelamento idempotente. Teste: test_cancel_extraction_preserves_inflight_block_and_can_resume.",
-   "notes": "Cancelamento validado para uma série de barras. Seleção múltipla e equivalência das demais modalidades legadas pendentes."
+   "e2e": "Launcher no Brave visível com Fake-Demo e SQLite isolado. EURUSD M1: 15 barras iniciais, quatro do bloco em curso e zero na retomada. API confirmou cancelamento idempotente. Teste: test_cancel_extraction_preserves_inflight_block_and_can_resume. Teste da API com três ativos cancelou o lote, gravou o bloco em curso e retomou somente as séries restantes.",
+   "notes": "Cancelamento de uma série e do lote validado. O botão legado também fecha o diálogo ocioso. Falta percorrer todos os modos de escrita legados."
   },
   {
    "id": "tk:ui_manager:extract_historical_data:lambda→cancel_detection:Cancelar Detecção",
@@ -8575,8 +8575,8 @@
    "service": "api.incremental.IncrementalJobs → historical_extractor.HistoricalExtractor.extract_data",
    "route": "POST /api/data/incremental",
    "mt5_plus_now": "Dados › Histórico de barras do MT5 › Período definido › Extrair período",
-   "e2e": "Launcher em navegador visível com Fake-Demo e SQLite isolado. EURUSD M1 em 27/06/2024: 540 barras novas e 15 de outro dia preservadas. Repetição com zero duplicações e recorte do domingo sem barras.",
-   "notes": "Uma série nativa por trabalho. Seleção múltipla, detecção do histórico mais antigo e opções de escrita legadas pendentes."
+   "e2e": "Launcher em navegador visível com Fake-Demo e SQLite isolado. EURUSD M1 em 27/06/2024: 540 barras novas e 15 de outro dia preservadas. Repetição com zero duplicações e recorte do domingo sem barras. Em navegador visível, EURUSD, GBPUSD e USDJPY M15 gravaram 36 barras cada em um lote.",
+   "notes": "Seleção de vários ativos e período disponível. Detecção do histórico mais antigo e opções legadas de indicadores e sobrescrita pendentes."
   },
   {
    "id": "tk:ui_manager:extract_historical_data:update_extraction_logic:Atualizar até agora",
@@ -8591,8 +8591,8 @@
    "service": "api.incremental.IncrementalJobs → historical_extractor.HistoricalExtractor.update_symbols",
    "route": "POST /api/data/incremental",
    "mt5_plus_now": "Dados › Histórico de barras do MT5 › Atualizar até agora › Atualizar série",
-   "e2e": "Testes test_data_extraction_first_load_then_incremental_for_selected_series e test_cancel_extraction_preserves_inflight_block_and_can_resume.",
-   "notes": "Uma série por trabalho. Equivalência de seleção múltipla e das variantes legadas pendente."
+   "e2e": "Testes test_data_extraction_first_load_then_incremental_for_selected_series e test_cancel_extraction_preserves_inflight_block_and_can_resume. A API confirmou a atualização de três ativos com recortes individuais na última barra fechada.",
+   "notes": "Seleção múltipla com o mesmo timeframe. A opção legada de calcular indicadores durante a gravação permanece pendente."
   },
   {
    "id": "tk:ui_manager:open_shortcuts_dialog:create:Criar atalhos",

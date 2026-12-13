@@ -1,5 +1,11 @@
 # Plano de trabalho detalhado
 
+**F9 · Seleção de vários ativos em Dados.** Um trabalho pode extrair
+várias séries do mesmo timeframe. Cada ativo mantém seu corte de barras
+fechadas e seu resultado. O extrator usa uma série por vez. Cancelar
+deixa o bloco que já está em leitura terminar e impede o início dos
+ativos restantes. A fila da Atividade controla o lote inteiro.
+
 **F9 · Histórico por período em Dados.** O Plus extrai uma série
 nativa entre duas datas escolhidas no relógio do servidor e aplica
 o limite da última barra fechada. A seleção manual usa a mesma

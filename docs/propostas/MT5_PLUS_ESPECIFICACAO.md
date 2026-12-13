@@ -3223,9 +3223,10 @@ base de tempo comprovados. Os demais consumidores de dados mantêm seus contrato
 **Extração por período (13/12/2026).** Dados aceita datas de
 início e fim inclusivas no relógio do servidor. A extração usa os
 blocos, origem e cancelamento do extrator canônico, com corte na
-última barra fechada. O aceite em navegador visível verificou uma
-série nativa. Seleção múltipla e modalidades legadas permanecem
-na matriz.
+última barra fechada de cada ativo. O lote aceita vários ativos do
+mesmo timeframe e apresenta o resultado de cada série. A fila cancela
+o lote e encerra o bloco em curso antes de sair. As demais modalidades
+legadas permanecem na matriz.
 
 
 Em **Dados → Histórico de barras do MT5**, selecione o símbolo nativo e o timeframe. O Plus usa o

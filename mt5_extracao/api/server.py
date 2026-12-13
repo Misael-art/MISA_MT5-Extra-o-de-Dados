@@ -941,11 +941,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     async def data_incremental_start(request: Request):
         try:
             body = await _body(request) if await request.body() else {}
-            symbol, tf, period = validate_series(body)
-            job = await run_in_threadpool(incremental.submit, ctx, symbol, tf, period)
+            symbols, tf, period = validate_series(body)
+            job = await run_in_threadpool(incremental.submit, ctx, symbols, tf, period)
         except studies_mod.StudyError as error:
             return _study_error(error)
-        ctx.events.add("extração", f"Extração de {symbol} {tf.name} solicitada.")
+        selection = symbols[0] if len(symbols) == 1 else f"{len(symbols)} ativos"
+        ctx.events.add("extração", f"Extração de {selection} {tf.name} solicitada.")
         return JSONResponse(job, status_code=202)
 
     def _forget_base_extras():

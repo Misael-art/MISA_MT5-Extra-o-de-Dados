@@ -17,6 +17,7 @@ export function render(main) {
   const seriesNames = h("datalist", { id: "mt5p-extraction-symbols" });
   const extractionSymbol = h("input", { "aria-label": "Símbolo para extração", value: "EURUSD",
     maxlength: 64, list: seriesNames.id, required: true });
+  const extraSymbols = h("div");
   const extractionTimeframe = h("select", { "aria-label": "Timeframe para extração", required: true });
   const rangeStart = h("input", { type: "date", "aria-label": "Data inicial no servidor" });
   const rangeEnd = h("input", { type: "date", "aria-label": "Data final no servidor" });
@@ -25,6 +26,7 @@ export function render(main) {
   const extractionMode = h("select", { "aria-label": "Modo de extração", onchange: showRange },
     h("option", { value: "update" }, "Atualizar até agora"), h("option", { value: "history" }, "Período definido"));
   const incrementalStatus = h("p", { class: "hint", role: "status" });
+  const perSeriesResults = h("div");
   const incrementalButton = h("button", { class: "primary", type: "submit", disabled: true }, "Atualizar série");
   const cancelExtractionButton = h("button", { type: "button", disabled: true, onclick: cancelExtraction }, "Cancelar extração");
   const seriesChart = h("button", { type: "button", disabled: true, onclick: () => openChart(extractionSeries()) }, "Abrir gráfico da série");
@@ -37,10 +39,11 @@ export function render(main) {
       h("p", { class: "hint muted" }, "Use o símbolo exato do MT5. A primeira carga usa uma janela conforme o timeframe. Atualizações acrescentam barras fechadas e retomam blocos pendentes. ",
         h("a", { href: "#/configuracoes" }, "Configurações do terminal")),
       h("form", { class: "toolbar", onsubmit: startIncremental },
-        h("label", {}, "Símbolo ", extractionSymbol), seriesNames,
+        h("label", {}, "Símbolo ", extractionSymbol), seriesNames, extraSymbols,
+        h("button", { type: "button", onclick: () => addExtractionSymbol().focus() }, "Adicionar ativo"),
         h("label", {}, "Timeframe ", extractionTimeframe), h("label", {}, "Modo ", extractionMode), rangeControls,
         incrementalButton, cancelExtractionButton, seriesChart, seriesStudy),
-      incrementalStatus),
+      incrementalStatus, perSeriesResults),
     h("div", { class: "toolbar" }, filter, h("button", { onclick: () => load(true) }, "Atualizar lista"),
       h("button", { onclick: () => { for (const r of visible()) checked.add(r.key); draw(); } }, "☑ Selecionar todos"),
       h("button", { onclick: () => { checked.clear(); draw(); } }, "☐ Desmarcar todos"), count, h("span", { class: "spacer" }), startButton),
@@ -143,10 +146,25 @@ export function render(main) {
     return { symbol: extractionSymbol.value.trim(), timeframe_name: extractionTimeframe.value };
   }
 
+  function addExtractionSymbol(value = "") {
+    const input = h("input", { "aria-label": "Símbolo adicional para extração", value, maxlength: 64,
+      list: seriesNames.id, required: true });
+    const row = h("div", {}, h("label", {}, "Símbolo ", input),
+      h("button", { type: "button", "aria-label": "Remover ativo adicional", onclick: () => {
+        row.remove();
+        syncSeriesActions();
+        extractionSymbol.focus();
+      } }, "Remover"));
+    extraSymbols.append(row);
+    syncSeriesActions();
+    return input;
+  }
+
   function syncSeriesActions() {
     const { symbol, timeframe_name } = extractionSeries();
     const saved = items.some((row) => row.symbol === symbol && row.timeframe_name === timeframe_name && row.rows > 0);
-    seriesChart.disabled = seriesStudy.disabled = !saved;
+    seriesChart.disabled = seriesStudy.disabled = !saved || extraSymbols.childElementCount > 0;
+    showRange();
   }
   extractionSymbol.addEventListener("input", syncSeriesActions);
   extractionTimeframe.addEventListener("change", syncSeriesActions);
@@ -155,7 +173,8 @@ export function render(main) {
     const custom = extractionMode.value === "history";
     rangeControls.hidden = !custom;
     rangeStart.required = rangeEnd.required = custom;
-    incrementalButton.textContent = custom ? "Extrair período" : "Atualizar série";
+    const incrementalLabel = extraSymbols.childElementCount ? "Atualizar ativos" : "Atualizar série";
+    incrementalButton.textContent = custom ? "Extrair período" : incrementalLabel;
   }
 
   function showIncremental(job, refresh) {
@@ -165,18 +184,36 @@ export function render(main) {
     const running = job?.state === "executando";
     incrementalButton.disabled = running;
     cancelExtractionButton.disabled = !running || job.cancel_requested || cancellationInFlight;
+    clear(perSeriesResults);
     if (!job) { incrementalStatus.textContent = ""; return; }
+    const symbols = job.request.symbols;
     const period = job.request.period;
     const scope = period ? ` · ${fmt.isoDate(period.start)} a ${fmt.isoDate(period.end)}` : "";
-    const series = `${job.request.symbol} ${job.request.timeframe}${scope}`;
+    const selection = symbols ? `${symbols.length} ativos` : job.request.symbol;
+    const series = `${selection} ${job.request.timeframe}${scope}`;
     if (running) {
-      incrementalStatus.textContent = `${job.stage} · ${series} · ${job.source.server}`;
+      const progress = symbols ? ` · ${job.current} de ${job.total} processados` : "";
+      incrementalStatus.textContent = `${job.stage} · ${series} · ${job.source.server}${progress}`;
       incrementalTimer = setTimeout(() => readIncremental(true), 650);
       return;
     }
     const label = job.mode === "history" ? "Extração" : job.mode === "initial" ? "Primeira carga" : "Atualização";
     const state = job.state === "concluido" ? "concluída" : job.state === "cancelado" ? "cancelada" : "com falha";
     const outcome = `${label} ${state}`;
+    if (symbols) {
+      const outcomes = { concluido: "Concluída", erro: "Falhou", cancelado: "Cancelada", nao_iniciada: "Não iniciada" };
+      incrementalStatus.textContent = `${outcome} · ${series} · ${job.source.server}${job.error ? ` · ${job.error.message}` : ""}`;
+      clear(perSeriesResults, table([
+        { label: "Ativo", value: (row) => row.symbol },
+        { label: "Estado", value: (row) => outcomes[row.state] },
+        { label: "Barras novas", value: (row) => fmt.int(row.result?.rows_added), num: true },
+        { label: "Barras na base", value: (row) => fmt.int(row.result?.rows), num: true },
+        { label: "Limite da leitura no servidor", value: (row) => fmt.dateTime(row.result?.period_through ?? row.result?.closed_through) },
+        { label: "Detalhes", value: (row) => row.error?.message ?? (row.result?.period_has_bars === false ? "Período sem barras" : "") },
+      ], job.result.series));
+      if (refresh) load(true, false);
+      return;
+    }
     const result = job.result;
     const written = result ? ` · ${fmt.int(result.rows_added)} novas · ${fmt.int(result.rows)} na base` : "";
     const last = result?.last ? ` · última ${result.last.replace("T", " ")} (hora do servidor)` : "";
@@ -193,7 +230,10 @@ export function render(main) {
       if (!extractionTimeframe.options.length) {
         clear(extractionTimeframe, timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
         if (job?.request) {
-          extractionSymbol.value = job.request.symbol;
+          const [first, ...rest] = job.request.symbols ?? [job.request.symbol];
+          extractionSymbol.value = first;
+          clear(extraSymbols);
+          rest.forEach(addExtractionSymbol);
           extractionTimeframe.value = job.request.timeframe;
           if (job.request.period) {
             extractionMode.value = "history";
@@ -240,7 +280,9 @@ export function render(main) {
     incrementalButton.disabled = true;
     incrementalStatus.textContent = "Conferindo a conexão e a série gravada…";
     try {
-      const payload = { symbol, timeframe: timeframe_name };
+      const additional = [...extraSymbols.querySelectorAll("input")].map((input) => input.value.trim());
+      const payload = additional.length ? { symbols: [symbol, ...additional], timeframe: timeframe_name }
+        : { symbol, timeframe: timeframe_name };
       if (extractionMode.value === "history") payload.period = { start: rangeStart.value, end: rangeEnd.value };
       showIncremental(await api("/api/data/incremental", { method: "POST", body: payload }), true);
     } catch (error) {
