@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 def validate_series(body):
     if body == {}:  # chamada do piloto, antes de haver seleção de série
-        return "EURUSD", Timeframe.M1
+        return "EURUSD", Timeframe.M1, None
     if not isinstance(body, dict):
         raise StudyError("parametro_invalido", "Informe o símbolo e o timeframe da série.", 422)
     symbol, timeframe = body.get("symbol"), body.get("timeframe")
@@ -27,7 +27,18 @@ def validate_series(body):
         raise StudyError("simbolo_invalido", "Informe o símbolo como aparece no MT5.", 422)
     if not isinstance(timeframe, str) or timeframe not in Timeframe.__members__:
         raise StudyError("timeframe_invalido", "Selecione um timeframe nativo do MT5.", 422)
-    return symbol.strip(), Timeframe[timeframe]
+    period = None
+    if "period" in body:
+        dates = body["period"]
+        try:
+            start_raw, end_raw = dates["start"], dates["end"]
+            start, end = dt.date.fromisoformat(start_raw), dt.date.fromisoformat(end_raw)
+            if (start.isoformat(), end.isoformat()) != (start_raw, end_raw) or not dt.date(1970, 1, 1) <= start <= end:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise StudyError("periodo_invalido", "Informe o início e o fim em AAAA-MM-DD, em ordem, a partir de 1970.", 422) from None
+        period = (start, end)
+    return symbol.strip(), Timeframe[timeframe], period
 
 
 class _History:
@@ -53,6 +64,7 @@ class _History:
         if self.gateway.account_identity() != self.account:
             self.problem = "O terminal desconectou ou mudou de conta ou servidor durante a extração."
             return None
+        end_dt = min(end_dt, self.cutoff)
         data = self.gateway.rates_between(symbol, timeframe, start_dt, end_dt)
         if self.gateway.account_identity() != self.account:
             self.problem = "O terminal desconectou ou mudou de conta ou servidor durante a leitura."
@@ -97,7 +109,7 @@ class IncrementalJobs:
                 job["stage"] = "Cancelamento solicitado. O bloco em leitura pode terminar e ser gravado."
             return job.copy()
 
-    def submit(self, ctx, symbol, tf):
+    def submit(self, ctx, symbol, tf, period=None):
         with self._lock:
             if self._extractor is not None:
                 raise StudyError("extracao_em_andamento", "Já existe uma extração do MT5 em andamento.", 409)
@@ -120,6 +132,13 @@ class IncrementalJobs:
             if gateway.account_identity() != account or bars is None or len(bars) == 0:
                 raise StudyError("corte_indisponivel", "Não foi possível confirmar a última barra fechada no terminal.", 409)
             cutoff = dt.datetime.fromtimestamp(int(bars[0]["time"]), dt.timezone.utc).replace(tzinfo=None)
+            period_start = period_end = None
+            if period:
+                period_start = dt.datetime.combine(period[0], dt.time.min)
+                period_end = min(dt.datetime.combine(period[1], dt.time(23, 59, 59)), cutoff)
+                if period_start > period_end:
+                    raise StudyError("periodo_sem_barras_fechadas",
+                                     "O período começa depois da última barra fechada do terminal.", 409)
             table = db.get_table_name_for_symbol(symbol, tf.label)
             anchor = db.get_last_timestamp(table)
             if anchor is not None and cutoff < anchor:
@@ -131,19 +150,30 @@ class IncrementalJobs:
             extractor = services.create_extractor(ctx.config, history, db, IndicatorCalculator())
             extractor.external_source = None
             job_id = uuid.uuid4().hex
-            job = {"job_id": job_id, "request": {"symbol": symbol, "timeframe": tf.name}, "state": "executando",
-                   "mode": "initial" if anchor is None else "incremental",
+            request = {"symbol": symbol, "timeframe": tf.name}
+            mode = "initial" if anchor is None else "incremental"
+            if period:
+                request["period"] = {"start": period[0].isoformat(), "end": period[1].isoformat()}
+                mode = "history"
+            job = {"job_id": job_id, "request": request, "state": "executando", "mode": mode,
                    "created": time.monotonic(), "stage": "Lendo as barras fechadas do MT5", "current": 0, "total": 1,
                    "source": history.data_source(), "cancel_requested": False, "error": None, "result": None}
             self._jobs[job_id] = job
             self._extractor = extractor
             try:
-                extractor.update_symbols(
-                    [symbol], tf.mt5, tf.label, include_indicators=False, max_workers=1, now=cutoff,
-                    default_days=max(14, (90 * tf.minutes + 1439) // 1440),
-                    finished_callback=lambda ok, failed, canceled: self._finish(
-                        ctx, db, table, job, history, before, ok, canceled),
-                )
+                def finished(ok, _failed, canceled):
+                    self._finish(ctx, db, table, job, history, before, ok, canceled, period_end)
+
+                if period_start is None:
+                    extractor.update_symbols([symbol], tf.mt5, tf.label, include_indicators=False, max_workers=1,
+                                             now=cutoff, default_days=max(14, (90 * tf.minutes + 1439) // 1440),
+                                             finished_callback=finished)
+                else:
+                    # O extrator percorre enquanto início < fim. Uma barra no próprio início também é válida.
+                    extraction_end = period_end if period_end > period_start else period_end + dt.timedelta(seconds=1)
+                    extractor.extract_data([symbol], tf.mt5, tf.label, period_start, extraction_end,
+                                           include_indicators=False, overwrite=False, max_workers=1,
+                                           finished_callback=finished)
             except Exception:
                 self._extractor = None
                 del self._jobs[job_id]
@@ -152,7 +182,7 @@ class IncrementalJobs:
                 del self._jobs[next(iter(self._jobs))]
             return job.copy()
 
-    def _finish(self, ctx, db, table, job, history, before, ok, canceled):
+    def _finish(self, ctx, db, table, job, history, before, ok, canceled, period_end=None):
         result = None
         error = None
         try:
@@ -163,8 +193,15 @@ class IncrementalJobs:
             result = {"rows_added": int(after["total_registros"]) - int(before["total_registros"]),
                       "rows": int(after["total_registros"]), "previous_last": history.anchor.isoformat() if history.anchor else None,
                       "last": last.isoformat() if last else None, "closed_through": history.cutoff.isoformat(), "clock": "servidor"}
-            if not canceled and (not ok or last is None or last < history.cutoff):
-                error = history.problem or "A base não confirmou todos os blocos. Repita a atualização e confira a qualidade da série."
+            if period_end is not None:
+                start = dt.date.fromisoformat(job["request"]["period"]["start"])
+                tf = Timeframe[job["request"]["timeframe"]]
+                found = db.load_ohlcv(job["request"]["symbol"], tf.label,
+                                      start=dt.datetime.combine(start, dt.time.min), end=period_end, limit=1)
+                result.update(period_through=period_end.isoformat(), period_has_bars=not found.empty)
+            needs_cutoff = period_end is None or period_end == history.cutoff
+            if not canceled and (not ok or (needs_cutoff and (last is None or last < history.cutoff))):
+                error = history.problem or "A base não confirmou todos os blocos. Repita a extração e confira a qualidade da série."
         except Exception:
             log.exception("Não foi possível conferir a atualização incremental")
             error = "Não foi possível conferir a série depois da extração."

@@ -941,8 +941,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     async def data_incremental_start(request: Request):
         try:
             body = await _body(request) if await request.body() else {}
-            symbol, tf = validate_series(body)
-            job = await run_in_threadpool(incremental.submit, ctx, symbol, tf)
+            symbol, tf, period = validate_series(body)
+            job = await run_in_threadpool(incremental.submit, ctx, symbol, tf, period)
         except studies_mod.StudyError as error:
             return _study_error(error)
         ctx.events.add("extração", f"Extração de {symbol} {tf.name} solicitada.")
