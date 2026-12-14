@@ -22,6 +22,15 @@ export function accountPicker(onChange) {
   return select;
 }
 
+export function syncEvidence(sync) {
+  if (!sync) return h("p", { class: "hint" }, "Esta base ainda não tem recibo de sincronização para a conta.");
+  const receipt = `Última leitura registrada em ${fmt.dateTime(sync.observed_at_utc)} UTC`;
+  const state = sync.state === "parcial" ? ` · ${fmt.int(sync.incomplete_count)} posição(ões) incompleta(s)` : "";
+  const window = `Janela solicitada de ${fmt.dateTime(sync.window.from)} a ${fmt.dateTime(sync.window.to)}`;
+  return h("p", { class: sync.state === "parcial" ? "hint warn" : "hint" },
+    `${receipt} · ${fmt.int(sync.read)} deals recebidos${state}. ${window}.`);
+}
+
 export function syncButton(after) {
   const button = h("button", {
     title: "Lê o histórico de deals do terminal conectado e grava os fatos que faltam em _mt5p_account_deals (aditivo, idempotente).",
@@ -179,6 +188,7 @@ function accountTab(root, { store }) {
 
     clear(body,
       seal,
+      syncEvidence(data.last_sync),
       h("p", { class: "hint muted" }, data.scope),
       h("div", { class: "grid cards section" },
         metric("Resultado líquido", fmt.signed(s.net),

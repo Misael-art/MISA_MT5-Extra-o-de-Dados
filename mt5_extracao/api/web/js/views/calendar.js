@@ -4,7 +4,7 @@ import { chartOptions, resultChartFrame, themeChart } from "../chart_frame.js";
 // O dia aberto mostra o resultado por robô e por ativo, a curva do dia e as operações. Os números vêm de
 // collector.projection (calendar e calendar_day); a tela só desenha. Nada aqui envia, altera ou cancela ordens.
 import { api, card, clear, cssVar, errorBox, fmt, h, metric, table, viewHeader } from "../core.js";
-import { accountPicker, duration, magicLabel, multiPicker, syncButton } from "./performance.js";
+import { accountPicker, duration, magicLabel, multiPicker, syncButton, syncEvidence } from "./performance.js";
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 const DOW = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"];
@@ -98,6 +98,7 @@ export function render(main) {
         h("span", {}, `relógio: ${data.clock.basis}`), h("span", { class: "warn" }, data.clock.note),
         data.excluded.incompleta ? h("span", { class: "bad" }, `${data.excluded.incompleta} incompleta(s) fora`) : null,
         data.excluded.aberta ? h("span", {}, `${data.excluded.aberta} aberta(s) fora`) : null),
+      syncEvidence(data.last_sync),
       h("div", { class: "toolbar section" }, modeSwitch, ...nav, h("span", { class: "spacer" }),
         h("button", { "aria-label": "Ano anterior", onclick: () => { year -= 1; draw(); } }, `◀ ${year - 1}`),
         h("button", { "aria-label": "Próximo ano", onclick: () => { year += 1; draw(); } }, `${year + 1} ▶`)),

@@ -47,4 +47,6 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
                                                        "n": day["n"] if day else 0},
                   "drawdown_current_money": data["summary"].get("drawdown_current_money", 0.0),
                   "broker_utc_offset": offset}})
+    if facts.get("last_sync") is not None:
+        data["last_sync"] = facts["last_sync"]
     return data

@@ -38,6 +38,11 @@ def test_feature_query_sql_pages_match_python_lexical_order(pg):
     check_lexical_pages(pg)
 
 
+def test_deals_and_receipt_share_postgresql_transaction(pg):
+    from tests.test_mt5_plus_account_facts import check_deals_and_receipt_transaction
+    check_deals_and_receipt_transaction(pg.engine)
+
+
 @pytest.fixture(autouse=True)
 def no_sleep(monkeypatch):
     monkeypatch.setattr(he_module.time, "sleep", lambda s: None)
