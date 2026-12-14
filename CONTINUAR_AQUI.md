@@ -114,6 +114,12 @@ e da conta. Em conflito, a tela atualiza a proposta para uma nova decisão.
   os tickets do lote são lidos. Reler a janela inteira passou de 0,12 s
   para 1,8 s, porque agora o conteúdo é comparado; 100 mil divergências
   numa leitura levam 12,6 s. Pico de 687 MiB.
+- **Sincronizar histórico da conta** usa uma janela de sete dias quando
+  a fonte tem um recibo recente do intervalo integral. A primeira
+  sincronização, a primeira após sete dias e **Reconciliação integral**
+  consultam todo o intervalo. As janelas de negócios e ordens têm
+  recibos próprios. A API conserva a leitura integral para chamadas
+  sem `mode` e informa as janelas efetivamente usadas.
 - Próximo aceite: conferir uma correção real de comissão ou swap com o
   relatório da DEMO e a virada de dia do servidor (E14-CALC-01).
 

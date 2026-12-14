@@ -718,6 +718,56 @@ def test_order_history_pages_without_gaps_or_repeats(make_client):
     assert other.status_code == 409
 
 
+def test_recent_sync_limits_both_sources_and_rechecks_old_deals_after_a_week(make_client):
+    import datetime as dt
+    from mt5_extracao.collector import account_facts
+
+    now = dt.datetime.now(dt.timezone.utc)
+    old_time = int((now - dt.timedelta(days=40)).timestamp())
+
+    class WindowedFake(OrderHistoryFake):
+        exit_commission = -1
+
+        def history_deals_get(self, date_from, date_to):
+            start = int(date_from.replace(tzinfo=dt.timezone.utc).timestamp())
+            if old_time < start:
+                return ()
+            entry, exit_ = super().history_deals_get(date_from, date_to)
+            return (types.SimpleNamespace(**{**vars(entry), "time": old_time, "time_msc": old_time * 1000}),
+                    types.SimpleNamespace(**{**vars(exit_), "time": old_time + 60, "time_msc": (old_time + 60) * 1000,
+                                             "commission": self.exit_commission}))
+
+    fake = WindowedFake()
+    fake.order_result = None
+    client = authed(*make_client(backend=fake))
+    request = {"days": 90, "include_orders": True, "mode": "recente"}
+    first = client.post("/api/facts/sync", json=request).json()
+    assert first["ok"] and first["added"] == 2 and first["window"]["days"] == 90
+    assert first["orders"]["state"] == "indisponivel"
+    fake.order_result = "default"
+    restart_orders = client.post("/api/facts/sync", json=request).json()
+    assert restart_orders["window"]["days"] == 7 and restart_orders["added"] == 0
+    assert restart_orders["orders"]["window"]["days"] == 90 and restart_orders["orders"]["added"] == 1
+
+    fake.exit_commission = -3
+    repeat = client.post("/api/facts/sync", json=request).json()
+    assert repeat["window"]["days"] == repeat["orders"]["window"]["days"] == 7
+    assert repeat["added"] == repeat["revisions"]["financial"] == 0
+    db = client.app.app.state.ctx.db
+    with db.engine.begin() as connection:
+        for table in (account_facts.syncs, account_facts.order_syncs):
+            connection.execute(table.update().where(table.c.days == 90).values(
+                observed_at_utc=(now - dt.timedelta(days=8)).isoformat()))
+    weekly = client.post("/api/facts/sync", json=request).json()
+    assert weekly["window"]["days"] == weekly["orders"]["window"]["days"] == 90
+    assert weekly["added"] == 0 and weekly["revisions"]["pending_total"] == 1
+    assert [account["deals"] for account in _stored(client)] == [2]
+
+    full = client.post("/api/facts/sync", json={**request, "mode": "integral"}).json()
+    assert full["window"]["days"] == full["orders"]["window"]["days"] == 90
+    assert full["revisions"]["known"] == 1 and full["revisions"]["pending_total"] == 1
+
+
 def test_sync_refuses_to_write_when_the_account_changes_or_is_unknown(make_client):
     fake = SwitchingFake()
     client = authed(*make_client(backend=fake))
@@ -928,7 +978,7 @@ def test_stale_deal_confirmation_refreshes_all_projections(make_client):
 
 
 @pytest.mark.parametrize("body", [{"days": "abc"}, {"days": 0}, {"days": 99999}, {"days": True}, {"days": 1.5},
-                                  {"include_orders": "true"}, [1, 2]])
+                                  {"include_orders": "true"}, {"mode": "outro"}, [1, 2]])
 def test_sync_validates_its_parameters(make_client, body):
     client = authed(*make_client(backend=SwitchingFake()))
     response = client.post("/api/facts/sync", json=body)
