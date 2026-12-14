@@ -1,5 +1,16 @@
 # Plano de trabalho detalhado
 
+**F3/F4 · Correções de deals já gravados (E14-CALC-01).** Um ticket
+conhecido que chega diferente não é mais ignorado. Retransmissão idêntica
+não altera nada, metadado fica registrado e correção financeira fica
+pendente, fora dos totais, até uma decisão com motivo em Performance.
+O fato original é preservado. A decisão exige a versão da comparação
+exibida e registra seu contexto na mesma transação. Conteúdo substituído
+que o terminal volta a informar sem precedência comprovada abre outro
+ciclo de decisão. Os casos A/B/C e retorno a A → reaparição de B estão
+nos testes de serviço, API e PostgreSQL. Falta conferir uma correção de
+fonte real com o relatório da DEMO e a virada de dia do servidor.
+
 **F3/F4 · Recibo de sincronização de deals.** Uma leitura com
 identidade confirmada grava a janela solicitada, o horário de
 observação UTC e as contagens na mesma transação dos deals.

@@ -40,6 +40,8 @@ def calendar(facts: dict, magic: str = "", symbol: str = "", origin: str = "", g
                  "magics": sorted({o["magic"] for o in ops}), "symbols": sorted({o["symbol"] for o in ops if o["symbol"]})})
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]
+    if facts.get("revisions") is not None:
+        data["fact_revisions"] = facts["revisions"]
     return data
 
 
@@ -55,4 +57,6 @@ def day(facts: dict, date: str, magic: str = "", symbol: str = "", origin: str =
     data.update({"account": facts["account"], "filters": _filters(magic, symbol, origin, grouping)})
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]
+    if facts.get("revisions") is not None:
+        data["fact_revisions"] = facts["revisions"]
     return data

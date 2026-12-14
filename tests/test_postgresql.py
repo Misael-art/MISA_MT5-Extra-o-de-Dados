@@ -43,6 +43,26 @@ def test_deals_and_receipt_share_postgresql_transaction(pg):
     check_deals_and_receipt_transaction(pg.engine)
 
 
+def test_deal_financial_correction_waits_for_decision_in_postgresql(pg):
+    from tests.test_mt5_plus_account_facts import check_financial_correction_flow
+    check_financial_correction_flow(pg.engine)
+
+
+def test_stale_deal_confirmation_is_refused_in_postgresql(pg):
+    from tests.test_mt5_plus_account_facts import check_confirmation_uses_the_current_financial_revision
+    check_confirmation_uses_the_current_financial_revision(pg.engine)
+
+
+def test_superseded_financial_content_can_recur_in_postgresql(pg):
+    from tests.test_mt5_plus_account_facts import check_superseded_content_starts_a_new_decision_cycle
+    check_superseded_content_starts_a_new_decision_cycle(pg.engine)
+
+
+def test_different_revisions_share_the_postgresql_decision_lock(pg):
+    from tests.test_mt5_plus_account_facts import check_concurrent_decisions_for_different_revisions
+    check_concurrent_decisions_for_different_revisions(pg.engine, pg.engine)
+
+
 @pytest.fixture(autouse=True)
 def no_sleep(monkeypatch):
     monkeypatch.setattr(he_module.time, "sleep", lambda s: None)

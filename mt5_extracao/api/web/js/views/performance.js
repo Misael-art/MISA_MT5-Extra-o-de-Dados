@@ -31,6 +31,115 @@ export function syncEvidence(sync) {
     `${receipt} · ${fmt.int(sync.read)} deals recebidos${state}. ${window}.`);
 }
 
+// Correções de deals já gravados (account_facts): retransmissão idêntica não aparece; metadado fica no histórico;
+// correção financeira pendente tira a operação dos totais até uma decisão com motivo (aplicar, rejeitar, reabrir).
+const REVISION_STATES = { pendente: "pendente", aplicada: "aplicada", rejeitada: "rejeitada", substituida: "substituída", registrada: "metadado registrado" };
+const DECISION_LABELS = { aplicar: "Aplicar correção", rejeitar: "Manter vigente", reabrir: "Reabrir" };
+const FIELD_LABELS = { profit: "Lucro bruto", commission: "Comissão", fee: "Taxa", swap: "Swap", price: "Preço",
+  time: "Horário", time_msc: "Horário (ms)", volume: "Volume", position_id: "Posição", magic: "Magic",
+  order_ticket: "Ordem", symbol: "Ativo", type: "Tipo", entry: "Entrada/saída" };
+const fieldNumber = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 20, useGrouping: false });
+const fieldValue = (v) => v == null ? "ausente" : typeof v === "number" ? fieldNumber.format(v)
+  : typeof v === "object" ? JSON.stringify(v) : String(v);
+const fieldsText = (fields) => fields.map((f) => `${FIELD_LABELS[f.field] || f.field}: ${fieldValue(f.current)} → ${fieldValue(f.observed)}`).join(" · ");
+
+function impactText(label, { current, proposed }) {
+  const value = (part, key) => part?.[key] == null ? "indisponível" : fmt.num(part[key]);
+  return h("p", {}, `${label} · ${[["Lucro bruto", "gross"], ["Custos", "costs"], ["Líquido", "net"]]
+    .map(([name, key]) => `${name} ${value(current, key)} → ${value(proposed, key)}`).join(" · ")}`);
+}
+
+export function revisionNotice(revs) {
+  if (!revs || !revs.pending) return null;
+  return h("div", { class: "notice bad", role: "status" },
+    `${fmt.int(revs.pending)} correção(ões) financeira(s) de deals já gravados aguardam decisão. As operações afetadas estão fora dos totais, do ranking e do Calendário: o total não está conciliado.`);
+}
+
+function decisionDialog(revision, decision) {
+  return new Promise((resolve) => {
+    const reason = h("textarea", { rows: 3, maxlength: 500, "aria-label": "Motivo da decisão", placeholder: "Ex.: conferido no relatório do MT5 de 14/12" });
+    const alreadyCurrent = decision === "aplicar" && !revision.fields.length;
+    const ok = h("button", { class: "primary", value: "ok", disabled: true, onclick: () => dialog.close("ok") }, DECISION_LABELS[decision]);
+    reason.addEventListener("input", () => { ok.disabled = alreadyCurrent || reason.value.trim().length < 3; });
+    const dialog = h("dialog", { "aria-label": `${DECISION_LABELS[decision]} na revisão ${revision.id}` },
+      h("p", {}, `Conta ${revision.login} · ${revision.server} · deal ${revision.ticket}`),
+      h("p", {}, `Origem ${revision.source} · recebida ${fmt.dateTime(revision.received_at)} UTC`),
+      revision.sync_observed_at ? h("p", {}, `Leitura do terminal em ${fmt.dateTime(revision.sync_observed_at)} UTC`) : null,
+      revision.fields.length ? h("ul", {}, revision.fields.map((field) => h("li", {}, fieldsText([field]))))
+        : h("p", {}, alreadyCurrent ? "A observação coincide com o valor vigente. Use Manter vigente."
+          : "A observação coincide com o valor vigente."),
+      h("p", { class: "hint" }, "Estimativa do vigente para a proposta aplicada. Os totais afetados por pendências continuam suspensos."),
+      impactText("Deal", revision.deal_impact),
+      revision.impact.map((impact) => impactText(`Posição ${impact.position_id}`, impact)),
+      h("p", { class: "hint" }, decision === "aplicar" ? "O valor observado passa a valer em todas as projeções; o fato original continua guardado."
+        : decision === "rejeitar" ? "O valor vigente continua valendo; a observação fica no histórico." : "A revisão volta a pendente e a operação sai dos totais até nova decisão."),
+      h("label", { class: "revision-reason" }, "Motivo (obrigatório)", reason),
+      h("div", { class: "toolbar" }, ok, h("button", { value: "cancel", onclick: () => dialog.close("cancel") }, "Cancelar")));
+    dialog.addEventListener("close", () => { dialog.remove(); resolve(dialog.returnValue === "ok" ? reason.value.trim() : null); });
+    document.body.append(dialog);
+    dialog.showModal();
+    reason.focus();
+  });
+}
+
+export function revisionsSection(revs, account, after) {
+  if (!revs || !(revs.pending || revs.applied || revs.rejected || revs.superseded || revs.metadata)) return null;
+  const historyBox = h("div");
+  let deciding = false;
+  async function decide(revision, decision, button) {
+    if (deciding) return;
+    deciding = true;
+    button.disabled = true;
+    const path = `/api/facts/revisions/${revision.id}`;
+    try {
+      const params = new URLSearchParams({ login: account.login, server: account.server, decision });
+      const preview = await api(`${path}?${params}`);
+      if (!section.isConnected) return;
+      const reason = await decisionDialog(preview, decision);
+      if (reason === null || !section.isConnected) return;
+      const result = await api(`${path}/resolve`, { method: "POST", body: {
+        login: account.login, server: account.server, decision, reason, expected_version: preview.version,
+      } });
+      toast(result.message);
+      if (section.isConnected) after?.();
+    } catch (error) {
+      toast(error.message, "bad");
+      if (section.isConnected && [409, 428].includes(error.status)) after?.();
+    } finally {
+      deciding = false;
+      button.disabled = false;
+    }
+  }
+  const actions = (r) => h("span", { class: "toolbar" }, (r.state === "pendente" ? ["aplicar", "rejeitar"] : ["aplicada", "rejeitada", "substituida"].includes(r.state) ? ["reabrir"] : [])
+    .map((d) => h("button", { onclick: (event) => decide(r, d, event.currentTarget) }, DECISION_LABELS[d])));
+  const columns = (withActions) => [
+    { label: "Deal", value: (r) => String(r.ticket) }, { label: "Posição", value: (r) => String(r.position_id ?? "—") },
+    { label: "Tipo", value: (r) => r.kind }, { label: "Estado", value: (r) => REVISION_STATES[r.state] || r.state },
+    { label: "Comparação da proposta", wrap: true, value: (r) => {
+      const decided = r.state !== "pendente" && r.history.findLast((entry) => entry.fields);
+      return fieldsText(decided ? decided.fields : r.fields) || "Coincide com o vigente";
+    } },
+    { label: "Origem", value: (r) => r.source }, { label: "Recebida (UTC)", value: (r) => fmt.dateTime(r.received_at) },
+    { label: "Vista", num: true, value: (r) => `${fmt.int(r.seen_count)}×` },
+    { label: "Decisões", wrap: true, value: (r) => r.history.map((x) => `${fmt.dateTime(x.at)} ${x.decision} (${x.actor}): ${x.reason}`).join(" · ") || "—" },
+    ...(withActions ? [{ label: "Decidir", value: actions }] : [])];
+  async function loadHistory() {
+    const params = new URLSearchParams({ login: account.login, server: account.server });
+    try {
+      const data = await api(`/api/facts/revisions?${params}`);
+      clear(historyBox, table(columns(true), data.revisions, { maxHeight: "22rem" }));
+    } catch (error) { clear(historyBox, errorBox(error)); }
+  }
+  const counts = [revs.pending ? `${revs.pending} pendente(s)` : null, revs.applied ? `${revs.applied} aplicada(s)` : null, revs.rejected ? `${revs.rejected} rejeitada(s)` : null,
+    revs.superseded ? `${revs.superseded} substituída(s)` : null, revs.metadata ? `${revs.metadata} de metadado` : null].filter(Boolean).join(" · ");
+  const section = h("section", { class: "card section", "aria-label": "Correções de deals" },
+    h("h2", {}, "Correções de deals já gravados"),
+    h("p", { class: "hint" }, `${counts}. A última chegada nunca substitui o fato sozinha: o original fica guardado e cada decisão exige motivo.`),
+    revs.pending ? table(columns(true), revs.pending_items) : null,
+    h("div", { class: "toolbar" }, h("button", { onclick: loadHistory }, "Ver histórico de revisões")), historyBox);
+  return section;
+}
+
 export function syncButton(after) {
   const button = h("button", {
     title: "Lê o histórico de deals do terminal conectado e grava os fatos que faltam em _mt5p_account_deals (aditivo, idempotente).",
@@ -38,7 +147,7 @@ export function syncButton(after) {
       button.disabled = true;
       try {
         const result = await api("/api/facts/sync", { method: "POST", body: { days: 3650 } });
-        toast(result.message, !result.ok ? "bad" : result.state === "parcial" ? "warn" : "");
+        toast(result.message, !result.ok ? "bad" : result.state === "parcial" || result.revisions?.financial ? "warn" : "");
         if (after) after();
       } catch (error) { toast(error.message, "bad"); }
       button.disabled = false;
@@ -146,7 +255,8 @@ function accountTab(root, { store }) {
       h("span", {}, `recorte: ${filters}`), h("span", {}, "custos incluídos (comissão, taxa, swap)"), h("span", {}, `métricas v${s.metric_version ?? "?"}`),
       s.small_sample ? h("span", { class: "warn" }, `amostra insuficiente (< ${s.min_trades})`) : null,
       data.reversals ? h("span", { class: "warn" }, `${data.reversals} reversão(ões) completa(s) em netting: uma operação com duas pernas`) : null,
-      data.incomplete_count ? h("span", { class: "bad" }, `${data.incomplete_count} operação(ões) incompleta(s) fora dos totais, do ranking, das sequências e do Calendário`) : null);
+      data.incomplete_count ? h("span", { class: "bad" }, `${data.incomplete_count} operação(ões) incompleta(s) fora dos totais, do ranking, das sequências e do Calendário`) : null,
+      data.fact_revisions?.pending ? h("span", { class: "bad" }, `${data.fact_revisions.pending} correção(ões) de deal pendente(s): total não conciliado`) : null);
     const reasonCounts = Object.entries(data.incomplete_reasons || {}).map(([code, n]) => `${code}: ${n}`).join(" · ");
     const robotCard = (label, r) => metric(label, r ? r.label : "—", r ? `${fmt.signed(r.net)} em ${r.n} operações` : "precisa de dois ou mais magics no recorte", r ? fmt.signClass(r.net) : "");
 
@@ -189,6 +299,7 @@ function accountTab(root, { store }) {
     clear(body,
       seal,
       syncEvidence(data.last_sync),
+      revisionNotice(data.fact_revisions),
       h("p", { class: "hint muted" }, data.scope),
       h("div", { class: "grid cards section" },
         metric("Resultado líquido", fmt.signed(s.net),
@@ -217,6 +328,7 @@ function accountTab(root, { store }) {
         { label: "Magics", value: (r) => r.magics.join(", ") },
         { label: "Motivo", wrap: true, value: (r) => r.reasons.map((x) => x.message).join("; ") },
         { label: "Deals", value: (r) => r.deals.join(", ") }], data.incomplete)) : null,
+      revisionsSection(data.fact_revisions, data.account, () => load()),
       operationsSection(data),
       h("div", { class: "grid two section" },
         soonCard("Curva intradiária de 1 s e cartões ao vivo", "Patrimônio segundo a segundo (consolidada × por robô), ordens pendentes e atualização ≤ 1 s dependem do coletor residente (MP-PERF-01/04).", "F3/F4"),

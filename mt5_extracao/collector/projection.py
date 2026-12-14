@@ -18,6 +18,10 @@ As fórmulas de acerto, fator de lucro, payoff e expectativa são as de `trade_a
 - resultado líquido = Σ (lucro + swap + comissão + taxa) dos deals, com os sinais que o MT5 gravou. Campo ausente
   nunca vale zero: torna a operação incompleta;
 - deals de uma posição com magics (origens) distintos não são atribuídos a nenhum deles: incompleta;
+- deal com correção financeira recebida e ainda sem decisão (``pending_revisions`` de
+  ``account_facts.load_deals``) torna a operação incompleta (``fato_em_revisao``): o total afetado não é
+  certificado enquanto houver dúvida. Deal com revisão aplicada entra com o valor vigente e é listado em
+  ``revised_deals``;
 - dia do calendário = data do ``time`` do deal de saída como o MT5 entrega. Pela convenção do projeto
   (`robots.layout.server_offset_hours`) esse relógio é o do servidor da corretora escrito como se fosse UTC;
   isso não foi conferido num terminal real nesta entrega e a sessão do instrumento (dossiê) não é usada;
@@ -48,6 +52,7 @@ REASONS = {
     "custo_ausente": "custo ausente em deal",
     "origens_distintas": "deals da mesma posição com magics distintos: sem atribuição a uma origem",
     "simbolos_distintos": "deals da mesma posição com símbolos distintos",
+    "fato_em_revisao": "correção de deal recebida do terminal aguardando decisão: total não certificado",
 }
 
 
@@ -118,7 +123,18 @@ def _walk(items):
 
 
 def operations(deals) -> list:
-    trade = [d for d in deals if d.get("type") in TRADE_TYPES and d.get("position_id") not in (None, 0)]
+    pending_by_position = {}
+    trade = []
+    for deal in deals:
+        is_trade = deal.get("type") in TRADE_TYPES and deal.get("position_id") not in (None, 0)
+        if is_trade:
+            trade.append(deal)
+        if deal.get("pending_revisions"):
+            positions = set(deal.get("pending_positions", ()))
+            if is_trade:
+                positions.add(deal["position_id"])
+            for position in positions:
+                pending_by_position.setdefault(int(position), set()).add(str(deal["ticket"]))
     groups = OrderedDict()
     for deal in sorted(trade, key=_order_key):
         groups.setdefault(int(deal["position_id"]), []).append(deal)
@@ -138,6 +154,9 @@ def operations(deals) -> list:
             add("simbolos_distintos")
         if open_net and reversal and not reasons:
             add("reversao_com_saldo_aberto")
+        pending = sorted(pending_by_position.get(position_id, ()))
+        if pending:
+            add("fato_em_revisao", "deal " + ", ".join(pending))
         status = INCOMPLETE if reasons else (OPEN if open_net else CLOSED)
         valid = not any(r["code"] in ("lucro_ausente", "custo_ausente") for r in reasons)
         amounts = {name: sum(_f(d.get(name)) or 0.0 for d in items) if valid else None
@@ -160,13 +179,14 @@ def operations(deals) -> list:
             "realized": (amounts["profit"] + costs) if valid else None,
             "status": status, "reasons": reasons, "reversal": reversal, "legs": legs, "pnl_valid": valid,
             "duration_s": (int(last.get("time") or 0) - int(first.get("time") or 0)) if closed else None,
-            "deals": [int(d["ticket"]) for d in items]})
+            "deals": [int(d["ticket"]) for d in items],
+            "revised_deals": [int(d["ticket"]) for d in items if d.get("revision")]})
     return out
 
 
 def cash_flows(deals) -> list:
     return [{"ticket": d.get("ticket"), "time": d.get("time"), "kind": CASH_TYPES.get(d.get("type"), str(d.get("type"))),
-             "amount": _f(d.get("profit")), "comment": d.get("comment")}
+             "amount": None if d.get("pending_revisions") else _f(d.get("profit")), "comment": d.get("comment")}
             for d in deals if d.get("type") in CASH_TYPES]
 
 

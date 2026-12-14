@@ -340,3 +340,5 @@ tr:has(.angular-event-row-actions [aria-current="true"]) { background: var(--sel
 .angular-direction--1 { color: #b63056; }
 :root[data-theme="dark"] .angular-direction-1 { color: #2dd4bf; }
 :root[data-theme="dark"] .angular-direction--1 { color: #fb7185; }
+.revision-reason { display: grid; gap: 6px; margin: 8px 0; }
+.revision-reason textarea { width: min(32rem, 100%); box-sizing: border-box; }
