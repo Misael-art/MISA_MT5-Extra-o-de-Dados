@@ -123,7 +123,18 @@ def _walk(items):
 
 
 def operations(deals) -> list:
-    trade = [d for d in deals if d.get("type") in TRADE_TYPES and d.get("position_id") not in (None, 0)]
+    pending_by_position = {}
+    trade = []
+    for deal in deals:
+        is_trade = deal.get("type") in TRADE_TYPES and deal.get("position_id") not in (None, 0)
+        if is_trade:
+            trade.append(deal)
+        if deal.get("pending_revisions"):
+            positions = set(deal.get("pending_positions", ()))
+            if is_trade:
+                positions.add(deal["position_id"])
+            for position in positions:
+                pending_by_position.setdefault(int(position), set()).add(str(deal["ticket"]))
     groups = OrderedDict()
     for deal in sorted(trade, key=_order_key):
         groups.setdefault(int(deal["position_id"]), []).append(deal)
@@ -143,7 +154,7 @@ def operations(deals) -> list:
             add("simbolos_distintos")
         if open_net and reversal and not reasons:
             add("reversao_com_saldo_aberto")
-        pending = [str(d["ticket"]) for d in items if d.get("pending_revisions")]
+        pending = sorted(pending_by_position.get(position_id, ()))
         if pending:
             add("fato_em_revisao", "deal " + ", ".join(pending))
         status = INCOMPLETE if reasons else (OPEN if open_net else CLOSED)
@@ -175,7 +186,7 @@ def operations(deals) -> list:
 
 def cash_flows(deals) -> list:
     return [{"ticket": d.get("ticket"), "time": d.get("time"), "kind": CASH_TYPES.get(d.get("type"), str(d.get("type"))),
-             "amount": _f(d.get("profit")), "comment": d.get("comment")}
+             "amount": None if d.get("pending_revisions") else _f(d.get("profit")), "comment": d.get("comment")}
             for d in deals if d.get("type") in CASH_TYPES]
 
 

@@ -58,8 +58,11 @@ gravados exige motivo: aplicar (o valor observado passa a valer em todas
 as projeções), rejeitar (mantém o vigente) ou reabrir. O fato original
 continua em `_mt5p_account_deals`; observações e decisões ficam em
 `_mt5p_account_deal_revisions` e `_mt5p_account_deal_resolutions`.
-API: `GET /api/facts/revisions` e
-`POST /api/facts/revisions/{id}/resolve` com login e servidor da conta.
+API: `GET /api/facts/revisions` lista as propostas.
+`GET /api/facts/revisions/{id}` recebe login, servidor e decisão e
+retorna o impacto estimado contra o vigente e a versão da confirmação.
+`POST /api/facts/revisions/{id}/resolve` exige essa versão, além do motivo
+e da conta. Em conflito, a tela atualiza a proposta para uma nova decisão.
 
 - Caso da avaliação: líquido 8, repetição sem duplicar, comissão de saída
   −3 pendente e líquido 6 só após aplicar. Testes de metadado, isolamento
@@ -67,6 +70,18 @@ API: `GET /api/facts/revisions` e
   lote, retificação tardia com reinício, rollback do recibo e decisões
   concorrentes em `tests/test_mt5_plus_account_facts.py`; o fluxo também
   roda em `tests/test_postgresql.py` (CI).
+- A base vigente e o impacto são conferidos na transação que registra a
+  decisão. O ensaio A/B/C conserva o líquido suspenso quando B foi exibida
+  antes de C. Reabrir B depois de C exibe lucro 16 → 10 e líquido estimado
+  12 → 6. Quando um conteúdo substituído reaparece e o terminal não
+  comprova sua precedência, abre-se outro ciclo de decisão para o ticket.
+  A projeção suspende a origem e o destino quando muda a posição.
+  A trilha conserva os ciclos e o contexto de cada decisão.
+- Retomada do #499, responsável App F3/F4. Repita os testes de fatos,
+  API e PostgreSQL para a revisão publicada. Depois confirme o diálogo em
+  duas sessões sobre um SQLite de QA e observe Performance e Calendário
+  após recarga. Ordens históricas depende desta revisão e parte de
+  `7189187ccd5d`, com prova de paginação e indisponibilidade do terminal.
 - Medição com 100 mil deals (SQLite em disco): lotes incrementais de 10 e
   510 deals passaram de cerca de 0,10 s para 0,007 s e 0,016 s, porque só
   os tickets do lote são lidos. Reler a janela inteira passou de 0,12 s

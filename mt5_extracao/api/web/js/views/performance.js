@@ -35,8 +35,19 @@ export function syncEvidence(sync) {
 // correção financeira pendente tira a operação dos totais até uma decisão com motivo (aplicar, rejeitar, reabrir).
 const REVISION_STATES = { pendente: "pendente", aplicada: "aplicada", rejeitada: "rejeitada", substituida: "substituída", registrada: "metadado registrado" };
 const DECISION_LABELS = { aplicar: "Aplicar correção", rejeitar: "Manter vigente", reabrir: "Reabrir" };
-const fieldValue = (v) => (v === null || v === undefined ? "ausente" : typeof v === "number" ? fmt.num(v, 5).replace(/,?0+$/, "").replace(/,$/, "") : String(v));
-const fieldsText = (fields) => fields.map((f) => `${f.field}: ${fieldValue(f.current)} → ${fieldValue(f.observed)}`).join("; ");
+const FIELD_LABELS = { profit: "Lucro bruto", commission: "Comissão", fee: "Taxa", swap: "Swap", price: "Preço",
+  time: "Horário", time_msc: "Horário (ms)", volume: "Volume", position_id: "Posição", magic: "Magic",
+  order_ticket: "Ordem", symbol: "Ativo", type: "Tipo", entry: "Entrada/saída" };
+const fieldNumber = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 20, useGrouping: false });
+const fieldValue = (v) => v == null ? "ausente" : typeof v === "number" ? fieldNumber.format(v)
+  : typeof v === "object" ? JSON.stringify(v) : String(v);
+const fieldsText = (fields) => fields.map((f) => `${FIELD_LABELS[f.field] || f.field}: ${fieldValue(f.current)} → ${fieldValue(f.observed)}`).join(" · ");
+
+function impactText(label, { current, proposed }) {
+  const value = (part, key) => part?.[key] == null ? "indisponível" : fmt.num(part[key]);
+  return h("p", {}, `${label} · ${[["Lucro bruto", "gross"], ["Custos", "costs"], ["Líquido", "net"]]
+    .map(([name, key]) => `${name} ${value(current, key)} → ${value(proposed, key)}`).join(" · ")}`);
+}
 
 export function revisionNotice(revs) {
   if (!revs || !revs.pending) return null;
@@ -47,10 +58,19 @@ export function revisionNotice(revs) {
 function decisionDialog(revision, decision) {
   return new Promise((resolve) => {
     const reason = h("textarea", { rows: 3, maxlength: 500, "aria-label": "Motivo da decisão", placeholder: "Ex.: conferido no relatório do MT5 de 14/12" });
+    const alreadyCurrent = decision === "aplicar" && !revision.fields.length;
     const ok = h("button", { class: "primary", value: "ok", disabled: true, onclick: () => dialog.close("ok") }, DECISION_LABELS[decision]);
-    reason.addEventListener("input", () => { ok.disabled = reason.value.trim().length < 3; });
+    reason.addEventListener("input", () => { ok.disabled = alreadyCurrent || reason.value.trim().length < 3; });
     const dialog = h("dialog", { "aria-label": `${DECISION_LABELS[decision]} na revisão ${revision.id}` },
-      h("p", {}, `Deal ${revision.ticket} · posição ${revision.position_id ?? "—"}: ${fieldsText(revision.fields)}.`),
+      h("p", {}, `Conta ${revision.login} · ${revision.server} · deal ${revision.ticket}`),
+      h("p", {}, `Origem ${revision.source} · recebida ${fmt.dateTime(revision.received_at)} UTC`),
+      revision.sync_observed_at ? h("p", {}, `Leitura do terminal em ${fmt.dateTime(revision.sync_observed_at)} UTC`) : null,
+      revision.fields.length ? h("ul", {}, revision.fields.map((field) => h("li", {}, fieldsText([field]))))
+        : h("p", {}, alreadyCurrent ? "A observação coincide com o valor vigente. Use Manter vigente."
+          : "A observação coincide com o valor vigente."),
+      h("p", { class: "hint" }, "Estimativa do vigente para a proposta aplicada. Os totais afetados por pendências continuam suspensos."),
+      impactText("Deal", revision.deal_impact),
+      revision.impact.map((impact) => impactText(`Posição ${impact.position_id}`, impact)),
       h("p", { class: "hint" }, decision === "aplicar" ? "O valor observado passa a valer em todas as projeções; o fato original continua guardado."
         : decision === "rejeitar" ? "O valor vigente continua valendo; a observação fica no histórico." : "A revisão volta a pendente e a operação sai dos totais até nova decisão."),
       h("label", { class: "revision-reason" }, "Motivo (obrigatório)", reason),
@@ -65,21 +85,40 @@ function decisionDialog(revision, decision) {
 export function revisionsSection(revs, account, after) {
   if (!revs || !(revs.pending || revs.applied || revs.rejected || revs.superseded || revs.metadata)) return null;
   const historyBox = h("div");
-  async function decide(revision, decision) {
-    const reason = await decisionDialog(revision, decision);
-    if (reason === null) return;
+  let deciding = false;
+  async function decide(revision, decision, button) {
+    if (deciding) return;
+    deciding = true;
+    button.disabled = true;
+    const path = `/api/facts/revisions/${revision.id}`;
     try {
-      const result = await api(`/api/facts/revisions/${revision.id}/resolve`, { method: "POST", body: { login: account.login, server: account.server, decision, reason } });
+      const params = new URLSearchParams({ login: account.login, server: account.server, decision });
+      const preview = await api(`${path}?${params}`);
+      if (!section.isConnected) return;
+      const reason = await decisionDialog(preview, decision);
+      if (reason === null || !section.isConnected) return;
+      const result = await api(`${path}/resolve`, { method: "POST", body: {
+        login: account.login, server: account.server, decision, reason, expected_version: preview.version,
+      } });
       toast(result.message);
-      if (after) after();
-    } catch (error) { toast(error.message, "bad"); }
+      if (section.isConnected) after?.();
+    } catch (error) {
+      toast(error.message, "bad");
+      if (section.isConnected && [409, 428].includes(error.status)) after?.();
+    } finally {
+      deciding = false;
+      button.disabled = false;
+    }
   }
   const actions = (r) => h("span", { class: "toolbar" }, (r.state === "pendente" ? ["aplicar", "rejeitar"] : ["aplicada", "rejeitada", "substituida"].includes(r.state) ? ["reabrir"] : [])
-    .map((d) => h("button", { onclick: () => decide(r, d) }, DECISION_LABELS[d])));
+    .map((d) => h("button", { onclick: (event) => decide(r, d, event.currentTarget) }, DECISION_LABELS[d])));
   const columns = (withActions) => [
     { label: "Deal", value: (r) => String(r.ticket) }, { label: "Posição", value: (r) => String(r.position_id ?? "—") },
     { label: "Tipo", value: (r) => r.kind }, { label: "Estado", value: (r) => REVISION_STATES[r.state] || r.state },
-    { label: "Vigente → observado", wrap: true, value: (r) => fieldsText(r.fields) },
+    { label: "Comparação da proposta", wrap: true, value: (r) => {
+      const decided = r.state !== "pendente" && r.history.findLast((entry) => entry.fields);
+      return fieldsText(decided ? decided.fields : r.fields) || "Coincide com o vigente";
+    } },
     { label: "Origem", value: (r) => r.source }, { label: "Recebida (UTC)", value: (r) => fmt.dateTime(r.received_at) },
     { label: "Vista", num: true, value: (r) => `${fmt.int(r.seen_count)}×` },
     { label: "Decisões", wrap: true, value: (r) => r.history.map((x) => `${fmt.dateTime(x.at)} ${x.decision} (${x.actor}): ${x.reason}`).join(" · ") || "—" },
@@ -93,11 +132,12 @@ export function revisionsSection(revs, account, after) {
   }
   const counts = [revs.pending ? `${revs.pending} pendente(s)` : null, revs.applied ? `${revs.applied} aplicada(s)` : null, revs.rejected ? `${revs.rejected} rejeitada(s)` : null,
     revs.superseded ? `${revs.superseded} substituída(s)` : null, revs.metadata ? `${revs.metadata} de metadado` : null].filter(Boolean).join(" · ");
-  return h("section", { class: "card section", "aria-label": "Correções de deals" },
+  const section = h("section", { class: "card section", "aria-label": "Correções de deals" },
     h("h2", {}, "Correções de deals já gravados"),
     h("p", { class: "hint" }, `${counts}. A última chegada nunca substitui o fato sozinha: o original fica guardado e cada decisão exige motivo.`),
     revs.pending ? table(columns(true), revs.pending_items) : null,
     h("div", { class: "toolbar" }, h("button", { onclick: loadHistory }, "Ver histórico de revisões")), historyBox);
+  return section;
 }
 
 export function syncButton(after) {

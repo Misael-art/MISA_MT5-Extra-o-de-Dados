@@ -249,8 +249,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            return JSONResponse({"state": "parametro_invalido", "message": "Corpo JSON com login, server, decision e "
-                                                                          "reason."}, status_code=422)
+            return JSONResponse({"state": "parametro_invalido", "message": "Corpo JSON com login, server, decision, "
+                                                                          "reason e expected_version."}, status_code=422)
         login, server = body.get("login"), body.get("server")
         if (isinstance(login, bool) or not isinstance(login, int) or not 0 < login <= 2**63 - 1
                 or not isinstance(server, str) or not server.strip() or len(server) > 128):
@@ -260,14 +260,31 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return JSONResponse({"state": "falha", "message": ctx.db_error or "Base indisponível."}, status_code=503)
         try:
             revision = await run_in_threadpool(account_facts.resolve_revision, ctx.db.engine, revision_id, login,
-                                               server, body.get("decision"), body.get("reason"))
+                                               server, body.get("decision"), body.get("reason"),
+                                               expected_version=body.get("expected_version"))
         except account_facts.RevisionError as error:
-            status = {"revisao_inexistente": 404, "estado_incompativel": 409}.get(error.code, 422)
-            return JSONResponse({"state": error.code, "message": str(error)}, status_code=status)
+            return _revision_error(error)
         message = (f"Revisão {revision['id']} do deal {revision['ticket']} ({login}@{server}): "
                    f"{body['decision']} → {revision['state']}.")
         ctx.events.add("fatos da conta", message, "INFO")
         return {"ok": True, "revision": revision, "message": message}
+
+    @app.get("/api/facts/revisions/{revision_id}")
+    def fact_revision_preview(revision_id: int, login: int = Query(..., gt=0, le=2**63 - 1),
+                              server: str = Query(..., min_length=1, max_length=128),
+                              decision: str = Query(..., max_length=16)):
+        from mt5_extracao.collector import account_facts
+        if ctx.db is None:
+            return JSONResponse({"state": "falha", "message": ctx.db_error or "Base indisponível."}, status_code=503)
+        try:
+            return account_facts.preview_revision(ctx.db.engine, revision_id, login, server, decision)
+        except account_facts.RevisionError as error:
+            return _revision_error(error)
+
+    def _revision_error(error):
+        status = {"revisao_inexistente": 404, "estado_incompativel": 409, "versao_desatualizada": 409,
+                  "precondicao_ausente": 428}.get(error.code, 422)
+        return JSONResponse({"state": error.code, "message": str(error)}, status_code=status)
 
     @app.get("/api/performance")
     def performance(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
@@ -1990,13 +2007,11 @@ def _facts_for(ctx, login, server):
     if "error" in resolved:
         return resolved
     db, (login, server) = ctx.db, resolved["account"]
-    sync = account_facts.latest_sync(db.engine, login, server)
-    deals = account_facts.load_deals(db.engine, login, server)
-    if not deals and sync is None:
+    snapshot = account_facts.account_snapshot(db.engine, login, server)
+    if not snapshot["deals"] and snapshot["last_sync"] is None:
         return {"error": "Esta conta ainda não tem fatos gravados. Sincronize o histórico no terminal correspondente.",
                 "state": "historico_ausente", "available": False}
-    return {"account": {"login": login, "server": server}, "deals": deals, "last_sync": sync,
-            "revisions": account_facts.revision_summary(db.engine, login, server)}
+    return snapshot
 
 
 def _account_for(ctx, login, server):

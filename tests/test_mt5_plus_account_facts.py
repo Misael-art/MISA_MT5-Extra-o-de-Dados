@@ -235,6 +235,12 @@ def _net(engine, login=11, server="QA"):
     return op["status"], op["net"], [r["code"] for r in op["reasons"]]
 
 
+def _decision(engine, revision, decision, reason, *, login=11, server="QA"):
+    preview = account_facts.preview_revision(engine, revision["id"], login, server, decision)
+    return account_facts.resolve_revision(engine, revision["id"], login, server, decision, reason,
+                                          expected_version=preview["version"])
+
+
 def test_financial_correction_is_held_until_an_explicit_decision(tmp_path):
     check_financial_correction_flow(create_engine(f"sqlite:///{tmp_path / 'revisions.db'}"))
 
@@ -268,10 +274,12 @@ def check_financial_correction_flow(engine):
         account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "  ")
     assert refused.value.code == "parametro_invalido"
     with pytest.raises(account_facts.RevisionError) as other_account:
-        account_facts.resolve_revision(engine, revision["id"], 11, "Outro", "aplicar", "relatório conferido")
+        account_facts.preview_revision(engine, revision["id"], 11, "Outro", "aplicar")
     assert other_account.value.code == "revisao_inexistente"
 
-    applied = account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "relatório do MT5 conferido")
+    preview = account_facts.preview_revision(engine, revision["id"], 11, "QA", "aplicar")
+    applied = account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "relatório do MT5 conferido",
+                                             expected_version=preview["version"])
     assert applied["state"] == "aplicada" and applied["history"][0]["reason"] == "relatório do MT5 conferido"
     assert _net(engine) == ("fechada", 6.0, [])
     ops = projection.operations(account_facts.load_deals(engine, 11, "QA"))
@@ -280,11 +288,12 @@ def check_financial_correction_flow(engine):
     assert account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))["retransmitted"] == 2
 
     with pytest.raises(account_facts.RevisionError) as twice:
-        account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "de novo")
+        account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "de novo",
+                                       expected_version=preview["version"])
     assert twice.value.code == "estado_incompativel"
-    reopened = account_facts.resolve_revision(engine, revision["id"], 11, "QA", "reabrir", "relatório refeito")
+    reopened = _decision(engine, revision, "reabrir", "relatório refeito")
     assert reopened["state"] == "pendente" and _net(engine)[2] == ["fato_em_revisao"]
-    rejected = account_facts.resolve_revision(engine, revision["id"], 11, "QA", "rejeitar", "estorno não confirmado")
+    rejected = _decision(engine, revision, "rejeitar", "estorno não confirmado")
     assert rejected["state"] == "rejeitada" and _net(engine) == ("fechada", 8.0, [])
     assert [h["decision"] for h in rejected["history"]] == ["aplicar", "reabrir", "rejeitar"]
     assert account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))["known"] == 1
@@ -302,7 +311,7 @@ def test_metadata_change_is_recorded_without_touching_totals(tmp_path):
     assert _net(engine) == ("fechada", 8.0, [])
     assert account_facts.load_deals(engine, 11, "QA")[1]["comment"] == ""
     with pytest.raises(account_facts.RevisionError) as refused:
-        account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "não se aplica")
+        account_facts.preview_revision(engine, revision["id"], 11, "QA", "aplicar")
     assert refused.value.code == "estado_incompativel"
     assert account_facts.revision_summary(engine, 11, "QA")["metadata"] == 1
 
@@ -329,10 +338,10 @@ def test_reordered_and_divergent_observations_in_one_batch_stay_pending(tmp_path
     pending = account_facts.list_revisions(engine, 11, "QA", state="pendente")
     assert sorted((r["fields"][0]["observed"], r["seen_count"]) for r in pending) == [(-4.0, 1), (-3.0, 2)]
     minus3 = next(r for r in pending if r["fields"][0]["observed"] == -3.0)
-    account_facts.resolve_revision(engine, minus3["id"], 11, "QA", "aplicar", "conferido")
+    _decision(engine, minus3, "aplicar", "conferido")
     assert _net(engine)[2] == ["fato_em_revisao"]                  # −4 continua em dúvida
     minus4 = next(r for r in pending if r["fields"][0]["observed"] == -4.0)
-    account_facts.resolve_revision(engine, minus4["id"], 11, "QA", "aplicar", "estorno posterior")
+    _decision(engine, minus4, "aplicar", "estorno posterior")
     assert _net(engine) == ("fechada", 5.0, [])
     states = {r["id"]: r["state"] for r in account_facts.list_revisions(engine, 11, "QA")}
     assert states == {minus3["id"]: "substituida", minus4["id"]: "aplicada"}
@@ -356,7 +365,7 @@ def test_late_rectification_and_restart_keep_the_decision(tmp_path):
     ops = {o["position_id"]: o for o in projection.operations(account_facts.load_deals(reopened, 11, "QA"))}
     assert ops[1001]["status"] == "incompleta" and ops[1000]["net"] == pytest.approx(3.0)
     [revision] = account_facts.list_revisions(reopened, 11, "QA")
-    account_facts.resolve_revision(reopened, revision["id"], 11, "QA", "aplicar", "nota de corretagem")
+    _decision(reopened, revision, "aplicar", "nota de corretagem")
     reopened.dispose()
     again = create_engine(f"sqlite:///{path}")
     ops = {o["position_id"]: o for o in projection.operations(account_facts.load_deals(again, 11, "QA"))}
@@ -386,9 +395,12 @@ def test_concurrent_readers_see_a_consistent_state_and_decisions_are_exclusive(t
     account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))
     [revision] = account_facts.list_revisions(engine, 11, "QA")
 
+    preview = account_facts.preview_revision(engine, revision["id"], 11, "QA", "aplicar")
+
     def decide(_):
         try:
-            return account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "dois leitores")["state"]
+            return account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "dois leitores",
+                                                  expected_version=preview["version"])["state"]
         except account_facts.RevisionError as error:
             return error.code
 
@@ -419,3 +431,217 @@ def test_large_batches_are_read_in_chunks_by_ticket(tmp_path, monkeypatch):
     assert reads and all(len(p) <= 4 + 2 for p in reads)            # login, servidor e só os tickets do lote
     full = account_facts.ingest(engine, 11, "QA", rows)
     assert full["retransmitted"] == 1200
+
+
+def test_confirmation_uses_the_current_financial_revision(tmp_path):
+    check_confirmation_uses_the_current_financial_revision(create_engine(f"sqlite:///{tmp_path / 'stale.db'}"))
+
+
+def check_confirmation_uses_the_current_financial_revision(engine):
+    for changes in ({}, {"commission": -3}, {"commission": -3, "profit": 16}):
+        account_facts.ingest(engine, 11, "QA", _qa_pair(**changes))
+    newer, older = account_facts.list_revisions(engine, 11, "QA", state="pendente")
+
+    def preview(proposal):
+        return account_facts.preview_revision(engine, proposal["id"], 11, "QA", "aplicar")
+
+    def apply(proposal):
+        return account_facts.resolve_revision(engine, proposal["id"], 11, "QA", "aplicar", "QA conferido",
+                                              expected_version=proposal["version"])
+
+    before = preview(older)
+    assert before["fields"] == [{"field": "commission", "current": -1, "observed": -3}]
+    apply(preview(newer))
+    assert _net(engine) == ("incompleta", None, ["fato_em_revisao"])
+    with pytest.raises(account_facts.RevisionError, match="Recarregue") as stale:
+        apply(before)
+    assert stale.value.code == "versao_desatualizada"
+    latest = preview(older)
+    assert latest["fields"] == [{"field": "profit", "current": 16, "observed": 10}]
+    [impact] = latest["impact"]
+    assert impact["position_id"] == 5
+    assert (impact["current"]["net"], impact["proposed"]["net"]) == (12, 6)
+    assert latest["history"] == []
+    apply(latest)
+    rows = account_facts.load_deals(engine, 11, "QA", effective=False)
+    assert len(rows) == 2 and (rows[1]["profit"], rows[1]["commission"]) == (10, -1)
+    ops = projection.operations(account_facts.load_deals(engine, 11, "QA"))
+    perf = projection.performance(ops)
+    assert perf["summary"]["n"] == 1 and perf["summary"]["net"] == perf["ranking"][0]["net"] == 6
+    assert perf["curve"][-1]["value"] == projection.calendar(ops)["days"][0]["net"] == 6
+
+
+def test_superseded_content_starts_a_new_decision_cycle(tmp_path):
+    check_superseded_content_starts_a_new_decision_cycle(create_engine(f"sqlite:///{tmp_path / 'cycle.db'}"))
+
+
+def check_superseded_content_starts_a_new_decision_cycle(engine):
+    def apply_pending():
+        [pending] = account_facts.list_revisions(engine, 11, "QA", state="pendente")
+        return _decision(engine, pending, "aplicar", "QA conferido")
+
+    a, b = _qa_pair(), _qa_pair(commission=-3)
+    account_facts.ingest(engine, 11, "QA", a)
+    assert account_facts.ingest(engine, 11, "QA", b)["financial"] == 1
+    first_b = apply_pending()
+    assert account_facts.ingest(engine, 11, "QA", b)["retransmitted"] == 2
+    assert account_facts.ingest(engine, 11, "QA", a)["financial"] == 1
+    back_to_a = apply_pending()
+    assert _net(engine) == ("fechada", 8, [])
+
+    received = account_facts.ingest(engine, 11, "QA", b)
+    assert (received["financial"], received["known"]) == (1, 0)
+    assert _net(engine) == ("incompleta", None, ["fato_em_revisao"])
+    assert account_facts.ingest(engine, 11, "QA", b)["known"] == 1
+    second_b = apply_pending()
+    assert second_b["id"] != first_b["id"]
+    recorded = {r["id"]: r for r in account_facts.list_revisions(engine, 11, "QA")}
+    assert recorded[first_b["id"]]["state"] == recorded[back_to_a["id"]]["state"] == "substituida"
+    assert [h["decision"] for h in recorded[first_b["id"]]["history"]] == ["aplicar", "substituir"]
+    assert len(account_facts.load_deals(engine, 11, "QA")) == 2 and _net(engine) == ("fechada", 6, [])
+
+
+@pytest.mark.parametrize("change", [{"price": 30.000001}, {"time": 180}, {"volume": 0.5}, {"magic": 8}])
+def test_financial_field_changes_are_visible_to_preview(tmp_path, change):
+    engine = create_engine(f"sqlite:///{tmp_path / 'fields.db'}")
+    account_facts.ingest(engine, 11, "QA", _qa_pair())
+    account_facts.ingest(engine, 11, "QA", _qa_pair(**change))
+    [pending] = account_facts.list_revisions(engine, 11, "QA", state="pendente")
+    view = account_facts.preview_revision(engine, pending["id"], 11, "QA", "aplicar")
+    assert {f["field"]: f["observed"] for f in view["fields"]} == change
+    assert _net(engine)[2] == ["fato_em_revisao"]
+    _decision(engine, pending, "aplicar", "QA conferido")
+    assert all(account_facts.load_deals(engine, 11, "QA")[1][key] == value for key, value in change.items())
+
+
+def test_position_change_suspends_source_and_destination(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'groups.db'}")
+    first = _qa_pair()
+    second = [dict(d, ticket=d["ticket"] + 2, position_id=6) for d in first]
+    account_facts.ingest(engine, 11, "QA", first + second)
+    account_facts.ingest(engine, 11, "QA", _qa_pair(position_id=6))
+    [pending] = account_facts.list_revisions(engine, 11, "QA", state="pendente")
+    view = account_facts.preview_revision(engine, pending["id"], 11, "QA", "aplicar")
+    assert [g["position_id"] for g in view["impact"]] == [5, 6]
+    assert [g["current"]["net"] for g in view["impact"]] == [8, 8]
+    ops = projection.operations(account_facts.load_deals(engine, 11, "QA"))
+    assert {op["position_id"] for op in ops if op["status"] == "incompleta"} == {5, 6}
+    assert all("fato_em_revisao" in {r["code"] for r in op["reasons"]} for op in ops)
+    _decision(engine, pending, "rejeitar", "QA posição original confirmada")
+    assert projection.performance(projection.operations(account_facts.load_deals(engine, 11, "QA")))["summary"]["net"] == 16
+
+
+def test_version_survives_reload_and_invalidates_when_position_effect_changes(tmp_path):
+    path = tmp_path / "effect.db"
+    engine = create_engine(f"sqlite:///{path}")
+    entry, exit_ = _qa_pair()
+    account_facts.ingest(engine, 11, "QA", [exit_])
+    account_facts.ingest(engine, 11, "QA", [dict(exit_, commission=-3)])
+    [pending] = account_facts.list_revisions(engine, 11, "QA", state="pendente")
+    version = account_facts.preview_revision(engine, pending["id"], 11, "QA", "aplicar")["version"]
+    engine.dispose()
+    engine = create_engine(f"sqlite:///{path}")
+    assert version == account_facts.preview_revision(engine, pending["id"], 11, "QA", "aplicar")["version"]
+    account_facts.ingest(engine, 11, "QA", [entry])
+    with pytest.raises(account_facts.RevisionError) as stale:
+        account_facts.resolve_revision(engine, pending["id"], 11, "QA", "aplicar", "QA conferido",
+                                       expected_version=version)
+    assert stale.value.code == "versao_desatualizada"
+    assert account_facts.list_revisions(engine, 11, "QA")[0]["history"] == []
+    _decision(engine, pending, "aplicar", "QA após a chegada da entrada")
+    assert _net(engine) == ("fechada", 6, [])
+
+
+def test_reopening_does_not_make_an_old_confirmation_valid_again(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'reopen.db'}")
+    account_facts.ingest(engine, 11, "QA", _qa_pair())
+    account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))
+    [pending] = account_facts.list_revisions(engine, 11, "QA", state="pendente")
+    original = account_facts.preview_revision(engine, pending["id"], 11, "QA", "aplicar")
+    _decision(engine, pending, "rejeitar", "QA nota original")
+    _decision(engine, pending, "reabrir", "QA nova nota")
+    reopened = account_facts.preview_revision(engine, pending["id"], 11, "QA", "aplicar")
+    assert original["fields"] == reopened["fields"] and original["version"] != reopened["version"]
+    with pytest.raises(account_facts.RevisionError) as stale:
+        account_facts.resolve_revision(engine, pending["id"], 11, "QA", "aplicar", "QA nota original",
+                                       expected_version=original["version"])
+    assert stale.value.code == "versao_desatualizada"
+
+
+def test_concurrent_decisions_for_different_revisions_are_exclusive(tmp_path):
+    url = f"sqlite:///{tmp_path / 'competition.db'}"
+    first, second = create_engine(url), create_engine(url)
+    check_concurrent_decisions_for_different_revisions(first, second)
+
+
+def check_concurrent_decisions_for_different_revisions(first, second):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    for changes in ({}, {"commission": -3}, {"commission": -3, "profit": 16}):
+        account_facts.ingest(first, 11, "QA", _qa_pair(**changes))
+    proposals = [account_facts.preview_revision(first, r["id"], 11, "QA", "aplicar")
+                 for r in account_facts.list_revisions(first, 11, "QA", state="pendente")]
+    ready = Barrier(2)
+
+    def decide(engine, proposal):
+        ready.wait(timeout=5)
+        try:
+            return account_facts.resolve_revision(engine, proposal["id"], 11, "QA", "aplicar", "QA concorrência",
+                                                  expected_version=proposal["version"])["state"]
+        except account_facts.RevisionError as error:
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        children = [pool.submit(decide, engine, proposal) for engine, proposal in zip((first, second), proposals)]
+        assert sorted(child.result() for child in children) == ["aplicada", "versao_desatualizada"]
+    rows = {r["state"]: r for r in account_facts.list_revisions(first, 11, "QA")}
+    assert set(rows) == {"aplicada", "pendente"}
+    assert len(rows["aplicada"]["history"]) == 1 and not rows["pendente"]["history"]
+    assert _net(first) == ("incompleta", None, ["fato_em_revisao"])
+
+
+def test_decision_and_audit_rollback_together(tmp_path):
+    from sqlalchemy import event
+    engine = create_engine(f"sqlite:///{tmp_path / 'decision-rollback.db'}")
+    account_facts.ingest(engine, 11, "QA", _qa_pair())
+    account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))
+    [pending] = account_facts.list_revisions(engine, 11, "QA", state="pendente")
+    preview = account_facts.preview_revision(engine, pending["id"], 11, "QA", "aplicar")
+
+    def fail_context(connection, cursor, statement, parameters, context, executemany):
+        if statement.startswith(f"INSERT INTO {account_facts.decision_contexts.name}"):
+            raise RuntimeError("falha sintética no recibo da decisão")
+
+    event.listen(engine, "before_cursor_execute", fail_context)
+    try:
+        with pytest.raises(RuntimeError, match="falha sintética"):
+            account_facts.resolve_revision(engine, pending["id"], 11, "QA", "aplicar", "QA conferido",
+                                           expected_version=preview["version"])
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_context)
+    [retained] = account_facts.list_revisions(engine, 11, "QA")
+    assert retained["state"] == "pendente" and retained["history"] == []
+    assert _net(engine) == ("incompleta", None, ["fato_em_revisao"])
+    _decision(engine, pending, "aplicar", "QA nova tentativa")
+    assert _net(engine) == ("fechada", 6, [])
+
+
+def test_legacy_decision_history_stays_readable_and_rejection_is_respected(tmp_path):
+    from sqlalchemy import inspect
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    account_facts.ingest(engine, 11, "QA", _qa_pair())
+    account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))
+    [revision] = account_facts.list_revisions(engine, 11, "QA")
+    _decision(engine, revision, "rejeitar", "QA decisão anterior")
+    assert _net(engine) == ("fechada", 8, [])
+    # Reproduz a forma persistida antes de existir um contexto por decisão.
+    account_facts.decision_contexts.drop(engine)
+    assert account_facts.list_revisions(engine, 11, "QA")[0]["history"][0]["reason"] == "QA decisão anterior"
+    assert not inspect(engine).has_table(account_facts.decision_contexts.name)
+    assert account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))["known"] == 1
+    assert inspect(engine).has_table(account_facts.decision_contexts.name)
+    _decision(engine, revision, "reabrir", "QA nova nota")
+    applied = _decision(engine, revision, "aplicar", "QA nota conferida")
+    assert len(applied["history"]) == 3 and applied["history"][-1]["version"]
+    assert _net(engine) == ("fechada", 6, [])
