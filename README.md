@@ -152,6 +152,7 @@ Para mais detalhes técnicos e planos, consulte a documentação em `docs/`:
 
 - [Instalação automática](docs/instalacao.md)
 - [Estratégias, backtest e triagem de ativos](docs/estrategias.md)
+- [Do gráfico ao Expert — pesquisa de indicadores, antecipação de sinais e validação de estratégias](docs/pesquisa/METODOLOGIA_PESQUISA_ESTRATEGIAS.md)
 - Avisos do sistema (pop-up) a cada ação concluída: `[APP] notifications = true`; `mt5x robots monitor <robô> --watch`
 - Painel visual dos resultados por ativo, timeframe e robô: `mt5x panel --open` (veja [robôs](docs/robos.md))
 - MT5 oculto, sem ocupar a tela: `[MT5] hidden = true` (veja [instalação](docs/instalacao.md)); `mt5x mt5 status|show`

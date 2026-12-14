@@ -148,6 +148,17 @@ atalho com eventos elegíveis, Windows físico e PR/CI ainda exigem seus gates.
 Nenhuma imagem privada foi copiada. Próximo: seguir os LAB restantes e E14
 operacional após reconciliar a publicação da cadeia local.
 
+## Pesquisa de estratégias sob demanda · 13/12/2026
+
+Use a [metodologia do gráfico ao Expert](docs/pesquisa/METODOLOGIA_PESQUISA_ESTRATEGIAS.md)
+ao criar ou aprimorar métricas, padrões, estratégias e Experts. As revisões
+`7523216` (angulação), `57d07c0` (Plus) e `839c0d1` (Extração) são referências
+de pesquisa. No Linux, com séries sintéticas, conferimos a fórmula angular,
+a estabilidade ao retirar o futuro e a sequência compra → igualdade → inversão
+com níveis controlados no monitor. O próximo estudo deve comparar agir cedo,
+esperar e usar o aviso como filtro ou saída, com custos e janela inédita.
+Este registro não mede rentabilidade nem valida execução ao vivo.
+
 ## T13.4-P07 — consumidores de avaliações em revisão — 03/11/2026
 
 Branch local `codex/t134-p07-consumidores-m1` sobre P06; o SHA `e538521`
