@@ -2899,6 +2899,13 @@ elegível ficam ausentes. Um total apurado de zero aparece como valor monetário
 A janela solicitada e os deals recebidos registram a leitura observada. A cobertura
 do provedor, o frescor e a reconciliação com relatório DEMO seguem pendentes.
 
+**Recibo de sincronização (13/12/2026).** A leitura confirmada de deals
+registra a identidade da conta, a instância configurada, o instante observado
+em UTC e a janela pedida. O recibo e os deals entram juntos numa transação.
+Performance e Calendário recuperam o último recibo, inclusive quando a consulta
+retornou zero deals. A janela descreve a consulta ao terminal. A ingestão de
+ordens, a retenção do coletor e a cobertura do provedor continuam pendentes.
+
 #### 18.2.1ae Calendário: visão anual, agrupamento declarado e o dia por robô e ativo (09/12/2026)
 
 **Calendário** (§11.6, MP-CAL-01/02), em leitura sobre os fatos nativos gravados:

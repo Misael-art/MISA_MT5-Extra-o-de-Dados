@@ -1889,6 +1889,7 @@ def _sync_facts(ctx, days):
         now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
         date_from, date_to = now - _dt.timedelta(days=days), now + _dt.timedelta(days=1)
         read = ctx.gateway.deals(date_from, date_to)
+        observed_at = _dt.datetime.now(_dt.timezone.utc).isoformat()
         after = ctx.gateway.account_identity()
         window = {"from": date_from.isoformat(timespec="seconds"), "to": date_to.isoformat(timespec="seconds"),
                   "days": days}
@@ -1904,10 +1905,6 @@ def _sync_facts(ctx, days):
                     "message": ("A leitura do histórico falhou: " if read["state"] == "falha" else
                                 "O terminal não devolveu o histórico: ") + str(read["error"]) + ". Nada foi gravado."}
         rows = read["rows"]
-        if not rows:
-            return {**base, "ok": True, "state": "vazio", "read": 0,
-                    "message": f"Consulta saudável sem deals em {days} dia(s); nada a gravar."}
-        added = account_facts.ingest_deals(db.engine, before[0], before[1], rows)
         incomplete = [op for op in projection.operations(rows) if op["status"] == projection.INCOMPLETE]
         reasons = {}
         uncovered = []
@@ -1917,14 +1914,21 @@ def _sync_facts(ctx, days):
                 uncovered.append(op["position_id"])
             for code in sorted(codes):
                 reasons[code] = reasons.get(code, 0) + 1
-        state = "parcial" if incomplete else "ok"
-        message = f"{added} deal(s) novo(s) de {len(rows)} lido(s) em {days} dia(s)."
+        state = "parcial" if incomplete else "ok" if rows else "vazio"
+        receipt = {"instance": "principal", "observed_at_utc": observed_at,
+                   "window_start": window["from"], "window_end": window["to"], "days": days,
+                   "state": state, "read": len(rows), "incomplete_count": len(incomplete),
+                   "incomplete_reasons": reasons}
+        added = account_facts.ingest_deals(db.engine, before[0], before[1], rows, receipt=receipt)
+        message = (f"{added} deal(s) novo(s) de {len(rows)} lido(s) em {days} dia(s)." if rows else
+                   f"Consulta saudável sem deals em {days} dia(s). A janela foi registrada.")
         if incomplete:
             details = ", ".join(f"{projection.REASONS[code]}: {count}" for code, count in sorted(reasons.items()))
             message += f" Histórico parcial: {len(incomplete)} posição(ões) incompleta(s) na leitura ({details})."
         if uncovered:
             message += " Amplie o período para procurar as entradas fora da janela."
         return {**base, "ok": True, "state": state, "added": added, "read": len(rows),
+                "observed_at_utc": observed_at,
                 "uncovered_positions": sorted(uncovered)[:200], "incomplete_count": len(incomplete),
                 "incomplete_reasons": reasons, "message": message}
 
@@ -1952,8 +1956,9 @@ def _facts_for(ctx, login, server):
                         "state": "conta_ambigua", "available": False}
             current = known[0]["login"], known[0]["server"]
         login, server = current
+    sync = account_facts.latest_sync(db.engine, login, server)
     deals = account_facts.load_deals(db.engine, login, server)
-    if not deals:
+    if not deals and sync is None:
         return {"error": "Esta conta ainda não tem fatos gravados. Sincronize o histórico no terminal correspondente.",
                 "state": "historico_ausente", "available": False}
-    return {"account": {"login": login, "server": server}, "deals": deals}
+    return {"account": {"login": login, "server": server}, "deals": deals, "last_sync": sync}

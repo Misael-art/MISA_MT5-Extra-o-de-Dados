@@ -28,6 +28,27 @@ def test_ingestion_is_idempotent_and_keeps_original_fields(tmp_path):
     assert {(a["login"], a["deals"]) for a in account_facts.accounts(engine)} == {(42, 3), (43, 2)}
 
 
+def test_deals_and_receipt_share_transaction(tmp_path):
+    check_deals_and_receipt_transaction(create_engine(f"sqlite:///{tmp_path / 'receipt.db'}"))
+
+
+def check_deals_and_receipt_transaction(engine):
+    from sqlalchemy.exc import IntegrityError
+
+    rows = [deal(1, 9, 0, 0), deal(2, 9, 1, 1, profit=10)]
+    receipt = {"instance": "principal", "observed_at_utc": "2026-12-13T22:29:00+00:00",
+               "window_start": "2024-06-01T00:00:00", "window_end": "2024-06-30T00:00:00",
+               "days": 29, "state": "ok", "read": 2, "incomplete_count": 0, "incomplete_reasons": {}}
+    with pytest.raises(IntegrityError):
+        account_facts.ingest_deals(engine, 42, "Demo", rows, receipt={**receipt, "instance": None})
+    assert account_facts.load_deals(engine, 42, "Demo") == []
+    assert account_facts.latest_sync(engine, 42, "Demo") is None
+
+    assert account_facts.ingest_deals(engine, 42, "Demo", rows, receipt=receipt) == 2
+    assert len(account_facts.load_deals(engine, 42, "Demo")) == 2
+    assert account_facts.latest_sync(engine, 42, "Demo")["added"] == 2
+
+
 def test_projection_groups_by_position_and_counts_costs():
     deals = [deal(1, 9, 0, 0, commission=-2, magic=5), deal(2, 9, 1, 1, profit=30, commission=-2, swap=-1, time=1719403600, magic=5),
              deal(3, 10, 1, 0, magic=0, time=1719490000), deal(4, 10, 0, 1, profit=-20, fee=-0.5, time=1719493600),

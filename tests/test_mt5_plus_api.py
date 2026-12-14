@@ -633,6 +633,33 @@ def test_sync_distinguishes_failure_unavailable_empty_and_partial(make_client):
     assert client.get("/api/positions").json()["available"] is True
 
 
+def test_sync_receipt_survives_restart_and_keeps_empty_reading_distinct(make_client):
+    fake = SwitchingFake(login=42)
+    fake.deals_result = ()
+    first = authed(*make_client(backend=fake))
+    empty = first.post("/api/facts/sync", json={"days": 30}).json()
+    assert empty["state"] == "vazio" and empty["read"] == 0
+
+    offline = authed(*make_client())
+    assert _stored(offline) == [{"login": 42, "server": "Fake-Demo", "deals": 0, "last_time": None}]
+    performance = offline.get("/api/performance").json()
+    calendar = offline.get("/api/calendar").json()
+    assert performance["summary"]["n"] == 0 and performance["summary"].get("net") is None
+    assert calendar["days"] == []
+    receipt = performance["last_sync"]
+    assert receipt == calendar["last_sync"]
+    assert (receipt["state"], receipt["read"], receipt["added"]) == ("vazio", 0, 0)
+    assert receipt["observed_at_utc"] == empty["observed_at_utc"]
+    assert receipt["window"] == empty["window"] and receipt["instance"] == "principal"
+
+    fake.deals_result = None
+    failed = first.post("/api/facts/sync", json={"days": 7}).json()
+    assert failed["state"] == "indisponivel"
+    assert offline.get("/api/performance").json()["last_sync"] == receipt
+    unknown = offline.get("/api/performance", params={"login": 42, "server": "Outro-Demo"}).json()
+    assert unknown["state"] == "historico_ausente"
+
+
 def test_sync_is_idempotent_concurrent_preserves_native_fields_and_isolates_accounts(make_client, tmp_path):
     import json
     from concurrent.futures import ThreadPoolExecutor

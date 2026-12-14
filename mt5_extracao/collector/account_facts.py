@@ -16,12 +16,13 @@ import logging
 import threading
 
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import (BigInteger, Column, Float, Integer, MetaData, String, Table, Text, and_, insert, inspect,
-                        select)
+from sqlalchemy import (JSON, BigInteger, Column, Float, Index, Integer, MetaData, String, Table, Text, and_,
+                        insert, inspect, select)
 
 log = logging.getLogger(__name__)
 
 DEALS_TABLE = "_mt5p_account_deals"
+SYNC_TABLE = "_mt5p_account_sync"
 SCHEMA_VERSION = 1
 _metadata = MetaData()
 deals = Table(
@@ -39,14 +40,32 @@ deals = Table(
 )
 
 
+syncs = Table(
+    SYNC_TABLE, _metadata,
+    Column("id", Integer, primary_key=True),
+    Column("login", BigInteger, nullable=False),
+    Column("server", String(128), nullable=False),
+    Column("instance", String(64), nullable=False),
+    Column("observed_at_utc", String(32), nullable=False),
+    Column("window_start", String(32), nullable=False),
+    Column("window_end", String(32), nullable=False),
+    Column("days", Integer, nullable=False),
+    Column("state", String(16), nullable=False),
+    Column("read", Integer, nullable=False),
+    Column("added", Integer, nullable=False),
+    Column("incomplete_count", Integer, nullable=False),
+    Column("incomplete_reasons", JSON, nullable=False),
+    Index("ix_mt5p_account_sync_scope", "login", "server", "observed_at_utc", "id"),
+)
+
 _schema_lock = threading.Lock()
 _write_lock = threading.Lock()
 
 
-def ensure_schema(engine) -> None:
+def ensure_schema(engine, *, with_sync=False) -> None:
     """Cria a tabela na primeira gravação (aditiva). Leituras nunca criam tabela."""
     with _schema_lock:
-        _metadata.create_all(engine, tables=[deals])
+        _metadata.create_all(engine, tables=[deals, syncs] if with_sync else [deals])
 
 
 def _exists(engine) -> bool:
@@ -60,26 +79,28 @@ def _number(value, cast=float):
         return None
 
 
-def ingest_deals(engine, login, server, rows, source: str = "terminal") -> int:
-    """Grava deals ainda não conhecidos; devolve quantos entraram. Não altera nem apaga os existentes."""
+def ingest_deals(engine, login, server, rows, source: str = "terminal", *, receipt=None) -> int:
+    """Grava deals inéditos e, se presente, o recibo da mesma leitura na mesma transação."""
     login, server = int(login), str(server)
     rows = [row for row in rows or [] if row.get("ticket") is not None]
-    if not rows:
+    if not rows and receipt is None:
         return 0
-    ensure_schema(engine)
+    ensure_schema(engine, with_sync=receipt is not None)
     with _write_lock:
         try:
-            return _ingest(engine, login, server, rows, source)
+            return _ingest(engine, login, server, rows, source, receipt)
         except IntegrityError:          # outro processo gravou os mesmos tickets entre a leitura e a gravação
             log.info("Fatos da conta %s@%s: corrida com outra gravação; relendo os tickets conhecidos.", login, server)
-            return _ingest(engine, login, server, rows, source)
+            return _ingest(engine, login, server, rows, source, receipt)
 
 
-def _ingest(engine, login, server, rows, source) -> int:
+def _ingest(engine, login, server, rows, source, receipt) -> int:
     now = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
     with engine.begin() as connection:
-        known = {value for (value,) in connection.execute(
-            select(deals.c.ticket).where(and_(deals.c.login == login, deals.c.server == server)))}
+        known = set()
+        if rows:
+            known = set(connection.execute(
+                select(deals.c.ticket).where(and_(deals.c.login == login, deals.c.server == server))).scalars())
         fresh = []
         for row in rows:
             ticket = int(row["ticket"])
@@ -101,6 +122,8 @@ def _ingest(engine, login, server, rows, source) -> int:
                 "ingested_at": now, "schema_version": SCHEMA_VERSION})
         if fresh:
             connection.execute(insert(deals), fresh)
+        if receipt is not None:
+            connection.execute(insert(syncs).values(**receipt, login=login, server=server, added=len(fresh)))
     log.info("Fatos da conta %s@%s: %d deal(s) novo(s) de %d lido(s).", login, server, len(fresh), len(rows))
     return len(fresh)
 
@@ -120,13 +143,32 @@ def load_deals(engine, login, server) -> list:
         return out
 
 
+def latest_sync(engine, login, server) -> dict | None:
+    """Última leitura observada, independentemente do total acumulado na base."""
+    if not inspect(engine).has_table(SYNC_TABLE):
+        return None
+    with engine.connect() as connection:
+        row = connection.execute(select(syncs).where(syncs.c.login == login, syncs.c.server == server)
+                                 .order_by(syncs.c.observed_at_utc.desc(), syncs.c.id.desc()).limit(1)).mappings().first()
+    if row is None:
+        return None
+    return {"instance": row["instance"], "observed_at_utc": row["observed_at_utc"],
+            "window": {"from": row["window_start"], "to": row["window_end"], "days": row["days"]},
+            "state": row["state"], "read": row["read"], "added": row["added"],
+            "incomplete_count": row["incomplete_count"], "incomplete_reasons": row["incomplete_reasons"]}
+
+
 def accounts(engine) -> list:
-    """Contas com fatos gravados (para ler sem terminal conectado)."""
+    """Contas com deals ou uma sincronização confirmada, inclusive uma leitura vazia."""
     if not _exists(engine):
         return []
     from sqlalchemy import func
     with engine.connect() as connection:
-        return [{"login": login, "server": server, "deals": count, "last_time": last}
-                for login, server, count, last in connection.execute(
-                    select(deals.c.login, deals.c.server, func.count(), func.max(deals.c.time))
-                    .group_by(deals.c.login, deals.c.server))]
+        known = {(login, server): {"login": login, "server": server, "deals": count, "last_time": last}
+                 for login, server, count, last in connection.execute(
+                     select(deals.c.login, deals.c.server, func.count(), func.max(deals.c.time))
+                     .group_by(deals.c.login, deals.c.server))}
+        if inspect(connection).has_table(SYNC_TABLE):
+            for login, server in connection.execute(select(syncs.c.login, syncs.c.server).distinct()):
+                known.setdefault((login, server), {"login": login, "server": server, "deals": 0, "last_time": None})
+    return [known[key] for key in sorted(known)]
