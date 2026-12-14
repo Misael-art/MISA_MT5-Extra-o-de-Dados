@@ -49,4 +49,6 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
                   "broker_utc_offset": offset}})
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]
+    if facts.get("revisions") is not None:
+        data["fact_revisions"] = facts["revisions"]
     return data

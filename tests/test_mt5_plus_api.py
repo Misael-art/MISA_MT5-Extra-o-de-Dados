@@ -184,7 +184,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
     assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
-                      "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
+                      "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
                       "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/check", "/api/presets/import", "/api/presets/open",
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
@@ -714,6 +714,53 @@ def test_account_history_never_falls_back_to_a_different_identity(make_client, p
     assert explicit["account"] == {"login": 91001, "server": "Demo-B"}
     absent = client.get(path, params={**params, "login": 91001, "server": "Demo-C"}).json()
     assert absent["state"] == "historico_ausente" and absent["available"] is False
+
+
+def test_corrected_deal_is_held_out_of_every_projection_until_decided(make_client):
+    import types
+    fake = SwitchingFake()
+    client = authed(*make_client(backend=fake))
+    assert client.post("/api/facts/sync", json={"days": 30}).json()["added"] == 2
+    original = SwitchingFake().history_deals_get(None, None)
+    corrected = (original[0], types.SimpleNamespace(**{**vars(original[1]), "commission": -3.0}))
+    fake.deals_result = corrected
+    result = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert result["ok"] and result["added"] == 0
+    assert result["revisions"] == {"retransmitted": 1, "metadata": 0, "financial": 1, "known": 0, "pending_total": 1}
+    assert "fora dos totais até a decisão" in result["message"]
+
+    perf = client.get("/api/performance").json()
+    assert perf["summary"]["n"] == 0 and perf["incomplete_reasons"] == {"fato_em_revisao": 1}
+    assert perf["fact_revisions"]["pending"] == 1
+    [pending] = perf["fact_revisions"]["pending_items"]
+    assert pending["fields"] == [{"field": "commission", "current": -1.0, "observed": -3.0}]
+    calendar = client.get("/api/calendar").json()
+    assert calendar["days"] == [] and calendar["fact_revisions"]["pending"] == 1
+    history = client.get("/api/operate/history").json()
+    assert all(o["status"] == "incompleta" for o in history["operations"] if o["position_id"] == 30)
+
+    url = f"/api/facts/revisions/{pending['id']}/resolve"
+    account = {"login": 123456, "server": "Fake-Demo"}
+    assert client.post(url, json={**account, "decision": "aplicar"}).status_code == 422
+    assert client.post(url, json={"login": 123456, "decision": "aplicar", "reason": "ok ok"}).status_code == 422
+    wrong = client.post(url, json={"login": 123456, "server": "Outro", "decision": "aplicar", "reason": "conferido"})
+    assert wrong.status_code == 404 and wrong.json()["state"] == "revisao_inexistente"
+    assert client.post("/api/facts/revisions/999/resolve",
+                       json={**account, "decision": "aplicar", "reason": "conferido"}).status_code == 404
+    done = client.post(url, json={**account, "decision": "aplicar", "reason": "relatório do MT5 conferido"}).json()
+    assert done["ok"] and done["revision"]["state"] == "aplicada"
+    assert client.post(url, json={**account, "decision": "aplicar", "reason": "de novo"}).status_code == 409
+
+    perf = client.get("/api/performance").json()
+    assert perf["summary"]["net"] == pytest.approx(46.0) and perf["fact_revisions"]["pending"] == 0
+    assert perf["operations"][0]["revised_deals"] == [11]
+    day = client.get("/api/calendar/day", params={"date": "2024-06-26"}).json()
+    assert day["summary"]["net"] == pytest.approx(46.0)
+    listed = client.get("/api/facts/revisions", params=account).json()
+    assert listed["summary"]["applied"] == 1 and listed["revisions"][0]["history"][0]["actor"] == "operador"
+    assert client.post("/api/facts/sync", json={"days": 30}).json()["revisions"]["retransmitted"] == 2
+    events, _, _ = client.app.app.state.ctx.events.since(0)
+    assert any(e["kind"] == "fatos da conta" and "aplicar → aplicada" in e["message"] for e in events)
 
 
 @pytest.mark.parametrize("body", [{"days": "abc"}, {"days": 0}, {"days": 99999}, {"days": True}, {"days": 1.5}, [1, 2]])

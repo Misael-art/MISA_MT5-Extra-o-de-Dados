@@ -228,6 +228,47 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         ctx.events.add("fatos da conta", result["message"], "INFO" if result["ok"] else "WARNING")
         return result
 
+    @app.get("/api/facts/revisions")
+    def fact_revisions(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
+                       state: str = Query("", max_length=16), limit: int = Query(200, ge=1, le=1000)):
+        from mt5_extracao.collector import account_facts
+        resolved = _account_for(ctx, login, server)
+        if "error" in resolved:
+            return resolved
+        login, server = resolved["account"]
+        return {"account": {"login": login, "server": server},
+                "summary": account_facts.revision_summary(ctx.db.engine, login, server, limit=0),
+                "revisions": account_facts.list_revisions(ctx.db.engine, login, server, state=state or None,
+                                                          limit=limit)}
+
+    @app.post("/api/facts/revisions/{revision_id}/resolve")
+    async def fact_revision_resolve(revision_id: int, request: Request):
+        from mt5_extracao.collector import account_facts
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"state": "parametro_invalido", "message": "Corpo JSON com login, server, decision e "
+                                                                          "reason."}, status_code=422)
+        login, server = body.get("login"), body.get("server")
+        if (isinstance(login, bool) or not isinstance(login, int) or not 0 < login <= 2**63 - 1
+                or not isinstance(server, str) or not server.strip() or len(server) > 128):
+            return JSONResponse({"state": "conta_invalida", "message": "Informe juntos o login e o servidor da conta."},
+                                status_code=422)
+        if ctx.db is None:
+            return JSONResponse({"state": "falha", "message": ctx.db_error or "Base indisponível."}, status_code=503)
+        try:
+            revision = await run_in_threadpool(account_facts.resolve_revision, ctx.db.engine, revision_id, login,
+                                               server, body.get("decision"), body.get("reason"))
+        except account_facts.RevisionError as error:
+            status = {"revisao_inexistente": 404, "estado_incompativel": 409}.get(error.code, 422)
+            return JSONResponse({"state": error.code, "message": str(error)}, status_code=status)
+        message = (f"Revisão {revision['id']} do deal {revision['ticket']} ({login}@{server}): "
+                   f"{body['decision']} → {revision['state']}.")
+        ctx.events.add("fatos da conta", message, "INFO")
+        return {"ok": True, "revision": revision, "message": message}
+
     @app.get("/api/performance")
     def performance(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
                     days: int = Query(0, ge=0, le=36500), magic: str = Query("", max_length=400),
@@ -1919,21 +1960,47 @@ def _sync_facts(ctx, days):
                    "window_start": window["from"], "window_end": window["to"], "days": days,
                    "state": state, "read": len(rows), "incomplete_count": len(incomplete),
                    "incomplete_reasons": reasons}
-        added = account_facts.ingest_deals(db.engine, before[0], before[1], rows, receipt=receipt)
+        summary = account_facts.ingest(db.engine, before[0], before[1], rows, receipt=receipt)
+        added = summary["added"]
         message = (f"{added} deal(s) novo(s) de {len(rows)} lido(s) em {days} dia(s)." if rows else
                    f"Consulta saudável sem deals em {days} dia(s). A janela foi registrada.")
+        if summary["financial"]:
+            message += (f" {summary['financial']} deal(s) já gravado(s) chegaram com valores financeiros diferentes: "
+                        "as operações afetadas ficam fora dos totais até a decisão em Performance › "
+                        "Correções de deals já gravados.")
+        if summary["metadata"]:
+            message += f" {summary['metadata']} alteração(ões) de metadado registrada(s), sem efeito nos totais."
         if incomplete:
             details = ", ".join(f"{projection.REASONS[code]}: {count}" for code, count in sorted(reasons.items()))
             message += f" Histórico parcial: {len(incomplete)} posição(ões) incompleta(s) na leitura ({details})."
         if uncovered:
             message += " Amplie o período para procurar as entradas fora da janela."
+        pending = account_facts.revision_summary(db.engine, before[0], before[1], limit=0)["pending"]
         return {**base, "ok": True, "state": state, "added": added, "read": len(rows),
                 "observed_at_utc": observed_at,
+                "revisions": {**{k: summary[k] for k in ("retransmitted", "metadata", "financial", "known")},
+                              "pending_total": pending},
                 "uncovered_positions": sorted(uncovered)[:200], "incomplete_count": len(incomplete),
                 "incomplete_reasons": reasons, "message": message}
 
 
 def _facts_for(ctx, login, server):
+    from mt5_extracao.collector import account_facts
+    resolved = _account_for(ctx, login, server)
+    if "error" in resolved:
+        return resolved
+    db, (login, server) = ctx.db, resolved["account"]
+    sync = account_facts.latest_sync(db.engine, login, server)
+    deals = account_facts.load_deals(db.engine, login, server)
+    if not deals and sync is None:
+        return {"error": "Esta conta ainda não tem fatos gravados. Sincronize o histórico no terminal correspondente.",
+                "state": "historico_ausente", "available": False}
+    return {"account": {"login": login, "server": server}, "deals": deals, "last_sync": sync,
+            "revisions": account_facts.revision_summary(db.engine, login, server)}
+
+
+def _account_for(ctx, login, server):
+    """Conta explícita (login + servidor juntos), a conectada ou a única gravada; nunca outra por aproximação."""
     from mt5_extracao.collector import account_facts
     db = ctx.db
     if db is None:
@@ -1956,9 +2023,4 @@ def _facts_for(ctx, login, server):
                         "state": "conta_ambigua", "available": False}
             current = known[0]["login"], known[0]["server"]
         login, server = current
-    sync = account_facts.latest_sync(db.engine, login, server)
-    deals = account_facts.load_deals(db.engine, login, server)
-    if not deals and sync is None:
-        return {"error": "Esta conta ainda não tem fatos gravados. Sincronize o histórico no terminal correspondente.",
-                "state": "historico_ausente", "available": False}
-    return {"account": {"login": login, "server": server}, "deals": deals, "last_sync": sync}
+    return {"account": (login, server)}

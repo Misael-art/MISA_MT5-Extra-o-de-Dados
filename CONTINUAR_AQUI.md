@@ -13,7 +13,7 @@ Os 353 pendentes concentram-se em F9 (284) e F2 (47), além de F8/F9
 | F0 · Fundação | Parcial. Conservar o gate de inventário no CI e os ADRs. Falta reunir gráfico sob carga, simulação rastreável até Performance e estudo registrado com preset na mesma instalação. |
 | F1 · Leitura | Parcial. Aceitar recuperação e frescor por tópico, incluindo ordem de eventos, lacunas e escopo. Medir aquisição → pixel com fonte simulada e Wine para fechar NFR-P1. |
 | F2 · Cockpit | Parcial. Navegação e configurações em prévia. Testar contexto de seleção, layout salvo, teclado, leitor de tela e escala nas dimensões do contrato. |
-| F3 · Coletor | Parcial. Deals e recibo de leitura gravados por conta. Completar identidade multi-instância, reconciliação, retenção e restauração. O ensaio de 8 h exige duas instâncias qualificadas. |
+| F3 · Coletor | Parcial. Deals e recibo de leitura gravados por conta; correções de tickets já gravados ficam em revisão até decisão. Completar identidade multi-instância, reconciliação, retenção e restauração. O ensaio de 8 h exige duas instâncias qualificadas. |
 | F4 · Performance e Calendário | Parcial. D16 exposto em Performance e no detalhe diário. Histórico ambíguo exige conta explícita. Operações incompletas têm motivo e valores ausentes ficam distintos de zero. Comparar custos, parciais e sessões com o relatório DEMO após os P0 aplicáveis e a qualificação de F3. |
 | F5 · Gráfico | Parcial. Próximos passos independentes em leitura são presets e vínculos de painéis. Fita, DOM e métricas de agressão exigem a capacidade do feed e a revisão IND-AGGR-01. |
 | F6–F8 · Operação | Qualificação depende de F3–F5 e Safety por conta e capacidade. O executor simples precede planos, OCO e implantação de robôs. Qualificar DEMO no Tester e em terminal próprio. |
@@ -43,6 +43,37 @@ voltar a avançar. Compare nas duas interfaces o sinal de compra, o de
 venda e a saída correspondente, com relógio e origem do terminal.
 
 [spec-plus]: docs/propostas/MT5_PLUS_ESPECIFICACAO.md#182-registro-de-implementação
+
+## MT5 Plus · Correções de deals já gravados, 14/12/2026
+
+A sincronização compara cada ticket já gravado com o valor vigente, em
+vez de ignorá-lo. Retransmissão idêntica não muda nada. Diferença só em
+comentário, identificador externo, motivo ou campo nativo sem coluna fica
+registrada como metadado. Diferença em lucro, custos, volume, preço,
+sentido, entrada, posição, magic, símbolo, ordem ou horário vira correção
+financeira pendente: a operação sai dos totais, do ranking, das curvas e
+do Calendário com o motivo `fato_em_revisao`, e Performance mostra o total
+como não conciliado. A decisão em Performance › Correções de deals já
+gravados exige motivo: aplicar (o valor observado passa a valer em todas
+as projeções), rejeitar (mantém o vigente) ou reabrir. O fato original
+continua em `_mt5p_account_deals`; observações e decisões ficam em
+`_mt5p_account_deal_revisions` e `_mt5p_account_deal_resolutions`.
+API: `GET /api/facts/revisions` e
+`POST /api/facts/revisions/{id}/resolve` com login e servidor da conta.
+
+- Caso da avaliação: líquido 8, repetição sem duplicar, comissão de saída
+  −3 pendente e líquido 6 só após aplicar. Testes de metadado, isolamento
+  por conta e servidor, reordenação, duas observações divergentes no mesmo
+  lote, retificação tardia com reinício, rollback do recibo e decisões
+  concorrentes em `tests/test_mt5_plus_account_facts.py`; o fluxo também
+  roda em `tests/test_postgresql.py` (CI).
+- Medição com 100 mil deals (SQLite em disco): lotes incrementais de 10 e
+  510 deals passaram de cerca de 0,10 s para 0,007 s e 0,016 s, porque só
+  os tickets do lote são lidos. Reler a janela inteira passou de 0,12 s
+  para 1,8 s, porque agora o conteúdo é comparado; 100 mil divergências
+  numa leitura levam 12,6 s. Pico de 687 MiB.
+- Próximo aceite: conferir uma correção real de comissão ou swap com o
+  relatório da DEMO e a virada de dia do servidor (E14-CALC-01).
 
 ## Robôs · Sinais Super ATR ao vivo
 

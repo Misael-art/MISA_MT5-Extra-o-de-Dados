@@ -220,3 +220,202 @@ def test_calendar_declares_the_assumed_clock_and_does_not_claim_the_instrument_s
     cal = projection.calendar(projection.operations(deals))
     assert cal["clock"]["basis"] == "time do deal como o MT5 entrega"
     assert cal["clock"]["verified_on_terminal"] is False and cal["clock"]["instrument_session"] is False
+
+
+# --- retransmissão, metadado e correção financeira de um ticket já gravado (avaliação de 14/12/2026) ---------
+
+def _qa_pair(**exit_changes):
+    entry = {"ticket": 1, "position_id": 5, "symbol": "QA", "magic": 7, "time": 60, "type": 0, "entry": 0, "volume": 1,
+             "price": 20, "profit": 0, "commission": -1, "fee": 0, "swap": 0}
+    return [entry, {**entry, "ticket": 2, "time": 120, "type": 1, "entry": 1, "price": 30, "profit": 10, **exit_changes}]
+
+
+def _net(engine, login=11, server="QA"):
+    op = projection.operations(account_facts.load_deals(engine, login, server))[0]
+    return op["status"], op["net"], [r["code"] for r in op["reasons"]]
+
+
+def test_financial_correction_is_held_until_an_explicit_decision(tmp_path):
+    check_financial_correction_flow(create_engine(f"sqlite:///{tmp_path / 'revisions.db'}"))
+
+
+def check_financial_correction_flow(engine):
+    """Caso da avaliação: líquido 8, repetição sem duplicar, comissão de saída −3 pendente e 6 só após aplicar."""
+    first = account_facts.ingest(engine, 11, "QA", _qa_pair(), source="sintetico")
+    assert first["added"] == 2 and _net(engine) == ("fechada", 8.0, [])
+    again = account_facts.ingest(engine, 11, "QA", _qa_pair(), source="sintetico")
+    assert (again["added"], again["retransmitted"], again["financial"]) == (0, 2, 0)
+    assert len(account_facts.load_deals(engine, 11, "QA")) == 2 and account_facts.list_revisions(engine, 11, "QA") == []
+
+    corrected = account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3), source="terminal-2")
+    assert (corrected["added"], corrected["retransmitted"], corrected["financial"]) == (0, 1, 1)
+    status, net, codes = _net(engine)
+    assert (status, net, codes) == ("incompleta", None, ["fato_em_revisao"])
+    data = projection.performance(projection.operations(account_facts.load_deals(engine, 11, "QA")))
+    assert data["summary"]["n"] == 0 and data["incomplete_reasons"] == {"fato_em_revisao": 1}
+    assert [d["commission"] for d in account_facts.load_deals(engine, 11, "QA", effective=False)] == [-1.0, -1.0]
+    [revision] = account_facts.list_revisions(engine, 11, "QA")
+    assert (revision["kind"], revision["state"], revision["ticket"], revision["source"]) == ("financeiro", "pendente", 2,
+                                                                                            "terminal-2")
+    assert revision["fields"] == [{"field": "commission", "current": -1.0, "observed": -3.0}]
+    assert revision["received_at"] and revision["history"] == []
+
+    repeat = account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3), source="terminal-2")
+    assert (repeat["financial"], repeat["known"]) == (0, 1)
+    assert [r["seen_count"] for r in account_facts.list_revisions(engine, 11, "QA")] == [2]
+
+    with pytest.raises(account_facts.RevisionError) as refused:
+        account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "  ")
+    assert refused.value.code == "parametro_invalido"
+    with pytest.raises(account_facts.RevisionError) as other_account:
+        account_facts.resolve_revision(engine, revision["id"], 11, "Outro", "aplicar", "relatório conferido")
+    assert other_account.value.code == "revisao_inexistente"
+
+    applied = account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "relatório do MT5 conferido")
+    assert applied["state"] == "aplicada" and applied["history"][0]["reason"] == "relatório do MT5 conferido"
+    assert _net(engine) == ("fechada", 6.0, [])
+    ops = projection.operations(account_facts.load_deals(engine, 11, "QA"))
+    assert ops[0]["revised_deals"] == [2] and projection.calendar(ops)["days"][0]["net"] == pytest.approx(6.0)
+    assert account_facts.load_deals(engine, 11, "QA")[1]["revision"]["original"] == {"commission": -1.0}
+    assert account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))["retransmitted"] == 2
+
+    with pytest.raises(account_facts.RevisionError) as twice:
+        account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "de novo")
+    assert twice.value.code == "estado_incompativel"
+    reopened = account_facts.resolve_revision(engine, revision["id"], 11, "QA", "reabrir", "relatório refeito")
+    assert reopened["state"] == "pendente" and _net(engine)[2] == ["fato_em_revisao"]
+    rejected = account_facts.resolve_revision(engine, revision["id"], 11, "QA", "rejeitar", "estorno não confirmado")
+    assert rejected["state"] == "rejeitada" and _net(engine) == ("fechada", 8.0, [])
+    assert [h["decision"] for h in rejected["history"]] == ["aplicar", "reabrir", "rejeitar"]
+    assert account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))["known"] == 1
+    assert _net(engine) == ("fechada", 8.0, [])                    # rejeitada não reabre sozinha
+
+
+def test_metadata_change_is_recorded_without_touching_totals(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'meta.db'}")
+    account_facts.ingest(engine, 11, "QA", _qa_pair())
+    result = account_facts.ingest(engine, 11, "QA", _qa_pair(comment="ajuste do servidor", campo_novo="x"))
+    assert (result["metadata"], result["financial"]) == (1, 0)
+    [revision] = account_facts.list_revisions(engine, 11, "QA")
+    assert (revision["kind"], revision["state"]) == ("metadado", "registrada")
+    assert {f["field"] for f in revision["fields"]} == {"comment", "raw:campo_novo"}
+    assert _net(engine) == ("fechada", 8.0, [])
+    assert account_facts.load_deals(engine, 11, "QA")[1]["comment"] == ""
+    with pytest.raises(account_facts.RevisionError) as refused:
+        account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "não se aplica")
+    assert refused.value.code == "estado_incompativel"
+    assert account_facts.revision_summary(engine, 11, "QA")["metadata"] == 1
+
+
+def test_revisions_are_isolated_by_account_and_server(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'scope.db'}")
+    for login, server in ((11, "QA"), (11, "QA-2"), (12, "QA")):
+        account_facts.ingest(engine, login, server, _qa_pair())
+    account_facts.ingest(engine, 11, "QA-2", _qa_pair(commission=-3))
+    assert _net(engine, 11, "QA") == ("fechada", 8.0, []) and _net(engine, 12, "QA") == ("fechada", 8.0, [])
+    assert _net(engine, 11, "QA-2")[2] == ["fato_em_revisao"]
+    assert account_facts.list_revisions(engine, 11, "QA") == []
+    assert account_facts.revision_summary(engine, 11, "QA-2")["pending"] == 1
+
+
+def test_reordered_and_divergent_observations_in_one_batch_stay_pending(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'order.db'}")
+    entry, exit_ = _qa_pair()
+    assert account_facts.ingest(engine, 11, "QA", [exit_, entry])["added"] == 2      # saída antes da entrada
+    assert _net(engine) == ("fechada", 8.0, [])
+    batch = [dict(exit_, commission=-3), dict(exit_, commission=-4), dict(exit_, commission=-3)]
+    result = account_facts.ingest(engine, 11, "QA", batch)
+    assert (result["financial"], result["known"]) == (2, 1)
+    pending = account_facts.list_revisions(engine, 11, "QA", state="pendente")
+    assert sorted((r["fields"][0]["observed"], r["seen_count"]) for r in pending) == [(-4.0, 1), (-3.0, 2)]
+    minus3 = next(r for r in pending if r["fields"][0]["observed"] == -3.0)
+    account_facts.resolve_revision(engine, minus3["id"], 11, "QA", "aplicar", "conferido")
+    assert _net(engine)[2] == ["fato_em_revisao"]                  # −4 continua em dúvida
+    minus4 = next(r for r in pending if r["fields"][0]["observed"] == -4.0)
+    account_facts.resolve_revision(engine, minus4["id"], 11, "QA", "aplicar", "estorno posterior")
+    assert _net(engine) == ("fechada", 5.0, [])
+    states = {r["id"]: r["state"] for r in account_facts.list_revisions(engine, 11, "QA")}
+    assert states == {minus3["id"]: "substituida", minus4["id"]: "aplicada"}
+    # O terminal volta a mandar o original: é uma divergência nova frente ao vigente, não uma retransmissão.
+    back = account_facts.ingest(engine, 11, "QA", [exit_])
+    assert back["financial"] == 1 and _net(engine)[2] == ["fato_em_revisao"]
+
+
+def test_late_rectification_and_restart_keep_the_decision(tmp_path):
+    path = tmp_path / "late.db"
+    engine = create_engine(f"sqlite:///{path}")
+    rows = []
+    for i in range(300):
+        rows += [deal(10 + 2 * i, 1000 + i, BUY, IN, commission=-1, time=1719400000 + i * 60),
+                 deal(11 + 2 * i, 1000 + i, SELL, OUT, profit=5, commission=-1, time=1719400030 + i * 60)]
+    assert account_facts.ingest(engine, 11, "QA", rows)["added"] == 600
+    late = account_facts.ingest(engine, 11, "QA", rows[:2] + [dict(rows[3], commission=-2)])
+    assert late["financial"] == 1
+    engine.dispose()
+    reopened = create_engine(f"sqlite:///{path}")
+    ops = {o["position_id"]: o for o in projection.operations(account_facts.load_deals(reopened, 11, "QA"))}
+    assert ops[1001]["status"] == "incompleta" and ops[1000]["net"] == pytest.approx(3.0)
+    [revision] = account_facts.list_revisions(reopened, 11, "QA")
+    account_facts.resolve_revision(reopened, revision["id"], 11, "QA", "aplicar", "nota de corretagem")
+    reopened.dispose()
+    again = create_engine(f"sqlite:///{path}")
+    ops = {o["position_id"]: o for o in projection.operations(account_facts.load_deals(again, 11, "QA"))}
+    assert ops[1001]["net"] == pytest.approx(2.0)
+    assert projection.performance(list(ops.values()))["summary"]["n"] == 300
+
+
+def test_rollback_discards_revisions_with_the_failed_receipt(tmp_path):
+    from sqlalchemy.exc import IntegrityError
+    engine = create_engine(f"sqlite:///{tmp_path / 'rollback.db'}")
+    account_facts.ingest(engine, 11, "QA", _qa_pair())
+    receipt = {"instance": None, "observed_at_utc": "2026-12-14T12:00:00+00:00", "window_start": "a",
+               "window_end": "b", "days": 1, "state": "ok", "read": 2, "incomplete_count": 0, "incomplete_reasons": {}}
+    with pytest.raises(IntegrityError):
+        account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3) + [deal(9, 9, BUY, IN)], receipt=receipt)
+    assert account_facts.list_revisions(engine, 11, "QA") == []
+    assert len(account_facts.load_deals(engine, 11, "QA")) == 2
+    receipt["instance"] = "principal"
+    account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3), receipt=receipt)
+    assert account_facts.list_revisions(engine, 11, "QA")[0]["sync_observed_at"] == "2026-12-14T12:00:00+00:00"
+
+
+def test_concurrent_readers_see_a_consistent_state_and_decisions_are_exclusive(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    engine = create_engine(f"sqlite:///{tmp_path / 'concurrent.db'}")
+    account_facts.ingest(engine, 11, "QA", _qa_pair())
+    account_facts.ingest(engine, 11, "QA", _qa_pair(commission=-3))
+    [revision] = account_facts.list_revisions(engine, 11, "QA")
+
+    def decide(_):
+        try:
+            return account_facts.resolve_revision(engine, revision["id"], 11, "QA", "aplicar", "dois leitores")["state"]
+        except account_facts.RevisionError as error:
+            return error.code
+
+    def read(_):
+        return _net(engine)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:          # decisões e leituras intercaladas
+        futures = [pool.submit(read, i) for i in range(4)] + [pool.submit(decide, i) for i in range(2)] + \
+                  [pool.submit(read, i) for i in range(4)]
+        results = [f.result() for f in futures]
+    decisions, readings = results[4:6], results[:4] + results[6:]
+    assert sorted(decisions) == ["aplicada", "estado_incompativel"]
+    assert all(r in [("fechada", 6.0, []), ("incompleta", None, ["fato_em_revisao"])] for r in readings)
+    assert _net(engine) == ("fechada", 6.0, [])
+    assert len(account_facts.list_revisions(engine, 11, "QA")[0]["history"]) == 1
+
+
+def test_large_batches_are_read_in_chunks_by_ticket(tmp_path, monkeypatch):
+    from sqlalchemy import event
+    engine = create_engine(f"sqlite:///{tmp_path / 'chunks.db'}")
+    rows = [deal(i, i, BUY, IN, time=1719400000 + i) for i in range(1, 1201)]
+    assert account_facts.ingest(engine, 11, "QA", rows)["added"] == 1200
+    statements = []
+    event.listen(engine, "before_cursor_execute", lambda c, cur, stmt, params, ctx, many: statements.append((stmt, params)))
+    result = account_facts.ingest(engine, 11, "QA", rows[:3] + [deal(5000, 5000, BUY, IN)])
+    assert (result["added"], result["retransmitted"]) == (1, 3)
+    reads = [p for stmt, p in statements if stmt.lstrip().upper().startswith("SELECT") and "_mt5p_account_deals" in stmt]
+    assert reads and all(len(p) <= 4 + 2 for p in reads)            # login, servidor e só os tickets do lote
+    full = account_facts.ingest(engine, 11, "QA", rows)
+    assert full["retransmitted"] == 1200

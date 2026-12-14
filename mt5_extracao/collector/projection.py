@@ -18,6 +18,10 @@ As fórmulas de acerto, fator de lucro, payoff e expectativa são as de `trade_a
 - resultado líquido = Σ (lucro + swap + comissão + taxa) dos deals, com os sinais que o MT5 gravou. Campo ausente
   nunca vale zero: torna a operação incompleta;
 - deals de uma posição com magics (origens) distintos não são atribuídos a nenhum deles: incompleta;
+- deal com correção financeira recebida e ainda sem decisão (``pending_revisions`` de
+  ``account_facts.load_deals``) torna a operação incompleta (``fato_em_revisao``): o total afetado não é
+  certificado enquanto houver dúvida. Deal com revisão aplicada entra com o valor vigente e é listado em
+  ``revised_deals``;
 - dia do calendário = data do ``time`` do deal de saída como o MT5 entrega. Pela convenção do projeto
   (`robots.layout.server_offset_hours`) esse relógio é o do servidor da corretora escrito como se fosse UTC;
   isso não foi conferido num terminal real nesta entrega e a sessão do instrumento (dossiê) não é usada;
@@ -48,6 +52,7 @@ REASONS = {
     "custo_ausente": "custo ausente em deal",
     "origens_distintas": "deals da mesma posição com magics distintos: sem atribuição a uma origem",
     "simbolos_distintos": "deals da mesma posição com símbolos distintos",
+    "fato_em_revisao": "correção de deal recebida do terminal aguardando decisão: total não certificado",
 }
 
 
@@ -138,6 +143,9 @@ def operations(deals) -> list:
             add("simbolos_distintos")
         if open_net and reversal and not reasons:
             add("reversao_com_saldo_aberto")
+        pending = [str(d["ticket"]) for d in items if d.get("pending_revisions")]
+        if pending:
+            add("fato_em_revisao", "deal " + ", ".join(pending))
         status = INCOMPLETE if reasons else (OPEN if open_net else CLOSED)
         valid = not any(r["code"] in ("lucro_ausente", "custo_ausente") for r in reasons)
         amounts = {name: sum(_f(d.get(name)) or 0.0 for d in items) if valid else None
@@ -160,7 +168,8 @@ def operations(deals) -> list:
             "realized": (amounts["profit"] + costs) if valid else None,
             "status": status, "reasons": reasons, "reversal": reversal, "legs": legs, "pnl_valid": valid,
             "duration_s": (int(last.get("time") or 0) - int(first.get("time") or 0)) if closed else None,
-            "deals": [int(d["ticket"]) for d in items]})
+            "deals": [int(d["ticket"]) for d in items],
+            "revised_deals": [int(d["ticket"]) for d in items if d.get("revision")]})
     return out
 
 
