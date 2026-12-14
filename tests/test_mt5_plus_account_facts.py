@@ -645,3 +645,88 @@ def test_legacy_decision_history_stays_readable_and_rejection_is_respected(tmp_p
     applied = _decision(engine, revision, "aplicar", "QA nota conferida")
     assert len(applied["history"]) == 3 and applied["history"][-1]["version"]
     assert _net(engine) == ("fechada", 6, [])
+
+
+# --- ordens históricas: mesma transação dos deals, recibo próprio, divergência contada e páginas estáveis -------
+
+def _order(ticket, done, state=4, **extra):
+    return {"ticket": ticket, "time_setup": done - 5, "time_done": done, "time_done_msc": done * 1000, "type": 0,
+            "state": state, "magic": 7, "symbol": "QA", "position_id": ticket, **extra}
+
+
+def _order_receipt(read, state="ok"):
+    return {"instance": "principal", "observed_at_utc": f"2026-12-14T12:00:{read:02d}+00:00", "window_start": "a",
+            "window_end": "b", "days": 1, "state": state, "read": read}
+
+
+def test_order_history_shares_the_deal_transaction(tmp_path):
+    check_order_history_transaction(create_engine(f"sqlite:///{tmp_path / 'orders.db'}"))
+
+
+def check_order_history_transaction(engine):
+    from sqlalchemy.exc import IntegrityError
+    assert account_facts.order_history(engine, 11, "QA") is None                 # nunca consultado
+    with pytest.raises(IntegrityError):
+        account_facts.ingest(engine, 11, "QA", _qa_pair(), order_rows=[_order(1, 100)],
+                             order_receipt={**_order_receipt(1), "instance": None})
+    assert account_facts.load_deals(engine, 11, "QA") == [] and account_facts.order_history(engine, 11, "QA") is None
+    result = account_facts.ingest(engine, 11, "QA", _qa_pair(), order_rows=[_order(1, 100), _order(2, 200)],
+                                  order_receipt=_order_receipt(2))
+    assert result["added"] == 2 and result["orders"] == {"added": 2, "divergent": 0}
+    again = account_facts.ingest(engine, 11, "QA", [], order_rows=[_order(1, 100), _order(2, 200, state=2)],
+                                 order_receipt=_order_receipt(3))
+    assert again["orders"] == {"added": 0, "divergent": 1}
+    page = account_facts.order_history(engine, 11, "QA")
+    assert [o["ticket"] for o in page["items"]] == [2, 1] and page["items"][0]["state"] == 4
+    assert page["state"] == "divergente" and page["last_attempt"]["divergent_tickets"] == [2] and page["total"] == 2
+    assert page["last_sync"]["divergent_tickets"] == []
+    assert account_facts.order_history(engine, 11, "Outro") is None
+
+
+def test_orders_without_time_sort_last_and_are_read_in_chunks(tmp_path):
+    from sqlalchemy import event
+    engine = create_engine(f"sqlite:///{tmp_path / 'chunks-orders.db'}")
+    rows = [_order(i, 1000 + i) for i in range(1, 2001)] + [{"ticket": 9999, "type": 0, "state": 2}]
+    assert account_facts.ingest(engine, 11, "QA", [], order_rows=rows,
+                                order_receipt=_order_receipt(1))["orders"]["added"] == 2001
+    statements = []
+    event.listen(engine, "before_cursor_execute", lambda c, cur, stmt, params, ctx, many: statements.append((stmt, params)))
+    account_facts.ingest(engine, 11, "QA", [], order_rows=rows[:2], order_receipt=_order_receipt(2))
+    reads = [p for stmt, p in statements if stmt.lstrip().upper().startswith("SELECT") and "_mt5p_account_orders" in stmt]
+    assert reads and all(len(p) <= 2 + 2 for p in reads)
+    first = account_facts.order_history(engine, 11, "QA", limit=1)
+    assert first["items"][0]["ticket"] == 2000 and first["next"].endswith(f":{3000 * 1000}:2000")
+    tickets, cursor = [], None
+    while True:
+        page = account_facts.order_history(engine, 11, "QA", limit=700, cursor=cursor)
+        tickets += [o["ticket"] for o in page["items"]]
+        if page["next"] is None:
+            break
+        cursor = tuple(map(int, page["next"].split(":")))
+    assert tickets == list(range(2000, 0, -1)) + [9999]
+    assert page["items"][-1]["provenance"]["time_known"] is False
+
+
+def test_order_pagination_preserves_legacy_rows_and_exact_ticket(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy-orders.db'}")
+    high_ticket = 2**53 + 1
+    account_facts.ingest(engine, 11, "QA", [], order_rows=[_order(1, 100), _order(high_ticket, 200)],
+                         order_receipt=_order_receipt(2))
+    account_facts.order_memberships.drop(engine)
+    first = account_facts.order_history(engine, 11, "QA", limit=1)
+    assert first["items"][0]["ticket_text"] == str(high_ticket)
+    account_facts.ingest(engine, 11, "QA", [], order_rows=[_order(3, 150)], order_receipt=_order_receipt(1))
+    second = account_facts.order_history(engine, 11, "QA", limit=1, cursor=tuple(map(int, first["next"].split(":"))))
+    assert [row["ticket"] for row in second["items"]] == [1] and second["next"] is None
+
+
+def test_contradictory_unseen_order_has_no_arbitrary_original(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'contradictory-orders.db'}")
+    result = account_facts.ingest(engine, 11, "QA", [], order_rows=[_order(1, 100), _order(1, 100, state=2)],
+                                  order_receipt=_order_receipt(2))
+    assert result["orders"] == {"added": 0, "divergent": 1}
+    history = account_facts.order_history(engine, 11, "QA")
+    assert not history["items"] and history["state"] == "divergente" and history["last_sync"] is None
+    account_facts.ingest(engine, 11, "QA", [], order_rows=[_order(1, 100, state=2)], order_receipt=_order_receipt(1))
+    recovered = account_facts.order_history(engine, 11, "QA")
+    assert recovered["recovered"] and recovered["items"][0]["state"] == 2

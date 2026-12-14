@@ -43,6 +43,11 @@ def test_deals_and_receipt_share_postgresql_transaction(pg):
     check_deals_and_receipt_transaction(pg.engine)
 
 
+def test_order_history_shares_the_deal_transaction_in_postgresql(pg):
+    from tests.test_mt5_plus_account_facts import check_order_history_transaction
+    check_order_history_transaction(pg.engine)
+
+
 def test_deal_financial_correction_waits_for_decision_in_postgresql(pg):
     from tests.test_mt5_plus_account_facts import check_financial_correction_flow
     check_financial_correction_flow(pg.engine)

@@ -44,6 +44,24 @@ venda e a saída correspondente, com relógio e origem do terminal.
 
 [spec-plus]: docs/propostas/MT5_PLUS_ESPECIFICACAO.md#182-registro-de-implementação
 
+## MT5 Plus · Ordens históricas, 14/12/2026
+
+A aba **Performance → Ordens históricas** consulta as ordens finalizadas
+por conta e servidor. O histórico retém o ticket, horário, volume inicial,
+estado e proveniência. A leitura de negócios tem recibo próprio. Em
+consulta parcial, divergente ou indisponível, a aba mostra a última
+tentativa e conserva a cobertura anterior. Divergências preservam o
+histórico do ticket. O botão de página usa o recibo da primeira página
+como limite, inclusive quando chega uma ordem com horário antigo.
+
+O incremento recupera `7189187ccd5d` sobre a correção de conciliação do
+#499. Os testes inserem 260 ordens, com horários coincidentes e volumes
+restantes zero. Durante a paginação chegam duas outras ordens, uma
+mais recente e uma retroativa. As páginas do recorte aberto retornam
+250 e 10. A nova abertura exibe as 262. O cenário com `None` retém o
+último recibo válido de ordens e permite confirmar a leitura de negócios.
+QA nativo e qualificação do relatório do terminal continuam na fila de F3/F4.
+
 ## MT5 Plus · Correções de deals já gravados, 14/12/2026
 
 A sincronização compara cada ticket já gravado com o valor vigente, em
