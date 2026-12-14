@@ -36,6 +36,8 @@ POSITION_FIELDS = ("ticket", "time", "time_msc", "type", "magic", "identifier", 
 ORDER_FIELDS = ("ticket", "time_setup", "time_setup_msc", "type", "state", "magic", "volume_initial",
                 "volume_current", "price_open", "sl", "tp", "price_current", "price_stoplimit", "symbol", "comment",
                 "type_time", "time_expiration")
+HISTORY_ORDER_FIELDS = ORDER_FIELDS + ("time_done", "time_done_msc", "type_filling", "position_id",
+                                       "position_by_id", "reason", "external_id")
 DEAL_FIELDS = ("ticket", "order", "time", "time_msc", "type", "entry", "magic", "position_id", "reason", "volume",
                "price", "commission", "swap", "profit", "fee", "symbol", "comment", "external_id")
 
@@ -205,6 +207,10 @@ class TerminalGateway:
 
     def orders(self):
         return self._rows("orders_get", ORDER_FIELDS)
+
+    def history_orders(self, date_from: _dt.datetime, date_to: _dt.datetime) -> dict:
+        """Preserva o estado da consulta e os campos nativos da ordem finalizada."""
+        return self.read("history_orders_get", HISTORY_ORDER_FIELDS, date_from, date_to)
 
     def deals(self, date_from: _dt.datetime, date_to: _dt.datetime) -> dict:
         """Histórico de deals com estado (ver `read`) e todos os campos nativos que o MT5 entregou."""

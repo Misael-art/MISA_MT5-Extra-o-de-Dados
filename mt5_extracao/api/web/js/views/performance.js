@@ -1,16 +1,21 @@
 import { chartOptions, primaryChartButton, resultChartFrame, themeChart } from "../chart_frame.js";
 import { comparisonChart } from "../result_charts.js";
-// Performance (§11.5, §14, §18.1.7). Duas abas:
+import { orderColumns } from "./overview.js";
+// Performance (§11.5, §14, §18.1.7). Três abas:
 // · Conta: fatos nativos da conta projetados em operações (collector.projection) com métricas de trade_analytics.stats
 //   e METRIC_VERSION; filtros de origem (manual × automático), magics e ativos; curvas por magic que somam a consolidada.
 // · Livro dos robôs: o livro de operações dos backtests (mt5x trades import|runs|trajectory|report|insights|simulate|
 //   compare e trades calendar status|import), pelos mesmos serviços da CLI.
+// · Ordens históricas: ordens finalizadas que o MT5 devolve em history_orders_get, gravadas com recibo próprio.
 // A tela só formata e desenha; nenhum número é recalculado aqui (INV-9). Nada aqui envia, altera ou cancela ordens.
 import { api, card, clear, cssVar, downloadCsv, errorBox, fmt, h, metric, soonCard, table, toast, viewHeader } from "../core.js";
 
 const PF_STATUS = { ok: "", defined: "", no_losses: "sem perdas", no_trades: "sem operações", invalid_pnl: "PnL inválido", legacy: "legado sem denominador" };
 const COLORS = ["series0", "series1", "series2", "accent", "warn", "good", "bad", "ink2"];
-const TABS = [["conta", "Conta"], ["livro", "Livro dos robôs"]];
+const TABS = [["conta", "Conta"], ["ordens", "Ordens históricas"], ["livro", "Livro dos robôs"]];
+// ENUM_ORDER_STATE do MT5.
+const ORDER_STATES = { 0: "iniciada", 1: "colocada", 2: "cancelada", 3: "parcial", 4: "executada", 5: "rejeitada", 6: "expirada",
+  7: "pedido de inclusão", 8: "pedido de alteração", 9: "pedido de cancelamento" };
 
 export function accountPicker(onChange) {
   const select = h("select", { "aria-label": "Conta", onchange: () => onChange(select.value) });
@@ -102,12 +107,13 @@ export function revisionsSection(revs, account, after) {
 
 export function syncButton(after) {
   const button = h("button", {
-    title: "Lê o histórico de deals do terminal conectado e grava os fatos que faltam em _mt5p_account_deals (aditivo, idempotente).",
+    title: "Lê os deals e as ordens históricas da conta conectada e grava o que falta na base local (aditivo, idempotente). Nada é enviado ao terminal.",
     onclick: async () => {
       button.disabled = true;
       try {
-        const result = await api("/api/facts/sync", { method: "POST", body: { days: 3650 } });
-        toast(result.message, !result.ok ? "bad" : result.state === "parcial" || result.revisions?.financial ? "warn" : "");
+        const result = await api("/api/facts/sync", { method: "POST", body: { days: 3650, include_orders: true } });
+        const warn = result.state === "parcial" || result.revisions?.financial || result.orders?.error || result.orders?.divergent;
+        toast(result.message, !result.ok ? "bad" : warn ? "warn" : "");
         if (after) after();
       } catch (error) { toast(error.message, "bad"); }
       button.disabled = false;
@@ -150,11 +156,54 @@ export function render(main, ctx) {
     clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === id ? "true" : "false", onclick: () => show(key) }, label)));
     if (cleanup) cleanup();
     clear(panel);
-    cleanup = (id === "livro" ? ledgerTab : accountTab)(panel, ctx);
+    cleanup = ({ livro: ledgerTab, ordens: orderHistoryTab }[id] || accountTab)(panel, ctx);
   };
   clear(main, viewHeader("Performance", "Resultado da conta pelos deals gravados do MT5 e o livro de operações dos backtests dos robôs. O recorte, a amostra e os custos aparecem junto de cada número; o ruim tem o mesmo destaque do bom."), tabs, panel);
   show(sessionStorage.getItem("mt5p.performanceTab") || "conta");
   return () => { if (cleanup) cleanup(); };
+}
+
+// ---------------------------------------------------------------------------------------------------- Ordens históricas
+function orderHistoryTab(root, { store }) {
+  let account = "";
+  let seq = 0;
+  let items = [];
+  const body = h("div");
+  const picker = accountPicker((value) => { account = value; load(); });
+  clear(root, h("div", { class: "toolbar" }, picker, syncButton(() => load())),
+    h("p", { class: "hint" }, "Ordens já finalizadas no MT5 (history_orders_get): executadas, canceladas, rejeitadas ou expiradas. "
+      + "Não são as ordens pendentes atuais (Visão geral e Operar), nem os negócios executados (deals, aba Conta), nem intenções do operador. Leitura apenas."),
+    body);
+
+  async function load(cursor = "") {
+    const mine = ++seq;
+    const params = new URLSearchParams({ limit: 250 });
+    if (account) { const [login, server] = account.split("|"); params.set("login", login); params.set("server", server); }
+    if (cursor) params.set("cursor", cursor);
+    if (!cursor) { items = []; clear(body, h("p", { class: "muted" }, "Carregando…")); }
+    let data;
+    try { data = await api(`/api/facts/orders?${params}`); } catch (error) { if (mine === seq) clear(body, errorBox(error)); return; }
+    if (mine !== seq) return;
+    if (data.error) { clear(body, h("div", { class: "notice" }, data.error)); return; }
+    items = items.concat(data.items);
+    const sync = data.last_sync;
+    clear(body,
+      h("p", { class: sync.divergent ? "hint warn" : "hint" },
+        `Conta ${data.account.login} · ${data.account.server}. Última consulta confirmada em ${fmt.dateTime(sync.observed_at_utc)} UTC (${sync.state}), `
+        + `janela de ${fmt.dateTime(sync.window.from)} a ${fmt.dateTime(sync.window.to)}, ${fmt.int(sync.read)} ordem(ns) recebida(s). `
+        + (sync.divergent ? `${fmt.int(sync.divergent)} ordem(ns) já gravada(s) voltaram diferentes (${sync.divergent_tickets.join(", ")}); o registro original foi mantido. ` : "")
+        + `Mostrando ${fmt.int(items.length)} de ${fmt.int(data.total)} gravada(s).`),
+      table([{ label: "Ticket", value: (r) => String(r.ticket) },
+        ...orderColumns().map((c) => (c.label === "Volume" ? { label: "Volume inicial", num: true, value: (r) => fmt.num(r.volume_initial, 2) } : c)),
+        { label: "Estado no MT5", value: (r) => ORDER_STATES[r.state] ?? String(r.state ?? "—") },
+        { label: "Conclusão (servidor)", value: (r) => (r.time_done ? fmt.serverTime(r.time_done) : "—") },
+        { label: "Posição", value: (r) => (r.position_id ? String(r.position_id) : "—") }],
+      items, { empty: "A última consulta confirmada não trouxe ordens nesta janela.", maxHeight: "560px" }),
+      data.next ? h("div", { class: "toolbar" }, h("button", { onclick: () => load(data.next) }, "Carregar ordens mais antigas")) : null);
+  }
+
+  load();
+  return () => { seq++; };
 }
 
 // ---------------------------------------------------------------------------------------------------- Conta

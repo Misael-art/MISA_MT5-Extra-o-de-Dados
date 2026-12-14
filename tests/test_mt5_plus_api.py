@@ -597,6 +597,105 @@ def _stored(client):
     return client.get("/api/facts/accounts").json()["accounts"]
 
 
+class OrderHistoryFake(SwitchingFake):
+    """Terminal com ``history_orders_get`` controlável (somente leitura)."""
+
+    def __init__(self):
+        super().__init__()
+        self.order_result, self.switch_during_orders, self.order_reads = "default", None, 0
+
+    def history_orders_get(self, date_from, date_to):
+        self.order_reads += 1
+        if self.switch_during_orders is not None:
+            self.login, self.server = self.switch_during_orders
+        if self.order_result != "default":
+            return self.order_result
+        return (types.SimpleNamespace(ticket=20, position_id=30, time_setup=1719399990, time_done=1719400000,
+                                      time_done_msc=1719400000040, type=0, state=4, magic=7, symbol="WIN$N",
+                                      volume_initial=1.0, volume_current=0.0, price_open=100.0,
+                                      campo_nativo_novo=f"histórico-{self.server}"),)
+
+
+def test_history_orders_are_idempotent_and_scoped_after_restart(make_client):
+    fake = OrderHistoryFake()
+    client = authed(*make_client(backend=fake))
+    request = {"days": 30, "include_orders": True}
+    before = client.get("/api/facts/orders").json()
+    assert before["state"] in ("historico_ausente", "conta_indisponivel") and before["available"] is False
+
+    plain = client.post("/api/facts/sync", json={"days": 30}).json()
+    assert plain["orders"] == {"state": "nao_solicitado"} and fake.order_reads == 0
+    assert client.get("/api/facts/orders").json()["state"] == "historico_ausente"
+
+    first = client.post("/api/facts/sync", json=request).json()
+    repeat = client.post("/api/facts/sync", json=request).json()
+    assert first["orders"]["state"] == "ok" and first["orders"]["read"] == repeat["orders"]["read"] == 1
+    assert (first["orders"]["added"], repeat["orders"]["added"], repeat["orders"]["divergent"]) == (1, 0, 0)
+
+    fake.server = "Outra-Demo"
+    assert client.post("/api/facts/sync", json=request).json()["orders"]["added"] == 1
+    offline = authed(*make_client())
+    assert offline.get("/api/facts/orders").json()["state"] == "conta_ambigua"
+    for server in ("Fake-Demo", "Outra-Demo"):
+        scope = {"login": fake.login, "server": server}
+        history = offline.get("/api/facts/orders", params=scope).json()
+        assert history["account"] == scope and history["total"] == 1 and history["next"] is None
+        assert [order["ticket"] for order in history["items"]] == [20]
+        assert history["items"][0]["campo_nativo_novo"] == f"histórico-{server}"
+        assert history["items"][0]["provenance"]["instance"] == "principal"
+
+
+def test_order_history_distinguishes_empty_unavailable_divergent_and_identity_change(make_client):
+    fake = OrderHistoryFake()
+    client = authed(*make_client(backend=fake))
+    request = {"days": 30, "include_orders": True}
+    fake.switch_during_orders = (999, "Outra-Demo")
+    changed = client.post("/api/facts/sync", json=request).json()
+    assert changed["state"] == "identidade_alterada" and _stored(client) == []
+
+    fake.switch_during_orders, fake.login, fake.server = None, 123456, "Fake-Demo"
+    fake.order_result = ()
+    empty = client.post("/api/facts/sync", json=request).json()
+    assert empty["orders"]["state"] == "vazio" and empty["orders"]["read"] == 0
+    confirmed = client.get("/api/facts/orders").json()
+    assert confirmed["available"] and confirmed["items"] == [] and confirmed["last_sync"]["state"] == "vazio"
+
+    fake.order_result = None
+    failed = client.post("/api/facts/sync", json=request).json()
+    assert failed["ok"] and failed["orders"]["state"] == "indisponivel" and failed["orders"]["error"]
+    assert "continua a da última leitura confirmada" in failed["message"]
+    assert client.get("/api/facts/orders").json()["last_sync"] == confirmed["last_sync"]
+
+    fake.order_result = "default"
+    assert client.post("/api/facts/sync", json=request).json()["orders"]["added"] == 1
+    original = fake.history_orders_get(None, None)[0]
+    fake.order_result = (types.SimpleNamespace(**{**vars(original), "state": 2}),)
+    divergent = client.post("/api/facts/sync", json=request).json()
+    assert (divergent["orders"]["added"], divergent["orders"]["divergent"]) == (0, 1)
+    history = client.get("/api/facts/orders").json()
+    assert history["items"][0]["state"] == 4 and history["last_sync"]["divergent_tickets"] == [20]
+
+
+def test_order_history_pages_without_gaps_or_repeats(make_client):
+    fake = OrderHistoryFake()
+    client = authed(*make_client(backend=fake))
+    fake.order_result = tuple(types.SimpleNamespace(ticket=1000 + i, time_done=1719400000 + i // 2, type=0, state=4,
+                                                    symbol="WIN$N", magic=7) for i in range(7))
+    assert client.post("/api/facts/sync", json={"days": 30, "include_orders": True}).json()["orders"]["added"] == 7
+    seen, cursor = [], ""
+    while True:
+        page = client.get("/api/facts/orders", params={"limit": 3, **({"cursor": cursor} if cursor else {})}).json()
+        seen += [o["ticket"] for o in page["items"]]
+        if not page["next"]:
+            break
+        cursor = page["next"]
+        fake.order_result = fake.order_result + (types.SimpleNamespace(ticket=2000 + len(seen), time_done=1719500000,
+                                                                       type=0, state=4, symbol="WIN$N", magic=7),)
+        client.post("/api/facts/sync", json={"days": 30, "include_orders": True})   # chega ordem mais nova no meio
+    assert seen == sorted(range(1000, 1007), key=lambda t: (-((t - 1000) // 2), -t))
+    assert client.get("/api/facts/orders", params={"cursor": "x"}).status_code == 422
+
+
 def test_sync_refuses_to_write_when_the_account_changes_or_is_unknown(make_client):
     fake = SwitchingFake()
     client = authed(*make_client(backend=fake))
@@ -763,7 +862,8 @@ def test_corrected_deal_is_held_out_of_every_projection_until_decided(make_clien
     assert any(e["kind"] == "fatos da conta" and "aplicar → aplicada" in e["message"] for e in events)
 
 
-@pytest.mark.parametrize("body", [{"days": "abc"}, {"days": 0}, {"days": 99999}, {"days": True}, {"days": 1.5}, [1, 2]])
+@pytest.mark.parametrize("body", [{"days": "abc"}, {"days": 0}, {"days": 99999}, {"days": True}, {"days": 1.5},
+                                  {"include_orders": "true"}, [1, 2]])
 def test_sync_validates_its_parameters(make_client, body):
     client = authed(*make_client(backend=SwitchingFake()))
     response = client.post("/api/facts/sync", json=body)
