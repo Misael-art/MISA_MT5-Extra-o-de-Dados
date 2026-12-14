@@ -63,3 +63,26 @@ def test_green_rows_need_route_path_and_e2e_evidence():
     row = {**parity.new_row(scanned[0]), "state": "verde"}
     assert parity.problems(scanned, {"rows": [row]}) == ["linha verde sem rota, caminho no MT5 Plus ou evidência E2E: panel:x"]
     assert parity.problems(scanned, {"rows": [{**row, "state": "quase"}]}) == ["estado desconhecido: panel:x ('quase')"]
+
+
+def test_audit_rejects_untracked_action_in_the_other_checkout(tmp_path, monkeypatch, capsys):
+    package = tmp_path / "mt5_extracao"
+    (package / "robots").mkdir(parents=True)
+    (package / "ui_manager.py").write_text("", encoding="utf-8")
+    (package / "robots" / "panel_server.py").write_text("ACTIONS = {}", encoding="utf-8")
+    (package / "cli.py").write_text("def register(sub):\n    sub.add_parser('qa-legacy')\n", encoding="utf-8")
+    scan = parity.scan
+    monkeypatch.setattr(parity, "scan", lambda sources=None: [] if sources is None else scan(sources))
+    monkeypatch.setattr(parity, "load_fixture", lambda: {"rows": []})
+    assert parity.main(["--legacy-root", str(tmp_path)]) == 1
+    assert "ação sem linha na matriz: cli:qa-legacy" in capsys.readouterr().out
+
+
+def test_evidence_audit_resolves_test_modules_and_detects_a_removed_test(tmp_path):
+    (tmp_path / "test_receipt.py").write_text("def test_restores_receipt():\n    pass\n", encoding="utf-8")
+    rows = [{"id": "cli:confirmed", "state": "verde", "e2e": "Testes test_receipt e test_restores_receipt"},
+            {"id": "cli:removed", "state": "verde", "e2e": "Teste test_renamed_receipt"},
+            {"id": "cli:visual", "state": "verde", "e2e": "Comprovante do ensaio visual protegido"}]
+    found = parity._audit_evidence({"rows": rows}, tmp_path)
+    assert found == {"missing_test_references": {"cli:removed": ["test_renamed_receipt"]},
+                     "without_named_test": ["cli:visual"]}
