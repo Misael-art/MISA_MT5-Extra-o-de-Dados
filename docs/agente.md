@@ -1,5 +1,9 @@
 # SDK para agentes e engenheiros — AIA-01
 
+Para pesquisar métricas, padrões, estratégias ou Experts, comece pela
+[metodologia do gráfico ao Expert](pesquisa/METODOLOGIA_PESQUISA_ESTRATEGIAS.md).
+Use a ficha do guia para que outro agente consiga reproduzir o estudo.
+
 O [Laboratório de séries](sdk/laboratorio_series.md) oferece
 `laboratory catalog|sources|freeze|analyze`, descobertos por `commands` e
 utilizáveis por `cli.run`. O mesmo diagnóstico v1 é consumido pelo Tk e pelo SDK,

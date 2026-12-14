@@ -15,6 +15,16 @@ retomar: [docs/continuidade.md](docs/continuidade.md) (harmonização de 2026-10
 5. Rode de novo: `pytest`, `shellcheck` (se mexeu em `.sh`) e o `doctor`.
 6. Atualize o painel de status em `docs/PLANO_DE_TRABALHO.md`.
 
+## Pesquisa de indicadores, padrões, estratégias e Experts
+
+Ao receber uma demanda de criação ou melhoria de métricas, indicadores, padrões,
+estratégias, filtros, entradas, saídas ou Experts, leia e aplique a
+[metodologia do gráfico ao Expert](docs/pesquisa/METODOLOGIA_PESQUISA_ESTRATEGIAS.md).
+Parta dos estudos existentes, compare uma abordagem complementar e justifique
+eventuais adaptações. Verifique quanto o sinal realmente antecipa, quando
+falha e o efeito líquido sobre risco e retorno. Registre inclusive resultados
+negativos, preserve a reserva inédita e incorpore ao guia os avanços reutilizáveis.
+
 ## Regras técnicas
 
 - **Windows e Linux são plataformas de primeira classe.** Use `pathlib`/`os.path`; nunca fixe `C:\`

@@ -241,6 +241,10 @@ agentes diferentes, **desde que não editem os mesmos arquivos ao mesmo tempo**
 
 ## Fase 19 — Dados, operação, estratégias e presets
 
+Para criar ou revisar métricas, padrões e estratégias, comece pela
+[metodologia do gráfico ao Expert](pesquisa/METODOLOGIA_PESQUISA_ESTRATEGIAS.md).
+Ela orienta a exploração no Laboratório e a comparação de alternativas.
+
 Pedido do proprietário em 2026-10-17. **T19.0 documental; T19.1 com
 [inventário reconciliado](propostas/INVENTARIO_F19.md) em revisão local, sem runtime novo.**
 A publicação depende da base documental preexistente. T20.1 estende o mesmo mapa
