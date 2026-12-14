@@ -1,5 +1,11 @@
 # Plano de trabalho detalhado
 
+**F0 · Inventário entre Plus e Extração.** O scanner confere ambas
+as revisões com `--legacy-root` e verifica referências a testes com
+`--audit`. A união contém 551 ações, com 195 verdes e 356 pendentes.
+As três ações Ultra da CLI entram na fila de Laboratório. A auditoria
+mantém separadas origem, evidência registrada e confirmação na tela.
+
 **F3/F4 · Correções de deals já gravados (E14-CALC-01).** Um ticket
 conhecido que chega diferente não é mais ignorado. Retransmissão idêntica
 não altera nada, metadado fica registrado e correção financeira fica

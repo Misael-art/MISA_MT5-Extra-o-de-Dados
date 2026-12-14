@@ -38,6 +38,16 @@ jobs:
           python-version: "3.11"
       - name: Dependências
         run: python -m pip install -r requirements-dev.txt
+      - name: Matriz Plus e linha Extração
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/tarefa/super-atr-cruzamento-extracao
+          legacy_app="$RUNNER_TEMP/mt5x-extracao"
+          mkdir -p "$legacy_app"
+          git rev-parse FETCH_HEAD
+          git archive FETCH_HEAD mt5_extracao | tar -x -C "$legacy_app"
+          python -m mt5_extracao.api.parity --legacy-root "$legacy_app" --audit
       - name: Ambiente dos launchers oficiais
         run: |
           python -m venv --system-site-packages .venv

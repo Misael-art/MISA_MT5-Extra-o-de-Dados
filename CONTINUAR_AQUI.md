@@ -2,11 +2,20 @@
 
 ## MT5 Plus · Fila de retomada
 
-A matriz desta composição tem 195 de 548 ações verdes, com rota, tela e
+A matriz desta composição tem 195 de 551 ações verdes, com rota, tela e
 referência de evidência para cada uma. Os critérios de novos recursos e
 os aceites de ambiente seguem o [registro da especificação][spec-plus].
-Os 353 pendentes concentram-se em F9 (284) e F2 (47), além de F8/F9
+Os 356 pendentes concentram-se em F9 (287) e F2 (47), além de F8/F9
 (15), F4 (6) e F6 (1).
+
+O inventário duplo encontrou 425 IDs no Plus e 549 no Extração
+`760f466e6519`. Entraram como pendentes as ações `laboratory ultra-compare`,
+`ultra-inspect` e `ultra-replay`. O comando
+`python -m mt5_extracao.api.parity --legacy-root CAMINHO_DA_REVISAO --audit`
+verifica a união e as referências a testes. As seis ações verdes sem
+origem nesta composição do Plus têm origem no Extração. O relatório
+aponta também 41 ações verdes cujo recibo não identifica um teste pelo
+nome. A comprovação desses percursos permanece separada da contagem.
 
 | Frente | Estado e próximo aceite |
 |---|---|

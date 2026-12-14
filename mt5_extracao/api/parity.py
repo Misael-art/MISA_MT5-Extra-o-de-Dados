@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -298,10 +299,40 @@ def problems(scanned: list, fixture: dict) -> list:
     return out
 
 
-def report() -> dict:
-    scanned = scan()
+def _audit_evidence(fixture, tests_directory):
+    named = re.compile(r"\btest_[a-zA-Z0-9_]+\b")
+    definitions = re.compile(r"^\s*(?:async )?def (test_[a-zA-Z0-9_]+)\(", re.MULTILINE)
+    sources = list(tests_directory.glob("test_*.py"))
+    available = {path.stem for path in sources}
+    for path in sources:
+        available.update(definitions.findall(path.read_text(encoding="utf-8")))
+    missing, unlinked = {}, []
+    for row in fixture["rows"]:
+        if row["state"] != "verde":
+            continue
+        references = set(named.findall(row["e2e"]))
+        if not references:
+            unlinked.append(row["id"])
+            continue
+        absent = references - available
+        if absent:
+            missing[row["id"]] = sorted(absent)
+    return {"missing_test_references": missing, "without_named_test": sorted(unlinked)}
+
+
+def _source_actions(legacy_root):
+    plus = scan()
+    if legacy_root is None:
+        return plus, []
+    return plus, scan(collect_sources(legacy_root / "mt5_extracao"))
+
+
+def report(*, legacy_root=None, check_evidence=False) -> dict:
+    plus, legacy = _source_actions(legacy_root)
+    scanned = {item["id"]: item for item in plus + legacy}
     fixture = load_fixture()
-    present = {item["id"] for item in scanned}
+    present = set(scanned)
+    present_in_plus = {item["id"] for item in plus}
     by_screen = {}
     for row in fixture.get("rows", []):
         info = by_screen.setdefault(row["screen"], {"screen": row["screen"], "total": 0, "present": 0,
@@ -310,26 +341,45 @@ def report() -> dict:
         info["total"] += 1
         info["present"] += row["id"] in present
         info["states"][row["state"]] = info["states"].get(row["state"], 0) + 1
-    return {"rows": len(fixture.get("rows", [])), "scanned": len(scanned),
-            "missing": [p for p in problems(scanned, fixture)], "screens": sorted(by_screen.values(),
-                                                                                 key=lambda s: -s["total"]),
-            "absent_here": sum(1 for row in fixture.get("rows", []) if row["id"] not in present)}
+    result = {"rows": len(fixture["rows"]), "scanned": len(scanned),
+              "missing": problems(scanned.values(), fixture),
+              "screens": sorted(by_screen.values(), key=lambda screen: -screen["total"]),
+              "absent_here": sum(row["id"] not in present for row in fixture["rows"])}
+    if legacy_root is not None:
+        result["sources"] = {"plus": len(present_in_plus), "extracao": len({item["id"] for item in legacy})}
+        result["green_absent_in_plus"] = sorted(row["id"] for row in fixture["rows"]
+                                               if row["state"] == "verde" and row["id"] not in present_in_plus)
+        result["missing"].extend(f"origem legada ausente nas duas linhas: {row['id']}" for row in fixture["rows"]
+                                 if row["state"] == "verde" and row["id"] not in present)
+    if check_evidence:
+        result["evidence"] = _audit_evidence(fixture, ROOT / "tests")
+        for action, tests in result["evidence"]["missing_test_references"].items():
+            result["missing"].append(f"teste citado ausente para {action}: {', '.join(tests)}")
+    return result
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Matriz de paridade do MT5 Plus")
     parser.add_argument("--write", action="store_true", help="acrescenta as ações novas ao arquivo da matriz")
+    parser.add_argument("--legacy-root", type=Path, help="raiz da revisão do Extração a conferir junto com o Plus")
+    parser.add_argument("--audit", action="store_true", help="confere referências a testes e emite o relatório JSON")
     args = parser.parse_args(argv)
-    scanned = scan()
-    fixture = load_fixture()
+    if args.audit and args.write:
+        parser.error("--audit e --write são alternativas")
+    if args.legacy_root and not (args.legacy_root / "mt5_extracao" / "ui_manager.py").is_file():
+        parser.error("--legacy-root deve apontar à raiz do App na revisão Extração")
     if args.write:
-        merged = merge(scanned, fixture)
+        plus, legacy = _source_actions(args.legacy_root)
+        scanned = list({item["id"]: item for item in plus + legacy}.values())
+        merged = merge(scanned, load_fixture())
         FIXTURE.parent.mkdir(parents=True, exist_ok=True)
         FIXTURE.write_text(json.dumps(merged, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"{len(merged['rows'])} linha(s) na matriz; {len(scanned)} ação(ões) encontradas.")
         return 0
-    found = problems(scanned, fixture)
-    print("\n".join(found) or f"Matriz consistente: {len(scanned)} ação(ões).")
+    data = report(legacy_root=args.legacy_root, check_evidence=args.audit)
+    found = data["missing"]
+    print(json.dumps(data, ensure_ascii=False, indent=2) if args.audit
+          else "\n".join(found) or f"Matriz consistente: {data['scanned']} ação(ões).")
     return 1 if found else 0
 
 
