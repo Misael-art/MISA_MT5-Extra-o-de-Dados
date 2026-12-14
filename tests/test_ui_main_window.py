@@ -518,11 +518,41 @@ def _show_inventory(ui):
     ui.root.geometry("1280x800")
     ui.root.deiconify()
     ui.notebook.select(panel.frame)
+    ui.root.update_idletasks()
     deadline = time.monotonic() + 5
     while not (panel.tree.winfo_viewable() and panel.tree.winfo_width() > 1) and time.monotonic() < deadline:
         ui.pump(0.05)
-    assert panel.tree.winfo_viewable() and panel.tree.winfo_width() > 1
+    assert panel.tree.winfo_viewable() and panel.tree.winfo_width() > 1, {
+        "root": ui.root.winfo_geometry(),
+        "tab": panel.frame.winfo_geometry(),
+        "journey": panel.journey.frame.winfo_geometry(),
+        "tree": panel.tree.winfo_geometry(),
+        "tab_viewable": bool(panel.frame.winfo_viewable()),
+    }
     return panel
+
+
+def test_inventory_keeps_selection_visible_with_a_tall_journey(ui):
+    _set_ui_scaling(ui, 144 / 72)
+    panel = ui.inventory_panel
+    deadline = time.monotonic() + 5
+    while panel.journey.state is None and time.monotonic() < deadline:
+        ui.pump(0.05)
+    assert panel.journey.state is not None
+    # Resultados do ativo, da carteira e do Tester podem ocupar várias linhas ao quebrar.
+    details = panel.journey.steps["results"]["text"]
+    details.configure(text="\n".join([
+        "Preset do ativo e carteira de campeões. Aguarde a conclusão dos testes para conferir a reserva."
+    ] * 24))
+    _show_inventory(ui)
+    item = next(iter(panel.rows))
+    assert _click(panel.tree, panel._clicked, item, "Seleção") == "break"
+    assert item in panel.checked
+    _, row_y, row_width, row_height = panel.tree.bbox(item)
+    assert row_width > 0 and row_y + row_height <= panel.tree.winfo_height()
+    assert panel.journey_view.scrollbar.winfo_viewable()
+    panel.journey_view.canvas.yview_moveto(1)
+    assert panel.journey_view.canvas.yview()[0] > 0
 
 
 def test_backtest_button_follows_the_checked_rows_and_runs_in_background(ui):

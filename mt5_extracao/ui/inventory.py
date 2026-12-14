@@ -8,7 +8,7 @@ from tkinter import messagebox, simpledialog, ttk
 from mt5_extracao import asset_table, timeframes
 from mt5_extracao.asset_table import COL_FAVORITE, COL_SELECTED, COLUMNS
 from mt5_extracao.robots import budget, campaign, catalog, runner
-from mt5_extracao.ui.components import configure_result_tags, FilterBar
+from mt5_extracao.ui.components import FilterBar, ScrollableContent, configure_result_tags
 from mt5_extracao.ui.backtest_dialog import BacktestDialog
 from mt5_extracao.ui.campaign import CampaignPreview, RUNNABLE
 from mt5_extracao.ui.journey import AssetJourney
@@ -40,8 +40,13 @@ class InventoryPanel:
 
         body = card(self.frame, "Minha base de dados", "séries gravadas · confira qualidade e cobertura antes do estudo")
         body.master.pack(fill=tk.BOTH, expand=True)
-        self.journey = AssetJourney(body, self)
-        self.journey.frame.pack(fill=tk.X, pady=(0, 10))
+        self.journey_view = ScrollableContent(body, ui.theme)
+        self.journey_view.canvas.configure(height=1)
+        self.journey_view.pack(fill=tk.X, pady=(0, 10))
+        self.journey = AssetJourney(self.journey_view.content, self)
+        self.journey.frame.pack(fill=tk.X)
+        body.bind("<Configure>", self._fit_journey, add="+")
+        self.journey_view.content.bind("<Configure>", self._fit_journey, add="+")
         self.summary = ttk.Label(body, text="Lendo a base...", style="Muted.TLabel")
         self.summary.pack(anchor="w", pady=(0, 8))
         Tooltip(self.summary, "Ticks gravados: registros da extração de ticks. "
@@ -128,6 +133,14 @@ class InventoryPanel:
         self.tree.bind("<space>", lambda e: self.toggle_checked(self.tree.selection()))
         self.tree.bind("<<TreeviewSelect>>", self._choose_series)
         self._update_buttons()
+
+    def _fit_journey(self, _event):
+        view = self.journey_view
+        # Reserve espaço para filtros, ações e tabela quando os cartões quebram muitas linhas.
+        limit = max(1, view.master.winfo_height() // 3)
+        height = min(view.content.winfo_reqheight(), limit)
+        if int(view.canvas.cget("height")) != height:
+            view.canvas.configure(height=height)
 
     # --- tabela -----------------------------------------------------------------------
 
