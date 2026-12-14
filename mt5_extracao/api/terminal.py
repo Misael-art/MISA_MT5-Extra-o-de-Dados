@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import logging
+import math
 import threading
 import time
 from typing import Callable, Optional
@@ -36,8 +37,18 @@ POSITION_FIELDS = ("ticket", "time", "time_msc", "type", "magic", "identifier", 
 ORDER_FIELDS = ("ticket", "time_setup", "time_setup_msc", "type", "state", "magic", "volume_initial",
                 "volume_current", "price_open", "sl", "tp", "price_current", "price_stoplimit", "symbol", "comment",
                 "type_time", "time_expiration")
+HISTORY_ORDER_FIELDS = ORDER_FIELDS + ("time_done", "time_done_msc", "type_filling", "position_id",
+                                       "position_by_id", "reason", "external_id")
 DEAL_FIELDS = ("ticket", "order", "time", "time_msc", "type", "entry", "magic", "position_id", "reason", "volume",
                "price", "commission", "swap", "profit", "fee", "symbol", "comment", "external_id")
+
+
+def _valid_history_order(row):
+    ticket, state, volume = row.get("ticket"), row.get("state"), row.get("volume_initial")
+    return (type(ticket) is int and 0 < ticket <= 2**63 - 1 and type(state) is int
+            and type(volume) in (int, float) and math.isfinite(volume) and volume >= 0
+            and any(type(row.get(field)) is int and 0 < row[field] < 2**63 // 1000
+                    for field in ("time_done_msc", "time_done", "time_setup_msc", "time_setup")))
 
 
 def _plain(value):
@@ -205,6 +216,18 @@ class TerminalGateway:
 
     def orders(self):
         return self._rows("orders_get", ORDER_FIELDS)
+
+    def history_orders(self, date_from: _dt.datetime, date_to: _dt.datetime) -> dict:
+        """Preserva o estado da consulta e os campos nativos da ordem finalizada."""
+        result = self.read("history_orders_get", HISTORY_ORDER_FIELDS, date_from, date_to)
+        if result["state"] != READ_OK:
+            return result
+        rows = result["rows"]
+        valid = [row for row in rows if _valid_history_order(row)]
+        if len(valid) == len(rows):
+            return result
+        return {"state": "parcial", "rows": valid, "read": len(rows),
+                "error": f"{len(rows) - len(valid)} ordem(ns) sem ticket, estado, horário ou volume inicial válido"}
 
     def deals(self, date_from: _dt.datetime, date_to: _dt.datetime) -> dict:
         """Histórico de deals com estado (ver `read`) e todos os campos nativos que o MT5 entregou."""

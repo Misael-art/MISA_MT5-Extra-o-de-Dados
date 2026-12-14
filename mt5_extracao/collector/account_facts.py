@@ -23,6 +23,13 @@ aplicada) e classificado em (``_mt5p_account_deal_revisions``, aditiva):
   (``_mt5p_account_deal_resolutions``).
 
 A leitura incremental consulta só os tickets do lote recebido (em blocos), não o histórico inteiro da conta.
+
+Ordens históricas (``history_orders_get``, ``_mt5p_account_orders``) são gravadas quando pedidas, na mesma transação
+dos deals, com o recibo próprio da consulta (``_mt5p_account_order_sync``). São ordens já finalizadas no MT5: não são
+as pendentes atuais (``orders_get``), nem os negócios executados (deals), nem intenções do operador. Uma ordem
+conhecida que volta diferente não é sobrescrita: o recibo conta a divergência e guarda os tickets afetados. Só uma
+consulta saudável (``ok`` ou ``vazio``) e com a mesma conta antes e depois grava recibo; falha ou indisponibilidade
+não vira cobertura.
 """
 from __future__ import annotations
 
@@ -42,6 +49,8 @@ log = logging.getLogger(__name__)
 
 DEALS_TABLE = "_mt5p_account_deals"
 SYNC_TABLE = "_mt5p_account_sync"
+ORDERS_TABLE = "_mt5p_account_orders"
+ORDER_SYNC_TABLE = "_mt5p_account_order_sync"
 REVISIONS_TABLE = "_mt5p_account_deal_revisions"
 RESOLUTIONS_TABLE = "_mt5p_account_deal_resolutions"
 SCHEMA_VERSION = 1
@@ -78,6 +87,46 @@ syncs = Table(
     Column("incomplete_count", Integer, nullable=False),
     Column("incomplete_reasons", JSON, nullable=False),
     Index("ix_mt5p_account_sync_scope", "login", "server", "observed_at_utc", "id"),
+)
+
+orders = Table(
+    ORDERS_TABLE, _metadata,
+    Column("login", BigInteger, primary_key=True, autoincrement=False),
+    Column("server", String(128), primary_key=True),
+    Column("ticket", BigInteger, primary_key=True, autoincrement=False),
+    Column("sort_time_msc", BigInteger, nullable=False),     # conclusão, senão criação (ms do servidor); -1 = sem horário
+    Column("raw_json", Text, nullable=False),                # ordem como o MT5 entregou
+    Column("source", String(32), nullable=False),
+    Column("instance", String(64), nullable=False),
+    Column("ingested_at", String(32), nullable=False),
+    Column("schema_version", Integer, nullable=False),
+    Index("ix_mt5p_account_orders_scope", "login", "server", "sort_time_msc", "ticket"),
+)
+
+order_syncs = Table(
+    ORDER_SYNC_TABLE, _metadata,
+    Column("id", Integer, primary_key=True),
+    Column("login", BigInteger, nullable=False),
+    Column("server", String(128), nullable=False),
+    Column("instance", String(64), nullable=False),
+    Column("observed_at_utc", String(40), nullable=False),
+    Column("window_start", String(32), nullable=False),
+    Column("window_end", String(32), nullable=False),
+    Column("days", Integer, nullable=False),
+    Column("state", String(16), nullable=False),             # ok | vazio | parcial | indisponivel | falha
+    Column("read", Integer, nullable=False),
+    Column("added", Integer, nullable=False),
+    Column("divergent", Integer, nullable=False),
+    Column("divergent_tickets", JSON, nullable=False),
+    Index("ix_mt5p_account_order_sync_scope", "login", "server", "observed_at_utc", "id"),
+)
+
+order_memberships = Table(
+    "_mt5p_account_order_memberships", _metadata,
+    Column("login", BigInteger, primary_key=True, autoincrement=False),
+    Column("server", String(128), primary_key=True),
+    Column("ticket", BigInteger, primary_key=True, autoincrement=False),
+    Column("receipt_id", Integer, ForeignKey(f"{ORDER_SYNC_TABLE}.id"), nullable=False),
 )
 
 revisions = Table(
@@ -168,9 +217,11 @@ def _read_transaction(engine):
             yield connection
 
 
-def ensure_schema(engine, *, with_sync=False) -> None:
+def ensure_schema(engine, *, with_sync=False, with_orders=False) -> None:
     """Cria as tabelas na primeira gravação (aditivas). Leituras nunca criam tabela."""
     tables = [deals, revisions, resolutions, decision_contexts] + ([syncs] if with_sync else [])
+    if with_orders:
+        tables += [orders, order_syncs, order_memberships]
     inspector = inspect(engine)
     if not all(inspector.has_table(table.name) for table in tables):
         with _write_transaction(engine, ("schema",)) as connection:
@@ -186,18 +237,22 @@ def ingest_deals(engine, login, server, rows, source: str = "terminal", *, recei
     return ingest(engine, login, server, rows, source, receipt=receipt)["added"]
 
 
-def ingest(engine, login, server, rows, source: str = "terminal", *, receipt=None) -> dict:
+def ingest(engine, login, server, rows, source: str = "terminal", *, receipt=None, order_rows=None,
+           order_receipt=None) -> dict:
     """Como ``ingest_deals``, devolvendo também a classificação dos tickets já conhecidos.
 
     ``{"added", "retransmitted", "metadata", "financial", "known"}``: novos, iguais ao vigente, revisões de metadado
-    novas, correções financeiras novas (pendentes) e revisões já registradas vistas de novo.
+    novas, correções financeiras novas (pendentes) e revisões já registradas vistas de novo. Com ``order_receipt``
+    (tentativa de ler ordens históricas), grava também as ordens aptas e o recibo delas na mesma transação e acrescenta
+    ``"orders": {"added", "divergent"}``.
     """
     login, server = int(login), str(server)
     rows = [row for row in rows or [] if row.get("ticket") is not None]
-    if not rows and receipt is None:
+    if not rows and receipt is None and order_receipt is None:
         return _summary()
-    ensure_schema(engine, with_sync=receipt is not None)
-    return _ingest(engine, login, server, rows, source, receipt)
+    ensure_schema(engine, with_sync=receipt is not None, with_orders=order_receipt is not None)
+    order_rows = [row for row in order_rows or [] if row.get("ticket") is not None]
+    return _ingest(engine, login, server, rows, source, receipt, order_rows, order_receipt)
 
 
 def _summary(**values):
@@ -352,7 +407,7 @@ def _matching_revision(entry, kind, observed, extras, current, rejected_bases):
     return None
 
 
-def _ingest(engine, login, server, rows, source, receipt) -> dict:
+def _ingest(engine, login, server, rows, source, receipt, order_rows=(), order_receipt=None) -> dict:
     now = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
     sync_at = (receipt or {}).get("observed_at_utc")
     summary = _summary()
@@ -418,11 +473,133 @@ def _ingest(engine, login, server, rows, source, receipt) -> dict:
             connection.execute(insert(deals), fresh)
         if receipt is not None:
             connection.execute(insert(syncs).values(**receipt, login=login, server=server, added=len(fresh)))
+        if order_receipt is not None:
+            summary["orders"] = _ingest_orders(connection, login, server, order_rows, source, order_receipt, now)
     summary["added"] = len(fresh)
     log.info("Fatos da conta %s@%s: %d deal(s) novo(s) de %d lido(s); %d retransmitido(s), %d metadado(s), "
              "%d correção(ões) financeira(s) nova(s).", login, server, len(fresh), len(rows), summary["retransmitted"],
              summary["metadata"], summary["financial"])
     return summary
+
+
+def _order_time(row):
+    for name, scale in (("time_done_msc", 1), ("time_done", 1000), ("time_setup_msc", 1), ("time_setup", 1000)):
+        value = _number(row.get(name), int)
+        if value:
+            return value * scale
+    return -1
+
+
+def _ingest_orders(connection, login, server, rows, source, receipt, now) -> dict:
+    """Ordens inéditas e recibo da consulta; ordem conhecida que volta diferente é contada, nunca sobrescrita."""
+    candidates = {}
+    divergent = set()
+    for row in rows:
+        ticket, raw = int(row["ticket"]), json.dumps(row, sort_keys=True, default=str)
+        if candidates.setdefault(ticket, raw) != raw:
+            divergent.add(ticket)
+    known = {}
+    for chunk in _chunks(sorted(candidates)):
+        known.update(connection.execute(select(orders.c.ticket, orders.c.raw_json).where(and_(
+            orders.c.login == login, orders.c.server == server, orders.c.ticket.in_(chunk)))).all())
+    fresh = []
+    for ticket, raw in candidates.items():
+        if ticket in divergent:
+            continue
+        if ticket not in known:
+            fresh.append({"login": login, "server": server, "ticket": ticket,
+                          "sort_time_msc": _order_time(json.loads(raw)), "raw_json": raw, "source": source[:32],
+                          "instance": str(receipt["instance"])[:64], "ingested_at": now,
+                          "schema_version": SCHEMA_VERSION})
+        elif known[ticket] != raw:
+            divergent.add(ticket)
+    receipt_id = connection.execute(insert(order_syncs).values(
+        **receipt, login=login, server=server, added=len(fresh), divergent=len(divergent),
+        divergent_tickets=sorted(divergent)[:200])).inserted_primary_key[0]
+    if fresh:
+        connection.execute(insert(orders), fresh)
+        connection.execute(insert(order_memberships),
+                           [{"login": login, "server": server, "ticket": row["ticket"], "receipt_id": receipt_id}
+                            for row in fresh])
+    if divergent:
+        log.warning("Ordens históricas %s@%s: %d ordem(ns) conhecida(s) voltaram diferentes (%s); original mantido.",
+                    login, server, len(divergent), ", ".join(map(str, sorted(divergent)[:20])))
+    return {"added": len(fresh), "divergent": len(divergent)}
+
+
+def _order_receipt(row):
+    if row is None:
+        return None
+    return {"instance": row["instance"], "observed_at_utc": row["observed_at_utc"],
+            "window": {"from": row["window_start"], "to": row["window_end"], "days": row["days"]},
+            "state": row["state"], "read": None if row["state"] in ("indisponivel", "falha") else row["read"],
+            "added": row["added"], "divergent": row["divergent"],
+            "divergent_tickets": row["divergent_tickets"]}
+
+
+def _confirmed_orders():
+    return and_(order_syncs.c.state.in_(("ok", "vazio")), order_syncs.c.divergent == 0)
+
+
+def latest_order_sync(engine, login, server) -> dict | None:
+    if not inspect(engine).has_table(ORDER_SYNC_TABLE):
+        return None
+    with engine.connect() as connection:
+        return _order_receipt(connection.execute(select(order_syncs).where(
+            order_syncs.c.login == int(login), order_syncs.c.server == str(server), _confirmed_orders())
+            .order_by(order_syncs.c.id.desc()).limit(1)).mappings().first())
+
+
+def order_history(engine, login, server, *, limit=250, cursor=None) -> dict | None:
+    """Página de ordens mais recentes primeiro, presa ao recibo que iniciou a navegação."""
+    if not inspect(engine).has_table(ORDER_SYNC_TABLE):
+        return None
+    login, server = int(login), str(server)
+    receipts = (select(order_syncs).where(order_syncs.c.login == login, order_syncs.c.server == server)
+                .order_by(order_syncs.c.id.desc()))
+    snapshot = None
+    if cursor is not None:
+        when, ticket = cursor[-2:]
+        if len(cursor) == 3:
+            snapshot = cursor[0]
+            receipts = receipts.where(order_syncs.c.id <= snapshot)
+    with _read_transaction(engine) as connection:
+        latest = connection.execute(receipts.limit(2)).mappings().all()
+        if not latest:
+            return None
+        attempt = latest[0]
+        if snapshot is not None and snapshot != attempt["id"]:
+            return None
+        last_valid = connection.execute(receipts.where(_confirmed_orders()).limit(1)).mappings().first()
+        scope = and_(orders.c.login == login, orders.c.server == server)
+        source = orders
+        if inspect(connection).has_table(order_memberships.name):
+            source = orders.outerjoin(order_memberships, and_(
+                orders.c.login == order_memberships.c.login, orders.c.server == order_memberships.c.server,
+                orders.c.ticket == order_memberships.c.ticket))
+            scope = and_(scope, or_(order_memberships.c.receipt_id.is_(None),
+                                    order_memberships.c.receipt_id <= attempt["id"]))
+        query = select(orders).select_from(source).where(scope)
+        if cursor is not None:
+            query = query.where(or_(orders.c.sort_time_msc < when,
+                                    and_(orders.c.sort_time_msc == when, orders.c.ticket < ticket)))
+        total = connection.execute(select(func.count()).select_from(source).where(scope)).scalar_one()
+        rows = connection.execute(query.order_by(orders.c.sort_time_msc.desc(), orders.c.ticket.desc())
+                                  .limit(limit + 1)).mappings().all()
+    page = rows[:limit]
+    items = []
+    for row in page:
+        native = json.loads(row["raw_json"])
+        items.append({**native, "ticket": row["ticket"], "ticket_text": str(row["ticket"]),
+                      "position_text": str(native["position_id"]) if native.get("position_id") else None,
+                      "provenance": {"source": row["source"], "instance": row["instance"],
+                                     "ingested_at_utc": row["ingested_at"], "time_known": row["sort_time_msc"] >= 0}})
+    following = f"{attempt['id']}:{page[-1]['sort_time_msc']}:{page[-1]['ticket']}" if len(rows) > limit else None
+    state = "divergente" if attempt["divergent"] else attempt["state"]
+    recovered = (state in ("ok", "vazio") and len(latest) > 1
+                 and (latest[1]["divergent"] or latest[1]["state"] not in ("ok", "vazio")))
+    return {"items": items, "total": total, "next": following, "last_sync": _order_receipt(last_valid),
+            "last_attempt": _order_receipt(attempt), "state": state, "recovered": bool(recovered)}
 
 
 def load_deals(engine, login, server, *, effective=True) -> list:

@@ -16,8 +16,11 @@ identidade confirmada grava a janela solicitada, o horário de
 observação UTC e as contagens na mesma transação dos deals.
 Uma leitura vazia fica distinguível de uma conta sem histórico
 sincronizado. Performance e Calendário exibem o último recibo
-da conta, inclusive após reiniciar. Ficam pendentes ordens,
-retenção, coleta residente e a qualificação da cobertura.
+da conta, inclusive após reiniciar. A aba **Ordens históricas** guarda
+ordens finalizadas e recibos próprios, pagina pelo recorte do recibo e
+mostra separadamente a última tentativa e a última consulta confirmada.
+Ficam pendentes retenção, coleta residente e a qualificação nativa da
+cobertura.
 
 **F9 · Seleção de vários ativos em Dados.** Um trabalho pode extrair
 várias séries do mesmo timeframe. Cada ativo mantém seu corte de barras
