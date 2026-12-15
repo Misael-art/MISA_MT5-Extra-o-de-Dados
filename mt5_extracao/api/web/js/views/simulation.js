@@ -5,7 +5,8 @@ import { api, clear, errorBox, fmt, h, metric, table } from "../core.js";
 
 const endpoint = "/api/simulation";
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
-const actions = { mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
+const actions = { cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
+  mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
 const col = (label, value) => ({ label, value });
@@ -17,7 +18,8 @@ function trace(data, ids) {
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
     col("Negócio", e => e.deal?.ticket), col("Posição", e => e.intent?.filled ? e.intent.position_id : null),
     col("Volume", e => e.deal?.volume ?? e.command.volume), col("Preço", e => e.deal?.price ?? e.command.price),
-    col("Bruto", e => e.deal?.profit), col("Comissão", e => e.deal?.commission)],
+    col("Bruto", e => e.deal?.profit), col("Comissão", e => e.deal?.commission),
+    col("Ação coletiva", e => e.parent_request ?? (e.affected ? e.command.request_id : null))],
     data.events.filter(e => !ids || ids.includes(e.intent?.position_id)).reverse(),
     { empty: "Nenhum evento simulado.", maxHeight: "340px" });
 }
@@ -114,6 +116,25 @@ export function simulationPanel(root, interactive = false) {
       load({ scope: data.scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
         action, ...(intent ? { intent_id: intent } : {}), ...params });
     }
+    function emergency(action, label, targets) {
+      const disabled = uncertain || targets.length === 0 || (action === "exit_scope" && data.reserved > 0);
+      return h("button", { disabled, onclick: () => {
+        const cancel = h("button", { autofocus: true, onclick: () => prompt.close() }, "Voltar");
+        const prompt = h("dialog", { "aria-label": label, onclose: () => prompt.remove() },
+          h("h2", {}, label),
+          h("p", {}, `SIMULAÇÃO · conta 11 · QA · carteira 1 · SIM · revisão ${data.seq}`),
+          h("p", {}, action === "exit_scope" ? `Preço simulado de saída ${fmt.num(data.mark)}. As entradas continuarão bloqueadas.`
+            : "Cancelar apenas o volume pendente. As posições abertas serão mantidas."),
+          h("ul", {}, targets.map(i => h("li", {},
+            `${i.side} · ${action === "exit_scope" ? "posição " + i.position_id + " · volume " + i.open : "pendente " + i.pending} · intenção ${i.intent_id}`))),
+          h("div", { class: "toolbar" }, cancel, h("button", { onclick: () => {
+            prompt.close();
+            act(action);
+          } }, "Confirmar na carteira simulada")));
+        content.append(prompt);
+        prompt.showModal();
+      } }, label);
+    }
     const side = h("select", {}, h("option", { value: "compra" }, "Compra"), h("option", { value: "venda" }, "Venda"));
     const quantity = number(1, 1, 5);
     const preview = h("p", { class: "hint", role: "status" });
@@ -174,6 +195,9 @@ export function simulationPanel(root, interactive = false) {
       data.halted && h("p", { class: "notice" }, "Entradas bloqueadas. Pendências e posições exigem tratamento separado."),
       h("div", { class: "toolbar" }, enter, h("button", { disabled: data.halted && uncertain,
         onclick: () => act(data.halted ? "resume" : "halt") }, data.halted ? "Liberar entradas simuladas" : "Bloquear entradas simuladas")),
+      data.halted && h("div", { class: "toolbar" },
+        emergency("cancel_scope", "Cancelar pendências da carteira", data.intents.filter(i => i.pending)),
+        emergency("exit_scope", "Encerrar posições da carteira", data.intents.filter(i => i.open))),
       preview, active, data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
   }
   function suspend(message) {

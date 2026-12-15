@@ -216,3 +216,63 @@ def test_disagreement_between_cash_and_projected_profit_blocks_result(book):
         db.execute("UPDATE journal SET payload=? WHERE seq=4", (json.dumps(event),))
     with pytest.raises(sim.SimulationError, match="Fluxo de caixa"):
         sim.run(book.path)
+
+
+def test_emergency_by_scope_is_atomic_and_survives_restart(book, monkeypatch):
+    step = book.step
+    for side, qty in [("compra", 2), ("venda", 1)]:
+        book.uid = str(uuid.uuid4())
+        step("reserve", side=side, volume=qty + 1)
+        step("accept")
+        step("fill", volume=qty)
+    marked = step("mark", price=104)
+    assert marked["reserved"] == 24 and marked["exposure"] == 36
+    assert marked["equity"] == 10001
+    with pytest.raises(sim.SimulationError, match="Bloqueie"):
+        sim.run(book.path, request(marked["seq"], "cancel_scope"))
+    halted = step("halt")
+    assert halted["reserved"] == 24 and halted["halted"]
+    with pytest.raises(sim.SimulationError, match="pendências"):
+        sim.run(book.path, request(halted["seq"], "exit_scope"))
+    cancel = request(halted["seq"], "cancel_scope")
+    canceled = sim.run(book.path, cancel)
+    assert canceled["reserved"] == 0 and canceled["exposure"] == 36
+    assert sim.run(book.path, cancel) == canceled
+    assert canceled["events"][-1]["affected"] == 2
+    close = request(canceled["seq"], "exit_scope")
+    with monkeypatch.context() as patch:
+        original = sim._deal
+
+        def fail_second(*args):
+            if args[0]["side"] == "venda":
+                raise RuntimeError("segunda posição")
+            return original(*args)
+
+        patch.setattr(sim, "_deal", fail_second)
+        with pytest.raises(RuntimeError):
+            sim.run(book.path, close)
+    assert sim.run(book.path) == canceled
+    final = sim.run(book.path, close)
+    assert final["halted"] and final["reserved"] == final["exposure"] == 0
+    assert final["balance"] == final["equity"] == 9998
+    assert final["performance"]["summary"]["net"] == final["calendar"]["days"][0]["net"] == -2
+    assert final["events"][-1]["affected"] == 2
+    assert [e["parent_request"] for e in final["events"][-3:-1]] == [close["request_id"]] * 2
+    assert sim.run(book.path, close) == sim.run(book.path) == final
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, request(final["seq"], "exit_scope"))
+    assert sim.run(book.path) == final
+
+
+def test_scope_never_announces_emergency_success_without_receipt(book):
+    book.step("reserve", side="compra", volume=1)
+    book.step("accept")
+    book.step("lose_ack", volume=1)
+    state = book.step("halt")
+    for action in ("cancel_scope", "exit_scope", "resume"):
+        with pytest.raises(sim.SimulationError, match="incerta"):
+            sim.run(book.path, request(state["seq"], action))
+    assert sim.run(book.path) == state and state["reserved"] == 12
+    resolved = book.step("reconcile")
+    assert resolved["halted"] and resolved["exposure"] == 12
+    assert sim.run(book.path, request(resolved["seq"], "exit_scope"))["balance"] == 9998
