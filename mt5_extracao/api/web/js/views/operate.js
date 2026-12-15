@@ -57,7 +57,7 @@ export function render(main, { store }) {
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
   const simulation = simulationDetails(true);
-  clear(main, viewHeader("Operar", "Gráfico em leitura com barras do terminal ou da base e indicadores calculados pelo registro Python. A boleta do terminal e a negociação pelo gráfico chegam com o executor MQL5 (F6/F7)."),
+  clear(main, viewHeader("Operar", "Abra a boleta de simulação para negociar no gráfico fictício SIM. O gráfico de mercado abaixo usa barras do terminal ou da base e permanece em leitura."),
     simulation.element,
     h("div", { class: "chart-layout" },
       chartFrame,
@@ -67,7 +67,7 @@ export function render(main, { store }) {
           h("div", { class: "operate-indicator-controls" },
             h("label", {}, all, "Carregar todos"), h("label", {}, grouped, "Plotar agrupado")),
           pilot, selection, volumeNote, indicatorList, stateDetails),
-        soonCard("Boleta do terminal", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. Nenhum botão de ordem existe nesta prévia.", "F6"))),
+        soonCard("Boleta do terminal", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. Somente o gráfico de SIM permite ensaiar ordens nesta prévia.", "F6"))),
     h("div", { class: "grid two section" }, card("Posições abertas", positionsBox), card("Ordens pendentes", ordersBox)),
     h("section", { class: "card section" }, h("h2", {}, "Histórico do dia"),
       h("p", { class: "hint" }, "Operações com entrada ou saída hoje (dia do servidor), dos fatos da conta já gravados. Para trazer os mais novos, sincronize em ",

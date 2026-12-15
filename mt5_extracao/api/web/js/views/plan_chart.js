@@ -2,6 +2,7 @@
 import { fmt, h } from "../core.js";
 
 export function planChart(label, data, item, plan) {
+  if (item.entry_price != null) data = { ...data, entry: item.entry_price };
   const position = price => ((price - data.min_price) / (data.max_price - data.min_price)) * 100;
   const entry = position(data.entry);
   const at = value => "left:" + value + "%";

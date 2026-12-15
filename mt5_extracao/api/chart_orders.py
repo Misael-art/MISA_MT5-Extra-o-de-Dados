@@ -1,0 +1,343 @@
+"""Ordens por preço no diário de SIM. Nenhum canal de execução nativo."""
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from mt5_extracao.robots.entry_calendar import EntryCalendar
+
+from . import simulation as sim
+
+KINDS = {"market": "Mercado", "market_next_open": "Próxima abertura SIM",
+         "limit": "Limit", "stop": "Stop", "stop_limit": "Stop Limit"}
+MODES = {"hedging": "Hedging", "netting": "Netting", "exchange": "Exchange"}
+VALIDITY = {"gtc": "Até cancelar", "minute": "1 minuto", "hour": "1 hora", "day": "Fim do dia UTC"}
+POLICIES = {
+    "ponto_fixo": ("Stop e alvo em preço", ""),
+    "alvo_r": ("Alvo em R", "Múltiplo do risco inicial"),
+    "break_even": ("Break-even", "Avanço em pontos até a entrada"),
+    "trailing_points": ("Trailing em pontos", "Distância em pontos"),
+    "trailing_atr": ("Trailing por ATR de SIM", "Múltiplo da média de 3 variações"),
+    "trailing_barras": ("Trailing por barras de SIM", "Barras anteriores"),
+    "time_exit": ("Saída por tempo", "Minutos em posição"),
+    "session_exit": ("Fim do dia SIM", ""),
+    "signal_exit": ("Saída por sinal oposto de SIM", ""),
+    "signal_guard": ("Stop do sinal de SIM", "Folga além da barra anterior"),
+}
+FIELDS = {"chart.place": {"kind", "side", "level", "limit_price", "volume", "stop", "target",
+                           "account_mode", "validity", "method", "parameter"},
+          "chart.move": {"field", "price"}, "chart.close": {"volume"}}
+
+
+def catalog():
+    from mt5_extracao.composition.registry import MODULE_PARAMETERS
+    from mt5_extracao.trade_analytics.execution.modes import MODES as lab
+    # A habilitação depende da implementação no diário. Nunca herdar autorização do catálogo.
+    return dict(kinds=KINDS, modes=MODES, validity=VALIDITY, policies=POLICIES,
+                research={k: m.name for k, m in lab.items() if k not in POLICIES or m.study_only},
+                modules={k: list(v) for k, v in MODULE_PARAMETERS.items()})
+
+
+def _check(ok, reason):
+    if not ok:
+        raise sim.SimulationError(reason)
+
+
+def _sign(item):
+    return 1 if item["side"] == "compra" else -1
+
+
+def _price(value):
+    _check(type(value) is int and sim.MIN_PRICE <= value <= sim.MAX_PRICE, "Preço fora dos ticks de SIM.")
+    return value
+
+
+def _risk(item):
+    chart = item["chart"]
+    if item["pending"] and chart["kind"] in ("stop", "market_next_open"):
+        return sim.MAX_PRICE - sim.MIN_PRICE + 2 * sim.COMMISSION
+    price = item.get("entry_price", chart["limit_price"] if chart["kind"] == "stop_limit" else chart["level"])
+    return (price - sim.MIN_PRICE if _sign(item) > 0 else sim.MAX_PRICE - price) + 2 * sim.COMMISSION
+
+
+def _reference(item):
+    chart = item["chart"]
+    return item.get("entry_price", chart["limit_price"] if chart["kind"] == "stop_limit" else chart["level"])
+
+
+def _validate_order(item, mark):
+    order = item["chart"]
+    side, kind = _sign(item), order["kind"]
+    level = _price(order["level"])
+    if kind == "stop_limit":
+        _check((_price(order["limit_price"]) - level) * side < 0,
+               "Stop Limit exige limite de retorno do outro lado do gatilho.")
+    else:
+        _check(order["limit_price"] is None, "O preço limite adicional é exclusivo de Stop Limit.")
+    if item["pending"]:
+        if kind in ("market", "market_next_open"):
+            _check(level == mark, "Confira a cotação atual.")
+        elif kind == "limit" or item["triggered"]:
+            _check((_reference(item) - mark) * side < 0, "Limite já negociável. Confira a cotação.")
+        else:
+            _check((level - mark) * side > 0, "O gatilho de stop precisa estar além da cotação.")
+    limits = item.get("protection", {})
+    ref = _reference(item) if item["pending"] else mark
+    for name, direction in (("stop", -side), ("target", side)):
+        value = limits.get(name)
+        if value is not None:
+            _check((_price(value) - ref) * direction > 0, "Stop ou alvo do lado incorreto do preço de referência.")
+    item["risk_unit"] = _risk(item)
+
+
+def check_owner(items, mode, scope, side):
+    for other in items.values():
+        if not (other["pending"] or other["open"]):
+            continue
+        existing = other.get("chart", {}).get("account_mode", "hedging")
+        _check(existing == mode, "Encerre posições e pendências antes de trocar o modo da conta de SIM.")
+        if mode != "hedging":
+            _check(other.get("scope", sim.SCOPE) == scope and side == other["side"],
+                   "Posse única em netting/exchange. Reduza ou encerre as pernas antes de inverter ou trocar a carteira.")
+
+
+def consolidated(items):
+    legs = [i for i in items.values() if i["open"] and i.get("chart", {}).get("account_mode") in ("netting", "exchange")]
+    if not legs:
+        return None
+    first = legs[0]
+    mode = first["chart"]["account_mode"]
+    check_owner(items, mode, first["scope"], first["side"])
+    volume = sum(i["open"] for i in legs)
+    return dict(account_mode=mode, scope=first["scope"], side=first["side"], volume=volume,
+                average=sum(i["entry_price"] * i["open"] for i in legs) / volume,
+                positions=[i["position_id"] for i in legs])
+
+
+def _calendar(data):
+    _check(isinstance(data, dict) and set(data) == {"ranges", "weekdays", "month_days"},
+           "Informe o calendário de entrada de SIM.")
+    try:
+        return EntryCalendar.from_dict(data)
+    except ValueError as error:
+        raise sim.SimulationError(str(error), 400) from error
+
+
+def _allows(chart, now):
+    if "calendar" not in chart:
+        return True
+    return _calendar(chart["calendar"]).allows(datetime.fromtimestamp(now // 1000, timezone.utc))
+
+
+def _prices(events):
+    return [e["command"]["price"] for e in events if e["state"] == "COTACAO"]
+
+
+def _policy(item, events, at_fill=False):
+    order = item["chart"]
+    method, parameter = order["method"], order["parameter"]
+    ref, sign = _reference(item), _sign(item)
+    protection = dict(item.get("protection", {}))
+    if method == "alvo_r":
+        _check(protection.get("stop") is not None, "Informe o stop para calcular o alvo em R.")
+        distance = sign * (ref - protection["stop"])
+        _check(distance > 0, "O stop inicial não define risco positivo.")
+        protection["target"] = _price(ref + sign * distance * parameter)
+    if method == "signal_guard" and not at_fill:
+        bars = _prices(events)
+        _check(bars, "Marque uma barra de SIM para definir o sinal.")
+        protection["stop"] = _price(bars[-1] - sign * parameter)
+    if method == "trailing_atr" and not at_fill:
+        _check(len(_prices(events)) >= 4, "ATR de SIM requer quatro cotações confirmadas.")
+    if protection:
+        item["protection"] = protection
+
+
+def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, events):
+    action, scope, uid = data["action"], data["scope"], data["intent_id"]
+    mark = (mark_event["deal"] or mark_event["command"])["price"] if mark_event else sim.ENTRY
+    item = items.get(uid)
+    if action == "chart.place":
+        _check(not halted and not item, "Entradas bloqueadas ou intenção já registrada.")
+        for key, values in (("kind", KINDS), ("account_mode", MODES), ("validity", VALIDITY), ("method", POLICIES)):
+            _check(isinstance(data[key], str) and data[key] in values, "Método, validade ou modo indisponível em SIM.")
+        _check(type(data["parameter"]) is int and 1 <= data["parameter"] <= 60, "Parâmetro inteiro de 1 a 60.")
+        check_owner(items, data["account_mode"], scope, data["side"])
+        chart = {k: data[k] for k in ("kind", "account_mode", "validity", "method", "parameter", "level", "limit_price")}
+        if "calendar" in data:
+            chart["calendar"] = _calendar(data["calendar"]).to_dict()
+            _check(_allows(chart, now), "Fora do calendário de entrada UTC. Confira a janela de SIM.")
+        expiry = {"gtc": None, "minute": now + 60000, "hour": now + 3600000,
+                  "day": (now // sim.DAY_MS + 1) * sim.DAY_MS}[chart["validity"]]
+        item = dict(intent_id=uid, position_id=seq, scope=scope, order=seq, chart=chart, triggered=False,
+                    side=data["side"], state="PENDENTE_SIM", open=0, filled=0, pending=data["volume"],
+                    magic=profiles.get(scope, {}).get("magic", 0), expires_at=expiry)
+        if data["stop"] is not None or data["target"] is not None:
+            item["protection"] = dict(stop=data["stop"], target=data["target"])
+        if data["stop"] is not None:
+            _price(data["stop"])
+        if data["target"] is not None:
+            _price(data["target"])
+        _policy(item, events)
+        items[uid] = item
+    else:
+        _check(item and item.get("chart") and item["scope"] == scope, "Ordem de gráfico ausente nesta carteira.")
+        if action == "chart.close":
+            _check(0 < data["volume"] <= item["open"], "Confira o saldo aberto.")
+            return sim._closed(item, sim._deal(item, data["volume"], now, seq, len(deals) + 1, mark))
+        if action == "chart.move":
+            field, price = data["field"], data["price"]
+            _check(item["pending"] or item["open"], "Ordem encerrada.")
+            if item["pending"]:
+                _check(not halted, "Alteração de pendência bloqueada.")
+                _check(item["expires_at"] is None or now < item["expires_at"], "Prazo encerrado. Atualize a cotação.")
+            if field in ("stop", "target"):
+                _check(not item.get("protection", {}).get("legs"), "Edite o plano de saídas da posição.")
+                _check(not (field == "target" and item["chart"]["method"] == "alvo_r"), "Alvo definido em R.")
+                old = item.get("protection", {}).get(field)
+                if field == "stop" and old is not None and item["open"] and item["chart"]["method"] in (
+                        "break_even", "trailing_points", "trailing_atr", "trailing_barras"):
+                    _check((price - old) * _sign(item) >= 0, "O stop gerenciado só pode avançar.")
+                item["protection"] = {**item.get("protection", {}), field: price}
+            else:
+                _check(item["pending"] and item["chart"]["kind"] != "market_next_open" and
+                       ((field == "level" and not item["triggered"]) or
+                        (field == "limit_price" and item["chart"]["kind"] == "stop_limit")), "Nível não editável.")
+                item["chart"] = {**item["chart"], field: price}
+            if item["chart"]["method"] == "alvo_r":
+                _policy(item, events)
+        elif action == "chart.expire":
+            item.update(state="EXPIRADA", pending=0)
+            item.pop("protection", None)
+            return item["state"], item, None
+        elif action == "chart.trigger":
+            item.update(triggered=True, state="LIMITE_ATIVO")
+            return item["state"], item, None
+        elif action == "chart.fill":
+            item.update(entry_price=mark, filled_at=now)
+            item["risk_unit"] = _risk(dict(item, pending=0))
+            if item["chart"]["method"] == "alvo_r":
+                if (mark - item["protection"]["stop"]) * _sign(item) > 0:
+                    # Um salto pode deixar o alvo calculado fora do domínio fechado de SIM.
+                    target = mark + (mark - item["protection"]["stop"]) * item["chart"]["parameter"]
+                    if not sim.MIN_PRICE <= target <= sim.MAX_PRICE:
+                        item.update(state="RECUSADA", pending=0)
+                        item.pop("protection", None)
+                        return item["state"], item, None
+                    _policy(item, events, at_fill=True)
+            return sim._filled(item, sim._deal(item, item["pending"], now, seq, len(deals) + 1))
+        elif action == "chart.tighten":
+            item["protection"] = {**item.get("protection", {}), "stop": data["price"]}
+            return "STOP_AJUSTADO", item, None
+        else:
+            raise sim.SimulationError("Transição de gráfico inválida.")
+    _validate_order(item, mark)
+    sim._admit_volume(items, deals, scope, now, sim._daily_loss(deals, now // sim.DAY_MS), rules, limits)
+    return ("ALTERADA_SIM" if action == "chart.move" else item["state"]), item, None
+
+
+def preview(path, data):
+    """Submete apenas à transição em memória. A confirmação repete as travas na transação."""
+    sim._validate(data)
+    action = data["action"]
+    _check(action in ("chart.place", "chart.move", "chart.close"), "Prévia exclusiva do gráfico de SIM.")
+    state = sim.run(path)
+    _check(data["expected_seq"] == state["seq"] and state["reconciled"], "Atualize a revisão de SIM.")
+    events = state["events"]
+    items, deals, halted = sim._snapshot(events)
+    previous = items.get(data["intent_id"], {})
+    if action == "chart.place" or previous.get("pending"):
+        _check(not state.get("pending_ownership"), "Confira a posse dos Experts.")
+    now = sim.time.time_ns() // 1_000_000
+    _, item, deal = sim._transition(None, data, items, deals, halted, state["seq"] + 1, now,
+                                    sim._last_mark(events), sim._limits(events), sim._wallet_rules(events),
+                                    sim._profiles(events), None, events)
+    if deal:
+        qty = deal["volume"]
+        return dict(price=deal["price"], commission=-deal["commission"],
+                    net=sim._net_at_price(item, qty, deal["price"]))
+    levels = item.get("protection", {})
+    volume = item["open"] + item["pending"]
+    ref = _reference(item)
+    basis = dict(item, entry_price=ref)
+    net = {k: sim._net_at_price(basis, volume, levels[k]) for k in ("stop", "target") if levels.get(k) is not None}
+    reserved, exposure = sim._risk(items.values())
+    return dict(price=ref, stop=levels.get("stop"), target=levels.get("target"), net=net,
+                risk=volume * item["risk_unit"], costs=2 * sim.COMMISSION * volume,
+                available=sim.LIMIT - reserved - exposure - sim._daily_loss(deals, now // sim.DAY_MS))
+
+
+def _moving_stop(item, bars, price):
+    method, n = item["chart"]["method"], item["chart"]["parameter"]
+    sign = _sign(item)
+    entry = item["entry_price"]
+    if method == "break_even" and (price - entry) * sign >= n:
+        return entry
+    if method == "trailing_points":
+        return price - sign * n
+    if method == "trailing_atr" and len(bars) >= 4:
+        delta = sum(abs(b - a) for a, b in zip(bars[-4:-1], bars[-3:]))
+        return price - sign * max(1, (n * delta + 2) // 3)
+    if method == "trailing_barras" and len(bars) > n:
+        return (min if sign > 0 else max)(bars[-n-1:-1])
+    return None
+
+
+def advance(db, events, parent, now, price):
+    """Uma marca de SIM é uma barra de um tick. Nenhum relógio externo é inferido."""
+    items, deals, halted = sim._snapshot(events)
+    chart_items = [i for i in items.values() if i.get("chart") and (i["pending"] or i["open"])]
+    if not chart_items:
+        return
+    from .simulation_robots import snapshots
+    blocked = halted or any(r["state"] == "RECONCILIANDO" for r in snapshots(events).values())
+    bars = _prices(events)
+    is_tick = parent["action"] in ("mark", "chart.quote")
+    for item in chart_items:
+        uid = item["intent_id"]
+        scope = item["scope"]
+        order = item["chart"]
+        sign = _sign(item)
+
+        def append(action, reason, **values):
+            child = dict(action=action, scope=scope, request_id=str(uuid.uuid4()), expected_seq=len(events),
+                         intent_id=uid, **values)
+            sim._append(db, events, child, now, parent=parent["request_id"], trigger=reason)
+
+        if item["open"]:
+            if not is_tick:
+                continue
+            method, n = order["method"], order["parameter"]
+            if ((method == "time_exit" and now - item["filled_at"] >= n * 60000)
+                    or (method == "session_exit" and now // sim.DAY_MS != item["filled_at"] // sim.DAY_MS)
+                    or (method == "signal_exit" and len(bars) > 1 and (price - bars[-2]) * sign < 0)):
+                append("exit", method, price=price, volume=item["open"])
+                continue
+            levels = item.get("protection", {})
+            if levels.get("legs"):
+                continue
+            stop = _moving_stop(item, bars, price)
+            prior = levels.get("stop")
+            if stop is not None and sim.MIN_PRICE <= stop <= sim.MAX_PRICE and (
+                    prior is None or (stop - prior) * sign > 0):
+                append("chart.tighten", method, price=stop)
+            continue
+        if item["expires_at"] is not None and now >= item["expires_at"]:
+            append("chart.expire", "validade")
+            continue
+        if blocked or not _allows(order, now):
+            continue
+        kind = order["kind"]
+        if not is_tick and (kind != "market" or parent.get("intent_id") != uid):
+            continue
+        if kind == "market" and parent.get("intent_id") != uid:
+            continue
+        if kind == "stop_limit" and not item["triggered"]:
+            if (price - order["level"]) * sign >= 0:
+                append("chart.trigger", "stop-limit")
+            continue
+        if kind in ("limit", "stop_limit") and (price - _reference(item)) * sign > 0:
+            continue
+        if kind == "stop" and (price - order["level"]) * sign < 0:
+            continue
+        append("chart.fill", kind)
