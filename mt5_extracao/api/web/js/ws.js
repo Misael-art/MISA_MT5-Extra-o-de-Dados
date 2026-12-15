@@ -22,7 +22,7 @@ function connect() {
     if (listeners.size) send({ op: "subscribe", topics: [...listeners.keys()], since: Object.fromEntries(lastSeq) });
   });
   channel.addEventListener("message", (event) => {
-    if (socket !== channel) return;
+    if (socket !== channel || channel.readyState !== WebSocket.OPEN) return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     status.lastMessage = Date.now();
@@ -35,6 +35,16 @@ function connect() {
     if (message.type === "event") {
       const previous = lastSeq.get(message.topic) || 0;
       if (!Number.isSafeInteger(message.seq) || (!message.gap && message.seq <= previous)) return;
+      // O primeiro lote de atividade pode começar no item mais antigo retido.
+      // Para intenções a sequência começa em 1, salvo uma lacuna declarada.
+      if (!message.gap && (previous || message.topic === "intents:simulacao") && message.seq !== previous + 1) {
+        // Uma assinatura repetida no mesmo canal é ignorada pelo servidor.
+        // Fechar força a retomada pelo último recibo contínuo e bloqueia a boleta.
+        channel.close(4001, "Lacuna no diário");
+        status.connected = false;
+        notifyStatus();
+        return;
+      }
       lastSeq.set(message.topic, message.seq);
     }
     const set = listeners.get(message.topic);

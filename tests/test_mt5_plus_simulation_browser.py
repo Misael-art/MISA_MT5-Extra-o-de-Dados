@@ -663,3 +663,55 @@ def test_portfolio_switch_preserves_confirmed_price_chart(chrome_plus):
         })()""" % wallet))
         page.text(f"Carteira {wallet} · reservado 0 · exposição {12 if wallet == 1 else 0}")
         assert page.js(series) == count
+
+
+def test_simulation_socket_recovers_omitted_event_without_skipping_cursor(chrome_plus):
+    page, ctx = chrome_plus
+    page.call("Page.addScriptToEvaluateOnNewDocument", source="""{
+      window.sequences = [];
+      window.skipped = false;
+      window.resumed = false;
+      window.WebSocket = class extends WebSocket {
+        addEventListener(type, listener, ...options) {
+          if (type !== "message") return super.addEventListener(type, listener, ...options);
+          return super.addEventListener(type, event => {
+            const packet = JSON.parse(event.data);
+            if (packet.topic === "intents:simulacao" && packet.seq === 2 && !window.skipped) {
+              window.skipped = true;
+              return;
+            }
+            listener(event);
+          }, ...options);
+        }
+        send(raw) {
+          const msg = JSON.parse(raw);
+          if (window.skipped && msg.op === "subscribe" && msg.since?.["intents:simulacao"] === 1)
+            window.resumed = true;
+          return super.send(raw);
+        }
+      };
+    }""")
+    page.call("Page.reload", ignoreCache=True)
+    wait_for("novo documento", lambda: page.js("window.skipped === false"))
+    page.click("Boleta de simulação")
+    page.text("Comissão de ida e volta")
+    page.js("""(() => {
+      const url = performance.getEntriesByType("resource").find(r => r.name.endsWith("/ws.js")).name;
+      import(url).then(ws => {
+        ws.subscribe("intents:simulacao", event => {
+          if (event.type === "event") window.sequences.push(event.seq);
+        });
+        window.observing = true;
+      });
+    })()""")
+    wait_for("observador de intenções", lambda: page.js("window.observing"))
+    page.click("Reservar na simulação")
+    wait_for("primeiro evento", lambda: page.js("window.sequences.length === 1"))
+    page.click("Cancelar saldo pendente")
+    page.text("reservado 0 · exposição 0")
+    page.click("Bloquear entradas simuladas")
+    wait_for("retomada ou salto", lambda: page.js("window.sequences.includes(3)"))
+    assert page.js("window.sequences") == [1, 2, 3]
+    assert page.js("window.skipped && window.resumed")
+    page.text("Entradas bloqueadas")
+    assert page.js("document.querySelector('#main form button').disabled")
