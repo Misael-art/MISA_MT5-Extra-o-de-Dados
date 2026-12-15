@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F9 · Compatibilidade do catálogo.** O SDK 1 aceita config e db, inclusive omitidos. A composição no Plus continua usando resumos do serviço interno. Repetir a verificação de assinaturas sem mudar a superfície publicada.
+
 **F3 · Conferência de instalação Wine.** Em Configurações, Conexão e instâncias, use Verificar conexão em uma instalação cadastrada. A consulta exige uma ponte local já ativa com porta e prefixo correspondentes. Um leitor isolado confere o caminho do terminal e compara duas leituras da identidade. A conta observada só vale para aquela consulta. O recarregamento não reaproveita a informação. Sem início, reinício, autenticação no terminal ou seleção automática de conta.
 
 **F3 · Cadastro de instalações.** Em Configurações, Conexão e instâncias, procure terminais ou indique a pasta local. Confirme nome, cor, caminho e, no Linux, prefixo e porta exclusivos. Editar conserva a identidade do cadastro. O caminho de outra instalação exige cadastro próprio. A busca usa o localizador do instalador e não abre terminais. A conexão e a coleta permanecem limitadas à instância principal. Corretora, versão, conta e modo das demais instâncias dependem de leitura autenticada.

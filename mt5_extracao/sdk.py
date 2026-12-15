@@ -20,7 +20,8 @@ from mt5_extracao.robots.backtest import run_mql5, run_python as _run_python
 from mt5_extracao.robots.battery import Item as BatteryItem
 from mt5_extracao.robots.battery import Report as BatteryReport
 from mt5_extracao.robots.battery import run_battery
-from mt5_extracao.robots.catalog import Robot, get_robot, import_library, load_catalog, robot_from_file
+from mt5_extracao.robots.catalog import Robot, get_robot, import_library, robot_from_file
+from mt5_extracao.robots.catalog import load_catalog as _load_catalog
 from mt5_extracao.robots.contract import CONTRACT_VERSION, Problem
 from mt5_extracao.robots.contract import validate as validate_contract
 from mt5_extracao.robots.generate import create as generate_robot
@@ -36,6 +37,11 @@ from mt5_extracao.strategies import Strategy, StrategyInfo, get_strategy
 from mt5_extracao.strategies.backtester import BacktestConfig, run_backtest as _run_backtest
 from mt5_extracao.strategies.declared import DeclaredStrategy, SignalSpec
 from mt5_extracao.strategies.validation import validate as validate_strategy
+
+
+def load_catalog(config=None, db=None) -> list[Robot]:
+    """Lista o catálogo pelo contrato do SDK 1, sem expor os resumos de uso interno."""
+    return _load_catalog(config, db)
 
 
 def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=None,
