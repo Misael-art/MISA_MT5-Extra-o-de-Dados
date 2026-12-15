@@ -1047,7 +1047,7 @@ def run(config_path, command=None, *, cut=None):
         return _result(events)
 
 
-def _append(db, events, command, now, *, parent=None, affected=None, trigger=None, leg_number=None, grid=None):
+def _append(db, events, command, now, *, parent=None, affected=None, trigger=None, leg_number=None, grid=None, exit_preset=None):
     seq = len(events) + 1
     if command["action"] in ("exit_leg", "manage_leg"):
         leg_number = command["leg_number"]
@@ -1085,6 +1085,8 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
+    if exit_preset:
+        item["exit_preset"] = exit_preset
     if grid:
         item["grid_id"], event["plan"] = grid
     if decision:

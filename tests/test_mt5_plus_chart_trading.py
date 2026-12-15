@@ -356,6 +356,46 @@ def test_market_grid_freezes_atr_reprices_and_replays(tmp_path):
     assert sim.run(ctx.config_path)["seq"] == 0
 
 
+def test_market_preset_revision_wallet_and_partial_receipt(tmp_path):
+    from mt5_extracao.api.market_simulation import market_session
+
+    ctx = _replay_context(tmp_path)
+    base = dict(source="base", symbol="EURUSD", timeframe="M1")
+    snap = market_session(ctx, dict(base, op="sync"))
+    base["book"] = snap["book"]
+
+    def run(op, **values):
+        return market_session(ctx, dict(base, op=op, **values))
+
+    p = dict(scope=sim.SCOPE, name="Escada", version=1, stop=8, target=12,
+             method="ponto_fixo", parameter=1, parts="50@5/6,50@10/8")
+    for invalid in (dict(p, parts="50@10,50@5"), dict(p, parts="10@2"), dict(p, parts="50@5,50@6/2"),
+                    dict(p, version=2), dict(p, scope="REAL"), dict(p, method="desconhecido")):
+        with pytest.raises(sim.SimulationError):
+            run("save_exit", preset=invalid)
+    assert run("save_exit", preset=p)["presets"] == [p]
+    assert run("save_exit", preset=p)["presets"] == [p]
+    with pytest.raises(sim.SimulationError):
+        run("save_exit", preset=dict(p, stop=20))
+    run("save_exit", preset=dict(p, version=2, parts="50@6/6,50@10/8"))
+    order = place(tmp_path / "blank.ini", side="venda", price=10900, stop=None, target=None,
+                  volume=2, expected_seq=snap["seq"], targets=[dict(percent=50, price=10895, stop=10906),
+                                                              dict(percent=50, price=10890, stop=10908)])
+    ref = dict(name="Escada", version=1)
+    for cmd, tag in ((dict(order, scope=sim.PORTFOLIOS[1]), ref), (order, dict(ref, version=2)),
+                     (order, dict(ref, version=3)), (dict(order, stop=10908), ref)):
+        with pytest.raises(sim.SimulationError):
+            run("confirm", command=cmd, preset=tag)
+    assert run("preview", command=order, preset=ref)["intents"][0]["exit_preset"] == ref
+    assert not run("sync")["intents"]
+    opened = run("confirm", command=order, preset=ref)
+    assert run("confirm", command=order, preset=ref)["seq"] == opened["seq"]
+    with pytest.raises(sim.SimulationError):
+        run("confirm", command=order)
+    after = run("sync")
+    assert after["intents"][0]["exit_preset"] == ref and len(after["presets"]) == 2
+
+
 def test_market_manual_flatten_retires_unfilled_grid(tmp_path):
     from mt5_extracao.api.market_simulation import market_session
     ctx = _replay_context(tmp_path)

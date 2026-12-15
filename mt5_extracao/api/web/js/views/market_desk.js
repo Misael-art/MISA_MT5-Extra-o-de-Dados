@@ -94,22 +94,32 @@ export function marketDesk(box, series, at, showBars, restore) {
     const ticks = raw => Math.round(raw / snapshot.quote.step);
     const action = (type, intent, values) => ({ action: type, intent_id: intent, ...values,
       scope: scope(), request_id: crypto.randomUUID(), expected_seq: snapshot.seq });
-    const templates = () => "mt5p.market.exit.v1." + snapshot.book + "." + wallet.value;
-    const saved = () => JSON.parse(localStorage.getItem(templates()) || "[]");
+    const saved = () => snapshot.presets.filter(p => p.scope === scope());
     function list() {
       clear(preset, h("option", { value: "" }, "Escolha uma saída salva"), saved().map((p, i) =>
         h("option", { value: String(i) }, p.name + " · v" + p.version)));
     }
-    function save() {
-      if (!name.value.trim()) throw new Error("Dê um nome à pré-configuração.");
-      const all = saved();
-      const version = 1 + all.filter(p => p.name === name.value.trim()).length;
-      all.push({ name: name.value.trim(), version, stop: stopTicks.value, target: targetTicks.value,
-        method: method.value, parameter: parameter.value, parts: parts.value });
-      localStorage.setItem(templates(), JSON.stringify(all));
-      list();
-      preset.value = String(all.length - 1);
-      clear(info, "Pré-configuração salva neste navegador · v" + version);
+    async function save() {
+      const title = name.value.trim();
+      if (!title) { clear(warning, "Dê um nome à pré-configuração."); return; }
+      if (![stopTicks, targetTicks, parameter].every(el => el.value && el.reportValidity())) {
+        clear(warning, "Confira o stop, alvo e parâmetro."); return;
+      }
+      const version = 1 + saved().filter(p => p.name === title).length;
+      const draft = { scope: scope(), name: title, version, stop: stopTicks.valueAsNumber, target: targetTicks.valueAsNumber,
+        method: method.value, parameter: parameter.valueAsNumber, parts: parts.value.trim() };
+      busy = true;
+      actions.disabled = true;
+      try {
+        clear(warning);
+        const data = await call("save_exit", { preset: draft });
+        if (!valid()) return;
+        accept(data);
+        preset.value = String(saved().findIndex(p => p.name === title && p.version === version));
+        clear(info, "Pré-configuração salva no diário SIM · v" + version);
+      } catch (error) {
+        if (valid()) { clear(warning, errorBox(error)); block("Releia o diário para conferir a revisão."); }
+      } finally { busy = false; schedule(); }
     }
     preset.onchange = () => {
       if (!preset.value) return;
@@ -135,7 +145,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       parameter.parentNode.hidden = !label.textContent;
       targetTicks.disabled = method.value === "alvo_r" || !!parts.value.trim();
       stopTicks.disabled = method.value === "signal_guard";
-      adds.parentNode.hidden = spacing.parentNode.hidden = grid.value === "none";
+      if (!live) adds.parentNode.hidden = spacing.parentNode.hidden = grid.value === "none";
       clear(info, grid.value === "none" ? "Shift + clique no preço para criar uma pendente. Arraste as linhas pelo rótulo."
         : "Pesquisa · entrada a mercado e adições contra o movimento. Stop e alvo comuns. ATR anterior congelado em " + q.atr + " ticks.");
     }
@@ -159,7 +169,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       try { fn(); } catch (error) { clear(warning, errorBox(error)); }
     }
     function place() {
-      for (const el of [volume, parameter, stopTicks, targetTicks, level, limit, adds, spacing]) {
+      for (const el of [volume, parameter, stopTicks, targetTicks, level, limit, ...(live ? [] : [adds, spacing])]) {
         if (!el.disabled && !el.parentNode.hidden && (!el.value || !el.reportValidity())) throw new Error("Confira os campos da proposta.");
       }
       const sign = side.value === "compra" ? 1 : -1;
@@ -188,6 +198,10 @@ export function marketDesk(box, series, at, showBars, restore) {
       if (busy || !valid() || frozen) return;
       busy = true;
       const extra = { command, ...(plan ? { grid: plan } : {}) };
+      if (command.action === "chart.place" && preset.value !== "") {
+        const p = saved()[Number(preset.value)];
+        extra.preset = { name: p.name, version: p.version };
+      }
       const old = snapshot.intents.find(i => i.intent_id === command.intent_id);
       let sent = false;
       try {
@@ -205,7 +219,9 @@ export function marketDesk(box, series, at, showBars, restore) {
         const operation = { "chart.place": "Simular entrada", "chart.move": "Alterar nível",
           "chart.resize": "Alterar volume", "chart.close": old?.grid_id ? "Fechar grade inteira" : "Encerrar posição", cancel: "Cancelar pendente" };
         const prompt = [operation[command.action], context.symbol, context.timeframe, live ? "Mercado observado" : "Reprodução",
-          "Carteira " + wallet.value, "revisão " + snapshot.seq, summary,
+          "Carteira " + wallet.value, "revisão " + snapshot.seq,
+          extra.preset ? "Saída " + extra.preset.name + " · v" + extra.preset.version : "Saídas do plano",
+          summary,
           "Risco conjunto estimado " + preview.reserved_plan + " / 60 ticks",
           "Disponível " + preview.available + " · realizado após a ação " + preview.realized,
           "Comissão SIM 1 tick por unidade por lado. Saltos podem exceder o stop. Exclusivamente local."].join(" · ");
@@ -310,6 +326,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         };
         return h("section", { class: "market-order" },
           h("strong", {}, "#" + i.order + " · " + i.side + " · " + (i.open ? "Posição " + i.open : "Pendente " + i.pending)),
+          i.exit_preset && h("span", {}, " · Saída " + i.exit_preset.name + " · v" + i.exit_preset.version),
           h("span", {}, " · " + prices(i.entry_price ?? i.chart.level) + " · " + catalog.kinds[i.chart.kind] + (i.triggered ? " · disparada" : "")),
           h("div", { class: "toolbar" }, qty,
             i.pending && !i.grid_id && button("Mudar volume", () => review(action("chart.resize", i.intent_id, { volume: qty.valueAsNumber }))),
@@ -325,8 +342,13 @@ export function marketDesk(box, series, at, showBars, restore) {
     function accept(data) {
       const first = !snapshot;
       const changed = first || snapshot.seq !== data.seq;
-      const redraw = first || JSON.stringify(snapshot.intents) !== JSON.stringify(data.intents) || frozen;
+      // A marcação a mercado muda o total, mas deve preservar a edição em andamento.
+      const structure = rows => JSON.stringify(rows, (key, value) => key === "floating" ? undefined : value);
+      const redraw = first || structure(snapshot.intents) !== structure(data.intents) || frozen;
+      const refresh = first || snapshot.presets.length !== data.presets.length;
+      const prior = preset.value;
       snapshot = data;
+      if (refresh) { list(); preset.value = prior; }
       frozen = false;
       clearTimeout(expiry);
       if (live) expiry = setTimeout(() => block("Cotação vencida. Atualize para conferir a fonte."),
@@ -334,7 +356,6 @@ export function marketDesk(box, series, at, showBars, restore) {
       const q = data.quote;
       if (first) {
         level.step = limit.step = q.step;
-        list();
       }
       if (changed) showBars(data, first);
       actions.disabled = false;
@@ -343,13 +364,17 @@ export function marketDesk(box, series, at, showBars, restore) {
         : " · Reprodução · " + prices(q.bid) + " · faltam " + data.remaining) +
         " · " + new Date(q.stamp).toISOString().slice(0, 19).replace("T", " ") + (live ? " UTC" : " · eixo do servidor") +
         " · revisão " + data.seq);
+      const expanded = !!audit.querySelector("details[open]");
       clear(audit, h("strong", {}, "Conta SIM · realizado " + data.realized + " · flutuante " + data.floating +
         " · risco " + data.reserved_plan + " / 60 ticks"),
         h("details", {}, h("summary", {}, "Recibos e negócios SIM"),
           h("p", {}, "Revisão " + data.digest.slice(0, 12) + " · líquido fechado " + (data.net ?? "—")),
+          data.intents.filter(i => i.exit_preset).map(i => h("div", {}, "#" + i.order + " · Saída " +
+            i.exit_preset.name + " · v" + i.exit_preset.version)),
           data.deals.slice().reverse().map(d => h("div", {}, "#" + d.ticket + " · " + (d.entry ? "Saída" : "Entrada") +
             " · " + d.volume + " a " + prices(d.price) + " · bruto " + d.profit + " · comissão " + d.commission)),
           data.events.slice().reverse().map(e => h("div", {}, e.seq + " · " + e.action + " · " + e.state))));
+      audit.querySelector("details").open = expanded;
       if (changed || first) update();
       if (redraw) { renderOrders(); paint(data.intents); }
     }
@@ -383,7 +408,17 @@ export function marketDesk(box, series, at, showBars, restore) {
     }
     for (const el of [kind, side, method, grid]) el.addEventListener("change", update);
     parts.oninput = update;
-    wallet.onchange = () => { list(); renderOrders(); paint(snapshot.intents); };
+    for (const el of [method, parameter, parts, stopTicks, targetTicks, name]) {
+      el.addEventListener("input", () => { preset.value = ""; });
+    }
+    wallet.onchange = () => {
+      name.value = parts.value = "";
+      method.value = "ponto_fixo";
+      parameter.value = 1;
+      stopTicks.value = 8;
+      targetTicks.value = 12;
+      list(); update(); renderOrders(); paint(snapshot.intents);
+    };
     levels.append(field("Carteira", wallet), field("Modo SIM", mode), field("Lado", side), field("Ordem", kind),
       field("Unidades", volume), field("Entrada", level), field("Retorno", limit), field("Prazo", ttl));
     const exits = h("details", {}, h("summary", {}, "Pré-configurar saídas"),

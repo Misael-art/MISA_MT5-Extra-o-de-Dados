@@ -1,7 +1,9 @@
 """Observações de mercado para o diário fictício do Plus. Sem transporte de ordens."""
 from __future__ import annotations
 
+import json
 import math
+import re
 import sqlite3
 import time
 import uuid
@@ -45,13 +47,13 @@ def _source(ctx, symbol, tf, source):
     else:
         frame, _ = ctx.bars(symbol, tf.name, 180, "base")
         times = [int(t.value // 10**9) for t in frame.time]
-        # A precisão dos fechamentos não certifica tick, lote ou moeda da corretora.
+        # A precisão dos preços não certifica tick, lote ou moeda da corretora.
         # O SQLite pode devolver 1.0883099999999999 em vez de 1.08831. Descartar
         # apenas ruído de até duas unidades do último bit, sem olhar os preços futuros.
-        past = frame.close.iloc[:max(16, len(frame) - 30)]
+        past = frame.iloc[:max(16, len(frame) - 30)][["open", "high", "low", "close"]].to_numpy().ravel()
         decimals = next((n for n in range(11) if all(
             abs(float(p) - round(float(p), n)) <= 2 * math.ulp(float(p)) for p in past)), None)
-        check(decimals is not None, "Precisão dos fechamentos indisponível.")
+        check(decimals is not None, "Precisão dos preços indisponível.")
         step = 10.0 ** -decimals
         bid = ask = stamp = revision = None
     check(len(times) >= 18 and all(b > a for a, b in zip(times, times[1:])), "Histórico insuficiente ou fora de ordem.")
@@ -111,13 +113,82 @@ def _settle(db, events, parent, now, quote):
     retire()
 
 
+def _presets(db):
+    return [json.loads(row[0]) for row in db.execute("SELECT payload FROM exit_presets ORDER BY rowid")]
+
+
+def _save_preset(db, p):
+    fields = {"scope", "name", "version", "method", "parameter", "stop", "target", "parts"}
+    check(isinstance(p, dict) and set(p) == fields and p["scope"] in sim.PORTFOLIOS
+          and isinstance(p["name"], str) and 1 <= len(p["name"]) <= 40
+          and p["name"].isprintable() and p["name"] == p["name"].strip()
+          and isinstance(p["method"], str) and p["method"] in chart_orders.POLICIES
+          and type(p["version"]) is int and 1 <= p["version"] <= 2**53 - 1
+          and type(p["parameter"]) is int and 1 <= p["parameter"] <= 60
+          and all(type(p[k]) is int and 0 <= p[k] <= 10**6 for k in ("stop", "target"))
+          and isinstance(p["parts"], str) and len(p["parts"]) <= 128,
+          "Confira os campos da pré-configuração.")
+    check(p["method"] != "alvo_r" or p["stop"], "Informe o stop para calcular o alvo em R.")
+    if p["parts"]:
+        parts = _parts(p["parts"])
+        check(p["method"] == "ponto_fixo" and len(parts) <= 5 and sum(t[0] for t in parts) == 100
+              and all(0 < t[0] <= 100 and 0 < t[1] <= 10**6 and 0 <= t[2] <= 10**6 for t in parts)
+              and all(a[1] < b[1] for a, b in zip(parts, parts[1:]))
+              and (all(t[2] for t in parts) or (not any(t[2] for t in parts) and p["stop"])),
+              "Confira percentuais, alvos crescentes e stop comum ou individual das parciais.")
+    versions = [s for s in _presets(db) if (s["scope"], s["name"]) == (p["scope"], p["name"])]
+    if p in versions:
+        return
+    check(p["version"] == len(versions) + 1, "Revisão de saída alterada. Releia a carteira.")
+    db.execute("INSERT INTO exit_presets VALUES (?, ?, ?, ?)",
+               (p["scope"], p["name"], p["version"], json.dumps(p)))
+
+
+def _parts(text):
+    result = []
+    for part in text.split(","):
+        m = re.fullmatch(r"([1-9][0-9]*)@([1-9][0-9]*)(?:/([1-9][0-9]*))?", part.strip())
+        check(m, "Use percentual@alvo ou percentual@alvo/stop.")
+        result.append(tuple(map(int, m.groups("0"))))
+    return result
+
+
+def _verify_preset(db, command, ref):
+    check(command["action"] == "chart.place" and isinstance(ref, dict) and set(ref) == {"name", "version"}
+          and type(ref["version"]) is int, "Revisão de saída inválida.")
+    p = next((s for s in _presets(db) if s["scope"] == command["scope"]
+              and s["name"] == ref["name"] and s["version"] == ref["version"]), None)
+    check(p, "Saída ausente nesta carteira.")
+    price = command["limit_price"] if command["kind"] == "stop_limit" else command["level"]
+    check(sim.valid_price(price), "Confira a referência de preço.")
+    sign = 1 if command["side"] == "compra" else -1
+    stop = price - sign * p["stop"] if p["stop"] and p["method"] != "signal_guard" else None
+    target = price + sign * p["target"] if p["target"] and p["method"] != "alvo_r" else None
+    targets = None
+    if p["parts"]:
+        target, targets = None, []
+        for percent, gain, loss in _parts(p["parts"]):
+            row = dict(percent=percent, price=price + sign * gain)
+            if loss:
+                stop = None
+                row["stop"] = price - sign * loss
+            targets.append(row)
+    check((command["method"], command["parameter"], command["stop"], command["target"], command.get("targets"))
+          == (p["method"], p["parameter"], stop, target, targets), "Saídas divergentes da revisão selecionada.")
+
+
 def _apply(db, events, data, quote, now):
     command = data["command"]
     sim._validate(command)
     check(command["action"] in ALLOWED, "O gráfico não aceita cotações ou execução informadas pelo cliente.")
+    if "preset" in data:
+        _verify_preset(db, command, data["preset"])
     previous = next((e for e in events if e["command"]["request_id"] == command["request_id"]), None)
     if previous:
-        check(previous["command"] == command and previous.get("plan") == data.get("grid"), "Pedido reutilizado.")
+        same = previous["command"] == command and previous.get("plan") == data.get("grid")
+        if command["action"] == "chart.place":
+            same = same and previous["intent"].get("exit_preset") == data.get("preset")
+        check(same, "Pedido reutilizado.")
         return
     check(command["expected_seq"] == len(events), "O mercado ou a posição mudou. Confira a nova revisão.")
     old = sim._snapshot(events)[0].get(command["intent_id"])
@@ -130,7 +201,7 @@ def _apply(db, events, data, quote, now):
         if n:
             leg["expected_seq"] = len(events)
         sim._append(db, events, leg, now, parent=command["request_id"] if n else None,
-                    grid=(command["intent_id"], data["grid"]) if len(plan) > 1 else None)
+                    exit_preset=data.get("preset"), grid=(command["intent_id"], data["grid"]) if len(plan) > 1 else None)
     if old and old.get("grid_id") and command["action"] == "chart.close":
         for item in sim._snapshot(events)[0].values():
             if item.get("grid_id") == old["grid_id"] and item["open"]:
@@ -177,6 +248,8 @@ def _session(db, events, data, market):
                           price=bid, quote=quote)
             sim._append(db, events, parent, now)
             _settle(db, events, parent, now, quote)
+        if op == "save_exit":
+            _save_preset(db, data["preset"])
         if op in ("preview", "confirm"):
             _apply(db, events, data, quote, now)
         state = sim._result(events)
@@ -185,7 +258,7 @@ def _session(db, events, data, market):
                 i["plan"] = next(e["plan"] for e in events if e.get("plan") and
                                  e["intent"]["intent_id"] == i["grid_id"])
         risk = state["reserved"] + state["exposure"]
-        return dict(book=book, quote=quote, seq=len(events), intents=state["intents"],
+        return dict(book=book, presets=_presets(db), quote=quote, seq=len(events), intents=state["intents"],
                     reserved_plan=risk, available=state["remaining"], realized=state["realized"],
                     floating=state["floating"], net=state["performance"]["summary"].get("net"),
                     deals=state["deals"][-50:], digest=state["digest"], net_position=state.get("net_position"),
@@ -199,7 +272,7 @@ def _session(db, events, data, market):
 def market_session(ctx, data):
     check(isinstance(data, dict), "Informe uma ação de SIM.")
     op = data.get("op")
-    check(op in ("sync", "next", "preview", "confirm"), "Ação indisponível.")
+    check(op in ("sync", "next", "preview", "confirm", "save_exit"), "Ação indisponível.")
     fields = {"op", "source", "symbol", "timeframe", "book"}
     if op == "next":
         fields.add("seq")
@@ -207,6 +280,8 @@ def market_session(ctx, data):
         fields.add("command")
         if "grid" in data:
             fields.add("grid")
+    if op == "save_exit" or (op in ("preview", "confirm") and "preset" in data):
+        fields.add("preset")
     if op == "sync" and "book" not in data:
         fields.remove("book")
     check(set(data) == fields and data["source"] in ("terminal", "base") and
@@ -222,6 +297,8 @@ def market_session(ctx, data):
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, request_id TEXT UNIQUE, payload TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS exit_presets(scope TEXT, name TEXT, version INTEGER, "
+                   "payload TEXT NOT NULL, PRIMARY KEY(scope, name, version))")
         events = sim._read_journal(db, migrate=True)
         result = _session(db, events, data, market)
         if op == "preview":
