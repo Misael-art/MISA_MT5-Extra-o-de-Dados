@@ -733,12 +733,16 @@ export function simulationPanel(root, interactive = false) {
         clear(estimate, "Consultando níveis da simulação…");
         return;
       }
-      const find = (kind, input) => levels[side.value].find(l =>
-        l.kind === kind && l.price === input.valueAsNumber)?.results.find(r => r.volume === quantity.valueAsNumber);
+      const find = (kind, input) => {
+        const level = levels[side.value].find(l => l.kind === kind && l.price === input.valueAsNumber);
+        const choice = level?.results.find(r => r.volume === quantity.valueAsNumber);
+        return choice && { ...choice, distance: level.distance };
+      };
       const stop = find("stop", initialStop), target = find("target", initialTarget);
       validLevels = !!stop && !!target;
       clear(estimate, validLevels
-        ? `Líquido estimado nos níveis · stop ${fmt.signed(stop.net)} · alvo ${fmt.signed(target.net)}`
+        ? `Líquido estimado nos níveis · stop ${fmt.signed(stop.net)} · alvo ${fmt.signed(target.net)}` +
+          ` · distância em ticks de SIM até o stop ${stop.distance} e até o alvo ${target.distance}`
         : "Confira o volume e o lado dos níveis em relação à entrada.");
     }
     planned.addEventListener("change", async () => {
@@ -819,7 +823,12 @@ export function simulationPanel(root, interactive = false) {
                 : row.volume === i.pending ? "Quantidade igual ao saldo pendente."
                 : option.reason ? option.reason
                 : option.remaining < 0 ? "Alteração acima do limite disponível da carteira."
-                : `Nova reserva ${fmt.num(option.reservation)} · disponível após alteração ${fmt.num(option.remaining)}`;
+                : `Nova reserva ${fmt.num(option.reservation)} · disponível após alteração ${fmt.num(option.remaining)}` +
+                  ` · comissão de ida e volta ${fmt.num(option.fees)} · ${fmt.num(option.risk_pct)}% da conta` +
+                  (option.wallet_risk_pct == null ? " · percentual da carteira sem capital informado"
+                    : ` · ${fmt.num(option.wallet_risk_pct)}% da carteira`) +
+                  (option.protection ? ` · stop a ${option.protection.stop_distance} ticks, líquido ${fmt.signed(option.protection.stop_net)}` +
+                    ` · alvo a ${option.protection.target_distance} ticks, líquido ${fmt.signed(option.protection.target_net)}` : " · sem proteção");
             } else {
               note.textContent = !row || row.volume > i.pending
                 ? `Informe uma quantidade inteira de 1 a ${i.pending}.` : "";

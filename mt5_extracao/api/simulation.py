@@ -133,7 +133,7 @@ def protection_levels():
             amounts = []
             for volume in range(1, 6):
                 amounts.append(dict(volume=volume, net=_net_at_price(item, volume, price)))
-            rows.append(dict(price=price, kind=kind, results=amounts))
+            rows.append(dict(price=price, kind=kind, results=amounts, distance=abs(price - ENTRY)))
         levels[side] = rows
     return levels
 
@@ -796,6 +796,21 @@ def _result(events, *, cut=None):
     if cut and _digest(result) == cut[1]:
         return {**result, "digest": cut[1]}
     result["cash_days"] = _cash_days(deals, calendar, valuation["balance"])
+    # Até aqui é possível conferir o dossiê anterior às prévias detalhadas de alteração.
+    if cut and amendments and _digest(result) == cut[1]:
+        return {**result, "digest": cut[1]}
+    for uid, choices in amendments.items():
+        item = items[uid]
+        capital = profiles.get(item.get("scope", SCOPE), {}).get("capital")
+        plan = item.get("protection")
+        for option in choices:
+            if capital:
+                option["wallet_risk_pct"] = 100 * option["reservation"] / capital
+            if plan:
+                option["protection"] = dict(
+                    stop_distance=abs(plan["stop"] - ENTRY), target_distance=abs(plan["target"] - ENTRY),
+                    stop_net=_net_at_price(item, option["volume"], plan["stop"]),
+                    target_net=_net_at_price(item, option["volume"], plan["target"]))
     result["digest"] = _digest(result)
     return result
 
