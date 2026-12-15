@@ -276,3 +276,85 @@ def test_scope_never_announces_emergency_success_without_receipt(book):
     resolved = book.step("reconcile")
     assert resolved["halted"] and resolved["exposure"] == 12
     assert sim.run(book.path, request(resolved["seq"], "exit_scope"))["balance"] == 9998
+
+
+def test_simulated_losses_survive_restart_and_both_directions(book):
+    step = book.step
+    for side, price in (("compra", 90), ("venda", 110)):
+        book.uid = str(uuid.uuid4())
+        step("reserve", side=side, volume=2)
+        step("accept")
+        step("fill", volume=2)
+        step("exit", price=price, volume=2)
+    state = sim.run(book.path)
+    assert state["remaining"] == 12
+    assert state["daily_loss"] == 48 and state["previews"][0]["allowed"]
+    assert not state["previews"][1]["allowed"]
+    book.uid = str(uuid.uuid4())
+    with pytest.raises(sim.SimulationError, match="limite conjunto"):
+        step("reserve", side="compra", volume=2)
+    assert sim.run(book.path) == state
+    step("reserve", side="compra", volume=1)
+    step("accept")
+    step("fill", volume=1)
+    exhausted = step("exit", price=90, volume=1)
+    assert exhausted["daily_loss"] == 60 and exhausted["balance"] == 9940
+    assert exhausted["remaining"] == 0 and all(not p["allowed"] for p in exhausted["previews"])
+    assert step("halt")["remaining"] == step("resume")["remaining"] == 0
+    book.ms += 86_400_000
+    fresh = sim.run(book.path)
+    assert fresh["remaining"] == 60 and fresh["daily_loss"] == 0
+    assert fresh["balance"] == exhausted["balance"]
+    past = sim.run(book.path, cut=(exhausted["seq"], exhausted["digest"]))
+    assert past == exhausted
+
+
+def test_simulated_loss_counts_two_commissions_on_closed_units_only(book):
+    step = book.step
+    step("reserve", side="compra", volume=5)
+    step("accept")
+    first = step("fill", volume=5)
+    assert first["exposure"] == 60 and first["daily_loss"] == 0
+    partial = step("exit", price=94, volume=2)
+    assert partial["daily_loss"] == 16 and partial["remaining"] == 8
+    profit = step("exit", price=110, volume=1)
+    assert profit["daily_loss"] == 16 and profit["remaining"] == 20
+    book.ms += 86_400_000
+    today = sim.run(book.path)
+    assert today["daily_loss"] == 0 and today["exposure"] == 24 and today["remaining"] == 36
+    assert step("exit", price=100, volume=2)["daily_loss"] == 4
+
+
+def test_next_day_dossier_without_new_deal_and_legacy_cut(book):
+    book.step("reserve", side="compra", volume=1)
+    book.step("accept")
+    book.step("fill", volume=1)
+    yesterday = book.step("exit", volume=1, price=90)
+    book.ms += sim.DAY_MS
+    new_day = sim.run(book.path)
+    assert yesterday["seq"] == new_day["seq"] and yesterday["digest"] != new_day["digest"]
+    assert new_day["remaining"] == 60 and yesterday["remaining"] == 48
+    book.ms += sim.DAY_MS
+    assert sim.run(book.path, cut=(new_day["seq"], new_day["digest"], new_day["risk_day"])) == new_day
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, cut=(new_day["seq"], new_day["digest"], yesterday["risk_day"]))
+    legacy = {k: v for k, v in new_day.items() if k not in ("digest", "risk_day", "daily_loss")}
+    legacy["digest"] = sim._digest(legacy)
+    assert sim.run(book.path, cut=(new_day["seq"], legacy["digest"])) == legacy
+
+
+def test_unconfirmed_action_after_losses_keeps_budget_and_rejects_amendment(book):
+    book.step("reserve", side="compra", volume=4)
+    book.step("accept")
+    book.step("fill", volume=4)
+    book.step("exit", volume=4, price=90)
+    book.uid = str(uuid.uuid4())
+    book.step("reserve", side="venda", volume=1)
+    before = book.step("accept")
+    with pytest.raises(sim.SimulationError, match="limite conjunto"):
+        book.step("amend", volume=2)
+    assert sim.run(book.path) == before
+    lost = book.step("lose_ack", volume=1)
+    assert lost["daily_loss"] == 48 and lost["reserved"] == 12 and lost["remaining"] == 0
+    assert book.step("reconcile")["exposure"] == 12
+    assert book.step("exit", volume=1, price=110)["remaining"] == 0

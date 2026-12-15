@@ -27,6 +27,8 @@ function trace(data, ids) {
 function report(data, chart, frozen = false) {
   const summary = data.performance.summary;
   return [
+    data.risk_day != null && h("p", { class: "hint" },
+      `Perdas em ${timestamp(data.risk_day * 86400000).slice(0, 10)} UTC: ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}. As saídas com prejuízo consomem o limite do dia, incluindo as duas comissões. Ganhos não repõem o limite.`),
     h("div", { class: "grid two" },
       metric(data.reconciled ? "Saldo simulado" : "Último saldo confirmado", fmt.num(data.balance), `Capital inicial ${fmt.num(data.capital)} · inclui parciais e comissões`),
       metric("Patrimônio simulado", fmt.num(data.equity), data.reconciled
@@ -46,7 +48,7 @@ function report(data, chart, frozen = false) {
       detail.ontoggle = () => { if (detail.open) clear(rows, trace(data, ids)); };
       return detail;
     }) : h("p", {}, "Nenhuma posição simulada encerrada."),
-    !frozen && data.seq > 0 && h("a", { href: `#/dossie?sim_seq=${data.seq}&digest=${data.digest}` },
+    !frozen && data.seq > 0 && h("a", { href: `#/dossie?sim_seq=${data.seq}&digest=${data.digest}&day=${data.risk_day}` },
       "Abrir dossiê desta revisão"),
     h("h3", {}, "Diário da simulação"), trace(data),
   ];
@@ -191,6 +193,7 @@ export function simulationPanel(root, interactive = false) {
     });
     clear(content, h("p", {}, `Entrada a ${data.entry} · tick e passo 1 · saída de ${data.min_price} a ${data.max_price} · comissão ${data.commission} por unidade a cada lado · reserva ${data.unit_risk} por unidade. Aceite em até 5 s. Sem proteção automática.`),
       h("p", {}, `Limite de risco ${data.risk_limit} · reservado ${data.reserved} · exposição ${data.exposure}`),
+      h("p", { class: "hint" }, `Perdas realizadas no dia UTC ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}`),
       uncertain && h("p", { class: "notice", role: "alert" }, "Execução incerta. As reservas continuam retidas até a conferência do recibo."),
       data.halted && h("p", { class: "notice" }, "Entradas bloqueadas. Pendências e posições exigem tratamento separado."),
       h("div", { class: "toolbar" }, enter, h("button", { disabled: data.halted && uncertain,
@@ -250,6 +253,7 @@ export function simulationDossier(root, query) {
   let disposed = false;
   let chart;
   const params = new URLSearchParams({ seq, digest });
+  if (query.has("day")) params.set("day", query.get("day"));
   api(`${endpoint}/dossier?${params}`).then(data => {
     if (disposed) return;
     chart = equityChart(data.equity_curve, "Patrimônio no corte simulado");

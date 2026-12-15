@@ -19,6 +19,7 @@ from mt5_extracao.collector import projection
 SCOPE = "sim-v1/isolada/QA/11/carteira-1/SIM"
 CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
+DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
     "cancel_scope": set(), "exit_scope": set(),
@@ -68,6 +69,13 @@ def _risk(items):
             sum(i["open"] for i in items) * UNIT_RISK)
 
 
+def _daily_loss(deals, day):
+    # SIM tem preço de entrada único e a mesma comissão por unidade nos dois lados.
+    # O volume ainda aberto já tem a comissão de ida reservada no UNIT_RISK.
+    return sum(max(0, -d["profit"] - d["commission"] + COMMISSION * d["volume"])
+               for d in deals if d["entry"] == 1 and d["time_msc"] // DAY_MS == day)
+
+
 def _deal(item, volume, now, seq, ticket, price=None):
     closing_position = price is not None
     sell = item["side"] == "venda"
@@ -94,6 +102,9 @@ def _transition(db, data, items, deals, halted, seq, now):
         return "LIBERADA", None, None
     if halted and action in ("reserve", "amend", "accept", "fill", "lose_ack"):
         raise SimulationError("Novas entradas estão bloqueadas na simulação.")
+    spent = _daily_loss(deals, now // DAY_MS)
+    if action in ("accept", "fill", "lose_ack") and spent + sum(_risk(items.values())) > LIMIT:
+        raise SimulationError("Limite diário excedido. Cancele o saldo pendente antes de prosseguir.")
     uid = data["intent_id"]
     item = items.get(uid)
     qty = data.get("volume")
@@ -140,8 +151,9 @@ def _transition(db, data, items, deals, halted, seq, now):
     else:
         raise SimulationError("Transição ou volume incompatível com o saldo da intenção.")
     reserved, exposure = _risk(items.values())
-    if reserved + exposure > LIMIT:
-        raise SimulationError("A reserva ultrapassa o limite conjunto da carteira simulada.")
+    if action in ("reserve", "amend") and spent + reserved + exposure > LIMIT:
+        raise SimulationError(f"A reserva ultrapassa o limite conjunto da carteira simulada. "
+                              f"Perdas {spent}, reserva {reserved}, exposição {exposure}, limite {LIMIT}.")
     return item["state"], item, None
 
 
@@ -216,7 +228,12 @@ def _previews(available, enabled):
                  allowed=enabled and n * UNIT_RISK <= available) for n in range(1, 6)]
 
 
-def _result(events):
+def _digest(result):
+    payload = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _result(events, *, cut=None):
     items, deals, halted = _snapshot(events)
     reserved, exposure = _risk(items.values())
     ops = projection.operations(deals)
@@ -231,14 +248,29 @@ def _result(events):
     if (curve[-1]["balance"] != valuation["balance"]
             or valuation["reconciled"] and curve[-1]["equity"] != valuation["equity"]):
         raise SimulationError("Fluxo de caixa divergente dos negócios confirmados.")
-    previews = _previews(valuation["remaining"], valuation["reconciled"] and not halted)
+    enabled = valuation["reconciled"] and not halted
     result = dict(environment="SIMULACAO", scope=SCOPE, seq=len(events), events=events,
                 halted=halted, intents=list(items.values()), deals=deals, performance=perf, calendar=calendar,
                 reserved=reserved, exposure=exposure, risk_limit=LIMIT, unit_risk=UNIT_RISK,
-                **valuation, previews=previews, equity_curve=curve, capital=CAPITAL, entry=ENTRY, commission=COMMISSION,
+                **valuation, equity_curve=curve, capital=CAPITAL, entry=ENTRY, commission=COMMISSION,
                 min_price=MIN_PRICE, max_price=MAX_PRICE)
-    payload = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    result["digest"] = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    # Preserva dossiês de antes do orçamento diário, sem aplicar suas prévias a comandos.
+    if cut and len(cut) == 2:
+        legacy = {**result, "previews": _previews(valuation["remaining"], enabled)}
+        if _digest(legacy) == cut[1]:
+            return {**legacy, "digest": cut[1]}
+    last_day = events[-1]["time_msc"] // DAY_MS if events else 0
+    today = time.time_ns() // 1_000_000 // DAY_MS
+    day = max(today, last_day)
+    if cut:
+        day = cut[2] if len(cut) == 3 else last_day
+    if not last_day <= day <= max(today, last_day):
+        raise SimulationError("Dia de risco fora do período da simulação.")
+    spent = _daily_loss(deals, day)
+    remaining = max(0, LIMIT - reserved - exposure - spent)
+    result.update(risk_day=day, daily_loss=spent, remaining=remaining,
+                  previews=_previews(remaining, enabled))
+    result["digest"] = _digest(result)
     return result
 
 
@@ -279,8 +311,8 @@ def run(config_path, command=None, *, cut=None):
         if any(e["seq"] != index or e["command"]["scope"] != SCOPE for index, e in enumerate(events, 1)):
             raise SimulationError("Sequência ou origem do diário divergente.")
         if cut is not None:
-            snapshot = _result(events)
-            if (len(events), snapshot["digest"]) != cut:
+            snapshot = _result(events, cut=cut)
+            if (len(events), snapshot["digest"]) != cut[:2]:
                 raise SimulationError("A revisão ou o conteúdo do dossiê diverge do corte solicitado.")
             return snapshot
         if command is not None:
