@@ -1636,3 +1636,37 @@ def test_plan_preset_refuses_stale_forged_and_cross_wallet_requests(book):
     book.step("fill", volume=2)
     with pytest.raises(sim.SimulationError, match="lado"):
         book.step("apply_exit_preset", name="Duas saídas", revision=1)
+
+
+@pytest.mark.parametrize("side,stop,target", [("compra", 95, 108), ("venda", 105, 92)])
+def test_amend_risk_uses_real_wallet_denominator_and_reopens_the_previous_receipt(book, side, stop, target):
+    from copy import deepcopy
+    sim.run(book.path, _wallet_profile(0))
+    book.step("reserve", side=side, volume=1, stop=stop, target=target)
+    state = book.step("accept")
+    old = deepcopy(state)
+    del old["digest"]
+    for choice in old["amendments"][book.uid]:
+        choice.pop("wallet_risk_pct", None)
+        choice.pop("protection", None)
+    old["digest"] = sim._digest(old)
+    option = state["amendments"][book.uid][2]
+    assert option["wallet_risk_pct"] == 0.9 and option["risk_pct"] == 0.36
+    assert option["protection"] == dict(stop_distance=5, target_distance=8, stop_net=-21, target_net=18)
+    assert option["reservation"] == 36 and option["fees"] == 6
+    assert sim.run(book.path, cut=(state["seq"], old["digest"], state["risk_day"])) == old
+    amended = book.step("amend", volume=3)
+    assert option["remaining"] == amended["remaining"]
+    book.step("fill", volume=3)
+    end = book.step("mark", price=stop)
+    assert end["balance"] == 9979 and end["performance"]["summary"]["net"] == option["protection"]["stop_net"]
+    assert sim.run(book.path, cut=(state["seq"], state["digest"], state["risk_day"])) == state
+
+
+def test_amend_risk_omits_wallet_ratio_if_capital_unknown_and_distances_follow_the_entry(book):
+    sim.run(book.path, _wallet_profile(0, capital=None))
+    book.step("reserve", side="venda", volume=2)
+    option = book.step("accept")["amendments"][book.uid][0]
+    assert "wallet_risk_pct" not in option and "protection" not in option
+    for levels in sim.protection_levels().values():
+        assert all(row["distance"] == abs(row["price"] - 100) for row in levels)

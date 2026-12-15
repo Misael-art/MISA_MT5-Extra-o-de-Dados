@@ -17,6 +17,31 @@ origem nesta composição do Plus têm origem no Extração. O relatório
 aponta também 41 ações verdes cujo recibo não identifica um teste pelo
 nome. A comprovação desses percursos permanece separada da contagem.
 
+A equipe do App conduz as verificações desta fila. Os aceites nativos de
+operação dependem dos responsáveis por Safety e pelo executor. O proprietário
+mantém a decisão sobre a ativação REAL. Consultar os jobs do SHA em avaliação.
+
+| Frente | Estado e próximo aceite |
+|---|---|
+| F0 · Simulação | Em #556, `2d8fcba28212`, Linux, SQLite e Brave visível com 264 testes, incluindo 40 jornadas. Repetir `test_named_simulation_wallet_capital_magic_and_archived_receipts` e o percurso de perda de confirmação. Em #557, `54e5869425d1`, 237 testes com 11 jornadas, incluindo conflito entre abas na edição dos rótulos. Atalho conferido com base isolada em cada entrega. Falta validar o CI e a integração. |
+| F4 · Fatos | #499 e #500 passaram nos seis trabalhos de CI. Na composição de #556, conferir revisão vencida, 260 ordens e perda de recibo do terminal em `test_mt5_plus_facts_browser.py`. Repetir a divergência recorrente em `test_superseded_content_starts_a_new_decision_cycle`. Preservar as decisões antigas. |
+| F4 · MP-TAG-02 | App sobre 2d8fcba28212. Rótulos por conta, servidor e magic. Conferir concorrência em check_concurrent_magic_labels, duas abas e PostgreSQL separadamente. |
+| F0 · Recarga do gráfico | App sobre 54e5869425d1. Repetir test_plan_chart_shows_ordered_levels_risk_and_remaining_on_reload no Ubuntu. Em #547 e #553 o navegador consultava o tema antes de construir o documento. |
+| F0 · MP-BOL-06 | App sobre 355c11d4826d. Conferir risco na alteração, mesma revisão antes e depois da reinicialização e cálculo sem capital em test_amend_risk_uses_real_wallet_denominator_and_reopens_the_previous_receipt. |
+| F1 · Leitura | Parcial. Aceitar recuperação e frescor por tópico, incluindo ordem de eventos, lacunas e escopo. Medir aquisição → pixel com fonte simulada e Wine para fechar NFR-P1. |
+| F2 · Cockpit | Parcial. Navegação e configurações em prévia. Testar contexto de seleção, layout salvo, teclado, leitor de tela e escala nas dimensões do contrato. |
+| F3 · Coletor | Parcial. App sobre 90b454e72c69. A conferência de versões por ticket limita o conjunto de trabalho a 900 observações por bloco na mesma transação. Conferir test_bounded_reconciliation_in_postgresql no CI e o pico na releitura integral. Deals e recibo de leitura gravados por conta; correções de tickets já gravados ficam em revisão até decisão. Completar identidade multi-instância, reconciliação, retenção e restauração. O ensaio de 8 h exige duas instâncias qualificadas. |
+| F4 · Performance e Calendário | Parcial. App sobre cff922ea2f94. Conferir test_performance_visual_curve_preserves_finances_and_last_exit_per_second e medir resposta com 100 mil negócios, separando aquisição e desenho. App sobre c91260778b01. Validar test_export_rejects_changed_rows_beyond_500_and_reloads e o CSV de todas as operações do filtro. Conferir a recusa antes de consultar o histórico de outra conta e a moeda do recibo após desconexão. Testes test_sync_from_explicit_selection_requires_same_terminal_before_any_read e test_order_pagination_preserves_legacy_rows_and_exact_ticket. Conferir login e ticket acima de 2⁵³ e servidor com separador em duas abas, CSV e Calendário. Testes em test_mt5_plus_facts_browser.py. Qualificar localmente e no CI antes da promoção. D16 exposto em Performance e no detalhe diário. Histórico ambíguo exige conta explícita. Operações incompletas têm motivo e valores ausentes ficam distintos de zero. Comparar custos, parciais e sessões com o relatório DEMO após os P0 aplicáveis e a qualificação de F3. |
+| F5 · Gráfico | Parcial. Próximos passos independentes em leitura são presets e vínculos de painéis. Fita, DOM e métricas de agressão exigem a capacidade do feed e a revisão IND-AGGR-01. |
+| F6–F8 · Operação | Qualificação depende de F3–F5 e Safety por conta e capacidade. O executor simples precede planos, OCO e implantação de robôs. Qualificar DEMO no Tester e em terminal próprio. |
+| F9 · Pesquisa e dados | Parcial. Fechar os percursos Dados → gráfico → estudo com prova canônica. A ação Qualificar depende das evidências nativas do Pilar Operacional (#429–#435). |
+| F10 · Qualificação final | Juntar orçamento NFR-P1–P11, migração, recuperação, instaladores e teste Windows físico. Aceites de conta REAL e retirada do Tkinter seguem T8.8 e D9. |
+
+## Histórico por revisão do Plus
+
+Cada linha registra a base da entrega e o teste que permite repetir o aceite.
+A primeira seção informa as pendências atuais sobre a revisão da fila.
+
 | Frente | Estado e próximo aceite |
 |---|---|
 | F0 · Fundação | App em b0ea43ff408c. Linux e Brave, base sintética, seis jornadas em janela. Operar → Boleta de simulação → Performance, Calendário e Dossiê. A API reiniciada exige conferir o recibo incerto. Limite diário de SIM em UTC e reserva preservada. Conferir test_browser_recovers_lost_ack_in_new_server_process. Faltam a prova gráfica sob carga e o estudo até preset na mesma versão. Preservar ADRs e inventário no CI. |
@@ -59,16 +84,8 @@ nome. A comprovação desses percursos permanece separada da contagem.
 | F0 · MP-POR-01/03 | App sobre b76666683fad. Revisões de planos de saídas em SIM. Conferir test_saved_plan_revision_reopens_in_simulation_and_reconciles_after_restart e o dossiê. Métodos nativos pendentes. |
 | F4 · MP-TAG-01/02 | App sobre 9ac810f18168. Verificar a busca pelo segundo magic da posição mista em test_second_magic_in_mixed_position_is_searchable_without_double_counting. A operação permanece incompleta. Falta conferência por instância nativa. |
 | F0 · MP-CAR-03 | App sobre 36cd579cb650. Reabrir a carteira arquivada e conferir a ausência de nova entrada, o retorno e os recibos em test_named_simulation_wallet_capital_magic_and_archived_receipts. |
-| F4 · MP-TAG-02 | App sobre 2d8fcba28212. Rótulos por conta, servidor e magic. Conferir concorrência em check_concurrent_magic_labels, duas abas e PostgreSQL separadamente. |
-| F0 · Recarga do gráfico | App sobre 54e5869425d1. Repetir test_plan_chart_shows_ordered_levels_risk_and_remaining_on_reload no Ubuntu. Em #547 e #553 o navegador consultava o tema antes de construir o documento. |
-| F1 · Leitura | Parcial. Aceitar recuperação e frescor por tópico, incluindo ordem de eventos, lacunas e escopo. Medir aquisição → pixel com fonte simulada e Wine para fechar NFR-P1. |
-| F2 · Cockpit | Parcial. Navegação e configurações em prévia. Testar contexto de seleção, layout salvo, teclado, leitor de tela e escala nas dimensões do contrato. |
-| F3 · Coletor | Parcial. App sobre 90b454e72c69. A conferência de versões por ticket limita o conjunto de trabalho a 900 observações por bloco na mesma transação. Conferir test_bounded_reconciliation_in_postgresql no CI e o pico na releitura integral. Deals e recibo de leitura gravados por conta; correções de tickets já gravados ficam em revisão até decisão. Completar identidade multi-instância, reconciliação, retenção e restauração. O ensaio de 8 h exige duas instâncias qualificadas. |
-| F4 · Performance e Calendário | Parcial. App sobre cff922ea2f94. Conferir test_performance_visual_curve_preserves_finances_and_last_exit_per_second e medir resposta com 100 mil negócios, separando aquisição e desenho. App sobre c91260778b01. Validar test_export_rejects_changed_rows_beyond_500_and_reloads e o CSV de todas as operações do filtro. Conferir a recusa antes de consultar o histórico de outra conta e a moeda do recibo após desconexão. Testes test_sync_from_explicit_selection_requires_same_terminal_before_any_read e test_order_pagination_preserves_legacy_rows_and_exact_ticket. Conferir login e ticket acima de 2⁵³ e servidor com separador em duas abas, CSV e Calendário. Testes em test_mt5_plus_facts_browser.py. Qualificar localmente e no CI antes da promoção. D16 exposto em Performance e no detalhe diário. Histórico ambíguo exige conta explícita. Operações incompletas têm motivo e valores ausentes ficam distintos de zero. Comparar custos, parciais e sessões com o relatório DEMO após os P0 aplicáveis e a qualificação de F3. |
-| F5 · Gráfico | Parcial. Próximos passos independentes em leitura são presets e vínculos de painéis. Fita, DOM e métricas de agressão exigem a capacidade do feed e a revisão IND-AGGR-01. |
-| F6–F8 · Operação | Qualificação depende de F3–F5 e Safety por conta e capacidade. O executor simples precede planos, OCO e implantação de robôs. Qualificar DEMO no Tester e em terminal próprio. |
-| F9 · Pesquisa e dados | Parcial. Fechar os percursos Dados → gráfico → estudo com prova canônica. A ação Qualificar depende das evidências nativas do Pilar Operacional (#429–#435). |
-| F10 · Qualificação final | Juntar orçamento NFR-P1–P11, migração, recuperação, instaladores e teste Windows físico. Aceites de conta REAL e retirada do Tkinter seguem T8.8 e D9. |
+
+## Dependências operacionais do Plus
 
 As pontas de revisão dos seis P0 estão na linhagem do Extração.
 A base de leitura do Plus ainda precisa incorporar os contratos

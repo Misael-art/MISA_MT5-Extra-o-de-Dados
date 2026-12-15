@@ -457,6 +457,7 @@ def test_amend_partial_entry_cancel_balance_and_two_exits(chrome_plus):
     page.click("Simular aceite")
     edit("Quantidade", 3)
     page.text("Nova reserva 36,00 · disponível após alteração 24,00")
+    page.text("comissão de ida e volta 6,00 · 0,36% da conta · percentual da carteira sem capital informado")
     assert page.js("""[...document.querySelectorAll('button')].filter(e =>
         e.innerText === 'Simular execução' || e.innerText === 'Simular perda de confirmação')
         .filter(e => e.disabled).length""") == 2
@@ -940,10 +941,12 @@ def test_simulated_partial_protected_from_first_fill_after_restart(chrome_plus):
     edit("Stop inicial", 95)
     page.text("reserva 36,00")
     page.text("Líquido estimado nos níveis · stop -21,00")
+    page.text("distância em ticks de SIM até o stop 5 e até o alvo 5")
     page.click("Reservar na simulação")
     page.text("Stop 95 · alvo 105 · aguardando execução")
     page.click("Simular aceite")
     edit("Quantidade", 2)
+    page.text("stop a 5 ticks, líquido -14,00 · alvo a 5 ticks, líquido +6,00")
     page.click("Simular execução")
     page.text("Stop 95 · alvo 105 · volume protegido 2")
     page.text("reservado 12 · exposição 24")
