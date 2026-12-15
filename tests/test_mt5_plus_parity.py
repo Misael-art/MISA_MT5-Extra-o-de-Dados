@@ -86,3 +86,33 @@ def test_evidence_audit_resolves_test_modules_and_detects_a_removed_test(tmp_pat
     found = parity._audit_evidence({"rows": rows}, tmp_path)
     assert found == {"missing_test_references": {"cli:removed": ["test_renamed_receipt"]},
                      "without_named_test": ["cli:visual"]}
+
+
+def test_evidence_cannot_point_to_string_literal_local_function_or_empty_module(tmp_path):
+    (tmp_path / "test_old.py").write_text(
+        '"""\ndef test_removed():\n    pass\n"""\n'
+        'def factory():\n    def test_inner():\n        pass\n', encoding="utf-8")
+    (tmp_path / "test_valid.py").write_text(
+        "class TestJourney:\n    async def test_reopened(self):\n        assert True\n", encoding="utf-8")
+    rows = [{"id": "bad", "state": "verde", "e2e": "test_removed test_inner test_old"},
+            {"id": "found", "state": "verde", "e2e": "test_reopened test_valid"}]
+    result = parity._audit_evidence({"rows": rows}, tmp_path)
+    assert result["missing_test_references"] == {"bad": ["test_inner", "test_old", "test_removed"]}
+
+
+def test_duplicate_receipts_block_parity_and_preserve_matrix(tmp_path, monkeypatch, capsys):
+    from copy import deepcopy
+    import json
+    row = deepcopy(parity.load_fixture()["rows"][0])
+    fixture = {"version": 1, "rows": [row, dict(row, notes="outro recibo")]}
+    target = tmp_path / "matrix.json"
+    original = json.dumps(fixture).encode()
+    target.write_bytes(original)
+    monkeypatch.setattr(parity, "FIXTURE", target)
+    monkeypatch.setattr(parity, "load_fixture", lambda: json.loads(target.read_bytes()))
+    monkeypatch.setattr(parity, "scan", lambda: [])
+    assert parity.main(["--write"]) == 1
+    assert row["id"] in capsys.readouterr().out
+    assert target.read_bytes() == original
+    assert parity.main(["--audit"]) == 1
+    assert "duplicado" in capsys.readouterr().out

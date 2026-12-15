@@ -284,9 +284,19 @@ def merge(scanned: list, fixture: dict) -> dict:
             "rows": sorted(rows.values(), key=lambda r: r["id"])}
 
 
+def _duplicates(fixture):
+    seen, duplicates = set(), set()
+    for row in fixture.get("rows", []):
+        if row["id"] in seen:
+            duplicates.add(row["id"])
+        seen.add(row["id"])
+    return [f"ID duplicado na matriz: {key}" for key in sorted(duplicates)]
+
+
 def problems(scanned: list, fixture: dict) -> list:
     rows = {row["id"]: row for row in fixture.get("rows", [])}
     out = [f"ação sem linha na matriz: {item['id']}" for item in scanned if item["id"] not in rows]
+    out.extend(_duplicates(fixture))
     for row in rows.values():
         if row.get("screen") not in SCREENS:
             out.append(f"linha sem destino válido: {row['id']} ({row.get('screen')!r})")
@@ -301,11 +311,24 @@ def problems(scanned: list, fixture: dict) -> list:
 
 def _audit_evidence(fixture, tests_directory):
     named = re.compile(r"\btest_[a-zA-Z0-9_]+\b")
-    definitions = re.compile(r"^\s*(?:async )?def (test_[a-zA-Z0-9_]+)\(", re.MULTILINE)
-    sources = list(tests_directory.glob("test_*.py"))
-    available = {path.stem for path in sources}
-    for path in sources:
-        available.update(definitions.findall(path.read_text(encoding="utf-8")))
+    # Uma referência histórica em comentário, docstring ou função local
+    # não demonstra que o caso ainda existe. Não executar módulos no scanner.
+    wanted = {name for row in fixture["rows"] if row["state"] == "verde" for name in named.findall(row["e2e"])}
+    available = set()
+    for path in tests_directory.glob("test_*.py"):
+        text = path.read_text(encoding="utf-8-sig")
+        if path.stem not in wanted and not wanted.intersection(named.findall(text)):
+            continue
+        tree = ast.parse(text, filename=str(path))
+        nodes = list(tree.body)
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+                nodes.extend(node.body)
+        functions = {n.name for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.name.startswith("test_")}
+        if functions:
+            available.add(path.stem)
+            available.update(functions)
     missing, unlinked = {}, []
     for row in fixture["rows"]:
         if row["state"] != "verde":
@@ -371,7 +394,12 @@ def main(argv=None) -> int:
     if args.write:
         plus, legacy = _source_actions(args.legacy_root)
         scanned = list({item["id"]: item for item in plus + legacy}.values())
-        merged = merge(scanned, load_fixture())
+        fixture = load_fixture()
+        duplicates = _duplicates(fixture)
+        if duplicates:
+            print("\n".join(duplicates))
+            return 1
+        merged = merge(scanned, fixture)
         FIXTURE.parent.mkdir(parents=True, exist_ok=True)
         FIXTURE.write_text(json.dumps(merged, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"{len(merged['rows'])} linha(s) na matriz; {len(scanned)} ação(ões) encontradas.")
