@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F2 · Paleta de comandos.** Use Ctrl+K ou o botão da barra global. Filtre telas e períodos, escolha com as setas e confirme com Enter. Esc fecha sem alterar a seleção. A paleta omite comandos operacionais e respeita os diálogos de confirmação já abertos.
+
 **F9 · Inventário do Laboratório.** Ao abrir o Laboratório, Analisar, Compor, Experimentos e Campanhas compartilham a consulta atualizada das séries. A quantidade de barras na base acompanha a atualização. O estudo salvo mantém a janela e a revisão.
 
 **F0 · Saída incerta em SIM.** Ao perder a confirmação de saída, conserve a exposição até conferir o recibo. Registre o resultado no dia UTC da execução. A ausência do recibo mantém a incerteza. O comando original permanece idempotente, inclusive após reinício.

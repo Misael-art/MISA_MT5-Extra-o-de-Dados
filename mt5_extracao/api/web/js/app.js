@@ -58,6 +58,70 @@ export function applyTheme() {
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 
 // --- barra global ---------------------------------------------------------------------------------------
+function changePeriod(value) {
+  localStorage.setItem("mt5p.period", value);
+  store.set({ period: value });
+}
+
+function openCommands() {
+  if (document.querySelector("dialog[open]")) return;
+  const previous = document.activeElement;
+  const entries = [
+    ...NAV.map(({ id, label }) => ({ label, group: "Tela", run: () => { location.hash = "#/" + id; } })),
+    ...PERIODS.map(([value, label]) => ({ label, group: "Período", run: () => changePeriod(value) })),
+  ];
+  const normalize = text => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+  const input = h("input", { id: "command-query", role: "combobox", autocomplete: "off",
+    "aria-expanded": "true", "aria-autocomplete": "list", "aria-controls": "command-results" });
+  const list = h("div", { id: "command-results", role: "listbox", "aria-label": "Comandos" });
+  const feedback = h("span", { class: "hint", role: "status" });
+  const dialog = h("dialog", { class: "commands", "aria-label": "Paleta de comandos" },
+    h("div", { class: "toolbar" }, h("label", { for: input.id }, "Buscar tela ou período"),
+      h("button", { onclick: () => dialog.close() }, "Fechar")), input, list, feedback);
+  let results, active;
+  function choose(index) {
+    if (!results[index]) return;
+    dialog.close();
+    results[index].run();
+  }
+  function highlight(index) {
+    if (!results.length) {
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    active = (index + results.length) % results.length;
+    Array.from(list.children).forEach((option, i) => option.setAttribute("aria-selected", String(i === active)));
+    input.setAttribute("aria-activedescendant", list.children[active].id);
+    list.children[active].scrollIntoView({ block: "nearest" });
+  }
+  function filter() {
+    const terms = normalize(input.value).split(/\s+/);
+    results = entries.filter(item => terms.every(term => normalize(item.group + " " + item.label).includes(term)));
+    clear(list, results.map((item, i) => h("div", { id: "command-" + i, role: "option",
+      onclick: () => choose(i) }, item.label, h("small", {}, item.group))));
+    feedback.textContent = results.length ? "↑ ↓ para escolher · Enter para abrir · Esc para voltar" : "Nenhum comando encontrado";
+    highlight(0);
+  }
+  input.oninput = filter;
+  input.onkeydown = e => {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "Enter") choose(active);
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") highlight(active + (e.key === "ArrowUp" ? -1 : 1));
+    else return;
+    e.preventDefault();
+  };
+  dialog.onclose = () => {
+    dialog.remove();
+    if (document.activeElement === document.body) {
+      (previous?.isConnected && previous !== document.body ? previous : document.getElementById("open-commands"))?.focus();
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  input.focus();
+  filter();
+}
+
 function renderTopbar() {
   const bar = document.getElementById("topbar");
   const t = store.terminal;
@@ -67,7 +131,7 @@ function renderTopbar() {
   const stateText = { conectado: "conectado", terminal_desconectado: "terminal indisponível", backend_ausente: "terminal indisponível", carregando: "verificando…" }[state] || state;
   const mode = account && account.trade_mode;
   const modeBadge = mode ? h("span", { class: `badge ${mode === "REAL" ? "real" : "demo"}` }, mode) : null;
-  const period = h("select", { "aria-label": "Período global", onchange: (e) => { localStorage.setItem("mt5p.period", e.target.value); store.set({ period: e.target.value }); } },
+  const period = h("select", { "aria-label": "Período global", onchange: e => changePeriod(e.target.value) },
     PERIODS.map(([value, label]) => h("option", { value, selected: value === store.period }, label)));
   clear(bar,
     h("span", { class: "brand" }, "MT5 Plus", h("small", {}, "prévia · sem negociação")),
@@ -76,7 +140,8 @@ function renderTopbar() {
     account ? h("span", { class: "chip", title: "Conta lida do terminal" },
       h("strong", {}, `${account.login_text ?? account.login}`), `${account.server || ""} · ${account.currency || ""} · ${account.margin_mode || ""}`) : null,
     h("label", { class: "chip" }, "Período", period),
-    h("span", { class: "chip", title: "Paleta de comandos (PLUS-7) — em breve" }, "Ctrl+K", h("span", { class: "badge soon" }, "em breve")),
+    h("button", { id: "open-commands", class: "chip", "aria-haspopup": "dialog",
+      "aria-keyshortcuts": "Control+K", onclick: openCommands }, "Paleta de comandos", h("kbd", {}, "Ctrl+K")),
     h("span", { class: "chip", title: "Coletor residente por instância (MP-COL) chega na F3; hoje a leitura acontece com a janela aberta." },
       h("span", { class: "dot", "aria-hidden": "true" }), "Coletor residente", h("span", { class: "badge soon" }, "F3")),
     h("span", { class: "spacer" }),
@@ -159,7 +224,13 @@ async function boot() {
   }).catch(() => {});
   window.addEventListener("hashchange", route);
   document.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+    if (e.defaultPrevented || e.isComposing || e.metaKey || !e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (!e.repeat) openCommands();
+      return;
+    }
+    if (!document.querySelector("dialog[open]") && /^[1-9]$/.test(e.key)) {
       const item = NAV[Number(e.key) - 1];
       if (item) { location.hash = `#/${item.id}`; e.preventDefault(); }
     }
