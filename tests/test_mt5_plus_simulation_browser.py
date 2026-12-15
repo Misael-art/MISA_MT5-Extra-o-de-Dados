@@ -1036,7 +1036,7 @@ def _two_stops(page):
     def edit(label, value):
         wait_for(label, lambda: page.js(f"""(() => {{
           const input = [...document.querySelectorAll('#main label')].find(
-            el => el.innerText.trim() === '{label}' && !el.closest('[inert]'))?.querySelector('input');
+            el => el.getClientRects().length && el.innerText.trim() === '{label}' && !el.closest('[inert]'))?.querySelector('input');
           if (!input) return false;
           input.value = '{value}';
           input.dispatchEvent(new Event('input', {{bubbles: true}}));
@@ -1306,4 +1306,57 @@ def test_exit_selected_leg_and_recover_remaining_after_restart(chrome_plus):
     state = simulation.run(ctx.config_path)
     assert [d["volume"] for d in state["deals"]] == [3, 2, 1]
     assert state["balance"] == 9993 and state["exposure"] == 0
+    assert not page.errors
+
+
+def test_moving_stop_on_second_leg_after_restart(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    edit = _two_stops(page)
+    page.click("Gerir stop da saída 2")
+    assert page.js("""[...document.querySelectorAll('#main details[open] label')].filter(el =>
+        el.innerText.trim().startsWith('Gatilho do') && el.getClientRects().length).length""") == 0
+    page.click("Ativar breakeven")
+    edit("Gatilho do breakeven", 3)
+    edit("Trava sobre a entrada", 1)
+    page.click("Ativar trailing")
+    edit("Gatilho do trailing", 4)
+    edit("Distância do trailing", 2)
+    edit("Passo do trailing", 2)
+    page.click("Conferir gestão da saída 2")
+    page.text("posição 1 · saída 2 · volume 2 · stop 98")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 4
+    page.click("Conferir gestão da saída 2")
+    page.click("Confirmar")
+    page.text("Gestão ativada na saída 2")
+    edit("Cotação fictícia de SIM", 103)
+    page.click("Marcar posições abertas")
+    page.text("Saída 2 · breakeven · stop 98 → 101")
+    edit("Cotação fictícia de SIM", 106)
+    page.click("Marcar posições abertas")
+    page.text("Saída 2 · trailing · stop 101 → 104")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("Alvo 2 · preço 108 · volume 2 (50%) · stop 104 · restante 2")
+    page.js("""[...document.querySelectorAll('#main li')].find(el =>
+        el.innerText.includes('stop 104')).scrollIntoView({block:'center',behavior:'instant'})""")
+    wait_for("gestão reaberta", lambda: page.js("""(() => {
+      const track = document.querySelector('.sim-level:not(.done) .sim-track');
+      if (!track || track.closest('[inert]')) return false;
+      const stop = track.querySelector('.sim-stop').getBoundingClientRect();
+      const line = track.querySelector('.sim-line.target').getBoundingClientRect();
+      return line.left >= stop.left + stop.width / 2 - 1;
+    })()"""))
+    page.text("Breakeven no avanço de 3 · trava 1. Trailing no avanço de 4 · distância 2 · passo 2")
+    page.capture("stop-movel")
+    edit("Cotação fictícia de SIM", 103)
+    page.click("Marcar posições abertas")
+    page.text("Saída por stop 2")
+    page.text("líquido 6,00")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Realizado +6,00 · flutuante 0,00")
+    page.text("Saída 2 · trailing · stop 101 → 104")
+    end = simulation.run(ctx.config_path)
+    assert end["balance"] == 10006 and end["exposure"] == 0
     assert not page.errors

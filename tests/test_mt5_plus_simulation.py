@@ -1326,3 +1326,142 @@ def test_manual_leg_and_quote_race_close_once(book):
     assert sorted(e["leg_number"] for e in end["events"] if "leg_number" in e) == [1, 2]
     assert end["balance"] == (10002 if results[0] else 10018)
     assert end["exposure"] == end["reserved"] == 0
+
+
+def _moving_plan(book, sign=1):
+    step = book.step
+    step("reserve", side="compra" if sign == 1 else "venda", volume=3)
+    step("accept")
+    step("fill", volume=3)
+    return step("plan_stops", targets=[dict(price=100 + sign * p, percent=50, stop=100 - sign * s)
+                                       for p, s in [(4, 7), (8, 2)]])
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_moving_stop_restarts_steps_and_never_loosens(book, sign):
+    _moving_plan(book, sign)
+    step = book.step
+    state = step("manage_leg", leg_number=2, breakeven=dict(trigger=3, lock=1),
+                 trailing=dict(trigger=4, distance=2, step=2))
+    cut = (state["seq"], state["digest"], state["risk_day"])
+    step("halt")
+
+    def move(points, protected):
+        result = step("mark", price=100 + sign * points)
+        legs = result["intents"][0]["protection"]["legs"]
+        assert legs[0]["stop"] == 100 - sign * 7
+        assert legs[1]["stop"] == 100 + sign * protected
+        assert legs[1]["stop_net"] == 2 * (protected - 2)
+        assert sim.run(book.path) == result
+        return result
+
+    move(2, -2)
+    locked = move(3, 1)
+    assert locked["events"][-1]["parent_request"] == locked["events"][-2]["command"]["request_id"]
+    assert locked["events"][-1]["state"] == "STOP_AJUSTADO"
+    paid = move(4, 2)
+    assert paid["exposure"] == 24 and paid["deals"][-1]["volume"] == 1
+    move(5, 2)
+    move(6, 4)
+    move(5, 4)
+    end = step("mark", price=100 + sign * 3)
+    assert end["events"][-1]["trigger"] == "stop 2"
+    assert [d["volume"] for d in end["deals"]] == [3, 1, 2]
+    assert end["balance"] == 10004 and end["exposure"] == 0 and end["halted"]
+    assert end["performance"]["summary"]["net"] == end["calendar"]["days"][0]["net"] == 4
+    assert sim.run(book.path, cut=cut) == state
+
+
+def test_moving_stop_refuses_bad_rules_backdating_and_replacement(book):
+    _moving_plan(book)
+    step = book.step
+    state = step("mark", price=101)
+    for be, trail in [(None, None), (dict(trigger=1, lock=0), None), (dict(trigger=3, lock=3), None),
+                      (dict(trigger=3, lock=-1), None), (dict(trigger=True, lock=0), None),
+                      (dict(trigger=8, lock=0), None), (dict(trigger=4, lock=0, extra=1), None),
+                      (None, dict(trigger=4, distance=0, step=1)), (None, dict(trigger=4, distance=1, step=0)),
+                      (None, dict(trigger=4, distance=2, step=True)), (None, [])]:
+        with pytest.raises(sim.SimulationError):
+            step("manage_leg", leg_number=2, breakeven=be, trailing=trail)
+    assert sim.run(book.path) == state
+    step("manage_leg", leg_number=2, breakeven=dict(trigger=3, lock=0), trailing=None)
+    active = step("mark", price=103)
+    with pytest.raises(sim.SimulationError, match="gestão"):
+        step("manage_leg", leg_number=2, breakeven=None, trailing=dict(trigger=4, distance=1, step=1))
+    with pytest.raises(sim.SimulationError, match="gestão"):
+        step("plan_exits", targets=[dict(price=110, percent=100)], stop=90)
+    assert sim.run(book.path) == active
+    step("mark", price=100)
+    assert sim.run(book.path)["daily_loss"] == 4
+
+
+def test_moving_stop_checks_entry_price_after_lost_confirmation(book):
+    _moving_plan(book)
+    step = book.step
+    step("manage_leg", leg_number=1, breakeven=None, trailing=dict(trigger=2, distance=1, step=1))
+    step("mark", price=103)
+    book.uid = str(uuid.uuid4())
+    step("reserve", side="venda", volume=1)
+    step("accept")
+    step("lose_ack", volume=1)
+    with pytest.raises(sim.SimulationError, match="incerta"):
+        step("mark", price=105)
+    result = step("reconcile")
+    assert result["events"][-1]["trigger"] == "stop 1"
+    assert [i["open"] for i in result["intents"]] == [2, 1]
+    assert result["deals"][-1]["price"] == 100 and result["exposure"] == 36
+
+
+def test_moving_stop_adjustment_and_target_roll_back_together(book, monkeypatch):
+    _moving_plan(book)
+    before = book.step("manage_leg", leg_number=2, breakeven=dict(trigger=2, lock=1),
+                       trailing=dict(trigger=4, distance=2, step=1))
+    command = request(before["seq"], "mark", price=106)
+    original = sim._append
+
+    def capture_then_fail(db, events, data, now, **options):
+        original(db, events, data, now, **options)
+        if data["action"] == "exit":
+            assert events[-2]["state"] == "STOP_AJUSTADO"
+            raise RuntimeError("falha após ajuste")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sim, "_append", capture_then_fail)
+        with pytest.raises(RuntimeError, match="após ajuste"):
+            sim.run(book.path, command)
+    assert sim.run(book.path) == before
+    updated = sim.run(book.path, command)
+    assert sim.run(book.path, command) == updated
+    assert [e["state"] for e in updated["events"][-3:]] == ["COTACAO", "STOP_AJUSTADO", "SAIDA_PARCIAL"]
+    assert all(e["parent_request"] == command["request_id"] for e in updated["events"][-2:])
+    internal = updated["events"][-2]["command"]
+    with pytest.raises(sim.SimulationError, match="desconhecida"):
+        sim.run(book.path, internal)
+    assert sim.run(book.path) == updated
+
+
+def test_moving_stop_both_legs_stronger_lock_and_gap_through_targets(book):
+    _moving_plan(book)
+    for number in (1, 2):
+        book.step("manage_leg", leg_number=number, breakeven=dict(trigger=3, lock=2),
+                  trailing=dict(trigger=2, distance=2, step=1))
+    state = book.step("mark", price=103)
+    assert [leg["stop"] for leg in state["intents"][0]["protection"]["legs"]] == [102, 102]
+    assert [e["command"]["change"]["reason"] for e in state["events"][-2:]] == ["breakeven"] * 2
+    end = book.step("mark", price=110)
+    assert end["seq"] == state["seq"] + 3
+    assert end["balance"] == 10024 and end["exposure"] == 0
+
+
+def test_moving_stop_exit_keeps_remaining_envelope_and_exact_cut(book):
+    _moving_plan(book)
+    step = book.step
+    step("manage_leg", leg_number=2, breakeven=dict(trigger=3, lock=1), trailing=None)
+    active = step("mark", price=103)
+    assert active["intents"][0]["protection"]["stop"] == 101
+    state = step("exit_leg", leg_number=2)
+    assert state["intents"][0]["protection"]["stop"] == 93
+    assert state["intents"][0]["protection"]["legs"][0]["remaining"] == 1
+    assert sim.run(book.path, cut=(active["seq"], active["digest"], active["risk_day"])) == active
+    end = step("mark", price=100)
+    assert end["intents"][0]["open"] == 1
