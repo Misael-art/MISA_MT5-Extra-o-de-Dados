@@ -54,6 +54,34 @@ def _digest(value) -> str:
     return hashlib.sha1(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def _browser_ids(record):
+    """Preserva o contrato numérico e acrescenta a grafia exata fora da faixa segura de JS."""
+    if isinstance(record, list):
+        return [_browser_ids(item) for item in record]
+    if not isinstance(record, dict):
+        return record
+    result = dict(record)
+    for key in ("login", "ticket", "position_id", "id", "magic", "order_ticket"):
+        value = record.get(key)
+        if type(value) is int and abs(value) >= 2**53:
+            result[key + "_text"] = str(value)
+    for key in ("deals", "magics", "magic", "revised_deals", "divergent_tickets"):
+        values = record.get(key)
+        if isinstance(values, list) and any(type(v) is int and abs(v) >= 2**53 for v in values):
+            result[key + "_text"] = [str(v) for v in values]
+    if record.get("field") in ("magic", "order_ticket", "position_id"):
+        for key in ("current", "observed"):
+            value = record.get(key)
+            if type(value) is int and abs(value) >= 2**53:
+                result[key + "_text"] = str(value)
+    for key in ("account", "accounts", "fact_revisions", "pending_items", "revision", "revisions", "fields",
+                "history", "impact", "operations", "incomplete", "open", "ranking", "last_attempt", "items",
+                "curves_by_magic", "filters"):
+        if key in record:
+            result[key] = _browser_ids(record[key])
+    return result
+
+
 def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     app = FastAPI(title="MT5 Plus", version="0.1.0", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     hub = Hub()
@@ -232,7 +260,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         db = ctx.db
         if db is None:
             return {"available": False, "message": ctx.db_error, "accounts": []}
-        return {"available": True, "accounts": account_facts.accounts(db.engine)}
+        return _browser_ids({"available": True, "accounts": account_facts.accounts(db.engine)})
 
     @app.post("/api/facts/sync")
     async def facts_sync(request: Request):
@@ -285,7 +313,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return {"available": False, "state": "historico_ausente", "account": {"login": login, "server": server},
                     "error": "Esta conta ainda não tem uma leitura confirmada de ordens históricas. Sincronize com "
                              "o terminal da conta conectado."}
-        return {"available": True, "account": {"login": login, "server": server}, **history}
+        return _browser_ids({"available": True, "account": {"login": login, "server": server}, **history})
 
     @app.get("/api/facts/revisions")
     def fact_revisions(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
@@ -295,10 +323,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if "error" in resolved:
             return resolved
         login, server = resolved["account"]
-        return {"account": {"login": login, "server": server},
-                "summary": account_facts.revision_summary(ctx.db.engine, login, server, limit=0),
-                "revisions": account_facts.list_revisions(ctx.db.engine, login, server, state=state or None,
-                                                          limit=limit)}
+        return _browser_ids({
+            "account": {"login": login, "server": server},
+            "summary": account_facts.revision_summary(ctx.db.engine, login, server, limit=0),
+            "revisions": account_facts.list_revisions(ctx.db.engine, login, server, state=state or None, limit=limit),
+        })
 
     @app.post("/api/facts/revisions/{revision_id}/resolve")
     async def fact_revision_resolve(revision_id: int, request: Request):
@@ -311,6 +340,9 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return JSONResponse({"state": "parametro_invalido", "message": "Corpo JSON com login, server, decision, "
                                                                           "reason e expected_version."}, status_code=422)
         login, server = body.get("login"), body.get("server")
+        if (isinstance(login, str) and 1 <= len(login) <= 19 and login.isascii()
+                and login.isdecimal() and not login.startswith("0")):
+            login = int(login)
         if (isinstance(login, bool) or not isinstance(login, int) or not 0 < login <= 2**63 - 1
                 or not isinstance(server, str) or not server.strip() or len(server) > 128):
             return JSONResponse({"state": "conta_invalida", "message": "Informe juntos o login e o servidor da conta."},
@@ -326,7 +358,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         message = (f"Revisão {revision['id']} do deal {revision['ticket']} ({login}@{server}): "
                    f"{body['decision']} → {revision['state']}.")
         ctx.events.add("fatos da conta", message, "INFO")
-        return {"ok": True, "revision": revision, "message": message}
+        return _browser_ids({"ok": True, "revision": revision, "message": message})
 
     @app.get("/api/facts/revisions/{revision_id}")
     def fact_revision_preview(revision_id: int, login: int = Query(..., gt=0, le=2**63 - 1),
@@ -336,7 +368,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if ctx.db is None:
             return JSONResponse({"state": "falha", "message": ctx.db_error or "Base indisponível."}, status_code=503)
         try:
-            return account_facts.preview_revision(ctx.db.engine, revision_id, login, server, decision)
+            return _browser_ids(account_facts.preview_revision(ctx.db.engine, revision_id, login, server, decision))
         except account_facts.RevisionError as error:
             return _revision_error(error)
 
@@ -354,7 +386,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return facts
         from . import performance_view
         try:
-            return performance_view.performance(ctx.config, facts, days, magic, symbol, origin)
+            return _browser_ids(performance_view.performance(ctx.config, facts, days, magic, symbol, origin))
         except studies_mod.StudyError as error:
             return _study_error(error)
 
@@ -364,7 +396,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if "error" in facts:
             return facts
         from . import operate_view
-        return operate_view.day_history(ctx.config, facts)
+        return _browser_ids(operate_view.day_history(ctx.config, facts))
 
     @app.get("/api/calendar")
     def calendar(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
@@ -375,7 +407,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return facts
         from . import calendar_view
         try:
-            return calendar_view.calendar(facts, magic, symbol, origin, grouping)
+            return _browser_ids(calendar_view.calendar(facts, magic, symbol, origin, grouping))
         except studies_mod.StudyError as error:
             return _study_error(error)
 
@@ -389,7 +421,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return facts
         from . import calendar_view
         try:
-            return calendar_view.day(facts, date, magic, symbol, origin, grouping)
+            return _browser_ids(calendar_view.day(facts, date, magic, symbol, origin, grouping))
         except studies_mod.StudyError as error:
             return _study_error(error)
 

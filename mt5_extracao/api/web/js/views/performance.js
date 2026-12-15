@@ -23,7 +23,7 @@ export function accountPicker(onChange) {
   api("/api/facts/accounts").then((data) => {
     const items = data.accounts || [];
     clear(select, h("option", { value: "" }, "Conta conectada ou única conta gravada"),
-      items.map((a) => h("option", { value: `${a.login}|${a.server}` }, `${a.login} · ${a.server} (${a.deals} deals gravados)`)));
+      items.map((a) => h("option", { value: JSON.stringify([a.login_text ?? a.login, a.server]) }, `${a.login_text ?? a.login} · ${a.server} (${a.deals} deals gravados)`)));
   }).catch(() => {});
   return select;
 }
@@ -47,7 +47,7 @@ const FIELD_LABELS = { profit: "Lucro bruto", commission: "Comissão", fee: "Tax
 const fieldNumber = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 20, useGrouping: false });
 const fieldValue = (v) => v == null ? "ausente" : typeof v === "number" ? fieldNumber.format(v)
   : typeof v === "object" ? JSON.stringify(v) : String(v);
-const fieldsText = (fields) => fields.map((f) => `${FIELD_LABELS[f.field] || f.field}: ${fieldValue(f.current)} → ${fieldValue(f.observed)}`).join(" · ");
+const fieldsText = (fields) => fields.map((f) => `${FIELD_LABELS[f.field] || f.field}: ${fieldValue(f.current_text ?? f.current)} → ${fieldValue(f.observed_text ?? f.observed)}`).join(" · ");
 
 function impactText(label, { current, proposed }) {
   const value = (part, key) => part?.[key] == null ? "indisponível" : fmt.num(part[key]);
@@ -67,8 +67,8 @@ function decisionDialog(revision, decision) {
     const alreadyCurrent = decision === "aplicar" && !revision.fields.length;
     const ok = h("button", { class: "primary", value: "ok", disabled: true, onclick: () => dialog.close("ok") }, DECISION_LABELS[decision]);
     reason.addEventListener("input", () => { ok.disabled = alreadyCurrent || reason.value.trim().length < 3; });
-    const dialog = h("dialog", { "aria-label": `${DECISION_LABELS[decision]} na revisão ${revision.id}` },
-      h("p", {}, `Conta ${revision.login} · ${revision.server} · deal ${revision.ticket}`),
+    const dialog = h("dialog", { "aria-label": `${DECISION_LABELS[decision]} na revisão ${revision.id_text ?? revision.id}` },
+      h("p", {}, `Conta ${revision.login_text ?? revision.login} · ${revision.server} · deal ${revision.ticket_text ?? revision.ticket}`),
       h("p", {}, `Origem ${revision.source} · recebida ${fmt.dateTime(revision.received_at)} UTC`),
       revision.sync_observed_at ? h("p", {}, `Leitura do terminal em ${fmt.dateTime(revision.sync_observed_at)} UTC`) : null,
       revision.fields.length ? h("ul", {}, revision.fields.map((field) => h("li", {}, fieldsText([field]))))
@@ -76,7 +76,7 @@ function decisionDialog(revision, decision) {
           : "A observação coincide com o valor vigente."),
       h("p", { class: "hint" }, "Estimativa do vigente para a proposta aplicada. Os totais afetados por pendências continuam suspensos."),
       impactText("Deal", revision.deal_impact),
-      revision.impact.map((impact) => impactText(`Posição ${impact.position_id}`, impact)),
+      revision.impact.map((impact) => impactText(`Posição ${impact.position_id_text ?? impact.position_id}`, impact)),
       h("p", { class: "hint" }, decision === "aplicar" ? "O valor observado passa a valer em todas as projeções; o fato original continua guardado."
         : decision === "rejeitar" ? "O valor vigente continua valendo; a observação fica no histórico." : "A revisão volta a pendente e a operação sai dos totais até nova decisão."),
       h("label", { class: "revision-reason" }, "Motivo (obrigatório)", reason),
@@ -96,15 +96,15 @@ export function revisionsSection(revs, account, after) {
     if (deciding) return;
     deciding = true;
     button.disabled = true;
-    const path = `/api/facts/revisions/${revision.id}`;
+    const path = `/api/facts/revisions/${revision.id_text ?? revision.id}`;
     try {
-      const params = new URLSearchParams({ login: account.login, server: account.server, decision });
+      const params = new URLSearchParams({ login: account.login_text ?? account.login, server: account.server, decision });
       const preview = await api(`${path}?${params}`);
       if (!section.isConnected) return;
       const reason = await decisionDialog(preview, decision);
       if (reason === null || !section.isConnected) return;
       const result = await api(`${path}/resolve`, { method: "POST", body: {
-        login: account.login, server: account.server, decision, reason, expected_version: preview.version,
+        login: account.login_text ?? account.login, server: account.server, decision, reason, expected_version: preview.version,
       } });
       toast(result.message);
       if (section.isConnected) after?.();
@@ -119,7 +119,7 @@ export function revisionsSection(revs, account, after) {
   const actions = (r) => h("span", { class: "toolbar" }, (r.state === "pendente" ? ["aplicar", "rejeitar"] : ["aplicada", "rejeitada", "substituida"].includes(r.state) ? ["reabrir"] : [])
     .map((d) => h("button", { onclick: (event) => decide(r, d, event.currentTarget) }, DECISION_LABELS[d])));
   const columns = (withActions) => [
-    { label: "Deal", value: (r) => String(r.ticket) }, { label: "Posição", value: (r) => String(r.position_id ?? "—") },
+    { label: "Deal", value: (r) => String(r.ticket_text ?? r.ticket) }, { label: "Posição", value: (r) => String(r.position_id_text ?? r.position_id ?? "—") },
     { label: "Tipo", value: (r) => r.kind }, { label: "Estado", value: (r) => REVISION_STATES[r.state] || r.state },
     { label: "Comparação da proposta", wrap: true, value: (r) => {
       const decided = r.state !== "pendente" && r.history.findLast((entry) => entry.fields);
@@ -130,7 +130,7 @@ export function revisionsSection(revs, account, after) {
     { label: "Decisões", wrap: true, value: (r) => r.history.map((x) => `${fmt.dateTime(x.at)} ${x.decision} (${x.actor}): ${x.reason}`).join(" · ") || "—" },
     ...(withActions ? [{ label: "Decidir", value: actions }] : [])];
   async function loadHistory() {
-    const params = new URLSearchParams({ login: account.login, server: account.server });
+    const params = new URLSearchParams({ login: account.login_text ?? account.login, server: account.server });
     try {
       const data = await api(`/api/facts/revisions?${params}`);
       clear(historyBox, table(columns(true), data.revisions, { maxHeight: "22rem" }));
@@ -177,7 +177,7 @@ export const duration = (s) => {
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
   return d ? `${d}d ${hh}h${String(mm).padStart(2, "0")}` : hh ? `${hh}h${String(mm).padStart(2, "0")}` : mm ? `${mm}min${ss ? ` ${ss}s` : ""}` : `${ss}s`;
 };
-export const magicLabel = (m) => (m === 0 ? "Manual (magic 0)" : `Magic ${m}`);
+export const magicLabel = (m) => (String(m) === "0" ? "Manual (magic 0)" : `Magic ${m}`);
 
 // Multisseleção num menu: marcar, "Todos" (= sem filtro) e "Limpar".
 export function multiPicker(label, onChange) {
@@ -228,7 +228,7 @@ function orderHistoryTab(root) {
   async function load(cursor = "") {
     const mine = ++seq;
     const params = new URLSearchParams({ limit: 250 });
-    if (account) { const [login, server] = account.split("|"); params.set("login", login); params.set("server", server); }
+    if (account) { const [login, server] = JSON.parse(account); params.set("login", login); params.set("server", server); }
     if (cursor) params.set("cursor", cursor);
     if (!cursor) { items = []; clear(body, h("p", { class: "muted" }, "Carregando…")); }
     let data;
@@ -242,11 +242,11 @@ function orderHistoryTab(root) {
       parcial: "Leitura parcial de ordens históricas. A cobertura anterior foi preservada.",
       indisponivel: "Leitura de ordens históricas indisponível. A cobertura anterior foi preservada.",
       falha: "Falha na leitura de ordens históricas. A cobertura anterior foi preservada.",
-      divergente: `Leitura divergente de ordens históricas. Tickets ${attempt.divergent_tickets.join(", ")}. Os registros anteriores foram preservados.`,
+      divergente: `Leitura divergente de ordens históricas. Tickets ${(attempt.divergent_tickets_text ?? attempt.divergent_tickets).join(", ")}. Os registros anteriores foram preservados.`,
     };
     const formatInitial = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 12 });
     clear(body,
-      h("p", { class: "hint" }, `Conta ${data.account.login} · ${data.account.server}. Mostrando ${fmt.int(items.length)} de ${fmt.int(data.total)} gravada(s).`),
+      h("p", { class: "hint" }, `Conta ${data.account.login_text ?? data.account.login} · ${data.account.server}. Mostrando ${fmt.int(items.length)} de ${fmt.int(data.total)} gravada(s).`),
       notices[data.state] ? h("p", { class: "notice warn", role: "status" },
         `${notices[data.state]} Tentativa de ${fmt.dateTime(attempt.observed_at_utc)} UTC.`) : null,
       data.recovered ? h("p", { class: "notice", role: "status" }, "Leitura de ordens históricas recuperada.") : null,
@@ -305,7 +305,7 @@ function accountTab(root, { store }) {
   async function load() {
     const mine = ++seq;
     const params = new URLSearchParams({ days: store.period });
-    if (account) { const [login, server] = account.split("|"); params.set("login", login); params.set("server", server); }
+    if (account) { const [login, server] = JSON.parse(account); params.set("login", login); params.set("server", server); }
     if (origin) params.set("origin", origin);
     if (magics.values().length) params.set("magic", magics.values().join(","));
     if (symbols.values().length) params.set("symbol", symbols.values().join(","));
@@ -317,7 +317,7 @@ function accountTab(root, { store }) {
       clear(body, h("div", { class: "notice" }, data.error, " ", store.terminal && store.terminal.state === "conectado" ? "Use “Sincronizar histórico da conta”." : ""));
       return;
     }
-    magics.set(data.magics.map((m) => [String(m), magicLabel(m)]));
+    magics.set((data.magics_text ?? data.magics).map((m) => [String(m), magicLabel(m)]));
     symbols.set(data.symbols.map((s) => [s, s]));
     draw(data);
   }
@@ -327,10 +327,10 @@ function accountTab(root, { store }) {
     const s = data.summary;
     const c = data.cards;
     const pfStatus = PF_STATUS[s.profit_factor_status] ?? s.profit_factor_status;
-    const filters = [data.filters.origin ? `origem ${data.filters.origin}` : null, data.filters.magic.length ? `magics ${data.filters.magic.join(", ")}` : null,
+    const filters = [data.filters.origin ? `origem ${data.filters.origin}` : null, data.filters.magic.length ? `magics ${(data.filters.magic_text ?? data.filters.magic).join(", ")}` : null,
       data.filters.symbol.length ? `ativos ${data.filters.symbol.join(", ")}` : null, data.filters.days ? `últimos ${data.filters.days} dias` : "todo o histórico"].filter(Boolean).join(" · ");
     const seal = h("div", { class: "seal" },
-      h("span", {}, `Conta ${data.account.login} · ${data.account.server}`), h("span", {}, `${data.deals} deals`), h("span", {}, `${s.n} operações fechadas`),
+      h("span", {}, `Conta ${data.account.login_text ?? data.account.login} · ${data.account.server}`), h("span", {}, `${data.deals} deals`), h("span", {}, `${s.n} operações fechadas`),
       h("span", {}, `recorte: ${filters}`), h("span", {}, "custos incluídos (comissão, taxa, swap)"), h("span", {}, `métricas v${s.metric_version ?? "?"}`),
       s.small_sample ? h("span", { class: "warn" }, `amostra insuficiente (< ${s.min_trades})`) : null,
       data.reversals ? h("span", { class: "warn" }, `${data.reversals} reversão(ões) completa(s) em netting: uma operação com duas pernas`) : null,
@@ -356,7 +356,7 @@ function accountTab(root, { store }) {
     const primaryCurve = primaryChartButton("Resultado acumulado", () => markPrimary("acumulado", true));
     const primaryDaily = primaryChartButton("Resultado diário", () => markPrimary("diario", true));
     const curveFrame = byMagic ? comparisonChart(curveBox,
-      data.curves_by_magic.map((c, i) => ({ label: magicLabel(c.magic), color: COLORS[i % COLORS.length], points: dedupe(c.points) })),
+      data.curves_by_magic.map((c, i) => ({ label: magicLabel(c.magic_text ?? c.magic), color: COLORS[i % COLORS.length], points: dedupe(c.points) })),
       [primaryCurve, curveSwitch], { reference: 0 })
       : resultChartFrame(curveBox, [primaryCurve, curveSwitch]);
     const dailyFrame = resultChartFrame(dailyBox, [primaryDaily]);
@@ -403,10 +403,10 @@ function accountTab(root, { store }) {
       contribution(data.ranking),
       rankingSection(data.ranking),
       data.incomplete_count ? h("section", { class: "card section" }, h("h2", {}, "Incompletas (fora das métricas)"), table([
-        { label: "Posição", value: (r) => String(r.position_id) }, { label: "Ativo", value: (r) => r.symbol },
-        { label: "Magics", value: (r) => r.magics.join(", ") },
+        { label: "Posição", value: (r) => String(r.position_id_text ?? r.position_id) }, { label: "Ativo", value: (r) => r.symbol },
+        { label: "Magics", value: (r) => (r.magics_text ?? r.magics).join(", ") },
         { label: "Motivo", wrap: true, value: (r) => r.reasons.map((x) => x.message).join("; ") },
-        { label: "Deals", value: (r) => r.deals.join(", ") }], data.incomplete)) : null,
+        { label: "Deals", value: (r) => (r.deals_text ?? r.deals).join(", ") }], data.incomplete)) : null,
       revisionsSection(data.fact_revisions, data.account, () => load()),
       operationsSection(data),
       h("div", { class: "grid two section" },
@@ -506,9 +506,9 @@ function accountTab(root, { store }) {
 
   function operationsSection(data) {
     const columns = [
-      { label: "Posição", value: (r) => String(r.position_id) },
+      { label: "Posição", value: (r) => String(r.position_id_text ?? r.position_id) },
       { label: "Ativo", value: (r) => r.symbol }, { label: "Lado", value: (r) => r.side },
-      { label: "Magic", num: true, value: (r) => String(r.magic) },
+      { label: "Magic", num: true, value: (r) => String(r.magic_text ?? r.magic) },
       { label: "Volume", num: true, value: (r) => fmt.num(r.volume), csv: (r) => r.volume },
       { label: "Entrada (servidor)", value: (r) => fmt.serverTime(r.entry_time, true) },
       { label: "Saída (servidor)", value: (r) => (r.exit_time ? fmt.serverTime(r.exit_time, true) : "aberta") },
@@ -516,7 +516,7 @@ function accountTab(root, { store }) {
       { label: "Bruto", num: true, value: (r) => fmt.signed(r.gross), csv: (r) => r.gross },
       { label: "Custos", num: true, value: (r) => fmt.num(r.costs), csv: (r) => r.costs },
       { label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net), csv: (r) => r.net ?? "" },
-      { label: "Deals", value: (r) => r.deals.join(", ") },
+      { label: "Deals", value: (r) => (r.deals_text ?? r.deals).join(", ") },
       { label: "Estado", value: (r) => r.status + (r.partial ? " (saída parcial)" : ""), cls: (r) => (r.status === "incompleta" ? "bad" : r.status === "aberta" ? "warn" : "") },
       { label: "Obs.", wrap: true, value: (r) => [r.reversal ? `reversão (${r.legs} pernas)` : "", ...r.reasons.map((x) => x.message)].filter(Boolean).join("; ") },
     ];

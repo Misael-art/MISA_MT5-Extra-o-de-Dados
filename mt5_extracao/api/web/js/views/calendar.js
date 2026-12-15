@@ -51,7 +51,7 @@ export function render(main) {
 
   const params = () => {
     const p = new URLSearchParams({ grouping });
-    if (account) { const [login, server] = account.split("|"); p.set("login", login); p.set("server", server); }
+    if (account) { const [login, server] = JSON.parse(account); p.set("login", login); p.set("server", server); }
     if (origin) p.set("origin", origin);
     if (magics.values().length) p.set("magic", magics.values().join(","));
     if (symbols.values().length) p.set("symbol", symbols.values().join(","));
@@ -66,7 +66,7 @@ export function render(main) {
     if (mine !== seq) return;
     data = next;
     if (data.error) { dropDay(); clear(body, h("div", { class: "notice" }, data.error)); clear(detail); return; }
-    magics.set(data.magics.map((m) => [String(m), magicLabel(m)]));
+    magics.set((data.magics_text ?? data.magics).map((m) => [String(m), magicLabel(m)]));
     symbols.set(data.symbols.map((s) => [s, s]));
     const last = data.days.length ? data.days[data.days.length - 1].date : new Date().toISOString().slice(0, 10);
     year = year ?? Number(last.slice(0, 4));
@@ -97,7 +97,7 @@ export function render(main) {
         h("button", { "aria-label": "Próximo mês", onclick: () => { month += 1; if (month > 11) { month = 0; year += 1; } draw(); } }, "▶")]
       : [h("strong", {}, `Ano ${year}`)];
     clear(body,
-      h("div", { class: "seal" }, h("span", {}, `Conta ${data.account.login} · ${data.account.server}`), h("span", {}, `dia da ${data.grouping}`), h("span", {}, `recorte: ${scope}`),
+      h("div", { class: "seal" }, h("span", {}, `Conta ${data.account.login_text ?? data.account.login} · ${data.account.server}`), h("span", {}, `dia da ${data.grouping}`), h("span", {}, `recorte: ${scope}`),
         h("span", {}, `relógio: ${data.clock.basis}`), h("span", { class: "warn" }, data.clock.note),
         data.excluded.incompleta ? h("span", { class: "bad" }, `${data.excluded.incompleta} incompleta(s) fora`) : null,
         data.excluded.aberta ? h("span", {}, `${data.excluded.aberta} aberta(s) fora`) : null),
@@ -195,8 +195,8 @@ export function render(main) {
         card("Curva do dia (por operação fechada)", frame.element, h("p", { class: "hint" }, "Acumulado na ordem de saída. A curva de 1 s depende do coletor (F3).")),
         h("div", {}, card("Por robô / magic", table(groupColumns("Robô / magic"), d.by_magic)), h("div", { class: "section" }, card("Por ativo", table(groupColumns("Ativo"), d.by_symbol))))),
       h("div", { class: "section" }, card("Operações do dia", table([
-        { label: "Posição", value: (o) => String(o.position_id) }, { label: "Ativo", value: (o) => o.symbol }, { label: "Lado", value: (o) => o.side },
-        { label: "Magic", num: true, value: (o) => String(o.magic) }, { label: "Entrada (servidor)", value: (o) => fmt.serverTime(o.entry_time, true) },
+        { label: "Posição", value: (o) => String(o.position_id_text ?? o.position_id) }, { label: "Ativo", value: (o) => o.symbol }, { label: "Lado", value: (o) => o.side },
+        { label: "Magic", num: true, value: (o) => String(o.magic_text ?? o.magic) }, { label: "Entrada (servidor)", value: (o) => fmt.serverTime(o.entry_time, true) },
         { label: "Saída (servidor)", value: (o) => fmt.serverTime(o.exit_time, true) }, { label: "Duração", value: (o) => duration(o.duration_s) },
         { label: "Bruto", num: true, value: (o) => fmt.signed(o.gross) }, { label: "Custos", num: true, value: (o) => fmt.num(o.costs) },
         { label: "Líquido", num: true, value: (o) => fmt.signed(o.net), cls: (o) => fmt.signClass(o.net) }], d.operations, { maxHeight: "360px" })))));

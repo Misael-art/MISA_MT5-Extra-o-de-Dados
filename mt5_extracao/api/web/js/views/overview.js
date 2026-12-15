@@ -29,7 +29,7 @@ export function orderColumns() {
     { label: "Preço", num: true, value: (r) => fmt.num(r.price_open, 5) },
     { label: "SL", num: true, value: (r) => (r.sl ? fmt.num(r.sl, 5) : "—") },
     { label: "TP", num: true, value: (r) => (r.tp ? fmt.num(r.tp, 5) : "—") },
-    { label: "Magic", num: true, value: (r) => String(r.magic ?? "—") },
+    { label: "Magic", num: true, value: (r) => String(r.magic_text ?? r.magic ?? "—") },
     { label: "Criada (servidor)", value: (r) => fmt.serverTime(r.time_setup) },
   ];
 }
@@ -112,7 +112,7 @@ export function render(main, { store }) {
       metric("Patrimônio", fmt.money(a.equity, a.currency), "Leitura do terminal (account_info)."),
       metric("Resultado flutuante", fmt.signed(a.profit), a.currency, fmt.signClass(a.profit)),
       metric("Margem livre", fmt.money(a.margin_free, a.currency), a.margin_level ? `Nível de margem ${fmt.num(a.margin_level, 0)}%` : ""),
-      metric("Conta", `${a.login}`, `${a.server} · ${a.trade_mode} · ${a.margin_mode}`));
+      metric("Conta", `${a.login_text ?? a.login}`, `${a.server} · ${a.trade_mode} · ${a.margin_mode}`));
   };
   renderTerminal(store.terminal);
   const offStore = store.on((s) => renderTerminal(s.terminal));

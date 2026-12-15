@@ -74,7 +74,7 @@ function renderTopbar() {
     h("span", { class: "chip", title: t ? t.message : "" }, h("span", { class: `dot ${dotClass}`, "aria-hidden": "true" }),
       h("strong", {}, "Instância principal"), stateText, modeBadge),
     account ? h("span", { class: "chip", title: "Conta lida do terminal" },
-      h("strong", {}, `${account.login}`), `${account.server || ""} · ${account.currency || ""} · ${account.margin_mode || ""}`) : null,
+      h("strong", {}, `${account.login_text ?? account.login}`), `${account.server || ""} · ${account.currency || ""} · ${account.margin_mode || ""}`) : null,
     h("label", { class: "chip" }, "Período", period),
     h("span", { class: "chip", title: "Paleta de comandos (PLUS-7) — em breve" }, "Ctrl+K", h("span", { class: "badge soon" }, "em breve")),
     h("span", { class: "chip", title: "Coletor residente por instância (MP-COL) chega na F3; hoje a leitura acontece com a janela aberta." },
