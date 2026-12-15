@@ -81,3 +81,25 @@ def test_unknown_visual_primitive_fails():
     aliases = _aliases()
     aliases["methods"][0]["visual"] = ["desenho_livre"]
     assert any("primitiva visual desconhecida" in p for p in manifest.check(_registries(), aliases))
+
+
+def test_bounds_disagree_when_zero_only_allowed_by_one_registry():
+    registries = _registries()
+    original = registries["composition_modules"]["keys"]["entry.limit"]["params"][0]
+    registries["operational_methods"]["keys"]["limit"]["params"] = [dict(original, exclusive_minimum=False)]
+    assert any("distance_points diverge" in p for p in manifest.check(registries, _aliases()))
+
+
+def test_method_help_dependencies_and_conflicts_come_from_registries():
+    registries, aliases = _registries(), _aliases()
+    aliases["methods"][0].update(requires=["source"], conflicts=["target"])
+    for name in ("source", "target"):
+        aliases["methods"].append(dict(key=name, label=name, family="entrada", aliases={}, **{"class": "estatico"}))
+    registries["composition_modules"]["keys"]["entry.limit"]["help"] = "Exemplo"
+    assert manifest.check(registries, aliases) == []
+    row = manifest.build(registries, aliases)["entries"][0]
+    assert row["requires"] == ["source"] and row["conflicts"] == ["target"] and row["help"] == "Exemplo"
+    aliases["methods"][0]["conflicts"] = ["source", "ghost"]
+    problems = manifest.check(registries, aliases)
+    assert any("exige e conflita" in p for p in problems)
+    assert any("ghost" in p for p in problems)

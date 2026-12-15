@@ -170,7 +170,7 @@ def build(registries: dict | None = None, aliases: dict | None = None) -> dict:
     aliases = load_aliases() if aliases is None else aliases
     entries, mapped = [], set()
     for row in aliases["methods"]:
-        implementations, params = [], {}
+        implementations, params, notes = [], {}, []
         for registry_name, registry_key in row["aliases"].items():
             source = registries.get(registry_name, {"keys": {}})
             data = source["keys"].get(registry_key)
@@ -178,6 +178,8 @@ def build(registries: dict | None = None, aliases: dict | None = None) -> dict:
             if data is None:
                 continue
             implementations.append({"registry": registry_name, "key": registry_key, "kind": data["implementation"]})
+            if data.get("help"):
+                notes.append(data["help"])
             for param in data.get("params", []):
                 params.setdefault(param["name"], {**param, "sources": []})["sources"].append(registry_name)
         study_only = bool(row.get("study_only")) or any(
@@ -189,7 +191,8 @@ def build(registries: dict | None = None, aliases: dict | None = None) -> dict:
             "method_version": aliases["version"], "aliases": row["aliases"], "implementations": implementations,
             "params": list(params.values()), "stage": stage, "stage_reason": reason, "study_only": study_only,
             "related": row.get("related", []), "visual": row.get("visual", []), "evidence": row.get("evidence", ""),
-            "specialized_component": row.get("specialized_component"), "requires": [], "conflicts": [],
+            "specialized_component": row.get("specialized_component"), "help": " ".join(notes),
+            "requires": row.get("requires", []), "conflicts": row.get("conflicts", []),
             "installed": bool(implementations)})
 
     blocks = aliases.get("indicator_blocks", {})
@@ -202,7 +205,7 @@ def build(registries: dict | None = None, aliases: dict | None = None) -> dict:
             "implementations": implementations, "params": data["params"], "stage": stage, "stage_reason": reason,
             "study_only": False, "related": [], "visual": ["curva_derivada"], "evidence": data["availability_rule"],
             "specialized_component": None, "requires": [], "conflicts": [], "installed": True,
-            "blocked": blocks.get(key), "unit": data["unit"], "group": data["slot"]})
+            "warmup": data.get("warmup"), "blocked": blocks.get(key), "unit": data["unit"], "group": data["slot"]})
 
     for key, data in registries.get("strategies", {"keys": {}})["keys"].items():
         implementations = []
@@ -257,6 +260,14 @@ def check(registries: dict | None = None, aliases: dict | None = None) -> list:
             if related not in seen_keys:
                 problems.append(f"{row['key']}: relacionado inexistente {related!r}")
     data = build(registries, aliases)
+    valid_keys = {entry["key"] for entry in data["entries"]}
+    for entry in data["entries"]:
+        for relation in ("requires", "conflicts"):
+            for other in entry[relation]:
+                if other not in valid_keys or other == entry["key"]:
+                    problems.append(f"{entry['key']}: {relation} inválido {other!r}")
+        for other in set(entry["requires"]).intersection(entry["conflicts"]):
+            problems.append(f"{entry['key']}: exige e conflita com {other!r}")
     for orphan in data["unmapped"]:
         problems.append(f"chave sem linha na tabela de correspondência: {orphan}")
     for entry in data["entries"]:
@@ -267,7 +278,7 @@ def check(registries: dict | None = None, aliases: dict | None = None) -> list:
                 by_name.setdefault(param["name"], []).append((registry_name, param))
         for name, declared in by_name.items():
             typed = [(reg, p) for reg, p in declared if p["unit"] is not None]
-            kinds = {(p["kind"], p["unit"], p["minimum"], p["maximum"]) for _, p in typed}
+            kinds = {(p["kind"], p["unit"], p["minimum"], p["maximum"], p["exclusive_minimum"]) for _, p in typed}
             if len(kinds) > 1:
                 problems.append(f"{entry['key']}: parâmetro {name} diverge entre registros: "
                                 + "; ".join(f"{reg}={p['kind']}/{p['unit']}" for reg, p in typed))
