@@ -12,6 +12,7 @@ const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
 const eventScope = e => ["halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  PRESET_SALVO: "Preset de saídas salvo",
   CARTEIRA_CRIADA: "Carteira criada", CARTEIRA_ARQUIVADA: "Carteira arquivada",
   GESTAO_ATIVA: "Gestão de stop ativa", STOP_AJUSTADO: "Stop ajustado",
   REGRAS_DEFINIDAS: "Regras atualizadas",
@@ -101,6 +102,70 @@ const describeLeg = leg => `Alvo ${leg.number} · preço ${leg.price} · volume 
 function estimateText(estimate) {
   return `Líquido estimado para ${estimate.volume} · nos stops ${fmt.signed(estimate.at_stops)} · nos alvos ${fmt.signed(estimate.at_targets)}. ` +
     `Inclui comissão de ${fmt.num(estimate.fees)}. Risco mantido ${fmt.num(estimate.risk)}. A cotação pode ultrapassar os níveis.`;
+}
+
+function presetControls(data, item, wallet, act) {
+  const scope = walletScope(wallet);
+  const saves = data.events.filter(e => e.command.scope === scope && e.command.action === "save_exit_preset");
+  const source = data.events.findLast(e => e.command.intent_id === item.intent_id &&
+    ["plan_exits", "plan_stops", "apply_exit_preset"].includes(e.command.action));
+  const canSave = source && source.command.action !== "apply_exit_preset";
+  const versions = saves.filter(e => data.events[e.command.source_seq - 1].intent.side === item.side).reverse();
+  if (!canSave && !versions.length) return null;
+  const name = h("input", { required: true, maxlength: 48, "aria-label": "Nome do preset de saídas" });
+  const save = h("form", { class: "toolbar", onsubmit: async event => {
+    event.preventDefault();
+    const value = name.value.trim();
+    const prior = saves.findLast(e => e.command.name === value);
+    const revision = (prior?.command.revision ?? 0) + 1;
+    const plan = source.intent.protection;
+    const message = `SIMULAÇÃO · conta 11 · QA · carteira ${wallet}. Salvar ${value} v${revision}. ` +
+      `Posição ${item.position_id} · ${item.side} · plano original da revisão ${source.seq}. ` +
+      (plan.legs[0].stop == null ? `Stop ${plan.stop}. ` : "") +
+      plan.legs.map(describeLeg).join(". ") + ". Somente preços e percentuais. A posição não será alterada.";
+    if (await confirmDialog(message) && name.isConnected && name.value.trim() === value) {
+      act("save_exit_preset", item.intent_id, { name: value, revision, source_seq: source.seq });
+    }
+  } }, h("label", {}, "Nome do preset de saídas ", name), h("button", { type: "submit" }, "Salvar como revisão"));
+  const output = h("div", { role: "status" });
+  let generation = 0;
+  const select = h("select", { "aria-label": "Revisão do preset de saídas", onchange: () => {
+    ++generation;
+    clear(output);
+  } }, versions.map(e => h("option", { value: e.seq }, `${e.command.name} v${e.command.revision} · plano ${e.command.source_seq}`)));
+  const preview = h("button", { type: "button", onclick: async () => {
+    const current = ++generation;
+    const { name, revision } = versions.find(e => e.seq === Number(select.value)).command;
+    const action = "apply_exit_preset";
+    const body = { scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
+      action, intent_id: item.intent_id, name, revision };
+    clear(output, "Conferindo…");
+    try {
+      const plan = await api(endpoint + "/partials/preview", { method: "POST", body });
+      if (generation !== current || !output.isConnected) return;
+      const title = `${name} v${revision} · plano ${plan.preset.source_seq}`;
+      const stop = plan.legs[0].stop == null ? `Stop ${plan.stop}` : "Stops individuais";
+      const apply = h("button", { type: "button", onclick: async () => {
+        apply.disabled = true;
+        const ok = await confirmDialog(`SIMULAÇÃO · conta 11 · QA · carteira ${wallet} · revisão ${data.seq}. ` +
+          `Aplicar ${title} à posição ${item.position_id} · ${item.side} · volume ${item.open}. ${stop}. ` +
+          plan.legs.map(describeLeg).join(". ") + ". " + estimateText(plan.estimate) +
+          (item.protection ? " Substitui a proteção atual." : ""));
+        if (generation !== current || !apply.isConnected) return;
+        if (ok) act(action, item.intent_id, { name, revision });
+        else apply.disabled = false;
+      } }, "Aplicar revisão simulada");
+      clear(output, h("strong", {}, title), planChart("Prévia da revisão salva", data, item, plan),
+        h("p", {}, stop + ". " + estimateText(plan.estimate)),
+        h("ul", {}, plan.legs.map(leg => h("li", {}, describeLeg(leg)))), apply);
+    } catch (error) {
+      if (generation === current) clear(output, errorBox(error));
+    }
+  } }, "Conferir preset de saídas");
+  return h("details", {}, h("summary", {}, "Presets de saídas da carteira"),
+    canSave && h("p", { class: "hint" }, `Plano original da revisão ${source.seq}. Use o mesmo nome para criar outra revisão. Ajustes de stop, gestão móvel e volumes executados ficam fora do preset.`),
+    canSave && save,
+    versions.length > 0 && h("div", { class: "toolbar" }, select, preview), output);
 }
 
 function partialForm(data, item, wallet, act) {
@@ -262,6 +327,8 @@ function trace(data, ids) {
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
       e.trigger ? `Saída por ${e.trigger}` :
       e.command.action === "wallet_create" ? `Identificação · ${e.command.code} · ${e.command.name} · magic ${e.command.magic}` :
+      e.command.action === "save_exit_preset" ? `Salvar ${e.command.name} v${e.command.revision} · plano ${e.command.source_seq}` :
+      e.command.action === "apply_exit_preset" ? `Aplicar ${e.command.name} v${e.command.revision} · plano ${e.intent.protection.preset.source_seq}` :
       e.command.action === "wallet_archive" ? "Arquivamento da carteira" :
       e.command.action === "manage_leg" ? `Gestão ativada na saída ${e.leg_number}` :
       e.command.action === "tighten_stop" ? `Saída ${e.leg_number} · ${e.command.change.reason} · stop ${e.command.change.previous} → ${e.command.change.stop}` :
@@ -270,8 +337,8 @@ function trace(data, ids) {
       e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
     col("Stop / alvo", e => {
       if (e.command.action === "manage_leg") return rulesLabel(e.command);
-      if (["plan_stops", "plan_exits"].includes(e.command.action)) {
-        return h("div", {}, e.command.action === "plan_exits" && h("strong", {}, `Stop ${e.command.stop}`),
+      if (["plan_stops", "plan_exits", "apply_exit_preset"].includes(e.command.action)) {
+        return h("div", {}, e.intent.protection.legs[0].stop == null && h("strong", {}, `Stop ${e.intent.protection.stop}`),
           e.intent.protection.legs.map(leg => h("div", {}, describeLeg(leg))));
       }
       return e.command.stop != null ? `${e.command.stop} / ${e.command.target}` : null;
@@ -301,7 +368,7 @@ function dossierLog(data) {
         .map(e => e.parent_request));
       rows = rows.filter(e => e.intent?.intent_id === chosen || (!e.intent && parents.has(e.command.request_id)));
     }
-    const plans = rows.filter(e => ["plan_exits", "plan_stops"].includes(e.command.action)
+    const plans = rows.filter(e => ["plan_exits", "plan_stops", "apply_exit_preset"].includes(e.command.action)
       && e.intent?.protection?.estimate);
     clear(events, plans.length ? h("section", { "aria-label": "Estimativas dos planos confirmados" },
       h("h3", {}, "Prévia ao confirmar cada plano"),
@@ -774,7 +841,7 @@ export function simulationPanel(root, interactive = false) {
         if (low >= data.min_price && high <= data.max_price) {
           if (i.protection?.legs?.some(leg => leg.management && leg.remaining)) {
             controls.push(h("p", { class: "hint" }, "Plano protegido até encerrar as saídas com gestão ativa."));
-          } else controls.push(partialForm(data, i, wallet, act));
+          } else controls.push(partialForm(data, i, wallet, act), presetControls(data, i, wallet, act));
           if (!i.protection?.legs) {
             const lower = number(Math.min(low, data.entry - 5), data.min_price, low);
             const upper = number(Math.max(high, data.entry + 5), high, data.max_price);
@@ -800,6 +867,7 @@ export function simulationPanel(root, interactive = false) {
           : i.protection
             ? `Stop ${i.protection.stop} · alvo ${i.protection.target} · volume protegido ${i.open}`
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
+        i.open > 0 && i.protection?.preset && h("p", {}, `Preset aplicado · ${i.protection.preset.name} v${i.protection.preset.revision} · plano ${i.protection.preset.source_seq}`),
         !uncertain && i.open > 0 && i.protection?.legs && planChart(`Níveis da posição ${i.position_id}`, data, i, i.protection),
         i.open > 0 && i.protection?.legs && h("ul", {}, i.protection.legs.map(leg =>
           h("li", {}, `${describeLeg(leg)} · restante ${leg.remaining}`, " ", legControl(i, leg),

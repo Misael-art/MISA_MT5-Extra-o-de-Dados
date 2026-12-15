@@ -1562,3 +1562,77 @@ def test_wallet_archived_retains_identifier_risk_and_history(book):
     with pytest.raises(sim.SimulationError, match="arquivada"):
         sim.run(book.path, request(6, "wallet_limit", limit=31))
     assert sim.run(book.path) == end
+
+
+def _save_plan(book, side="compra"):
+    sign = 1 if side == "compra" else -1
+    book.step("reserve", side=side, volume=3)
+    book.step("accept")
+    book.step("fill", volume=3)
+    plan = book.step("plan_stops", targets=[dict(price=100 + 4 * sign, stop=100 - 7 * sign, percent=50),
+                                           dict(price=100 + 8 * sign, stop=100 - 2 * sign, percent=50)])
+    command = request(plan["seq"], "save_exit_preset", book.uid, name="Duas saídas", revision=1, source_seq=4)
+    saved = sim.run(book.path, command)
+    assert saved["events"][-1]["state"] == "PRESET_SALVO"
+    assert sim.run(book.path, command) == saved
+    for key in ("intents", "exposure", "reserved", "performance", "deals"):
+        assert saved[key] == plan[key]
+    return saved
+
+
+@pytest.mark.parametrize("side,sign", [("compra", 1), ("venda", -1)])
+def test_plan_preset_history_keeps_the_original_exit_prices_and_allocates_again(book, side, sign):
+    saved = _save_plan(book, side)
+    cut = (saved["seq"], saved["digest"], saved["risk_day"])
+    step = book.step
+    step("plan_exits", stop=100 - 5 * sign, targets=[dict(price=100 + 6 * sign, percent=100)])
+    step("save_exit_preset", name="Duas saídas", revision=2, source_seq=6)
+    assert sim.run(book.path, cut=cut) == saved
+    step("mark", price=100 + 6 * sign)
+    book.uid = str(uuid.uuid4())
+    step("reserve", side=side, volume=4)
+    step("accept")
+    state = step("fill", volume=4)
+    replay = request(state["seq"], "apply_exit_preset", book.uid, name="Duas saídas", revision=1)
+    plan = sim.preview_exits(book.path, replay)
+    assert sim.run(book.path) == state
+    assert [leg["volume"] for leg in plan["legs"]] == [2, 2]
+    assert plan["estimate"] == dict(volume=4, fees=8, risk=48, at_stops=-26, at_targets=16)
+    assert plan["preset"] == dict(name="Duas saídas", revision=1, source_seq=4, saved_seq=5)
+    armed = sim.run(book.path, replay)
+    assert armed["intents"][-1]["protection"] == plan
+    assert sim.run(book.path, replay) == armed
+    step("mark", price=100 + 4 * sign)
+    final = step("mark", price=100 - 2 * sign)
+    assert final["performance"]["summary"]["net"] == final["calendar"]["days"][0]["net"] == 8
+    assert final["balance"] == 10008 and not final["exposure"]
+    assert sim.run(book.path, cut=cut) == saved
+
+
+def test_plan_preset_refuses_stale_forged_and_cross_wallet_requests(book):
+    saved = _save_plan(book)
+    for fields in (dict(name=""), dict(name="Duas saídas "), dict(name="duas saídas"), dict(revision=1),
+                   dict(source_seq=3), dict(source_seq=True), dict(revision=3), dict(source_seq=8),
+                   dict(revision=False), dict(source_seq=5), dict(scope=sim.PORTFOLIOS[1])):
+        data = request(saved["seq"], "save_exit_preset", book.uid, name="Duas saídas", source_seq=4, revision=2)
+        with pytest.raises(sim.SimulationError):
+            sim.run(book.path, {**data, **fields})
+    cmd = request(saved["seq"], "apply_exit_preset", book.uid, name="Duas saídas", revision=1)
+    for fields in (dict(stop=99), dict(revision=2), dict(scope=sim.PORTFOLIOS[1]), dict(name="Outra"),
+                   dict(revision=True), dict(intent_id=str(uuid.uuid4()))):
+        for function in (sim.preview_exits, sim.run):
+            with pytest.raises(sim.SimulationError):
+                function(book.path, {**cmd, **fields})
+    assert sim.run(book.path) == saved
+    book.step("mark", price=105)
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, cmd)
+    with pytest.raises(sim.SimulationError):
+        book.step("apply_exit_preset", name="Duas saídas", revision=1)
+    book.step("mark", price=108)
+    book.uid = str(uuid.uuid4())
+    book.step("reserve", side="venda", volume=2)
+    book.step("accept")
+    book.step("fill", volume=2)
+    with pytest.raises(sim.SimulationError, match="lado"):
+        book.step("apply_exit_preset", name="Duas saídas", revision=1)

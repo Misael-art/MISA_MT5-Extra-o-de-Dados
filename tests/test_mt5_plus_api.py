@@ -1657,3 +1657,34 @@ def test_simulated_stop_management_rejects_other_wallet_and_external_adjustments
                                         scope=PORTFOLIOS[0], price=104)).json()
     assert quoted["events"][-1]["command"]["change"] == dict(stop=100, previous=92, reason="breakeven")
     assert client.get(path).json() == quoted
+
+
+def test_simulation_named_exit_preset_requires_matching_revision_and_wallet(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api.simulation import PORTFOLIOS
+    client, guard = make_client()
+    endpoint = "/api/simulation"
+    preview = endpoint + "/partials/preview"
+    authed(client, guard)
+    uid = str(uuid4())
+
+    def command(seq, action, **params):
+        return dict(request_id=str(uuid4()), scope=PORTFOLIOS[1], expected_seq=seq, action=action,
+                    intent_id=uid, **params)
+
+    for payload in (command(0, "reserve", side="compra", volume=3), command(1, "accept"),
+                    command(2, "fill", volume=3), command(3, "plan_exits", stop=95,
+                    targets=[dict(price=104, percent=50), dict(price=108, percent=50)])):
+        assert client.post(endpoint, json=payload).status_code == 200
+    save = command(4, "save_exit_preset", name="Duas", revision=1, source_seq=4)
+    assert client.post(preview, json=save).status_code == 400
+    saved = client.post(endpoint, json=save).json()
+    assert saved["seq"] == 5
+    use = command(5, "apply_exit_preset", name="Duas", revision=1)
+    for invalid in (dict(revision=2), dict(scope=PORTFOLIOS[0]), dict(expected_seq=4)):
+        assert client.post(preview, json={**use, **invalid}).status_code == 409
+        assert client.post(endpoint, json={**use, **invalid}).status_code == 409
+    proposal = client.post(preview, json=use).json()
+    assert proposal["estimate"]["at_targets"] == 14
+    assert client.get(endpoint).json() == saved
+    assert client.post(endpoint, json=use).json()["intents"][0]["protection"] == proposal
