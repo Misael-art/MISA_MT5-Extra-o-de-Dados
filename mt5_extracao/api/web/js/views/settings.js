@@ -296,12 +296,25 @@ function diagnostico(panel) {
 }
 
 function sobre(panel) {
+  const status = h("p", { role: "status" });
   const stop = h("button", { onclick: async () => {
-    try { const r = await confirmedPost("/api/shutdown"); if (r) { toast("MT5 Plus encerrado. Pode fechar esta aba."); } }
-    catch (error) { toast(error.message, "bad"); }
+    stop.disabled = true;
+    clear(status);
+    let accepted = false;
+    try {
+      const receipt = await confirmedPost("/api/shutdown");
+      if (!receipt) return;
+      accepted = receipt.state === "encerramento_solicitado";
+      clear(status, accepted ? "Encerramento solicitado. As abas desta sessão podem perder a conexão."
+        : "A API não confirmou o pedido de encerramento. Confira a sessão.");
+    } catch (error) {
+      clear(status, error.message);
+    } finally {
+      stop.disabled = accepted;
+    }
   } }, "Encerrar o MT5 Plus");
   clear(panel,
     card("MT5 Plus · prévia sem negociação", h("p", {}, "Centro de controle do MT5X (especificação docs/propostas/MT5_PLUS_ESPECIFICACAO.md). Esta prévia lê o terminal, a base e os registros do projeto; não envia, altera nem cancela ordens e não controla robôs. A sincronização do histórico da conta grava deals na base local."),
       h("p", { class: "muted" }, "Gráficos: TradingView Lightweight Charts™, Copyright (c) 2025 TradingView, Inc. — ", h("a", { href: "https://www.tradingview.com/", target: "_blank", rel: "noopener noreferrer" }, "tradingview.com"), " (Apache-2.0).")),
-    h("div", { class: "section" }, card("Sessão", h("p", { class: "muted" }, "A API fica em 127.0.0.1 com chave por sessão e encerra sozinha depois de um tempo sem janela aberta."), stop)));
+    h("div", { class: "section" }, card("Sessão", h("p", { class: "muted" }, "A API fica em 127.0.0.1 com chave por sessão e encerra sozinha depois de um tempo sem janela aberta."), stop, status)));
 }
