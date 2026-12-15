@@ -2,6 +2,8 @@
 
 ## MT5 Plus · Fila de retomada
 
+**F9 · MP-PAR-04 · App e QA sobre #588.** [Controles e recuperação](docs/PLANO_DE_TRABALHO.md#controles-backtests). Repetir os testes de controle e falha do proprietário do plano em ambiente privado. Conferir em janela real a pausa do H1 sem pausar o M5 e a retomada sem duplicar resultados. Verificar CI, migração aditiva e a instalação antes de usar.
+
 **F9 · LAB-MULTI · App e QA sobre #587.** [Carteiras Ultra](docs/PLANO_DE_TRABALHO.md#livros-ultra). Reabrir o relatório de campanha, conferir as chaves aceitas e as ocorrências do Pilar. A comparação opcional usa livros anteriores à reserva, sem nova seleção pelo resultado da reserva. Falta gerar a comparação pelo serviço integrado e validar os limites nativos antes de qualquer implantação.
 
 **F9 · MP-PAR-04 · App e QA sobre #586.** [Monitor](docs/PLANO_DE_TRABALHO.md#monitor-backtests) em Backtests, Robôs, Campanha e Minha base. Revalidar fila e retomada com recibos, falhas e eventos controlados. Prova visual Linux em duas larguras. Acompanhar CI e manter a qualificação do Tester nativo separada.

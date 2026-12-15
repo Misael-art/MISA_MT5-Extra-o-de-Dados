@@ -219,7 +219,11 @@ class BatchRunner:
             return {"job": job, "run": None, "error": str(exc) or type(exc).__name__}
 
     def _next(self, pending: List[Job], mql5_busy: bool) -> Optional[Job]:
+        from mt5_extracao.backtest_progress import job_key
         for job in pending:
+            if self.watch and self.watch.deferred(job_key(job)) and any(
+                    not self.watch.deferred(job_key(other)) for other in pending):
+                continue
             if job.robot.kind != catalog.MQL5 or not mql5_busy:
                 pending.remove(job)
                 return job
@@ -233,6 +237,8 @@ class BatchRunner:
         try:
             plan = self.budget.prepare([(job.robot, job.symbol, job.timeframe) for job in self.jobs], **self._prepare_options)
             self._entries = {id(job): entry for job, entry in zip(self.jobs, plan)}
+            if self.watch:
+                self.watch.prepared(self.budget)
             from mt5_extracao.backtest_progress import job_key
             recovered = []
             for job in pending:

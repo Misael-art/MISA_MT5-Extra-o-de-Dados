@@ -509,3 +509,10 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .ultra-books summary { color: var(--accent); }
 .ultra-books h3 { margin: 12px 0 6px; font-size: var(--fs-body); }
 .ultra-books .hint { margin: 5px 0; }
+
+.bt-actions { display: inline-flex; gap: 4px; }
+.bt-actions button { font-size: var(--fs-small); padding: 2px 7px; min-height: 28px; }
+.bt-actions button:last-child { color: var(--bad); }
+.bt-pausado, .bt-pausando, .bt-parando { --meter: var(--warn); }
+.bt-scroll td:nth-child(3) { min-width: 72px; }
+.bt-stale .bt-actions { pointer-events: none; }

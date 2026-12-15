@@ -185,7 +185,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     client, _ = make_client()
     routes = client.app.app.routes
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
-    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier",
+    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/monitor", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier",
                       "/api/equity/collector", "/api/equity/collector/stop", "/api/equity/samples", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
                       "/api/facts/magics", "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/instances/registry", "/api/laboratory/ultra-audit", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
@@ -2028,3 +2028,21 @@ def test_backtest_monitor_local_worker_and_errors(make_client, monkeypatch):
     assert client.get(path + "?details=false").json()["rows"] == []
     other, guard = make_client()
     assert authed(other, guard).get(path).json()["total"] == 0
+
+
+def test_backtest_control_requires_session_and_current_scope(make_client):
+    client, guard = make_client()
+    path = "/api/backtests/monitor"
+    assert client.post(path, json={"action": "recover"}).status_code == 403
+    authed(client, guard)
+    assert client.post(path, json={"action": "recover"}).json()["resumed"] == 0
+    registry = client.app.app.state.ctx.backtest_monitor
+    watch = registry.add("Lote", [("Teste", "A", "H1"), ("Teste", "B", "M1")])
+    data = client.get(path).json()
+    first = dict(action="pause", revision=data["revision"], target=data["rows"][0]["id"])
+    assert client.post(path, json=first).json()["paused"] == 1
+    assert client.post(path, json=first).status_code == 409
+    assert client.post(path, json={"action": "stop"}).status_code == 400
+    payload = dict(action="resume", revision=client.get(path).json()["revision"], target=None)
+    assert client.post(path, json=payload).json()["paused"] == 0
+    watch.end()

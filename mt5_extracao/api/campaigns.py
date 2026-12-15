@@ -104,7 +104,7 @@ class CampaignRuns:
         self._lock = threading.Lock()
         self._jobs: dict = {}
 
-    def submit(self, ctx, body) -> dict:
+    def submit(self, ctx, body, *, controls=None) -> dict:
         from mt5_extracao import sdk
         from mt5_extracao.robots import catalog
         body = body if isinstance(body, dict) else {}
@@ -128,6 +128,7 @@ class CampaignRuns:
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "batch_id": batch_id, "robot": robot.key,
                    "total": plan["eligible"], "completed": 0, "cells": {}, "cancel": threading.Event(),
                    "created": time.monotonic(), "result": None, "error": None}
+            job["controls"], job["signature"] = controls, plan["signature"]
             self._jobs[job["job_id"]] = job
         threading.Thread(target=self._run, args=(ctx, job, robot), name=f"mt5p-campanha-{job['job_id']}", daemon=True).start()
         return self.public(job)
@@ -153,7 +154,10 @@ class CampaignRuns:
         try:
             db = ctx.db
             batch = sdk.create_backtest_scope_runner(db, ctx.config, robot, job["batch_id"], on_event=on_event)
+            from .backtest_resume import Resume
             batch.observe(ctx.backtest_monitor, "Campanha")
+            batch.watch.recovery = Resume(db, "campaign", {"batch_id": job["batch_id"],
+                                                           "confirm_plan": job["signature"]}, job["controls"])
             batch.start()
             while not batch.join(.25):
                 if job["cancel"].is_set():
