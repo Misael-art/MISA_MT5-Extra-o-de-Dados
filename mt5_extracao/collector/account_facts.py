@@ -121,6 +121,12 @@ order_syncs = Table(
     Index("ix_mt5p_account_order_sync_scope", "login", "server", "observed_at_utc", "id"),
 )
 
+order_contexts = Table(
+    "_mt5p_account_order_contexts", _metadata,
+    Column("receipt_id", Integer, ForeignKey(f"{ORDER_SYNC_TABLE}.id"), primary_key=True, autoincrement=False),
+    Column("account_currency", String(32), nullable=False),
+)
+
 order_memberships = Table(
     "_mt5p_account_order_memberships", _metadata,
     Column("login", BigInteger, primary_key=True, autoincrement=False),
@@ -221,7 +227,7 @@ def ensure_schema(engine, *, with_sync=False, with_orders=False) -> None:
     """Cria as tabelas na primeira gravação (aditivas). Leituras nunca criam tabela."""
     tables = [deals, revisions, resolutions, decision_contexts] + ([syncs] if with_sync else [])
     if with_orders:
-        tables += [orders, order_syncs, order_memberships]
+        tables += [orders, order_syncs, order_memberships, order_contexts]
     inspector = inspect(engine)
     if not all(inspector.has_table(table.name) for table in tables):
         with _write_transaction(engine, ("schema",)) as connection:
@@ -523,9 +529,13 @@ def _ingest_orders(connection, login, server, rows, source, receipt, now) -> dic
                           "schema_version": SCHEMA_VERSION})
         elif known[ticket] != raw:
             divergent.add(ticket)
+    receipt = dict(receipt)
+    currency = receipt.pop("account_currency", None)
     receipt_id = connection.execute(insert(order_syncs).values(
         **receipt, login=login, server=server, added=len(fresh), divergent=len(divergent),
         divergent_tickets=sorted(divergent)[:200])).inserted_primary_key[0]
+    if isinstance(currency, str) and currency.strip() and len(currency) <= 32:
+        connection.execute(insert(order_contexts).values(receipt_id=receipt_id, account_currency=currency))
     if fresh:
         connection.execute(insert(orders), fresh)
         connection.execute(insert(order_memberships),
@@ -582,6 +592,13 @@ def order_history(engine, login, server, *, limit=250, cursor=None) -> dict | No
         if snapshot is not None and snapshot != attempt["id"]:
             return None
         last_valid = connection.execute(receipts.where(_confirmed_orders()).limit(1)).mappings().first()
+        confirmed = _order_receipt(last_valid)
+        if confirmed is not None:
+            currency = None
+            if inspect(connection).has_table(order_contexts.name):
+                currency = connection.execute(select(order_contexts.c.account_currency).where(
+                    order_contexts.c.receipt_id == last_valid["id"])).scalar_one_or_none()
+            confirmed["account_currency"] = currency
         scope = and_(orders.c.login == login, orders.c.server == server)
         source = orders
         if inspect(connection).has_table(order_memberships.name):
@@ -609,7 +626,7 @@ def order_history(engine, login, server, *, limit=250, cursor=None) -> dict | No
     state = "divergente" if attempt["divergent"] else attempt["state"]
     recovered = (state in ("ok", "vazio") and len(latest) > 1
                  and (latest[1]["divergent"] or latest[1]["state"] not in ("ok", "vazio")))
-    return {"items": items, "total": total, "next": following, "last_sync": _order_receipt(last_valid),
+    return {"items": items, "total": total, "next": following, "last_sync": confirmed,
             "last_attempt": _order_receipt(attempt), "state": state, "recovered": bool(recovered)}
 
 

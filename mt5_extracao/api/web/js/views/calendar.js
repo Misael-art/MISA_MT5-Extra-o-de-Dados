@@ -47,7 +47,7 @@ export function render(main) {
   const simulation = simulationDetails();
   clear(main, viewHeader("Calendário", "Resultado líquido por dia das operações fechadas, na data do relógio que o MT5 grava no deal (servidor, pela convenção do projeto; não conferido em terminal real). O agrupamento pela saída ou pela entrada é declarado; a sessão do instrumento ainda não define o dia."),
     simulation.element,
-    h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, groupingSelect, syncButton(() => load())), body, h("div", { class: "section" }, detail));
+    h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, groupingSelect, syncButton(() => load(), () => account)), body, h("div", { class: "section" }, detail));
 
   const params = () => {
     const p = new URLSearchParams({ grouping });

@@ -643,6 +643,7 @@ def test_history_orders_are_idempotent_and_scoped_after_restart(make_client):
         assert [order["ticket"] for order in history["items"]] == [20]
         assert history["items"][0]["campo_nativo_novo"] == f"histórico-{server}"
         assert history["items"][0]["provenance"]["instance"] == "principal"
+        assert history["last_sync"]["account_currency"] == "BRL"
 
 
 def test_order_history_distinguishes_empty_unavailable_divergent_and_identity_change(make_client):
@@ -1438,3 +1439,31 @@ def test_simulated_dossier_freezes_receipt_and_financial_result(make_client):
     for seq in (0, 3, 7):
         assert client.get(path, params={"seq": seq, "digest": final["digest"]}).status_code in (400, 409, 422)
     assert client.get("/api/simulation").json() == final
+
+
+def test_sync_from_explicit_selection_requires_same_terminal_before_any_read(make_client):
+    fake = OrderHistoryFake()
+    fake.login, fake.server = 2**53 + 1, "QA|A"
+    client = authed(*make_client(backend=fake))
+    path = "/api/facts/sync"
+    payload = {"days": 30, "include_orders": True, "login": str(fake.login), "server": fake.server}
+    calls = []
+    read = fake.history_deals_get
+
+    def counted(*args):
+        calls.append(args)
+        return read(*args)
+
+    fake.history_deals_get = counted
+    for mismatch in ({"login": str(fake.login - 1)}, {"server": "QA|B"}):
+        result = client.post(path, json={**payload, **mismatch})
+        assert result.status_code == 409 and result.json()["state"] == "conta_divergente"
+    for invalid in ({"login": "011"}, {"server": None}, {"login": True}, {"server": " "},
+                    {"login": str(2**63)}, {"login": None}, {"login": "1e3"}):
+        assert client.post(path, json={**payload, **invalid}).status_code == 422
+    assert client.post(path, json={"server": fake.server}).status_code == 422
+    assert client.post(path, json={"login": "11"}).status_code == 422
+    assert not calls and not fake.order_reads and not _stored(client)
+    assert client.post(path, json=payload).json()["ok"]
+    assert len(calls) == fake.order_reads == 1
+    assert [a["login_text"] for a in _stored(client)] == [str(fake.login)]

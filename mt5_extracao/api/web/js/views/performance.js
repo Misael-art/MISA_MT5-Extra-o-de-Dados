@@ -146,7 +146,7 @@ export function revisionsSection(revs, account, after) {
   return section;
 }
 
-export function syncButton(after) {
+export function syncButton(after, selection) {
   const recent = h("button", {
     title: "Relê os últimos sete dias se a conta já tiver um recibo integral desta semana.",
     onclick: () => sync("recente"),
@@ -158,7 +158,11 @@ export function syncButton(after) {
   async function sync(mode) {
     recent.disabled = full.disabled = true;
     try {
-      const result = await api("/api/facts/sync", { method: "POST", body: { days: 3650, include_orders: true, mode } });
+      const value = selection();
+      const body = { days: 3650, include_orders: true, mode };
+      if (value) [body.login, body.server] = JSON.parse(value);
+      const result = await api("/api/facts/sync", { method: "POST", body });
+      if (value !== selection()) return;
       const warn = result.state === "parcial" || result.revisions?.financial || result.orders?.error || result.orders?.divergent;
       toast(result.message, !result.ok ? "bad" : warn ? "warn" : "");
       after?.();
@@ -220,7 +224,7 @@ function orderHistoryTab(root) {
   let items = [];
   const body = h("div");
   const picker = accountPicker((value) => { account = value; load(); });
-  clear(root, h("div", { class: "toolbar" }, picker, syncButton(() => load())),
+  clear(root, h("div", { class: "toolbar" }, picker, syncButton(() => load(), () => account)),
     h("p", { class: "hint" }, "Ordens já finalizadas no MT5 (history_orders_get): executadas, canceladas, rejeitadas ou expiradas. "
       + "Não são as ordens pendentes atuais (Visão geral e Operar), nem os negócios executados (deals, aba Conta), nem intenções do operador. Leitura apenas."),
     body);
@@ -252,6 +256,7 @@ function orderHistoryTab(root) {
       data.recovered ? h("p", { class: "notice", role: "status" }, "Leitura de ordens históricas recuperada.") : null,
       sync ? h("p", { class: "hint", dataset: { confirmedOrderRead: sync.observed_at_utc } },
         `Última consulta confirmada em ${fmt.dateTime(sync.observed_at_utc)} UTC · ${sync.instance} · `
+        + `Moeda da conta no recibo ${sync.account_currency || "indisponível"} · `
         + `${fmt.dateTime(sync.window.from)} a ${fmt.dateTime(sync.window.to)} · ${fmt.int(sync.read)} ordem(ns) recebida(s).`)
         : h("p", { class: "hint" }, "Sem recibo confirmado de ordens para esta conta."),
       table([{ label: "Ticket", value: (r) => r.ticket_text || String(r.ticket) },
@@ -295,7 +300,7 @@ function accountTab(root, { store }) {
     h("option", { value: "" }, "Manual e automático"), h("option", { value: "manual" }, "Só manual (magic 0)"), h("option", { value: "automático" }, "Só automático"));
   const magics = multiPicker("Robôs/magics", () => load());
   const symbols = multiPicker("Ativos", () => load());
-  clear(root, h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, syncButton(() => load()), h("span", { class: "muted" }, "Período: barra global")), body);
+  clear(root, h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, syncButton(() => load(), () => account), h("span", { class: "muted" }, "Período: barra global")), body);
 
   const charts = [];
   const dropCharts = () => { while (charts.length) charts.pop()(); };

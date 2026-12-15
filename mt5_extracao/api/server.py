@@ -287,7 +287,15 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if mode not in ("integral", "recente"):
             return JSONResponse({"ok": False, "state": "parametro_invalido",
                                  "message": "mode deve ser integral ou recente."}, status_code=422)
-        result = await run_in_threadpool(_sync_facts, ctx, days, include_orders, mode)
+        expected = None
+        if "login" in body or "server" in body:
+            expected = _requested_account(body)
+            if expected is None:
+                return JSONResponse({"ok": False, "state": "conta_invalida",
+                                     "message": "Informe juntos o login e o servidor da conta."}, status_code=422)
+        result = await run_in_threadpool(_sync_facts, ctx, days, include_orders, mode, expected)
+        if result["state"] == "conta_divergente":
+            return JSONResponse(result, status_code=409)
         ctx.events.add("fatos da conta", result["message"], "INFO" if result["ok"] else "WARNING")
         return result
 
@@ -344,14 +352,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if not isinstance(body, dict):
             return JSONResponse({"state": "parametro_invalido", "message": "Corpo JSON com login, server, decision, "
                                                                           "reason e expected_version."}, status_code=422)
-        login, server = body.get("login"), body.get("server")
-        if (isinstance(login, str) and 1 <= len(login) <= 19 and login.isascii()
-                and login.isdecimal() and not login.startswith("0")):
-            login = int(login)
-        if (isinstance(login, bool) or not isinstance(login, int) or not 0 < login <= 2**63 - 1
-                or not isinstance(server, str) or not server.strip() or len(server) > 128):
+        selected = _requested_account(body)
+        if selected is None:
             return JSONResponse({"state": "conta_invalida", "message": "Informe juntos o login e o servidor da conta."},
                                 status_code=422)
+        login, server = selected
         if ctx.db is None:
             return JSONResponse({"state": "falha", "message": ctx.db_error or "Base indisponível."}, status_code=503)
         try:
@@ -2072,7 +2077,18 @@ def _fact_window(now, days):
                         "to": end.isoformat(timespec="seconds"), "days": days}
 
 
-def _sync_facts(ctx, days, include_orders=False, mode="integral"):
+def _requested_account(body):
+    login, server = body.get("login"), body.get("server")
+    if (isinstance(login, str) and 1 <= len(login) <= 19 and login.isascii()
+            and login.isdecimal() and not login.startswith("0")):
+        login = int(login)
+    if (isinstance(login, bool) or not isinstance(login, int) or not 0 < login <= 2**63 - 1
+            or not isinstance(server, str) or not server.strip() or len(server) > 128):
+        return None
+    return login, server
+
+
+def _sync_facts(ctx, days, include_orders=False, mode="integral", expected=None):
     """Lê o histórico de deals e grava só com proveniência confirmada.
 
     A identidade (login + servidor) é lida antes e depois da leitura; se mudar ou ficar indeterminada, nada é
@@ -2092,6 +2108,10 @@ def _sync_facts(ctx, days, include_orders=False, mode="integral"):
             return {"ok": False, "state": "indisponivel", "added": 0,
                     "message": "Terminal indisponível ou conta indeterminada: nada foi gravado; os fatos já "
                                "gravados continuam legíveis."}
+        if expected is not None and before != expected:
+            return {"ok": False, "state": "conta_divergente", "added": 0,
+                    "message": "A conta conectada difere da seleção. Confira o login e o servidor. "
+                               "Nenhum histórico foi consultado ou gravado."}
         clock = _dt.datetime.now(_dt.timezone.utc)
         now = clock.replace(tzinfo=None)
         confirmed = account_facts.latest_sync(db.engine, *before, min_days=days) if mode == "recente" else None
@@ -2107,7 +2127,8 @@ def _sync_facts(ctx, days, include_orders=False, mode="integral"):
             order_from, order_to, order_window = _fact_window(now, order_days)
             history = ctx.gateway.history_orders(order_from, order_to)
             orders_observed_at = _dt.datetime.now(_dt.timezone.utc).isoformat()
-            after = ctx.gateway.account_identity()
+            account = ctx.gateway.status(fresh=True).get("account") or {}
+            after = (account.get("login"), account.get("server")) if account else None
         base = {"added": 0, "days": deal_days, "requested_days": days, "mode": mode, "window": window,
                 "account": {"login": before[0], "server": before[1]}}
         if after != before:
@@ -2138,6 +2159,7 @@ def _sync_facts(ctx, days, include_orders=False, mode="integral"):
         order_receipt = None
         if history is not None:
             order_receipt = {"instance": "principal", "observed_at_utc": orders_observed_at,
+                             "account_currency": account.get("currency"),
                              "window_start": order_window["from"], "window_end": order_window["to"],
                              "days": order_window["days"],
                              "state": history["state"], "read": history.get("read", len(history["rows"] or ()))}
