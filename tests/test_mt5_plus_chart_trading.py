@@ -410,3 +410,24 @@ def test_market_manual_flatten_retires_unfilled_grid(tmp_path):
     end = market_session(ctx, dict(base, command=close))
     assert end["realized"] == -2 and end["reserved_plan"] == 0
     assert all(not i["open"] and not i["pending"] for i in end["intents"])
+
+
+def test_harmonic_intervals_floor_without_fills(tmp_path):
+    from mt5_extracao.analytics.harmonic_bands import preview
+    from mt5_extracao.api.market_simulation import market_session
+    assert preview([1000, 8000], 3)["levels"] == [8000, 4000, 2000, 1000]
+    for count in (3, 5, 8, 12):
+        levels = preview([109002, 109351], count)["levels"]
+        for i, n in enumerate(levels):
+            assert n**count <= 109351**(count-i)*109002**i < (n+1)**count
+    with pytest.raises(ValueError):
+        preview([10, 12], 3)
+    ctx = _replay_context(tmp_path)
+    base = dict(source="base", symbol="EURUSD", timeframe="M1")
+    snap = market_session(ctx, dict(base, op="sync"))
+    assert not snap["harmonic"]  # Fechamentos iguais até o cursor, sem usar o futuro.
+    order = place(tmp_path / "blank.ini", price=10900, stop=10892, target=10910, expected_seq=snap["seq"])
+    with pytest.raises(sim.SimulationError):
+        market_session(ctx, dict(base, op="confirm", book=snap["book"], command=order,
+                                 grid=dict(mode="harmonic_cash", levels=2, distance=2)))
+    assert not market_session(ctx, dict(base, op="sync"))["deals"]

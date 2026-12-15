@@ -258,7 +258,18 @@ def _session(db, events, data, market):
                 i["plan"] = next(e["plan"] for e in events if e.get("plan") and
                                  e["intent"]["intent_id"] == i["grid_id"])
         risk = state["reserved"] + state["exposure"]
+        bands = {}
+        if source == "base":
+            from ..analytics.harmonic_bands import preview
+            # Usar só o histórico disponível quando a reprodução começou.
+            prices = [_ticks(bar["close"], step) for bar in bars[:max(16, len(bars) - 30)]]
+            for count in (3, 5, 8, 12):
+                try:
+                    bands[str(count)] = preview(prices, count)
+                except ValueError:
+                    continue  # A precisão observada é insuficiente para separar todos os níveis.
         return dict(book=book, presets=_presets(db), quote=quote, seq=len(events), intents=state["intents"],
+                    harmonic=bands,
                     reserved_plan=risk, available=state["remaining"], realized=state["realized"],
                     floating=state["floating"], net=state["performance"]["summary"].get("net"),
                     deals=state["deals"][-50:], digest=state["digest"], net_position=state.get("net_position"),

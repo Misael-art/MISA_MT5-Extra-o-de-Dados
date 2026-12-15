@@ -2488,6 +2488,13 @@ def test_market_chart_grid_preset_partial_and_reload(chrome_plus, tmp_path):
     folder.mkdir()
     source = _replay_context(folder)
     _open_market(page, ctx, source.db.load_ohlcv("EURUSD", "1 minuto"))
+    page.click("Gradiente harmônico")
+    _desk_input(page, "Intervalos harmônicos", "three")
+    page.text("Faixa insuficiente")
+    assert page.js("document.querySelector('.market-actions > .primary').disabled")
+    _desk_input(page, "Intervalos harmônicos", "off")
+    assert not page.js("document.querySelector('.market-actions > .primary').disabled")
+    page.click("Gradiente harmônico")
     page.click("Pré-configurar saídas")
     _desk_input(page, "Alvo em ticks", 10)
     _desk_input(page, "Nome da saída", "Controle")
@@ -2576,4 +2583,30 @@ def test_market_chart_sampled_terminal_slippage_and_disconnect(chrome_plus):
     feed.offline = False
     page.click("Reler mercado SIM")
     page.text("Terminal · Bid 120.15 / Ask 120.17")
+    assert not page.errors
+
+
+def test_ultra_receipt_select_seek_and_reject(chrome_plus, tmp_path):
+    from tests.test_mt5_plus_ultra_replay import example
+    page, ctx = chrome_plus
+    page.click("Ultra · Reproduzir carteira")
+    node = page.call("DOM.getDocument")["root"]["nodeId"]
+    field = page.call("DOM.querySelector", nodeId=node, selector=".ultra-history input[type=file]")["nodeId"]
+    data = example()
+    valid = tmp_path / "receipt.json"
+    valid.write_text(json.dumps(data))
+    page.call("DOM.setFileInputFiles", nodeId=field, files=[str(valid)])
+    page.text(data["preset_sha256"][:12])
+    page.click("Ver simultaneidade máxima")
+    page.text("2 / 5")
+    assert page.js("document.querySelectorAll('.ultra-lanes .holding').length") == 2
+    page.click("Conferir encerramento")
+    page.text("5 / 5")
+    assert not page.js("document.querySelector('.ultra-lanes .holding') !== null")
+    data["comparison"]["deals"].pop()
+    invalid = tmp_path / "incomplete.json"
+    invalid.write_text(json.dumps(data))
+    page.call("DOM.setFileInputFiles", nodeId=field, files=[str(invalid)])
+    page.text("Recibo Ultra incompatível")
+    assert not page.js("document.querySelector('.ultra-lanes') !== null")
     assert not page.errors

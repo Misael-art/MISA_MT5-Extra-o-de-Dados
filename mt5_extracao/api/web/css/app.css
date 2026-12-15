@@ -446,3 +446,17 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .market-actions > .primary { width: 100%; }
 .market-handle, .market-ghost { position: absolute; z-index: 5; transform: translateY(-50%); background: var(--surface); font-size: 12px; padding: 2px 6px; min-height: 22px; touch-action: none; cursor: ns-resize; }
 .market-ghost { pointer-events: none; width: 100%; border-top: 2px dashed var(--accent); }
+
+.ultra-history { margin: 10px 0; }
+.ultra-history summary { cursor: pointer; font-weight: 650; }
+.ultra-history input[type="range"], .ultra-history canvas { width: 100%; display: block; margin: 12px 0; }
+.ultra-history canvas { background: var(--field); border-radius: 6px; }
+.ultra-metrics,.ultra-lanes { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px; margin-top:12px; }
+.ultra-metrics div,.ultra-lanes div { display:grid; gap:4px; color:var(--ink2); padding:12px; background:var(--field); border-radius:7px; font-variant-numeric:tabular-nums; }
+.ultra-lanes div { border-top:4px solid var(--border); }
+.ultra-lanes .holding { border-color:var(--good); background:color-mix(in srgb,var(--good) 10%,var(--surface)); }
+.ultra-lanes .holding span { color:var(--good); font-weight:700; }
+.ultra-metrics strong { font-size:20px; color:var(--ink); }
+.ultra-stamp { font-weight:600; font-variant-numeric:tabular-nums; }
+.harmonic-levels { margin-top:8px; display:grid; gap:5px; grid-template-columns:repeat(2,1fr); }
+.harmonic-levels span { border-left:3px solid #9262cd; padding-left:6px; font-variant-numeric:tabular-nums; }
