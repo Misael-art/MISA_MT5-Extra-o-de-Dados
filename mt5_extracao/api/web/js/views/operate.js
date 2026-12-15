@@ -369,16 +369,16 @@ export function render(main, { store }) {
       const t = d.totals;
       const time = (epoch) => (epoch ? fmt.serverTime(epoch).slice(11) : "—");
       clear(historyBox,
-        h("p", { class: "hint" }, `Conta ${d.account.login} (${d.account.server}) · dia do servidor ${fmt.serverTime(d.day_start).slice(0, 10)} · ${t.operations} operação(ões): ${t.closed} fechada(s), ${t.open} aberta(s) · resultado líquido das fechadas ${fmt.signed(t.net)}`),
+        h("p", { class: "hint" }, `Conta ${d.account.login_text ?? d.account.login} (${d.account.server}) · dia do servidor ${fmt.serverTime(d.day_start).slice(0, 10)} · ${t.operations} operação(ões): ${t.closed} fechada(s), ${t.open} aberta(s) · resultado líquido das fechadas ${fmt.signed(t.net)}`),
         d.clock_note ? h("p", { class: "notice" }, d.clock_note) : null,
         table([
-          { label: "Posição", num: true, value: (o) => String(o.position_id) }, { label: "Ativo", value: (o) => o.symbol },
+          { label: "Posição", num: true, value: (o) => String(o.position_id_text ?? o.position_id) }, { label: "Ativo", value: (o) => o.symbol },
           { label: "Lado", value: (o) => o.side || "—" }, { label: "Volume", num: true, value: (o) => fmt.num(o.volume) },
           { label: "Entrada", value: (o) => `${time(o.entry_time)} · ${fmt.num(o.entry_price, decimals)}` },
           { label: "Saída", value: (o) => (o.exit_time ? `${time(o.exit_time)} · ${fmt.num(o.exit_price, decimals)}` : "—") },
           { label: "Líquido", num: true, value: (o) => (o.net === null ? "—" : fmt.signed(o.net)), cls: (o) => (o.net === null ? "" : fmt.signClass(o.net)) },
           { label: "Estado", value: (o) => o.status, cls: (o) => (o.status === "incompleta" ? "warn" : "") },
-          { label: "Magic", num: true, value: (o) => (o.magic ? String(o.magic) : "0 · manual") }],
+          { label: "Magic", num: true, value: (o) => (o.magic ? String(o.magic_text ?? o.magic) : "0 · manual") }],
           d.operations, { empty: "Nenhuma operação hoje nos fatos gravados.", maxHeight: "320px" }));
     } catch (e) { clear(historyBox, errorBox(e)); }
   }

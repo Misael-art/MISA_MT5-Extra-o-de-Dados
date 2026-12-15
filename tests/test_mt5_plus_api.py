@@ -1372,3 +1372,35 @@ def test_simulated_intents_replay_by_scope_independent_of_activity(make_client):
         assert reopened.post("/api/simulation", json=dict(scope=SCOPE, request_id=str(uuid4()),
                                                           expected_seq=2, action="halt")).status_code == 200
         assert socket.receive_json()["data"]["state"] == "BLOQUEADA"
+
+
+def test_financial_identity_survives_browser_number_limits(make_client):
+    from mt5_extracao.collector import account_facts
+    from tests.test_mt5_plus_account_facts import _qa_pair
+
+    client = authed(*make_client())
+    engine = client.app.app.state.ctx.db.engine
+    base = 2**53
+    for login, server in [(base, "QA"), (base + 1, "QA|A")]:
+        for changes in [{}, {"commission": -3}]:
+            pair = _qa_pair(**changes)
+            pair[1]["ticket"] = base + 3
+            account_facts.ingest(engine, login, server, pair, source="QA")
+    accounts = _stored(client)
+    assert [a["login_text"] for a in accounts] == [str(base), str(base + 1)]
+    scope = dict(login=str(base + 1), server="QA|A")
+    before = client.get("/api/performance", params=scope).json()
+    assert before["account"]["login_text"] == scope["login"]
+    [pending] = before["fact_revisions"]["pending_items"]
+    url = f"/api/facts/revisions/{pending['id']}"
+    preview = client.get(url, params={**scope, "decision": "aplicar"}).json()
+    assert preview["login_text"] == scope["login"] and preview["ticket_text"] == str(base + 3)
+    body = dict(**scope, decision="aplicar", reason="QA selecionada", expected_version=preview["version"])
+    for bad in [True, "01", "+1", " ", "1e3", "11.0", "９", str(2**63)]:
+        assert client.post(url + "/resolve", json={**body, "login": bad}).status_code == 422
+    assert client.post(url + "/resolve", json={**body, "server": "QA", "login": str(base)}).status_code == 404
+    assert client.post(url + "/resolve", json=body).status_code == 200
+    current = client.get("/api/performance", params=scope).json()
+    assert current["summary"]["net"] == 6 and current["operations"][0]["deals_text"][-1] == str(base + 3)
+    assert client.get("/api/calendar", params=scope).json()["account"]["login_text"] == scope["login"]
+    assert account_facts.revision_summary(engine, base, "QA")["pending"] == 1

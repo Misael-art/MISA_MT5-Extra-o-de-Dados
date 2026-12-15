@@ -117,6 +117,14 @@ def chrome_plus(tmp_path):
         page = Page(stack, wait_for("aba do Plus", tabs)[0])
         page.call("Page.navigate", url=guard.entry_url())
         page.route("operar")
+        def another_tab():
+            target = page.call("Target.createTarget", url="about:blank")["targetId"]
+            tab = wait_for("segunda aba", lambda: next((t for t in tabs() if t["id"] == target), None))
+            other = Page(stack, tab)
+            other.call("Page.navigate", url=guard.origins()[0] + "/")
+            return other
+
+        page.another_tab = another_tab
         yield page, ctx
         assert not page.errors
 

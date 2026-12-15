@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**F4 · Identidade nos fatos.** A apresentação de contas e revisões
+preserva os dígitos de login e ticket e o servidor inteiro. A decisão
+aceita login decimal canônico da tela. A prova sintética distingue duas
+contas consecutivas acima do limite de precisão do JavaScript e confere
+a decisão na conta escolhida. A validação visual inclui reabertura em
+duas abas, CSV, Calendário e o recibo das 260 ordens.
+
 **F0 · Simulação de ordem simples em revisão.** Operar grava a intenção
 de SIM e a reserva em diário SQLite separado, junto à configuração.
 Cada unidade reserva 12 pelo intervalo fictício de 90 a 110, entrada
