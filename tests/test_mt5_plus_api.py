@@ -1856,7 +1856,8 @@ def test_chart_preview_rechecks_scope_and_preserves_receipt(make_client):
     assert set(catalog["kinds"]) == {"market", "market_next_open", "limit", "stop", "stop_limit"}
     assert "martingale" in catalog["research"] and "martingale" not in catalog["policies"]
     assert client.post(preview, json=order).json() == dict(price=100, risk=24, costs=4, available=36,
-                                                           target=94, stop=103, net=dict(stop=-10, target=8))
+                                                           target=94, stop=103, net=dict(stop=-10, target=8),
+                                                           manifest="sim.chart.v1", legs=[], stop_distance=3, risk_pct=None)
     for bad in (dict(order, account_mode="DEMO"), dict(order, symbol="EURUSD"), dict(order, method="martingale")):
         for route in (path, preview):
             assert client.post(route, json=bad).status_code in (400, 409)

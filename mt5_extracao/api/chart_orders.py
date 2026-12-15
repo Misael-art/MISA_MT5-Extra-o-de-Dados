@@ -34,7 +34,10 @@ def catalog():
     from mt5_extracao.trade_analytics.execution.modes import MODES as lab
     # A habilitação depende da implementação no diário. Nunca herdar autorização do catálogo.
     return dict(kinds=KINDS, modes=MODES, validity=VALIDITY, policies=POLICIES,
-                research={k: m.name for k, m in lab.items() if k not in POLICIES or m.study_only},
+                manifest="sim.chart.v1",
+                research={**{k: m.name for k, m in lab.items() if k not in POLICIES or m.study_only},
+                          "linear_gradient": "Gradiente linear", "gradient_lot_vector": "Gradiente com vetor de lotes",
+                          "harmonic_cash": "Gradiente harmônico à vista"},
                 modules={k: list(v) for k, v in MODULE_PARAMETERS.items()})
 
 
@@ -88,6 +91,8 @@ def _validate_order(item, mark):
         if value is not None:
             _check((_price(value) - ref) * direction > 0, "Stop ou alvo do lado incorreto do preço de referência.")
     item["risk_unit"] = _risk(item)
+    if limits.get("legs"):
+        _reprice_legs(item)
 
 
 def check_owner(items, mode, scope, side):
@@ -153,6 +158,25 @@ def _policy(item, events, at_fill=False):
         item["protection"] = protection
 
 
+def _attach_plan(item, targets):
+    ref = _reference(item)
+    position = dict(item, pending=0, open=item["pending"], entry_price=ref)
+    stop = item.get("protection", {}).get("stop")
+    item["protection"] = sim._exit_plan(position, {"deal": None, "command": {"price": ref}}, stop, targets)
+
+
+def _reprice_legs(item):
+    plan = item["protection"]
+    # Os preços absolutos continuam armados mesmo quando um salto atravessa uma saída.
+    # A varredura de proteções seguinte liquida os níveis cruzados no mesmo commit.
+    basis = dict(item, entry_price=_reference(item))
+    legs = [dict(leg, stop_net=sim._net_at_price(basis, leg["volume"], leg.get("stop", plan["stop"])),
+                 target_net=sim._net_at_price(basis, leg["volume"], leg["price"])) for leg in plan["legs"]]
+    item["protection"] = dict(plan, legs=legs, estimate=dict(
+        plan["estimate"], risk=(item["pending"] + item["open"]) * item["risk_unit"],
+        at_stops=sum(t["stop_net"] for t in legs), at_targets=sum(t["target_net"] for t in legs)))
+
+
 def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, events):
     action, scope, uid = data["action"], data["scope"], data["intent_id"]
     mark = (mark_event["deal"] or mark_event["command"])["price"] if mark_event else sim.ENTRY
@@ -167,6 +191,7 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
         if "calendar" in data:
             chart["calendar"] = _calendar(data["calendar"]).to_dict()
             _check(_allows(chart, now), "Fora do calendário de entrada UTC. Confira a janela de SIM.")
+        chart["manifest"] = "sim.chart.v1"
         expiry = {"gtc": None, "minute": now + 60000, "hour": now + 3600000,
                   "day": (now // sim.DAY_MS + 1) * sim.DAY_MS}[chart["validity"]]
         item = dict(intent_id=uid, position_id=seq, scope=scope, order=seq, chart=chart, triggered=False,
@@ -179,6 +204,10 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
         if data["target"] is not None:
             _price(data["target"])
         _policy(item, events)
+        if "targets" in data:
+            _check(data["method"] == "ponto_fixo" and data["target"] is None,
+                   "Use os alvos do plano de parciais com proteção por preços.")
+            _attach_plan(item, data["targets"])
         items[uid] = item
     else:
         _check(item and item.get("chart") and item["scope"] == scope, "Ordem de gráfico ausente nesta carteira.")
@@ -204,6 +233,12 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
                        ((field == "level" and not item["triggered"]) or
                         (field == "limit_price" and item["chart"]["kind"] == "stop_limit")), "Nível não editável.")
                 item["chart"] = {**item["chart"], field: price}
+                if item.get("protection", {}).get("legs"):
+                    plan = item["protection"]
+                    rows = [{k: leg[k] for k in ("price", "percent", "stop") if k in leg} for leg in plan["legs"]]
+                    if "stop" in rows[0]:
+                        item["protection"] = {}
+                    _attach_plan(item, rows)
             if item["chart"]["method"] == "alvo_r":
                 _policy(item, events)
         elif action == "chart.expire":
@@ -225,6 +260,8 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
                         item.pop("protection", None)
                         return item["state"], item, None
                     _policy(item, events, at_fill=True)
+            if item.get("protection", {}).get("legs"):
+                _reprice_legs(item)
             return sim._filled(item, sim._deal(item, item["pending"], now, seq, len(deals) + 1))
         elif action == "chart.tighten":
             item["protection"] = {**item.get("protection", {}), "stop": data["price"]}
@@ -262,7 +299,14 @@ def preview(path, data):
     basis = dict(item, entry_price=ref)
     net = {k: sim._net_at_price(basis, volume, levels[k]) for k in ("stop", "target") if levels.get(k) is not None}
     reserved, exposure = sim._risk(items.values())
+    profile = sim._profiles(events).get(data["scope"], {})
+    capital = profile.get("capital")
+    if levels.get("legs"):
+        net = dict(stop=levels["estimate"]["at_stops"], target=levels["estimate"]["at_targets"])
     return dict(price=ref, stop=levels.get("stop"), target=levels.get("target"), net=net,
+                legs=levels.get("legs", []), manifest=item["chart"].get("manifest"),
+                stop_distance=abs(levels["stop"] - ref) if levels.get("stop") is not None else None,
+                risk_pct=volume * item["risk_unit"] * 100 / capital if capital else None,
                 risk=volume * item["risk_unit"], costs=2 * sim.COMMISSION * volume,
                 available=sim.LIMIT - reserved - exposure - sim._daily_loss(deals, now // sim.DAY_MS))
 

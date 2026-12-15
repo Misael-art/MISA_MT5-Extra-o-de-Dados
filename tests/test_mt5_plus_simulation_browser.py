@@ -2388,3 +2388,59 @@ def test_chart_obsolete_confirmation_after_another_tab_changes_mark(chrome_plus)
     state = simulation.run(ctx.config_path)
     assert len(state["intents"]) == len(state["deals"]) == 1 and state["balance"] == 9999
     assert not page.errors and not peer.errors
+
+
+def test_chart_confirm_plan_and_reconcile_partial_cash(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    _open_order_chart(page)
+    _chart_input(page, "Modo de conta SIM", "exchange")
+    _chart_input(page, "Volume no gráfico", 2)
+    page.click("Planejar parciais")
+    page.click("Stop por saída")
+    for n, target, stop in ((1, 103, 96), (2, 106, 94)):
+        _chart_input(page, f"Preço da saída {n}", target)
+        _chart_input(page, f"Stop da saída {n}", stop)
+    page.click("Conferir ordem SIM")
+    page.text("Saída 2 · volume 1 · stop 94 · alvo 106")
+    assert simulation.run(ctx.config_path)["seq"] == 0
+    page.click("Confirmar")
+    page.text("Exchange · posição da conta · compra 2")
+    page.text("Alvo 2 · 106")
+    _chart_input(page, "Nova cotação no gráfico", 103)
+    page.click("Avançar um tick SIM")
+    page.text("Exchange · posição da conta · compra 1")
+    assert simulation.run(ctx.config_path)["net_position"]["volume"] == 1
+    _chart_input(page, "Nova cotação no gráfico", 94)
+    page.click("Avançar um tick SIM")
+    page.text("reservado 0 · exposição 0")
+    state = simulation.run(ctx.config_path)
+    assert state["balance"] == 9993 and state["performance"]["summary"]["net"] == -7
+    assert state["net_position"] is None and not page.errors
+
+
+def test_chart_ladder_and_keyboard_place_then_refuse_crossing(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    _open_order_chart(page)
+    page.click("Escada de preços SIM")
+    page.js("""document.querySelector('[aria-label="Vender no nível 103"]').click()""")
+    page.text("Rascunho · venda Limit a 103")
+    page.click("Conferir ordem SIM")
+    page.click("Confirmar")
+    page.text("Pendente · 103")
+    snapshot = simulation.run(ctx.config_path)
+    page.js("""document.querySelector('[aria-label="Pendente · 103"]').focus()""")
+    for event in ("keyDown", "keyUp"):
+        page.call("Input.dispatchKeyEvent", type=event, code="Enter", key="Enter", windowsVirtualKeyCode=13)
+    _chart_input(page, "Novo preço do nível", 99)
+    page.click("Conferir alteração")
+    page.text("Limite já negociável")
+    page.text("Pendente · 103")
+    assert simulation.run(ctx.config_path) == snapshot
+    _chart_input(page, "Novo preço do nível", 102)
+    page.click("Conferir alteração")
+    page.click("Confirmar")
+    page.text("Pendente · 102")
+    assert simulation.run(ctx.config_path)["reserved"] == 10
+    assert not page.errors

@@ -42,7 +42,10 @@ function draw(body, data, wallet, own, act, state, locked) {
     Object.entries(choices).map(([value, text]) => h("option", { value, selected: draft[key] === value }, text)));
   const number = (label, value, lo = min, hi = max) => h("input", {
     type: "number", "aria-label": label, min: lo, max: hi, step: 1, value });
+  const activeMode = data.intents.find(i => i.pending || i.open);
+  if (activeMode) draft.mode = activeMode.chart?.account_mode ?? "hedging";
   const mode = select("Modo de conta SIM", "mode", catalog.modes);
+  mode.disabled = !!activeMode;
   const side = select("Lado do gráfico", "side", { compra: "Compra", venda: "Venda" });
   const kind = select("Ordem do gráfico", "kind", catalog.kinds);
   const validity = select("Validade da ordem SIM", "validity", catalog.validity);
@@ -54,6 +57,33 @@ function draw(body, data, wallet, own, act, state, locked) {
   const stop = number("Stop no gráfico", draft.stop);
   const target = number("Alvo no gráfico", draft.target);
   const parameter = number("Parâmetro de gestão", draft.parameter, 1, 60);
+  const partials = h("input", { type: "checkbox", checked: draft.partials, "aria-label": "Planejar parciais" });
+  const individual = h("input", { type: "checkbox", checked: draft.individual, "aria-label": "Stop por saída" });
+  const legs = h("div", { class: "sim-entry-legs" });
+  const parts = draft.parts ??= [{ percent: 50, price: "", stop: "" }, { percent: 50, price: "", stop: "" }];
+  function drawLegs() {
+    const rows = parts.map((part, index) => {
+      const n = index + 1;
+      const pct = number("Percentual da saída " + n, part.percent, 1, 100);
+      const price = number("Preço da saída " + n, part.price);
+      const sl = number("Stop da saída " + n, part.stop);
+      for (const input of [pct, price, sl]) input.required = true;
+      const update = () => Object.assign(part, { percent: pct.value, price: price.value,
+        stop: sl.value });
+      return h("div", { class: "toolbar", oninput: update, onchange: update },
+        h("label", {}, n + " · % ", pct), h("label", {}, "Alvo ", price),
+        individual.checked && h("label", {}, "Stop ", sl));
+    });
+    clear(legs, h("label", {}, individual, " Stop por saída"), rows,
+      h("button", { type: "button", disabled: parts.length === 5, onclick: () => {
+        parts.push({ percent: "", price: "", stop: "" }); drawLegs();
+      } }, "Adicionar saída"),
+      h("button", { type: "button", disabled: parts.length === 1, onclick: () => {
+        parts.pop(); drawLegs();
+      } }, "Remover última"));
+  }
+  individual.addEventListener("change", () => { drawLegs(); refresh(); });
+  drawLegs();
   const start = h("input", { type: "time", required: true, "aria-label": "Início da janela UTC", value: draft.start || "00:00" });
   const end = h("input", { type: "time", required: true, "aria-label": "Fim da janela UTC", value: draft.end || "00:00" });
   const quote = number("Nova cotação no gráfico", mark);
@@ -102,6 +132,11 @@ function draw(body, data, wallet, own, act, state, locked) {
         message += action === "chart.close"
           ? ` Comissão de saída ${fmt.num(review.commission)} · líquido do volume ${fmt.signed(review.net)}.`
           : ` Referência ${review.price} · stop ${review.stop ?? "—"} (líquido ${fmt.signed(review.net.stop)}) · alvo ${review.target ?? "—"} (líquido ${fmt.signed(review.net.target)}). Risco reservado para a ordem ${fmt.num(review.risk)} · custos de ida e volta ${fmt.num(review.costs)} · saldo de risco da conta ${fmt.num(review.available)}. Estimativa sem saltos de preço.`;
+        if (review.manifest) {
+          message += ` Plano ${review.manifest} · distância do stop ${review.stop_distance ?? "—"} · ` +
+            (review.risk_pct == null ? "carteira sem capital definido." : `${fmt.num(review.risk_pct)}% da carteira.`);
+          for (const leg of review.legs) message += ` Saída ${leg.number} · volume ${leg.volume} · stop ${leg.stop ?? review.stop} · alvo ${leg.price}.`;
+        }
         clear(hint);
       } catch (error) {
         if (!stale()) clear(hint, errorBox(error));
@@ -206,8 +241,14 @@ function draw(body, data, wallet, own, act, state, locked) {
     parameter.parentElement.hidden = !param;
     parameter.disabled = !param;
     parameter.parentElement.firstChild.textContent = param + " ";
-    stop.disabled = method.value === "signal_guard";
-    target.disabled = method.value === "alvo_r";
+    partials.disabled = method.value !== "ponto_fixo";
+    const useLegs = partials.checked && !partials.disabled;
+    legs.hidden = !useLegs;
+    for (const input of legs.querySelectorAll("input")) input.disabled = !useLegs;
+    draft.partials = partials.checked;
+    draft.individual = individual.checked;
+    stop.disabled = method.value === "signal_guard" || (useLegs && individual.checked);
+    target.disabled = method.value === "alvo_r" || useLegs;
     validity.disabled = kind.value === "market";
     Object.assign(draft, { start: start.value, end: end.value, side: side.value, kind: kind.value, mode: mode.value, validity: validity.value,
       volume: volume.value, method: method.value, parameter: parameter.value, level: level.value, stop: stop.value,
@@ -216,7 +257,10 @@ function draw(body, data, wallet, own, act, state, locked) {
     const available = data.portfolios?.find(p => p.wallet === wallet)?.available ?? data.remaining;
     const missing = (!limit.disabled && !limit.value) || !level.value || !volume.value || (!parameter.disabled && !parameter.value);
     const invalid = !market && (level.valueAsNumber - mark) * sign * (kind.value === "limit" ? -1 : 1) <= 0;
-    const reason = locked ? "Entradas suspensas." : missing ? "Preencha preço e volume."
+    const unified = mode.value !== "hedging" && activeMode;
+    const conflict = unified && (activeMode.scope !== "sim-v1/isolada/QA/11/carteira-" + wallet + "/SIM"
+      || activeMode.side !== side.value);
+    const reason = locked ? "Entradas suspensas." : conflict ? "Posse única. Confira a carteira e a direção da posição ou pendente." : missing ? "Preencha preço e volume."
       : invalid ? "Preço do lado incorreto da cotação." : "";
     submit.disabled = !!reason;
     clear(preview, reason || `Disponível ${fmt.num(available)}. Confira a prévia antes de confirmar.`);
@@ -231,6 +275,8 @@ function draw(body, data, wallet, own, act, state, locked) {
     const params = { kind: kind.value, account_mode: mode.value, side: side.value, volume: volume.valueAsNumber,
       validity: validity.disabled ? "gtc" : validity.value, level: level.valueAsNumber, limit_price: value(limit),
       stop: value(stop), target: value(target), method: method.value, parameter: value(parameter) ?? 1 };
+    if (!legs.hidden) params.targets = parts.map(p => ({ price: Number(p.price), percent: Number(p.percent),
+      ...(individual.checked ? { stop: Number(p.stop) } : {}) }));
     if (start.value !== end.value) {
       params.calendar = { ranges: [[start.valueAsNumber / 60000, end.valueAsNumber / 60000]],
         weekdays: [0, 1, 2, 3, 4, 5, 6], month_days: Array.from({ length: 31 }, (_, i) => i + 1) };
@@ -243,19 +289,53 @@ function draw(body, data, wallet, own, act, state, locked) {
   } }, h("strong", {}, "Nova ordem · SIM"), mode, h("div", { class: "toolbar" }, side, kind),
     h("label", {}, "Volume ", volume), h("label", {}, "Entrada ", level), h("label", {}, "Limite ", limit),
     validity, h("label", {}, "Stop ", stop), h("label", {}, "Alvo ", target), method, h("label", {}, "Valor ", parameter),
+    h("label", {}, partials, " Planejar parciais com preços fixos"), legs,
     h("details", {}, h("summary", {}, "Janela de entrada UTC"), h("label", {}, "De ", start),
       h("label", {}, "Até ", end), h("p", {}, "Horários iguais permitem o dia inteiro. Fora da janela a pendente aguarda. As saídas seguem ativas.")),
     preview, submit);
-  plot.onclick = e => {
-    if (!e.shiftKey || e.target.closest("button") || locked) return;
-    const p = valueAt(e);
-    if (p === mark) { clear(hint, "Escolha um tick acima ou abaixo da cotação."); return; }
+  function propose(p, direction) {
+    if (locked) return;
+    side.value = direction;
+    if (p === mark) {
+      kind.value = "market";
+      refresh();
+      clear(hint, `Rascunho · ${direction} Mercado a ${p}. Confira a ordem para confirmar.`);
+      return;
+    }
     const beyond = (p - mark) * (side.value === "compra" ? 1 : -1) > 0;
     kind.value = beyond ? (kind.value === "stop_limit" ? "stop_limit" : "stop") : "limit";
     level.value = p;
     refresh();
     clear(hint, `Rascunho · ${side.value} ${catalog.kinds[kind.value]} a ${p}. Confira a ordem para confirmar.`);
+  }
+  plot.onclick = e => {
+    if (!e.shiftKey || e.target.closest("button") || locked) return;
+    const price = valueAt(e);
+    if (price === mark) { clear(hint, "Escolha um tick acima ou abaixo da cotação."); return; }
+    propose(price, side.value);
   };
+  const ladder = h("details", { open: state.ladder, ontoggle: e => {
+    if (e.target.isConnected) state.ladder = e.target.open;
+  } }, h("summary", {}, "Escada de preços SIM"),
+    h("p", { class: "hint" }, "Sem livro de ofertas. Cada lado prepara um rascunho. Na cotação atual, a proposta é a mercado."));
+  const levels = h("div", { class: "sim-price-ladder" });
+  for (let p = max; p >= min; p--) {
+    const button = (direction, label) => h("button", { type: "button", disabled: locked,
+      "aria-label": label + " no nível " + p, onclick: () => {
+        propose(p, direction);
+        if (submit.disabled) side.focus();
+        else submit.focus();
+      } }, label);
+    const orders = rows.filter(i => (i.open ? i.entry_price : i.triggered ? i.chart.limit_price : i.chart.level) === p);
+    levels.append(h("div", { class: "sim-ladder-row" + (p === mark ? " at-mark" : "") },
+      button("compra", "Comprar"), h("strong", {}, String(p)), button("venda", "Vender"),
+      h("div", {}, orders.map(i => h("button", { type: "button", onclick: () => {
+        choose.value = i.intent_id;
+        choose.dispatchEvent(new Event("change"));
+        body.querySelector(".order-plot")?.scrollIntoView({ block: "center" });
+      } }, `#${i.order} · ${i.side} · ${i.open ? "posição" : "pendente"} ${i.open || i.pending}`)))));
+  }
+  ladder.append(levels);
   const quoteBar = h("form", { class: "toolbar", onsubmit: e => {
     e.preventDefault();
     if (quote.value && data.reconciled) act("chart.quote", null, { price: quote.valueAsNumber });
@@ -266,7 +346,7 @@ function draw(body, data, wallet, own, act, state, locked) {
     h("div", { class: "order-layout" }, h("div", {},
     h("div", { class: "toolbar" }, h("strong", {}, `SIM · ${mark} · carteira ${wallet}`), quoteBar),
     h("div", { class: "hint" }, "Shift + clique cria uma pendente. Arraste a posição para definir stop ou alvo. Clique no nível para editar pelo teclado."),
-    plot, controls, adjust, hint), form),
+    plot, controls, adjust, hint, ladder), form),
     h("details", {}, h("summary", {}, "Regras do ensaio e métodos do Pilar"),
       h("p", {}, "Últimos 100 eventos de preço. Cada cotação manual forma uma barra de um tick. Preço único, sem spread. A próxima abertura é a próxima cotação. Ordens vencem na primeira cotação a partir do prazo. Um salto executa ao preço observado. A stop-limit aguarda o retorno após o disparo."),
       h("p", {}, "Netting e exchange simulam pernas da mesma carteira e direção. Encerre antes de inverter. Stop e alvo de uma posição formam um par OCO. Sinal oposto é a variação contrária entre duas barras de SIM. Fim da sessão às 00h UTC."),

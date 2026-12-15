@@ -177,3 +177,40 @@ def test_chart_automatic_closing_methods(tmp_path, monkeypatch, method):
     state = tick(path, 99)
     assert state["realized"] == -3 and not state["exposure"]
     assert state["events"][-1]["trigger"] == ("stop" if method == "signal_guard" else method)
+
+
+@pytest.mark.parametrize("mode", ["hedging", "netting", "exchange"])
+def test_chart_plan_at_entry_reprices_and_closes_legs(tmp_path, mode):
+    from mt5_extracao.api import chart_orders
+    path = tmp_path / "sim.ini"
+    order = place(path, "limit", price=99, account_mode=mode, volume=3,
+                  targets=[dict(price=101, percent=40, stop=94), dict(price=104, percent=60, stop=93)])
+    review = chart_orders.preview(path, order)
+    assert review["net"] == dict(stop=-23, target=6) and review["risk"] == 33
+    assert [leg["volume"] for leg in review["legs"]] == [1, 2]
+    assert sim.run(path)["seq"] == 0
+    sim.run(path, order)
+    assert tick(path, 98)["intents"][0]["protection"]["estimate"]["at_targets"] == 9
+    after = tick(path, 101)
+    assert after["exposure"] == 20 and after["intents"][0]["open"] == 2
+    if mode != "hedging":
+        assert after["net_position"]["volume"] == 2 and after["net_position"]["average"] == 98
+    assert tick(path, 105)["performance"]["summary"]["net"] == 11
+    assert sim.run(path, cut=(after["seq"], after["digest"], after["risk_day"])) == after
+
+
+def test_chart_leg_volume_failures_and_gap_through_stop(tmp_path):
+    path = tmp_path / "sim.ini"
+    targets = [dict(price=103, percent=50), dict(price=105, percent=50)]
+    order = place(path, "limit", price=98, stop=96, targets=targets, volume=2)
+    for invalid in (dict(order, volume=1), dict(order, target=104), dict(order, method="break_even"),
+                    dict(order, targets=list(reversed(targets))), dict(order, stop=None)):
+        with pytest.raises(sim.SimulationError):
+            sim.run(path, invalid)
+    assert sim.run(path)["seq"] == 0
+    sim.run(path, order)
+    with pytest.raises(sim.SimulationError):
+        sim.run(path, command(path, "chart.move", intent_id=order["intent_id"], field="level", price=95))
+    result = tick(path, 93)
+    assert result["exposure"] == result["reserved"] == 0
+    assert result["realized"] == -4 and [d["price"] for d in result["deals"]] == [93, 93]

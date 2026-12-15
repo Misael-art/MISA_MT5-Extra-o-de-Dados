@@ -425,3 +425,11 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
   .order-level.loss > *, .order-level.profit > *, .order-level.limit > * { right: 36%; }
   .order-level.current > * { right: 68%; }
 }
+.sim-price-ladder { max-height: 20rem; overflow: auto; border-block: 1px solid var(--border); }
+.sim-ladder-row { display: grid; align-items: center; grid-template-columns: 6em 4em 6em minmax(0,1fr);
+  gap: 6px; padding: 3px; text-align: center; font-variant-numeric: tabular-nums; }
+.sim-ladder-row.at-mark { background: var(--select); outline: 1px solid var(--accent); outline-offset: -1px; }
+.sim-ladder-row > button:first-child { color: var(--good); }
+.sim-ladder-row > button:nth-child(3) { color: var(--bad); }
+.sim-ladder-row button { padding: 3px; white-space: normal; }
+.sim-entry-legs .toolbar { padding: 5px 0; border-top: 1px solid var(--border); }

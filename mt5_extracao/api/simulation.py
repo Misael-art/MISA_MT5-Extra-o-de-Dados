@@ -62,8 +62,8 @@ def _validate(data):
     if not isinstance(action, str) or action not in FIELDS and action not in ACTIONS and action not in chart_fields:
         raise SimulationError("Ação de simulação desconhecida.", 400)
     required = {"action", "request_id", "scope", "expected_seq"} | (FIELDS.get(action) if action in FIELDS else chart_fields.get(action, ACTIONS.get(action)))
-    if action == "chart.place" and "calendar" in data:
-        required.add("calendar")
+    if action == "chart.place":
+        required.update({"calendar", "targets"}.intersection(data))
     if action == "reserve" and ("stop" in data or "target" in data):
         required.update(("stop", "target"))
     if action not in CONTROL and (action not in ACTIONS or action == "robot.reserve"):
