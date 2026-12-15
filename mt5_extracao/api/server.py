@@ -316,6 +316,20 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                            day: Optional[int] = Query(None, ge=0)):
         return simulation_result(cut=(seq, digest) if day is None else (seq, digest, day))
 
+    @app.post("/api/simulation/ultra-replay")
+    async def replay_archived_ultra(request: Request):
+        from .ultra_replay import read_receipt
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > 4 * 1024 * 1024:
+                return JSONResponse({"error": "O recibo excede 4 MiB."}, status_code=413)
+            raw.extend(part)
+        try:
+            return await run_in_threadpool(read_receipt, raw)
+        except (ValueError, TypeError, RecursionError, OverflowError):
+            return JSONResponse({"error": "Recibo Ultra incompatível. Confira plano, revisão, negócios e saldo."},
+                                status_code=422)
+
     @app.post("/api/simulation/market")
     async def simulate_market(request: Request):
         import sqlite3

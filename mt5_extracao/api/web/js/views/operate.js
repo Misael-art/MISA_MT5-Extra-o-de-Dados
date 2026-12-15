@@ -1,3 +1,4 @@
+import { ultraReplay } from "./ultra_replay.js";
 import { marketDesk } from "./market_desk.js";
 import { simulationDetails } from "./simulation.js";
 // Operar (§11.4) em leitura: gráfico com indicadores do registro Python (INV-9), tipo de gráfico, captura PNG,
@@ -82,6 +83,7 @@ export function render(main, { store }) {
 
   clear(main, viewHeader("Operar", "Simule diretamente no gráfico com preços observados do terminal ou em reprodução da base. Nenhuma ordem é enviada ao MT5."),
     simulation.element,
+    ultraReplay(),
     h("div", { class: "chart-layout" },
       chartFrame,
       h("div", { class: "grid" },

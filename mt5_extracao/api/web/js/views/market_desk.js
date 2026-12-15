@@ -37,7 +37,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       cancelAnimationFrame(frame);
       for (const { line, handle, owner } of lines) {
         if (owner === series()) owner.removePriceLine(line);
-        handle.remove();
+        handle?.remove();
       }
       lines = [];
     };
@@ -76,6 +76,16 @@ export function marketDesk(box, series, at, showBars, restore) {
     const name = h("input", { placeholder: "Nome da saída", maxLength: 40, "aria-label": "Nome da saída" });
     const grid = select("Grade de pesquisa", { none: "Sem grade", gradiente_dinamico: "Grade dinâmica · ATR(14)",
       gradiente_fixo: "Grade fixa · ticks" });
+    const bandChoice = select("Intervalos harmônicos", { off: "Ocultar faixas", three: "3 intervalos",
+      five: "5 intervalos", eight: "8 intervalos", twelve: "12 intervalos" });
+    const bandInfo = h("p", { class: "hint", role: "status" });
+    const bands = h("details", {}, h("summary", {}, "Gradiente harmônico · geometria"),
+      field("Faixas", bandChoice), bandInfo,
+      h("p", { class: "hint" }, "Somente geometria sobre fechamentos anteriores. Compras bloqueadas. O modelo de estoque exige ativo à vista da B3 e especificação vigente."));
+    const studying = () => !live && bandChoice.value !== "off";
+    bandChoice.onchange = () => {
+      if (snapshot && !busy && !frozen) { update(); paint(snapshot.intents); }
+    };
     const adds = input("Adições da grade", 2, 1, 4);
     const spacing = input("Espaçamento da grade", 1, 1, 1000);
     const windowStart = h("input", { type: "time", value: "00:00", "aria-label": "Entrada UTC de SIM" });
@@ -146,11 +156,17 @@ export function marketDesk(box, series, at, showBars, restore) {
       targetTicks.disabled = method.value === "alvo_r" || !!parts.value.trim();
       stopTicks.disabled = method.value === "signal_guard";
       if (!live) adds.parentNode.hidden = spacing.parentNode.hidden = grid.value === "none";
+      start.disabled = busy || frozen || studying();
+      if (studying()) {
+        clear(info, "Oculte as faixas harmônicas para criar uma nova entrada SIM.");
+        return;
+      }
       clear(info, grid.value === "none" ? "Shift + clique no preço para criar uma pendente. Arraste as linhas pelo rótulo."
-        : "Pesquisa · entrada a mercado e adições contra o movimento. Stop e alvo comuns. ATR anterior congelado em " + q.atr + " ticks.");
+        : "Pesquisa · entrada a mercado e adições contra o movimento. Stop e alvo comuns. " +
+          (grid.value === "gradiente_fixo" ? "Distância fixa em ticks." : "ATR anterior congelado em " + q.atr + " ticks."));
     }
     function pick(e) {
-      if (!valid() || !e.shiftKey || busy || frozen || moving) return;
+      if (studying() || !valid() || !e.shiftKey || busy || frozen || moving) return;
       const pt = at(e);
       if (!pt?.price) return;
       e.preventDefault();
@@ -197,7 +213,8 @@ export function marketDesk(box, series, at, showBars, restore) {
     function setBusy(value) {
       busy = value;
       next.disabled = value || frozen || live || !snapshot?.remaining;
-      start.disabled = value || frozen;
+      bandChoice.disabled = value || frozen;
+      start.disabled = value || frozen || studying();
     }
     async function review(command, plan) {
       if (busy || !valid() || frozen) return;
@@ -247,11 +264,29 @@ export function marketDesk(box, series, at, showBars, restore) {
     function paint(items, preview = false) {
       unpaint();
       const owner = series();
+      const count = { three: 3, five: 5, eight: 8, twelve: 12 }[bandChoice.value];
+      const band = snapshot.harmonic?.[count];
+      clear(bandInfo);
+      if (count && !band) clear(bandInfo, "Faixa insuficiente para separar os níveis.");
+      if (band && owner) {
+        clear(bandInfo, "Razão ideal " + band.ratio.toFixed(8) + " · arredondamento para baixo no passo observado.",
+          h("div", { class: "harmonic-levels" }, band.levels.map((v, j) => h("span", {}, "H" + j + " · " + prices(v)))));
+        band.levels.forEach((v, j) => {
+          const line = owner.createPriceLine({ price: Number(prices(v)), color: "#9262cd", lineWidth: 1, lineStyle: 2,
+            axisLabelVisible: true, title: "H" + j });
+          lines.push({ owner, line });
+        });
+      }
+      const shared = new Set();
       const add = (i, key, n, title, color, fixed = false) => {
         if (!n || !owner) return;
+        const common = i.grid_id && (key === "stop" || key === "target");
+        const identity = [i.grid_id, key, n].join("/");
+        const duplicate = common && shared.has(identity);
+        if (common) shared.add(identity);
         const value = Number(prices(n));
         const line = owner.createPriceLine({ price: value, color, lineWidth: 2, lineStyle: preview || i.pending ? 2 : 0,
-          axisLabelVisible: true, title: (preview ? "Prévia " : "SIM ") + title });
+          axisLabelVisible: !duplicate, title: (preview ? "Prévia " : "SIM ") + title });
         const handle = button(title + " " + prices(n), () => {});
         handle.className = "market-handle";
         handle.dataset.stage = preview ? "preview" : "confirmed";
@@ -259,7 +294,8 @@ export function marketDesk(box, series, at, showBars, restore) {
         handle.disabled = preview || fixed || frozen;
         handle.style.left = ({ stop: 6, target: 35, limit_price: 48 }[key] ?? 64) + "%";
         box.append(handle);
-        lines.push({ owner, line, handle, value });
+        if (duplicate) handle.hidden = true;
+        lines.push({ owner, line, handle, value, duplicate });
         handle.onpointerdown = e => {
           if (e.button || busy || frozen) return;
           e.preventDefault();
@@ -303,11 +339,12 @@ export function marketDesk(box, series, at, showBars, restore) {
         }
       }
       const track = () => {
-        if (!valid() || !lines.length || owner !== series()) return;
+        if (!valid() || !lines.some(item => item.handle) || owner !== series()) return;
         const rect = owner.getPane().getHTMLElement()?.cells[1]?.getBoundingClientRect();
         if (rect) {
           const offset = rect.top - box.getBoundingClientRect().top;
           for (const item of lines) {
+            if (!item.handle || item.duplicate) continue;
             const y = owner.priceToCoordinate(item.value);
             item.handle.hidden = y == null || y < 0 || y > rect.height;
             item.handle.style.top = offset + y + "px";
@@ -438,7 +475,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       live ? h("p", { class: "hint" }, "Grades disponíveis somente em pesquisa sobre a base.") :
         h("details", {}, h("summary", {}, "Grades · pesquisa"),
           grid, field("Adições", adds), field("Espaçamento · ticks ou múltiplo ATR", spacing)),
-      info, start, orders);
+      ...(!live ? [bands] : []), info, start, orders);
     start.className = "primary";
     clear(body, h("p", { class: "hint" }, live ?
       "SIM · terminal somente leitura. Cotações amostradas com esta tela aberta. Saltos entre amostras não são observados." :

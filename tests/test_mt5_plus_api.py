@@ -193,7 +193,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
                       "/api/robots/import", "/api/robots/{key}/backtest", "/api/robots/{key}/battery", "/api/session", "/api/shutdown", "/api/simulation",
-                      "/api/simulation/chart/preview", "/api/simulation/market", "/api/simulation/partials/preview", "/api/studies", "/api/studies/import",
+                      "/api/simulation/chart/preview", "/api/simulation/market", "/api/simulation/partials/preview", "/api/simulation/ultra-replay", "/api/studies", "/api/studies/import",
                       "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/link-snapshot",
                       "/api/studies/{study_id}/annotations", "/api/studies/{study_id}/protocols",
                       "/api/studies/{study_id}/protocols/{protocol_id}/evaluate",
@@ -1932,3 +1932,20 @@ def test_market_chart_authoritative_bid_ask_and_stale_identity(make_client):
     assert closed["realized"] == 9 and closed["net"] == 9
     assert not client.get("/api/simulation").json()["events"]
     assert not any("order_send" in call[0] for call in feed.calls)
+
+
+def test_ultra_receipt_local_read_only(make_client):
+    from tests.test_mt5_plus_ultra_replay import example
+    client, guard = make_client()
+    path = "/api/simulation/ultra-replay"
+    source = example()
+    assert client.post(path, json=source).status_code == 403
+    authed(client, guard)
+    source["receipt_path"] = "nao-abrir"
+    response = client.post(path, json=source)
+    assert response.status_code == 200 and "nao-abrir" not in response.text
+    assert response.json()["frames"][-1]["net"] == -7
+    source["comparison"]["deals"][1]["profit"] += 10
+    assert client.post(path, json=source).status_code == 422
+    assert client.post(path, content=b"0" * (4 * 1024 * 1024 + 1)).status_code == 413
+    assert not client.get("/api/simulation").json()["events"]
