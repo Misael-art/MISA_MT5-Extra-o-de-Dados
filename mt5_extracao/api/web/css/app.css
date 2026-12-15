@@ -352,3 +352,32 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .commands [role="option"]:hover, .commands [aria-selected="true"] { border-color: var(--accent); }
 .commands [aria-selected="true"] { font-weight: 700; }
 .commands [role="status"] { display: block; margin-top: .75rem; }
+
+/* Mesma escala para todos os alvos da posição simulada. */
+.sim-plan { background: var(--page); color: var(--ink); border: 1px solid var(--border); border-radius: var(--radius);
+  margin: var(--gap-sm) 0; padding: var(--gap); width: min(100%, 56rem); container-type: inline-size; }
+.sim-plan figcaption { margin-bottom: var(--gap); }
+.sim-level { display: grid; grid-template-columns: 15em 1fr 8em; gap: var(--gap); align-items: center;
+  padding-block: 5px; border-top: 1px solid var(--border); }
+.sim-level > :last-child { text-align: right; }
+.sim-head { color: var(--ink2); border: 0; }
+.sim-track, .sim-axis { position: relative; margin-inline: .65em; height: 1.45em; }
+.sim-axis span { position: absolute; transform: translateX(-50%); }
+.sim-axis span:first-child { left: 0; }
+.sim-axis span:last-child { left: 100%; }
+.sim-track::before { content: ""; position: absolute; inset: 50% 0 auto; border-top: 1px solid var(--border); }
+.sim-track span { position: absolute; top: 50%; }
+.sim-line { transform: translateY(-50%); border-top: 3px solid var(--accent); }
+.sim-line.stop { border-top: 2px dashed var(--down); }
+.sim-entry, .sim-stop, .sim-target { transform: translate(-50%, -50%); width: .7em; height: .7em; }
+.sim-entry { width: 2px; height: 1.45em; background: var(--ink); }
+.sim-stop { background: var(--down); }
+.sim-target { background: var(--accent); border-radius: 50%; }
+.sim-estimate { color: var(--ink2); font-size: var(--fs-small); }
+.sim-level.done { color: var(--ink2); }
+.sim-level.done .sim-track { opacity: .45; }
+@container (max-width: 40em) {
+  .sim-level { grid-template-columns: 1fr auto; row-gap: 2px; }
+  .sim-track, .sim-axis { grid-row: 2; grid-column: 1 / -1; margin-inline: 1em; }
+}
+.sim-plan-controls { flex: 1 0 100%; min-width: 0; }

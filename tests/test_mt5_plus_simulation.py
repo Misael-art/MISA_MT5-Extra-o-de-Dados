@@ -1152,3 +1152,19 @@ def test_gap_stops_only_remaining_at_new_price_even_while_halted(book):
     assert [e["trigger"] for e in closed["events"][-2:]] == ["stop 2", "stop 1"]
     assert closed["daily_loss"] == 48 and closed["exposure"] == 0 and closed["halted"]
     assert [d["volume"] for d in closed["deals"]] == [4, 2, 2]
+
+
+def test_exit_plan_target_can_lose_after_commission(book):
+    book.step("reserve", side="venda", volume=5)
+    book.step("accept")
+    book.step("fill", volume=5)
+    event = book.step("plan_exits", stop=105, targets=[dict(price=p, percent=20) for p in range(99, 94, -1)])
+    plan = event["intents"][0]["protection"]
+    assert [t["target_net"] for t in plan["legs"]] == [-1, 0, 1, 2, 3]
+    assert [t["stop_net"] for t in plan["legs"]] == [-7] * 5
+    assert plan["estimate"]["at_targets"] == 5
+    for price in range(99, 94, -1):
+        book.step("mark", price=price)
+    result = sim.run(book.path)
+    assert result["balance"] == 10005 and result["daily_loss"] == 1
+    assert result["events"][3]["intent"]["protection"] == plan

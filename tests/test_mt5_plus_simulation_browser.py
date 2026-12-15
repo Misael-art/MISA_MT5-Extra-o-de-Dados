@@ -1092,3 +1092,87 @@ def test_individual_stops_survive_restart_without_double_exit(chrome_plus):
     page.capture("plano-realizado")
     assert state["balance"] == 9997 and state["daily_loss"] == 10
     assert not page.errors
+
+
+@pytest.mark.parametrize("side", ["compra", "venda"])
+def test_plan_chart_shows_ordered_levels_risk_and_remaining_on_reload(chrome_plus, side):
+    page, _ = chrome_plus
+
+    def update(label, value):
+        wait_for(label, lambda: page.js(f"""(() => {{
+          const root = [...document.querySelectorAll('#main label')].find(el =>
+            el.firstChild?.textContent.trim() === '{label}' && el.getClientRects().length && !el.closest('[inert]'));
+          const control = root?.querySelector('input,select');
+          if (!control) return false;
+          control.value = '{value}';
+          control.dispatchEvent(new Event('input', {{bubbles:true}}));
+          control.dispatchEvent(new Event('change', {{bubbles:true}}));
+          return control.value === '{value}';
+        }})()"""))
+
+    def check_graph(stage, remaining):
+        selector = f'figure[aria-label="{stage}"]'
+        wait_for(stage, lambda: page.js(f"""document.querySelector('{selector}')?.getClientRects().length"""))
+        graph = page.js(f"""(() => {{
+          const chart = document.querySelector('{selector}');
+          chart.scrollIntoView({{block:'center',behavior:'instant'}});
+          const center = el => el.getBoundingClientRect().x + el.getBoundingClientRect().width / 2;
+          return {{text:chart.innerText, fits:chart.scrollWidth <= chart.clientWidth + 1,
+            positions:[...chart.querySelectorAll('.sim-level:not(.sim-head)')].map(row =>
+              ['stop','entry','target'].map(name => center(row.querySelector('.sim-' + name))))}};
+        }})()""")
+        assert graph["fits"] and len(graph["positions"]) == 5
+        assert f"Volume restante {remaining}" in graph["text"]
+        assert "Risco inicial 60,00" in graph["text"]
+        assert "Alvo -1,00 · stop -7,00" in graph["text"]
+        assert "Alvo 0,00 · stop -7,00" in graph["text"]
+        assert "Alvo +3,00 · stop -7,00" in graph["text"]
+        for stop, entry, target in graph["positions"]:
+            assert stop < entry < target if side == "compra" else target < entry < stop
+        return graph["text"]
+
+    if side == "venda":
+        page.js("localStorage.setItem('mt5p.theme','claro')")
+        page.call("Page.reload", ignoreCache=True)
+        wait_for("tema claro", lambda: page.js("document.documentElement.dataset.theme") == "light")
+    page.click("Boleta de simulação")
+    update("Lado", side)
+    update("Volume", 5)
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    update("Quantidade", 5)
+    page.click("Simular execução")
+    page.click("Planejar saídas parciais")
+    update("Total de alvos", 5)
+    page.click("Prévia das saídas")
+    page.text("Risco mantido 60,00")
+    check_graph("Prévia de preços do plano", 5)
+    page.capture("grafico-previa-" + side)
+    try:
+        for width, height in [(900, 720), (1280, 800), (1920, 1080)]:
+            page.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                      deviceScaleFactor=1, mobile=False)
+            check_graph("Prévia de preços do plano", 5)
+            assert page.js("""(() => {
+              const b = document.querySelector('figure.sim-plan').getBoundingClientRect();
+              return b.left >= 0 && b.right <= innerWidth;
+            })()""")
+            if width == 900:
+                page.capture("grafico-compacto-" + side)
+    finally:
+        page.call("Emulation.clearDeviceMetricsOverride")
+    page.click("Ativar saídas simuladas")
+    page.click("Confirmar")
+    check_graph("Níveis da posição 1", 5)
+    update("Cotação fictícia de SIM", 102 if side == "compra" else 98)
+    page.click("Marcar posições abertas")
+    page.text("Saída por alvo 2")
+    page.text("reservado 0 · exposição 36")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    assert check_graph("Níveis da posição 1", 3).count("Sem saldo") == 2
+    page.capture("grafico-saldo-" + side)
+    page.click("Abrir dossiê desta revisão")
+    page.click("Ver níveis confirmados na revisão 4")
+    check_graph("Preços confirmados na revisão 4", 5)
+    assert not page.errors
