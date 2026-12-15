@@ -1675,6 +1675,40 @@ def test_robot_card_click_opens_persisted_pf_rejection_in_both_themes(ui, monkey
         assert conn.execute(text("SELECT approved,allows_real,items_json FROM _robot_checks")).one() == (1, 1, "[]")
 
 
+@pytest.mark.parametrize("dpi", [96, 144])
+def test_battery_replacement_without_resize(ui, dpi):
+    ui.root.tk.call("tk", "scaling", dpi / 72)
+    panel = ui.robots_panel
+    _save_legacy_pf_check(ui.app.db_manager, "mql5:demoguard", [])
+    panel.reload()
+    ui.root.geometry("1280x800")
+    ui.notebook.select(panel.frame)
+    panel.select("mql5:demoguard")
+    panel.detail.tabs.select(2)
+    ui.pump(.3)
+    view = panel.detail.battery_viewport
+    import json
+    from sqlalchemy import text
+
+    items = [{"group": "estática", "id": f"item-{index}", "name": f"Verificação {index}",
+              "icon": "✓", "status": "ok", "detail": "Explicação longa de um resultado anterior. " * 5,
+              "fix": ""} for index in range(25)]
+    recorded = json.dumps(items, ensure_ascii=False)
+    with ui.app.db_manager.engine.begin() as conn:
+        conn.execute(text("UPDATE _robot_checks SET items_json = :items"), {"items": recorded})
+    panel.reload()
+    panel.select("mql5:demoguard")
+    ui.pump(.3)
+    assert view.scrollbar.winfo_manager() == "grid"
+    assert view.content.winfo_reqheight() > view.canvas.winfo_height()
+    view.canvas.yview_moveto(1)
+    ui.root.update_idletasks()
+    assert view.canvas.yview()[0] > 0 and view.canvas.yview()[1] == 1.0
+    label = panel.detail.battery_text
+    assert "Rode novamente" in label.cget("text")
+    assert label.winfo_rooty() + label.winfo_height() <= view.canvas.winfo_rooty() + view.canvas.winfo_height() + 2
+
+
 def test_long_persisted_battery_reaches_final_reason_in_small_and_large_windows(ui):
     import json
     from sqlalchemy import text
