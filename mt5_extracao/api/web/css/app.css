@@ -92,6 +92,7 @@ button, .btn { font: inherit; border: 1px solid var(--border); background: var(-
 button.primary { background: var(--accent); color: var(--on_accent); border-color: var(--accent); }
 button.primary:hover { background: var(--accent_hover); }
 button:disabled { opacity: .55; cursor: not-allowed; }
+.simulation-content[inert] :is(button, input, select, a) { opacity: .55; cursor: not-allowed; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: var(--gap); flex-wrap: wrap; }
 .tabs button { border: none; background: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--ink2); }
 .tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--ink); font-weight: 600; }

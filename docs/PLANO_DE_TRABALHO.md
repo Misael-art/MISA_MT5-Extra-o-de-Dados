@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**F0 · Reinício da API de simulação.** O teste de navegador encerra a
+API do cenário depois de perder a confirmação. A aba deve sinalizar
+desconexão e deixar os comandos inativos. Outro processo abre o mesmo
+diário, com uma nova sessão autenticada. Apenas conferir o recibo
+permite encerrar a posição fictícia. Provar a mesma intenção nos dois
+negócios, saldo final e ausência de saldo reservado ou exposição.
+
 **F0 · Emergência na carteira de SIM.** O bloqueio de entradas,
 o cancelamento do volume pendente e o encerramento ao preço fictício
 vigente são três ações distintas. A confirmação mostra a carteira e
