@@ -57,3 +57,16 @@ def test_r03_reconfirmation_and_tie_in_postgresql(pg):
     _bar(pg, 250.0, T4)  # retry do mesmo evento
     with pg.engine.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM _ohlcv_receipts")).scalar_one() == count
+
+
+def test_batch_remainder_and_delayed_receipt_keep_precedence_in_postgresql(pg):
+    count = pg._UPSERT_CHUNK_ROWS * 2 + 1
+    bars = m1_bars(pd.date_range("2026-09-14 09:00", periods=count, freq="min"))
+    corrected = bars.copy()
+    corrected.loc[[0, count - 1], ["close", "high"]] = [999.0, 1000.0]
+    for frame, instant in [(corrected, T2), (bars, T1), (corrected, T2)]:
+        assert pg.save_ohlcv_data(SYMBOL, "1 minuto", frame, received_at=instant)
+    pd.testing.assert_series_equal(pg.load_ohlcv(SYMBOL, "1 minuto").close, corrected.close, check_dtype=False)
+    with pg.engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM _ohlcv_receipts")).scalar_one() == 2 * count
+        assert conn.execute(text("SELECT COUNT(*) FROM _ohlcv_versions")).scalar_one() == count + 2
