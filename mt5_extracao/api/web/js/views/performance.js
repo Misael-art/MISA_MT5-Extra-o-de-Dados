@@ -146,19 +146,28 @@ export function revisionsSection(revs, account, after) {
 }
 
 export function syncButton(after) {
-  const button = h("button", {
-    title: "Lê os deals e as ordens históricas da conta conectada e grava o que falta na base local (aditivo, idempotente). Nada é enviado ao terminal.",
-    onclick: async () => {
-      button.disabled = true;
-      try {
-        const result = await api("/api/facts/sync", { method: "POST", body: { days: 3650, include_orders: true } });
-        const warn = result.state === "parcial" || result.revisions?.financial || result.orders?.error || result.orders?.divergent;
-        toast(result.message, !result.ok ? "bad" : warn ? "warn" : "");
-        if (after) after();
-      } catch (error) { toast(error.message, "bad"); }
-      button.disabled = false;
-    } }, "Sincronizar histórico da conta");
-  return button;
+  const recent = h("button", {
+    title: "Relê os últimos sete dias se a conta já tiver um recibo integral desta semana.",
+    onclick: () => sync("recente"),
+  }, "Sincronizar histórico da conta");
+  const full = h("button", {
+    title: "Relê até 3.650 dias de negócios e ordens para localizar ajustes antigos.",
+    onclick: () => sync("integral"),
+  }, "Reconciliação integral");
+  async function sync(mode) {
+    recent.disabled = full.disabled = true;
+    try {
+      const result = await api("/api/facts/sync", { method: "POST", body: { days: 3650, include_orders: true, mode } });
+      const warn = result.state === "parcial" || result.revisions?.financial || result.orders?.error || result.orders?.divergent;
+      toast(result.message, !result.ok ? "bad" : warn ? "warn" : "");
+      after?.();
+    } catch (error) {
+      toast(error.message, "bad");
+    } finally {
+      recent.disabled = full.disabled = false;
+    }
+  }
+  return h("span", { class: "toolbar" }, recent, full);
 }
 
 const pfText = (r) => (r.profit_factor === null || r.profit_factor === undefined ? PF_STATUS[r.profit_factor_status] || "—" : fmt.num(r.profit_factor));

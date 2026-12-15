@@ -541,12 +541,13 @@ def _confirmed_orders():
     return and_(order_syncs.c.state.in_(("ok", "vazio")), order_syncs.c.divergent == 0)
 
 
-def latest_order_sync(engine, login, server) -> dict | None:
+def latest_order_sync(engine, login, server, *, min_days=0) -> dict | None:
     if not inspect(engine).has_table(ORDER_SYNC_TABLE):
         return None
     with engine.connect() as connection:
         return _order_receipt(connection.execute(select(order_syncs).where(
-            order_syncs.c.login == int(login), order_syncs.c.server == str(server), _confirmed_orders())
+            order_syncs.c.login == int(login), order_syncs.c.server == str(server), order_syncs.c.days >= min_days,
+            _confirmed_orders())
             .order_by(order_syncs.c.id.desc()).limit(1)).mappings().first())
 
 
@@ -650,16 +651,16 @@ def _load_deals(connection, login, server, *, effective=True, positions=None, ti
     return out
 
 
-def latest_sync(engine, login, server) -> dict | None:
+def latest_sync(engine, login, server, *, min_days=0) -> dict | None:
     """Última leitura observada, independentemente do total acumulado na base."""
     with engine.connect() as connection:
-        return _latest_sync(connection, int(login), str(server))
+        return _latest_sync(connection, int(login), str(server), min_days=min_days)
 
 
-def _latest_sync(connection, login, server):
+def _latest_sync(connection, login, server, *, min_days=0):
     if not inspect(connection).has_table(SYNC_TABLE):
         return None
-    row = connection.execute(select(syncs).where(syncs.c.login == login, syncs.c.server == server)
+    row = connection.execute(select(syncs).where(syncs.c.login == login, syncs.c.server == server, syncs.c.days >= min_days)
                              .order_by(syncs.c.observed_at_utc.desc(), syncs.c.id.desc()).limit(1)).mappings().first()
     if row is None:
         return None

@@ -25,6 +25,10 @@ sincronizado. Performance e Calendário exibem o último recibo
 da conta, inclusive após reiniciar. A aba **Ordens históricas** guarda
 ordens finalizadas e recibos próprios, pagina pelo recorte do recibo e
 mostra separadamente a última tentativa e a última consulta confirmada.
+A atualização comum usa sobreposição de sete dias com recibo integral
+recente. O intervalo integral é relido na primeira atualização e
+quando o recibo de referência atinge sete dias. O operador também pode
+solicitar a reconciliação integral a qualquer momento.
 Ficam pendentes retenção, coleta residente e a qualificação nativa da
 cobertura.
 

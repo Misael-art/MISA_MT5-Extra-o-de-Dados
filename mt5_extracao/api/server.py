@@ -228,7 +228,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if not isinstance(include_orders, bool):
             return JSONResponse({"ok": False, "state": "parametro_invalido",
                                  "message": "include_orders deve ser booleano."}, status_code=422)
-        result = await run_in_threadpool(_sync_facts, ctx, days, include_orders)
+        mode = body.get("mode", "integral")
+        if mode not in ("integral", "recente"):
+            return JSONResponse({"ok": False, "state": "parametro_invalido",
+                                 "message": "mode deve ser integral ou recente."}, status_code=422)
+        result = await run_in_threadpool(_sync_facts, ctx, days, include_orders, mode)
         ctx.events.add("fatos da conta", result["message"], "INFO" if result["ok"] else "WARNING")
         return result
 
@@ -1957,18 +1961,37 @@ def _connect(ctx):
 
 
 _sync_lock = threading.Lock()
+_FACTS_OVERLAP_DAYS = 7
+_FACTS_RECHECK_INTERVAL = _dt.timedelta(days=7)
 
 
-def _sync_facts(ctx, days, include_orders=False):
+def _facts_lookback(now, requested, mode, confirmed):
+    if mode != "recente" or not confirmed:
+        return requested
+    try:
+        observed = _dt.datetime.fromisoformat(confirmed["observed_at_utc"])
+    except (ValueError, TypeError):
+        return requested
+    if observed.tzinfo is not None and _dt.timedelta(0) <= now - observed < _FACTS_RECHECK_INTERVAL:
+        return min(requested, _FACTS_OVERLAP_DAYS)
+    return requested
+
+
+def _fact_window(now, days):
+    start, end = now - _dt.timedelta(days=days), now + _dt.timedelta(days=1)
+    return start, end, {"from": start.isoformat(timespec="seconds"),
+                        "to": end.isoformat(timespec="seconds"), "days": days}
+
+
+def _sync_facts(ctx, days, include_orders=False, mode="integral"):
     """Lê o histórico de deals e grava só com proveniência confirmada.
 
     A identidade (login + servidor) é lida antes e depois da leitura; se mudar ou ficar indeterminada, nada é
     gravado. Estados: ``falha`` (erro na leitura), ``indisponivel`` (terminal sem conexão ou None do MT5),
     ``vazio`` (consulta saudável sem deals), ``parcial`` (há operações incompletas na leitura) e ``ok``.
     Sincronizações simultâneas são serializadas; a gravação é idempotente por login + servidor + ticket.
-    Com ``include_orders``, as ordens históricas da mesma janela são lidas depois dos deals e a identidade é
-    conferida de novo; a tentativa e as ordens aptas são gravadas junto aos deals. Somente um recibo confirmado
-    atualiza a cobertura de ordens.
+    Cada fonte tem seu recibo. O modo recente usa sobreposição de sete dias quando já existe leitura integral
+    recente da fonte. Na primeira consulta e a cada sete dias, a próxima sincronização relê todo o período.
     """
     from mt5_extracao.collector import account_facts, projection
     db = ctx.db
@@ -1980,19 +2003,24 @@ def _sync_facts(ctx, days, include_orders=False):
             return {"ok": False, "state": "indisponivel", "added": 0,
                     "message": "Terminal indisponível ou conta indeterminada: nada foi gravado; os fatos já "
                                "gravados continuam legíveis."}
-        now = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
-        date_from, date_to = now - _dt.timedelta(days=days), now + _dt.timedelta(days=1)
+        clock = _dt.datetime.now(_dt.timezone.utc)
+        now = clock.replace(tzinfo=None)
+        confirmed = account_facts.latest_sync(db.engine, *before, min_days=days) if mode == "recente" else None
+        deal_days = _facts_lookback(clock, days, mode, confirmed)
+        date_from, date_to, window = _fact_window(now, deal_days)
         read = ctx.gateway.deals(date_from, date_to)
         observed_at = _dt.datetime.now(_dt.timezone.utc).isoformat()
         after = ctx.gateway.account_identity()
-        history, orders_observed_at = None, None
+        history, orders_observed_at, order_window = None, None, None
         if include_orders and after == before and read["state"] in ("ok", "vazio"):
-            history = ctx.gateway.history_orders(date_from, date_to)
+            confirmed_orders = account_facts.latest_order_sync(db.engine, *before, min_days=days) if mode == "recente" else None
+            order_days = _facts_lookback(clock, days, mode, confirmed_orders)
+            order_from, order_to, order_window = _fact_window(now, order_days)
+            history = ctx.gateway.history_orders(order_from, order_to)
             orders_observed_at = _dt.datetime.now(_dt.timezone.utc).isoformat()
             after = ctx.gateway.account_identity()
-        window = {"from": date_from.isoformat(timespec="seconds"), "to": date_to.isoformat(timespec="seconds"),
-                  "days": days}
-        base = {"added": 0, "days": days, "window": window, "account": {"login": before[0], "server": before[1]}}
+        base = {"added": 0, "days": deal_days, "requested_days": days, "mode": mode, "window": window,
+                "account": {"login": before[0], "server": before[1]}}
         if after != before:
             detail = "indeterminada" if after is None else f"{after[0]}@{after[1]}"
             log.warning("Sincronização recusada: a conta mudou durante a leitura (%s@%s → %s).", *before, detail)
@@ -2015,20 +2043,21 @@ def _sync_facts(ctx, days, include_orders=False):
                 reasons[code] = reasons.get(code, 0) + 1
         state = "parcial" if incomplete else "ok" if rows else "vazio"
         receipt = {"instance": "principal", "observed_at_utc": observed_at,
-                   "window_start": window["from"], "window_end": window["to"], "days": days,
+                   "window_start": window["from"], "window_end": window["to"], "days": deal_days,
                    "state": state, "read": len(rows), "incomplete_count": len(incomplete),
                    "incomplete_reasons": reasons}
         order_receipt = None
         if history is not None:
             order_receipt = {"instance": "principal", "observed_at_utc": orders_observed_at,
-                             "window_start": window["from"], "window_end": window["to"], "days": days,
+                             "window_start": order_window["from"], "window_end": order_window["to"],
+                             "days": order_window["days"],
                              "state": history["state"], "read": history.get("read", len(history["rows"] or ()))}
         summary = account_facts.ingest(db.engine, before[0], before[1], rows, receipt=receipt,
                                        order_rows=history["rows"] if order_receipt else None,
                                        order_receipt=order_receipt)
         added = summary["added"]
-        message = (f"{added} deal(s) novo(s) de {len(rows)} lido(s) em {days} dia(s)." if rows else
-                   f"Consulta saudável sem deals em {days} dia(s). A janela foi registrada.")
+        message = (f"{added} deal(s) novo(s) de {len(rows)} lido(s) em {deal_days} dia(s)." if rows else
+                   f"Consulta saudável sem deals em {deal_days} dia(s). A janela foi registrada.")
         if summary["financial"]:
             message += (f" {summary['financial']} deal(s) já gravado(s) chegaram com valores financeiros diferentes: "
                         "as operações afetadas ficam fora dos totais até a decisão em Performance › "
@@ -2044,8 +2073,9 @@ def _sync_facts(ctx, days, include_orders=False):
         if order_receipt is not None:
             if history["state"] in ("ok", "vazio", "parcial"):
                 orders = {"state": history["state"], "read": order_receipt["read"], **summary["orders"],
-                          "observed_at_utc": orders_observed_at}
-                message += f" Ordens históricas: {orders['added']} nova(s) de {orders['read']} lida(s)."
+                          "observed_at_utc": orders_observed_at, "window": order_window}
+                message += (f" Ordens históricas: {orders['added']} nova(s) de {orders['read']} lida(s) "
+                            f"em {order_window['days']} dia(s).")
                 if history["state"] == "parcial":
                     orders["error"] = history["error"]
                     message += " A leitura de ordens foi parcial. A cobertura anterior foi preservada."
@@ -2054,7 +2084,8 @@ def _sync_facts(ctx, days, include_orders=False):
                     message += (f" {orders['divergent']} ordem(ns) divergente(s). O recibo registra os tickets. "
                                 "Registros anteriores foram preservados.")
             else:
-                orders = {"state": history["state"], "read": None, "added": 0, "error": history["error"]}
+                orders = {"state": history["state"], "read": None, "added": 0,
+                          "error": history["error"], "window": order_window}
                 message += (f" Ordens históricas não gravadas: {history['error']}. A cobertura de ordens continua a "
                             "da última leitura confirmada.")
         pending = account_facts.revision_summary(db.engine, before[0], before[1], limit=0)["pending"]
