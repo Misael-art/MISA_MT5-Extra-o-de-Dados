@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**F4 · Conta selecionada e histórico.** Uma seleção explícita em
+Performance ou Calendário vincula a sincronização à conta e servidor.
+O serviço recusa divergência antes da aquisição. A aba de ordens
+mostra a moeda da conta no recibo confirmado, inclusive offline.
+A tabela adicional mantém a leitura de bases antigas. Não se infere
+moeda do ativo nem se atribui a moeda de hoje a um recibo anterior.
+
 **F0 · Dossiê da simulação.** Operar, Performance e Calendário permitem
 abrir o corte do diário pelo número da revisão e SHA-256. A releitura
 limita os eventos ao corte, recalcula as projeções e recusa conteúdo

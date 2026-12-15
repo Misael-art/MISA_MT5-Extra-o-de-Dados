@@ -127,6 +127,7 @@ def test_historical_orders_retain_last_receipt_and_exact_tickets(chrome_plus):
     page.click("Sincronizar histórico da conta")
     page.text("Mostrando 250 de 260")
     page.text("Volume inicial")
+    page.text("Moeda da conta no recibo BRL")
     page.text("1,125")
     page.text("1,12345")
     page.text("executada")
@@ -153,4 +154,11 @@ def test_historical_orders_retain_last_receipt_and_exact_tickets(chrome_plus):
     page.click("Sincronizar histórico da conta")
     page.text("Leitura de ordens históricas recuperada.")
     page.capture("recuperada")
+    assert page.js(receipt) != confirmed
+    select_account(page, "performance", fake.login)
+    previous = fake.order_reads
+    fake.server = "QA|B"
+    page.click("Sincronizar histórico da conta")
+    page.text("A conta conectada difere da seleção")
+    assert fake.order_reads == previous
     assert page.js(receipt) != confirmed
