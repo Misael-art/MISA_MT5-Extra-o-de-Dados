@@ -2502,11 +2502,15 @@ def test_market_chart_grid_preset_partial_and_reload(chrome_plus, tmp_path):
     page.click("Conferir no gráfico")
     page.text("Risco conjunto estimado 24")
     page.text("Saída Controle · v1")
+    assert page.js("""document.querySelectorAll('.market-handle[data-stage="preview"]').length === 9 &&
+        !document.querySelector('.market-order') &&
+        [...document.querySelectorAll('.market-desk button')].some(b => b.textContent === 'Próximo fechamento' && b.disabled)""")
     page.text("1.0910")
     page.click("Confirmar")
     page.text("Posição 1")
-    wait_for("grade no próprio painel de preço", lambda: page.js(
-        "document.querySelectorAll('.operate-chart-frame .market-handle').length === 9"))
+    wait_for("grade confirmada no painel de preço", lambda: page.js(
+        """document.querySelectorAll('.market-order').length === 3 &&
+        document.querySelectorAll('.operate-chart-frame .market-handle[data-stage="confirmed"]').length === 9"""))
     page.capture("grade-atr")
     page.click("Próximo fechamento")
     page.text("faltam 29")

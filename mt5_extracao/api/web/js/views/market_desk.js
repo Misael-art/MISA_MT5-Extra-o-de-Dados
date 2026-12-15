@@ -108,7 +108,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       const version = 1 + saved().filter(p => p.name === title).length;
       const draft = { scope: scope(), name: title, version, stop: stopTicks.valueAsNumber, target: targetTicks.valueAsNumber,
         method: method.value, parameter: parameter.valueAsNumber, parts: parts.value.trim() };
-      busy = true;
+      setBusy(true);
       actions.disabled = true;
       try {
         clear(warning);
@@ -119,7 +119,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         clear(info, "Pré-configuração salva no diário SIM · v" + version);
       } catch (error) {
         if (valid()) { clear(warning, errorBox(error)); block("Releia o diário para conferir a revisão."); }
-      } finally { busy = false; schedule(); }
+      } finally { setBusy(false); schedule(); }
     }
     preset.onchange = () => {
       if (!preset.value) return;
@@ -194,9 +194,14 @@ export function marketDesk(box, series, at, showBars, restore) {
       const plan = grid.value === "none" ? null : { mode: grid.value, levels: adds.valueAsNumber, distance: spacing.valueAsNumber };
       review(action("chart.place", crypto.randomUUID(), params), plan);
     }
+    function setBusy(value) {
+      busy = value;
+      next.disabled = value || frozen || live || !snapshot?.remaining;
+      start.disabled = value || frozen;
+    }
     async function review(command, plan) {
       if (busy || !valid() || frozen) return;
-      busy = true;
+      setBusy(true);
       const extra = { command, ...(plan ? { grid: plan } : {}) };
       if (command.action === "chart.place" && preset.value !== "") {
         const p = saved()[Number(preset.value)];
@@ -235,7 +240,7 @@ export function marketDesk(box, series, at, showBars, restore) {
           if (sent || error.status === 409) block("Releia o diário. Nenhum comando será repetido.");
         }
       } finally {
-        busy = false;
+        setBusy(false);
         if (valid()) { paint(snapshot.intents); schedule(); }
       }
     }
@@ -249,6 +254,7 @@ export function marketDesk(box, series, at, showBars, restore) {
           axisLabelVisible: true, title: (preview ? "Prévia " : "SIM ") + title });
         const handle = button(title + " " + prices(n), () => {});
         handle.className = "market-handle";
+        handle.dataset.stage = preview ? "preview" : "confirmed";
         handle.style.borderColor = color;
         handle.disabled = preview || fixed || frozen;
         handle.style.left = ({ stop: 6, target: 35, limit_price: 48 }[key] ?? 64) + "%";
@@ -359,7 +365,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       }
       if (changed) showBars(data, first);
       actions.disabled = false;
-      next.disabled = live || !data.remaining;
+      next.disabled = busy || live || !data.remaining;
       clear(status, context.symbol + " · " + context.timeframe + (live ? " · Terminal · Bid " + prices(q.bid) + " / Ask " + prices(q.ask)
         : " · Reprodução · " + prices(q.bid) + " · faltam " + data.remaining) +
         " · " + new Date(q.stamp).toISOString().slice(0, 19).replace("T", " ") + (live ? " UTC" : " · eixo do servidor") +
@@ -380,6 +386,7 @@ export function marketDesk(box, series, at, showBars, restore) {
     }
     function block(message) {
       frozen = true;
+      next.disabled = true;
       actions.disabled = true;
       clearTimeout(timer);
       clearTimeout(expiry);
@@ -393,7 +400,7 @@ export function marketDesk(box, series, at, showBars, restore) {
     async function sync(op) {
       if (!valid()) return;
       if (busy || moving != null) { schedule(); return; }
-      busy = true;
+      setBusy(true);
       try {
         const data = await call(op, op === "next" ? { seq: snapshot.seq } : {});
         if (!valid()) return;
@@ -404,7 +411,7 @@ export function marketDesk(box, series, at, showBars, restore) {
           block("Simulação suspensa. Confira a origem e releia o diário.");
           clear(warning, errorBox(error));
         }
-      } finally { busy = false; schedule(); }
+      } finally { setBusy(false); schedule(); }
     }
     for (const el of [kind, side, method, grid]) el.addEventListener("change", update);
     parts.oninput = update;
