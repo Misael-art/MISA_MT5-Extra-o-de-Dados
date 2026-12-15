@@ -278,8 +278,9 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             data = simulation.run(ctx.config_path, command, cut=cut)
             if not cut and data.get("deployments"):
                 # O recibo permanece congelado. A observação corrente expira mesmo sem novo evento.
-                from .simulation_robots import deployment_capacity, observed
+                from .simulation_robots import deployment_capacity, monitor_rows, observed
                 now = simulation.time.time_ns() // 1_000_000
+                data["deployment_summary"] = monitor_rows(data)
                 data["deployment_capacity"] = deployment_capacity(data["deployments"])
                 data["deployment_status"] = {r["deployment_id"]: observed(r, now) for r in data["deployments"]}
             return data

@@ -1968,3 +1968,28 @@ def test_last_simulated_deployment_slot_is_atomic_until_confirmed_stop(book):
     assert after["deployments"][0]["state"] == "PARADO"
     assert sum(d["state"] != "PARADO" for d in after["deployments"]) == 10
     assert not after["intents"] and not after["deals"] and after["exposure"] == 0
+
+
+def test_sim_robot_monitor_excludes_manual_risk_and_previous_day(book):
+    from mt5_extracao.api.simulation_robots import monitor_rows
+    a = _register_sim_robot(book, 101)
+    b = _register_sim_robot(book, 102, scope=sim.PORTFOLIOS[1])
+    _start_sim_robot(book, a)
+    _robot_step(book, "reserve", a["deployment_id"])
+    book.step("accept")
+    unknown = book.step("lose_ack", volume=1)
+    assert monitor_rows(unknown)[a["deployment_id"]]["cash"] is None
+    fill = book.step("reconcile")
+    snapshot = monitor_rows(fill)[a["deployment_id"]]
+    assert (snapshot["cash"], snapshot["open"], snapshot["exposure"]) == (-1, 1, 12)
+    book.uid = str(uuid.uuid4())
+    mixed = book.step("reserve", side="venda", volume=2)
+    rows = monitor_rows(mixed)
+    assert mixed["reserved"] == 24 and rows[a["deployment_id"]]["reserved"] == 0
+    assert rows[b["deployment_id"]]["cash"] == rows[b["deployment_id"]]["open"] == 0
+    book.ms += sim.DAY_MS
+    closed = sim.run(book.path, dict(request(mixed["seq"], "mark", price=105), scope=sim.ACCOUNT))
+    today = monitor_rows(closed)[a["deployment_id"]]
+    assert (today["cash"], today["open"], today["exposure"]) == (4, 0, 0)
+    assert closed["realized"] == 3 and closed["reserved"] == 24
+    assert sim.run(book.path)["digest"] == closed["digest"]

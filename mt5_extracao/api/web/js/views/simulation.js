@@ -581,7 +581,7 @@ function robotPanel(data, wallet, act, opened, timers) {
   return panel;
 }
 
-export function simulationPanel(root, interactive = false) {
+export function simulationPanel(root, interactive = false, monitor = null) {
   let chart;
   let busy = false;
   let connected = false;
@@ -665,7 +665,7 @@ export function simulationPanel(root, interactive = false) {
         return;
       }
       if (announced > revision) return;
-      chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
+      if (!monitor) chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
       draw(data);
       chart?.draw();
       const last = data.events.at(-1);
@@ -701,6 +701,10 @@ export function simulationPanel(root, interactive = false) {
 
   function draw(data) {
     dropRobotTimers();
+    if (monitor) {
+      drawMonitor(content, data, monitor, robotTimers);
+      return;
+    }
     if (!interactive) {
       clear(content, h("a", { href: "#/operar" }, "Voltar a Operar"), report(data, chart));
       return;
@@ -1035,6 +1039,7 @@ export function simulationPanel(root, interactive = false) {
       !allocation.archived && preview, active, data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
   }
   function suspend(message) {
+    if (monitor) { dropRobotTimers(); clear(content); }
     generation++;
     connected = false;
     reload.disabled = true;
@@ -1103,4 +1108,108 @@ export function simulationDossier(root, query) {
     chart?.draw();
   }).catch(error => { if (!disposed) clear(body, errorBox(error)); });
   return () => { disposed = true; chart?.dispose(); };
+}
+
+
+// Painel passivo. O histórico de SIM não representa implantações do terminal.
+export function deploymentMonitor(compact = false) {
+  const node = h("div");
+  const selection = { compact, wallet: "", opened: new Set() };
+  const element = h("details", { class: "card section" },
+    h("summary", {}, compact ? "Resumo dos Experts simulados" : "Implantações simuladas · situação e histórico"), node);
+  let cleanup;
+  element.ontoggle = () => {
+    cleanup?.();
+    cleanup = element.open ? simulationPanel(node, false, selection) : null;
+    if (!element.open) clear(node);
+  };
+  return { element, dispose() { element.ontoggle = null; cleanup?.(); } };
+}
+
+const controlLabel = {
+  "robot.register": "Cadastro", "robot.start": "Pedido de início", "robot.pause": "Pedido de pausa",
+  "robot.resume": "Pedido de retomada", "robot.stop": "Pedido de parada", "robot.ack": "Recibo simulado",
+  "robot.reserve": "Reserva de entrada", "robot.heartbeat": "Sinal de vida", "robot.revision": "Revisão do preset",
+  halt: "Bloqueio da conta", resume: "Liberação da conta"
+};
+
+function drawMonitor(content, data, selection, timers) {
+  const { compact, opened } = selection;
+  const rows = data.deployments || [];
+  if (!rows.length) {
+    clear(content, h("p", {}, "Nenhum Expert registrado na simulação."),
+      h("a", { href: "#/operar" }, "Abrir Operar para registrar o roteiro"));
+    return;
+  }
+  const grid = h("div", { class: compact ? "section" : "grid two section" });
+  const select = h("select", { "aria-label": "Filtrar carteira dos Experts simulados" },
+    h("option", { value: "" }, "Todas as carteiras"), [1, 2].map(n => h("option", { value: String(n) }, "Carteira " + n)));
+  select.value = selection.wallet;
+  const draw = () => {
+    while (timers.length) clearTimeout(timers.pop());
+    const cards = rows.filter(r => !selection.wallet || String(walletId(r)) === selection.wallet);
+    const clocks = [];
+    clear(grid, !cards.length && h("p", {}, "Sem implantação nessa carteira."), cards.map(r => {
+      const uid = r.deployment_id;
+      const row = data.deployment_summary[uid];
+      const status = h("strong");
+      const pulse = h("div", { class: "hint" });
+      const card = h("section", { class: "card", "aria-label": "Painel de " + r.name, style: "overflow-wrap:anywhere" },
+        status, pulse, h("p", {}, "Carteira " + walletId(r) + " · SIM · v" + r.preset_revision + " · " + r.fingerprint.slice(0, 10)),
+        h("p", {}, `Posição ${row.open} · pendente ${row.pending} · exposição ${row.exposure} · reserva ${row.reserved}`),
+        h("p", {}, "Caixa do dia UTC " + (row.cash == null ? "em conferência" : fmt.num(row.cash)) +
+          " · " + timestamp(data.risk_day * 86400000).slice(0, 10)));
+      clocks.push(now => {
+        let state = data.deployment_status[uid];
+        if (now < r.observed_at) state = "DESCONHECIDO";
+        else if (now >= r.observed_at + r.pulse_ms) {
+          if (state === "ATIVO") state = "DESCONHECIDO";
+          if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) state = "ERRO";
+        }
+        const bad = ["DESCONHECIDO", "TRAVADO", "ERRO"].includes(state);
+        status.className = bad ? "bad" : "";
+        status.textContent = (bad ? "⚠ " : "● ") + r.name + " · " + state;
+        pulse.textContent = "Último sinal " + (r.heartbeat && now >= r.heartbeat
+          ? Math.floor((now - r.heartbeat) / 1000) + " s atrás" : "indisponível");
+      });
+      if (!compact) {
+        const history = h("details", { open: opened.has(uid) }, h("summary", {}, "Histórico de " + r.name),
+          h("p", {}, "Implantação " + uid + " · inputs da revisão " + r.inputs_sha),
+          h("p", {}, "Último recibo " + (r.receipt_id || "ausente") + " · pedido " + (r.control_id || "ausente")));
+        history.ontoggle = () => {
+          if (!history.isConnected) return;
+          if (history.open) opened.add(uid); else opened.delete(uid);
+          if (history.open && !history.querySelector("ol")) {
+            const list = h("ol");
+            let registered = false;
+            for (const e of data.events) {
+              if (e.deployment?.deployment_id === uid) registered = true;
+              if (e.command.deployment_id !== uid && e.intent?.deployment_id !== uid &&
+                  !(registered && ["halt", "resume"].includes(e.command.action))) continue;
+              list.append(h("li", {}, timestamp(e.time_msc) + " UTC · " +
+                (controlLabel[e.command.action] || stateLabel[e.state] || e.command.action) + " · " + e.state,
+                e.deal && h("div", {}, `Negócio ${e.deal.ticket} · ordem ${e.deal.order} · posição ${e.deal.position_id}`),
+                h("div", { class: "hint" }, "Pedido " + e.command.request_id)));
+            }
+            history.append(list);
+          }
+        };
+        card.append(history);
+      }
+      return card;
+    }));
+    function tick() {
+      const now = Date.now();
+      clocks.forEach(update => update(now));
+      timers[0] = setTimeout(tick, 1000);
+    }
+    tick();
+  };
+  select.onchange = () => { selection.wallet = select.value; draw(); };
+  clear(content, compact ? h("a", { href: "#/robos" }, "Ver implantações em Robôs") : select,
+    h("p", {}, "Risco máximo compartilhado " + data.risk_limit + " · disponível " + data.remaining +
+      " · cenário fictício sem bateria, Tester ou DEMO. Caixa por data de negócio, com comissões."),
+    grid, !compact && h("a", { href: `#/dossie?sim_seq=${data.seq}&digest=${data.digest}&day=${data.risk_day}` },
+      "Abrir dossiê desta revisão"));
+  draw();
 }

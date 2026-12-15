@@ -1798,6 +1798,7 @@ def test_simulated_expert_requires_live_receipt_before_reserving(make_client, mo
     clock.ms += row["pulse_ms"]
     current = client.get(path).json()
     assert current["seq"] == 3 and current["deployment_status"][uid] == "DESCONHECIDO"
+    assert current["deployment_summary"][uid]["exposure"] == 0
     assert post(3, "reserve", intent_id=str(uuid4())).status_code == 409
     assert post(3, "heartbeat", **receipt).json()["deployment_status"][uid] == "ATIVO"
     assert post(4, "reserve", intent_id=str(uuid4()), volume=2).status_code == 400

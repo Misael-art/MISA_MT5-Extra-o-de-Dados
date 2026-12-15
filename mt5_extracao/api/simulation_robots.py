@@ -148,3 +148,26 @@ def transition(data, events, now, items, halted, profiles):
     if halted and following == "ATIVO":
         raise SimulationError("Entradas bloqueadas.")
     return dict(robot, state=following, observed_at=now, heartbeat=now, receipt_id=data["request_id"])
+
+
+
+def monitor_rows(data):
+    """Fluxo diário confirmado e risco por implantação. Somente no retrato corrente."""
+    from .simulation import DAY_MS, _risk
+    groups = {r["deployment_id"]: [] for r in data["deployments"]}
+    owners = {}
+    for item in data["intents"]:
+        uid = item.get("deployment_id")
+        if uid:
+            groups[uid].append(item)
+            owners[item["intent_id"]] = uid
+    rows = {}
+    for uid, items in groups.items():
+        reserved, exposure = _risk(items)
+        rows[uid] = dict(reserved=reserved, exposure=exposure, cash=0 if data["reconciled"] else None,
+                         pending=sum(i["pending"] for i in items), open=sum(i["open"] for i in items))
+    for deal in data["deals"]:
+        uid = owners.get(deal["intent_id"])
+        if uid and data["reconciled"] and deal["time_msc"] // DAY_MS == data["risk_day"]:
+            rows[uid]["cash"] += deal["profit"] + deal["commission"]
+    return rows

@@ -1783,3 +1783,66 @@ def test_pending_socket_event_reads_only_revisions_missing_from_post(chrome_plus
     assert result["seq"] == (2 if newer else 1)
     assert result["reserved"] == (0 if newer else 12)
     assert not page.errors
+
+
+def test_robot_cards_show_only_simulated_history_and_resume_after_navigation(chrome_plus):
+    page, _ = chrome_plus
+    page.route("robos")
+    page.click("Implantações simuladas")
+    page.text("Nenhum Expert registrado na simulação")
+    page.route("operar")
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.text("reservado 12 · exposição 0")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    page.click("Pedir pausa")
+    page.text("SIM Controle 101 · PAUSANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.route("visao-geral")
+    page.click("Resumo dos Experts simulados")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.click("Ver implantações em Robôs")
+    page.click("Implantações simuladas")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.text("Posição 1 · pendente 0 · exposição 12 · reserva 0")
+    page.text("Caixa do dia UTC -1,00")
+    page.click("Histórico de SIM Controle 101")
+    page.text("Recibo simulado · PAUSADO")
+    page.text("Negócio 1")
+    page.js("""document.querySelector('[aria-label="Painel de SIM Controle 101"]').scrollIntoView({block:"center"})""")
+    page.capture("monitor-robot")
+    assert not page.js("""document.querySelector('[aria-label="Painel de SIM Controle 101"] button') !== null""")
+    peer = page.another_tab()
+    peer.route("operar")
+    peer.click("Boleta de simulação")
+    peer.text("reservado 0 · exposição 12")
+    assert peer.js("""(() => {
+      const field = [...document.querySelectorAll("main label")].find(
+        e => e.innerText.trim() === "Cotação fictícia de SIM")?.querySelector("input");
+      if (!field) return false;
+      field.value = "105";
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+      return true;
+    })()""")
+    peer.click("Marcar posições abertas")
+    peer.text("reservado 0 · exposição 0")
+    page.call("Page.bringToFront")
+    page.text("Caixa do dia UTC 3,00")
+    page.text("Negócio 2")
+    page.text("Posição 0 · pendente 0 · exposição 0 · reserva 0")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 10")
+    assert not peer.errors and not page.errors

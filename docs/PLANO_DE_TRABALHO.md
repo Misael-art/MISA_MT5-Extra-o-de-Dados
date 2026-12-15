@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Monitor de implantações simuladas.** Abrir em Robôs os cartões do diário de SIM e acompanhar a última confirmação. Conferir o histórico, o pedido e o recibo, a posição e o caixa por negócio em UTC. O resumo na Visão geral também é de leitura. A boleta de ensaio permanece em Operar.
+
 **F8 · Bloqueio da plataforma.** Robôs e Configurações distinguem uma resposta afirmativa, negativa e ausente da negociação algorítmica. A permissão informada pela conta é apresentada separadamente. A interface permanece sem acesso a comandos operacionais.
 
 **F9 · Contexto da bateria.** Selecionar o backtest no detalhe de Robôs e conferir o recibo com a referência da avaliação. Mudar a seleção retira o parecer anterior. A aprovação estatística não habilita o terminal.

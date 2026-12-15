@@ -2,6 +2,7 @@
 // (mt5x portfolio, pela ponte ou pelo retrato do guardião), alertas e a trava PARAR TUDO, robôs, trabalhos,
 // atividade e base. Tudo em leitura: nada aqui envia, altera ou cancela ordens.
 import { api, card, clear, fmt, h, metric, soonCard, table, viewHeader } from "../core.js";
+import { deploymentMonitor } from "./simulation.js";
 import * as ws from "../ws.js";
 
 export function positionColumns(currency) {
@@ -72,6 +73,7 @@ export function render(main, { store }) {
   const positionsBox = h("div");
   const ordersBox = h("div");
   const activityBox = h("div");
+  const monitor = deploymentMonitor(true);
   const robotsBox = h("div");
   const baseBox = h("div");
   const portfolioBox = h("div", {}, h("p", { class: "muted" }, "Carregando a carteira…"));
@@ -87,7 +89,7 @@ export function render(main, { store }) {
     h("div", { class: "grid two section" },
       card("Carteira e risco até o stop", h("p", { class: "hint" }, "O mesmo de mt5x portfolio: todas as posições e ordens, de quem são e quanto arriscam até o stop."), portfolioBox),
       card("Alertas e travas", alertsBox)),
-    h("div", { class: "grid two section" }, card("Robôs", robotsBox), card("Trabalhos", jobsBox)),
+    h("div", { class: "grid two section" }, card("Robôs", robotsBox, monitor.element), card("Trabalhos", jobsBox)),
     h("div", { class: "grid two section" }, card("Atividade recente", activityBox),
       soonCard("Patrimônio do dia", "Curva de 1 s por instância a partir do coletor residente (MP-PERF-01). Perda do dia × limite e stop global chegam com a Safety (MP-RSK-01, F3/F6).", "F3")),
     h("div", { class: "section" }, card("Base de dados", baseBox)));
@@ -152,7 +154,7 @@ export function render(main, { store }) {
     clear(robotsBox,
       h("p", {}, `${r.total} robô(s) no catálogo (${r.mql5} MQL5, ${r.python} Python). `, h("a", { href: "#/robos" }, "Abrir Robôs")),
       h("p", {}, "Por estágio: " + (Object.entries(r.by_stage).map(([k, n]) => `${k} ${n}`).join(", ") || "—") + `. Validações: ${st.validations.total} gravada(s), ${st.validations.approved} aprovada(s).`),
-      h("p", { class: "hint muted" }, "Robôs em operação (estado, sinal de vida e resultado do dia) chegam na F8."));
+      h("p", { class: "hint muted" }, "Robôs em operação no terminal chegam na F8."));
     drawAlerts();
   }).catch((e) => clear(robotsBox, h("p", { class: "bad" }, e.message)));
   loadStatus();
@@ -229,5 +231,5 @@ export function render(main, { store }) {
       : h("p", { class: "warn" }, inv.message));
   }).catch((e) => clear(baseBox, h("p", { class: "bad" }, e.message)));
 
-  return () => { alive = false; clearTimeout(timer); offStore(); offPositions(); offOrders(); offActivity(); };
+  return () => { monitor.dispose(); alive = false; clearTimeout(timer); offStore(); offPositions(); offOrders(); offActivity(); };
 }
