@@ -463,6 +463,13 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
                     expires_at=now + 5000, state="GRAVADA", order=None, position_id=seq)
         if owner:
             item.update(magic=owner["magic"], deployment_id=owner["deployment_id"], inputs_sha=owner["inputs_sha"])
+            # A avaliação só explica a revisão que o operador viu. A admissão é sempre recalculada.
+            previous = events[-1]
+            decision = previous.get("decision")
+            if (decision and decision["eligible"] and decision["inputs_sha"] == owner["inputs_sha"]
+                    and previous["command"]["deployment_id"] == owner["deployment_id"]
+                    and previous["command"]["scope"] == scope and previous["time_msc"] // DAY_MS == now // DAY_MS):
+                item["decision_id"] = previous["command"]["request_id"]
         elif profile:
             item["magic"] = profile["magic"]
         if data["scope"] != SCOPE:
@@ -973,8 +980,12 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
     seq = len(events) + 1
     if command["action"] in ("exit_leg", "manage_leg"):
         leg_number = command["leg_number"]
-    deployment = None
-    if command["action"].startswith("robot.") and command["action"] != "robot.reserve":
+    deployment = decision = None
+    if command["action"] == "robot.decision":
+        from .simulation_robots import assess
+        decision = assess(command, events, now, *_snapshot(events))
+        state, item, deal = "AVALIADA", None, None
+    elif command["action"].startswith("robot.") and command["action"] != "robot.reserve":
         from .simulation_robots import transition
         items, deals, halted = _snapshot(events)
         deployment = transition(command, events, now, items, halted, _profiles(events))
@@ -989,6 +1000,8 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
+    if decision:
+        event["decision"] = decision
     if deployment:
         event["deployment"] = deployment
     if parent:

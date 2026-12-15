@@ -11,6 +11,7 @@ PULSE_MS = 30_000
 SIM_SLOTS = 10  # D15 no ensaio de uma instância, sem sessões portáteis.
 ACTIONS = {"robot." + name: {"deployment_id"} for name in ("start", "pause", "resume", "stop", "reserve")}
 ACTIONS["robot.revision"] = {"deployment_id", "preset_revision"}
+ACTIONS["robot.decision"] = {"deployment_id"}
 ACTIONS["robot.register"] = {"deployment_id", "magic", "preset_revision"}
 for _name in ("ack", "heartbeat"):
     ACTIONS["robot." + _name] = {"deployment_id", "fingerprint", "inputs_sha", "control_id"}
@@ -171,3 +172,32 @@ def monitor_rows(data):
         if uid and data["reconciled"] and deal["time_msc"] // DAY_MS == data["risk_day"]:
             rows[uid]["cash"] += deal["profit"] + deal["commission"]
     return rows
+
+
+
+def assess(command, events, now, items, deals, halted):
+    """Avaliação solicitada pelo operador, sem sinal de mercado nem reserva."""
+    from .simulation import _check_activation, _profiles
+    uid, scope = command["deployment_id"], command["scope"]
+    robot = _get(snapshots(events), uid, scope)
+    if _profiles(events).get(scope, {}).get("archived"):
+        raise SimulationError("Carteira arquivada.")
+    if any(i["state"] == "INCERTA" for i in items.values()):
+        raise SimulationError("Confira o recibo incerto antes de avaliar.")
+    state = observed(robot, now)
+    held = any(i.get("deployment_id") == uid and (i["pending"] or i["open"]) for i in items.values())
+    reasons = []
+    if state != "ATIVO":
+        reasons.append("Sem confirmação de atividade.")
+    if halted:
+        reasons.append("Entradas bloqueadas na conta.")
+    if held:
+        reasons.append("Já existe uma pendência ou posição do roteiro.")
+    else:
+        try:
+            _check_activation(robot, items, deals, events, now)
+        except SimulationError as exc:
+            reasons.append(str(exc))
+    return dict(name=robot["name"], state=state, eligible=not reasons, reasons=reasons,
+                side=robot["inputs"]["side"], inputs_sha=robot["inputs_sha"],
+                preset_revision=robot["preset_revision"], signal="roteiro_ficticio")

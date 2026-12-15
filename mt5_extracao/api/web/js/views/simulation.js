@@ -12,6 +12,7 @@ const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
 const eventScope = e => ["halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  AVALIADA: "Roteiro avaliado sem reserva",
   PRESET_SALVO: "Preset de saídas salvo",
   CARTEIRA_CRIADA: "Carteira criada", CARTEIRA_ARQUIVADA: "Carteira arquivada",
   GESTAO_ATIVA: "Gestão de stop ativa", STOP_AJUSTADO: "Stop ajustado",
@@ -336,6 +337,7 @@ function trace(data, ids) {
       e.command.action === "wallet_create" ? `Identificação · ${e.command.code} · ${e.command.name} · magic ${e.command.magic}` :
       e.command.action === "save_exit_preset" ? `Salvar ${e.command.name} v${e.command.revision} · plano ${e.command.source_seq}` :
       e.command.action === "apply_exit_preset" ? `Aplicar ${e.command.name} v${e.command.revision} · plano ${e.intent.protection.preset.source_seq}` :
+      e.decision ? e.decision.name + " · " + decisionSummary(e) :
       e.command.deployment_id ? `${e.deployment?.name ?? "Expert " + e.intent?.magic} · ${e.command.action}` :
       e.command.action === "wallet_archive" ? "Arquivamento da carteira" :
       e.command.action === "manage_leg" ? `Gestão ativada na saída ${e.leg_number}` :
@@ -374,6 +376,8 @@ function dossierLog(data) {
     if (chosen) {
       const parents = new Set(rows.filter(e => e.intent?.intent_id === chosen && e.parent_request)
         .map(e => e.parent_request));
+      const decision = data.intents.find(i => i.intent_id === chosen)?.decision_id;
+      if (decision) parents.add(decision);
       rows = rows.filter(e => e.intent?.intent_id === chosen || (!e.intent && parents.has(e.command.request_id)));
     }
     const plans = rows.filter(e => ["plan_exits", "plan_stops", "apply_exit_preset"].includes(e.command.action)
@@ -391,7 +395,7 @@ function dossierLog(data) {
           }
         } }, h("summary", {}, `Ver níveis confirmados na revisão ${e.seq}`))))) : null,
       trace({ events: rows }));
-    clear(count, `${rows.length} de ${data.events.length} eventos. O filtro inclui comandos coletivos de origem e mantém os totais da revisão inteira.`);
+    clear(count, `${rows.length} de ${data.events.length} eventos. O filtro inclui a avaliação vinculada e os comandos coletivos de origem e mantém os totais da revisão inteira.`);
   };
   select.addEventListener("change", draw);
   draw();
@@ -544,6 +548,7 @@ function robotPanel(data, wallet, act, opened, timers) {
         } }, label);
         actions.append(button);
       }
+      command("decision", "Avaliar roteiro de SIM");
       if (state === "PARADO") {
         command("start", "Iniciar roteiro", data.halted || missing || !slots?.available);
         const next = r.preset_revision === 1 ? 2 : 1;
@@ -560,7 +565,8 @@ function robotPanel(data, wallet, act, opened, timers) {
       if (state === "PAUSADO") command("resume", "Pedir retomada", data.halted || missing);
       if (["ATIVO", "PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"].includes(state)) command("stop", "Pedir parada", held);
     }
-    item.append(status, h("details", {}, h("summary", {}, "Conferir identidade do roteiro"),
+    const latest = data.events.findLast(e => e.command.deployment_id === deployment_id && e.decision);
+    item.append(status, latest && h("p", { class: "hint" }, decisionSummary(latest)), h("details", {}, h("summary", {}, "Conferir identidade do roteiro"),
       h("p", { style: "overflow-wrap:anywhere" }, `Implantação ${deployment_id} · assinatura do roteiro ${fingerprint} · hash dos inputs ${inputs_sha} · pedido ${r.control_id || "ausente"} · último recibo ${r.receipt_id || "ausente"} · último sinal ${r.heartbeat ? timestamp(r.heartbeat) + " UTC" : "ausente"}`)),
       actions);
     if (missing) item.append(h("p", { class: "hint" },
@@ -1126,7 +1132,14 @@ export function deploymentMonitor(compact = false) {
   return { element, dispose() { element.ontoggle = null; cleanup?.(); } };
 }
 
+function decisionSummary(e) {
+  const d = e.decision;
+  return `Avaliação ${d.eligible ? "elegível" : "bloqueada"} · ${d.state} · v${d.preset_revision} · ${d.side} · ${timestamp(e.time_msc)} UTC · revisão ${e.seq}. ` +
+    d.reasons.join(" ") + " Roteiro fictício sem sinal de mercado. A avaliação não reserva saldo.";
+}
+
 const controlLabel = {
+  "robot.decision": "Avaliação",
   "robot.register": "Cadastro", "robot.start": "Pedido de início", "robot.pause": "Pedido de pausa",
   "robot.resume": "Pedido de retomada", "robot.stop": "Pedido de parada", "robot.ack": "Recibo simulado",
   "robot.reserve": "Reserva de entrada", "robot.heartbeat": "Sinal de vida", "robot.revision": "Revisão do preset",
@@ -1188,6 +1201,9 @@ function drawMonitor(content, data, selection, timers) {
                   !(registered && ["halt", "resume"].includes(e.command.action))) continue;
               list.append(h("li", {}, timestamp(e.time_msc) + " UTC · " +
                 (controlLabel[e.command.action] || stateLabel[e.state] || e.command.action) + " · " + e.state,
+                e.decision && h("p", {}, decisionSummary(e)),
+                e.command.action === "robot.reserve" && h("div", {}, e.intent.decision_id
+                  ? "Pedido vinculado à avaliação " + e.intent.decision_id : "Pedido sem avaliação da mesma revisão"),
                 e.deal && h("div", {}, `Negócio ${e.deal.ticket} · ordem ${e.deal.order} · posição ${e.deal.position_id}`),
                 h("div", { class: "hint" }, "Pedido " + e.command.request_id)));
             }

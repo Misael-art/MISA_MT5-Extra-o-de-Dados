@@ -1993,3 +1993,43 @@ def test_sim_robot_monitor_excludes_manual_risk_and_previous_day(book):
     assert (today["cash"], today["open"], today["exposure"]) == (4, 0, 0)
     assert closed["realized"] == 3 and closed["reserved"] == 24
     assert sim.run(book.path)["digest"] == closed["digest"]
+
+
+def test_sim_robot_decision_evidence_never_submits_or_renews_and_only_links_exact_revision(book):
+    robot = _register_sim_robot(book, 299)
+    uid = robot["deployment_id"]
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "decision", uid, scope=sim.PORTFOLIOS[1])
+    idle = _robot_step(book, "decision", uid)
+    assert idle["events"][-1]["decision"]["eligible"] is False
+    assert idle["reserved"] == 0 and not idle["intents"]
+    active = _start_sim_robot(book, robot)
+    book.ms += 25000
+    result = _robot_step(book, "decision", uid)
+    checked = result["events"][-1]
+    assert checked["state"] == "AVALIADA" and checked["deal"] is None and checked["intent"] is None
+    assert result["deployments"] == active["deployments"]
+    assert checked["decision"]["eligible"] is True
+    assert checked["decision"]["inputs_sha"] == robot["inputs_sha"]
+    assert not result["intents"] and not result["deals"] and result["reserved"] == 0
+    assert sim.run(book.path, checked["command"]) == result
+    cut = (result["seq"], result["digest"], result["risk_day"])
+    book.ms += 5000
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", uid)
+    stale = _robot_step(book, "decision", uid)
+    assert stale["events"][-1]["decision"]["state"] == "DESCONHECIDO"
+    _observe_robot(book, robot, "heartbeat")
+    unrelated = _robot_step(book, "reserve", uid)
+    assert not unrelated["intents"][0].get("decision_id")
+    assert not _robot_step(book, "decision", uid)["events"][-1]["decision"]["eligible"]
+    book.step("cancel")
+    book.uid = str(uuid.uuid4())
+    current = _robot_step(book, "decision", uid)["events"][-1]
+    linked = _robot_step(book, "reserve", uid)["intents"][-1]
+    assert linked["decision_id"] == current["command"]["request_id"]
+    book.step("accept")
+    final = book.step("fill", volume=1)
+    assert final["deals"][0]["intent_id"] == linked["intent_id"]
+    assert sim.run(book.path, cut=cut) == result
+    assert final["exposure"] == 12 and final["reserved"] == 0

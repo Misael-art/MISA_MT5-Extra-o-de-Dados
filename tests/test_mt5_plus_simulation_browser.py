@@ -1846,3 +1846,49 @@ def test_robot_cards_show_only_simulated_history_and_resume_after_navigation(chr
     page.click("Abrir dossiê desta revisão")
     page.text("Revisão congelada 10")
     assert not peer.errors and not page.errors
+
+
+def test_sim_robot_decision_has_no_money_effect_before_separate_reservation(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO")
+    page.click("Avaliar roteiro de SIM")
+    page.text("Avaliação bloqueada · PARADO")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO")
+    page.click("Avaliar roteiro de SIM")
+    page.text("Avaliação elegível · ATIVO")
+    page.text("reservado 0 · exposição 0")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.text("reservado 12 · exposição 0")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    page.route("robos")
+    page.click("Implantações simuladas")
+    page.click("Histórico de SIM Controle 101")
+    page.text("Avaliação bloqueada · PARADO")
+    page.text("Avaliação elegível · ATIVO")
+    page.text("Pedido vinculado à avaliação")
+    page.text("Negócio 1")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Filtrar diário por intenção")
+    data = simulation.run(ctx.config_path)
+    assert page.js("""(() => {
+      const select = document.querySelector('[aria-label="Filtrar diário por intenção"]');
+      select.selectedIndex = 1;
+      select.dispatchEvent(new Event("change"));
+      return select.value;
+    })()""") == data["intents"][0]["intent_id"]
+    detail = page.js("""document.querySelector('[aria-label="Eventos da intenção"]').innerText""")
+    assert data["intents"][0]["decision_id"] in detail
+    assert "Avaliação elegível" in detail and "Avaliação bloqueada" not in detail
+    assert "robot.reserve" in detail and "Aceite" in detail and "Execução" in detail
+    assert not page.errors
