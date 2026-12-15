@@ -391,13 +391,17 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/performance")
     def performance(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
                     days: int = Query(0, ge=0, le=36500), magic: str = Query("", max_length=400),
-                    symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20)):
+                    symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20),
+                    chart_points: Optional[int] = Query(None, ge=64, le=10000)):
         facts = _facts_for(ctx, login, server)
         if "error" in facts:
             return facts
         from . import performance_view
         try:
-            return _browser_ids(performance_view.performance(ctx.config, facts, days, magic, symbol, origin))
+            data = performance_view.performance(ctx.config, facts, days, magic, symbol, origin)
+            if chart_points is not None:
+                data = performance_view.chart_view(data, chart_points)
+            return JSONResponse(_browser_ids(data))
         except studies_mod.StudyError as error:
             return _study_error(error)
 

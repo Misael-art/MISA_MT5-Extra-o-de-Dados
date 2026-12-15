@@ -1505,3 +1505,37 @@ def test_performance_csv_all_filtered_rows_and_stale_snapshot(make_client):
     export = client.get(path, params={**request, "digest": updated["operations_digest"]})
     changed = list(csv.DictReader(io.StringIO(export.content.decode("utf-8-sig")), delimiter=";"))
     assert changed[-1]["Estado"] == "incompleta" and changed[-1]["Líquido"] == ""
+
+
+def test_performance_visual_curve_preserves_finances_and_last_exit_per_second(make_client):
+    from mt5_extracao.collector import account_facts
+    from tests.test_mt5_plus_account_facts import _qa_pair
+
+    client, guard = make_client()
+    authed(client, guard)
+    engine = client.app.app.state.ctx.db.engine
+    first = 2**53 + 1
+    rows = [dict(row, ticket=first + 2*i + j, position_id=first+i, magic=first + i%2,
+                 time=row["time"]+i//2*180, profit=profit if j else 0)
+            for i in range(520) for j, row in enumerate(_qa_pair())
+            for profit in [{92: 10000, 93: -9800, 177: -18000, 311: 17000}.get(i, 10)]]
+    account_facts.ingest(engine, 11, "QA", rows, source="QA")
+    path = "/api/performance"
+    full = client.get(path).json()
+    visual = client.get(path, params={"chart_points": 64}).json()
+    assert len(full["curve"]) == 520
+    assert visual["chart_reduced"] is True
+    assert visual["chart_points"] == 64
+    for key in full.keys() - {"curve", "curves_by_magic"}:
+        assert visual[key] == full[key]
+    assert len(full["curves_by_magic"]) == len(visual["curves_by_magic"]) == 2
+    for a, b in zip([full["curve"]] + [c["points"] for c in full["curves_by_magic"]],
+                    [visual["curve"]] + [c["points"] for c in visual["curves_by_magic"]], strict=True):
+        visible = list({p["time"]: p for p in a}.values())
+        assert 2 <= len(b) <= 64
+        assert b[0] == visible[0] and b[-1] == visible[-1]
+        assert b == [p for p in visible if p in b]
+        for extreme in (min, max):
+            assert extreme(visible, key=lambda p: p["value"]) in b
+    assert client.get(path, params={"chart_points": 0}).status_code == 422
+    assert client.get(path, params={"chart_points": 10001}).status_code == 422

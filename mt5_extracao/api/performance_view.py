@@ -66,6 +66,39 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
     return data
 
 
+def _chart_curve(points, limit):
+    """Conserva a última saída por segundo como no gráfico, depois extremos em ordem temporal."""
+    if len(points) <= limit:
+        return points
+    timeline = list({point["time"]: point for point in points}.values())
+    if len(timeline) <= limit:
+        return timeline
+    groups = (limit - 2) // 2
+    result = [timeline[0]]
+    for i in range(groups):
+        start = 1 + i * (len(timeline) - 2) // groups
+        end = 1 + (i + 1) * (len(timeline) - 2) // groups
+        bucket = timeline[start:end]
+        low = min(bucket, key=lambda p: p["value"])
+        high = max(bucket, key=lambda p: p["value"])
+        if low is high:
+            result.append(low)
+        else:
+            result.extend((low, high) if low["time"] < high["time"] else (high, low))
+    result.append(timeline[-1])
+    return result
+
+
+def chart_view(data, limit):
+    """Só reduz a geometria fornecida à tela. Preserva a projeção integral para os demais consumidores."""
+    curve = _chart_curve(data["curve"], limit)
+    groups = [{**group, "points": _chart_curve(group["points"], limit)} for group in data["curves_by_magic"]]
+    reduced = len(curve) < len(data["curve"]) or any(
+        len(group["points"]) < len(original["points"])
+        for group, original in zip(groups, data["curves_by_magic"], strict=True))
+    return {**data, "curve": curve, "curves_by_magic": groups, "chart_points": limit, "chart_reduced": reduced}
+
+
 def operations_csv(rows):
     """Entrega em blocos sem materializar uma segunda cópia da tabela."""
     def stamp(epoch):
