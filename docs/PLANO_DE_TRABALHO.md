@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Bloqueio com o Plus fechado.** No ensaio de recuperação, a página é descarregada e a API encerra antes de o serviço de teste registrar o bloqueio em SIM. Conferir na nova sessão a pendência manual e a posição do Expert, cancelar o saldo, encerrar a posição e confirmar a parada. O comando independente no terminal exige qualificação própria.
+
 **F0 · Orçamento para iniciar um Expert simulado.** O pedido de início e o recibo exigem margem para a unidade do roteiro na conta e na carteira, inclusive em disputa com a boleta manual. Retomar uma entrada já coberta mantém a reserva. Apenas a intenção compromete saldo.
 
 **F0 · Revisão do roteiro de SIM.** Trocar os parâmetros entre os dois presets fixos exige parada confirmada e posição e saldo pendente zerados. A implantação conserva o magic e o histórico. O próximo início exige novo recibo dos inputs e do pedido de controle.

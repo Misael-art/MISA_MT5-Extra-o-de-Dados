@@ -201,7 +201,7 @@ def chrome_plus(tmp_path, request):
             other.call("Page.navigate", url=guard.origins()[0] + "/")
             return other
 
-        def restart_api(*, archived=False):
+        def restart_api(*, archived=False, during_outage=None):
             server.should_exit = True
             thread.join(5)
             assert not thread.is_alive()
@@ -218,6 +218,11 @@ def chrome_plus(tmp_path, request):
             assert page.js("""[...document.querySelectorAll(".simulation-content button")].every(
                 b => Number(getComputedStyle(b).opacity) < 1)""")
             page.capture("desconectada")
+            if during_outage is not None:
+                page.call("Page.navigate", url="about:blank")
+                wait_for("janela do Plus descarregada", lambda: page.js(
+                    'location.href === "about:blank" && !document.querySelector("#main")'))
+                during_outage()
             mp = multiprocessing.get_context("spawn")
             receiver, sender = mp.Pipe(duplex=False)
             with receiver, sender:
@@ -1668,4 +1673,61 @@ def test_expert_start_waits_for_manual_budget_on_control_and_receipt(chrome_plus
     page.text("SIM Controle 101 · ATIVO")
     state = simulation.run(ctx.config_path)
     assert state["reserved"] == state["exposure"] == 0 and not state["deals"]
+    assert not page.errors
+
+
+def test_isolated_halt_with_app_unloaded_preserves_expert_and_manual_commitments(chrome_plus):
+    from uuid import uuid4
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.click("Simular recibo do Expert")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    page.click("Reservar na simulação")
+    page.text("reservado 12 · exposição 12")
+    control = str(uuid4())
+
+    def offline():
+        # A API acabou de encerrar e o documento já foi descarregado.
+        # Só se registra o bloqueio no diário do simulador, sem conexão externa.
+        prior = simulation.run(ctx.config_path)
+        halt = dict(action="halt", request_id=control, expected_seq=prior["seq"], scope=prior["scope"])
+        halted = simulation.run(ctx.config_path, halt)
+        assert halted["halted"] and halted["deployments"][0]["state"] == "TRAVADO"
+        assert halted["reserved"] == halted["exposure"] == 12
+        assert halted["deals"] == prior["deals"] and halted["intents"] == prior["intents"]
+        assert simulation.run(ctx.config_path, halt) == halted
+
+    page.restart_api(during_outage=offline)
+    page.click("Boleta de simulação")
+    page.text("Entradas bloqueadas")
+    page.text("reservado 12 · exposição 12")
+    page.click("Experts simulados da carteira")
+    page.text("SIM Controle 101 · TRAVADO")
+    assert page.js("""[...document.querySelectorAll("button")].some(
+      b => b.innerText === "Reservar na simulação" && b.disabled)""")
+    page.click("Cancelar pendências da carteira")
+    page.click("Confirmar na carteira simulada")
+    page.text("reservado 0 · exposição 12")
+    page.click("Encerrar posições da carteira")
+    page.click("Confirmar na carteira simulada")
+    page.text("reservado 0 · exposição 0")
+    page.click("Pedir parada")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PARADO")
+    page.capture("parada-independente")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Realizado -2,00")
+    final = simulation.run(ctx.config_path)
+    assert sum(event["command"]["request_id"] == control for event in final["events"]) == 1
+    assert final["halted"] and final["balance"] == 9998 and len(final["deals"]) == 2
+    assert all(deal["magic"] == 101 for deal in final["deals"])
     assert not page.errors
