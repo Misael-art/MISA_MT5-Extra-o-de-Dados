@@ -407,77 +407,87 @@ def _matching_revision(entry, kind, observed, extras, current, rejected_bases):
     return None
 
 
+def _ingest_chunk(connection, login, server, rows, source, now, sync_at, summary, logged):
+    """Mantém somente as versões do bloco. A conexão já enxerga os blocos anteriores."""
+    known = _stored(connection, login, server, {int(row["ticket"]) for row in rows}) if rows else {}
+    rejected_bases = _rejected_bases(connection, known)
+    fresh, created, bumps = [], [], {}
+    for row in rows:
+        ticket = int(row["ticket"])
+        entry = known.get(ticket)
+        if entry is not None and _applied(entry) is None:
+            raw = json.dumps(row, sort_keys=True, default=str)
+            if raw == entry["row"]["raw_json"]:          # caminho rápido: o mesmo deal, byte a byte
+                summary["retransmitted"] += 1
+                continue
+        record = _record(row, login, server, source, now)
+        if entry is None:
+            fresh.append(record)
+            known[ticket] = {"row": record, "revisions": []}
+            continue
+        observed, observed_extras = _values(record), _extras(record["raw_json"])
+        current, current_extras, _ = _effective(entry)
+        fields = _diff(current, current_extras, observed, observed_extras)
+        if not fields:
+            summary["retransmitted"] += 1
+            continue
+        kind = FINANCIAL if any(f["field"] in FINANCIAL_FIELDS for f in fields) else METADATA
+        seen = _matching_revision(entry, kind, observed, observed_extras, current, rejected_bases)
+        if seen is not None:
+            if "id" in seen:
+                bumps[seen["id"]] = bumps.get(seen["id"], 0) + 1
+            else:                                    # repetida no mesmo lote, ainda não gravada
+                seen["values"]["seen_count"] += 1
+            summary["known"] += 1
+            continue
+        fingerprint = _fingerprint(observed, observed_extras)
+        if any(r["fingerprint"] == fingerprint for r in entry["revisions"]):
+            # A chave legada é única por ticket. Diferencie o próximo ciclo sem alterar o esquema antigo.
+            last_id = max(r["id"] for r in entry["revisions"] if "id" in r)
+            fingerprint = hashlib.sha256(f"{fingerprint}:{last_id}".encode()).hexdigest()
+        values = {"login": login, "server": server, "ticket": ticket, "kind": kind,
+                  "state": PENDING if kind == FINANCIAL else RECORDED, "fingerprint": fingerprint,
+                  "fields": fields, "observed": observed, "raw_json": record["raw_json"], "source": source[:32],
+                  "received_at": now, "sync_observed_at": sync_at, "last_seen_at": now, "seen_count": 1,
+                  "schema_version": REVISION_SCHEMA_VERSION}
+        created.append(values)
+        entry["revisions"].append({**values, "values": values})
+        summary["financial" if kind == FINANCIAL else "metadata"] += 1
+    if created:
+        connection.execute(insert(revisions), created)
+        space = max(0, 20 - logged)
+        for values in created[:space]:
+            log.warning("Fatos da conta %s@%s: ticket %s chegou com %s diferente do vigente (%s, %s).", login,
+                        server, values["ticket"], ", ".join(f["field"] for f in values["fields"]), values["kind"],
+                        values["state"])
+    for increment in sorted(set(bumps.values())):
+        for chunk in _chunks(sorted(i for i, n in bumps.items() if n == increment)):
+            connection.execute(update(revisions).where(revisions.c.id.in_(chunk))
+                               .values(seen_count=revisions.c.seen_count + increment, last_seen_at=now))
+    if fresh:
+        connection.execute(insert(deals), fresh)
+    summary["added"] += len(fresh)
+    return logged + len(created)
+
+
 def _ingest(engine, login, server, rows, source, receipt, order_rows=(), order_receipt=None) -> dict:
     now = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
     sync_at = (receipt or {}).get("observed_at_utc")
     summary = _summary()
     with _write_transaction(engine, (login, server)) as connection:
-        known = _stored(connection, login, server, {int(row["ticket"]) for row in rows}) if rows else {}
-        rejected_bases = _rejected_bases(connection, known)
-        fresh, created, bumps = [], [], {}
-        for row in rows:
-            ticket = int(row["ticket"])
-            entry = known.get(ticket)
-            if entry is not None and _applied(entry) is None:
-                raw = json.dumps(row, sort_keys=True, default=str)
-                if raw == entry["row"]["raw_json"]:          # caminho rápido: o mesmo deal, byte a byte
-                    summary["retransmitted"] += 1
-                    continue
-            record = _record(row, login, server, source, now)
-            if entry is None:
-                fresh.append(record)
-                known[ticket] = {"row": record, "revisions": []}
-                continue
-            observed, observed_extras = _values(record), _extras(record["raw_json"])
-            current, current_extras, _ = _effective(entry)
-            fields = _diff(current, current_extras, observed, observed_extras)
-            if not fields:
-                summary["retransmitted"] += 1
-                continue
-            kind = FINANCIAL if any(f["field"] in FINANCIAL_FIELDS for f in fields) else METADATA
-            seen = _matching_revision(entry, kind, observed, observed_extras, current, rejected_bases)
-            if seen is not None:
-                if "id" in seen:
-                    bumps[seen["id"]] = bumps.get(seen["id"], 0) + 1
-                else:                                    # repetida no mesmo lote, ainda não gravada
-                    seen["values"]["seen_count"] += 1
-                summary["known"] += 1
-                continue
-            fingerprint = _fingerprint(observed, observed_extras)
-            if any(r["fingerprint"] == fingerprint for r in entry["revisions"]):
-                # A chave legada é única por ticket. Diferencie o próximo ciclo sem alterar o esquema antigo.
-                last_id = max(r["id"] for r in entry["revisions"] if "id" in r)
-                fingerprint = hashlib.sha256(f"{fingerprint}:{last_id}".encode()).hexdigest()
-            values = {"login": login, "server": server, "ticket": ticket, "kind": kind,
-                      "state": PENDING if kind == FINANCIAL else RECORDED, "fingerprint": fingerprint,
-                      "fields": fields, "observed": observed, "raw_json": record["raw_json"], "source": source[:32],
-                      "received_at": now, "sync_observed_at": sync_at, "last_seen_at": now, "seen_count": 1,
-                      "schema_version": REVISION_SCHEMA_VERSION}
-            created.append(values)
-            entry["revisions"].append({**values, "values": values})
-            summary["financial" if kind == FINANCIAL else "metadata"] += 1
-        if created:
-            connection.execute(insert(revisions), created)
-            for values in created[:20]:
-                log.warning("Fatos da conta %s@%s: ticket %s chegou com %s diferente do vigente (%s, %s).", login,
-                            server, values["ticket"], ", ".join(f["field"] for f in values["fields"]), values["kind"],
-                            values["state"])
-            if len(created) > 20:
-                log.warning("Fatos da conta %s@%s: mais %d revisão(ões) registrada(s) nesta leitura.", login, server,
-                            len(created) - 20)
-        for increment in sorted(set(bumps.values())):
-            for chunk in _chunks(sorted(i for i, n in bumps.items() if n == increment)):
-                connection.execute(update(revisions).where(revisions.c.id.in_(chunk))
-                                   .values(seen_count=revisions.c.seen_count + increment, last_seen_at=now))
-        if fresh:
-            connection.execute(insert(deals), fresh)
+        created = 0
+        for start in range(0, len(rows), _CHUNK):
+            created = _ingest_chunk(connection, login, server, rows[start:start + _CHUNK], source, now,
+                                    sync_at, summary, created)
+        if created > 20:
+            log.warning("Fatos da conta %s@%s: mais %d revisão(ões) registrada(s) nesta leitura.", login, server,
+                        created - 20)
         if receipt is not None:
-            connection.execute(insert(syncs).values(**receipt, login=login, server=server, added=len(fresh)))
+            connection.execute(insert(syncs).values(**receipt, login=login, server=server, added=summary["added"]))
         if order_receipt is not None:
             summary["orders"] = _ingest_orders(connection, login, server, order_rows, source, order_receipt, now)
-    summary["added"] = len(fresh)
     log.info("Fatos da conta %s@%s: %d deal(s) novo(s) de %d lido(s); %d retransmitido(s), %d metadado(s), "
-             "%d correção(ões) financeira(s) nova(s).", login, server, len(fresh), len(rows), summary["retransmitted"],
+             "%d correção(ões) financeira(s) nova(s).", login, server, summary["added"], len(rows), summary["retransmitted"],
              summary["metadata"], summary["financial"])
     return summary
 

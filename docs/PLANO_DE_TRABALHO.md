@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**F3 · Memória da conciliação.** O coletor passa a conferir e gravar os
+negócios por blocos de até 900 observações na mesma transação do recibo.
+Um ticket repetido no bloco seguinte continua vendo o original e a
+pendência. A falha do recibo reverte todos os blocos. A aquisição da
+ponte e a projeção de Performance ainda materializam as respectivas
+entradas. Medir essas etapas separadamente.
+
 **F0 · Patrimônio de SIM.** A prévia por volume calcula a reserva e a
 comissão total estimada pelo mesmo contrato do diário. A última cotação
 ou execução fictícia marca todas as posições de SIM. O saldo inclui os

@@ -730,3 +730,39 @@ def test_contradictory_unseen_order_has_no_arbitrary_original(tmp_path):
     account_facts.ingest(engine, 11, "QA", [], order_rows=[_order(1, 100, state=2)], order_receipt=_order_receipt(1))
     recovered = account_facts.order_history(engine, 11, "QA")
     assert recovered["recovered"] and recovered["items"][0]["state"] == 2
+
+
+def test_reconciliation_bounds_working_set_and_rolls_back_all_chunks(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'bounded.db'}")
+    check_bounded_reconciliation(engine, monkeypatch)
+
+
+def check_bounded_reconciliation(engine, monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+
+    observed = []
+    original = account_facts._stored
+
+    def measure(connection, login, server, tickets):
+        observed.append(len(tickets))
+        return original(connection, login, server, tickets)
+
+    monkeypatch.setattr(account_facts, "_stored", measure)
+    count = account_facts._CHUNK * 2 + 1
+    rows = [deal(i, i, BUY, IN) for i in range(1, count + 1)]
+    corrected = dict(rows[0], commission=-3)
+    observations = rows[:account_facts._CHUNK] + [corrected] + rows[account_facts._CHUNK:] + [corrected]
+    receipt = {"instance": "principal", "observed_at_utc": "2026-12-13T22:29:00+00:00",
+               "window_start": "2024-06-01T00:00:00", "window_end": "2024-06-30T00:00:00",
+               "days": 29, "state": "ok", "read": len(observations), "incomplete_count": 0, "incomplete_reasons": {}}
+    with pytest.raises(IntegrityError):
+        account_facts.ingest(engine, 11, "QA", observations, receipt={**receipt, "instance": None})
+    assert account_facts.load_deals(engine, 11, "QA") == []
+    assert account_facts.list_revisions(engine, 11, "QA") == []
+    first = account_facts.ingest(engine, 11, "QA", observations, receipt=receipt)
+    assert first == dict(added=count, financial=1, metadata=0, known=1, retransmitted=0)
+    assert account_facts.latest_sync(engine, 11, "QA")["added"] == count
+    repeated = account_facts.ingest(engine, 11, "QA", observations)
+    assert repeated == dict(added=0, financial=0, metadata=0, known=2, retransmitted=count)
+    assert [r["seen_count"] for r in account_facts.list_revisions(engine, 11, "QA")] == [4]
+    assert max(observed) <= account_facts._CHUNK
