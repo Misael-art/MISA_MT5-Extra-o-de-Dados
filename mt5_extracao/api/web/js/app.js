@@ -1,3 +1,4 @@
+import { startMonitor } from "./backtest_monitor.js";
 import { openSimulationEmergency } from "./views/simulation.js";
 import { collectorLabel } from "./views/equity.js";
 // Casca do MT5 Plus: tema, barra global, navegação (§11.1–11.2), rodapé e roteamento por hash.
@@ -196,6 +197,7 @@ async function boot() {
   renderTopbar();
   try { store.tokens = await api("/api/tokens"); applyTheme(); } catch { /* tema padrão do CSS */ }
   ws.start();
+  startMonitor();
   let initialTerminalValid = true;
   ws.onStatus((s) => {
     const disconnected = footerState.ws && !s.connected;

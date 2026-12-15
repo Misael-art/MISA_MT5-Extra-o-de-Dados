@@ -29,7 +29,7 @@ export function ultraAudit() {
       const content = h("div");
       group.onchange = () => draw(content, data, data.groups[group.value]);
       clear(body, h("div", { class: "toolbar" }, group, h("span", { class: "hint" },
-        "Planejados " + data.planned + " · " + Object.entries(data.coverage).map(([k,v]) => k + " " + v).join(" · "))),
+        "Planejados " + data.planned + " · " + Object.entries(data.coverage).map(([k,v]) => ({"failed":"falhas", "running":"em curso no registro", "reaproveitado":"dos quais reaproveitados"}[k] || k) + " " + v).join(" · "))),
         content, data.excluded.length > 0 && h("details", {}, h("summary", {}, "Exclusões registradas · " + data.excluded.length),
           data.excluded.map(x => h("p", {}, [x.robot, x.timeframe, x.reason].join(" · ")))));
       group.onchange();

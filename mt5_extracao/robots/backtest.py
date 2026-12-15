@@ -631,7 +631,7 @@ def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional
 
 def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, preset: Optional[str] = None,
               resume: bool = False, progress: Optional[Callable] = None, run: Optional[Callable] = None,
-              is_running: Optional[Callable] = None, budget=None, batch_id=None) -> List[dict]:
+              is_running: Optional[Callable] = None, budget=None, batch_id=None, watch=None) -> List[dict]:
     """Fila sequencial existente, com orçamento/checkpoint e retomada explícita por batch_id.
 
     --resume localiza o último checkpoint compatível; fora dele só reutiliza
@@ -669,8 +669,10 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                                               datetime.fromisoformat(entry["start"]), datetime.fromisoformat(entry["end"]),
                                               preset, run=run, is_running=is_running, control=control)
                     else:
-                        item["run"] = run_python(db, config, robot, symbol, timeframe, start, end,
-                                                data_manifest_id=entry.get("data_manifest_id"), control=control)
+                        from contextlib import nullcontext
+                        with watch.track((robot.key, symbol, timeframe)) if watch else nullcontext():
+                            item["run"] = run_python(db, config, robot, symbol, timeframe, start, end,
+                                                     data_manifest_id=entry.get("data_manifest_id"), control=control)
             except budget_mod.Interrupted as exc:
                 item.update(error=str(exc), status="interrupted")
                 if control is not None:

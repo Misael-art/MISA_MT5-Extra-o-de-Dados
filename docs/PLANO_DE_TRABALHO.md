@@ -1,5 +1,10 @@
 # Plano de trabalho detalhado
 
+<a id="monitor-backtests"></a>
+**F9 · MP-PAR-04 · Monitor do Plus, sobre #586.** A barra geral permanece entre telas. Abrir Backtests na barra para ver o progresso por execução Python. A fila inclui testes individuais, lotes, campanhas por plano e bateria da Minha base. A barra conta os testes processados, inclusive falhas, distinguindo os reutilizados dentro dos concluídos. A fração em curso acompanha barras e só encerra após o retorno do serviço. Tempos estimados têm peso igual por trabalho. Interrupções não simulam sucesso. A opção de recolher ao concluir é local.
+
+O saldo considera capital inicial e resultado fechado sem fluxos externos. O pico é em lotes no motor de posição única. A maior perda e o maior ganho usam a hora de saída. Sem denominador o PF não é numérico. Os números parciais dão lugar às métricas do resultado ao terminar. O monitor é da sessão da API e os registros e checkpoints continuam no serviço original. Conferir a rota autenticada, a concorrência e o navegador em test_mt5_plus_monitor, test_mt5_plus_api e test_mt5_plus_simulation_browser. Eventos de ensaio em Linux, sem novos passes. A instrumentação do Strategy Tester externo e a qualificação física em Windows continuam pendentes.
+
 <a id="auditoria-ultra"></a>
 **F9 · Conferência das carteiras Ultra, sobre #585.** No Laboratório, abrir Ultra e selecionar o relatório JSON de presets de uma campanha ou matriz existente. O grupo mantém todas as configurações e exclusões. O recorte positivo usa procura e validação com o mínimo gravado e lucro líquido. Sem perdas, o PF fica indefinido. O resultado da reserva é apenas informativo. Exportar estudo conserva os parâmetros e identificadores sem autorização operacional. Cobertura por método exige ocorrências registradas, inclusive para os controles do Pilar.
 

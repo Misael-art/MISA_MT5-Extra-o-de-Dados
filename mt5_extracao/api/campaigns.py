@@ -152,7 +152,9 @@ class CampaignRuns:
 
         try:
             db = ctx.db
-            batch = sdk.create_backtest_scope_runner(db, ctx.config, robot, job["batch_id"], on_event=on_event).start()
+            batch = sdk.create_backtest_scope_runner(db, ctx.config, robot, job["batch_id"], on_event=on_event)
+            batch.observe(ctx.backtest_monitor, "Campanha")
+            batch.start()
             while not batch.join(.25):
                 if job["cancel"].is_set():
                     batch.cancel()

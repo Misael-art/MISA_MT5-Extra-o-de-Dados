@@ -149,6 +149,7 @@ class Batteries:
                    "request": {"series": [item["table"] for item in series], "robots": [r.key for r in robots]},
                    "current": 0, "total": len(jobs), "lines": [], "result": None, "error": None, "results": []}
             batch = runner.BatchRunner(db, ctx.config, jobs, on_event=lambda event: self._event(ctx, job, event, on_finish))
+            batch.observe(ctx.backtest_monitor, "Minha base")
             job.update(runner=batch, batch_id=batch.batch_id)
             self._jobs[job["job_id"]] = job
             finished = [k for k, v in sorted(self._jobs.items(), key=lambda kv: kv[1]["created"])
