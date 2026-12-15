@@ -2570,6 +2570,10 @@ def test_market_chart_sampled_terminal_slippage_and_disconnect(chrome_plus):
     page.route("operar")
     page.click("Simular neste gráfico")
     page.text("Terminal · Bid 120.00 / Ask 120.02")
+    page.text("No tick ·")
+    page.click("Tempo e % da vela")
+    assert page.js("document.querySelector('.candle-clock').hidden")
+    page.click("Tempo e % da vela")
     page.click("Conferir no gráfico")
     page.text("Simular entrada")
     page.click("Confirmar")
@@ -2609,4 +2613,34 @@ def test_ultra_receipt_select_seek_and_reject(chrome_plus, tmp_path):
     page.call("DOM.setFileInputFiles", nodeId=field, files=[str(invalid)])
     page.text("Recibo Ultra incompatível")
     assert not page.js("document.querySelector('.ultra-lanes') !== null")
+    assert not page.errors
+
+
+def test_harmonic_cash_on_chart_resume_and_liquidate(chrome_plus, tmp_path):
+    from tests.test_mt5_plus_gradients import tape
+    page, _ = chrome_plus
+    page.click("Harmônico à vista")
+    node = page.call("DOM.getDocument")["root"]["nodeId"]
+    field = page.call("DOM.querySelector", nodeId=node, selector=".harmonic-replay input[type=file]")["nodeId"]
+    archive = tmp_path / "synthetic.zip"
+    archive.write_bytes(base64.b64decode(tape()))
+    page.call("DOM.setFileInputFiles", nodeId=field, files=[str(archive)])
+    page.click("Abrir fita")
+    page.text("1 / 5")
+    page.js("""document.querySelector('[aria-label="Piso em reais"]').value="40.88" """)
+    page.click("Armar grade SIM")
+    page.click("Confirmar")
+    page.text("Pendentes 200")
+    page.click("Reproduzir até execução")
+    page.text("Compra SIM 100")
+    page.call("Page.reload", ignoreCache=True)
+    page.click("Harmônico à vista")
+    page.click("Retomar sessão")
+    page.text("100 ações")
+    page.click("Cancelar e liquidar SIM")
+    page.click("Confirmar")
+    page.text("Venda SIM aguardando volume")
+    page.click("Próximo negócio")
+    page.text("Estoque zerado")
+    assert page.js("document.querySelectorAll('.cash-log > div').length") == 2
     assert not page.errors

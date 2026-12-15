@@ -84,7 +84,7 @@ def _validate_order(item, mark):
                "Stop Limit exige limite de retorno do outro lado do gatilho.")
     else:
         _check(order["limit_price"] is None, "O preço limite adicional é exclusivo de Stop Limit.")
-    if item["pending"]:
+    if item["pending"] and not order.get("after_fill"):
         if kind in ("market", "market_next_open"):
             _check(level == mark, "Confira a cotação atual.")
         elif kind == "limit" or item["triggered"]:
@@ -203,6 +203,13 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
         _check(type(data["parameter"]) is int and 1 <= data["parameter"] <= 60, "Parâmetro inteiro de 1 a 60.")
         check_owner(items, data["account_mode"], scope, data["side"])
         chart = {k: data[k] for k in ("kind", "account_mode", "validity", "method", "parameter", "level", "limit_price")}
+        if "after_fill" in data:
+            origin = items.get(data["after_fill"])
+            _check(feed and feed["source"] == "base" and origin and origin.get("grid_id")
+                   and origin["chart"]["kind"] == "stop" and origin["side"] == data["side"]
+                   and origin["pending"] == data["volume"] and data["kind"] == "limit",
+                   "Reposição sem ordem de origem.")
+            chart["after_fill"] = data["after_fill"]
         if "calendar" in data:
             chart["calendar"] = _calendar(data["calendar"]).to_dict()
             _check(_allows(chart, now), "Fora do calendário de entrada UTC. Confira a janela de SIM.")
@@ -263,6 +270,18 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
                 _attach_plan(item, rows)
             if item["chart"]["method"] == "alvo_r":
                 _policy(item, events)
+        elif action == "chart.grid":
+            # Ação interna sem rota de cliente. Mover pendência e proteção atomicamente.
+            _check(feed and feed["source"] == "base" and item.get("grid_id"), "Grade fora do replay.")
+            old = item["risk_unit"]
+            field = data["field"]
+            if item["pending"] and item["chart"]["kind"] == "limit" and field == "stop":
+                delta = data["price"] - item["protection"]["stop"]
+                item["chart"] = {**item["chart"], "level": item["chart"]["level"] + delta}
+            item["protection"] = {**item["protection"], field: data["price"]}
+            _validate_order(item, mark)
+            _check(item["risk_unit"] <= old, "Ajuste da grade aumentaria o risco.")
+            return "GRADE_AJUSTADA", item, None
         elif action == "chart.expire":
             item.update(state="EXPIRADA", pending=0)
             item.pop("protection", None)
@@ -409,6 +428,9 @@ def advance(db, events, parent, now, price):
             continue
         if item["expires_at"] is not None and now >= item["expires_at"]:
             append("chart.expire", "validade")
+            continue
+        # A fotografia anterior ao tick impede que a mesma observação dispare a stop e o retorno.
+        if order.get("after_fill") and not items[order["after_fill"]]["open"]:
             continue
         if blocked or not _allows(order, now):
             continue

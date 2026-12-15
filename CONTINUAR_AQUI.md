@@ -2,6 +2,12 @@
 
 ## MT5 Plus · Fila de retomada
 
+**MP-PLN-08/09 · App e QA · base #583.** [Operar em replay](docs/PLANO_DE_TRABALHO.md#grades-sim).
+Em Linux, sete percursos de SIM em janela visível com fita diária de ação da B3 e fechamentos M1 da base.
+Conferir o recibo antes e depois da retomada, inclusive quando o salto cruza o stop e excede a reserva nominal.
+Provas privadas por revisão fora do Git. Continuam pendentes paridade nativa, fila, margem e autorização DEMO.
+REAL bloqueada. Sem gerar novos passes.
+
 **F0 · Ciclo de Experts em SIM, base #576.** App e QA acompanham o [roteiro de avanço](docs/ROADMAP.md).
 Em Operar, iniciar com reserva, simular perda da confirmação e recuperar o recibo após reiniciar a API de ensaio.
 Pausar, simular reinício do anfitrião e conferir a posse em todas as carteiras. Marcar 105 no roteiro comprador v1.

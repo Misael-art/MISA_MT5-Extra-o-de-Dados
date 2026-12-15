@@ -330,6 +330,26 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return JSONResponse({"error": "Recibo Ultra incompatível. Confira plano, revisão, negócios e saldo."},
                                 status_code=422)
 
+    @app.post("/api/simulation/harmonic")
+    async def simulate_harmonic(request: Request):
+        import json
+        import sqlite3
+        from .harmonic_replay import replay
+        from .simulation import SimulationError
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > 5_601_024:
+                return JSONResponse({"error": "ZIP de até 4 MiB."}, status_code=413)
+            raw.extend(part)
+        try:
+            return await run_in_threadpool(replay, ctx.config_path, json.loads(raw))
+        except SimulationError as error:
+            return JSONResponse({"error": str(error)}, status_code=error.status)
+        except (ValueError, TypeError, RecursionError):
+            return JSONResponse({"error": "Comando harmônico inválido."}, status_code=422)
+        except (OSError, sqlite3.Error):
+            return JSONResponse({"error": "Diário de replay indisponível."}, status_code=503)
+
     @app.post("/api/simulation/market")
     async def simulate_market(request: Request):
         import sqlite3

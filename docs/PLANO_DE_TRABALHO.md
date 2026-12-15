@@ -1,5 +1,40 @@
 # Plano de trabalho detalhado
 
+<a id="grades-sim"></a>
+**F0 · Gradientes em SIM · MP-PLN-08 e MP-PLN-09.** App e QA, sobre #583.
+Em Operar, escolher a base, Simular neste gráfico e Grades. Cada confirmação exige a revisão atual do diário.
+Os modos de pesquisa usam fechamentos e inteiros de SIM com uma unidade mínima, cinco no conjunto, custo de
+um tick por unidade e lado e orçamento inicial de 60 ticks. O salto pode ultrapassar o orçamento.
+Sem trajetória intrabar, fila, conversão monetária ou garantia de execução. Cada ciclo é independente.
+
+| Modalidade | Comportamento em replay |
+|---|---|
+| Linear | Limites contra em ticks fixos. |
+| Dinâmico | Distância em múltiplos inteiros do ATR(14) anterior, congelada na entrada. |
+| Direcional | Stops a favor. Proteção na entrada anterior distinta após o preenchimento. |
+| Direcional com reposição | Até duas adições. Reservar um limite por stop, um passo atrás. Só habilitar após o fill correspondente. Sem regeneração. Alvo e stop iniciais comuns. |
+| Vetor | Quantidades da entrada e de cada nível. Alvo pela média ponderada arredondada no sentido do ganho, mantendo a distância. |
+| Reancoragem | Cada passo completo de ATR a favor desloca pendências e stop, até a primeira adição. Alvo original. |
+| Harmônico | Em Harmônico à vista, abrir o ZIP diário NEGOCIOSAVISTA por ação. Escolher negócio inicial, piso, intervalos, capital em reais, taxa por lote e percentual de venda. |
+
+O harmônico usa o negócio selecionado como teto e reparte o orçamento pelos limites inferiores geométricos.
+Preços inteiros em centavos e lotes de 100. A fita importada é declarada pelo usuário e recebe SHA-256 local.
+Cada impressão fornece no máximo sua quantidade, incluindo parciais. Vender na fronteira anterior, arredondando
+a quantidade para baixo em lotes e cancelando o restante da compra. A liquidação manual só se concretiza em
+novas impressões. O fim da fita conserva estoque residual marcado. Reprodução visual em ritmo de demonstração
+pausa em cada execução e após 500 negócios. Diário separado sem ponte, sem compensação com a conta de SIM em ticks.
+Sem inferir posição em fila, eventos societários, ajuste entre sessões ou liquidez garantida.
+
+Referências de teste em test_mt5_plus_gradients, test_cash_replay_rejects_external_commands_and_unseen_prices e
+test_harmonic_cash_on_chart_resume_and_liquidate. A promoção nativa depende de T12.4/T12.5, Safety e dos aceites por modo.
+
+**Painel no gráfico.** Proposta inspirada em HDK_CandleTime e HDK_TargetProbabilityView.
+Em Simular neste gráfico, Tempo e % da vela começa habilitado. Mostra decorrido, restante nominal e fração
+no último tick observado. Suspender com a fonte vencida ou relógio indisponível. A base usa somente velas fechadas.
+Em fase posterior, oferecer chave independente para a probabilidade experimental de atingir o alvo.
+Exibir versão, horizonte em barras fechadas, amostra madura, incerteza e motivo de indisponibilidade.
+Conferir contra os valores do Expert antes de ativar a exibição. Nenhuma decisão automática pela porcentagem.
+
 **F0 · Reprodução operacional com histórico existente.** Em Operar → Ultra, abrir o recibo de um passe de carteira de campeões. Conferir a versão do preset, o pico de posições, as operações por rota e o saldo líquido no encerramento. A exportação recompõe o JSON da revisão usada, sem compilar o Expert ou iniciar o Tester. A verificação interna não substitui a conferência independente do relatório original e da aprovação econômica. Em Operar → Base → Simular neste gráfico, conferir a grade linear com stop comum e a geometria harmônica sobre os fechamentos disponíveis antes de avançar. A geometria não admite ordens. A conta de estoque da B3, os eventos corporativos e a liquidez de F19-PESQ-16 seguem pendentes.
 
 **F0 · Simulação na série de Operar.** O diário de mercado separa origem, símbolo, timeframe e revisão da base ou identidade do terminal. Preços de entrada e liquidação vêm do serviço. O terminal é consultado em leitura enquanto a seção está aberta. Revalidar a cotação e a revisão na confirmação. Em Base, a re-simulação usa fechamentos, sem reconstruir máximas e mínimas como negócios. Conferir a grade fixa e a dinâmica, com ATR(14) anterior e espaçamento congelado. Exigir a reserva de todas as pernas antes de aceitar a primeira. Verificar pré-configurações versionadas no diário por carteira, vínculo da revisão com a ordem, stop comum ou por saída, cancelamento após o stop e reinício. Pendentes a amostragem com terminal conectado, a cobertura intrabar, Safety, E14, T12.4, T12.5 e as provas nativas próprias. Não habilitar negociação no terminal.
