@@ -22,6 +22,7 @@ MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "protect": {"stop", "target"},
     "cancel_scope": set(), "exit_scope": set(),
     "mark": {"price"}, "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
     "reject": set(), "cancel": set(), "fill": {"volume"}, "lose_ack": {"volume"},
@@ -59,7 +60,8 @@ def _validate(data):
                 raise SimulationError("Identificador de simulação inválido.", 400)
     if "side" in data and data["side"] not in ("compra", "venda"):
         raise SimulationError("Lado inválido.", 400)
-    for key, low, high in (("volume", 1, 5), ("price", MIN_PRICE, MAX_PRICE)):
+    for key, low, high in (("volume", 1, 5), ("price", MIN_PRICE, MAX_PRICE),
+                           ("stop", MIN_PRICE, MAX_PRICE), ("target", MIN_PRICE, MAX_PRICE)):
         if key in data and (type(data[key]) is not int or not low <= data[key] <= high):
             raise SimulationError(f"{key} deve ser inteiro entre {low} e {high}.", 400)
 
@@ -87,7 +89,11 @@ def _deal(item, volume, now, seq, ticket, price=None):
                 commission=-COMMISSION * volume, fee=0, swap=0, source="simulacao")
 
 
-def _transition(db, data, items, deals, halted, seq, now):
+def _last_mark(events):
+    return next((e for e in reversed(events) if e["deal"] or e["state"] == "COTACAO"), None)
+
+
+def _transition(db, data, items, deals, halted, seq, now, mark_event):
     action = data["action"]
     if action == "halt":
         return "BLOQUEADA", None, None
@@ -116,8 +122,20 @@ def _transition(db, data, items, deals, halted, seq, now):
         items[uid] = item
     elif not item:
         raise SimulationError("Intenção desconhecida.")
+    elif action == "protect":
+        if not item["open"] or item["pending"] or not mark_event:
+            raise SimulationError("Proteção exige posição aberta sem saldo pendente.")
+        price = (mark_event["deal"] or mark_event["command"])["price"]
+        direction = 1 if item["side"] == "compra" else -1
+        if not all((data["stop"] - p) * direction < 0 < (data["target"] - p) * direction
+                   for p in (ENTRY, price)):
+            raise SimulationError("Confira o lado. Entrada e cotação precisam ficar entre stop e alvo.")
+        item["protection"] = dict(stop=data["stop"], target=data["target"])
+        return "PROTEGIDA", item, None
     elif action == "exit" and 0 < qty <= item["open"] and not item["pending"]:
         item["open"] -= qty
+        if not item["open"]:
+            item.pop("protection", None)
         deal = _deal(item, qty, now, seq, len(deals) + 1, data["price"])
         return ("SAIDA_PARCIAL" if item["open"] else "ENCERRADA"), item, deal
     elif action == "reconcile" and item["state"] == "INCERTA":
@@ -182,7 +200,7 @@ def _snapshot(events):
 def _valuation(events, items, reserved, exposure, realized, perf):
     # O contrato SIM negocia em unidades inteiras. A última execução (ou
     # marcação explícita) vale para todas as posições do mesmo instrumento.
-    last = next((e for e in reversed(events) if e["deal"] or e["state"] == "COTACAO"), None)
+    last = _last_mark(events)
     mark = (last["deal"] or last["command"])["price"] if last else None
     certain = all(i["state"] != "INCERTA" for i in items)
     balance = CAPITAL + realized
@@ -331,23 +349,48 @@ def run(config_path, command=None, *, cut=None):
                 _emergency(db, events, command, now)
             else:
                 _append(db, events, command, now)
+                if command["action"] in {"mark", "exit"}:
+                    _protect_positions(db, events, command, now)
         return _result(events)
 
 
-def _append(db, events, command, now, *, parent=None, affected=None):
+def _append(db, events, command, now, *, parent=None, affected=None, trigger=None):
     seq = len(events) + 1
     if affected is None:
-        state, item, deal = _transition(db, command, *_snapshot(events), seq, now)
+        state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events))
     else:
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
     if parent:
         event["parent_request"] = parent
+    if trigger:
+        event["trigger"] = trigger
     if affected is not None:
         event["affected"] = affected
     db.execute("INSERT INTO journal VALUES (?,?,?)", (seq, command["request_id"], json.dumps(event)))
     events.append(event)
+
+
+def _protect_positions(db, events, command, now):
+    """O preço de SIM vale para todas as posições. Entradas a 100 ficam dentro das proteções."""
+    price = command["price"]
+    items, _, _ = _snapshot(events)
+    for uid, item in items.items():
+        levels = item.get("protection")
+        if not levels:
+            continue
+        sign = 1 if item["side"] == "compra" else -1
+        if (price - levels["stop"]) * sign <= 0:
+            trigger = "stop"
+        elif (price - levels["target"]) * sign >= 0:
+            trigger = "alvo"
+        else:
+            continue
+        child = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=SCOPE, expected_seq=len(events),
+                     action="exit", price=price, volume=item["open"])
+        _validate(child)
+        _append(db, events, child, now, parent=command["request_id"], trigger=trigger)
 
 
 def _emergency(db, events, command, now):

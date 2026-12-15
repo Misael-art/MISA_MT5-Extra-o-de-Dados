@@ -5,7 +5,7 @@ import { api, clear, errorBox, fmt, h, metric, table } from "../core.js";
 
 const endpoint = "/api/simulation";
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
-const actions = { cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
+const actions = { protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
   mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
@@ -14,12 +14,13 @@ const number = (value, min, max) => h("input", { type: "number", step: 1, min, m
 
 function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
-    col("Comando", e => actions[e.command.action]), col("Estado", e => e.state),
+    col("Comando", e => e.trigger ? `Saída por ${e.trigger}` : actions[e.command.action]), col("Estado", e => e.state),
+    col("Stop / alvo", e => e.command.action === "protect" ? `${e.command.stop} / ${e.command.target}` : null),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
     col("Negócio", e => e.deal?.ticket), col("Posição", e => e.intent?.filled ? e.intent.position_id : null),
     col("Volume", e => e.deal?.volume ?? e.command.volume), col("Preço", e => e.deal?.price ?? e.command.price),
     col("Bruto", e => e.deal?.profit), col("Comissão", e => e.deal?.commission),
-    col("Ação coletiva", e => e.parent_request ?? (e.affected ? e.command.request_id : null))],
+    col("Pedido", e => e.command.request_id), col("Pedido de origem", e => e.parent_request)],
     data.events.filter(e => !ids || ids.includes(e.intent?.position_id)).reverse(),
     { empty: "Nenhum evento simulado.", maxHeight: "340px" });
 }
@@ -35,7 +36,7 @@ function report(data, chart, frozen = false) {
         ? `Realizado ${fmt.signed(data.realized)} · flutuante ${fmt.signed(data.floating)}`
         : "Pendente de conferência. A execução incerta não entrou nos totais."),
       metric("Último preço de SIM", fmt.num(data.mark), data.marked_at ? timestamp(data.marked_at) + " UTC" : "Sem execução"),
-      metric("Líquido fechado", fmt.num(summary.net), `${summary.n} operações · bruto ${fmt.num(summary.gross)} · custos ${fmt.num(summary.costs)}`)),
+      metric("Líquido fechado", fmt.num(summary.net), `${summary.n} ${summary.n === 1 ? "operação" : "operações"} · bruto ${fmt.num(summary.gross)} · custos ${fmt.num(summary.costs)}`)),
     chart && [h("h3", {}, "Patrimônio confirmado · SIM"), chart.element,
       h("p", { class: "hint" }, "Capital inicial e cada execução ou cotação confirmada, na ordem do diário. Períodos de incerteza não produzem pontos.")],
     h("h3", {}, "Calendário simulado · dia da saída em UTC"),
@@ -44,7 +45,7 @@ function report(data, chart, frozen = false) {
         new Date(o.exit_time * 1000).toISOString().startsWith(day.date)).map(o => o.position_id);
       const rows = h("div");
       const detail = h("details", {}, h("summary", {},
-        `${day.date} · ${day.n} operações · líquido ${fmt.num(day.net)} · ver negócios e decisões`), rows);
+        `${day.date} · ${day.n} ${day.n === 1 ? "operação" : "operações"} · líquido ${fmt.num(day.net)} · ver negócios e decisões`), rows);
       detail.ontoggle = () => { if (detail.open) clear(rows, trace(data, ids)); };
       return detail;
     }) : h("p", {}, "Nenhuma posição simulada encerrada."),
@@ -156,6 +157,7 @@ export function simulationPanel(root, interactive = false) {
     } }, h("label", {}, "Lado ", side), h("label", {}, "Volume ", quantity),
       reserve);
     const mark = number(data.mark ?? data.entry, data.min_price, data.max_price);
+    mark.setAttribute("aria-label", "Cotação fictícia de SIM");
     const changeMark = h("form", { class: "toolbar", onsubmit: event => {
       event.preventDefault();
       act("mark", null, { price: mark.valueAsNumber });
@@ -185,13 +187,36 @@ export function simulationPanel(root, interactive = false) {
           i.state === "ACEITA" && button("amend", "Alterar volume", locked),
           button("fill", "Simular execução", locked), button("lose_ack", "Simular perda de confirmação", locked));
         controls.push(button("cancel", "Cancelar saldo pendente"));
-      } else if (!uncertain && i.open) controls.push(h("label", {}, "Quantidade ", qty),
-        h("label", {}, "Preço de saída ", price), button("exit", "Simular saída"));
+      } else if (!uncertain && i.open) {
+        controls.push(h("label", {}, "Quantidade ", qty),
+          h("label", {}, "Preço de saída ", price), button("exit", "Simular saída"));
+        const buy = i.side === "compra";
+        const low = Math.min(data.entry, data.mark) - 1;
+        const high = Math.max(data.entry, data.mark) + 1;
+        if (low >= data.min_price && high <= data.max_price) {
+          const lower = number(Math.min(low, data.entry - 5), data.min_price, low);
+          const upper = number(Math.max(high, data.entry + 5), high, data.max_price);
+          const [stop, target] = buy ? [lower, upper] : [upper, lower];
+          if (i.protection) {
+            stop.value = i.protection.stop;
+            target.value = i.protection.target;
+          }
+          controls.push(h("form", { class: "toolbar", onsubmit: event => {
+            event.preventDefault();
+            act("protect", i.intent_id, { stop: stop.valueAsNumber, target: target.valueAsNumber });
+          } }, h("label", {}, "Stop ", stop), h("label", {}, "Alvo ", target),
+          h("button", { type: "submit" }, i.protection ? "Alterar proteção" : "Aplicar proteção")));
+        } else controls.push(h("span", {}, "Cotação no limite de SIM. Sem espaço para stop e alvo."));
+      }
       return h("section", {}, h("h3", {}, `${i.side} · ${i.state} · pendente ${i.pending} · posição aberta ${i.open}`),
         h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"} · flutuante ${fmt.signed(i.floating)}`),
+        i.open > 0 && h("p", {}, i.protection
+          ? `Stop ${i.protection.stop} · alvo ${i.protection.target} · volume protegido ${i.open}`
+          : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
         h("div", { class: "toolbar" }, controls));
     });
-    clear(content, h("p", {}, `Entrada a ${data.entry} · tick e passo 1 · saída de ${data.min_price} a ${data.max_price} · comissão ${data.commission} por unidade a cada lado · reserva ${data.unit_risk} por unidade. Aceite em até 5 s. Sem proteção automática.`),
+    clear(content, h("p", {}, `Entrada a ${data.entry} · tick e passo 1 · saída de ${data.min_price} a ${data.max_price} · comissão ${data.commission} por unidade a cada lado · reserva ${data.unit_risk} por unidade. Aceite em até 5 s.`),
+      data.exposure > 0 && h("p", { class: "hint" }, "A proteção é opcional e cobre o saldo da posição. Cada cotação ou saída em SIM pode acionar o stop ou o alvo de outras posições. O primeiro nível atingido encerra o saldo ao preço informado. Sem feed externo."),
       h("p", {}, `Limite de risco ${data.risk_limit} · reservado ${data.reserved} · exposição ${data.exposure}`),
       h("p", { class: "hint" }, `Perdas realizadas no dia UTC ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}`),
       uncertain && h("p", { class: "notice", role: "alert" }, "Execução incerta. As reservas continuam retidas até a conferência do recibo."),

@@ -314,3 +314,35 @@ def test_browser_recovers_lost_ack_in_new_server_process(chrome_plus):
     assert final["seq"] == 5 and final["balance"] == 9998
     assert [d["intent_id"] for d in final["deals"]] == [uncertain["intents"][0]["intent_id"]] * 2
     assert final["reserved"] == final["exposure"] == 0
+
+
+def test_simulated_protection_on_restart_and_frozen_dossier(chrome_plus):
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.click("Aplicar proteção")
+    page.text("Stop 95 · alvo 105 · volume protegido 1")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("Stop 95 · alvo 105 · volume protegido 1")
+    page.click("Bloquear entradas simuladas")
+    page.text("Entradas bloqueadas")
+    wait_for("cotação fictícia", lambda: page.js("""(() => {
+      const price = document.querySelector('input[aria-label="Cotação fictícia de SIM"]');
+      if (!price || price.closest('[inert]')) return false;
+      price.value = '94';
+      return true;
+    })()"""))
+    page.click("Marcar posições abertas")
+    page.text("Saída por stop")
+    page.text("líquido -8,00")
+    page.text("exposição 0")
+    page.capture("stop")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 7")
+    page.text("Saída por stop")
+    page.text("95 / 105")
+    page.text("Realizado -8,00 · flutuante 0,00")
+    assert not page.js("document.body.innerText.includes('Aplicar proteção')")

@@ -1,5 +1,16 @@
 # Plano de trabalho detalhado
 
+**F0 · Proteção posterior de SIM.** Em Operar, depois de executar ou
+cancelar todo o saldo pendente, aplique stop e alvo ao volume aberto.
+A última cotação e a entrada devem ficar entre os níveis. Uma saída
+parcial preserva a proteção do saldo. A próxima marcação ou execução de
+saída que alcance um nível encerra o saldo pelo preço informado e retira
+o par. A reserva permanece pelo pior custo do contrato fictício. A
+marcação e todas as saídas automáticas são gravadas juntas, mesmo com
+entradas bloqueadas. Consulte o motivo e o pedido de origem no Dossiê.
+O ensaio usa preços informados no simulador, sem feed, Safety ou executor
+nativo. O aceite de MP-OCO-06 em ambiente operacional continua pendente.
+
 **F0 · Orçamento diário de SIM.** O ensaio sintético compartilha 60
 unidades fictícias entre reservas, exposição e perdas das saídas no dia
 UTC. Cada saída em prejuízo inclui as duas comissões do volume encerrado.
