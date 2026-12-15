@@ -511,7 +511,8 @@ function robotPanel(data, wallet, act, opened, timers) {
   const magic = number(suggestion, 1, 2147483647);
   const preset = h("select", { "aria-label": "Roteiro do Expert simulado" },
     h("option", { value: 1 }, "v1 · compra · stop 95 · alvo 105"),
-    h("option", { value: 2 }, "v2 · venda · stop 105 · alvo 95"));
+    h("option", { value: 2 }, "v2 · venda · stop 105 · alvo 95"),
+    h("option", { value: 3 }, "v3 · compra · stop 95 · alvo 105 · sexta 22:00 até sábado 02:00 UTC"));
   const create = h("form", { class: "toolbar", onsubmit: e => {
     e.preventDefault();
     act("robot.register", null, { deployment_id: crypto.randomUUID(), magic: magic.valueAsNumber, preset_revision: Number(preset.value) });
@@ -531,8 +532,11 @@ function robotPanel(data, wallet, act, opened, timers) {
     const status = h("p", { role: "status" });
     const held = data.intents.some(i => i.deployment_id === deployment_id && (i.pending || i.open));
     const missing = !held && noCapacity;
+    const outside = r.entry_calendar && !data.entry_windows?.[deployment_id];
+    const schedule = r.entry_calendar ? " · sexta 22:00 até sábado 02:00 UTC" : "";
     function paint(state) {
-      status.textContent = `${r.name} · ${state} · v${r.preset_revision} · ${r.inputs.side} · stop ${r.inputs.stop} · alvo ${r.inputs.target}`;
+      const active = ["ATIVO", "FORA_DA_JANELA"].includes(state);
+      status.textContent = `${r.name} · ${state} · v${r.preset_revision} · ${r.inputs.side} · stop ${r.inputs.stop} · alvo ${r.inputs.target}${schedule}`;
       status.className = ["DESCONHECIDO", "ERRO", "TRAVADO"].includes(state) ? "notice bad" : "";
       clear(actions);
       function command(action, label, disabled = false, extra = {}) {
@@ -551,32 +555,37 @@ function robotPanel(data, wallet, act, opened, timers) {
       command("decision", "Avaliar roteiro de SIM");
       if (state === "PARADO") {
         command("start", "Iniciar roteiro", data.halted || missing || !slots?.available);
-        const next = r.preset_revision === 1 ? 2 : 1;
-        const description = preset.querySelector(`option[value="${next}"]`).textContent;
-        command("revision", `Trocar para ${description} · exige novo início e recibo`, held, { preset_revision: next });
+        for (const option of preset.options) {
+          const next = Number(option.value);
+          if (next !== r.preset_revision) command("revision",
+            `Trocar para ${option.textContent} · exige novo início e recibo`, held, { preset_revision: next });
+        }
       }
       if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) {
         const activating = state === "INICIANDO" || state === "RETOMANDO";
         command("ack", "Simular recibo do Expert", activating && (data.halted || missing));
       }
-      if (["ATIVO", "DESCONHECIDO"].includes(state)) command("heartbeat", "Simular sinal de vida", data.halted);
-      if (state === "ATIVO") command("reserve", "Reservar pelo Expert", data.halted || held || missing);
-      if (["ATIVO", "DESCONHECIDO", "TRAVADO"].includes(state)) command("pause", "Pedir pausa");
+      if (active || state === "DESCONHECIDO") command("heartbeat", "Simular sinal de vida", data.halted);
+      if (active) command("reserve", "Reservar pelo Expert", data.halted || held || missing || Boolean(outside));
+      if (active || ["DESCONHECIDO", "TRAVADO"].includes(state)) command("pause", "Pedir pausa");
       if (state === "PAUSADO") command("resume", "Pedir retomada", data.halted || missing);
-      if (["ATIVO", "PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"].includes(state)) command("stop", "Pedir parada", held);
+      if (active || ["PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"].includes(state)) command("stop", "Pedir parada", held);
     }
     const latest = data.events.findLast(e => e.command.deployment_id === deployment_id && e.decision);
     item.append(status, latest && h("p", { class: "hint" }, decisionSummary(latest)), h("details", {}, h("summary", {}, "Conferir identidade do roteiro"),
       h("p", { style: "overflow-wrap:anywhere" }, `Implantação ${deployment_id} · assinatura do roteiro ${fingerprint} · hash dos inputs ${inputs_sha} · pedido ${r.control_id || "ausente"} · último recibo ${r.receipt_id || "ausente"} · último sinal ${r.heartbeat ? timestamp(r.heartbeat) + " UTC" : "ausente"}`)),
       actions);
+    if (r.entry_calendar) item.append(h("p", { class: "hint" }, outside
+      ? "Fora da janela na última leitura. Gestão e cancelamento continuam disponíveis."
+      : "Dentro da janela na última leitura. A entrada será conferida novamente no diário."));
     if (missing) item.append(h("p", { class: "hint" },
       "Sem margem para a entrada do Expert. " + (preview?.reason ??
         "Confira o limite diário da carteira e da conta. A entrada requer uma unidade.")));
     if (held) item.append(h("p", { class: "hint" }, "Para parar, cancele as pendências e encerre a posição do Expert. A pausa preserva a proteção."));
     const state = data.deployment_status[deployment_id];
     const expires = r.observed_at + r.pulse_ms - Date.now();
-    if (["ATIVO", "INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) {
-      const stale = state === "ATIVO" ? "DESCONHECIDO" : "ERRO";
+    if (["ATIVO", "FORA_DA_JANELA", "INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) {
+      const stale = ["ATIVO", "FORA_DA_JANELA"].includes(state) ? "DESCONHECIDO" : "ERRO";
       paint(expires > 0 ? state : stale);
       if (expires > 0) timers.push(setTimeout(() => {
         if (item.isConnected) paint(stale);
@@ -925,8 +934,9 @@ export function simulationPanel(root, interactive = false, monitor = null) {
       const entryControls = [];
       const robot = i.deployment_id && data.deployments?.find(r => r.deployment_id === i.deployment_id);
       const validUntil = robot && robot.observed_at + robot.pulse_ms;
+      const outside = robot?.entry_calendar && !data.entry_windows?.[i.deployment_id];
       const blocked = () => locked || (i.deployment_id &&
-        (!robot || data.deployment_status[i.deployment_id] !== "ATIVO" || validUntil <= Date.now()));
+        (!robot || outside || data.deployment_status[i.deployment_id] !== "ATIVO" || validUntil <= Date.now()));
       if (i.state === "INCERTA") controls.push(button("reconcile", "Conferir recibo"));
       else if (!uncertain && i.pending) {
         if (i.state === "GRAVADA") {
@@ -968,7 +978,8 @@ export function simulationPanel(root, interactive = false, monitor = null) {
           const warning = h("span", { role: "status", class: "hint" });
           const guard = () => {
             for (const control of entryControls) control.disabled = true;
-            warning.textContent = "Entrada do Expert bloqueada. Confira o estado e o sinal de vida.";
+            warning.textContent = outside ? "Fora da janela de entrada. O cancelamento continua disponível."
+              : "Entrada do Expert bloqueada. Confira o estado e o sinal de vida.";
           };
           controls.push(warning);
           if (blocked()) guard();
@@ -1176,7 +1187,7 @@ function drawMonitor(content, data, selection, timers) {
         let state = data.deployment_status[uid];
         if (now < r.observed_at) state = "DESCONHECIDO";
         else if (now >= r.observed_at + r.pulse_ms) {
-          if (state === "ATIVO") state = "DESCONHECIDO";
+          if (["ATIVO", "FORA_DA_JANELA"].includes(state)) state = "DESCONHECIDO";
           if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) state = "ERRO";
         }
         const bad = ["DESCONHECIDO", "TRAVADO", "ERRO"].includes(state);

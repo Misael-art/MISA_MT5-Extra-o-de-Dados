@@ -278,11 +278,16 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             data = simulation.run(ctx.config_path, command, cut=cut)
             if not cut and data.get("deployments"):
                 # O recibo permanece congelado. A observação corrente expira mesmo sem novo evento.
-                from .simulation_robots import deployment_capacity, monitor_rows, observed
+                from .simulation_robots import deployment_capacity, monitor_rows, observed, window_open
                 now = simulation.time.time_ns() // 1_000_000
                 data["deployment_summary"] = monitor_rows(data)
                 data["deployment_capacity"] = deployment_capacity(data["deployments"])
                 data["deployment_status"] = {r["deployment_id"]: observed(r, now) for r in data["deployments"]}
+                data["entry_windows"] = {r["deployment_id"]: window_open(r, now) for r in data["deployments"]
+                                         if "entry_calendar" in r}
+                for uid, allowed in data["entry_windows"].items():
+                    if not allowed and data["deployment_status"][uid] == "ATIVO":
+                        data["deployment_status"][uid] = "FORA_DA_JANELA"
             return data
         except simulation.SimulationError as error:
             return JSONResponse({"error": str(error)}, status_code=error.status)

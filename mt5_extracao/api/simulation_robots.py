@@ -1,10 +1,13 @@
-"""Anfitrião fictício SIM. Só reproduz um cenário de recibos e dois conjuntos fixos de inputs.
+"""Anfitrião fictício SIM. Só reproduz um cenário de recibos e três conjuntos fixos de inputs.
 
 Não lê binários, fontes ou contas do terminal. Não tem conexão com o executor nativo.
 As solicitações não valem como confirmação, inclusive depois de reabrir a interface.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+from mt5_extracao.robots.entry_calendar import EntryCalendar
 from .simulation import PORTFOLIOS, SimulationError, _digest
 
 PULSE_MS = 30_000
@@ -27,6 +30,18 @@ PRESETS = {
     2: dict(side="venda", volume=1, stop=105, target=95),
 }
 FINGERPRINT = _digest(["SIM Controle", "roteiro de entrada única", 1, PRESETS])
+
+
+# Preservar as assinaturas dos dois roteiros sem calendário.
+NIGHT = EntryCalendar(((1320, 120),), (4,), tuple(range(1, 32)))
+NIGHT_FINGERPRINT = _digest(["SIM Controle", 3, PRESETS[1], NIGHT.to_dict()])
+
+
+def window_open(robot, now):
+    if "entry_calendar" not in robot:
+        return True
+    clock = datetime.fromtimestamp(now // 1000, tz=timezone.utc)
+    return EntryCalendar.from_dict(robot["entry_calendar"]).allows(clock)
 
 
 def observed(robot, now):
@@ -68,15 +83,22 @@ def _collision(magic, robots, profiles):
 
 def _register(data, now, robots, profiles):
     uid, magic, rev = data["deployment_id"], data["magic"], data["preset_revision"]
-    if type(magic) is not int or not 1 <= magic <= 2147483647 or type(rev) is not int or rev not in PRESETS:
+    if type(magic) is not int or not 1 <= magic <= 2147483647 or type(rev) is not int or rev not in (*PRESETS, 3):
         raise SimulationError("Confira o magic e a revisão do roteiro de simulação.", 400)
     if uid in robots:
         raise SimulationError("Implantação já registrada. A revisão é imutável.")
     _collision(magic, robots, profiles)
     scope = data["scope"]
+    inputs = PRESETS[1 if rev == 3 else rev].copy()
+    evidence = [scope, uid, magic, rev, inputs]
+    options = {}
+    if rev == 3:
+        options["entry_calendar"] = NIGHT.to_dict()
+        evidence.append(options["entry_calendar"])
     return dict(deployment_id=uid, scope=scope, name=f"SIM Controle {magic}", magic=magic,
-                preset_revision=rev, inputs=PRESETS[rev].copy(), fingerprint=FINGERPRINT,
-                inputs_sha=_digest([scope, uid, magic, rev, PRESETS[rev]]), state="PARADO",
+                preset_revision=rev, inputs=inputs, **options,
+                fingerprint=NIGHT_FINGERPRINT if rev == 3 else FINGERPRINT,
+                inputs_sha=_digest(evidence), state="PARADO",
                 observed_at=now, pulse_ms=PULSE_MS, heartbeat=None, control_id=None)
 
 
@@ -91,6 +113,8 @@ def admit(robots, uid, scope, now):
     robot = _get(robots, uid, scope)
     if observed(robot, now) != "ATIVO":
         raise SimulationError("Confirme o estado ativo e o sinal de vida do Expert simulado.")
+    if not window_open(robot, now):
+        raise SimulationError("Fora da janela de entrada em UTC. Cancelamento e gestão continuam disponíveis.")
     return robot
 
 
@@ -187,6 +211,8 @@ def assess(command, events, now, items, deals, halted):
     state = observed(robot, now)
     held = any(i.get("deployment_id") == uid and (i["pending"] or i["open"]) for i in items.values())
     reasons = []
+    if not window_open(robot, now):
+        reasons.append("Fora da janela de entrada em UTC.")
     if state != "ATIVO":
         reasons.append("Sem confirmação de atividade.")
     if halted:

@@ -1862,7 +1862,7 @@ def test_stopped_robot_can_change_preset_only_with_new_receipt(book):
     with pytest.raises(sim.SimulationError, match="PARADO"):
         change()
     stopped = _observe_robot(book, old)
-    for invalid in (True, 0, 1, 3, "2"):
+    for invalid in (True, 0, 1, 4, "2"):
         with pytest.raises(sim.SimulationError):
             change(invalid)
     assert sim.run(book.path) == stopped
@@ -2033,3 +2033,46 @@ def test_sim_robot_decision_evidence_never_submits_or_renews_and_only_links_exac
     assert final["deals"][0]["intent_id"] == linked["intent_id"]
     assert sim.run(book.path, cut=cut) == result
     assert final["exposure"] == 12 and final["reserved"] == 0
+
+
+@pytest.mark.parametrize("action", ["reserve", "accept", "fill", "lose_ack", "target"])
+def test_sim_robot_calendar_closes_new_entry_only_after_midnight(book, action):
+    from datetime import datetime, timezone
+    # Sexta 11/12, faixa das 22h até as 02h de sábado, relógio do cenário em UTC.
+    end = int(datetime(2026, 12, 12, 2, tzinfo=timezone.utc).timestamp()) * 1000
+    book.ms = end - 1000
+    robot = _register_sim_robot(book, 610, revision=3)
+    uid = robot["deployment_id"]
+    _start_sim_robot(book, robot)
+    assert robot["entry_calendar"]["weekdays"] == [4]
+    assert robot["entry_calendar"]["ranges"] == [[1320, 120]]
+    if action != "reserve":
+        _robot_step(book, "reserve", uid)
+    if action not in ("reserve", "accept"):
+        book.step("accept")
+    if action == "target":
+        book.step("fill", volume=1)
+    before = sim.run(book.path)
+    book.ms = end
+    if action == "target":
+        settled = book.step("mark", price=105)
+        assert settled["balance"] == 10003 and settled["exposure"] == 0
+        assert len(settled["deals"]) == 2
+    else:
+        with pytest.raises(sim.SimulationError, match="janela"):
+            if action == "reserve":
+                _robot_step(book, "reserve", uid)
+            elif action == "accept":
+                book.step("accept")
+            else:
+                book.step(action, volume=1)
+        assert sim.run(book.path) == before
+        if action != "reserve":
+            assert book.step("cancel")["reserved"] == 0
+    decision = _robot_step(book, "decision", uid)["events"][-1]["decision"]
+    assert not decision["eligible"] and "janela" in " ".join(decision["reasons"])
+    assert sim.run(book.path, cut=(before["seq"], before["digest"], before["risk_day"])) == before
+    book.ms += 7 * sim.DAY_MS - 4 * 3600000
+    _observe_robot(book, robot, "heartbeat")
+    book.uid = str(uuid.uuid4())
+    assert _robot_step(book, "reserve", uid)["reserved"] == 12

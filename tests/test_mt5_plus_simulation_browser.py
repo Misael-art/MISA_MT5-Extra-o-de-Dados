@@ -1892,3 +1892,33 @@ def test_sim_robot_decision_has_no_money_effect_before_separate_reservation(chro
     assert "Avaliação elegível" in detail and "Avaliação bloqueada" not in detail
     assert "robot.reserve" in detail and "Aceite" in detail and "Execução" in detail
     assert not page.errors
+
+
+def test_expert_calendar_blocks_new_entries_in_visible_simulation(chrome_plus):
+    from datetime import datetime, timezone
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    assert page.js("""(() => {
+      const s = document.querySelector('select[aria-label="Roteiro do Expert simulado"]');
+      s.value="3"; return s.selectedOptions[0]?.innerText.includes("sexta");
+    })()""")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO · v3")
+    page.text("sexta 22:00 até sábado 02:00 UTC")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.click("Simular recibo do Expert")
+    page.text("Conferir identidade do roteiro")
+    page.text("Simular sinal de vida")
+    row = simulation.run(ctx.config_path)["deployments"][0]
+    stamp = datetime.fromtimestamp(row["observed_at"]/1000, timezone.utc)
+    allowed = stamp.weekday() == 4 and stamp.hour >= 22 or stamp.weekday() == 5 and stamp.hour < 2
+    page.text("SIM Controle 101 · " + ("ATIVO" if allowed else "FORA_DA_JANELA"))
+    page.text("Dentro da janela" if allowed else "Fora da janela")
+    assert page.js("""[...document.querySelectorAll("main button")].find(
+        b => b.innerText === "Reservar pelo Expert").disabled""") == (not allowed)
+    page.capture("janela-expert-sim")
+    assert not page.errors
