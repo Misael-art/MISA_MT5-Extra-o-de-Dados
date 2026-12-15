@@ -25,7 +25,7 @@ MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
-    "block_delivery": {"blocked_id"},
+    "block_delivery": {"blocked_id"}, "manage_leg": {"leg_number", "breakeven", "trailing"},
     "wallet_limit": {"limit"}, "wallet_rules": {"max_volume", "require_stop"},
     "plan_exits": {"stop", "targets"}, "plan_stops": {"targets"}, "exit_leg": {"leg_number"},
     "protect": {"stop", "target"}, "lose_exit_ack": {"volume", "price"},
@@ -139,6 +139,8 @@ def _exit_plan(item, mark_event, stop, targets):
     from .partials import allocation
     if not item["open"] or item["pending"] or not mark_event:
         raise SimulationError("Aguarde a execução ou cancele o saldo de entrada. Use apenas posição confirmada.")
+    if _managed(item):
+        raise SimulationError("Preserve as saídas com gestão ativa até encerrar o saldo protegido.")
     individual = stop is None
     keys = {"price", "percent", "stop"} if individual else {"price", "percent"}
     if (not isinstance(targets, list) or not 1 <= len(targets) <= 5
@@ -225,6 +227,76 @@ def _wallet_balance(items, deals, day, scope, limit):
     return limit - spent - sum(_risk(own.values()))
 
 
+def _managed(item):
+    return any(leg["remaining"] and leg.get("management") for leg in item.get("protection", {}).get("legs", []))
+
+
+def _managed_leg(item, number):
+    leg = next((leg for leg in item.get("protection", {}).get("legs", [])
+                if leg["number"] == number and leg["remaining"]), None)
+    if not leg or "stop" not in leg or item["pending"]:
+        raise SimulationError("A gestão exige saldo aberto e um stop individual na saída.")
+    return leg
+
+
+def _replace_legs(item, legs):
+    plan = dict(item["protection"], legs=legs)
+    if "stop" in legs[0]:
+        sign = 1 if item["side"] == "compra" else -1
+        plan["stop"] = max((leg["stop"] for leg in legs if leg["remaining"]), key=lambda level: sign * level)
+    item["protection"] = plan
+
+
+def _replace_leg(item, updated):
+    # As revisões anteriores compartilham a lista até a primeira alteração.
+    _replace_legs(item, [updated if leg["number"] == updated["number"] else leg
+                         for leg in item["protection"]["legs"]])
+
+
+def _manage_leg(item, data, mark_event):
+    leg = _managed_leg(item, data["leg_number"])
+    if leg.get("management"):
+        raise SimulationError("A saída já tem gestão ativa. Preserve o stop vigente.")
+    sign = 1 if item["side"] == "compra" else -1
+    mark = (mark_event["deal"] or mark_event["command"])["price"]
+    until = sign * (leg["price"] - ENTRY)
+    rules = {}
+    for name, fields in (("breakeven", {"trigger", "lock"}), ("trailing", {"trigger", "distance", "step"})):
+        rule = data[name]
+        if rule is None:
+            continue
+        if (not isinstance(rule, dict) or set(rule) != fields
+                or any(type(v) is not int or not (0 if k == "lock" else 1) <= v <= MAX_PRICE - ENTRY
+                       for k, v in rule.items())):
+            raise SimulationError("Use pontos inteiros de 1 a 10 na gestão. A trava permite zero.", 400)
+        if not sign * (mark - ENTRY) < rule["trigger"] < until:
+            raise SimulationError("O gatilho deve ficar além da cotação atual e antes do alvo.")
+        if name == "breakeven" and rule["lock"] >= rule["trigger"]:
+            raise SimulationError("A trava deve ser menor que o gatilho do breakeven.", 400)
+        rules[name] = rule
+    if not rules:
+        raise SimulationError("Escolha breakeven ou trailing para a saída.", 400)
+    _replace_leg(item, dict(leg, management=rules))
+
+
+def _tightening(leg, sign, price):
+    """Pontos de SIM desde a entrada. A grade de passos começa no disparo do trailing."""
+    gain = (price - ENTRY) * sign
+    best = (leg["stop"] - ENTRY) * sign
+    reason = None
+    rules = leg.get("management", {})
+    be = rules.get("breakeven")
+    if be and gain >= be["trigger"] and be["lock"] > best:
+        best, reason = be["lock"], "breakeven"
+    trail = rules.get("trailing")
+    if trail and gain >= trail["trigger"]:
+        level = gain - (gain - trail["trigger"]) % trail["step"] - trail["distance"]
+        if level > best:
+            best, reason = level, "trailing"
+    if reason:
+        return dict(previous=leg["stop"], stop=ENTRY + best * sign, reason=reason)
+
+
 def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, leg_number=None):
     action = data["action"]
     # O estado de bloqueio é reconhecido também pela versão anterior.
@@ -287,6 +359,19 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         price = (mark_event["deal"] or mark_event["command"])["price"]
         item["protection"] = _protection(data, item["side"], price)
         return "PROTEGIDA", item, None
+    elif action == "manage_leg":
+        _manage_leg(item, data, mark_event)
+        return "GESTAO_ATIVA", item, None
+    elif action == "tighten_stop":
+        # Comando interno. Não consta de FIELDS e nunca é aceito na API.
+        leg = _managed_leg(item, leg_number)
+        price = (mark_event["deal"] or mark_event["command"])["price"]
+        change = _tightening(leg, 1 if item["side"] == "compra" else -1, price)
+        if not change or data["change"] != change:
+            raise SimulationError("Ajuste de stop divergente da cotação.")
+        net = _net_at_price(item, leg["volume"], change["stop"])
+        _replace_leg(item, dict(leg, stop=change["stop"], stop_net=net))
+        return "STOP_AJUSTADO", item, None
     elif action == "exit_leg":
         legs = item.get("protection", {}).get("legs", [])
         remaining = next((leg["remaining"] for leg in legs if leg["number"] == leg_number), 0)
@@ -372,7 +457,7 @@ def _closed(item, deal, leg_number=None):
             debit -= amount
         if debit or sum(leg["remaining"] for leg in legs) != item["open"]:
             raise SimulationError("Volume restante incompatível com a posição.")
-        item["protection"] = dict(item["protection"], legs=legs)
+        _replace_legs(item, legs)
     item["state"] = "SAIDA_PARCIAL" if item["open"] else "ENCERRADA"
     return item["state"], item, deal
 
@@ -698,7 +783,7 @@ def run(config_path, command=None, *, cut=None):
             else:
                 _append(db, events, command, now)
                 confirmed = events[-1]["deal"]
-                if command["action"] == "mark" or (confirmed and confirmed["entry"] == 1):
+                if command["action"] == "mark" or confirmed:
                     price = confirmed["price"] if confirmed else command["price"]
                     _protect_positions(db, events, command, now, price)
         return _result(events)
@@ -706,7 +791,7 @@ def run(config_path, command=None, *, cut=None):
 
 def _append(db, events, command, now, *, parent=None, affected=None, trigger=None, leg_number=None):
     seq = len(events) + 1
-    if command["action"] == "exit_leg":
+    if command["action"] in ("exit_leg", "manage_leg"):
         leg_number = command["leg_number"]
     if affected is None:
         state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
@@ -730,7 +815,7 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
 
 
 def _protect_positions(db, events, command, now, price):
-    """O preço de SIM vale para todas as posições. Entradas a 100 ficam dentro das proteções."""
+    """Toda execução confirmada, inclusive entrada a 100, pode cruzar um stop móvel."""
     items, _, _ = _snapshot(events)
     for uid, item in items.items():
         levels = item.get("protection")
@@ -752,6 +837,16 @@ def _protect_positions(db, events, command, now, price):
                      if leg["remaining"] and (price - leg["price"]) * sign >= 0]
         if not legs and (price - levels["target"]) * sign >= 0:
             exits = [("alvo", item["open"], None)]
+        # Excluir as saídas já cruzadas. Cada saída sobrevivente só pode apertar o stop.
+        closing = {number for _, _, number in exits}
+        for leg in legs or ():
+            if not leg["remaining"] or leg["number"] in closing or not leg.get("management"):
+                continue
+            change = _tightening(leg, sign, price)
+            if change:
+                adjustment = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=item.get("scope", SCOPE),
+                                  expected_seq=len(events), action="tighten_stop", change=change)
+                _append(db, events, adjustment, now, parent=command["request_id"], leg_number=leg["number"])
         if not exits:
             continue
         if item["pending"]:

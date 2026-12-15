@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F7 · Stops móveis na simulação.** Com a posição aberta e um stop por alvo, escolha Gerir stop da saída. Os gatilhos contam pontos a favor desde a entrada, antes do alvo e adiante da cotação. A trava zero protege o preço de entrada, ainda sujeito a custos e saltos. O trailing avança a cada passo desde o disparo, mantendo sempre o stop mais protetor. A regra fica ativa até encerrar o saldo daquela saída. O diário liga os ajustes à cotação ou execução de origem. A simulação depende de eventos sintéticos. Não há proteção nativa.
+
 **F9 · Formulários do manifesto.** No Laboratório, filtre o manifesto e abra uma chave canônica. Os campos exibem unidade e faixa declaradas. Sem padrão, o dado fica vazio. Métodos propostos ou bloqueados permitem apenas consulta. Em Compor, a estratégia de um Manual usa os mesmos tipos e mantém a revisão de origem para a conferência pelo adaptador. Ausência de conflito declarado não comprova compatibilidade.
 
 **F7 · Encerrar uma saída simulada.** Em Operar, abra a boleta de simulação e ative as saídas parciais. Ao lado de cada alvo com saldo, confira a carteira, a posição, o volume e a cotação antes de confirmar. Se o plano ou a cotação mudar, confira novamente. A saída por quantidade continua consumindo primeiro o alvo mais próximo. O diário distingue a escolha manual do disparo por stop ou alvo.

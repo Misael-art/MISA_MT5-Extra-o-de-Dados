@@ -12,6 +12,7 @@ const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
 const eventScope = e => ["halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  GESTAO_ATIVA: "Gestão de stop ativa", STOP_AJUSTADO: "Stop ajustado",
   REGRAS_DEFINIDAS: "Regras atualizadas",
   LIMITE_DEFINIDO: "Limite atualizado",
   PENDENCIAS_CANCELADAS: "Pendências canceladas", POSICOES_ENCERRADAS: "Posições encerradas",
@@ -85,7 +86,8 @@ function partialForm(data, item, wallet, act) {
       const first = buy ? ceiling : floor;
       const room = buy ? data.max_price - first : first - data.min_price;
       const offset = n === 2 && room >= 7 ? 3 + index * 4 : index;
-      const limit = number(stop.valueAsNumber || (buy ? floor : ceiling), stop.min, stop.max);
+      const initial = Number(stop.value);
+      const limit = number(initial >= Number(stop.min) && initial <= Number(stop.max) ? initial : (buy ? floor : ceiling), stop.min, stop.max);
       const stopField = h("label", {}, `Stop do alvo ${index + 1} `, limit);
       return { limit, stopField, price: number(first + (buy ? offset : -offset), buy ? ceiling : data.min_price,
         buy ? data.max_price : floor), percent: number(part, 1, 100) };
@@ -141,14 +143,78 @@ function partialForm(data, item, wallet, act) {
       fields, submit, result, confirm));
 }
 
+function rulesLabel(rules) {
+  const { breakeven: be, trailing: trail } = rules;
+  return [be && `Breakeven no avanço de ${be.trigger} · trava ${be.lock}`,
+    trail && `Trailing no avanço de ${trail.trigger} · distância ${trail.distance} · passo ${trail.step}`]
+    .filter(Boolean).join(". ");
+}
+
+function management(data, item, leg, wallet, act) {
+  if (leg.management) return h("p", { class: "hint" }, rulesLabel(leg.management));
+  if (leg.stop == null || !leg.remaining) return null;
+  const direction = item.side === "compra" ? 1 : -1;
+  const min = Math.max(1, direction * (data.mark - data.entry) + 1);
+  const max = direction * (leg.price - data.entry) - 1;
+  if (min > max) return h("span", { class: "hint" }, " Sem espaço para gatilho antes do alvo.");
+  const trigger = points => number(Math.min(max, Math.max(min, points)), min, max);
+  const enabledBE = h("input", { type: "checkbox" });
+  const enabledTrail = h("input", { type: "checkbox" });
+  const be = trigger(3), lock = number(0, 0, be.valueAsNumber - 1);
+  const trail = trigger(4), distance = number(2, 1, 10), step = number(1, 1, 10);
+  const fields = (enabled, pairs) => {
+    const row = h("div", {}, h("div", { class: "toolbar" },
+      pairs.map(([label, el]) => h("label", {}, label + " ", el))));
+    const toggle = () => {
+      row.hidden = !enabled.checked;
+      for (const [, el] of pairs) el.disabled = row.hidden;
+    };
+    enabled.addEventListener("change", toggle);
+    toggle();
+    return row;
+  };
+  const submit = h("button", { type: "submit", disabled: true }, `Conferir gestão da saída ${leg.number}`);
+  const form = h("form", {
+    oninput: () => {
+      lock.max = be.valueAsNumber - 1;
+      submit.disabled = !(enabledBE.checked || enabledTrail.checked);
+    },
+    onsubmit: async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const rules = {
+        breakeven: enabledBE.checked ? { trigger: be.valueAsNumber, lock: lock.valueAsNumber } : null,
+        trailing: enabledTrail.checked ? { trigger: trail.valueAsNumber, distance: distance.valueAsNumber, step: step.valueAsNumber } : null,
+      };
+      submit.disabled = true;
+      const accepted = await confirmDialog(`SIMULAÇÃO · QA · conta 11 · carteira ${wallet} · SIM · revisão ${data.seq}. ` +
+        `${item.side} · posição ${item.position_id} · saída ${leg.number} · volume ${leg.remaining} · stop ${leg.stop}. ` +
+        `${rulesLabel(rules)}. A gestão continuará ativa até encerrar esta saída. O preço de execução pode ultrapassar o stop.`);
+      if (!form.isConnected) return;
+      submit.disabled = false;
+      if (accepted) act("manage_leg", item.intent_id, { leg_number: leg.number, ...rules });
+    } },
+    h("p", { class: "hint" }, `Pontos de SIM a favor da posição desde a entrada a ${data.entry}. Gatilho entre ${min} e ${max}. ` +
+      "Uma trava zero protege o preço de entrada antes das comissões. O trailing avança em passos desde o gatilho. Vale o stop mais protetor."),
+    h("label", {}, enabledBE, " Ativar breakeven"),
+    fields(enabledBE, [["Gatilho do breakeven", be], ["Trava sobre a entrada", lock]]),
+    h("label", {}, enabledTrail, " Ativar trailing"),
+    fields(enabledTrail, [["Gatilho do trailing", trail], ["Distância do trailing", distance], ["Passo do trailing", step]]),
+    h("p", {}, submit));
+  return h("details", {}, h("summary", {}, `Gerir stop da saída ${leg.number}`), form);
+}
+
 function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
       e.trigger ? `Saída por ${e.trigger}` :
+      e.command.action === "manage_leg" ? `Gestão ativada na saída ${e.leg_number}` :
+      e.command.action === "tighten_stop" ? `Saída ${e.leg_number} · ${e.command.change.reason} · stop ${e.command.change.previous} → ${e.command.change.stop}` :
       e.command.action === "exit_leg" ? `Encerramento manual da saída ${e.leg_number}` :
       e.command.action === "wallet_rules" ? `Volume máximo ${e.command.max_volume} · stop ${e.command.require_stop ? "obrigatório" : "opcional"}` :
       e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
     col("Stop / alvo", e => {
+      if (e.command.action === "manage_leg") return rulesLabel(e.command);
       if (["plan_stops", "plan_exits"].includes(e.command.action)) {
         return h("div", {}, e.command.action === "plan_exits" && h("strong", {}, `Stop ${e.command.stop}`),
           e.intent.protection.legs.map(leg => h("div", {}, describeLeg(leg))));
@@ -646,7 +712,9 @@ export function simulationPanel(root, interactive = false) {
         const low = Math.min(data.entry, data.mark) - 1;
         const high = Math.max(data.entry, data.mark) + 1;
         if (low >= data.min_price && high <= data.max_price) {
-          controls.push(partialForm(data, i, wallet, act));
+          if (i.protection?.legs?.some(leg => leg.management && leg.remaining)) {
+            controls.push(h("p", { class: "hint" }, "Plano protegido até encerrar as saídas com gestão ativa."));
+          } else controls.push(partialForm(data, i, wallet, act));
           if (!i.protection?.legs) {
             const lower = number(Math.min(low, data.entry - 5), data.min_price, low);
             const upper = number(Math.max(high, data.entry + 5), high, data.max_price);
@@ -674,7 +742,8 @@ export function simulationPanel(root, interactive = false) {
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
         !uncertain && i.open > 0 && i.protection?.legs && planChart(`Níveis da posição ${i.position_id}`, data, i, i.protection),
         i.open > 0 && i.protection?.legs && h("ul", {}, i.protection.legs.map(leg =>
-          h("li", {}, `${describeLeg(leg)} · restante ${leg.remaining}`, " ", legControl(i, leg)))),
+          h("li", {}, `${describeLeg(leg)} · restante ${leg.remaining}`, " ", legControl(i, leg),
+            !uncertain && management(data, i, leg, wallet, act)))),
         h("div", { class: "toolbar" }, controls));
     });
     clear(content, h("div", { class: "toolbar" }, h("label", {}, "Carteira da boleta ", select),

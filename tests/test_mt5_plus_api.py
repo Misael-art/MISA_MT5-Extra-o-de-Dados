@@ -1629,3 +1629,31 @@ def test_simulated_wallet_protection_is_required_on_server_even_without_updated_
     assert client.post(path, json=dict(command, volume=3, stop=105, target=95)).status_code == 409
     assert client.get(path).json() == state
     assert client.post(path, json=dict(command, stop=105, target=95)).json()["reserved"] == 12
+
+
+def test_simulated_stop_management_rejects_other_wallet_and_external_adjustments(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api.simulation import PORTFOLIOS
+    client, guard = make_client()
+    authed(client, guard)
+    path = "/api/simulation"
+    uid = str(uuid4())
+
+    def post(seq, action, wallet=0, **fields):
+        return client.post(path, json=dict(request_id=str(uuid4()), action=action, expected_seq=seq,
+                           intent_id=uid, scope=PORTFOLIOS[wallet], **fields))
+
+    assert post(0, "reserve", side="compra", volume=1).status_code == 200
+    assert post(1, "accept").status_code == 200
+    assert post(2, "fill", volume=1).status_code == 200
+    armed = post(3, "plan_stops", targets=[dict(percent=100, price=109, stop=92)]).json()
+    rules = dict(leg_number=1, breakeven=dict(trigger=2, lock=0), trailing=None)
+    assert post(4, "manage_leg", wallet=1, **rules).status_code == 409
+    assert post(3, "manage_leg", **rules).status_code == 409
+    assert post(4, "tighten_stop", change=dict(stop=99, previous=92, reason="breakeven")).status_code == 400
+    assert client.get(path).json() == armed
+    assert post(4, "manage_leg", **rules).json()["events"][-1]["state"] == "GESTAO_ATIVA"
+    quoted = client.post(path, json=dict(request_id=str(uuid4()), action="mark", expected_seq=5,
+                                        scope=PORTFOLIOS[0], price=104)).json()
+    assert quoted["events"][-1]["command"]["change"] == dict(stop=100, previous=92, reason="breakeven")
+    assert client.get(path).json() == quoted
