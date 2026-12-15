@@ -1609,3 +1609,23 @@ def test_simulation_preview_authorized_read_only_and_scoped(make_client):
     assert client.post(path, json=proposal).json()["intents"][0]["protection"] == result
     assert client.post(preview, json=proposal).status_code == 409
     assert client.post(path, json=dict(proposal, request_id=str(uuid4()))).status_code == 409
+
+
+def test_simulated_wallet_protection_is_required_on_server_even_without_updated_ui(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api.simulation import PORTFOLIOS
+    client, guard = make_client()
+    path = "/api/simulation"
+    authed(client, guard)
+    rules = dict(request_id=str(uuid4()), scope=PORTFOLIOS[0], expected_seq=0, action="wallet_rules",
+                 require_stop=True, max_volume=2)
+    state = client.post(path, json=rules).json()
+    assert client.post(path, json=rules).json() == state
+    assert state["portfolios"][0]["require_stop"]
+    command = dict(request_id=str(uuid4()), scope=PORTFOLIOS[0], expected_seq=1, action="reserve",
+                   intent_id=str(uuid4()), side="venda", volume=1)
+    refusal = client.post(path, json=command)
+    assert refusal.status_code == 409 and "stop obrigatório" in refusal.json()["error"]
+    assert client.post(path, json=dict(command, volume=3, stop=105, target=95)).status_code == 409
+    assert client.get(path).json() == state
+    assert client.post(path, json=dict(command, stop=105, target=95)).json()["reserved"] == 12

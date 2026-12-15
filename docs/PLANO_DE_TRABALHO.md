@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Regras por carteira na simulação.** Em Operar, Boleta de simulação, escolha a carteira e abra Regras de volume e proteção. O máximo soma posições e pendências sem compensar lados. Stop obrigatório exige proteção desde a primeira execução. Uma posição sem proteção impede habilitar essa regra enquanto estiver descoberta. A alteração não pode reduzir o limite abaixo do volume comprometido. A revisão e as condições anteriores permanecem no diário.
+
 **F0 · Gráfico de saídas no ambiente SIM.** Em Operar, confira cada preço, volume e estimativa líquida antes de confirmar. A referência vertical marca a entrada. Stop usa quadrado e traço interrompido, alvo usa círculo e linha contínua. A posição atual mostra o saldo restante. O Dossiê reabre o gráfico da revisão confirmada com seus volumes de origem. Nos planos anteriores sem estimativas individuais, só aparecem os valores existentes.
 
 **F0 · Saídas percentuais na simulação.** Em Operar, abra a boleta simulada. Após concluir a entrada, use Planejar saídas parciais. Confira o volume por preço e o stop do saldo ou de cada alvo antes da confirmação. A cotação simulada vale para todas as posições. Um salto executa os alvos atingidos pelo preço informado. Saídas manuais consomem primeiro os alvos mais próximos. O diário preserva o plano, os volumes por etapa e o pedido que disparou cada saída. Em SIM, um stop individual encerra só o volume restante do alvo correspondente. O stop único encerra todo o saldo. Pendentes execução MQL5, modos de conta e testes nativos.

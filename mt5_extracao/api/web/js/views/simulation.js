@@ -12,6 +12,7 @@ const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
 const eventScope = e => ["halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  REGRAS_DEFINIDAS: "Regras atualizadas",
   LIMITE_DEFINIDO: "Limite atualizado",
   PENDENCIAS_CANCELADAS: "Pendências canceladas", POSICOES_ENCERRADAS: "Posições encerradas",
   BLOQUEADA: "Entradas bloqueadas", LIBERADA: "Entradas liberadas", COTACAO: "Cotação atualizada",
@@ -25,6 +26,9 @@ function allocations(data) {
   if (!data.portfolios) return null;
   return [h("h3", {}, "Risco por carteira"),
     table([col("Carteira", p => "Carteira " + p.wallet), col("Limite", p => fmt.num(p.limit ?? data.risk_limit)),
+      ...(data.portfolios.some(p => p.max_volume != null) ? [
+        col("Volume em uso", p => `${p.volume_used} de ${p.max_volume}`),
+        col("Stop", p => p.require_stop ? "Obrigatório" : "Opcional")] : []),
       col("Disponível", p => fmt.num(p.available ?? data.remaining)), col("Reserva", p => fmt.num(p.reserved)),
       col("Exposição", p => fmt.num(p.exposure)), col("Perda do dia", p => fmt.num(p.daily_loss)),
       col("Realizado", p => fmt.signed(p.realized)), col("Flutuante", p => fmt.signed(p.floating))], data.portfolios)];
@@ -141,6 +145,7 @@ function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
       e.trigger ? `Saída por ${e.trigger}` :
+      e.command.action === "wallet_rules" ? `Volume máximo ${e.command.max_volume} · stop ${e.command.require_stop ? "obrigatório" : "opcional"}` :
       e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
     col("Stop / alvo", e => {
       if (["plan_stops", "plan_exits"].includes(e.command.action)) {
@@ -464,6 +469,41 @@ export function simulationPanel(root, interactive = false) {
       }
     } }, h("label", {}, "Limite da carteira ", cap), apply,
     feedback, h("span", { class: "hint" }, `Vigente ${limit} · Comprometido ${committed} · disponível na carteira ${fmt.num(allocation.available ?? data.remaining)} · mínimo ${committed}, máximo ${data.risk_limit}`));
+    const currentMax = allocation.max_volume ?? 5;
+    const mandatory = allocation.require_stop ?? false;
+    const maxVolume = number(currentMax, 1, 5);
+    const requireStop = h("input", { type: "checkbox", checked: mandatory });
+    const reviewRules = h("button", { type: "submit", disabled: true }, "Revisar regras");
+    const rulesFeedback = h("span", { class: "hint", role: "status" });
+    const rulesPanel = h("details", {},
+      h("summary", {}, "Regras de volume e proteção"),
+      h("p", {}, "Conta simulada 11 · QA. O máximo considera pendências e posições abertas desta carteira, inclusive em lados opostos."),
+      h("form", { class: "toolbar", oninput: checkRules, onsubmit: async event => {
+        event.preventDefault();
+        if (reviewRules.disabled) return;
+        const next = maxVolume.valueAsNumber, required = requireStop.checked, version = generation;
+        const choice = value => value ? "obrigatório" : "opcional";
+        const question = `SIMULAÇÃO · conta 11 · QA · carteira ${wallet} · revisão ${data.seq}. ` +
+          `Volume máximo de ${currentMax} para ${next}. Stop de ${choice(mandatory)} para ${choice(required)}. ` +
+          "As duas regras continuam em vigor após reiniciar a simulação.";
+        if (!await confirmDialog(question)) return;
+        if (version === generation && maxVolume.isConnected) {
+          act("wallet_rules", null, { max_volume: next, require_stop: required });
+        } else if (!disposed && connected) {
+          clear(status, "A simulação mudou. Confira novamente as regras.");
+        }
+      } }, h("label", {}, "Volume máximo ", maxVolume),
+      h("label", {}, requireStop, " Exigir stop desde a entrada"), reviewRules, rulesFeedback));
+    function checkRules() {
+      const invalid = !maxVolume.validity.valid;
+      const message = invalid ? "Informe um volume inteiro de 1 a 5."
+        : allocation.volume_used > maxVolume.valueAsNumber ? "A carteira já utiliza um volume maior."
+        : requireStop.checked && allocation.unprotected ? "Há pendência ou posição sem proteção nesta carteira." : "";
+      maxVolume.setAttribute("aria-invalid", String(invalid));
+      clear(rulesFeedback, message);
+      reviewRules.disabled = uncertain || !!message ||
+        (maxVolume.valueAsNumber === currentMax && requireStop.checked === mandatory);
+    }
     const side = h("select", {}, h("option", { value: "compra" }, "Compra"), h("option", { value: "venda" }, "Venda"));
     const quantity = number(1, 1, 5);
     const preview = h("p", { class: "hint", role: "status" });
@@ -514,10 +554,11 @@ export function simulationPanel(root, interactive = false) {
     const showPreview = () => {
       showLevels();
       const row = (allocation.previews ?? data.previews).find(value => value.volume === quantity.valueAsNumber);
-      reserve.disabled = !row?.allowed || (planned.checked && !validLevels);
+      reserve.disabled = !row?.allowed || (planned.checked && !validLevels) || (mandatory && !planned.checked);
       preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
         : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial) · `
-          + (row.remaining < 0 ? "volume acima do limite disponível" : `limite restante ${fmt.num(row.remaining)}`);
+          + (row.reason ?? (row.remaining < 0 ? "volume acima do limite disponível" : `limite restante ${fmt.num(row.remaining)}`))
+          + (mandatory && !planned.checked ? " · Stop obrigatório. Marque Proteger desde a primeira execução." : "");
     };
     quantity.addEventListener("input", showPreview);
     showPreview();
@@ -568,6 +609,7 @@ export function simulationPanel(root, interactive = false) {
               amend.disabled = locked || !option?.allowed;
               note.textContent = !option ? "Informe uma quantidade inteira entre 1 e 5."
                 : row.volume === i.pending ? "Quantidade igual ao saldo pendente."
+                : option.reason ? option.reason
                 : option.remaining < 0 ? "Alteração acima do limite disponível da carteira."
                 : `Nova reserva ${fmt.num(option.reservation)} · disponível após alteração ${fmt.num(option.remaining)}`;
             } else {
@@ -624,12 +666,14 @@ export function simulationPanel(root, interactive = false) {
       h("strong", {}, `Carteira ${wallet} · reservado ${allocation.reserved} · exposição ${allocation.exposure}`)),
       h("p", { class: "hint" }, "As duas carteiras compartilham capital, limite diário, cotação, bloqueio de entradas e conciliação da conta. A boleta e as ações coletivas usam apenas a carteira selecionada. Abaixo, o relatório reúne a conta inteira."),
       h("p", {}, `Entrada a ${data.entry} · tick e passo 1 · saída de ${data.min_price} a ${data.max_price} · comissão ${data.commission} por unidade a cada lado · reserva ${data.unit_risk} por unidade. Aceite em até 5 s.`),
-      data.exposure > 0 && h("p", { class: "hint" }, "A proteção é opcional e cobre o saldo da posição. Cada cotação ou saída em SIM pode acionar o stop ou o alvo de outras posições. Cada alvo atingido encerra só o volume restante daquela saída. O stop único encerra todo o saldo. Vale o preço informado. Sem feed externo."),
+      data.exposure > 0 && h("p", { class: "hint" }, "A proteção configurada cobre o volume ainda aberto. Cada cotação ou saída em SIM pode acionar o stop ou o alvo de outras posições. Cada alvo atingido encerra só o volume restante daquela saída. O stop único encerra todo o saldo. Vale o preço informado. Sem feed externo."),
       uncertain && !own.some(i => i.state === "INCERTA") &&
         h("p", { class: "notice" }, "Selecione a carteira " + walletId(data.intents.find(i => i.state === "INCERTA")) + " para conferir o recibo pendente."),
       h("p", {}, `Limite de risco ${data.risk_limit} · Conta simulada · reservado ${data.reserved} · exposição ${data.exposure}`),
       h("p", { class: "hint" }, `Perdas realizadas no dia UTC ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}`),
-      budget,
+      budget, rulesPanel,
+      allocation.max_volume != null && h("p", { class: "hint" },
+        `Volume comprometido ${allocation.volume_used} de ${currentMax} · stop ${mandatory ? "obrigatório" : "opcional"}`),
       uncertain && h("p", { class: "notice", role: "alert" }, exitPending
         ? "Saída incerta. A posição e a exposição continuam no último valor confirmado. Confira o recibo antes de agir."
         : "Execução incerta. As reservas continuam retidas até a conferência do recibo."),

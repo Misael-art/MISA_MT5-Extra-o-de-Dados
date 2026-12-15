@@ -1176,3 +1176,91 @@ def test_plan_chart_shows_ordered_levels_risk_and_remaining_on_reload(chrome_plu
     page.click("Ver níveis confirmados na revisão 4")
     check_graph("Preços confirmados na revisão 4", 5)
     assert not page.errors
+
+
+def test_wallet_rules_are_confirmed_scoped_and_active_after_restart(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+
+    def edit(label, value):
+        wait_for(label, lambda: page.js(f"""(() => {{
+          const input = [...document.querySelectorAll('#main label')].find(
+            el => el.innerText.trim() === '{label}' && !el.closest('[inert]'))?.querySelector('input');
+          if (!input) return false;
+          input.value = '{value}';
+          input.dispatchEvent(new Event('input', {{bubbles: true}}));
+          return true;
+        }})()"""))
+
+    page.click("Boleta de simulação")
+    page.click("Regras de volume e proteção")
+    edit("Volume máximo", 2)
+    page.click("Exigir stop desde a entrada")
+    page.click("Revisar regras")
+    page.text("Volume máximo de 5 para 2. Stop de opcional para obrigatório.")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 0
+    page.click("Revisar regras")
+    page.click("Confirmar")
+    page.text("Revisão 1 · Carteira 1 · Regras atualizadas")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("Volume comprometido 0 de 2 · stop obrigatório")
+    page.text("Stop obrigatório. Marque Proteger desde a primeira execução.")
+
+    def blocked():
+        return page.js("""[...document.querySelectorAll('button')].find(
+          b => b.innerText === 'Reservar na simulação')?.disabled""")
+
+    assert blocked()
+    page.click("Proteger desde a primeira execução")
+    page.text("Líquido estimado nos níveis")
+    edit("Volume", 3)
+    page.text("Volume acima do máximo da carteira.")
+    assert blocked()
+    edit("Volume", 2)
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    edit("Quantidade", 1)
+    page.click("Simular execução")
+    page.text("Volume comprometido 2 de 2 · stop obrigatório")
+    assert not page.js("document.body.innerText.includes('A proteção é opcional')")
+    page.text("reservado 12 · exposição 12")
+    assert blocked()
+    page.js("""[...document.querySelectorAll('#main p')].find(el =>
+        el.innerText.includes('Volume comprometido 2')).scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("regras-carteira")
+    page.js("""(() => {
+        const el = document.querySelector('[aria-label="Carteira simulada"]');
+        el.value='2'; el.dispatchEvent(new Event('change'));
+    })()""")
+    page.text("Volume comprometido 0 de 5 · stop opcional")
+    assert not blocked()
+    page.click("Reservar na simulação")
+    page.text("Carteira 2 · reservado 12 · exposição 0")
+    assert simulation.run(ctx.config_path)["reserved"] == 24
+    page.click("Abrir dossiê desta revisão")
+    page.text("Volume máximo 2 · stop obrigatório")
+    assert not page.errors
+
+
+def test_wallet_stop_cannot_be_changed_with_an_obsolete_dialog(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Regras de volume e proteção")
+    page.click("Exigir stop desde a entrada")
+    page.click("Revisar regras")
+    page.text("Stop de opcional para obrigatório.")
+    peer = page.another_tab()
+    peer.route("operar")
+    peer.click("Boleta de simulação")
+    peer.click("Reservar na simulação")
+    peer.text("Conta simulada · reservado 12")
+    page.call("Page.bringToFront")
+    page.text("Conta simulada · reservado 12")
+    page.click("Confirmar")
+    page.text("Confira novamente as regras.")
+    state = simulation.run(ctx.config_path)
+    assert state["seq"] == 1 and "protection" not in state["intents"][0]
+    assert "portfolios" not in state
