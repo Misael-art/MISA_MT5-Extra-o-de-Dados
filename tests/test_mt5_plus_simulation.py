@@ -1168,3 +1168,79 @@ def test_exit_plan_target_can_lose_after_commission(book):
     result = sim.run(book.path)
     assert result["balance"] == 10005 and result["daily_loss"] == 1
     assert result["events"][3]["intent"]["protection"] == plan
+
+
+def test_wallet_volume_and_stop_rules_survive_restart_and_guard_old_clients(book):
+    path = book.path
+    def change(wallet, action, intent=None, **kwargs):
+        return sim.run(path, _wallet_request(sim.run(path)["seq"], wallet, action, intent, **kwargs))
+
+    a, b, c = (str(uuid.uuid4()) for _ in range(3))
+    first = change(1, "reserve", a, side="compra", volume=1)
+    old = (1, first["digest"], first["risk_day"])
+    rule = change(2, "wallet_rules", max_volume=3, require_stop=True)
+    assert rule == sim.run(path)
+    assert rule["scope"] == sim.ACCOUNT and not rule["portfolios"][0]["require_stop"]
+    assert rule["portfolios"][1]["require_stop"] and rule["portfolios"][1]["max_volume"] == 3
+    with pytest.raises(sim.SimulationError, match="stop obrigatório"):
+        change(2, "reserve", b, side="compra", volume=1)
+    with pytest.raises(sim.SimulationError, match="sem proteção"):
+        change(1, "wallet_rules", max_volume=4, require_stop=True)
+    assert sim.run(path) == rule
+    change(2, "reserve", b, side="venda", volume=2, stop=105, target=95)
+    approved = change(2, "accept", b)
+    assert [p["volume"] for p in approved["amendments"][b] if p["allowed"]] == [1, 3]
+    with pytest.raises(sim.SimulationError, match="volume"):
+        change(2, "amend", b, volume=4)
+    partial = change(2, "fill", b, volume=1)
+    assert partial["portfolios"][1]["volume_used"] == 2
+    assert [p["volume"] for p in partial["portfolios"][1]["previews"] if p["allowed"]] == [1]
+    with pytest.raises(sim.SimulationError, match="volume"):
+        change(2, "reserve", c, side="compra", volume=2, stop=95, target=105)
+    with pytest.raises(sim.SimulationError, match="volume"):
+        change(2, "wallet_rules", max_volume=1, require_stop=True)
+    assert sim.run(path) == partial
+    change(2, "cancel", b)
+    change(2, "reserve", c, side="compra", volume=2, stop=95, target=105)
+    limited = sim.run(path)
+    assert not any(p["allowed"] for p in limited["portfolios"][1]["previews"])
+    assert limited["portfolios"][0]["previews"][0]["allowed"]
+    assert sim.run(path, cut=old) == first
+    change(2, "cancel", c)
+    closed = change(2, "exit", b, volume=1, price=99)
+    assert closed["portfolios"][1]["volume_used"] == 0
+    assert closed["reserved"] == 12 and closed["exposure"] == 0
+
+
+def test_wallet_rule_race_cannot_allow_unprotected_reservation(book):
+    gate = threading.Barrier(2)
+    requests = [_wallet_request(0, 1, "wallet_rules", max_volume=1, require_stop=True),
+                _wallet_request(0, 1, "reserve", book.uid, side="venda", volume=2)]
+
+    def attempt(command):
+        gate.wait()
+        try:
+            return sim.run(book.path, command)
+        except sim.SimulationError as exc:
+            assert exc.status == 409
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, requests))
+    assert sum(bool(r) for r in results) == 1
+    state = sim.run(book.path)
+    assert state["seq"] == 1
+    losing = requests[results.index(None)]
+    with pytest.raises(sim.SimulationError, match="volume|stop obrigatório|sem proteção"):
+        sim.run(book.path, dict(losing, expected_seq=1))
+    assert sim.run(book.path) == state
+
+
+def test_wallet_rule_validation_does_not_coerce_numbers_and_flags(book):
+    for volume, flag in [(0, True), (6, True), (True, True), (2.5, False), (5, 1), (5, None), (5, "false")]:
+        with pytest.raises(sim.SimulationError) as error:
+            sim.run(book.path, _wallet_request(0, 1, "wallet_rules", max_volume=volume, require_stop=flag))
+        assert error.value.status == 400
+    assert not sim.run(book.path)["events"]
+    valid = sim.run(book.path, _wallet_request(0, 1, "wallet_rules", max_volume=5, require_stop=True))
+    assert valid["portfolios"][0]["require_stop"] is True
