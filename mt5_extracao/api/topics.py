@@ -44,7 +44,7 @@ TOPICS = {topic.name: topic for topic in (
     Topic("positions", CONFLATABLE, "Posições abertas", ("instance",), available=True, phase="F1"),
     Topic("orders", CONFLATABLE, "Ordens pendentes", ("instance",), available=True, phase="F1"),
     Topic("activity", DURABLE, "Eventos da API (sessão, conexão, erros)", available=True, phase="F1"),
-    Topic("equity", CONFLATABLE, "Patrimônio amostrado pelo coletor residente", ("instance",), phase="F3"),
+    Topic("equity", CONFLATABLE, "Última amostra de patrimônio confirmada na base", ("instance",), available=True, phase="F3"),
     Topic("jobs", CONFLATABLE, "Trabalhos desta sessão e cancelamentos em andamento", available=True, phase="F2"),
     Topic("alerts", DURABLE, "Alertas disparados", phase="F9"),
     Topic("ticks", MARKET_SEQUENCE, "Ticks do símbolo", ("instance", "symbol"), phase="F5"),

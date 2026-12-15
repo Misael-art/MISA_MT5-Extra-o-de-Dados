@@ -260,6 +260,22 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     # --- fatos da conta, performance e calendário -------------------------------------------------------
 
+    @app.get("/api/equity")
+    def equity_history():
+        from .equity import read
+        return read(ctx)
+
+    @app.post("/api/equity/samples")
+    async def equity_sample(request: Request):
+        from .equity import read
+        body = await _body(request)
+        if not isinstance(body, dict) or set(body) != {"login", "server", "instance", "currency"}:
+            return JSONResponse({"error": "Informe a identidade exibida da conta."}, status_code=400)
+        result = await run_in_threadpool(read, ctx, body)
+        if not result["available"]:
+            return JSONResponse({"error": result["reason"]}, status_code=409)
+        return result
+
     @app.get("/api/facts/accounts")
     def fact_accounts():
         from mt5_extracao.collector import account_facts
@@ -2044,6 +2060,9 @@ def _topic_state(ctx, hub, name, params):
         return ctx.gateway.status()
     if params.get("instance") != "principal":
         return {"available": False, "message": "Instância desconhecida nesta entrega (só 'principal')."}
+    if name == "equity":
+        from .equity import read
+        return read(ctx, latest=True)
     if name == "account":
         status = ctx.gateway.status()
         return {"state": status["state"], "account": status.get("account")}

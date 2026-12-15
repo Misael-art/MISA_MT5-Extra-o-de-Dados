@@ -200,3 +200,73 @@ def test_export_rejects_changed_rows_beyond_500_and_reloads(chrome_plus, tmp_pat
     assert len(records) == 501 and records[-1]["Estado"] == "incompleta"
     assert records[-1]["Líquido"] == "" and records[-1]["Deals"] == "1, 2"
     assert sum(float(r["Líquido"] or 0) for r in records) == 4000
+
+
+def test_equity_sample_chart_keeps_gap_and_never_writes_changed_identity(chrome_plus, monkeypatch):
+    from types import SimpleNamespace
+    from mt5_extracao.api import equity as service
+    from mt5_extracao.api.terminal import TerminalGateway
+    from mt5_extracao.collector import equity
+    from tests.test_mt5_plus_api import LiveFake
+
+    page, ctx = chrome_plus
+    backend = LiveFake()
+    now = SimpleNamespace(ms=1720000000123)
+    monkeypatch.setattr(service, "time", SimpleNamespace(time_ns=lambda: now.ms * 1000000))
+    ctx.gateway = TerminalGateway(ctx.config_path, provider=lambda: backend, cache_seconds=0)
+    page.route("performance")
+    page.click("Patrimônio")
+    page.text("Nenhuma amostra de patrimônio nesta conta.")
+    page.click("Gravar amostra")
+    page.text("Gravar uma amostra de patrimônio")
+    page.click("Confirmar")
+    page.text("1 amostra(s)")
+    first = equity.identity(vars(backend.account_info()))
+    assert len(equity.history(ctx.db.engine, first)["items"]) == 1
+    now.ms += 3000
+    page.click("Gravar amostra")
+    page.click("Confirmar")
+    page.text("2 amostra(s) · 2 segundo(s) sem amostra")
+    page.text("2 trecho(s)")
+    wait_for("curva patrimonial", lambda: page.js(
+        """!!document.querySelector('[aria-label="Patrimônio observado em UTC"] canvas')"""))
+    assert page.js("""document.getElementById('topbar').innerText.includes('Fake-Demo')""")
+    page.js("""document.querySelector('[aria-label="Patrimônio observado em UTC"]').scrollIntoView({block:"center",behavior:"instant"})""")
+    page.capture("patrimonio")
+    # Dois pontos isolados não podem virar uma linha horizontal no intervalo sem observação.
+    def paint():
+        return page.js("""(() => {
+          const area = document.querySelector('[aria-label="Patrimônio observado em UTC"]');
+          const probe = document.createElement("canvas").getContext("2d");
+          probe.fillStyle = getComputedStyle(area).getPropertyValue("--series0").trim();
+          probe.fillRect(0,0,1,1);
+          const rgb = probe.getImageData(0,0,1,1).data;
+          const widths = [];
+          for (const c of area.querySelectorAll("canvas")) {
+            if (c.width < area.clientWidth * .6 || c.height < 50) continue;
+            const pixels = c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+            const xs = new Set();
+            for (let i=0; i<pixels.length; i+=4) {
+              if (pixels[i+3] > 220 && [0,1,2].every(j => Math.abs(pixels[i+j]-rgb[j]) <= 3)) {
+                xs.add((i/4)%c.width);
+              }
+            }
+            if (xs.size) widths.push([xs.size / c.width, (Math.max(...xs)-Math.min(...xs)) / c.width]);
+          }
+          return widths.find(([ink, distance]) => distance > .25);
+        })()""")
+    width, separation = wait_for("pontos de patrimônio separados", paint)
+    assert width < .10 and separation > .25
+    page.click("Gravar amostra")
+    page.text("Gravar uma amostra de patrimônio")
+    backend.account_info = lambda: SimpleNamespace(**{**vars(LiveFake().account_info()), "server": "Outro"})
+    page.text("conta 123456 · Outro")
+    page.click("Confirmar")
+    page.text("A leitura mudou.")
+    assert not page.js("""document.body.innerText.includes("2 amostra(s)")""")
+    assert not equity.history(ctx.db.engine, dict(first, server="Outro"))["items"]
+    assert len(equity.history(ctx.db.engine, first)["items"]) == 2
+    backend.account_info = lambda: None
+    page.text("Sem identidade de conta")
+    assert page.js("""[...document.querySelectorAll('button')].some(
+        b => b.innerText.trim() === 'Gravar amostra' && b.disabled)""")
