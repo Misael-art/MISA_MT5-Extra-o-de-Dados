@@ -1360,3 +1360,56 @@ def test_moving_stop_on_second_leg_after_restart(chrome_plus):
     end = simulation.run(ctx.config_path)
     assert end["balance"] == 10006 and end["exposure"] == 0
     assert not page.errors
+
+
+def test_named_simulation_wallet_capital_magic_and_archived_receipts(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Identificar carteira de simulação")
+
+    def edit(label, value):
+        wait_for(label, lambda: page.js(f"""(() => {{
+          const field = document.querySelector('[aria-label="{label}"]');
+          if (!field?.getClientRects().length || field.closest('[inert]')) return false;
+          field.value = '{value}';
+          field.dispatchEvent(new Event('input', {{bubbles: true}}));
+          return true;
+        }})()"""))
+
+    edit("Nome da carteira", "Tendência")
+    edit("Sigla da carteira", "TND")
+    edit("Magic da carteira", 71)
+    edit("Capital inicial da carteira", 4000)
+    page.click("Conferir nova carteira")
+    page.text("TND · Tendência · magic 71")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 0
+    page.click("Conferir nova carteira")
+    page.click("Confirmar")
+    page.text("Carteira 1 · TND · Tendência")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("POSIÇÃO ABERTA 1")
+    assert page.js("""[...document.querySelectorAll('button')].find(b =>
+        b.innerText === 'Arquivar carteira simulada').disabled""")
+    page.js("""[...document.querySelectorAll('label')].find(el =>
+        el.innerText.trim() === 'Preço de saída').querySelector('input').value = '110'""")
+    page.click("Simular saída")
+    page.text("Retorno realizado +0,20%")
+    page.click("Arquivar carteira simulada")
+    page.text("O histórico e o magic 71 serão mantidos")
+    page.click("Confirmar")
+    page.text("TND · arquivada")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("TND · arquivada")
+    assert not page.js("""[...document.querySelectorAll('button')].some(b =>
+        b.innerText === 'Reservar na simulação' && !b.disabled)""")
+    page.click("Abrir dossiê desta revisão")
+    page.text("TND · Tendência")
+    page.text("Retorno realizado +0,20%")
+    end = simulation.run(ctx.config_path)
+    assert end["balance"] == 10008 and [d["magic"] for d in end["deals"]] == [71, 71]
+    assert not page.errors

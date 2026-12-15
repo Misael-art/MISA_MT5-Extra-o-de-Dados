@@ -12,6 +12,7 @@ const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
 const eventScope = e => ["halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  CARTEIRA_CRIADA: "Carteira criada", CARTEIRA_ARQUIVADA: "Carteira arquivada",
   GESTAO_ATIVA: "Gestão de stop ativa", STOP_AJUSTADO: "Stop ajustado",
   REGRAS_DEFINIDAS: "Regras atualizadas",
   LIMITE_DEFINIDO: "Limite atualizado",
@@ -23,9 +24,61 @@ const stateLabel = {
   ENCERRADA: "Posição encerrada", SAIDA_PARCIAL: "Saída parcial",
 };
 
+function profileLabel(p) {
+  const { name, code, color, magic, capital } = p.profile;
+  return h("div", {},
+    h("span", { "aria-hidden": "true", style: `display:inline-block;width:.8em;height:.8em;border:1px solid currentColor;background-color:${color}` }), " ",
+    h("strong", {}, `Carteira ${p.wallet} · ${code} · ${name} · magic ${magic}`),
+    p.archived && h("span", {}, ` · ${code} · arquivada`),
+    h("p", { class: "hint" }, capital == null ? "Capital inicial não informado. Resultados em moeda."
+      : `Capital inicial ${fmt.num(capital)} · ` + (p.return_pct == null
+        ? "Retorno suspenso até conciliar." : `Retorno realizado ${fmt.signed(p.return_pct)}%`)));
+}
+
+function walletSetup(data, allocation, wallet, own, act, uncertain) {
+  if (allocation.profile) {
+    if (allocation.archived) return profileLabel(allocation);
+    const committed = Boolean(allocation.exposure || allocation.reserved);
+    const archive = h("button", { disabled: committed || uncertain, onclick: async () => {
+      const note = `SIMULAÇÃO · QA · conta 11 · revisão ${data.seq}. Arquivar carteira ${wallet} · ${allocation.profile.name}. ` +
+        `O histórico e o magic ${allocation.profile.magic} serão mantidos. Esta carteira não poderá receber novas entradas.`;
+      if (await confirmDialog(note) && archive.isConnected) act("wallet_archive", null);
+    } }, "Arquivar carteira simulada");
+    return h("section", {}, profileLabel(allocation), archive,
+      committed && h("p", { class: "hint" }, "Para arquivar, encerre a posição e cancele as pendências desta carteira."));
+  }
+  if (own.length) return h("p", { class: "hint" }, "Carteira de simulação com histórico de magic 0. O histórico mantém a identidade original.");
+  const name = h("input", { required: true, maxlength: 48, "aria-label": "Nome da carteira" });
+  const code = h("input", { required: true, pattern: "[A-Z][A-Z0-9]{0,7}", maxlength: 8,
+    "aria-label": "Sigla da carteira", style: "width:8em" });
+  const color = h("input", { type: "color", value: wallet === 1 ? "#3388cc" : "#228866", "aria-label": "Cor da carteira" });
+  const used = new Set((data.portfolios || []).map(p => p.profile?.magic));
+  let suggestion = 70 + wallet;
+  while (used.has(suggestion)) suggestion++;
+  const magic = number(suggestion, 1, 2147483647);
+  magic.setAttribute("aria-label", "Magic da carteira");
+  const capital = number("", 1, data.capital);
+  capital.setAttribute("aria-label", "Capital inicial da carteira");
+  capital.required = false;
+  const form = h("form", { onsubmit: async event => {
+    event.preventDefault();
+    const values = { name: name.value.trim(), code: code.value, color: color.value, magic: magic.valueAsNumber,
+      capital: capital.value === "" ? null : capital.valueAsNumber };
+    const message = `SIMULAÇÃO · instância isolada · QA · conta 11 · carteira ${wallet} · revisão ${data.seq}. ` +
+      `${values.code} · ${values.name} · magic ${values.magic} · capital inicial ${values.capital ?? "não informado"}. ` +
+      "A identidade será preservada inclusive após arquivar. O capital informado não altera o saldo da conta.";
+    if (await confirmDialog(message) && form.isConnected) act("wallet_create", null, values);
+  } },
+    h("p", { class: "hint" }, "Antes da primeira reserva, escolha uma identidade para este espaço de SIM. Sigla em maiúsculas, até 8 caracteres. Magic exclusivo da carteira simulada. Capital opcional em unidades inteiras para calcular o retorno realizado. Os limites de risco continuam independentes."),
+    h("div", { class: "toolbar" }, h("label", {}, "Nome ", name), h("label", {}, "Sigla ", code),
+      h("label", {}, "Cor ", color), h("label", {}, "Magic ", magic), h("label", {}, "Capital inicial ", capital)),
+    h("button", { type: "submit", disabled: uncertain }, "Conferir nova carteira"));
+  return h("details", {}, h("summary", {}, "Identificar carteira de simulação"), form);
+}
+
 function allocations(data) {
   if (!data.portfolios) return null;
-  return [h("h3", {}, "Risco por carteira"),
+  return [h("h3", {}, "Risco por carteira"), data.portfolios.filter(p => p.profile).map(profileLabel),
     table([col("Carteira", p => "Carteira " + p.wallet), col("Limite", p => fmt.num(p.limit ?? data.risk_limit)),
       ...(data.portfolios.some(p => p.max_volume != null) ? [
         col("Volume em uso", p => `${p.volume_used} de ${p.max_volume}`),
@@ -208,6 +261,8 @@ function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
       e.trigger ? `Saída por ${e.trigger}` :
+      e.command.action === "wallet_create" ? `Identificação · ${e.command.code} · ${e.command.name} · magic ${e.command.magic}` :
+      e.command.action === "wallet_archive" ? "Arquivamento da carteira" :
       e.command.action === "manage_leg" ? `Gestão ativada na saída ${e.leg_number}` :
       e.command.action === "tighten_stop" ? `Saída ${e.leg_number} · ${e.command.change.reason} · stop ${e.command.change.previous} → ${e.command.change.stop}` :
       e.command.action === "exit_leg" ? `Encerramento manual da saída ${e.leg_number}` :
@@ -221,7 +276,7 @@ function trace(data, ids) {
       }
       return e.command.stop != null ? `${e.command.stop} / ${e.command.target}` : null;
     }),
-    col("Escopo", eventScope),
+    col("Escopo", eventScope), col("Magic", e => e.deal?.magic ?? e.intent?.magic ?? e.command.magic),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
     col("Negócio", e => e.deal?.ticket), col("Posição", e => e.intent?.filled ? e.intent.position_id : null),
     col("Volume", e => e.deal?.volume ?? e.command.volume), col("Preço", e => e.deal?.price ?? e.command.price),
@@ -480,7 +535,11 @@ export function simulationPanel(root, interactive = false) {
     const allocation = data.portfolios?.find(p => p.wallet === wallet) ??
       (wallet === 1 ? data : { reserved: 0, exposure: 0 });
     const select = h("select", { "aria-label": "Carteira simulada" },
-      [1, 2].map(id => h("option", { value: String(id) }, "Carteira " + id)));
+      [1, 2].map(id => {
+        const portfolio = data.portfolios?.find(p => p.wallet === id);
+        const suffix = portfolio?.profile ? " · " + portfolio.profile.code + (portfolio.archived ? " · arquivada" : "") : "";
+        return h("option", { value: String(id) }, "Carteira " + id + suffix);
+      }));
     select.value = String(wallet);
     select.addEventListener("change", () => {
       if (busy || disposed || !connected || data.seq !== revision) return;
@@ -637,7 +696,8 @@ export function simulationPanel(root, interactive = false) {
       const row = (allocation.previews ?? data.previews).find(value => value.volume === quantity.valueAsNumber);
       reserve.disabled = !row?.allowed || (planned.checked && !validLevels) || (mandatory && !planned.checked);
       preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
-        : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial) · `
+        : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial da conta) · `
+          + (row.wallet_risk_pct == null ? "" : `${fmt.num(row.wallet_risk_pct)}% do capital da carteira · `)
           + (row.reason ?? (row.remaining < 0 ? "volume acima do limite disponível" : `limite restante ${fmt.num(row.remaining)}`))
           + (mandatory && !planned.checked ? " · Stop obrigatório. Marque Proteger desde a primeira execução." : "");
     };
@@ -755,19 +815,20 @@ export function simulationPanel(root, interactive = false) {
         h("p", { class: "notice" }, "Selecione a carteira " + walletId(data.intents.find(i => i.state === "INCERTA")) + " para conferir o recibo pendente."),
       h("p", {}, `Limite de risco ${data.risk_limit} · Conta simulada · reservado ${data.reserved} · exposição ${data.exposure}`),
       h("p", { class: "hint" }, `Perdas realizadas no dia UTC ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}`),
-      budget, rulesPanel,
+      walletSetup(data, allocation, wallet, own, act, uncertain),
+      !allocation.archived && [budget, rulesPanel],
       allocation.max_volume != null && h("p", { class: "hint" },
         `Volume comprometido ${allocation.volume_used} de ${currentMax} · stop ${mandatory ? "obrigatório" : "opcional"}`),
       uncertain && h("p", { class: "notice", role: "alert" }, exitPending
         ? "Saída incerta. A posição e a exposição continuam no último valor confirmado. Confira o recibo antes de agir."
         : "Execução incerta. As reservas continuam retidas até a conferência do recibo."),
       data.halted && h("p", { class: "notice" }, "Entradas bloqueadas. Pendências e posições exigem tratamento separado."),
-      h("div", { class: "toolbar" }, enter, h("button", { disabled: data.halted && uncertain,
+      h("div", { class: "toolbar" }, !allocation.archived && enter, h("button", { disabled: data.halted && uncertain,
         onclick: () => act(data.halted ? "resume" : "halt") }, data.halted ? "Liberar entradas simuladas" : "Bloquear entradas simuladas")),
       data.halted && h("div", { class: "toolbar" },
         emergency("cancel_scope", "Cancelar pendências da carteira", own.filter(i => i.pending)),
         emergency("exit_scope", "Encerrar posições da carteira", own.filter(i => i.open))),
-      preview, active, data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
+      !allocation.archived && preview, active, data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
   }
   function suspend(message) {
     generation++;

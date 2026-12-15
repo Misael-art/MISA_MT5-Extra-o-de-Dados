@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Carteiras de simulação.** Em Operar, identifique a carteira antes da primeira intenção. O magic fica reservado na conta simulada, inclusive após arquivar. A identificação não reclassifica operações anteriores. O capital opcional serve de referência ao retorno realizado e à estimativa de risco. A soma das referências não pode exceder o capital único da conta. O arquivamento exige reserva e exposição zeradas.
+
 **F7 · Stops móveis na simulação.** Com a posição aberta e um stop por alvo, escolha Gerir stop da saída. Os gatilhos contam pontos a favor desde a entrada, antes do alvo e adiante da cotação. A trava zero protege o preço de entrada, ainda sujeito a custos e saltos. O trailing avança a cada passo desde o disparo, mantendo sempre o stop mais protetor. A regra fica ativa até encerrar o saldo daquela saída. O diário liga os ajustes à cotação ou execução de origem. A simulação depende de eventos sintéticos. Não há proteção nativa.
 
 **F9 · Formulários do manifesto.** No Laboratório, filtre o manifesto e abra uma chave canônica. Os campos exibem unidade e faixa declaradas. Sem padrão, o dado fica vazio. Métodos propostos ou bloqueados permitem apenas consulta. Em Compor, a estratégia de um Manual usa os mesmos tipos e mantém a revisão de origem para a conferência pelo adaptador. Ausência de conflito declarado não comprova compatibilidade.
