@@ -132,6 +132,7 @@ def chrome_plus(tmp_path):
 def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page, ctx = chrome_plus
     page.click("Boleta de simulação")
+    page.text("Comissão de ida e volta 2,00 · reserva 12,00")
     page.click("Reservar na simulação")
     page.click("Simular aceite")
     page.click("Simular perda de confirmação")
@@ -143,6 +144,7 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page.click("Boleta de simulação")
     page.click("Conferir recibo")
     page.text("posição aberta 1")
+    page.text("Realizado -1,00 · flutuante 0,00")
     wait_for("preço de saída", lambda: page.js("""(() => {
       const price = document.querySelector('input[min="90"]');
       if (!price || price.closest('[inert]')) return false;
@@ -153,6 +155,9 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page.text("líquido 8,00")
     page.click("Abrir simulação em Performance")
     page.text("Voltar a Operar")
+    page.text("Realizado +8,00 · flutuante 0,00")
+    wait_for("curva simulada", lambda: page.js(
+        """!!document.querySelector('[aria-label="Curva de patrimônio da simulação"] canvas')"""))
     page.text("líquido 8,00")
     page.route("calendario")
     page.click("Calendário da simulação")

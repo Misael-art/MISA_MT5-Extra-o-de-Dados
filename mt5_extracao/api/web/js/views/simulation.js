@@ -1,10 +1,11 @@
 // Ensaio F0. Nenhuma entrada deste painel vem do terminal ou usa a seleção global.
+import { equityChart } from "../result_charts.js";
 import * as ws from "../ws.js";
 import { api, clear, errorBox, fmt, h, metric, table } from "../core.js";
 
 const endpoint = "/api/simulation";
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
-const actions = { reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
+const actions = { mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
 const col = (label, value) => ({ label, value });
@@ -15,18 +16,24 @@ function trace(data, ids) {
     col("Comando", e => actions[e.command.action]), col("Estado", e => e.state),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
     col("Negócio", e => e.deal?.ticket), col("Posição", e => e.intent?.filled ? e.intent.position_id : null),
-    col("Volume", e => e.deal?.volume ?? e.command.volume), col("Preço", e => e.deal?.price),
+    col("Volume", e => e.deal?.volume ?? e.command.volume), col("Preço", e => e.deal?.price ?? e.command.price),
     col("Bruto", e => e.deal?.profit), col("Comissão", e => e.deal?.commission)],
     data.events.filter(e => !ids || ids.includes(e.intent?.position_id)).reverse(),
     { empty: "Nenhum evento simulado.", maxHeight: "340px" });
 }
 
-function report(data) {
+function report(data, chart) {
   const summary = data.performance.summary;
   return [
     h("div", { class: "grid two" },
-      metric("Saldo simulado", fmt.num(data.balance), `Capital inicial ${fmt.num(data.capital)} · inclui parciais e comissões`),
+      metric(data.reconciled ? "Saldo simulado" : "Último saldo confirmado", fmt.num(data.balance), `Capital inicial ${fmt.num(data.capital)} · inclui parciais e comissões`),
+      metric("Patrimônio simulado", fmt.num(data.equity), data.reconciled
+        ? `Realizado ${fmt.signed(data.realized)} · flutuante ${fmt.signed(data.floating)}`
+        : "Pendente de conferência. A execução incerta não entrou nos totais."),
+      metric("Último preço de SIM", fmt.num(data.mark), data.marked_at ? timestamp(data.marked_at) + " UTC" : "Sem execução"),
       metric("Líquido fechado", fmt.num(summary.net), `${summary.n} operações · bruto ${fmt.num(summary.gross)} · custos ${fmt.num(summary.costs)}`)),
+    chart && [h("h3", {}, "Patrimônio confirmado · SIM"), chart.element,
+      h("p", { class: "hint" }, "Capital inicial e cada execução ou cotação confirmada, na ordem do diário. Períodos de incerteza não produzem pontos.")],
     h("h3", {}, "Calendário simulado · dia da saída em UTC"),
     data.calendar.days.length ? data.calendar.days.map(day => {
       const ids = data.performance.operations.filter(o => o.status === "fechada" &&
@@ -42,6 +49,7 @@ function report(data) {
 }
 
 export function simulationPanel(root, interactive = false) {
+  let chart;
   let busy = false;
   let connected = false;
   let disposed = false;
@@ -70,10 +78,15 @@ export function simulationPanel(root, interactive = false) {
       const data = await api(endpoint, command ? { method: "POST", body: command } : {});
       if (disposed || current !== generation) return;
       revision = data.seq;
+      chart?.dispose();
+      chart = equityChart(data.equity_curve, "Curva de patrimônio da simulação");
       draw(data);
+      chart?.draw();
       clear(status, `Revisão ${data.seq} · ${data.events.at(-1)?.state ?? "sem intenções"}`);
     } catch (error) {
       if (disposed || current !== generation) return;
+      chart?.dispose();
+      chart = null;
       clear(content);
       clear(status, errorBox(error), "Releia o diário para verificar o resultado. Nenhuma ação será repetida automaticamente.");
     } finally {
@@ -89,7 +102,7 @@ export function simulationPanel(root, interactive = false) {
 
   function draw(data) {
     if (!interactive) {
-      clear(content, h("a", { href: "#/operar" }, "Voltar a Operar"), report(data));
+      clear(content, h("a", { href: "#/operar" }, "Voltar a Operar"), report(data, chart));
       return;
     }
     const uncertain = data.intents.some(i => i.state === "INCERTA");
@@ -101,11 +114,28 @@ export function simulationPanel(root, interactive = false) {
     }
     const side = h("select", {}, h("option", { value: "compra" }, "Compra"), h("option", { value: "venda" }, "Venda"));
     const quantity = number(1, 1, 5);
+    const preview = h("p", { class: "hint", role: "status" });
+    const reserve = h("button", { type: "submit", class: "primary" }, "Reservar na simulação");
+    const showPreview = () => {
+      const row = data.previews.find(value => value.volume === quantity.valueAsNumber);
+      reserve.disabled = !row?.allowed;
+      preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
+        : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial) · `
+          + (row.remaining < 0 ? "volume acima do limite disponível" : `limite restante ${fmt.num(row.remaining)}`);
+    };
+    quantity.addEventListener("input", showPreview);
+    showPreview();
     const enter = h("form", { class: "toolbar", onsubmit: event => {
       event.preventDefault();
-      act("reserve", crypto.randomUUID(), { side: side.value, volume: quantity.valueAsNumber });
+      if (!reserve.disabled) act("reserve", crypto.randomUUID(), { side: side.value, volume: quantity.valueAsNumber });
     } }, h("label", {}, "Lado ", side), h("label", {}, "Volume ", quantity),
-      h("button", { type: "submit", class: "primary", disabled: locked }, "Reservar na simulação"));
+      reserve);
+    const mark = number(data.mark ?? data.entry, data.min_price, data.max_price);
+    const changeMark = h("form", { class: "toolbar", onsubmit: event => {
+      event.preventDefault();
+      act("mark", null, { price: mark.valueAsNumber });
+    } }, h("label", {}, "Cotação fictícia de SIM ", mark),
+      h("button", { type: "submit" }, "Marcar posições abertas"));
     const active = data.intents.filter(i => i.pending || i.open).reverse().map(i => {
       const qty = number(i.pending || i.open, 1, 5);
       const price = number(data.entry, data.min_price, data.max_price);
@@ -133,7 +163,7 @@ export function simulationPanel(root, interactive = false) {
       } else if (!uncertain && i.open) controls.push(h("label", {}, "Quantidade ", qty),
         h("label", {}, "Preço de saída ", price), button("exit", "Simular saída"));
       return h("section", {}, h("h3", {}, `${i.side} · ${i.state} · pendente ${i.pending} · posição aberta ${i.open}`),
-        h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"}`),
+        h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"} · flutuante ${fmt.signed(i.floating)}`),
         h("div", { class: "toolbar" }, controls));
     });
     clear(content, h("p", {}, `Entrada a ${data.entry} · tick e passo 1 · saída de ${data.min_price} a ${data.max_price} · comissão ${data.commission} por unidade a cada lado · reserva ${data.unit_risk} por unidade. Aceite em até 5 s. Sem proteção automática.`),
@@ -142,7 +172,7 @@ export function simulationPanel(root, interactive = false) {
       data.halted && h("p", { class: "notice" }, "Entradas bloqueadas. Pendências e posições exigem tratamento separado."),
       h("div", { class: "toolbar" }, enter, h("button", { disabled: data.halted && uncertain,
         onclick: () => act(data.halted ? "resume" : "halt") }, data.halted ? "Liberar entradas simuladas" : "Bloquear entradas simuladas")),
-      active, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data));
+      preview, active, data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
   }
   function suspend(message) {
     generation++;
@@ -169,7 +199,7 @@ export function simulationPanel(root, interactive = false) {
       load();
     }
   });
-  return () => { disposed = true; offEvents(); offStatus(); };
+  return () => { disposed = true; chart?.dispose(); offEvents(); offStatus(); };
 }
 
 export function simulationDetails(interactive = false) {

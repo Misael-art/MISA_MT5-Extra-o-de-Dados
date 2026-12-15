@@ -80,14 +80,14 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
 
 // A curva existente já representa a sequência gravada de patrimônio. O eixo
 // ordinal conserva inclusive execuções sem timestamp e pontos no mesmo instante.
-export function equityChart(points) {
+export function equityChart(points, title = "Curva de patrimônio do backtest") {
   const L = window.LightweightCharts;
   const data = (points || []).flatMap((point, index) => {
     const value = typeof point === "number" ? point : point?.equity ?? point?.[1];
     return Number.isFinite(value) ? [{ time: index + 1, value }] : [];
   });
   if (!L || data.length < 2) return null;
-  const box = h("div", { class: "chart-box small", role: "region", "aria-label": "Curva de patrimônio do backtest" });
+  const box = h("div", { class: "chart-box small", role: "region", "aria-label": title });
   const frame = resultChartFrame(box, [h("span", { class: "hint muted" }, "Eixo horizontal: posição na curva gravada")]);
   let cleanup;
   return {

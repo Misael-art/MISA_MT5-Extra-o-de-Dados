@@ -20,12 +20,12 @@ CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
-    "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
+    "mark": {"price"}, "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
     "reject": set(), "cancel": set(), "fill": {"volume"}, "lose_ack": {"volume"},
     "reconcile": set(), "exit": {"volume", "price"}, "halt": set(), "resume": set(),
 }
 PENDING = {"GRAVADA", "ACEITA", "PARCIAL"}
-CONTROL = {"halt", "resume"}
+CONTROL = {"halt", "resume", "mark"}
 
 
 class SimulationError(ValueError):
@@ -83,6 +83,10 @@ def _transition(db, data, items, deals, halted, seq, now):
     uncertain = next((i for i in items.values() if i["state"] == "INCERTA"), None)
     if uncertain and (action != "reconcile" or uncertain["intent_id"] != data.get("intent_id")):
         raise SimulationError("Confirmação incerta. Confira o recibo antes de prosseguir.")
+    if action == "mark":
+        if not any(i["open"] for i in items.values()):
+            raise SimulationError("Não há posição simulada para marcar.")
+        return "COTACAO", None, None
     if action == "resume":
         return "LIBERADA", None, None
     if halted and action in ("reserve", "amend", "accept", "fill", "lose_ack"):
@@ -153,11 +157,60 @@ def _snapshot(events):
         item = event["intent"]
         if item:
             items[item["intent_id"]] = item.copy()
-        else:
+        elif event["state"] in ("BLOQUEADA", "LIBERADA"):
             halted = event["state"] == "BLOQUEADA"
         if event["deal"]:
             deals.append(event["deal"])
     return items, deals, halted
+
+
+def _valuation(events, items, reserved, exposure, realized, perf):
+    # O contrato SIM negocia em unidades inteiras. A última execução (ou
+    # marcação explícita) vale para todas as posições do mesmo instrumento.
+    last = next((e for e in reversed(events) if e["deal"] or e["state"] == "COTACAO"), None)
+    mark = (last["deal"] or last["command"])["price"] if last else None
+    certain = all(i["state"] != "INCERTA" for i in items)
+    balance = CAPITAL + realized
+    projected = {op["position_id"]: op["open_volume"] for op in perf["open"]}
+    for item in items:
+        if projected.pop(item["position_id"], 0) != item["open"]:
+            raise SimulationError("Volume divergente entre o diário e a posição projetada.")
+        item["floating"] = None
+        if certain and item["open"]:
+            item["floating"] = (mark - ENTRY) * item["open"] * (1 if item["side"] == "compra" else -1)
+    if projected:
+        raise SimulationError("Posição simulada sem intenção correspondente.")
+    floating = sum(i["floating"] or 0 for i in items) if certain else None
+    return dict(reconciled=certain, realized=realized, balance=balance, mark=mark,
+                marked_at=last["time_msc"] if last else None, floating=floating,
+                equity=balance + floating if certain else None, remaining=LIMIT - reserved - exposure)
+
+
+def _confirmed_curve(events):
+    """Conferência independente por fluxo de caixa e saldo assinado de SIM."""
+    cash, units = CAPITAL, 0
+    points = [dict(seq=0, equity=CAPITAL, balance=CAPITAL, mark=None)]
+    for event in events:
+        deal = event["deal"]
+        if deal:
+            signed = deal["volume"] * (1 if deal["type"] == 0 else -1)
+            units += signed
+            cash += deal["commission"] - signed * deal["price"]
+            mark = deal["price"]
+        elif event["state"] == "COTACAO":
+            mark = event["command"]["price"]
+        else:
+            continue
+        points.append(dict(seq=event["seq"], equity=cash + units * mark,
+                           balance=cash + units * ENTRY, mark=mark))
+    return points
+
+
+def _previews(available, enabled):
+    # Mesmo contrato e limite da transação. A prévia não consome reserva.
+    return [dict(volume=n, reservation=n * UNIT_RISK, risk_pct=n * UNIT_RISK * 100 / CAPITAL,
+                 fees=2 * COMMISSION * n, remaining=available - n * UNIT_RISK,
+                 allowed=enabled and n * UNIT_RISK <= available) for n in range(1, 6)]
 
 
 def _result(events):
@@ -170,10 +223,16 @@ def _result(events):
     if (sum(o["realized"] for o in ops) != realized or perf["incomplete_count"]
             or sum(d["net"] for d in calendar["days"]) != perf["summary"].get("net", 0)):
         raise SimulationError("Divergência na projeção dos negócios simulados.")
+    valuation = _valuation(events, list(items.values()), reserved, exposure, realized, perf)
+    curve = _confirmed_curve(events)
+    if (curve[-1]["balance"] != valuation["balance"]
+            or valuation["reconciled"] and curve[-1]["equity"] != valuation["equity"]):
+        raise SimulationError("Fluxo de caixa divergente dos negócios confirmados.")
+    previews = _previews(valuation["remaining"], valuation["reconciled"] and not halted)
     return dict(environment="SIMULACAO", scope=SCOPE, seq=len(events), events=events,
                 halted=halted, intents=list(items.values()), deals=deals, performance=perf, calendar=calendar,
                 reserved=reserved, exposure=exposure, risk_limit=LIMIT, unit_risk=UNIT_RISK,
-                balance=CAPITAL + realized, capital=CAPITAL, entry=ENTRY, commission=COMMISSION,
+                **valuation, previews=previews, equity_curve=curve, capital=CAPITAL, entry=ENTRY, commission=COMMISSION,
                 min_price=MIN_PRICE, max_price=MAX_PRICE)
 
 
