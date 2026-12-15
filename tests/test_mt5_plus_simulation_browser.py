@@ -2010,3 +2010,33 @@ def test_stop_policy_shows_own_volume_and_waits_for_receipt(chrome_plus):
     page.text("SIM Controle 101 · PARADO")
     result = simulation.run(ctx.config_path)
     assert len(result["deals"]) == 2 and result["balance"] == 9998 and not page.errors
+
+
+def test_pause_all_simulated_experts_requires_named_confirmation_and_individual_receipts(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    for magic in (101, 102):
+        page.click("Registrar Expert fictício")
+        page.text(f"SIM Controle {magic} · PARADO")
+        page.click("Iniciar roteiro")
+        page.click("Confirmar")
+        page.click("Simular recibo do Expert")
+        page.text(f"SIM Controle {magic} · ATIVO")
+    page.click("Pedir pausa de todos os Experts ativos")
+    page.text("Carteira 1 · SIM Controle 101 · v1")
+    page.text("Carteira 1 · SIM Controle 102 · v1")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 6
+    page.click("Pedir pausa de todos os Experts ativos")
+    page.click("Confirmar")
+    page.text("SIM Controle 102 · PAUSANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.text("SIM Controle 102 · PAUSANDO")
+    page.capture("pausa-parcial-experts")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 102 · PAUSADO")
+    state = simulation.run(ctx.config_path)
+    assert state["seq"] == 11 and not state["intents"] and not state["deals"] and not page.errors

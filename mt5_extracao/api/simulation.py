@@ -20,12 +20,13 @@ from mt5_extracao.collector import projection
 SCOPE = "sim-v1/isolada/QA/11/carteira-1/SIM"
 PORTFOLIOS = (SCOPE, "sim-v1/isolada/QA/11/carteira-2/SIM")
 ACCOUNT = "sim-v1/isolada/QA/11/conjunto/SIM"
-ACCOUNT_ACTIONS = {"block_delivery", "halt", "resume", "mark"}
+ACCOUNT_ACTIONS = {"robot.pause_batch", "block_delivery", "halt", "resume", "mark"}
 CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "robot.pause_batch": {"targets"},
     "save_exit_preset": {"name", "revision", "source_seq"}, "apply_exit_preset": {"name", "revision"},
     "wallet_create": {"name", "code", "color", "magic", "capital"}, "wallet_archive": set(),
     "block_delivery": {"blocked_id"}, "manage_leg": {"leg_number", "breakeven", "trailing"},
@@ -965,7 +966,9 @@ def run(config_path, command=None, *, cut=None):
                 multiple = any(e["command"]["scope"] == PORTFOLIOS[1] for e in events)
                 if command["scope"] != (ACCOUNT if multiple else SCOPE):
                     raise SimulationError("Confirme o escopo da conta simulada.")
-            if command["action"] in GROUP:
+            if command["action"] == "robot.pause_batch":
+                _request_pauses(db, events, command, now)
+            elif command["action"] in GROUP:
                 _emergency(db, events, command, now)
             else:
                 _append(db, events, command, now)
@@ -983,7 +986,9 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
     if command["action"] in ("exit_leg", "manage_leg"):
         leg_number = command["leg_number"]
     deployment = decision = None
-    if command["action"] == "robot.decision":
+    if command["action"] == "robot.pause_batch":
+        state, item, deal = "PAUSAS_SOLICITADAS", None, None
+    elif command["action"] == "robot.decision":
         from .simulation_robots import assess
         decision = assess(command, events, now, *_snapshot(events))
         state, item, deal = "AVALIADA", None, None
@@ -1070,6 +1075,21 @@ def _protect_positions(db, events, command, now, price):
                          expected_seq=len(events), action="exit", price=price, volume=volume)
             _validate(child)
             _append(db, events, child, now, parent=command["request_id"], trigger=trigger, leg_number=number)
+
+
+def _request_pauses(db, events, command, now):
+    """O lote vincula a lista inteira. Cada implantação precisa do próprio recibo."""
+    from .simulation_robots import observed, snapshots
+    active = [r for r in snapshots(events).values() if observed(r, now) == "ATIVO"]
+    expected = [{key: r[key] for key in ("deployment_id", "scope", "inputs_sha")} for r in active]
+    if not expected or command["targets"] != expected:
+        raise SimulationError("A lista de Experts ativos mudou. Confira o escopo e confirme novamente.")
+    for target in expected:
+        child = dict(request_id=str(uuid.uuid4()), action="robot.pause", scope=target["scope"],
+                     expected_seq=len(events), deployment_id=target["deployment_id"])
+        _validate(child)
+        _append(db, events, child, now, parent=command["request_id"])
+    _append(db, events, command, now, affected=len(expected))
 
 
 def _flatten_expert(db, events, command, now):

@@ -2155,3 +2155,48 @@ def test_expert_policy_rejects_stale_identity_and_rolls_back_effects(book, monke
     with pytest.raises(sim.SimulationError):
         sim.run(book.path, {**cmd, "expected_seq": uncertain["seq"]})
     assert sim.run(book.path) == uncertain
+
+
+def test_sim_pause_batch_freezes_both_wallets_and_waits_for_each_receipt(book, monkeypatch):
+    a = _register_sim_robot(book, 601)
+    b = _register_sim_robot(book, 602, scope=sim.PORTFOLIOS[1])
+    stopped = _register_sim_robot(book, 603)
+    for robot in (a, b):
+        _start_sim_robot(book, robot)
+    before = book.step("reserve", volume=1, side="venda")
+    evidence = [{k: r[k] for k in ("deployment_id", "scope", "inputs_sha")} for r in (a, b)]
+    batch = {**request(before["seq"], "robot.pause_batch", targets=evidence), "scope": sim.ACCOUNT}
+    for bad in ([], None, evidence[:1], evidence * 2, [evidence[0], dict(evidence[1], scope=sim.SCOPE)],
+                [evidence[0], dict(evidence[1], inputs_sha="a"*64)], [evidence[0], None]):
+        with pytest.raises(sim.SimulationError):
+            sim.run(book.path, dict(batch, targets=bad))
+        assert sim.run(book.path) == before
+    original = sim._append
+
+    def fault(db, events, command, now, **kwargs):
+        original(db, events, command, now, **kwargs)
+        if command.get("deployment_id") == b["deployment_id"]:
+            raise RuntimeError("falha no segundo pedido")
+
+    with monkeypatch.context() as error:
+        error.setattr(sim, "_append", fault)
+        with pytest.raises(RuntimeError, match="segundo pedido"):
+            sim.run(book.path, batch)
+    assert sim.run(book.path) == before
+    result = sim.run(book.path, batch)
+    assert sim.run(book.path, batch) == result
+    assert result["reserved"] == 12 and not result["deals"]
+    assert result["events"][-1]["affected"] == 2
+    assert result["events"][-1]["state"] == "PAUSAS_SOLICITADAS"
+    children = [e for e in result["events"] if e.get("parent_request") == batch["request_id"]]
+    assert [e["command"]["deployment_id"] for e in children] == [a["deployment_id"], b["deployment_id"]]
+    assert len(set(e["command"]["request_id"] for e in children)) == 2
+    assert [r["state"] for r in result["deployments"]] == ["PAUSANDO", "PAUSANDO", "PARADO"]
+    half = _observe_robot(book, b)
+    assert [r["state"] for r in half["deployments"]] == ["PAUSANDO", "PAUSADO", "PARADO"]
+    final = _observe_robot(book, a)
+    assert final["deployments"][-1] == stopped
+    assert final["intents"] == before["intents"]
+    assert sim.run(book.path, cut=(result["seq"], result["digest"], result["risk_day"])) == result
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, dict(batch, request_id=str(uuid.uuid4())))

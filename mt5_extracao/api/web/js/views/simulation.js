@@ -10,8 +10,9 @@ const pendingKey = "mt5p.sim.pending.v1";
 const walletScope = id => "sim-v1/isolada/QA/11/carteira-" + id + "/SIM";
 const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
-const eventScope = e => ["halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
+const eventScope = e => ["robot.pause_batch", "halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  PAUSAS_SOLICITADAS: "Pausas solicitadas · confira os recibos individuais",
   AVALIADA: "Roteiro avaliado sem reserva",
   PRESET_SALVO: "Preset de saídas salvo",
   CARTEIRA_CRIADA: "Carteira criada", CARTEIRA_ARQUIVADA: "Carteira arquivada",
@@ -522,6 +523,21 @@ function robotPanel(data, wallet, act, opened, timers) {
   } }, h("summary", {}, "Experts simulados da carteira"),
     h("p", { class: "hint" }, "SIM Controle é um roteiro fictício. Cada entrada de uma unidade exige um comando. Você simula os recibos e o sinal de vida. Validade de 30 segundos. Sem acesso ao terminal."),
     create);
+  const activeRobots = (data.deployments || []).filter(r => r.state === "ATIVO" &&
+    ["ATIVO", "FORA_DA_JANELA"].includes(data.deployment_status[r.deployment_id]));
+  if (activeRobots.length > 1) {
+    const cutoff = Math.min(...activeRobots.map(r => r.observed_at + r.pulse_ms));
+    const batch = h("button", { disabled: locked || Date.now() >= cutoff, onclick: async () => {
+      const roster = activeRobots.map(r => `Carteira ${walletId(r)} · ${r.name} · v${r.preset_revision}`).join(" / ");
+      const note = `SIMULAÇÃO · QA · 11 · revisão ${data.seq}. Pedir pausa na instância isolada. ${roster}. ` +
+        "As proteções permanecem. Confirme cada recibo em sua carteira.";
+      if (!await confirmDialog(note) || !batch.isConnected || Date.now() >= cutoff) return;
+      const targets = activeRobots.map(({ deployment_id, scope, inputs_sha }) => ({ deployment_id, scope, inputs_sha }));
+      act("robot.pause_batch", null, { targets });
+    } }, "Pedir pausa de todos os Experts ativos");
+    timers.push(setTimeout(() => { batch.disabled = true; }, Math.max(0, cutoff - Date.now())));
+    panel.append(batch);
+  }
   const slots = data.deployment_capacity;
   if (slots) panel.append(h("p", { class: slots.available ? "hint" : "warn" },
     `Implantações em SIM · ${slots.used} de ${slots.limit} · as duas carteiras compartilham as vagas. ` +
@@ -770,7 +786,7 @@ export function simulationPanel(root, interactive = false, monitor = null) {
     const exitPending = data.intents.some(i => i.state === "INCERTA" && i.exit_price != null);
     function act(action, intent, params = {}) {
       if (disposed || busy || !connected || data.seq !== revision || wallet !== selectedWallet) return;
-      const scope = ["halt", "resume", "mark", "block_delivery"].includes(action) ? data.scope : walletScope(wallet);
+      const scope = ["robot.pause_batch", "halt", "resume", "mark", "block_delivery"].includes(action) ? data.scope : walletScope(wallet);
       load({ scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
         action, ...(intent ? { intent_id: intent } : {}), ...params });
     }
