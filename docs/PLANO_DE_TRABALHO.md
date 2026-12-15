@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F1 · Primeira abertura concorrente.** A coluna spread_profile é adicionada dentro da mesma transação que inspeciona a base. Conferir duas sessões concorrentes durante o primeiro cadastro em arquivo de ensaio e a reabertura após falha na migração. Nenhum terminal é iniciado.
+
 **F1 · Partida da API.** A criação da API e a leitura do diário de simulação deixam os módulos de análise para o primeiro uso nos serviços de estudo, extração e monitor de sinais. Conferir em processo novo e repetir o fluxo de reabertura, incluindo execução incerta e posição protegida. Os limites de espera do navegador permanecem iguais.
 
 **F4 · Calendário sem rótulos.** A projeção de operações da conta sem nomes definidos conserva os totais por entrada e saída. A verificação da resposta inteira também exige o mapa de rótulos vazio. Repetir o conflito entre duas abas e a comparação com Performance.

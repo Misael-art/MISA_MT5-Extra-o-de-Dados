@@ -73,11 +73,17 @@ def test_instance_port_race_is_serialized(make_client, tmp_path, monkeypatch):
     def register(index):
         data = instance([left, right][index], name=f"Mesa {index}")
         barrier.wait()
-        return clients[index].post("/api/instances/registry", json=data).status_code
+        return clients[index].post("/api/instances/registry", json=data)
 
     with ThreadPoolExecutor(2) as pool:
-        assert sorted(pool.map(register, range(2))) == [200, 409]
-    assert len(clients[0].get("/api/instances").json()["instances"]) == 2
+        replies = list(pool.map(register, range(2)))
+    assert sorted(r.status_code for r in replies) == [200, 409]
+    assert "Porta ou prefixo" in next(r for r in replies if r.status_code == 409).json()["error"]
+    created = next(r for r in replies if r.status_code == 200).json()
+    for client in clients:
+        state = client.get("/api/instances").json()
+        assert state["registry_available"] and len(state["instances"]) == 2
+        assert state["instances"][1] == created
 
 
 def test_registration_for_windows_uses_native_path_and_no_bridge(make_client, tmp_path, monkeypatch):
@@ -121,3 +127,17 @@ def test_registry_preserves_the_exact_login_if_javascript_would_round_it(make_cl
     fake.account_info = account
     response = authed(*make_client(backend=fake)).get("/api/instances")
     assert response.json()["instances"][0]["login_text"] == "9007199254740993"
+
+
+
+def test_only_manual_registry_refresh_reopens_a_failed_database(make_client):
+    client = authed(*make_client())
+    ctx = client.app.app.state.ctx
+    ctx._db_error = "Abertura interrompida"
+    initial = client.get("/api/instances").json()
+    assert not initial["registry_available"] and initial["instances"][0]["id"] == "principal"
+    assert client.get("/api/instances?retry=true").json()["registry_available"]
+    current = ctx.db
+    assert current is not None and ctx.db_error is None
+    assert client.get("/api/instances?retry=true").json()["registry_available"]
+    assert ctx.db is current

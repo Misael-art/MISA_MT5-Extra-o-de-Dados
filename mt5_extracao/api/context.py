@@ -122,6 +122,13 @@ class ApiContext:
     def db_error(self) -> Optional[str]:
         return self._db_error
 
+    def retry_database(self):
+        """A releitura explícita pode recuperar uma abertura que falhou. Preserva a conexão saudável."""
+        with self._db_lock:
+            if self._db is None:
+                self._db_error = None
+        return self.db
+
     def cached(self, key, seconds, producer):
         now = time.monotonic()
         with self._cache_lock:

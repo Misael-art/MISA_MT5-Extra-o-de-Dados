@@ -169,9 +169,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return result
 
     @app.get("/api/instances")
-    def instances():
+    def instances(retry: bool = False):
         from .instances import registered
-        return {"instances": ctx.instances() + registered(ctx.db)}
+        db = ctx.retry_database() if retry else ctx.db
+        return {"instances": ctx.instances() + registered(db), "registry_available": db is not None}
 
     @app.get("/api/instances/discovery")
     def discover_instances():

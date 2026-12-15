@@ -514,3 +514,22 @@ def test_magic_names_conflict_in_two_tabs_and_survive_calendar_navigation(chrome
       return matches.length === 1 && matches[0].innerText.trim() === "Carteira azul (7)";
     })()""")
     assert not page.errors and not other.errors
+
+
+def test_registry_unavailable_is_not_an_empty_installation_list(chrome_plus, monkeypatch):
+    page, ctx = chrome_plus
+    page.route("configuracoes")
+    page.text("Conexão e instâncias")
+    with monkeypatch.context() as error:
+        error.setattr(type(ctx), "db", property(lambda self: None))
+        page.click("Conexão e instâncias")
+        page.text("Instância principal (config.ini)")
+        page.text("Cadastro indisponível")
+        assert page.js("""[...document.querySelectorAll("main button")].some(b =>
+            b.innerText === "Cadastrar instância" && b.disabled)""")
+        page.capture("cadastro-indisponivel")
+    page.click("Reler instâncias")
+    page.text("Verificar conexão consulta uma ponte Wine")
+    assert not page.js("document.body.innerText.includes('Cadastro indisponível')")
+    page.click("Cadastrar instância")
+    page.text("NOVA INSTÂNCIA")

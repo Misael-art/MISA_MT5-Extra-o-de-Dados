@@ -8,7 +8,7 @@ export function instanceRegistry(container) {
   let revision = 0;
   const scan = h("button", { onclick: discover }, "Procurar instalações");
   const add = h("button", { onclick: () => edit({}) }, "Cadastrar instância");
-  const reload = h("button", { onclick: () => refresh() }, "Reler instâncias");
+  const reload = h("button", { onclick: () => refresh(true) }, "Reler instâncias");
   const toolbar = h("div", { class: "toolbar" }, scan, add, reload);
   clear(container, toolbar, status, rows, found, editor);
 
@@ -43,13 +43,17 @@ export function instanceRegistry(container) {
     return h("div", {}, button, result);
   }
 
-  async function refresh() {
+  async function refresh(retry = false) {
     const mine = ++revision;
+    scan.disabled = add.disabled = true;
+    clear(found);
     clear(editor);
     clear(rows, "Conferindo instâncias…");
     try {
-      const data = await api("/api/instances");
+      const data = await api(retry ? "/api/instances?retry=true" : "/api/instances");
       if (revision !== mine) return;
+      const unavailable = data.registry_available === false;
+      add.disabled = scan.disabled = unavailable;
       for (const row of data.instances) {
         if (row.wine_prefix && row.revision) row.cells = {
           state: short("Cadastrada"), account: text("—"), type: short("—"), mode: short("—"),
@@ -69,22 +73,27 @@ export function instanceRegistry(container) {
         { label: "Cadastro", value: r => r.revision
           ? h("div", {}, h("button", { onclick: () => edit(r) }, text("Editar " + r.name)),
             r.wine_prefix ? verify(r) : text("Verificação nativa pendente")) : text("Configuração da sessão") }], data.instances),
-        h("p", { class: "hint" }, data.instances[0].registry));
+        unavailable ? h("p", { role: "alert", class: "notice bad" },
+          "Cadastro indisponível. Só a instância principal está visível. Confira a base e use Reler instâncias.")
+          : h("p", { class: "hint" }, data.instances[0].registry));
     } catch (e) { if (revision === mine) clear(rows, e.message); }
   }
 
   async function discover() {
+    const mine = revision;
     scan.disabled = true;
     clear(found, "Procurando terminais locais…");
     try {
       const data = await api("/api/instances/discovery");
+      if (revision !== mine) return;
       clear(found, h("h3", {}, "Instalações encontradas"),
         h("p", { class: "hint" }, "A busca não inicia terminais. Corretora e versão dependem de verificação na conexão."),
         table([{ label: "Terminal", value: r => text(r.terminal_path) },
           { label: "Prefixo", value: r => text(r.wine_prefix || "Windows") },
           { label: "Cadastro", value: r => h("button", { onclick: () => edit(r) }, "Usar instalação") }],
         data.items, { empty: "Nenhum terminal encontrado nos locais padrão." }));
-    } catch (e) { clear(found, e.message); } finally { scan.disabled = false; }
+    } catch (e) { if (revision === mine) clear(found, e.message); }
+    finally { if (revision === mine) scan.disabled = false; }
   }
 
   function edit(row) {
