@@ -323,3 +323,18 @@ def test_equity_collector_is_explicit_survives_navigation_and_stops_from_plus(ch
     assert not ctx.test_sampler.status()["active"]
     page.click("Reler patrimônio")
     page.text("Último registro")
+
+
+def test_robot_policy_read_only_missing_invalid_and_insufficient(chrome_plus):
+    page, ctx = chrome_plus
+    page.route("robos")
+    page.text("Operação REAL bloqueada no Plus")
+    page.text("Política ausente")
+    page.text("Confirmação manual pendente")
+    assert not ctx.config.has_option("ROBOTS", "allow_real")
+    ctx.config.read_dict({"ROBOTS": {"allow_real": "false", "min_demo_days": "7", "max_real_risk_pct": "nan"}})
+    page.click("Conferir política")
+    page.text("max_real_risk_pct inválido")
+    page.text("7 dias")
+    page.capture("politica")
+    assert ctx.config.get("ROBOTS", "allow_real") == "false"
