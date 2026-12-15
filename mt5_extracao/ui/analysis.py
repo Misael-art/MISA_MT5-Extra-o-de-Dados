@@ -381,7 +381,7 @@ class AnalysisPanel:
 
     def _figure(self, key, parent):
         """Figura do matplotlib dentro da aba (recriada a cada desenho)."""
-        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+        from mt5_extracao.ui.charts import tk_figure_canvas
         from matplotlib.figure import Figure
         old = self._canvases.pop(key, None)
         if old:
@@ -400,7 +400,7 @@ class AnalysisPanel:
         frame.grid_propagate(False)
         frame.columnconfigure(0, weight=1)
         self._figure_frames[key] = frame
-        canvas = FigureCanvasTkAgg(fig, master=frame)
+        canvas = tk_figure_canvas(fig, frame)
         widget = canvas.get_tk_widget()
         # A requisição inicial também pode incorporar DPI; não é a altura de referência.
         height = max(480, self.theme.font.metrics("linespace") * 24)

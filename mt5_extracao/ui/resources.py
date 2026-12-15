@@ -78,7 +78,9 @@ class ResourcesPanel:
         self._build_history_tab()
         self.frame.bind("<Configure>", self._resized, add="+")
         ui.theme.on_change(self._draw_history)
-        ui.root.after(TICK_MS, self._tick)
+        self._closed = False
+        self.frame.bind("<Destroy>", self._stop_timer, add="+")
+        self._timer = ui.root.after(TICK_MS, self._tick)
 
     # --- montagem ----------------------------------------------------------------------
 
@@ -916,8 +918,18 @@ class ResourcesPanel:
                 parts.append("Nenhum ciclo ainda: o primeiro roda em até um minuto.")
         self.auto_feedback.config(style="Muted.TLabel" if not saved else "Good.TLabel", text=" ".join(parts))
 
+    def _stop_timer(self, event):
+        if event.widget is self.frame:
+            self._closed = True
+            if self._timer is not None:
+                self.ui.root.after_cancel(self._timer)
+                self._timer = None
+
     def _tick(self):
         """Agendador: confere a cada minuto se a automação está ligada e um ciclo venceu."""
+        self._timer = None
+        if self._closed:
+            return
         try:
             policy = policy_mod.load(self._config())
             if policy.auto_enabled and not self._cycle_running and not self.busy and self._db() is not None:
@@ -927,10 +939,8 @@ class ResourcesPanel:
                     self.run_cycle("auto")
         except Exception as e:
             log.error(f"Agendador de recursos: {e}")
-        try:
-            self.ui.root.after(TICK_MS, self._tick)
-        except tk.TclError:
-            pass
+        if not self._closed:
+            self._timer = self.ui.root.after(TICK_MS, self._tick)
 
     def run_cycle(self, origin):
         db, config = self._db(), self._config()

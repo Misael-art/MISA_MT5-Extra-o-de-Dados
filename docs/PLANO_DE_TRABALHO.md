@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F1 · Encerramento dos painéis.** Destruir Recursos cancela apenas a próxima leitura daquele painel. Renderizações sucessivas de Robôs revelam a seleção mais recente uma vez. Ao fechar, o canvas descarta seu próprio agendamento. As figuras do Laboratório e da Análise também cancelam seu desenho pendente ao sair da tela. Conferir o log em várias aberturas seguidas.
+
 **F1 · Rolagem e detalhe em Robôs.** Conferir botões, rótulos e foco após cada mudança de geometria e tema em 96 e 144 dpi. A região rolável só é reconfigurada quando muda de tamanho. O job Windows segue como aceite separado.
 
 **F0 · Capacidade de implantação em SIM.** A instância de ensaio tem dez vagas compartilhadas. Pausa, perda de sinal e solicitações de parada sem recibo continuam ocupando vaga. Conferir o indicador em Operar. O consumo de 1, 5 e 10 Experts nativos e o limite de sessões portáteis exigem qualificação própria.

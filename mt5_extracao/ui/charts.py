@@ -20,15 +20,33 @@ _TITLE = TYPOGRAPHY["chart_title"]
 _TOOLTIP = TYPOGRAPHY["chart_tooltip"]
 
 
+def tk_figure_canvas(figure, parent):
+    """Encerra o desenho ocioso de uma figura Tk embutida, sem FigureManager."""
+    from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+    canvas = FigureCanvasTkAgg(figure, master=parent)
+    widget = canvas.get_tk_widget()
+
+    def cancel_draw(event):
+        if event.widget is not widget:
+            return
+        # Mesmo identificador usado por FigureManagerTk.destroy no backend TkAgg.
+        timer = getattr(canvas, "_idle_draw_id", None)
+        if timer is not None:
+            widget.after_cancel(timer)
+            canvas._idle_draw_id = None
+
+    widget.bind("<Destroy>", cancel_draw, add="+")
+    return canvas
+
+
 class Chart:
     """Uma figura que é limpa e redesenhada (sem recriar o widget), com dicas ao parar o mouse."""
 
     def __init__(self, parent, theme, height=3.2):
-        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
         from matplotlib.figure import Figure
         self.theme = theme
         self.figure = Figure(figsize=(5.8, height), dpi=100, facecolor=theme.colors["surface"])
-        self.canvas = FigureCanvasTkAgg(self.figure, master=parent)
+        self.canvas = tk_figure_canvas(self.figure, parent)
         self.widget = self.canvas.get_tk_widget()
         self.widget.configure(background=theme.colors["surface"], highlightthickness=0)
         self.hover: List[Callable] = []          # cada desenho registra f(event) -> texto ou None

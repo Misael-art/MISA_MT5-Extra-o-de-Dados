@@ -131,6 +131,8 @@ class RobotsPanel:
         self.inner = ttk.Frame(self.canvas)
         self._window = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self._reveal_timer = None
+        self.canvas.bind("<Destroy>", self._cancel_reveal, add="+")
         self.canvas.bind("<Configure>", self._resized)
         self._bind_wheel(self.canvas)
 
@@ -285,7 +287,17 @@ class RobotsPanel:
         self._mark_selected()
         self.detail.show(next((r for r in self.visible if r.key == self.selected_key), None))
         self._sync_detail_selection()
-        self.canvas.after_idle(lambda: self._reveal(self.selected_key))
+        if self._reveal_timer is None:
+            self._reveal_timer = self.canvas.after_idle(self._reveal_selected)
+
+    def _reveal_selected(self):
+        self._reveal_timer = None
+        self._reveal(self.selected_key)
+
+    def _cancel_reveal(self, event):
+        if event.widget is self.canvas and self._reveal_timer is not None:
+            self.canvas.after_cancel(self._reveal_timer)
+            self._reveal_timer = None
 
     def _build_card(self, robot):
         outer = ttk.Frame(self.inner, style="Card.TFrame", padding=12)
