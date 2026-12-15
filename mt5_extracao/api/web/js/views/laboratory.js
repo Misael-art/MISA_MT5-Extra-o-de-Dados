@@ -1,3 +1,4 @@
+import { ultraAudit } from "./ultra_audit.js";
 // Laboratório (§11.7, §7): Analisar com estudo persistido (laboratory.service) e manifesto federado de capacidades.
 // Compor (presets Default/Manual) pelos serviços de presets; Validar e comparar tem a triagem A/B/C
 // (strategies.research), o journal de experimentos, campanhas por ativos × TFs (robots.backtest_scope) e a matriz de
@@ -32,7 +33,8 @@ export function render(main) {
   const featuresBox = h("div", { class: "section" });
   const queriesBox = h("div", { class: "section" });
   const relationsBox = h("div", { class: "section" });
-  clear(main, viewHeader("Laboratório", "Analisar: escolha uma série gravada, calcule pelo mesmo serviço do MT5 Extração, salve o estudo e reabra-o com a identidade original. Compor abre presets Default/Manual; Validar faz a triagem A/B/C com os vereditos gravados, registra experimentos no journal, roda campanhas por ativos × TFs com checkpoint, mostra a matriz de resultados e registra campanhas de padrões. Características consulta e materializa o store de características; Consultas da base mostra catálogo, inventário, fontes, derivadas, execuções e preset × ativos. Relações e aderência lista os recibos já gravados, sem recalcular. Abaixo, as capacidades lidas dos registros existentes; o estágio só sobe com evidência."),
+  clear(main, viewHeader("Laboratório", "Analise a série, confira os presets e compare as evidências de cada etapa antes de qualificar a carteira."),
+    ultraAudit(),
     studyBox, composeBox, validateBox, experimentsBox, campaignsBox, matrixBox, patternsBox, featuresBox, queriesBox, relationsBox,
     soonCard("Carteira · Qualificar", "Campanha operacional com variantes, pares de preset, ações do painel vivo, carteira de campeões e qualificação para execução (§18.1.8). Hoje seguem no MT5 Extração.", "F9"),
     h("h2", { class: "section" }, "Manifesto de capacidades"),

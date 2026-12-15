@@ -344,6 +344,20 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                            day: Optional[int] = Query(None, ge=0)):
         return simulation_result(cut=(seq, digest) if day is None else (seq, digest, day))
 
+    @app.post("/api/laboratory/ultra-audit")
+    async def audit_ultra(request: Request):
+        from .ultra_audit import audit
+        from .ultra_replay import strict_json
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > 16 * 1024 * 1024:
+                return JSONResponse({"error": "O relatório excede 16 MiB."}, status_code=413)
+            raw.extend(part)
+        try:
+            return await run_in_threadpool(lambda: audit(strict_json(raw)))
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError):
+            return JSONResponse({"error": "Confira a assinatura, as execuções e as métricas do relatório."}, status_code=422)
+
     @app.post("/api/simulation/ultra-replay")
     async def replay_archived_ultra(request: Request):
         from .ultra_replay import read_receipt

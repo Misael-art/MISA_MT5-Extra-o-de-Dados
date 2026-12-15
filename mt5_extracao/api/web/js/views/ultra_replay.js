@@ -1,5 +1,5 @@
 // Arquivo local, lido pela API autenticada. Não usar as rotas do Tester ou do diário SIM.
-import { clear, h } from "../core.js";
+import { clear, fmt, h, table } from "../core.js";
 
 function stamp(ms) {
   const d = new Date(ms).toISOString();
@@ -47,6 +47,10 @@ export function ultraReplay() {
         download: "Ultra-" + data.sha.slice(0, 12) + ".json" });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     } }, "Salvar preset reconstituído");
+    if (!data.attribution.every(x => x.inputs_checked)) {
+      save.disabled = true;
+      save.textContent = "Exportação indisponível · parâmetros sem prova";
+    }
     const play = h("button", { class: "primary", onclick() {
       if (timer) { stop(); return; }
       if (+cursor.value === last) show(0);
@@ -94,6 +98,15 @@ export function ultraReplay() {
       h("div", { class: "toolbar" }, h("strong", {}, stamp(data.start).slice(0, 10) + " a " + stamp(data.end - 1).slice(0, 10)),
         "Relógio do Tester · histórico experimental", h("span", { class: "spacer" }), save),
       metrics, lanes, graph, label, cursor,
+      h("details", {}, h("summary", {}, "Conferir módulos e resultado final por estratégia"),
+        h("p", { class:"hint" }, "Queda máxima do saldo realizado · " + money.format(data.cash_dd/100) +
+          " · Passos indicam volume da posição. O risco em aberto e o drawdown flutuante exigem a série patrimonial."),
+        table([{label:"Rota",value:r=>r.key},{label:"Inputs",value:r=>r.inputs_checked?"Conferidos":"Sem prova completa"},
+          {label:"Amostra",value:r=>r.undersampled?"Abaixo do mínimo":"Ver estudo",cls:r=>r.undersampled?"warn":""},
+          {label:"Ciclos",value:r=>r.cycles},{label:"Ganhos",value:r=>r.wins},{label:"Pico em passos",value:r=>r.peak_steps},
+          {label:"PF",value:r=>r.profit_factor_status==="no_losses"?"Sem perdas":fmt.num(r.profit_factor)},
+          {label:"Líquido",value:r=>money.format(r.net/100),cls:r=>fmt.signClass(r.net)}], data.attribution)),
+
       h("div", { class: "toolbar" }, play,
         h("button", { onclick: () => seek(0) }, "Início"),
         h("button", { onclick: () => seek(data.peak_at) }, "Ver simultaneidade máxima"),

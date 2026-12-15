@@ -1,5 +1,10 @@
 # Plano de trabalho detalhado
 
+<a id="auditoria-ultra"></a>
+**F9 · Conferência das carteiras Ultra, sobre #585.** No Laboratório, abrir Ultra e selecionar o relatório JSON de presets de uma campanha ou matriz existente. O grupo mantém todas as configurações e exclusões. O recorte positivo usa procura e validação com o mínimo gravado e lucro líquido. Sem perdas, o PF fica indefinido. O resultado da reserva é apenas informativo. Exportar estudo conserva os parâmetros e identificadores sem autorização operacional. Cobertura por método exige ocorrências registradas, inclusive para os controles do Pilar.
+
+Em Operar → Ultra, ler um recibo de carteira conciliada. Conferir módulos compara o contrato de inputs do exportador, SHA dos módulos, run, prioridade, magic, risco, custos e líquido por ciclo encerrado. O pico de passos e a queda de saldo não medem a exposição monetária nem o drawdown flutuante. A integridade interna não autentica a origem de um relatório. A carteira executável continua vinculada ao passe original. Para ampliar o conjunto é preciso congelar outra composição e medir risco simultâneo e reserva inédita. Provas locais em test_mt5_plus_ultra_audit e no navegador, sem rodar novo backtest.
+
 <a id="mercado-sim"></a>
 **F0/F7 · Operar com cotação do terminal em SIM · MP-CHT-T e MP-PLN-08/09, sobre #584.**
 Em Configurações → Conexão e instâncias, conferir a instalação e confirmar a conexão. Verificar a identidade
