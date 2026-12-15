@@ -593,6 +593,9 @@ export function simulationPanel(root, interactive = false) {
   let revision = -1;
   let generation = 0;
   let pending = false;
+  // O socket pode anunciar a mesma revisão antes de o POST terminar.
+  // Uma lacuna ou uma entrega incerta ainda exige releitura incondicional.
+  let announced = 0;
   const proof = h("div", { role: "status", class: "hint", style: "overflow-wrap:anywhere" });
   const content = h("div", { class: "simulation-content" });
   const status = h("p", { role: "status" });
@@ -661,6 +664,7 @@ export function simulationPanel(root, interactive = false) {
         clear(status, "Ações suspensas até a conferência da entrega.");
         return;
       }
+      if (announced > revision) return;
       chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
       draw(data);
       chart?.draw();
@@ -686,7 +690,9 @@ export function simulationPanel(root, interactive = false) {
       busy = false;
       reload.disabled = !connected && !failed;
       content.inert = !connected;
-      if (pending && connected && !disposed) {
+      const reloadNeeded = pending || announced > revision;
+      announced = 0;
+      if (reloadNeeded && connected && !disposed) {
         pending = false;
         load();
       }
@@ -1052,8 +1058,11 @@ export function simulationPanel(root, interactive = false) {
       suspend("Diário indisponível. Confira a integridade da cópia e use Reler diário para reconectar.");
       clear(content);
       reload.disabled = false;
-    } else if (message.gap || message.type === "gap" || message.seq > revision) {
+    } else if (message.gap || message.type === "gap") {
       load();
+    } else if (message.seq > revision) {
+      if (busy) announced = Math.max(announced, message.seq);
+      else load();
     }
   }
   let offEvents = ws.subscribe("intents:simulacao", onEvent);

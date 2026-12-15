@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F2 · Releitura durante um pedido em SIM.** A resposta que já contém o evento observado basta para reconhecer aquela revisão. Uma revisão posterior em outra aba exige nova leitura, assim como lacunas e falhas. Manter as ações indisponíveis enquanto falta a confirmação.
+
 **F1 · Encerramento dos painéis.** Destruir Recursos cancela apenas a próxima leitura daquele painel. Renderizações sucessivas de Robôs revelam a seleção mais recente uma vez. Ao fechar, o canvas descarta seu próprio agendamento. As figuras do Laboratório e da Análise também cancelam seu desenho pendente ao sair da tela. Conferir o log em várias aberturas seguidas.
 
 **F1 · Rolagem e detalhe em Robôs.** Conferir botões, rótulos e foco após cada mudança de geometria e tema em 96 e 144 dpi. A região rolável só é reconfigurada quando muda de tamanho. O job Windows segue como aceite separado.
