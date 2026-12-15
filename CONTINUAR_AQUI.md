@@ -2,6 +2,8 @@
 
 ## MT5 Plus · Fila de retomada
 
+**F9 · App e QA sobre #585.** [Auditoria Ultra](docs/PLANO_DE_TRABALHO.md#auditoria-ultra). Importar relatório de campanha e recibo conciliado. Repetir a comparação das alternativas preservadas, os custos por ciclo e a verificação dos parâmetros. Falta validar uma nova combinação no Tester antes de mudar qualquer carteira executável.
+
 **MP-PLN-08/09 · Base #584 · App e QA.** [Gráfico ao vivo em SIM e tela privada](docs/PLANO_DE_TRABALHO.md#mercado-sim). Repetir as provas de bid e ask, cotação vencida, identidade e visualização. Provas de B3 com fonte nativa, Windows físico e paridade MQL5 permanecem separadas. Sem envio de ordens.
 
 **MP-PLN-08/09 · App e QA · base #583.** [Operar em replay](docs/PLANO_DE_TRABALHO.md#grades-sim).

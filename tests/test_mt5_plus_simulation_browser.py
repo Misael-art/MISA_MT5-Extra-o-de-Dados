@@ -2745,3 +2745,41 @@ def test_terminal_chart_all_periods_by_name_and_keyboard(chrome_plus):
             assert feed.last_count == 1000
         assert page.js(f"""!!document.querySelector('[data-loaded="QA|{tf.name}"] canvas')""")
     assert not page.errors
+
+
+def test_ultra_audit_keeps_alternative_and_rejects_stale_file(chrome_plus, tmp_path):
+    from tests.test_mt5_plus_ultra_audit import report, seal
+    page, _ = chrome_plus
+    page.route("laboratorio")
+    page.click("Ultra · Conferir")
+    root = page.call("DOM.getDocument")["root"]["nodeId"]
+    field = page.call("DOM.querySelector", nodeId=root, selector=".ultra-review input[type=file]")["nodeId"]
+    data = seal(report())
+    for name in ["valid", "invalid"]:
+        path = tmp_path / (name + ".json")
+        path.write_text(json.dumps(data))
+        page.call("DOM.setFileInputFiles", nodeId=field, files=[str(path)])
+        if name == "valid":
+            page.text("alternativa")
+            page.js("""const f=document.querySelector('.ultra-review select[aria-label="Critério da carteira"]');
+                f.value='alternativa'; f.dispatchEvent(new Event("change"))""")
+            page.click("robot · M1")
+            page.text("execução small")
+            data["planned"] = 7
+    page.text("Confira a assinatura")
+    assert not page.js("!!document.querySelector('.ultra-review table')")
+
+
+def test_ultra_audit_receipt_position_summary(chrome_plus, tmp_path):
+    from tests.test_mt5_plus_ultra_replay import example
+    page, _ = chrome_plus
+    page.click("Ultra · Reproduzir carteira")
+    root = page.call("DOM.getDocument")["root"]["nodeId"]
+    field = page.call("DOM.querySelector", nodeId=root, selector=".ultra-history input[type=file]")["nodeId"]
+    path = tmp_path / "test.json"
+    path.write_text(json.dumps(example()))
+    page.call("DOM.setFileInputFiles", nodeId=field, files=[str(path)])
+    page.click("Conferir módulos")
+    page.text("Sem perdas")
+    page.text("Sem prova completa")
+    assert page.js("!!document.querySelector('.ultra-history button[disabled]')")

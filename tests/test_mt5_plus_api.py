@@ -188,7 +188,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier",
                       "/api/equity/collector", "/api/equity/collector/stop", "/api/equity/samples", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
-                      "/api/facts/magics", "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/instances/registry", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
+                      "/api/facts/magics", "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/instances/registry", "/api/laboratory/ultra-audit", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
                       "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/check", "/api/presets/import", "/api/presets/open",
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
@@ -1987,3 +1987,16 @@ def test_plus_window_controls_are_closed_and_session_scoped(make_client, monkeyp
         assert client.post(path, json=dict(params, confirm=True)).status_code == 422
     assert client.post(path, json=dict(action="clock", offset=2, confirm=True)).json() == {"offset": 2}
     assert calls == ["show", "hide", "background"]
+
+
+def test_ultra_campaign_report_is_offline_and_guarded(make_client):
+    from tests.test_mt5_plus_ultra_audit import report, seal
+    client, guard = make_client()
+    path = "/api/laboratory/ultra-audit"
+    batch = seal(report())
+    assert client.post(path, json=batch).status_code == 403
+    authed(client, guard)
+    data = client.post(path, json=batch).json()
+    assert data["groups"][0]["retained"] == 2 and not data["activation_authorized"]
+    assert client.post(path, content=b'{"a":1,"a":2}').status_code == 422
+    assert client.post(path, json=dict(batch, planned=3)).status_code == 422

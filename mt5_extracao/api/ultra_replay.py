@@ -1,6 +1,8 @@
 """Reconstrução local do preset e reprodução de fatos de um passe Ultra já encerrado."""
 import json
 
+from .ultra_audit import check_slot
+from .. import profit_factor
 from ..composition.schema import canonical_json
 from ..experiments.schema import digest
 
@@ -69,7 +71,13 @@ def _replay(receipt):
     entries = [0] * len(ids)
     positions, tickets = {}, set()
     frames = [dict(time=start, net=0, open=0, balances=balances.copy(), entries=entries.copy(), ticket=None)]
-    peak = peak_at = 0
+    routes = plan["routes"]
+    _require(len({r["run_id"] for r in routes}) == len(slots))
+    checked = [check_slot(route, slot, i) for i, (route, slot) in enumerate(zip(routes, slots))]
+    closed = [[] for _ in slots]
+    running, finished = {}, set()
+    sizes = [0] * len(slots)
+    peak = peak_at = cash_top = cash_dd = 0
     for deal in compare["deals"]:
         ticket, time = _integer(deal["ticket"]), _integer(deal["msc"])
         _require(frames[-1]["time"] <= time < end and ticket > 0 and ticket not in tickets)
@@ -77,7 +85,7 @@ def _replay(receipt):
         pos, qty = _integer(deal["position"]), _integer(deal["steps"])
         index = ids[_integer(deal["owner"])]
         owner, prior = positions.get(pos, (index, 0))
-        _require(qty > 0 and owner == index and pos > 0)
+        _require(pos not in finished and qty > 0 and owner == index and pos > 0)
         entering = deal["entry"] == "DEAL_ENTRY_IN"
         if entering:
             entries[index] += 1
@@ -89,7 +97,15 @@ def _replay(receipt):
         else:
             del positions[pos]
         balances[index] = _integer(balances[index] + delta)
-        net = _integer(frames[-1]["net"] + sum(_integer(deal[k]) for k in ("profit", "swap", "commission", "fee")))
+        sizes[index] = max(sizes[index], balances[index])
+        change = sum(_integer(deal[k]) for k in ("profit", "swap", "commission", "fee"))
+        running[pos] = _integer(running.get(pos, 0) + change)
+        if pos not in positions:
+            closed[index].append(running.pop(pos))
+            finished.add(pos)
+        net = _integer(frames[-1]["net"] + change)
+        cash_top = max(cash_top, net)
+        cash_dd = max(cash_dd, cash_top - net)
         if len(positions) > peak:
             peak, peak_at = len(positions), len(frames)
         frames.append(dict(time=time, ticket=ticket, route=index, entering=entering, steps=qty,
@@ -101,14 +117,25 @@ def _replay(receipt):
              and peak == compare["peak"]["chronological"] and entries == [x["entries"] for x in owners])
     blocked = [_integer(n) for o in owners for n in o["refused"].values()]
     _require(all(n >= 0 for n in blocked))
-    return dict(sha=preset["preset_sha256"], preset=canonical_json(preset), symbol=plan["symbol"],
+    attribution = []
+    for i, pnl in enumerate(closed):
+        attribution.append(dict(key=slots[i]["key"], run_id=routes[i]["run_id"], inputs_checked=checked[i],
+                                undersampled=routes[i]["run_id"] in plan.get("study", {}).get("undersampled", []),
+                                peak_steps=sizes[i], cycles=len(pnl), wins=sum(p > 0 for p in pnl), net=sum(pnl),
+                                **profit_factor.fields(pnl)))
+    _require(sum(item["net"] for item in attribution) == frames[-1]["net"])
+    return dict(attribution=attribution, cash_dd=cash_dd, initial=initial, sha=preset["preset_sha256"], preset=canonical_json(preset), symbol=plan["symbol"],
                 routes=[o["key"] for o in owners], currency=currency, start=start, end=end, peak=peak,
                 peak_at=peak_at, frames=frames, blocked=sum(blocked))
 
 
-def read_receipt(raw):
+def strict_json(raw):
     def unique(items):
         if len(dict(items)) != len(items):
             raise ValueError("Campo repetido.")
         return dict(items)
-    return replay(json.loads(raw, object_pairs_hook=unique))
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def read_receipt(raw):
+    return replay(strict_json(raw))
