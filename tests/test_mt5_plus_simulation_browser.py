@@ -134,7 +134,7 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     wait_for("nova página", lambda: page.js("performance.timeOrigin") != before)
     page.click("Boleta de simulação")
     page.click("Conferir recibo")
-    page.text("posição aberta 1")
+    page.text("POSIÇÃO ABERTA 1")
     wait_for("preço de saída", lambda: page.js("""(() => {
       const price = document.querySelector('input[min="90"]');
       if (!price || price.closest('[inert]')) return false;
