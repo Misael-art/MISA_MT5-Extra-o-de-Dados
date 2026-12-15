@@ -21,12 +21,14 @@ CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "cancel_scope": set(), "exit_scope": set(),
     "mark": {"price"}, "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
     "reject": set(), "cancel": set(), "fill": {"volume"}, "lose_ack": {"volume"},
     "reconcile": set(), "exit": {"volume", "price"}, "halt": set(), "resume": set(),
 }
 PENDING = {"GRAVADA", "ACEITA", "PARCIAL"}
-CONTROL = {"halt", "resume", "mark"}
+GROUP = {"cancel_scope", "exit_scope"}
+CONTROL = {"halt", "resume", "mark"} | GROUP
 
 
 class SimulationError(ValueError):
@@ -293,12 +295,50 @@ def run(config_path, command=None, *, cut=None):
             now = time.time_ns() // 1_000_000
             if events and now < events[-1]["time_msc"]:
                 raise SimulationError("Relógio anterior ao último evento. Confira a hora do sistema.")
-            seq = len(events) + 1
-            state, item, deal = _transition(db, command, *_snapshot(events), seq, now)
-            event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
-            db.execute("INSERT INTO journal VALUES (?,?,?)", (seq, request_id, json.dumps(event)))
-            events.append(event)
+            if command["action"] in GROUP:
+                _emergency(db, events, command, now)
+            else:
+                _append(db, events, command, now)
         return _result(events)
+
+
+def _append(db, events, command, now, *, parent=None, affected=None):
+    seq = len(events) + 1
+    if affected is None:
+        state, item, deal = _transition(db, command, *_snapshot(events), seq, now)
+    else:
+        state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
+        item = deal = None
+    event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
+    if parent:
+        event["parent_request"] = parent
+    if affected is not None:
+        event["affected"] = affected
+    db.execute("INSERT INTO journal VALUES (?,?,?)", (seq, command["request_id"], json.dumps(event)))
+    events.append(event)
+
+
+def _emergency(db, events, command, now):
+    """Somente SIM. Cada efeito e o recibo de grupo são publicados na mesma transação."""
+    state = _result(events)
+    if not state["halted"]:
+        raise SimulationError("Bloqueie novas entradas simuladas antes da ação coletiva.")
+    if not state["reconciled"]:
+        raise SimulationError("Execução incerta. Confira o recibo antes da ação coletiva.")
+    closing_positions = command["action"] == "exit_scope"
+    if closing_positions and state["reserved"]:
+        raise SimulationError("Cancele as pendências antes de encerrar as posições da simulação.")
+    targets = [i for i in state["intents"] if i["open" if closing_positions else "pending"]]
+    if not targets:
+        raise SimulationError("Nenhum saldo elegível na carteira simulada.")
+    for item in targets:
+        child = dict(request_id=str(uuid.uuid4()), intent_id=item["intent_id"], scope=SCOPE,
+                     expected_seq=len(events), action="exit" if closing_positions else "cancel")
+        if closing_positions:
+            child.update(price=state["mark"], volume=item["open"])
+        _validate(child)
+        _append(db, events, child, now, parent=command["request_id"])
+    _append(db, events, command, now, affected=len(targets))
 
 
 def since(config_path, cursor):

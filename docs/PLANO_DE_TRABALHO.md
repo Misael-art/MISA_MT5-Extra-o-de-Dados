@@ -1,5 +1,13 @@
 # Plano de trabalho detalhado
 
+**F0 · Emergência na carteira de SIM.** O bloqueio de entradas,
+o cancelamento do volume pendente e o encerramento ao preço fictício
+vigente são três ações distintas. A confirmação mostra a carteira e
+as intenções afetadas. Cada ação coletiva grava seus efeitos individuais
+e o recibo na mesma transação. Recibo de execução incerto bloqueia
+as ações coletivas até conferência. Uma segunda aba acompanha o
+resultado. O ensaio não qualifica a parada de um terminal ou Expert.
+
 **F4 · Conta selecionada e histórico.** Uma seleção explícita em
 Performance ou Calendário vincula a sincronização à conta e servidor.
 O serviço recusa divergência antes da aquisição. A aba de ordens

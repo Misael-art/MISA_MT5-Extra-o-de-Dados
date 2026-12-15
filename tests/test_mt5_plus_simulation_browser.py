@@ -195,3 +195,42 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page.capture("dossie")
     page.click("Voltar à simulação atual em Performance")
     page.text("Realizado +8,00 · flutuante 0,00")
+
+
+def test_emergency_simulated_scope_and_read_only_observer(chrome_plus):
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.text("Limite de risco 60")
+    observer = page.another_tab()
+    observer.route("performance")
+    observer.click("Simulação")
+    observer.text("Voltar a Operar")
+    page.call("Page.bringToFront")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("POSIÇÃO ABERTA 1")
+    page.click("Reservar na simulação")
+    page.text("reservado 12 · exposição 12")
+    page.click("Bloquear entradas simuladas")
+    page.click("Cancelar pendências da carteira")
+    page.text("Cancelar apenas o volume pendente")
+    page.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+    wait_for("diálogo fechado", lambda: page.js("!document.querySelector('dialog[open]')"))
+    page.text("reservado 12 · exposição 12")
+    page.click("Cancelar pendências da carteira")
+    page.click("Confirmar na carteira simulada")
+    page.text("reservado 0 · exposição 12")
+    page.click("Encerrar posições da carteira")
+    page.text("Preço simulado de saída 100,00")
+    page.capture("escopo")
+    page.click("Confirmar na carteira simulada")
+    page.text("reservado 0 · exposição 0")
+    page.text("Entradas bloqueadas")
+    observer.call("Page.bringToFront")
+    observer.text("POSICOES_ENCERRADAS")
+    observer.text("líquido -2,00")
+    assert not observer.errors
+    from mt5_extracao.api import simulation
+    snapshot = simulation.run(ctx.config_path)
+    assert snapshot["halted"] and snapshot["balance"] == 9998 and len(snapshot["deals"]) == 2
