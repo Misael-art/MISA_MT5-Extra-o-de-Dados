@@ -1,5 +1,16 @@
 # Plano de trabalho detalhado
 
+**F0 · Simulação de ordem simples em revisão.** Operar grava a intenção
+de SIM e a reserva em diário SQLite separado, junto à configuração.
+Cada unidade reserva 12 pelo intervalo fictício de 90 a 110, entrada
+a 100 e comissão de 1 por lado. A carteira admite 60 de risco simultâneo.
+Aceitar em até cinco segundos, simular execução ou perda da confirmação
+e consultar o recibo antes de outra entrada. A saída parcial afeta o
+saldo e só o fechamento entra em Performance e Calendário. Os testes
+usam o serviço de projeção da conta em dados sintéticos. Pendente prova
+visual. A boleta do terminal permanece bloqueada pelos gates de F6.
+
+
 **F1 · Escopo de posições e ordens atuais.** As duas leituras compartilham
 uma verificação de identidade antes e depois da consulta. Visão geral e
 Operar só exibem dados da conta atual. A comparação preserva o login

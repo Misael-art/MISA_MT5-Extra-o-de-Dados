@@ -1,7 +1,8 @@
+import { simulationPanel } from "./simulation.js";
 import { chartOptions, primaryChartButton, resultChartFrame, themeChart } from "../chart_frame.js";
 import { comparisonChart } from "../result_charts.js";
 import { orderColumns } from "./overview.js";
-// Performance (§11.5, §14, §18.1.7). Três abas:
+// Performance (§11.5, §14, §18.1.7). Quatro abas, incluindo o diário isolado da simulação:
 // · Conta: fatos nativos da conta projetados em operações (collector.projection) com métricas de trade_analytics.stats
 //   e METRIC_VERSION; filtros de origem (manual × automático), magics e ativos; curvas por magic que somam a consolidada.
 // · Livro dos robôs: o livro de operações dos backtests (mt5x trades import|runs|trajectory|report|insights|simulate|
@@ -12,7 +13,7 @@ import { api, card, clear, cssVar, downloadCsv, errorBox, fmt, h, metric, soonCa
 
 const PF_STATUS = { ok: "", defined: "", no_losses: "sem perdas", no_trades: "sem operações", invalid_pnl: "PnL inválido", legacy: "legado sem denominador" };
 const COLORS = ["series0", "series1", "series2", "accent", "warn", "good", "bad", "ink2"];
-const TABS = [["conta", "Conta"], ["ordens", "Ordens históricas"], ["livro", "Livro dos robôs"]];
+const TABS = [["conta", "Conta"], ["ordens", "Ordens históricas"], ["livro", "Livro dos robôs"], ["simulacao", "Simulação"]];
 // ENUM_ORDER_STATE do MT5.
 const ORDER_STATES = { 0: "iniciada", 1: "colocada", 2: "cancelada", 3: "parcial", 4: "executada", 5: "rejeitada", 6: "expirada",
   7: "pedido de inclusão", 8: "pedido de alteração", 9: "pedido de cancelamento" };
@@ -205,7 +206,7 @@ export function render(main, ctx) {
     clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === id ? "true" : "false", onclick: () => show(key) }, label)));
     if (cleanup) cleanup();
     clear(panel);
-    cleanup = ({ livro: ledgerTab, ordens: orderHistoryTab }[id] || accountTab)(panel, ctx);
+    cleanup = ({ simulacao: root => simulationPanel(root), livro: ledgerTab, ordens: orderHistoryTab }[id] || accountTab)(panel, ctx);
   };
   clear(main, viewHeader("Performance", "Resultado da conta pelos deals gravados do MT5 e o livro de operações dos backtests dos robôs. O recorte, a amostra e os custos aparecem junto de cada número; o ruim tem o mesmo destaque do bom."), tabs, panel);
   show(sessionStorage.getItem("mt5p.performanceTab") || "conta");

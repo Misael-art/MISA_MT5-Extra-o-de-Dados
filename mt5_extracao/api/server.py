@@ -202,6 +202,28 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def settings():
         return ctx.settings()
 
+    def simulation_result(command=None):
+        import sqlite3
+        from . import simulation
+        try:
+            return simulation.run(ctx.config_path, command)
+        except simulation.SimulationError as error:
+            return JSONResponse({"error": str(error)}, status_code=error.status)
+        except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
+            return JSONResponse({"error": "Diário simulado indisponível. Confira antes de repetir a ação."},
+                                status_code=503)
+
+    @app.get("/api/simulation")
+    def simulation_snapshot():
+        return simulation_result()
+
+    @app.post("/api/simulation")
+    async def simulation_command(request: Request):
+        body = await _body(request)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Comando de simulação inválido."}, status_code=400)
+        return await run_in_threadpool(simulation_result, body)
+
     # --- fatos da conta, performance e calendário -------------------------------------------------------
 
     @app.get("/api/facts/accounts")

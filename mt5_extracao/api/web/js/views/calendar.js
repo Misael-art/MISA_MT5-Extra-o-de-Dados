@@ -1,3 +1,4 @@
+import { simulationDetails } from "./simulation.js";
 import { chartOptions, resultChartFrame, themeChart } from "../chart_frame.js";
 // Calendário de resultados (§11.6, MP-CAL-01/02, §18.1.7): grade mensal e visão anual dia a dia, com valor e cor por dia
 // (escala divergente com texto, não só cor), o mesmo recorte de Performance e agrupamento declarado (saída ou entrada).
@@ -44,6 +45,7 @@ export function render(main) {
   const groupingSelect = h("select", { "aria-label": "Agrupamento do dia", onchange: () => { grouping = groupingSelect.value; sessionStorage.setItem("mt5p.calendarGrouping", grouping); load(); } },
     h("option", { value: "saída", selected: grouping === "saída" }, "Dia da saída"), h("option", { value: "entrada", selected: grouping === "entrada" }, "Dia da entrada"));
   clear(main, viewHeader("Calendário", "Resultado líquido por dia das operações fechadas, na data do relógio que o MT5 grava no deal (servidor, pela convenção do projeto; não conferido em terminal real). O agrupamento pela saída ou pela entrada é declarado; a sessão do instrumento ainda não define o dia."),
+    simulationDetails(),
     h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, groupingSelect, syncButton(() => load())), body, h("div", { class: "section" }, detail));
 
   const params = () => {
