@@ -517,6 +517,10 @@ function robotPanel(data, wallet, act, opened, timers) {
   } }, h("summary", {}, "Experts simulados da carteira"),
     h("p", { class: "hint" }, "SIM Controle é um roteiro fictício. Cada entrada de uma unidade exige um comando. Você simula os recibos e o sinal de vida. Validade de 30 segundos. Sem acesso ao terminal."),
     create);
+  const slots = data.deployment_capacity;
+  if (slots) panel.append(h("p", { class: slots.available ? "hint" : "warn" },
+    `Implantações em SIM · ${slots.used} de ${slots.limit} · as duas carteiras compartilham as vagas. ` +
+    (slots.available ? "A pausa mantém a vaga." : "Confirme a parada de um roteiro antes de iniciar outro.")));
   robots.forEach(r => {
     const { deployment_id, inputs_sha, fingerprint } = r;
     const item = h("section", { "aria-label": r.name }), actions = h("div", { class: "toolbar" });
@@ -541,7 +545,7 @@ function robotPanel(data, wallet, act, opened, timers) {
         actions.append(button);
       }
       if (state === "PARADO") {
-        command("start", "Iniciar roteiro", data.halted || missing);
+        command("start", "Iniciar roteiro", data.halted || missing || !slots?.available);
         const next = r.preset_revision === 1 ? 2 : 1;
         const description = preset.querySelector(`option[value="${next}"]`).textContent;
         command("revision", `Trocar para ${description} · exige novo início e recibo`, held, { preset_revision: next });

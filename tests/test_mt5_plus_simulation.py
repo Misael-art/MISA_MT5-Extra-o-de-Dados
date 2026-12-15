@@ -1923,3 +1923,48 @@ def test_resume_uses_its_own_existing_reservation_and_never_releases_it(book):
     assert restored["reserved"] == 12 and restored["deployments"][0]["state"] == "ATIVO"
     assert book.step("accept")["reserved"] == 12
     assert book.step("fill", volume=1)["exposure"] == 12
+
+
+def test_last_simulated_deployment_slot_is_atomic_until_confirmed_stop(book):
+    robots = [_register_sim_robot(book, 900+i, scope=sim.PORTFOLIOS[i%2]) for i in range(11)]
+    for robot in robots[:9]:
+        _start_sim_robot(book, robot)
+    first = robots[0]
+    uid = first["deployment_id"]
+    _robot_step(book, "pause", uid)
+    prior = _observe_robot(book, first)
+
+    def start(robot):
+        command = request(prior["seq"], "robot.start", deployment_id=robot["deployment_id"])
+        try:
+            sim.run(book.path, {**command, "scope": robot["scope"]})
+            return True
+        except sim.SimulationError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        winners = list(pool.map(start, robots[9:]))
+    assert sum(winners) == 1
+    denied = robots[9+winners.index(False)]
+    late = robots[9+winners.index(True)]
+    book.ms += 30000
+    with pytest.raises(sim.SimulationError):
+        _observe_robot(book, late)
+
+    def retry_start():
+        return _robot_step(book, "start", denied["deployment_id"], scope=denied["scope"])
+
+    def assert_full():
+        saved = sim.run(book.path)
+        with pytest.raises(sim.SimulationError, match="10 de 10"):
+            retry_start()
+        assert sim.run(book.path) == saved
+
+    assert_full()
+    _robot_step(book, "stop", uid)
+    assert_full()
+    _observe_robot(book, first)
+    after = retry_start()
+    assert after["deployments"][0]["state"] == "PARADO"
+    assert sum(d["state"] != "PARADO" for d in after["deployments"]) == 10
+    assert not after["intents"] and not after["deals"] and after["exposure"] == 0
