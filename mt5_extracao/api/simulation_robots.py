@@ -16,6 +16,7 @@ ACTIONS = {"robot." + name: {"deployment_id"} for name in ("start", "pause", "re
 ACTIONS["robot.stop_policy"] = {"deployment_id", "intent_id", "inputs_sha", "policy"}
 ACTIONS["robot.revision"] = {"deployment_id", "preset_revision"}
 ACTIONS["robot.start_reserved"] = {"deployment_id", "fingerprint", "inputs_sha", "intent_id"}
+ACTIONS["robot.restore"] = {"deployment_id", "control_id", "inputs_sha", "fingerprint", "inventory"}
 ACTIONS["robot.decision"] = {"deployment_id"}
 ACTIONS["robot.register"] = {"deployment_id", "magic", "preset_revision"}
 for _name in ("ack", "heartbeat"):
@@ -140,6 +141,12 @@ def transition(data, events, now, items, halted, profiles):
         return _register(data, now, robots, profiles)
     robot = _get(robots, uid, scope)
     state = observed(robot, now)
+    if action == "robot.disconnected":
+        # Evento interno gerado pelo reinício da instância, nunca aceito como comando do cliente.
+        if halted or robot["state"] not in ("ATIVO", "PAUSADO"):
+            raise SimulationError("Implantação incompatível com a recuperação.")
+        return dict(robot, state="RECONCILIANDO", restore_state=robot["state"],
+                    heartbeat=None, observed_at=now, control_id=data["request_id"])
     if action == "robot.stop_policy":
         policy = data["policy"]
         if policy not in ("manage", "flatten") or state not in ("ATIVO", "PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"):
@@ -188,6 +195,24 @@ def transition(data, events, now, items, halted, profiles):
         raise SimulationError("Recibo de outro pedido de controle. Confira o diário.")
     if data["inputs_sha"] != robot["inputs_sha"] or data["fingerprint"] != robot["fingerprint"]:
         raise SimulationError("Assinatura ou recibo de inputs divergente no simulador.")
+    if action == "robot.restore":
+        if state != "RECONCILIANDO" or halted:
+            raise SimulationError("Sem recuperação pendente para este roteiro.")
+        inventory = []
+        for item in items.values():
+            if not item["open"] and not item["pending"]:
+                continue
+            if item.get("deployment_id") != uid and item.get("magic") != robot["magic"]:
+                continue
+            if (item.get("deployment_id") != uid or item.get("magic") != robot["magic"]
+                    or item.get("inputs_sha") != robot["inputs_sha"] or item.get("scope", PORTFOLIOS[0]) != scope):
+                raise SimulationError("Posse ambígua. Nenhum saldo será transferido.")
+            inventory.append({k: item[k] for k in ("intent_id", "position_id", "magic", "open", "pending", "inputs_sha")})
+        if _digest(data["inventory"]) != _digest(inventory):
+            raise SimulationError("O inventário simulado diverge da posição ou da pendência.")
+        restored = robot.copy()
+        restored["state"] = restored.pop("restore_state")
+        return dict(restored, observed_at=now, heartbeat=now, receipt_id=data["request_id"])
     if action == "robot.ack" and state == "PARANDO" and any(
             i.get("deployment_id") == uid and (i["open"] or i["pending"]) for i in items.values()):
         raise SimulationError("A parada depende da confirmação do saldo zerado.")

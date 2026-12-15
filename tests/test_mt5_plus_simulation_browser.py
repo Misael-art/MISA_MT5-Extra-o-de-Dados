@@ -2067,3 +2067,40 @@ def test_start_and_reserve_expert_is_one_confirmed_request_without_implicit_fill
     assert current["seq"] == 5 and len(current["deals"]) == 1
     assert current["deals"][0]["magic"] == 101
     assert not page.errors
+
+
+def test_restart_host_preserves_paused_position_across_api_restart_in_browser(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.click("Simular recibo do Expert")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    page.click("Pedir pausa")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.click("Simular reinício do anfitrião")
+    page.text("SIM Controle 101 · PAUSADO · v1")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · RECONCILIANDO")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.text("SIM Controle 101 · RECONCILIANDO")
+    page.text("reservado 0 · exposição 12")
+    page.click("Simular recibo de posse")
+    page.text("Magic 101 · posição 1 · pendente 0")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · PAUSADO")
+    assert not page.js('document.body.innerText.includes("Reservar pelo Expert")')
+    state = simulation.run(ctx.config_path)
+    assert state["exposure"] == 12 and len(state["deals"]) == 1
+    assert state["events"][-1]["command"]["action"] == "robot.restore"
+    assert not page.errors

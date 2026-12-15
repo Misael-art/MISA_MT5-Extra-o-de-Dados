@@ -20,13 +20,13 @@ from mt5_extracao.collector import projection
 SCOPE = "sim-v1/isolada/QA/11/carteira-1/SIM"
 PORTFOLIOS = (SCOPE, "sim-v1/isolada/QA/11/carteira-2/SIM")
 ACCOUNT = "sim-v1/isolada/QA/11/conjunto/SIM"
-ACCOUNT_ACTIONS = {"robot.pause_batch", "block_delivery", "halt", "resume", "mark"}
+ACCOUNT_ACTIONS = {"robot.restart", "robot.pause_batch", "block_delivery", "halt", "resume", "mark"}
 CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
-    "robot.pause_batch": {"targets"},
+    "robot.restart": {"targets"}, "robot.pause_batch": {"targets"},
     "save_exit_preset": {"name", "revision", "source_seq"}, "apply_exit_preset": {"name", "revision"},
     "wallet_create": {"name", "code", "color", "magic", "capital"}, "wallet_archive": set(),
     "block_delivery": {"blocked_id"}, "manage_leg": {"leg_number", "breakeven", "trailing"},
@@ -967,7 +967,9 @@ def run(config_path, command=None, *, cut=None):
                 multiple = any(e["command"]["scope"] == PORTFOLIOS[1] for e in events)
                 if command["scope"] != (ACCOUNT if multiple else SCOPE):
                     raise SimulationError("Confirme o escopo da conta simulada.")
-            if command["action"] == "robot.pause_batch":
+            if command["action"] == "robot.restart":
+                _restart_host(db, events, command, now)
+            elif command["action"] == "robot.pause_batch":
                 _request_pauses(db, events, command, now)
             elif command["action"] in GROUP:
                 _emergency(db, events, command, now)
@@ -987,7 +989,9 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
     if command["action"] in ("exit_leg", "manage_leg"):
         leg_number = command["leg_number"]
     deployment = decision = None
-    if command["action"] == "robot.pause_batch":
+    if command["action"] == "robot.restart":
+        state, item, deal = "REINICIO_SIMULADO", None, None
+    elif command["action"] == "robot.pause_batch":
         state, item, deal = "PAUSAS_SOLICITADAS", None, None
     elif command["action"] == "robot.decision":
         from .simulation_robots import assess
@@ -998,7 +1002,7 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         items, deals, halted = _snapshot(events)
         deployment = transition(command, events, now, items, halted, _profiles(events))
         if command["action"] in ("robot.start", "robot.resume") or (
-                command["action"] == "robot.ack" and deployment["state"] == "ATIVO"):
+                command["action"] in ("robot.ack", "robot.restore") and deployment["state"] == "ATIVO"):
             _check_activation(deployment, items, deals, events, now)
         state, item, deal = deployment["state"], None, None
         if command["action"] == "robot.start_reserved":
@@ -1080,6 +1084,21 @@ def _protect_positions(db, events, command, now, price):
                          expected_seq=len(events), action="exit", price=price, volume=volume)
             _validate(child)
             _append(db, events, child, now, parent=command["request_id"], trigger=trigger, leg_number=number)
+
+
+def _restart_host(db, events, command, now):
+    from .simulation_robots import snapshots
+    prior = [r for r in snapshots(events).values() if r["state"] != "PARADO"]
+    if any(r["state"] not in ("ATIVO", "PAUSADO") for r in prior):
+        raise SimulationError("Reconcilie os pedidos de controle antes de ensaiar o reinício.")
+    expected = [{k: r[k] for k in ("deployment_id", "scope", "inputs_sha", "state")} for r in prior]
+    if not prior or command["targets"] != expected:
+        raise SimulationError("Confira a lista e o estado dos Experts antes do reinício simulado.")
+    for robot in prior:
+        child = dict(action="robot.disconnected", deployment_id=robot["deployment_id"], scope=robot["scope"],
+                     expected_seq=len(events), request_id=str(uuid.uuid4()))
+        _append(db, events, child, now, parent=command["request_id"])
+    _append(db, events, command, now, affected=len(prior))
 
 
 def _request_pauses(db, events, command, now):
