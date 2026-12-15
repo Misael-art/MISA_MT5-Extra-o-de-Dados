@@ -580,3 +580,116 @@ def test_legacy_simulation_preserves_cut_and_migrates_only_with_a_valid_command(
         assert db.execute("SELECT * FROM journal WHERE seq=1").fetchall() == original
         assert db.execute("SELECT seq FROM journal_checks ORDER BY seq").fetchall() == [(1,), (2,)]
     assert sim.run(book.path, cut=cut) == snapshot
+
+
+def _wallet_request(seq, wallet, action, uid=None, **params):
+    cmd = request(seq, action, uid, **params)
+    cmd["scope"] = f"sim-v1/isolada/QA/11/carteira-{wallet}/SIM"
+    return cmd
+
+
+def test_two_portfolios_compete_for_account_limit_without_access_to_other_reservations(book):
+    first = book.step("reserve", side="compra", volume=3)
+    second_id = str(uuid.uuid4())
+    cmd = _wallet_request(1, 2, "reserve", second_id, side="venda", volume=1)
+    second = sim.run(book.path, cmd)
+    assert sim.run(book.path, cmd) == second
+    assert second["remaining"] == 12
+    assert [p["reserved"] for p in second["portfolios"]] == [36, 12]
+    assert sim.run(book.path, cut=(1, first["digest"], first["risk_day"])) == first
+    with pytest.raises(sim.SimulationError, match="outra carteira"):
+        sim.run(book.path, request(2, "cancel", second_id))
+    with pytest.raises(sim.SimulationError, match="outra carteira"):
+        sim.run(book.path, _wallet_request(2, 2, "accept", book.uid))
+    barrier = threading.Barrier(2)
+
+    def reserve(wallet):
+        last = _wallet_request(2, wallet, "reserve", str(uuid.uuid4()), side="venda", volume=1)
+        barrier.wait()
+        try:
+            return sim.run(book.path, last)
+        except sim.SimulationError as exc:
+            assert "mudou" in str(exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        states = list(pool.map(reserve, [1, 2]))
+    assert states.count(None) == 1
+    final = sim.run(book.path)
+    assert final["remaining"] == 0 and final["reserved"] == 60
+    assert sum(p["reserved"] for p in final["portfolios"]) == 60
+    for wallet in (1, 2):
+        with pytest.raises(sim.SimulationError, match="limite conjunto"):
+            sim.run(book.path, _wallet_request(3, wallet, "reserve", str(uuid.uuid4()), side="compra", volume=1))
+    assert sim.run(book.path) == final
+
+
+def test_portfolio_exit_leaves_other_side_open_and_loss_charged_once(book):
+    first = book.uid
+    second = str(uuid.uuid4())
+
+    def act(wallet, action, uid=None, **params):
+        state = sim.run(book.path)
+        cmd = _wallet_request(state["seq"], wallet, action, uid, **params)
+        if action in ("mark", "halt", "resume"):
+            cmd["scope"] = state["scope"]
+        return sim.run(book.path, cmd)
+
+    for wallet, uid, side in [(1, first, "compra"), (2, second, "venda")]:
+        act(wallet, "reserve", uid, side=side, volume=1)
+        act(wallet, "accept", uid)
+        act(wallet, "fill", uid, volume=1)
+    marked = act(1, "mark", price=94)
+    assert [p["floating"] for p in marked["portfolios"]] == [-6, 6]
+    halted = act(1, "halt")
+    assert halted["halted"]
+    result = act(1, "exit_scope")
+    assert result["exposure"] == 12
+    assert [p["exposure"] for p in result["portfolios"]] == [0, 12]
+    assert [p["daily_loss"] for p in result["portfolios"]] == [8, 0]
+    assert result["remaining"] == 40
+    assert result["intents"][1]["open"] == 1
+    assert result["balance"] == 9991
+    final = act(2, "exit_scope")
+    assert final["balance"] == 9996 and final["daily_loss"] == 8
+    assert final["equity"] == 9996 and final["remaining"] == 52
+    assert [p["realized"] for p in final["portfolios"]] == [-8, 4]
+    assert final["performance"]["summary"]["net"] == -4
+    assert sim.run(book.path, cut=(result["seq"], result["digest"], result["risk_day"])) == result
+
+
+def test_portfolio_unknown_receipt_cannot_cross_scope_or_be_unblocked_from_old_client(book):
+    first = book.uid
+    second = str(uuid.uuid4())
+    book.step("reserve", side="compra", volume=1)
+    book.step("accept")
+    book.step("fill", volume=1)
+    book.step("protect", stop=95, target=105)
+
+    def submit(wallet, action, uid, **params):
+        seq = sim.run(book.path)["seq"]
+        return sim.run(book.path, _wallet_request(seq, wallet, action, uid, **params))
+
+    submit(2, "reserve", second, side="venda", volume=2)
+    submit(2, "accept", second)
+    lost = submit(2, "lose_ack", second, volume=2)
+    assert not lost["reconciled"] and lost["equity"] is None
+    assert all(p["floating"] is None for p in lost["portfolios"])
+    assert lost["remaining"] == 24
+    with pytest.raises(sim.SimulationError, match="outra carteira"):
+        submit(1, "reconcile", second)
+    with pytest.raises(sim.SimulationError, match="incerta"):
+        submit(1, "reserve", str(uuid.uuid4()), side="venda", volume=1)
+    assert sim.run(book.path) == lost
+    submit(2, "reconcile", second)
+    submit(2, "protect", second, stop=105, target=95)
+    halted = sim.run(book.path, dict(request(9, "halt"), scope=lost["scope"]))
+    with pytest.raises(sim.SimulationError, match="escopo"):
+        sim.run(book.path, request(10, "resume"))
+    assert sim.run(book.path) == halted
+    state = sim.run(book.path, dict(request(10, "mark", price=94), scope=halted["scope"]))
+    assert [e["trigger"] for e in state["events"][-2:]] == ["stop", "alvo"]
+    assert [e["command"]["scope"] for e in state["events"][-2:]] == [
+        p["scope"] for p in state["portfolios"]]
+    assert state["exposure"] == 0 and state["daily_loss"] == 8
+    assert state["balance"] == 10000 and state["remaining"] == 52

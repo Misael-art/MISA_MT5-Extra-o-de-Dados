@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Duas carteiras fictícias.** Em Operar, escolha a carteira da simulação. As intenções, reservas e comandos coletivos são separados. A conta compartilha capital, limite diário, cotação, bloqueio de entradas e estado de conciliação. Acompanhe o risco por carteira no dossiê. Cenário com posições independentes, sem terminal ou habilitação operacional.
+
 **F0 · Preços e negócios de SIM.** Na boleta, em Performance, no Calendário e no dossiê, selecione os eventos de preço pelo número no diário. O horário da execução vem do recibo mesmo se a conferência for posterior. Nenhum ponto pode nascer de uma intenção ainda incerta.
 
 **F0 · Diário por intenção.** No dossiê da simulação escolha uma intenção para filtrar o diário e ver os pedidos de origem. A exportação JSON confere a revisão inteira com o serviço antes de baixar, mesmo quando o diário avançou em outra aba.
