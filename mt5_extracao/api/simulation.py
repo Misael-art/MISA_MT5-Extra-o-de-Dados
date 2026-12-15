@@ -19,12 +19,13 @@ from mt5_extracao.collector import projection
 SCOPE = "sim-v1/isolada/QA/11/carteira-1/SIM"
 PORTFOLIOS = (SCOPE, "sim-v1/isolada/QA/11/carteira-2/SIM")
 ACCOUNT = "sim-v1/isolada/QA/11/conjunto/SIM"
-ACCOUNT_ACTIONS = {"halt", "resume", "mark"}
+ACCOUNT_ACTIONS = {"block_delivery", "halt", "resume", "mark"}
 CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "block_delivery": {"blocked_id"},
     "wallet_limit": {"limit"},
     "protect": {"stop", "target"}, "lose_exit_ack": {"volume", "price"},
     "cancel_scope": set(), "exit_scope": set(),
@@ -34,7 +35,7 @@ FIELDS = {
 }
 PENDING = {"GRAVADA", "ACEITA", "PARCIAL"}
 GROUP = {"cancel_scope", "exit_scope"}
-CONTROL = {"wallet_limit", "halt", "resume", "mark"} | GROUP
+CONTROL = {"wallet_limit"} | ACCOUNT_ACTIONS | GROUP
 
 
 class SimulationError(ValueError):
@@ -55,7 +56,9 @@ def _validate(data):
     scopes = (SCOPE, ACCOUNT) if action in ACCOUNT_ACTIONS else PORTFOLIOS
     if set(data) != required or data["scope"] not in scopes or type(data["expected_seq"]) is not int:
         raise SimulationError("Escopo ou campos inválidos. Use apenas a carteira simulada.", 400)
-    for key in ("request_id", "intent_id"):
+    if action == "block_delivery" and data["blocked_id"] == data["request_id"]:
+        raise SimulationError("Informe o identificador do pedido anterior.", 400)
+    for key in ("request_id", "intent_id", "blocked_id"):
         if key in data:
             try:
                 value = uuid.UUID(str(data[key]))
@@ -111,7 +114,8 @@ def _wallet_balance(items, deals, day, scope, limit):
 
 def _transition(db, data, items, deals, halted, seq, now, mark_event, limits):
     action = data["action"]
-    if action == "halt":
+    # O estado de bloqueio é reconhecido também pela versão anterior.
+    if action in ("block_delivery", "halt"):
         return "BLOQUEADA", None, None
     uncertain = next((i for i in items.values() if i["state"] == "INCERTA"), None)
     if uncertain and (action != "reconcile" or uncertain["intent_id"] != data.get("intent_id")):
@@ -507,6 +511,15 @@ def run(config_path, command=None, *, cut=None):
                 if previous["command"] != command:
                     raise SimulationError("Identificador reutilizado com dados diferentes.")
                 return _result(events)
+            # A decisão e a chegada tardia concorrem pelo mesmo BEGIN IMMEDIATE.
+            # Um bloqueio não pode apagar ou mudar um pedido já confirmado.
+            blocked = {e["command"]["blocked_id"] for e in events if e["command"]["action"] == "block_delivery"}
+            if request_id in blocked:
+                raise SimulationError("Pedido com entrega bloqueada. Consulte o diário.")
+            if command["action"] == "block_delivery":
+                uid = command["blocked_id"]
+                if uid in blocked or any(e["command"]["request_id"] == uid for e in events):
+                    raise SimulationError("Pedido já registrado. Releia o diário.")
             if command["expected_seq"] != len(events):
                 raise SimulationError("A simulação mudou. Releia o diário antes de confirmar.")
             now = time.time_ns() // 1_000_000

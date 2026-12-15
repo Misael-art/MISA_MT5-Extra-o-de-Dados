@@ -5,10 +5,11 @@ import * as ws from "../ws.js";
 import { api, clear, confirmDialog, errorBox, fmt, h, metric, table } from "../core.js";
 
 const endpoint = "/api/simulation";
+const pendingKey = "mt5p.sim.pending.v1";
 const walletScope = id => "sim-v1/isolada/QA/11/carteira-" + id + "/SIM";
 const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
-const eventScope = e => ["halt", "resume", "mark"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
+const eventScope = e => ["halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
   LIMITE_DEFINIDO: "Limite atualizado",
   PENDENCIAS_CANCELADAS: "Pendências canceladas", POSICOES_ENCERRADAS: "Posições encerradas",
@@ -28,7 +29,7 @@ function allocations(data) {
       col("Realizado", p => fmt.signed(p.realized)), col("Flutuante", p => fmt.signed(p.floating))], data.portfolios)];
 }
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
-const actions = { wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
+const actions = { block_delivery: "Bloqueio da entrega", wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
   mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_exit_ack: "Saída sem confirmação", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
@@ -45,7 +46,7 @@ function trace(data, ids) {
     col("Negócio", e => e.deal?.ticket), col("Posição", e => e.intent?.filled ? e.intent.position_id : null),
     col("Volume", e => e.deal?.volume ?? e.command.volume), col("Preço", e => e.deal?.price ?? e.command.price),
     col("Bruto", e => e.deal?.profit), col("Comissão", e => e.deal?.commission),
-    col("Pedido", e => e.command.request_id), col("Pedido de origem", e => e.parent_request)],
+    col("Pedido", e => e.command.request_id), col("Pedido de origem", e => e.parent_request ?? e.command.blocked_id)],
     data.events.filter(e => !ids || ids.includes(e.intent?.position_id)).reverse(),
     { empty: "Nenhum evento simulado.", maxHeight: "340px" });
 }
@@ -175,6 +176,7 @@ export function simulationPanel(root, interactive = false) {
   let revision = -1;
   let generation = 0;
   let pending = false;
+  const proof = h("div", { role: "status", class: "hint", style: "overflow-wrap:anywhere" });
   const content = h("div", { class: "simulation-content" });
   const status = h("p", { role: "status" });
   const reload = h("button", { onclick: () => {
@@ -188,7 +190,33 @@ export function simulationPanel(root, interactive = false) {
   } }, "Reler diário");
   clear(root, h("div", { class: "toolbar" }, h("strong", {}, "SIMULAÇÃO · conta 11 · servidor QA · capital compartilhado · SIM"), reload),
     h("p", { class: "hint" }, "Cenário sintético local, sem conexão com a conta da barra superior. Valores em unidades fictícias. Todo o histórico em UTC."),
-    status, content);
+    status, proof, content);
+
+  // A aba guarda somente o identificador. Nunca serializa o comando para reenvio.
+  function delivery(data, sent) {
+    if (!interactive) return true;
+    const id = sessionStorage.getItem(pendingKey);
+    if (!id) return true;
+    const receipt = data.events.find(e => e.command.request_id === id || e.command.blocked_id === id);
+    if (receipt) {
+      sessionStorage.removeItem(pendingKey);
+      if (receipt.command.blocked_id === id) clear(proof, "Entrega bloqueada · pedido " + id);
+      else if (sent?.request_id !== id) {
+        clear(proof, `Pedido localizado no diário · ${id} · revisão ${receipt.seq} · ${stateLabel[receipt.state] ?? receipt.state}`);
+      }
+      return true;
+    }
+    const block = h("button", { onclick: async () => {
+      const acknowledged = await confirmDialog(`Impedir a chegada tardia do pedido ${id} na conta simulada 11, QA, revisão ${data.seq}? Também bloqueia novas entradas nas duas carteiras. Não cancela ordens já registradas nem encerra posições.`);
+      if (!acknowledged || disposed || !connected || busy || !block.isConnected ||
+          revision !== data.seq || sessionStorage.getItem(pendingKey) !== id) return;
+      load({ action: "block_delivery", scope: data.scope, expected_seq: revision,
+        request_id: crypto.randomUUID(), blocked_id: id });
+    } }, "Bloquear a entrega pendente");
+    clear(proof, `Entrega sem confirmação · pedido ${id}. Releia o diário. A ausência de recibo não autoriza repetir a ação.`);
+    clear(content, block, h("p", {}, `Última revisão confirmada ${data.seq} · reservado ${data.reserved} · exposição ${data.exposure}`));
+    return false;
+  }
 
   async function load(command) {
     if (disposed || !connected) return;
@@ -202,10 +230,20 @@ export function simulationPanel(root, interactive = false) {
     content.inert = true;
     clear(status, "Consultando diário…");
     try {
+      if (command && command.action !== "block_delivery") {
+        if (sessionStorage.getItem(pendingKey)) throw new Error("Confira a entrega anterior.");
+        sessionStorage.setItem(pendingKey, command.request_id);
+        clear(proof);
+      }
       const data = await api(endpoint, command ? { method: "POST", body: command } : {});
       if (disposed || current !== generation) return;
       revision = data.seq;
       chart?.dispose();
+      chart = null;
+      if (!delivery(data, command)) {
+        clear(status, "Ações suspensas até a conferência da entrega.");
+        return;
+      }
       chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
       draw(data);
       chart?.draw();
@@ -217,6 +255,15 @@ export function simulationPanel(root, interactive = false) {
       chart?.dispose();
       chart = null;
       clear(content);
+      if (command) {
+        if ([400, 409, 422].includes(error.status) && command.action !== "block_delivery") {
+          // Recusa explícita do serviço para este comando. Não houve aceite.
+          if (sessionStorage.getItem(pendingKey) === command.request_id) sessionStorage.removeItem(pendingKey);
+        } else {
+          // Uma resposta perdida permite apenas consultar a prova. Não repetir o POST.
+          pending = true;
+        }
+      }
       clear(status, errorBox(error), "Releia o diário para verificar o resultado. Nenhuma ação será repetida automaticamente.");
     } finally {
       busy = false;
@@ -252,7 +299,7 @@ export function simulationPanel(root, interactive = false) {
     const exitPending = data.intents.some(i => i.state === "INCERTA" && i.exit_price != null);
     function act(action, intent, params = {}) {
       if (disposed || busy || !connected || data.seq !== revision || wallet !== selectedWallet) return;
-      const scope = ["halt", "resume", "mark"].includes(action) ? data.scope : walletScope(wallet);
+      const scope = ["halt", "resume", "mark", "block_delivery"].includes(action) ? data.scope : walletScope(wallet);
       load({ scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
         action, ...(intent ? { intent_id: intent } : {}), ...params });
     }

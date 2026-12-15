@@ -855,3 +855,51 @@ def test_simulated_settlements_explain_two_dates_and_follow_ticket_to_receipt(ch
     assert "Recibo verificado" in selected
     page.js("""document.querySelector('%s').scrollIntoView({block:'center',behavior:'instant'})""" % region)
     page.capture("movimentos")
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_simulation_lost_post_response_requires_proof_in_same_tab_after_reload(chrome_plus, committed):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.text("Comissão de ida e volta")
+    page.js("""(() => {
+      const fetchOriginal = window.fetch;
+      window.fetch = async (url, options) => {
+        if (url !== "/api/simulation" || options?.method !== "POST") return fetchOriginal(url, options);
+        window.fetch = fetchOriginal;
+        window.sent = JSON.parse(options.body);
+        if (%s) await fetchOriginal(url, options);
+        throw new TypeError("Resposta suprimida no teste");
+      };
+    })()""" % json.dumps(committed))
+    page.click("Reservar na simulação")
+    sent = wait_for("pedido local", lambda: page.js("window.sent"))
+    if committed:
+        page.text("Pedido localizado no diário")
+        page.text("reservado 12 · exposição 0")
+    else:
+        page.text("Entrega sem confirmação")
+        assert not page.js("document.body.innerText.includes('Reservar na simulação')")
+    assert sent["request_id"] in page.js("document.body.innerText")
+    before = page.js("performance.timeOrigin")
+    page.call("Page.reload", ignoreCache=True)
+    wait_for("nova página", lambda: page.js("performance.timeOrigin") != before)
+    page.click("Boleta de simulação")
+    if committed:
+        page.text("reservado 12 · exposição 0")
+        state = simulation.run(ctx.config_path)
+        assert state["seq"] == 1 and state["events"][0]["command"] == sent
+    else:
+        page.text("Entrega sem confirmação")
+        page.click("Bloquear a entrega pendente")
+        page.text("Impedir a chegada tardia")
+        page.click("Confirmar")
+        page.text("Entrega bloqueada")
+        page.text("Entradas bloqueadas")
+        state = simulation.run(ctx.config_path)
+        assert state["halted"] and state["seq"] == 1 and not state["intents"]
+        assert state["events"][0]["command"]["blocked_id"] == sent["request_id"]
+        with pytest.raises(simulation.SimulationError, match="entrega bloqueada"):
+            simulation.run(ctx.config_path, sent)
+        page.capture("entrega-bloqueada")

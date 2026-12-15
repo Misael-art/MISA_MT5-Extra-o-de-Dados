@@ -815,3 +815,46 @@ def test_simulated_cash_days_group_two_wallets_by_ticket_and_admit_one_lost_rece
     assert state["cash_days"] == [dict(date=sim.projection.server_date(book.ms // 1000), gross=3,
                                        commissions=-4, cash=-1, closed=-1, loss=4,
                                        tickets=[1, 2, 3, 4], balance=9999)]
+
+
+def test_block_delayed_simulated_delivery_is_positive_proof_and_not_a_retry(book):
+    cmd = request(0, "reserve", book.uid, volume=1, side="compra")
+    stop = request(0, "block_delivery", blocked_id=cmd["request_id"])
+    blocked = sim.run(book.path, stop)
+    assert blocked["halted"] and blocked["reserved"] == 0 and not blocked["intents"]
+    assert blocked["events"][0]["state"] == "BLOQUEADA"
+    assert blocked["events"][0]["command"] == stop
+    assert sim.run(book.path, stop) == blocked
+    assert sim.run(book.path) == blocked
+    book.step("resume")
+    for seq in (0, 2):
+        with pytest.raises(sim.SimulationError, match="entrega bloqueada"):
+            sim.run(book.path, dict(cmd, expected_seq=seq))
+    assert sim.run(book.path)["seq"] == 2
+
+
+def test_simulated_delayed_and_block_delivery_cannot_both_win(book):
+    pending = request(0, "reserve", book.uid, volume=1, side="venda")
+    barrier = request(0, "block_delivery", blocked_id=pending["request_id"])
+    ready = threading.Barrier(2)
+
+    def perform(command):
+        ready.wait()
+        try:
+            return sim.run(book.path, command)["seq"]
+        except sim.SimulationError as exc:
+            assert exc.status == 409
+            return 0
+
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(perform, (pending, barrier)))
+    assert sorted(answers) == [0, 1]
+    state = sim.run(book.path)
+    assert state["seq"] == 1
+    if answers[0]:
+        assert state["reserved"] == 12 and not state["halted"]
+        with pytest.raises(sim.SimulationError, match="já registrado"):
+            sim.run(book.path, dict(barrier, expected_seq=1))
+    else:
+        assert state["halted"] and state["reserved"] == 0
+    assert sim.run(book.path) == state
