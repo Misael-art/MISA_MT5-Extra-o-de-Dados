@@ -554,9 +554,9 @@ def test_population_details_stay_collapsed_refresh_and_hide_for_synthetic_relati
     from mt5_extracao.ui.laboratory import RELATIONS_TAB
     from tests.test_trade_context import book
 
-    panel.view = book()
-    panel._drawn.add("Visão geral")  # Este teste exercita o contexto, sem fornecer features de gráficos.
-    original = panel.view.copy(deep=True)
+    original = book()
+    clock = original.entry_time.fillna(original.exit_time)
+    panel.view = original.assign(time_bucket=clock.dt.strftime("%H:%M"), day_of_week=clock.dt.dayofweek)
     panel._show_kpis()
     panel.ui.root.update()
     assert panel.population_context == context.population(panel.view)
@@ -579,7 +579,6 @@ def test_population_details_stay_collapsed_refresh_and_hide_for_synthetic_relati
     panel.render_visible()
     assert not panel.context_details.winfo_manager()
     panel.tabs.select(panel.tab_frames["Visão geral"])
-    panel._drawn.add("Visão geral")
     panel.render_visible()
     assert panel.context_details.winfo_manager()
     panel.view = pd.DataFrame()

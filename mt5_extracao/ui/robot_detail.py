@@ -6,6 +6,8 @@ from tkinter import ttk
 
 from mt5_extracao import study, timeframes
 from mt5_extracao.ui.components import ScrollableContent
+from mt5_extracao.ui.super_atr_signals import SuperAtrSignalsPanel
+from mt5_extracao.robots.super_atr_signals import ROBOT_KEY
 from mt5_extracao.ui.visual_tokens import SPACING
 from mt5_extracao.robots import backtest, catalog, risk
 from mt5_extracao.ui.theme import Tooltip, card, fmt_int, fmt_num, scrolled_tree
@@ -270,6 +272,7 @@ class RobotDetail:
             "<Configure>", lambda event: self.battery_text.configure(wraplength=max(1, event.width - 4)), add="+")
         self.live_text = ttk.Label(live, text="", style="Surface.TLabel", wraplength=400, justify=tk.LEFT)
         self.live_text.pack(anchor="w")
+        self.live_signals = SuperAtrSignalsPanel(live, ui)
 
         self._wrapped = (self.title, self.subtitle, self.description, self.notes, self.risk_reasons,
                          self.tests_text, self.run_status, self.live_text,
@@ -330,6 +333,7 @@ class RobotDetail:
         if robot is None:
             self.title.config(text="Robôs")
             self.subtitle.config(text="Clique em um card para ver os detalhes.")
+            self.live_signals.show(False)
             self.tabs.pack_forget()
             return
         self.tabs.pack(fill=tk.BOTH, expand=True)
@@ -349,7 +353,11 @@ class RobotDetail:
         self.files_label.config(text=f"{count} arquivo(s): fonte, includes e presets" if count > 1 else "")
         self._show_tests()
         self.battery_text.config(text=battery_text(robot))
-        self.live_text.config(text=LIVE_TEXT_PYTHON if robot.kind == catalog.PYTHON else LIVE_TEXT_MQL5)
+        has_signals = robot.key == ROBOT_KEY
+        self.live_signals.show(has_signals)
+        self.live_text.config(text=("Barras M1 do terminal. O cruzamento contrário indica saída e nova entrada. "
+                                    "A posição mostrada é a do sinal.") if has_signals else
+                              LIVE_TEXT_PYTHON if robot.kind == catalog.PYTHON else LIVE_TEXT_MQL5)
 
     def _show_values(self):
         """Parâmetros agrupados, com os valores do código ou do preset escolhido, e o risco correspondente."""
@@ -426,15 +434,19 @@ class RobotDetail:
     def _symbol_changed(self):
         """TFs locais crescentes; preserva a seleção, inclusive quando seu alias muda."""
         available = [item["timeframe"] for item in self.ui.symbol_series.get(self.symbol_var.get(), [])]
+        source_tf = self.robot.backtest_source_timeframe if self.robot else None
+        if source_tf:
+            available = [timeframes.parse(tf).label for tf in self.robot.timeframes] if any(
+                timeframes.parse(label) is timeframes.parse(source_tf) for label in available) else []
         current_label = self.timeframe_var.get()
         if current_label in available:
             available = [current_label] + available
         labels = timeframes.ordered_unique(available)
         from mt5_extracao.robots.backtest_scope import ALL
-        self.timeframe_combo.configure(values=labels + [ALL] if labels else [])
-        if not current_label and labels:
+        self.timeframe_combo.configure(values=labels + [ALL] if labels and not source_tf else labels)
+        if not current_label and labels and not source_tf:
             self.timeframe_var.set(ALL)
-        if self.timeframe_var.get() == ALL and labels:
+        if self.timeframe_var.get() == ALL and labels and not source_tf:
             return
         if self.timeframe_var.get() not in labels:
             current = timeframes.parse(self.timeframe_var.get())
@@ -442,7 +454,8 @@ class RobotDetail:
                                and timeframes.parse(label) == current), None)
             wanted = set(self.robot.timeframes) if self.robot else set()
             preferred = [label for label in labels if getattr(timeframes.parse(label), "name", "") in wanted]
-            self.timeframe_var.set(equivalent or (preferred or labels or [""])[-1])
+            default_tf = timeframes.Timeframe.M15.label if source_tf and timeframes.Timeframe.M15.label in labels else None
+            self.timeframe_var.set(equivalent or default_tf or (preferred or labels or [""])[-1])
 
     def run_backtest(self):
         robot, symbol, timeframe = self.robot, self.symbol_var.get(), self.timeframe_var.get()
@@ -459,7 +472,8 @@ class RobotDetail:
             return self.ui.robots_panel.controls.open_scope(robot, symbol=symbol, start=start, end=end,
                 is_current=lambda: bool(self.robot and self.robot.key == robot.key)
                 and self.symbol_var.get() == symbol and self.timeframe_var.get() == ALL and self.period_var.get() == period)
-        item = next((i for i in self.ui.symbol_series.get(symbol, []) if i["timeframe"] == timeframe), None)
+        source_tf = timeframes.parse_local(robot.backtest_source_timeframe or timeframe)
+        item = next((i for i in self.ui.symbol_series.get(symbol, []) if timeframes.parse_local(i["timeframe"]) == source_tf), None)
         days = dict(study.PERIODS).get(self.period_var.get())
         start = study.period_start(item["end"], days) if item else None
         db, config = self.ui.app.db_manager, getattr(self.ui.app, "config", None)

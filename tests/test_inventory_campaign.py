@@ -279,7 +279,7 @@ def test_matrix_does_not_rerun_a_reused_series_or_skip_another_asset_of_the_same
     assert campaign_matrix.run(db, config, matrix_id, [robot], lambda: None, offline=True) == {}
 
 
-def test_backtest_starts_from_the_asset_or_expert_cell_with_the_timeframes_to_choose():
+def test_backtest_starts_from_the_asset_or_expert_cell_with_the_timeframes_to_choose(monkeypatch):
     import tkinter as tk
     from mt5_extracao.ui.inventory import InventoryPanel
     from mt5_extracao.ui.theme import Theme
@@ -289,6 +289,9 @@ def test_backtest_starts_from_the_asset_or_expert_cell_with_the_timeframes_to_ch
     except tk.TclError as error:
         pytest.skip(str(error))
     try:
+        # O menu nativo do Windows aguarda interação antes de devolver o controle ao teste.
+        posted = []
+        monkeypatch.setattr(tk.Menu, "tk_popup", lambda menu, x, y: posted.append((menu, x, y)))
         expert = catalog.Robot("mql5:alfa", catalog.MQL5, "Alfa")
         panel = catalog.Robot(catalog.MANUAL_PANEL, catalog.MQL5, "Painel")
         ran = []
@@ -306,13 +309,12 @@ def test_backtest_starts_from_the_asset_or_expert_cell_with_the_timeframes_to_ch
         assert inventory._expert_at(expert.key) == (expert.key, None)
         assert inventory._expert_at(expert.key + "/M12") == (expert.key, "M12")
         assert inventory._expert_at(asset_table.COL_SYMBOL) == (None, None)
-        menu = inventory._cell_menu("EURUSD", expert.key, "M12")
+        menu = inventory._cell_menu("EURUSD", expert.key, "M12", 35, 70)
         labels = [menu.entrycget(index, "label") for index in range(menu.index("end") + 1)
                   if menu.type(index) == "command"]
-        menu.unpost()
+        assert posted == [(menu, 35, 70)]
         assert labels[:2] == ["Backtest de Alfa em EURUSD M12…", "Backtest de EURUSD…"]
         manual = inventory._cell_menu("EURUSD", panel.key)
-        manual.unpost()
         assert manual.entrycget(0, "state") == "disabled"
         # Timeframe que não está gravado (M3, montado do M1): entra como adicional e é derivado na hora.
         derived = inventory.backtest_from("EURUSD", expert.key, "M3")
@@ -320,7 +322,8 @@ def test_backtest_starts_from_the_asset_or_expert_cell_with_the_timeframes_to_ch
         assert derived.scoped_series() == [dict(symbol="EURUSD", timeframe="M3", aggregate_from="M1")]
         derived.window.destroy()
         # Do Expert na coluna M12: o Expert vem marcado e só o M12 entre os timeframes do ativo.
-        dialog = inventory.backtest_from("EURUSD", expert.key, "M12")
+        menu.invoke(0)
+        dialog = inventory.dialog
         assert dialog.chosen() == [expert] and sorted(dialog.timeframe_vars) == ["H1", "M1", "M12"]
         assert [item["timeframe"] for item in dialog.scoped_series()] == ["M12"]
         dialog.timeframe_vars["H1"].set(True)
@@ -329,7 +332,8 @@ def test_backtest_starts_from_the_asset_or_expert_cell_with_the_timeframes_to_ch
         scope, chosen, _ = ran[-1]
         assert chosen == [expert] and sorted(item["timeframe"] for item in scope) == ["H1", "M12"]
         # Do ativo: nenhum Expert marcado e todos os timeframes gravados.
-        dialog = inventory.backtest_from("EURUSD")
+        menu.invoke(1)
+        dialog = inventory.dialog
         assert dialog.chosen() == [] and len(dialog.scoped_series()) == 3
         dialog.window.destroy()
     finally:

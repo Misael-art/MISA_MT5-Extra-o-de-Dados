@@ -8,7 +8,7 @@ from tkinter import messagebox, simpledialog, ttk
 from mt5_extracao import asset_table, timeframes
 from mt5_extracao.asset_table import COL_FAVORITE, COL_SELECTED, COLUMNS
 from mt5_extracao.robots import budget, campaign, catalog, runner
-from mt5_extracao.ui.components import configure_result_tags, FilterBar
+from mt5_extracao.ui.components import FilterBar, ScrollableContent, configure_result_tags
 from mt5_extracao.ui.backtest_dialog import BacktestDialog
 from mt5_extracao.ui.campaign import CampaignPreview, RUNNABLE
 from mt5_extracao.ui.journey import AssetJourney
@@ -19,9 +19,10 @@ log = logging.getLogger(__name__)
 
 EXPORT_FORMATS = (("CSV", "csv"), ("Excel", "excel"), ("Parquet", "parquet"), ("DuckDB", "duckdb"))
 TICKS = "Ticks gravados"
-BASE_COLUMNS = (*COLUMNS[:2], TICKS, *COLUMNS[2:])
-WIDTHS = (34, 95, 104, 88, 115, 170, 78, 165, 70)
-ANCHORS = ("center", "w", "e", "e", "e", "w", "w", "w", "center")
+BASE_COLUMNS = (*COLUMNS[:2], COL_SELECTED, TICKS, *COLUMNS[2:-1])
+WIDTHS = (34, 95, 70, 104, 88, 115, 170, 78, 165)
+ANCHORS = ("center", "w", "center", "e", "e", "e", "w", "w", "w")
+JOURNEY_PAD = 10
 
 
 class InventoryPanel:
@@ -40,10 +41,16 @@ class InventoryPanel:
 
         body = card(self.frame, "Minha base de dados", "séries gravadas · confira qualidade e cobertura antes do estudo")
         body.master.pack(fill=tk.BOTH, expand=True)
-        self.journey = AssetJourney(body, self)
-        self.journey.frame.pack(fill=tk.X, pady=(0, 10))
-        self.summary = ttk.Label(body, text="Lendo a base...", style="Muted.TLabel")
-        self.summary.pack(anchor="w", pady=(0, 8))
+        self.journey_view = ScrollableContent(body, ui.theme)
+        # A altura mínima da barra nativa do Windows não pode ampliar o bloco
+        # depois que a tabela já reservou o espaço das linhas acessíveis.
+        self.journey_view.grid_propagate(False)
+        self.journey_view.configure(height=1)
+        self.journey_view.pack(fill=tk.X, pady=(0, JOURNEY_PAD))
+        self.journey = AssetJourney(self.journey_view.content, self)
+        self.journey.frame.pack(fill=tk.X)
+        self.summary = ttk.Label(self.journey_view.content, text="Lendo a base...", style="Muted.TLabel")
+        self.summary.pack(anchor="w", pady=(0, 8), before=self.journey.frame)
         Tooltip(self.summary, "Ticks gravados: registros da extração de ticks. "
                               "Volume: média diária dos últimos 30 dias de dados da base (volume real quando a "
                               "corretora informa, senão o de ticks). Robô Lucrativo: maior retorno entre os robôs "
@@ -51,8 +58,8 @@ class InventoryPanel:
                               "Status da Base: pela data da última barra gravada; não certifica integridade ou cobertura. "
                               "Selecione uma série e use Analisar > Qualidade dos dados.", ui.theme)
 
-        quick = FilterBar(body, padding=6)
-        quick.pack(fill=tk.X, pady=(0, 8))
+        quick = FilterBar(self.journey_view.content, padding=6)
+        quick.pack(fill=tk.X, pady=(0, 8), before=self.summary)
         ttk.Button(quick, text=ui.theme.glyphs("☑ Selecionar Todos"), command=self.check_all).pack(side=tk.LEFT)
         ttk.Button(quick, text=ui.theme.glyphs("☐ Deselecionar Todos"), command=self.uncheck_all).pack(
             side=tk.LEFT, padx=(8, 0))
@@ -67,8 +74,8 @@ class InventoryPanel:
         experts["menu"] = self.expert_menu
         experts.pack(side=tk.RIGHT, padx=(0, 8))
 
-        actions = FilterBar(body, padding=6)
-        actions.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0))
+        actions = FilterBar(self.journey_view.content, padding=6)
+        actions.pack(fill=tk.X, pady=(0, 8), before=self.summary)
         self.backtest_button = ttk.Button(actions, text="Iniciar Backtest", style="Accent.TButton",
                                           command=self.start_backtest)
         self.backtest_button.pack(side=tk.LEFT)
@@ -110,9 +117,9 @@ class InventoryPanel:
         self.progress_label.pack(anchor="w")
 
         self.result_legend = ttk.Label(
-            body, text="Retorno histórico: azul suave = positivo · discreto = negativo · 0,0% = zero · N/A = indisponível. Não indica aprovação.",
+            self.journey_view.content, text="Retorno histórico: azul suave = positivo · discreto = negativo · 0,0% = zero · N/A = indisponível. Não indica aprovação.",
             style="Muted.TLabel", wraplength=1000)
-        self.result_legend.pack(fill=tk.X, pady=(0, 8))
+        self.result_legend.pack(fill=tk.X, pady=(0, 8), before=self.journey.frame)
         self.result_legend.bind("<Configure>", lambda event: self.result_legend.configure(wraplength=max(180, event.width)))
         self.tree_frame, self.tree = scrolled_tree(body, BASE_COLUMNS, WIDTHS, ANCHORS, height=14, xscroll=True)
         self.tree.column(COL_FAVORITE, stretch=False)
@@ -127,7 +134,71 @@ class InventoryPanel:
         self.tree.bind("<Double-Button-1>", self._double_clicked)
         self.tree.bind("<space>", lambda e: self.toggle_checked(self.tree.selection()))
         self.tree.bind("<<TreeviewSelect>>", self._choose_series)
+        # As duas barras podem ser maiores que toda a área útil a 144 dpi.
+        # Mantém os controles no início do painel rolável e o progresso fixo.
+        self._fixed_blocks = ((self.progress_frame, 10),)
+        self._bars = (quick, actions)
+        self._columns = {}
+        for bar in self._bars:
+            for child in bar.pack_slaves():
+                child.bind("<FocusIn>", self._reveal_control, add="+")
+            bar.bind("<Configure>", self._fit_journey, add="+")
+        body.bind("<Configure>", self._fit_journey, add="+")
+        body.bind("<Map>", self._fit_journey, add="+")
+        self.journey_view.content.bind("<Configure>", self._fit_journey, add="+")
+        for block, _padding in self._fixed_blocks:
+            block.bind("<Configure>", self._fit_journey, add="+")
         self._update_buttons()
+
+    def _reveal_control(self, event):
+        view = self.journey_view
+        canvas = view.canvas
+        top = event.widget.winfo_rooty() - view.content.winfo_rooty()
+        bottom = top + event.widget.winfo_height()
+        visible = max(1, canvas.winfo_height() - 2 * int(canvas.cget("highlightthickness")))
+        offset = canvas.canvasy(0)
+        if top < offset or bottom > offset + visible:
+            canvas.yview_moveto(max(0, top - 2) / max(1, view.content.winfo_height()))
+
+    def _layout_controls(self, bar):
+        width = bar.winfo_width() - 12
+        if width <= 0:
+            return
+        controls = bar.winfo_children()
+        widths = [child.winfo_reqwidth() + 8 for child in controls]
+        # A largura de cada coluna é a maior entre as linhas que a usam.
+        columns = len(controls)
+        while columns > 1 and sum(max(widths[i::columns]) for i in range(columns)) > width:
+            columns -= 1
+        if self._columns.get(bar) == columns:
+            return
+        self._columns[bar] = columns
+        for child in bar.pack_slaves():
+            child.pack_forget()
+        for index, child in enumerate(controls):
+            row, col = divmod(index, columns)
+            child.grid(row=row, column=col, sticky="w", padx=(0, 8), pady=2)
+
+    def _fit_journey(self, _event=None):
+        view = self.journey_view
+        available = view.master.winfo_height()
+        for bar in self._bars:
+            self._layout_controls(bar)
+        occupied = JOURNEY_PAD
+        occupied += sum(block.winfo_reqheight() + padding for block, padding in self._fixed_blocks
+                        if block.winfo_manager())
+        row_height = int(ttk.Style(self.tree).lookup(self.tree.cget("style") or "Treeview", "rowheight")
+                         or self.ui.theme.font.metrics("linespace"))
+        headings = max(row_height, self.tree_frame.winfo_reqheight() - row_height * int(self.tree.cget("height")))
+        # Preserva duas linhas se também couber um controle da jornada.
+        # Em janela compacta conserva pelo menos uma linha inteira clicável.
+        usable = available - occupied - headings
+        rows = 2 if usable >= 3 * row_height else 1
+        controls = sum(bar.winfo_reqheight() + 8 for bar in self._bars)
+        limit = max(1, min(controls + available // 3, usable - rows * row_height))
+        height = min(view.content.winfo_reqheight() + 2 * int(view.canvas.cget("highlightthickness")), limit)
+        if view.winfo_pixels(view.cget("height")) != height:
+            view.configure(height=height)
 
     # --- tabela -----------------------------------------------------------------------
 
@@ -605,6 +676,7 @@ class InventoryPanel:
         self.progress_label.config(text=f"Preparando {total} backtest(s)...")
         self.cancel_button.state(["!disabled"])
         self.progress_frame.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0), before=self.tree_frame)
+        self._fit_journey()
         ui.log(f"Bateria de backtests iniciada: {total} combinação(ões) a executar.")
         self.runner = executor
         ui.log(f"Checkpoint do lote: {self.runner.batch_id}." +
@@ -627,6 +699,7 @@ class InventoryPanel:
         ui, kind = self.ui, event["kind"]
         if kind == runner.FINISHED:
             self.progress_frame.pack_forget()
+            self._fit_journey()
             partial = bool(self.runner and (self.runner.budget.reason or self.runner.error))
             label = "Backtests interrompidos" if partial else "Backtests concluídos"
             text = f"{label}: {event['ok']} testado(s), {event['failed']} com falha"

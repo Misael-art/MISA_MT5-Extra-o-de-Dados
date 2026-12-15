@@ -513,16 +513,63 @@ def test_favorites_file_is_migrated_to_the_database(ui):
     assert ui.favorite_symbols == ["WDO$N"]
 
 
+def _show_inventory(ui, geometry="1280x800"):
+    panel = ui.inventory_panel
+    ui.root.geometry(geometry)
+    ui.root.deiconify()
+    ui.notebook.select(panel.frame)
+    ui.root.update_idletasks()
+    deadline = time.monotonic() + 5
+    while not (panel.tree.winfo_viewable() and panel.tree.winfo_width() > 1) and time.monotonic() < deadline:
+        ui.pump(0.05)
+    assert panel.tree.winfo_viewable() and panel.tree.winfo_width() > 1, {
+        "root": ui.root.winfo_geometry(),
+        "tab": panel.frame.winfo_geometry(),
+        "journey": panel.journey.frame.winfo_geometry(),
+        "tree": panel.tree.winfo_geometry(),
+        "tab_viewable": bool(panel.frame.winfo_viewable()),
+    }
+    return panel
+
+
+@pytest.mark.parametrize("geometry", ["1280x800", "1028x729", "980x630"])
+def test_inventory_keeps_selection_visible_with_a_tall_journey(ui, geometry):
+    _set_ui_scaling(ui, 144 / 72)
+    panel = ui.inventory_panel
+    deadline = time.monotonic() + 5
+    while panel.journey.state is None and time.monotonic() < deadline:
+        ui.pump(0.05)
+    assert panel.journey.state is not None
+    # Resultados do ativo, da carteira e do Tester podem ocupar várias linhas ao quebrar.
+    details = panel.journey.steps["results"]["text"]
+    details.configure(text="\n".join([
+        "Preset do ativo e carteira de campeões. Aguarde a conclusão dos testes para conferir a reserva."
+    ] * 24))
+    _show_inventory(ui, geometry)
+    item = next(iter(panel.rows))
+    panel.tree.see(item)
+    panel.tree.update_idletasks()
+    box = panel.tree.bbox(item, "Seleção")
+    assert box and box[2] > 0 and box[1] + box[3] <= panel.tree.winfo_height(), {
+        "cell": box, "tree": panel.tree.winfo_geometry(), "body": panel.tree_frame.master.winfo_geometry(),
+        "journey": panel.journey_view.winfo_geometry(), "blocks": [
+            block.winfo_geometry() for block, _ in panel._fixed_blocks if block.winfo_manager()]}
+    assert panel.tree.identify_region(box[0] + box[2] // 2, box[1] + box[3] // 2) == "cell"
+    assert _click(panel.tree, panel._clicked, item, "Seleção") == "break"
+    assert item in panel.checked
+    assert panel.journey_view.scrollbar.winfo_viewable()
+    panel.journey_view.canvas.yview_moveto(1)
+    assert panel.journey_view.canvas.yview()[0] > 0
+
+
 def test_backtest_button_follows_the_checked_rows_and_runs_in_background(ui):
     """T7.2: botão desabilitado sem marcação; diálogo de robôs; bateria em segundo plano atualiza a coluna."""
     from mt5_extracao.ui.backtest_dialog import BacktestDialog
-    panel = ui.inventory_panel
-    ui.notebook.select(panel.frame)
-    ui.pump(0.3)
+    panel = _show_inventory(ui)
     iid = next(iter(panel.rows))
     assert panel.backtest_button.cget("text") == "Iniciar Backtest" and panel.backtest_button.instate(["disabled"])
     assert _click(panel.tree, panel._clicked, iid, "Seleção") == "break"
-    assert panel.backtest_button.cget("text") == "Iniciar Backtest (1 selecionado)"
+    assert panel.backtest_button.cget("text") == "Iniciar Backtest (1 ativo)"
     assert panel.backtest_button.instate(["!disabled"]) and panel.tree.set(iid, "Seleção") == "☑"
     assert panel.count_label.cget("text") == "1 ativo(s) selecionado(s)"
     panel.uncheck_all()
@@ -1255,10 +1302,8 @@ def test_inventory_attention_keeps_sort_selection_refresh_and_theme(ui):
     panel.show(ui.inventory)
     key = next(iter(panel.rows))
     assert panel.tree.item(key, "tags") == ("result.positive",)
-    ui.notebook.select(panel.frame)
-    ui.pump(0.2)
-    ui.root.focus_force()
-    panel.tree.focus_set()
+    _show_inventory(ui)
+    panel.tree.focus_force()
     end = time.monotonic() + 5
     while ui.root.focus_get() is not panel.tree and time.monotonic() < end:
         ui.pump(0.05)
@@ -1731,3 +1776,32 @@ def test_extraction_dialog_update_progress_cancel_and_result_are_coherent(ui, re
     assert ("cancelado(s)" in summary) == bool(result[2])
     assert str(buttons["Atualizar até agora"].cget("state")) == "normal"
     dialog.destroy()
+
+
+def test_inventory_preserves_one_full_row_in_windows_client_area(ui):
+    """Dimensões internas observadas no Windows a 144 dpi, independentes das decorações do desktop."""
+    from tkinter import ttk
+    _set_ui_scaling(ui, 144 / 72)
+    panel = _show_inventory(ui)
+    body = panel.tree_frame.master
+    style = ttk.Style(panel.tree)
+    style.configure(panel.tree.cget("style") or "Treeview", rowheight=54)
+    body.pack_forget()
+    body.place(x=0, y=0, width=892, height=228)
+    ui.root.update_idletasks()
+    item = next(iter(panel.rows))
+    panel.tree.see(item)
+    panel.tree.update_idletasks()
+    x, y, width, height = panel.tree.bbox(item, "Seleção")
+    assert height == 54 and y + height <= panel.tree.winfo_height()
+    assert panel.tree.identify_region(x + width // 2, y + height // 2) == "cell"
+    assert _click(panel.tree, panel._clicked, item, "Seleção") == "break"
+    assert item in panel.checked
+    panel.journey_view.canvas.yview_moveto(1)
+    ui.root.update_idletasks()
+    panel.backtest_button.focus_force()
+    ui.root.update()
+    top = panel.backtest_button.winfo_rooty()
+    assert body.winfo_rooty() <= top
+    assert top + panel.backtest_button.winfo_height() <= body.winfo_rooty() + body.winfo_height()
+    assert ui.root.winfo_containing(panel.backtest_button.winfo_rootx() + 8, top + 8) == panel.backtest_button

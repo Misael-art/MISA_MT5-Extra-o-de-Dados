@@ -1,5 +1,26 @@
 # Retomar MT5X em um host limpo
 
+## Extração · Diagnóstico Windows do PR #486
+
+No job 152153592061 de 9ae2008e23af restou uma falha, em 980×630.
+A célula começava em 43 px e terminava em 97 px numa árvore de 45 px.
+App deve repetir test_inventory_preserves_one_full_row_in_windows_client_area
+e os três tamanhos da jornada longa em Windows, Linux com tela e Windows
+físico. Preservar o atalho até o aceite da revisão. Conferir seleção,
+tema, foco do backtest e rolagem em 892×228 de área útil.
+
+A execução Windows de 2ccfbfc confirmou que os dois testes portados
+do PR #439 passaram. Em seguida, a suíte encontrou cinco falhas já
+observadas no PR #439. A conferência de modo estudo lê as fontes em
+UTF-8, o Laboratório desabilita a comparação após limpar o seletor de
+execução e o Inventário aguarda a tabela visível nos testes de
+geometria e teclado. O diálogo de backtests mantém o escopo selecionado
+quando não há períodos adicionais, inclusive quando chamado sem
+inventário complementar.
+
+A verificação em Linux exercita os cinco caminhos. O resultado
+Windows deste incremento depende do CI do SHA publicado.
+
 ## 07/12/2026 — Contexto causal por operação (LAB-MULTI-02)
 
 O Laboratório qualifica o candle completo anterior à entrada no timeframe

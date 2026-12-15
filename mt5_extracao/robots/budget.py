@@ -263,6 +263,11 @@ class Budget:
                 raise ValueError("Combinação repetida no lote; remova a duplicata antes de executar.")
             keys.add(key)
             entries.append(dict(key=key, robot=robot.key, symbol=symbol, timeframe=tf.name, kind=robot.kind))
+            source_tf = getattr(robot, "backtest_source_timeframe", None)
+            if robot.kind == catalog.PYTHON and source_tf:
+                entries[-1]["source_timeframe"] = source_tf
+                if tf.name not in robot.timeframes:
+                    entries[-1]["preparation_error"] = f"{robot.name} não suporta o timeframe {tf.name}."
             if execution is not None:
                 entries[-1]["execution"] = json.loads(_json(execution))
             elif private_native and robot.kind == catalog.MQL5:
@@ -356,9 +361,13 @@ class Budget:
                     if native_errors[robot.key]:
                         entry["preparation_error"] = native_errors[robot.key]
                         continue
+            if entry.get("preparation_error"):
+                continue
             if (entry["kind"] == catalog.PYTHON or private_native and native) and self.db is not None:
                 try:
-                    symbol, timeframe, base = entry["symbol"], entry["timeframe"], entry.get("aggregate_from")
+                    symbol = entry["symbol"]
+                    timeframe = entry.get("source_timeframe", entry["timeframe"])
+                    base = entry.get("aggregate_from") if "source_timeframe" not in entry else None
                     if symbol != source_asset:
                         source_manifests.clear()
                         source_asset = symbol
@@ -392,8 +401,7 @@ class Budget:
                                 source_manifests[symbol, timeframe] = snapshot
                         else:
                             snapshot = datasets.load(self.db, manifest_ids[entry["key"]])
-                            if (snapshot.manifest["symbol"] != entry["symbol"] or
-                                    snapshot.manifest["timeframe"] != entry["timeframe"] or
+                            if ((snapshot.manifest["symbol"], snapshot.manifest["timeframe"]) != source[:2] or
                                     any(value is not None and datasets.selection_time(value) != snapshot.manifest["selection"][name]
                                         for name, value in (("start", start), ("end", end)))):
                                 raise ValueError("Revisão congelada não corresponde à série/período do plano.")

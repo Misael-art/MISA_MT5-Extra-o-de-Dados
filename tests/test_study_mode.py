@@ -35,5 +35,5 @@ def test_normal_mode_is_unchanged(monkeypatch):
 
 def test_session_and_bridge_start_are_guarded():
     root = Path(mt5_tools.__file__).parents[1]
-    assert 'require_mt5("rodar uma sessão do MetaTrader 5")' in (root / "robots" / "sessions.py").read_text()
-    assert 'require_mt5("iniciar a ponte do MT5")' in (root / "bootstrap" / "bridge.py").read_text()
+    assert 'require_mt5("rodar uma sessão do MetaTrader 5")' in (root / "robots" / "sessions.py").read_text(encoding="utf-8")
+    assert 'require_mt5("iniciar a ponte do MT5")' in (root / "bootstrap" / "bridge.py").read_text(encoding="utf-8")

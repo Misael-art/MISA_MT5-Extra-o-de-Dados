@@ -1,5 +1,21 @@
 # Plano de trabalho detalhado
 
+**Extração · Inventário a 144 dpi.** Em 9ae2008e23af o Windows
+passou nos testes de seleção, atenção e janelas maiores. No caso
+980×630, o espaço de 892×228 ainda era consumido pelas barras fixas
+mesmo com a jornada reduzida a um pixel. Os controles agora compartilham
+a área rolável, quebram em linhas conforme a largura disponível e
+acompanham o foco. O progresso da bateria permanece fixo. Conferir uma
+linha inteira com clique real na região da célula e acesso ao backtest.
+A promoção continua pendente do resultado Windows.
+
+**Extração · Diagnóstico Windows.** A suíte de 2ccfbfc avançou após
+aprovar os testes de Inventário e presets do PR #439. As cinco falhas
+posteriores reproduzem o conjunto anterior. O incremento restaura
+a leitura UTF-8 do teste de modo estudo, o estado da comparação e o
+escopo do diálogo de backtests. Os testes de Inventário aguardam
+layout visível e exercitam foco e seleção reais.
+
 ## Acesso à aba Robôs com fonte ampliada
 
 O cenário de 900×620 com fonte ampliada mantém o acesso ao corpo da aba pelo

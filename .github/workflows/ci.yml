@@ -48,6 +48,11 @@ jobs:
           python -m pytest -v tests/test_ui_robot_context.py tests/test_ui_robot_viewport.py
           tests/test_offline_startup.py::test_main_entrypoint_analyzes_local_data_and_exits_without_sdk
           tests/test_preset_replay_cleanup.py::test_budget_expiry_cancels_session_and_releases_next_tester
+      - name: Inventário em janela compacta no Windows
+        if: runner.os == 'Windows'
+        run: >-
+          python -m pytest -v tests/test_ui_main_window.py
+          -k "inventory_keeps_selection_visible or backtest_button_follows or inventory_attention_keeps_sort"
       - name: pytest (com cobertura mínima de 60% no núcleo)
         run: >-
           python -m pytest -v

@@ -155,6 +155,8 @@ class BacktestDialog:
         if any(tf is None for tf in extra):
             raise ValueError("Informe timeframes válidos, como M70 ou H5, separados por vírgula.")
         if not self.all_timeframes.get():
+            if not extra:
+                return selected
             # Backtest a partir de um ativo: os timeframes marcados mais os adicionais, montados das séries gravadas.
             chosen = {timeframes.parse_local(item["timeframe"]) for item in selected}
             series = [item for item in resample.backtest_series(self.series, self.inventory, extra)

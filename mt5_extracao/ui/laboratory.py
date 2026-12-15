@@ -542,11 +542,11 @@ class LaboratoryPanel:
         if self._lab_job is not None:
             self._lab_job.set()
         self._clear_execution()
-        self.compare_button.state(["disabled"])
         self.indicators_button.state(["disabled"])
         self._run_labels = {}
         self.run_combo.configure(values=())
         self.run_var.set("")
+        self.compare_button.state(["disabled"])
         self._clear_kpis()
         self.context_details.pack_forget()
         self.population_context = None
