@@ -665,7 +665,8 @@ def test_portfolio_switch_preserves_confirmed_price_chart(chrome_plus):
         assert page.js(series) == count
 
 
-def test_simulation_socket_recovers_omitted_event_without_skipping_cursor(chrome_plus):
+@pytest.mark.parametrize("final", [False, True])
+def test_simulation_socket_recovers_omitted_event_without_skipping_cursor(chrome_plus, final):
     page, ctx = chrome_plus
     page.call("Page.addScriptToEvaluateOnNewDocument", source="""{
       window.sequences = [];
@@ -676,10 +677,12 @@ def test_simulation_socket_recovers_omitted_event_without_skipping_cursor(chrome
           if (type !== "message") return super.addEventListener(type, listener, ...options);
           return super.addEventListener(type, event => {
             const packet = JSON.parse(event.data);
-            if (packet.topic === "intents:simulacao" && packet.seq === 2 && !window.skipped) {
+            if (packet.topic === "intents:simulacao" && packet.seq === 2 && packet.type === "event" && !window.skipped) {
               window.skipped = true;
               return;
             }
+            // No cenário intermediário, a mensagem 3 deve revelar o salto por si só.
+            if (window.dropCheckpoint && packet.type === "checkpoint" && packet.seq === 2) return;
             listener(event);
           }, ...options);
         }
@@ -693,6 +696,8 @@ def test_simulation_socket_recovers_omitted_event_without_skipping_cursor(chrome
     }""")
     page.call("Page.reload", ignoreCache=True)
     wait_for("novo documento", lambda: page.js("window.skipped === false"))
+    if not final:
+        page.js("window.dropCheckpoint = true")
     page.click("Boleta de simulação")
     page.text("Comissão de ida e volta")
     page.js("""(() => {
@@ -709,6 +714,14 @@ def test_simulation_socket_recovers_omitted_event_without_skipping_cursor(chrome
     wait_for("primeiro evento", lambda: page.js("window.sequences.length === 1"))
     page.click("Cancelar saldo pendente")
     page.text("reservado 0 · exposição 0")
+    if final:
+        wait_for("perda provocada", lambda: page.js("window.skipped"))
+        wait_for("retomada sem um terceiro comando", lambda: page.js("window.sequences.includes(2)"))
+        assert page.js("window.sequences") == [1, 2]
+        assert page.js("window.resumed")
+        page.text("Revisão 2 · Carteira 1 · Saldo cancelado")
+        assert page.js("[...document.querySelectorAll('#main form button')].some(b => b.innerText.trim() === 'Reservar na simulação' && !b.disabled)")
+        return
     page.click("Bloquear entradas simuladas")
     wait_for("retomada ou salto", lambda: page.js("window.sequences.includes(3)"))
     assert page.js("window.sequences") == [1, 2, 3]

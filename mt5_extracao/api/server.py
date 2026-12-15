@@ -1962,7 +1962,13 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                             await websocket.send_json({"type": "event", "topic": name, "seq": item["seq"],
                                                        "class": topic.topic_class, "data": item, "gap": gap})
                             gap = False
-                        subscriptions[name] = (topic, params, None, now, last)
+                        # No canal de intenções, o campo de controle substitui o
+                        # digest usado pelos tópicos de estado. O cursor só avança
+                        # pelos recibos. Uma janela antiga não pede pontos de controle.
+                        if digest and not items and not gap and (not checked or now - checked >= 3):
+                            await websocket.send_json({"type": "checkpoint", "topic": name, "seq": last})
+                            checked = now
+                        subscriptions[name] = (topic, params, digest, checked, last)
                         continue
                     if now - checked < topic.interval_s:
                         continue
@@ -2023,7 +2029,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                     await websocket.send_json({"type": "error", "topic": name,
                                                "message": "Cursor de eventos inválido."})
                     continue
-            subscriptions[name] = (topic, params, None, 0.0, cursor)
+            report_cursor = topic.name == "intents" and message.get("checkpoint") is True
+            subscriptions[name] = (topic, params, True if report_cursor else None, 0.0, cursor)
 
     return app
 
