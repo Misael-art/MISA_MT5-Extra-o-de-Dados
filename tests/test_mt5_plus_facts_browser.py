@@ -533,3 +533,46 @@ def test_registry_unavailable_is_not_an_empty_installation_list(chrome_plus, mon
     assert not page.js("document.body.innerText.includes('Cadastro indisponível')")
     page.click("Cadastrar instância")
     page.text("NOVA INSTÂNCIA")
+
+
+def test_battery_report_is_not_permission_and_matches_selected_context(chrome_plus, monkeypatch):
+    import threading
+    from mt5_extracao.robots import battery
+    page, _ = chrome_plus
+    started = threading.Event()
+    resume = threading.Event()
+
+    def synthetic(db, config, robot, robots, preset, deep, symbol):
+        assert not deep
+        started.set()
+        assert resume.wait(8)
+        return battery.Report(robot.key, preset or "", [
+            battery.Item(battery.STATIC, "static", "Código de teste", battery.OK),
+            battery.Item(battery.STATISTICAL, "stats", "Estatística de teste", battery.OK)],
+            run_id="run-qa", check_id="check-qa", symbol="EURUSD", timeframe="M15",
+            created_at="2026-12-14T12:00:00")
+
+    monkeypatch.setattr(battery, "run_battery", synthetic)
+    page.route("robos")
+    page.click("Super ATR")
+    page.click("Rodar bateria")
+    try:
+        wait_for("bateria em andamento", started.is_set)
+        assert page.js("""['Backtest avaliado','Preset da bateria'].every(label =>
+          document.querySelector('[aria-label="' + label + '"]').disabled)""")
+    finally:
+        resume.set()
+    page.text("Bateria aprovada")
+    page.text("Esta avaliação não autoriza operação em DEMO ou REAL.")
+    page.text("run-qa")
+    page.text("check-qa")
+    page.js("""document.querySelector('[aria-label="Backtest avaliado"]').scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("bateria-sem-autorizacao")
+    assert not page.js("""document.body.innerText.includes("pode rodar em conta de demonstração")""")
+    assert page.js("""(() => {
+      const symbol = document.querySelector('[aria-label="Backtest avaliado"]');
+      symbol.value = "";
+      symbol.dispatchEvent(new Event("change", {bubbles:true}));
+      return !symbol.disabled && !document.body.innerText.includes("Bateria aprovada");
+    })()""")
+    assert not page.errors
