@@ -121,7 +121,7 @@ def test_interrupted_single_reclaims_frozen_plan_once(env, monkeypatch, path, bo
 def test_robot_interrupted_between_run_and_history_does_not_recalculate(env, monkeypatch):
     from mt5_extracao import process_owner
     from mt5_extracao.api import backtest_resume, individual
-    from mt5_extracao.robots import backtest, budget
+    from mt5_extracao.robots import budget
 
     client, ctx = env()
 
@@ -141,11 +141,21 @@ def test_robot_interrupted_between_run_and_history_does_not_recalculate(env, mon
     reopened, ctx = env()
     monkeypatch.setattr(process_owner, "is_alive", lambda _: False)
     monkeypatch.setattr(budget, "_alive", lambda _: False)
-    monkeypatch.setattr(backtest, "run_python", lambda *a, **kw: pytest.fail("recalculou o robô"))
+    # O hash do plano inclui o código carregado de run_python. Observar as admissões
+    # persistidas pelo próprio orçamento mantém o motor idêntico nas duas sessões.
+    def attempts():
+        import json
+        with ctx.db.engine.connect() as conn:
+            journal = conn.execute(text("SELECT history_json FROM _robot_batch_jobs WHERE batch_id=:id"),
+                                   {"id": bid}).scalar_one()
+        return sum(entry["status"] == "running" for entry in json.loads(journal))
+
+    assert attempts() == 1
     assert reopened.post(CONTROL, json={"action": "recover"}).json()["resumed"] == 1
-    _wait(lambda: reopened.get(HISTORY).json()["items"])
-    _wait(lambda: not ctx.backtest_monitor.snapshot()["active"])
-    assert reopened.get(HISTORY + "/" + bid).json()["run"]["run_id"] == rid
+    result = _wait(lambda: (r if (r := reopened.get(HISTORY + "/" + bid)).status_code != 202 else None))
+    assert result.status_code == 200, result.text
+    assert result.json()["run"]["run_id"] == rid
+    assert attempts() == 1
     with ctx.db.engine.connect() as conn:
         assert conn.execute(text("SELECT run_id FROM _robot_runs")).scalar_one() == rid
     ctx.db.close()
