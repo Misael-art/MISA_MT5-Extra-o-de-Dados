@@ -138,6 +138,67 @@ def _stop_worker(worker):
     assert not worker.is_alive()
 
 
+def _chrome_port(browser, port_file):
+    code = browser.poll()
+    if code is not None:
+        pytest.fail(f"Chrome encerrou na inicialização (código {code}).")
+    try:
+        info = port_file.read_bytes().splitlines()
+    except FileNotFoundError:
+        return None
+    # Não interpretar o primeiro dígito gravado como a porta pronta.
+    if (len(info) < 2 or not info[1].startswith(b"/devtools/browser/") or not info[0].isdigit()
+            or len(info[0]) > 5 or not 0 < int(info[0]) <= 65535):
+        return None
+    return int(info[0])
+
+
+def _chrome_summary(log, port_file):
+    stage = "perfil ausente" if not port_file.parent.is_dir() else (
+        "porta incompleta" if port_file.exists() else "sem arquivo de porta")
+    try:
+        with log.open("rb") as stream:
+            fragment = stream.read(65536)
+    except OSError:
+        return stage + ", diagnóstico indisponível"
+    # A saída original pode incluir caminhos, endereços e identificadores de sessão.
+    names = [(b"DevTools listening", "DevTools"), (b"Failed to connect to the bus", "D-Bus"),
+             (b"Singleton", "perfil em uso"), (b"No space left", "sem espaço"),
+             (b"Permission denied", "permissão"), (b"Missing X server", "display"),
+             (b"ERROR:gpu", "GPU"), (b"FATAL:", "fatal")]
+    return stage + ", registros reconhecidos " + (", ".join(n for key, n in names if key in fragment) or "nenhum")
+
+
+def test_chrome_port_file_rejects_intermediate_content_and_early_exit(tmp_path):
+    from types import SimpleNamespace
+    browser = SimpleNamespace(poll=lambda: None)
+    port_file = tmp_path / "DevToolsActivePort"
+    assert not _chrome_port(browser, port_file)
+    for partial in (b"", b"3", b"34\n", b"xx\n/devtools/browser/x", b"0\n/devtools/browser/x",
+                    b"65536\n/devtools/browser/x", b"42\nwrong", b"\xff\n/devtools/browser/x"):
+        port_file.write_bytes(partial)
+        assert not _chrome_port(browser, port_file)
+    port_file.write_bytes(b"45123\n/devtools/browser/qa-test")
+    assert _chrome_port(browser, port_file) == 45123
+    browser.poll = lambda: 17
+    with pytest.raises(pytest.fail.Exception, match="código 17"):
+        _chrome_port(browser, port_file)
+
+
+def test_chrome_diagnostics_never_repeat_profile_or_session(tmp_path):
+    log = tmp_path / "chrome.log"
+    port_file = tmp_path / "perfil" / "DevToolsActivePort"
+    assert "perfil ausente" in _chrome_summary(log, port_file)
+    port_file.parent.mkdir()
+    log.write_bytes(b"DevTools listening on ws://127.0.0.1:12345/private\nFailed to connect to the bus\n"
+                    b"ERROR:net/socket/ssl_client_socket_impl.cc private\n")
+    text = _chrome_summary(log, port_file)
+    assert "sem arquivo de porta" in text and "DevTools" in text and "D-Bus" in text
+    assert "private" not in text and "127.0" not in text and "12345" not in text and str(tmp_path) not in text
+    port_file.write_bytes(b"42")
+    assert "porta incompleta" in _chrome_summary(log, port_file)
+
+
 @pytest.fixture
 def chrome_plus(tmp_path, request):
     browsers = ("google-chrome-stable", "google-chrome", "chromium", "brave")
@@ -177,12 +238,10 @@ def chrome_plus(tmp_path, request):
         stack.callback(browser.terminate)
         port_file = profile / "DevToolsActivePort"
 
-        def ready():
-            if browser.poll() is not None:
-                pytest.fail(f"Chrome encerrou na inicialização (código {browser.returncode}). Confira chrome.log.")
-            return port_file.exists() and port_file.stat().st_size
-        wait_for("Chrome", ready)
-        port = port_file.read_text().splitlines()[0]
+        try:
+            port = wait_for("Chrome", lambda: _chrome_port(browser, port_file))
+        except pytest.fail.Exception as error:
+            pytest.fail(f"{error} · {_chrome_summary(tmp_path / 'chrome.log', port_file)}")
 
         def tabs():
             with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=3) as response:
