@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F5 · Contexto do Super ATR.** Na aba Robôs, trocar o ativo e o par de tempos durante uma leitura. A leitura anterior deixa de valer ao editar o símbolo. A série do terminal e o ensaio sintético têm aceites separados.
+
 **F2 · Releitura durante um pedido em SIM.** A resposta que já contém o evento observado basta para reconhecer aquela revisão. Uma revisão posterior em outra aba exige nova leitura, assim como lacunas e falhas. Manter as ações indisponíveis enquanto falta a confirmação.
 
 **F1 · Encerramento dos painéis.** Destruir Recursos cancela apenas a próxima leitura daquele painel. Renderizações sucessivas de Robôs revelam a seleção mais recente uma vez. Ao fechar, o canvas descarta seu próprio agendamento. As figuras do Laboratório e da Análise também cancelam seu desenho pendente ao sair da tela. Conferir o log em várias aberturas seguidas.
