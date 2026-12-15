@@ -193,7 +193,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
                       "/api/robots/import", "/api/robots/{key}/backtest", "/api/robots/{key}/battery", "/api/session", "/api/shutdown", "/api/simulation",
-                      "/api/simulation/chart/preview", "/api/simulation/partials/preview", "/api/studies", "/api/studies/import",
+                      "/api/simulation/chart/preview", "/api/simulation/market", "/api/simulation/partials/preview", "/api/studies", "/api/studies/import",
                       "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/link-snapshot",
                       "/api/studies/{study_id}/annotations", "/api/studies/{study_id}/protocols",
                       "/api/studies/{study_id}/protocols/{protocol_id}/evaluate",
@@ -1870,3 +1870,65 @@ def test_chart_preview_rechecks_scope_and_preserves_receipt(make_client):
     assert result["performance"]["summary"]["net"] == 8 and result["net_position"] is None
     params = dict(seq=state["seq"], digest=state["digest"], day=state["risk_day"])
     assert client.get(path + "/dossier", params=params).json() == state
+
+
+def test_market_chart_authoritative_bid_ask_and_stale_identity(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api import simulation as sim
+
+    class Feed(LiveFake):
+        bid, ask, age, server = 10123, 10125, 0, "QA"
+
+        def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+            end = int(time.time()) // 300 * 300
+            return self._rates(range(end - 300 * 179, end + 1, 300))
+
+        def account_info(self):
+            account = super().account_info()
+            account.server = self.server
+            return account
+
+        def symbol_info(self, symbol):
+            return types.SimpleNamespace(name=symbol, custom=False, trade_tick_size=.01, digits=2, visible=True)
+
+        def symbol_info_tick(self, symbol):
+            return types.SimpleNamespace(bid=self.bid / 100, ask=self.ask / 100,
+                                         time_msc=int(time.time()*1000) - self.age)
+
+    feed = Feed()
+    client, guard = make_client(feed)
+    path = "/api/simulation/market"
+    ctx = dict(source="terminal", symbol="PETR4", timeframe="M5")
+    assert client.post(path, json=ctx).status_code == 403
+    authed(client, guard)
+
+    def call(op, **fields):
+        return client.post(path, json=dict(ctx, op=op, **fields))
+
+    snap = call("sync").json()
+    assert snap["quote"]["ask"] == 10125 and snap["quote"]["bid"] == 10123
+    ctx["book"] = snap["book"]
+    order = dict(action="chart.place", side="compra", scope=sim.SCOPE, kind="market", level=10125,
+                 limit_price=None, volume=1, stop=10115, target=10135, method="ponto_fixo", parameter=1,
+                 validity="gtc", account_mode="hedging", request_id=str(uuid4()), intent_id=str(uuid4()),
+                 expected_seq=snap["seq"])
+    for forged in (dict(order, action="chart.quote"), dict(order, side="REAL"), dict(order, level=10123),
+                   dict(order, scope="DEMO"), dict(order, price=1)):
+        assert call("confirm", command=forged).status_code in (400, 409)
+    assert call("preview", command=order).json()["reserved_plan"] == 12
+    assert call("sync").json()["seq"] == snap["seq"]
+    state = call("confirm", command=order).json()
+    assert state["floating"] == -2 and state["deals"][0]["price"] == 10125
+    assert len(call("confirm", command=order).json()["deals"]) == 1
+    assert call("next").status_code == 409
+    feed.bid, feed.ask = 10133, 10136
+    assert len(call("sync").json()["deals"]) == 1
+    feed.age = 60000
+    assert call("sync").status_code == 409
+    feed.age, feed.server = 0, "changed"
+    assert call("sync").status_code == 409
+    feed.server, feed.bid, feed.ask = "QA", 10136, 10138
+    closed = call("sync").json()
+    assert closed["realized"] == 9 and closed["net"] == 9
+    assert not client.get("/api/simulation").json()["events"]
+    assert not any("order_send" in call[0] for call in feed.calls)

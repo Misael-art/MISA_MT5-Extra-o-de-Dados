@@ -290,6 +290,24 @@ class TerminalGateway:
         data, problem = self._call("copy_rates_range", symbol, timeframe_value, first, last)
         return None if problem else data
 
+    def chart_observation(self, symbol, timeframe_value):
+        """Apenas leitura. Nenhuma seleção de ativo ou inicialização implícita."""
+        with self._lock:
+            before = self.account_identity()
+            if not before:
+                return None
+            info, problem = self._call("symbol_info", symbol)
+            if (problem or getattr(info, "name", None) != symbol or getattr(info, "custom", True)
+                    or not getattr(info, "visible", False)):
+                return None
+            rates, problem = self._call("copy_rates_from_pos", symbol, timeframe_value, 0, 180)
+            if problem or rates is None or len(rates) < 18:
+                return None
+            tick, problem = self._call("symbol_info_tick", symbol)
+            if problem or tick is None or before != self.account_identity():
+                return None
+            return before, tick, getattr(info, "trade_tick_size", None), rates
+
     def symbol_is_observed(self, symbol):
         info, problem = self._call("symbol_info", symbol)
         return not problem and getattr(info, "custom", None) is False and getattr(info, "name", None) == symbol

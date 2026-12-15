@@ -2456,3 +2456,124 @@ def test_chart_ladder_and_keyboard_place_then_refuse_crossing(chrome_plus):
     page.text("Pendente · 102")
     assert simulation.run(ctx.config_path)["reserved"] == 10
     assert not page.errors
+
+
+def _desk_input(page, label, value):
+    wait_for(label, lambda: page.js("""(() => {
+      const el = document.querySelector('.market-desk [aria-label="' + %s + '"]');
+      if (!el || el.disabled || el.closest("fieldset:disabled")) return false;
+      el.value = %s;
+      el.dispatchEvent(new Event('input', {bubbles:true}));
+      el.dispatchEvent(new Event('change', {bubbles:true}));
+      return el.value === %s;
+    })()""" % (json.dumps(label), json.dumps(str(value)), json.dumps(str(value)))))
+
+
+def _open_market(page, ctx, data):
+    assert ctx.db.save_ohlcv_data("EURUSD", "1 minuto", data)
+    assert ctx.inventory(fresh=True)["items"]
+    page.route("performance")
+    page.text("Performance")
+    page.route("operar")
+    page.click("Simular neste gráfico")
+    page.text("Reprodução · ")
+    page.text("faltam 30")
+
+
+def test_market_chart_grid_preset_partial_and_reload(chrome_plus, tmp_path):
+    from tests.test_mt5_plus_chart_trading import _replay_context
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    folder = tmp_path / "fixture"
+    folder.mkdir()
+    source = _replay_context(folder)
+    _open_market(page, ctx, source.db.load_ohlcv("EURUSD", "1 minuto"))
+    page.click("Pré-configurar saídas")
+    _desk_input(page, "Alvo em ticks", 10)
+    _desk_input(page, "Nome da saída", "Controle")
+    page.click("Salvar saída")
+    page.text("Pré-configuração salva no diário SIM · v1")
+    _desk_input(page, "Alvo em ticks", 14)
+    page.click("Salvar saída")
+    page.text("Pré-configuração salva no diário SIM · v2")
+    _desk_input(page, "Pré-configurações salvas", 0)
+    page.click("Grades · pesquisa")
+    _desk_input(page, "Grade de pesquisa", "gradiente_dinamico")
+    page.click("Conferir no gráfico")
+    page.text("Risco conjunto estimado 24")
+    page.text("Saída Controle · v1")
+    assert page.js("""document.querySelectorAll('.market-handle[data-stage="preview"]').length === 9 &&
+        !document.querySelector('.market-order') &&
+        [...document.querySelectorAll('.market-desk button')].some(b => b.textContent === 'Próximo fechamento' && b.disabled)""")
+    page.text("1.0910")
+    page.click("Confirmar")
+    page.text("Posição 1")
+    wait_for("grade confirmada no painel de preço", lambda: page.js(
+        """document.querySelectorAll('.market-order').length === 3 &&
+        document.querySelectorAll('.operate-chart-frame .market-handle[data-stage="confirmed"]').length === 9"""))
+    page.capture("grade-atr")
+    page.click("Próximo fechamento")
+    page.text("faltam 29")
+    page.click("Próximo fechamento")
+    page.text("faltam 28")
+    wait_for("três entradas", lambda: page.js(
+        "document.querySelectorAll('.market-order').length===3 && !document.querySelector('.market-order')?.parentNode.innerText.includes('Pendente')"))
+    page.click("Próximo fechamento")
+    page.text("realizado 30 · flutuante 0 · risco 0")
+    page.call("Page.reload", ignoreCache=True)
+    page.click("Simular neste gráfico")
+    page.text("realizado 30 · flutuante 0 · risco 0")
+    page.click("Recibos e negócios SIM")
+    page.text("Saída Controle · v1")
+    page.click("Pré-configurar saídas")
+    _desk_input(page, "Pré-configurações salvas", 1)
+    assert page.js("""document.querySelector('[aria-label="Alvo em ticks"]').value""") == "14"
+    assert not simulation.run(ctx.config_path)["events"] and not page.errors
+
+
+def test_market_chart_sampled_terminal_slippage_and_disconnect(chrome_plus):
+    from types import SimpleNamespace
+    from tests.fakes import FakeMT5
+    from mt5_extracao.api.terminal import TerminalGateway
+
+    class Feed(FakeMT5):
+        bid, ask, offline = 12000, 12002, False
+
+        def symbol_info(self, symbol):
+            return SimpleNamespace(name=symbol, custom=False, visible=True, trade_tick_size=.01, digits=2,
+                                   description="Teste", path="QA")
+
+        def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+            minute = int(time.time()) // 60 * 60
+            rows = self._rates(range(minute - 60 * (count - 1), minute + 1, 60))
+            for field in ("open", "close", "low", "high"):
+                rows[field] = self.bid / 100
+            return rows
+
+        def symbol_info_tick(self, symbol):
+            if self.offline:
+                return None
+            return SimpleNamespace(bid=self.bid / 100, ask=self.ask / 100, time_msc=int(time.time() * 1000))
+
+    page, ctx = chrome_plus
+    feed = Feed(symbols=("QA",))
+    ctx.gateway = TerminalGateway(ctx.config_path, provider=lambda: feed, cache_seconds=0)
+    page.route("performance")
+    page.text("Performance")
+    page.route("operar")
+    page.click("Simular neste gráfico")
+    page.text("Terminal · Bid 120.00 / Ask 120.02")
+    page.click("Conferir no gráfico")
+    page.text("Simular entrada")
+    page.click("Confirmar")
+    page.text("Posição 1")
+    page.text("realizado -1 · flutuante -2")
+    feed.bid, feed.ask = 12015, 12017
+    page.text("realizado 11 · flutuante 0")
+    feed.offline = True
+    page.text("Simulação suspensa")
+    assert page.js("document.querySelector('.market-actions').disabled")
+    feed.offline = False
+    page.click("Reler mercado SIM")
+    page.text("Terminal · Bid 120.15 / Ask 120.17")
+    assert not page.errors

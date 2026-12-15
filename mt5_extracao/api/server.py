@@ -316,6 +316,20 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                            day: Optional[int] = Query(None, ge=0)):
         return simulation_result(cut=(seq, digest) if day is None else (seq, digest, day))
 
+    @app.post("/api/simulation/market")
+    async def simulate_market(request: Request):
+        import sqlite3
+        from .market_simulation import market_session
+        from .simulation import SimulationError
+        body = await _body(request)
+        try:
+            return await run_in_threadpool(market_session, ctx, body)
+        except SimulationError as error:
+            return JSONResponse({"error": str(error)}, status_code=error.status)
+        except (LookupError, ArithmeticError, ValueError, TypeError, AttributeError, OSError, sqlite3.Error):
+            return JSONResponse({"error": "Sem prova da fonte ou do diário. Confira a conexão antes de prosseguir."},
+                                status_code=503)
+
     @app.post("/api/simulation/chart/preview")
     async def chart_preview(request: Request):
         return await run_in_threadpool(simulation_result, await _body(request), preview="chart")

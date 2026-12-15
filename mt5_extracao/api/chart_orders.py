@@ -51,12 +51,19 @@ def _sign(item):
 
 
 def _price(value):
-    _check(type(value) is int and sim.MIN_PRICE <= value <= sim.MAX_PRICE, "Preço fora dos ticks de SIM.")
+    _check(type(value) is int and sim.valid_price(value), "Preço fora dos ticks de SIM.")
     return value
 
 
 def _risk(item):
     chart = item["chart"]
+    if sim.MARKET.get():
+        plan = item.get("protection", {})
+        stops = [leg.get("stop", plan.get("stop")) for leg in plan.get("legs", [{}])]
+        if None in stops:
+            return sim.LIMIT
+        distance = max(0, *[(_reference(item) - s) * _sign(item) for s in stops])
+        return distance + 2 * sim.COMMISSION
     if item["pending"] and chart["kind"] in ("stop", "market_next_open"):
         return sim.MAX_PRICE - sim.MIN_PRICE + 2 * sim.COMMISSION
     price = item.get("entry_price", chart["limit_price"] if chart["kind"] == "stop_limit" else chart["level"])
@@ -153,6 +160,9 @@ def _policy(item, events, at_fill=False):
         _check(bars, "Marque uma barra de SIM para definir o sinal.")
         protection["stop"] = _price(bars[-1] - sign * parameter)
     if method == "trailing_atr" and not at_fill:
+        if sim.MARKET.get():
+            _check(sim.MARKET.get()["atr"], "ATR indisponível para este recorte.")
+            return
         _check(len(_prices(events)) >= 4, "ATR de SIM requer quatro cotações confirmadas.")
     if protection:
         item["protection"] = protection
@@ -181,6 +191,11 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
     action, scope, uid = data["action"], data["scope"], data["intent_id"]
     mark = (mark_event["deal"] or mark_event["command"])["price"] if mark_event else sim.ENTRY
     item = items.get(uid)
+    feed = sim.MARKET.get()
+    if feed:
+        buy = data["side"] == "compra" if not item and action == "chart.place" else (item or {}).get("side") == "compra"
+        entering = action == "chart.place" or bool(item and item["pending"])
+        mark = feed["ask" if buy == entering else "bid"]
     if action == "chart.place":
         _check(not halted and not item, "Entradas bloqueadas ou intenção já registrada.")
         for key, values in (("kind", KINDS), ("account_mode", MODES), ("validity", VALIDITY), ("method", POLICIES)):
@@ -192,6 +207,9 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
             chart["calendar"] = _calendar(data["calendar"]).to_dict()
             _check(_allows(chart, now), "Fora do calendário de entrada UTC. Confira a janela de SIM.")
         chart["manifest"] = "sim.chart.v1"
+        if feed:
+            chart["bar_time"] = feed["bar"]["time"]
+            chart["market"] = feed["symbol"]
         expiry = {"gtc": None, "minute": now + 60000, "hour": now + 3600000,
                   "day": (now // sim.DAY_MS + 1) * sim.DAY_MS}[chart["validity"]]
         item = dict(intent_id=uid, position_id=seq, scope=scope, order=seq, chart=chart, triggered=False,
@@ -255,11 +273,20 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
         elif action == "chart.fill":
             item.update(entry_price=mark, filled_at=now)
             item["risk_unit"] = _risk(dict(item, pending=0))
+            if feed:
+                try:
+                    sim._admit_volume(items, deals, scope, now, sim._daily_loss(deals, now // sim.DAY_MS), rules, limits)
+                except sim.SimulationError:
+                    item.pop("entry_price")
+                    item.pop("filled_at")
+                    item.pop("protection", None)
+                    item.update(state="RECUSADA", pending=0, reason="Salto excedeu o orçamento de SIM.")
+                    return item["state"], item, None
             if item["chart"]["method"] == "alvo_r":
                 if (mark - item["protection"]["stop"]) * _sign(item) > 0:
                     # Um salto pode deixar o alvo calculado fora do domínio fechado de SIM.
                     target = mark + (mark - item["protection"]["stop"]) * item["chart"]["parameter"]
-                    if not sim.MIN_PRICE <= target <= sim.MAX_PRICE:
+                    if not sim.valid_price(target):
                         item.update(state="RECUSADA", pending=0)
                         item.pop("protection", None)
                         return item["state"], item, None
@@ -326,6 +353,9 @@ def _moving_stop(item, bars, price):
         return entry
     if method == "trailing_points":
         return price - sign * n
+    if method == "trailing_atr" and sim.MARKET.get():
+        atr = sim.MARKET.get()["atr"]
+        return price - sign * n * atr if atr else None
     if method == "trailing_atr" and len(bars) >= 4:
         delta = sum(abs(b - a) for a, b in zip(bars[-4:-1], bars[-3:]))
         return price - sign * max(1, (n * delta + 2) // 3)
@@ -350,6 +380,10 @@ def advance(db, events, parent, now, price):
         order = item["chart"]
         sign = _sign(item)
 
+        feed = sim.MARKET.get()
+        if feed:
+            price = feed["ask" if (sign > 0) == bool(item["pending"]) else "bid"]
+
         def append(action, reason, **values):
             child = dict(action=action, scope=scope, request_id=str(uuid.uuid4()), expected_seq=len(events),
                          intent_id=uid, **values)
@@ -369,7 +403,7 @@ def advance(db, events, parent, now, price):
                 continue
             stop = _moving_stop(item, bars, price)
             prior = levels.get("stop")
-            if stop is not None and sim.MIN_PRICE <= stop <= sim.MAX_PRICE and (
+            if stop is not None and sim.valid_price(stop) and (
                     prior is None or (stop - prior) * sign > 0):
                 append("chart.tighten", method, price=stop)
             continue
@@ -382,6 +416,8 @@ def advance(db, events, parent, now, price):
         if not is_tick and (kind != "market" or parent.get("intent_id") != uid):
             continue
         if kind == "market" and parent.get("intent_id") != uid:
+            continue
+        if feed and kind == "market_next_open" and feed["bar"]["time"] <= order["bar_time"]:
             continue
         if kind == "stop_limit" and not item["triggered"]:
             if (price - order["level"]) * sign >= 0:

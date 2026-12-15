@@ -1,3 +1,4 @@
+import { marketDesk } from "./market_desk.js";
 import { simulationDetails } from "./simulation.js";
 // Operar (§11.4) em leitura: gráfico com indicadores do registro Python (INV-9), tipo de gráfico, captura PNG,
 // atalhos de TF (dígitos + Enter, §11.11), régua no botão do meio, posições e ordens ao vivo e o histórico do dia
@@ -57,17 +58,40 @@ export function render(main, { store }) {
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
   const simulation = simulationDetails(true);
-  clear(main, viewHeader("Operar", "Abra a boleta de simulação para negociar no gráfico fictício SIM. O gráfico de mercado abaixo usa barras do terminal ou da base e permanece em leitura."),
+  const desk = marketDesk(chartBox, () => candles, e => at(e), (data, first) => {
+    const replay = data.quote.source === "base";
+    if (first) {
+      // O estudo original pode conter pontos futuros em relação ao cursor do replay.
+      indicatorChart.reset();
+      clear(indicatorStates);
+      stateDetails.hidden = true;
+      angularReadout.hidden = true;
+      bars = data.history;
+      decimals = chartPriceDecimals(bars);
+      updatePrice();
+      chart.timeScale().fitContent();
+    } else {
+      const bar = data.quote.bar;
+      if (bar.time === bars.at(-1)?.time) bars[bars.length - 1] = bar;
+      else if (bar.time > bars.at(-1)?.time) bars.push(bar);
+      else throw new Error("A série mudou. Reabra o gráfico.");
+      candles.update(chartType.value === "linha" ? { time: bar.time, value: bar.close } : bar);
+    }
+    meta.textContent = `${data.quote.symbol} · ${data.quote.timeframe} · ${replay ? "Reprodução da base" : "Mercado observado"} · SIM · indicadores suspensos durante o ensaio`;
+  }, () => draw());
+
+  clear(main, viewHeader("Operar", "Simule diretamente no gráfico com preços observados do terminal ou em reprodução da base. Nenhuma ordem é enviada ao MT5."),
     simulation.element,
     h("div", { class: "chart-layout" },
       chartFrame,
       h("div", { class: "grid" },
+        desk.panel,
         card("Indicadores",
           h("div", { class: "toolbar operate-indicator-controls" }, load, h("label", {}, auto, "Carregar automaticamente")),
           h("div", { class: "operate-indicator-controls" },
             h("label", {}, all, "Carregar todos"), h("label", {}, grouped, "Plotar agrupado")),
           pilot, selection, volumeNote, indicatorList, stateDetails),
-        soonCard("Boleta do terminal", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. Somente o gráfico de SIM permite ensaiar ordens nesta prévia.", "F6"))),
+        soonCard("Boleta do terminal", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. A simulação no gráfico mantém a execução nativa bloqueada.", "F6"))),
     h("div", { class: "grid two section" }, card("Posições abertas", positionsBox), card("Ordens pendentes", ordersBox)),
     h("section", { class: "card section" }, h("h2", {}, "Histórico do dia"),
       h("p", { class: "hint" }, "Operações com entrada ou saída hoje (dia do servidor), dos fatos da conta já gravados. Para trazer os mais novos, sincronize em ",
@@ -170,6 +194,7 @@ export function render(main, { store }) {
     clearTimeout(autoTimer);
     autoTimer = 0;
     if (!symbol.value || !count.reportValidity()) { meta.textContent = priceMeta; return; }
+    desk.reset();
     applied = new Set(plottable.filter(({ id }) => indicators.has(id)).map(({ id }) => id));
     selectionStatus();
     localStorage.setItem("mt5p.symbol", symbol.value); localStorage.setItem("mt5p.tf", timeframe.value); localStorage.setItem("mt5p.count", count.value);
@@ -196,6 +221,7 @@ export function render(main, { store }) {
       if (range) chart.timeScale().setVisibleLogicalRange(range);
       else { chart.timeScale().fitContent(); chartScroll.scrollTop = 0; }
       loaded = data;
+      desk.bind(data);
       loadedContext = context;
       capture.disabled = !bars.length;
       selectionStatus();
@@ -252,7 +278,7 @@ export function render(main, { store }) {
     draw(selected);
   });
   function redrawCurrent() {
-    if (!loaded) return;
+    if (!loaded || desk.panel.open) return;
     const range = chart.timeScale().getVisibleLogicalRange();
     endRuler();
     indicatorChart.draw(loaded.indicators, bars, grouped.checked, decimals, styleOrder);
@@ -264,7 +290,7 @@ export function render(main, { store }) {
     redrawCurrent();
     chartScroll.scrollTop = 0;
   });
-  chartType.addEventListener("change", () => { localStorage.setItem("mt5p.chartType", chartType.value); if (chart) makeMain(); });
+  chartType.addEventListener("change", () => { localStorage.setItem("mt5p.chartType", chartType.value); if (chart) { if (desk.panel.open) desk.panel.open = false; makeMain(); } });
   count.addEventListener("change", () => draw());
 
   // --- captura ---------------------------------------------------------------------------------------------
@@ -447,6 +473,7 @@ export function render(main, { store }) {
   const offPositions = showAccountExposure(store, "positions", positionsBox, positionColumns, "Nenhuma posição aberta.");
   const offOrders = showAccountExposure(store, "orders", ordersBox, orderColumns, "Nenhuma ordem pendente.");
   return () => {
+    desk.reset();
     simulation.dispose();
     disposed = true;
     request++;
