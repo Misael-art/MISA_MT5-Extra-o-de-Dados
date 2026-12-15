@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F9 · Seleção da campanha.** Uma alteração nos campos descarta a prévia da tela. As gravações permanecem em Planos salvos. Uma comparação atrasada conserva o vínculo ao lote e não substitui o plano reaberto. A execução usa a assinatura vista na confirmação.
+
 **F0 · Integridade da matriz.** A auditoria localiza funções de teste no código da suíte, incluindo métodos de classes Test. Texto em docstrings, rotinas internas e arquivos vazios não demonstram presença de teste. IDs duplicados impedem a atualização da matriz e preservam os recibos.
 
 **F0 · Duas carteiras fictícias.** Em Operar, escolha a carteira da simulação. As intenções, reservas e comandos coletivos são separados. A conta compartilha capital, limite diário, cotação, bloqueio de entradas e estado de conciliação. Acompanhe o risco por carteira no dossiê. Cenário com posições independentes, sem terminal ou habilitação operacional.

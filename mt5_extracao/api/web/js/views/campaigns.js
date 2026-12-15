@@ -41,6 +41,30 @@ export function renderCampaigns(container, inventoryRequest) {
   let alive = true, robots = [], plan = null, job = null, timer = null;
   const robotOf = (key) => robots.find((r) => r.key === key);
 
+  let selection = 0, savedRevision = 0, comparing = 0, busy = false;
+  const fields = [robotSel, symbols, allSymbols, scope, start, end];
+  function lock(value) {
+    busy = value;
+    for (const field of fields) field.disabled = value;
+    prepareButton.disabled = value;
+    for (const button of savedBox.querySelectorAll("button")) button.disabled = value;
+    runButton.disabled = value;
+    compareButton.disabled = value;
+  }
+
+  function resetPlan() {
+    selection++;
+    plan = null;
+    clear(planBox);
+    clear(compareBox);
+    runButton.hidden = compareButton.hidden = true;
+    status.textContent = "Prepare ou reabra o plano para conferir a seleção.";
+  }
+  for (const field of fields) {
+    field.addEventListener("input", () => { if (!busy && plan) resetPlan(); });
+    field.addEventListener("change", () => { if (!busy && plan) resetPlan(); });
+  }
+
   function showPlan(p, cells = {}) {
     plan = p;
     const id = p.preset_identity || {};
@@ -71,10 +95,12 @@ export function renderCampaigns(container, inventoryRequest) {
   }
 
   async function prepare() {
+    if (busy) return;
+    resetPlan();
     const list = symbols.value.split(",").map((s) => s.trim()).filter(Boolean);
     if (!robotSel.value || (!list.length && !allSymbols.checked)) { status.textContent = "Escolha o robô e os ativos (ou Todos da base)."; return; }
     status.textContent = "Preparando revisões e elegibilidade (congela um snapshot por ativo × TF)…";
-    prepareButton.disabled = true; clear(compareBox);
+    lock(true);
     try {
       const d = await api("/api/campaigns/preview", { method: "POST", body: { robot: robotSel.value, symbols: allSymbols.checked ? null : list,
         all_symbols: allSymbols.checked, scope: scope.value, start: start.value, end: end.value } });
@@ -83,23 +109,28 @@ export function renderCampaigns(container, inventoryRequest) {
       status.textContent = d.backtest_plan.eligible ? "Plano pronto. Revise as exclusões e a assinatura antes de executar." : "Nenhuma combinação elegível; confira os motivos.";
       loadSaved();
     } catch (error) { status.textContent = `Plano recusado: ${error.message}`; }
-    finally { prepareButton.disabled = false; }
+    finally { lock(false); }
   }
 
   async function execute() {
-    if (!plan) return;
+    if (!plan || busy) return;
+    const current = plan;
+    lock(true);
     const ok = await confirmDialog(`Executar o plano ${plan.batch_id.slice(0, 12)} (${plan.eligible} combinação(ões) de ${plan.robot_name}, ${plan.start} a ${plan.end})? Assinatura ${plan.signature.slice(0, 16)}…`);
-    if (!ok) return;
+    if (!ok || !alive || plan !== current) { lock(false); return; }
+    clear(compareBox);
+    comparing++;
     try {
-      job = await api("/api/campaigns/runs", { method: "POST", body: { batch_id: plan.batch_id, confirm_plan: plan.signature } });
+      job = await api("/api/campaigns/runs", { method: "POST", body: { batch_id: current.batch_id, confirm_plan: current.signature } });
       runButton.hidden = true; stopButton.hidden = false; progress.hidden = false; prepareButton.disabled = true;
       poll();
-    } catch (error) { status.textContent = `Execução recusada: ${error.message}`; }
+    } catch (error) { lock(false); status.textContent = `Execução recusada: ${error.message}`; }
   }
 
   async function poll() {
     if (!alive || !job) return;
     try { job = await api(`/api/campaigns/runs/${job.job_id}`); } catch (error) { status.textContent = `Campanha: ${error.message}`; finish(); return; }
+    if (!alive) return;
     progress.max = String(Math.max(job.total, 1)); progress.value = String(job.completed);
     if (job.state === "na_fila" || job.state === "executando") {
       status.textContent = `${job.completed} de ${job.total} processado(s)…`;
@@ -116,7 +147,7 @@ export function renderCampaigns(container, inventoryRequest) {
     loadSaved();
   }
 
-  function finish() { stopButton.hidden = true; progress.hidden = true; prepareButton.disabled = false; clearTimeout(timer); }
+  function finish() { stopButton.hidden = true; progress.hidden = true; lock(false); clearTimeout(timer); }
   async function stop() {
     if (!job) return;
     status.textContent = "Parando: nenhum teste novo começa; os em curso terminam.";
@@ -124,9 +155,13 @@ export function renderCampaigns(container, inventoryRequest) {
   }
 
   async function compare() {
-    if (!plan) return;
+    if (!plan || busy) return;
+    const current = plan;
+    const revision = ++comparing;
+    const active = () => alive && current === plan && revision === comparing;
     try {
-      const c = (await api(`/api/campaigns/${encodeURIComponent(plan.batch_id)}/comparison`)).comparison;
+      const c = (await api(`/api/campaigns/${encodeURIComponent(current.batch_id)}/comparison`)).comparison;
+      if (!active()) return;
       const cell = (symbol, tf) => c.cells.find((x) => x.symbol === symbol && x.timeframe === tf);
       clear(compareBox, h("h3", { class: "section" }, `Comparação do lote · ${Object.entries(c.counts).map(([k, v]) => `${STATE[k] || k} ${v}`).join(" · ")}`),
         h("p", { class: c.compatible ? "hint muted" : "notice" }, c.compatible ? "Resultados comparáveis no mesmo escopo." : `Não comparável como conjunto: ${c.reasons.join("; ")}`),
@@ -137,29 +172,52 @@ export function renderCampaigns(container, inventoryRequest) {
         } }))], c.symbols),
         c.coverage ? h("p", { class: "hint muted" }, `Interseção da cobertura: ${c.coverage.start} a ${c.coverage.end}. ${c.coverage.basis}`) : null,
         h("ul", { class: "hint" }, c.limitations.map((l) => h("li", {}, l))),
-        h("a", { class: "btn", download: "", href: `/api/campaigns/${encodeURIComponent(plan.batch_id)}/comparison.html` }, "Baixar comparação HTML"));
-    } catch (error) { clear(compareBox, h("p", { class: "muted" }, `Comparação indisponível: ${error.message}`)); }
+        h("a", { class: "btn", download: "", href: `/api/campaigns/${encodeURIComponent(current.batch_id)}/comparison.html` }, "Baixar comparação HTML"));
+    } catch (error) { if (active()) clear(compareBox, h("p", { class: "muted" }, `Comparação indisponível: ${error.message}`)); }
   }
 
   async function open(batchId) {
+    if (busy) return;
+    resetPlan();
+    const mine = selection;
+    lock(true);
+    status.textContent = "Lendo plano salvo…";
     try {
       const d = await api(`/api/campaigns/${encodeURIComponent(batchId)}`);
-      clear(compareBox); showPlan(d.backtest_plan);
-      status.textContent = `Plano ${batchId.slice(0, 12)} reaberto.`;
+      if (!alive || mine !== selection) return;
+      const p = d.backtest_plan;
+      if (p.batch_id !== batchId) throw new Error("A identificação do plano diverge da seleção.");
+      robotSel.value = p.robot;
+      symbols.value = p.symbols.join(", ");
+      allSymbols.checked = false;
+      // Campos de data representam apenas meia-noite local sem fuso.
+      // A revisão mantém os instantes completos, inclusive planos da CLI.
+      start.value = p.start.replace(/T00:00:00$/, "");
+      end.value = p.end.replace(/T00:00:00$/, "");
+      const tf = p.scope === "all" ? "Todos" : p.rows[0].timeframe;
+      if (![...scope.options].some(option => option.value === tf)) {
+        scope.append(h("option", { value: tf }, tf));
+      }
+      scope.value = tf;
+      showPlan(p);
+      status.textContent = `Plano ${batchId.slice(0, 12)} reaberto.` +
+        (!start.value || !end.value ? " Confira a janela com horário no resumo. Para um novo plano, informe ambas as datas." : "");
     } catch (error) { status.textContent = `Plano indisponível: ${error.message}`; }
+    finally { lock(false); }
   }
 
   async function loadSaved() {
+    const mine = ++savedRevision;
     try {
       const d = await api("/api/campaigns");
-      if (!alive) return;
+      if (!alive || mine !== savedRevision) return;
       clear(savedBox, table([
-        { label: "Plano", value: (p) => h("button", { class: "link", onclick: () => open(p.batch_id) }, p.batch_id.slice(0, 12)) },
+        { label: "Plano", value: (p) => h("button", { class: "link", disabled: busy, onclick: () => open(p.batch_id) }, p.batch_id.slice(0, 12)) },
         { label: "Robô", value: (p) => p.robot_name }, { label: "Ativos", value: (p) => (p.symbols || []).join(", ") },
         { label: "Janela", value: (p) => `${p.start} a ${p.end}` }, { label: "Estado", value: (p) => STATE[p.status] || p.status },
         { label: "Elegíveis", num: true, value: (p) => p.eligible }, { label: "Atualizado", value: (p) => p.updated_at },
       ], d.items, { empty: "Nenhum plano preparado nesta base." }));
-    } catch (error) { clear(savedBox, h("p", { class: "muted" }, `Planos indisponíveis: ${error.message}`)); }
+    } catch (error) { if (alive && mine === savedRevision) clear(savedBox, h("p", { class: "muted" }, `Planos indisponíveis: ${error.message}`)); }
   }
 
   Promise.all([api("/api/campaigns/robots"), inventoryRequest, api("/api/validation/options")]).then(([r, inv, o]) => {
