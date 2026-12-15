@@ -9,6 +9,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import re
 import time
 
 from .studies import StudyError
@@ -17,7 +18,12 @@ MAX_OPERATIONS = 500
 
 
 def _ints(raw: str) -> set:
-    return {int(v) for v in raw.split(",") if v.strip().lstrip("-").isdigit()}
+    if raw == "":
+        return set()
+    parts = [v.strip() for v in raw.split(",")]
+    if any(not re.fullmatch(r"-?[0-9]+", v) for v in parts):
+        raise StudyError("parametro_invalido", "Filtro de magic inválido. Use inteiros separados por vírgula.", 400)
+    return {int(v) for v in parts}
 
 
 def _texts(raw: str) -> set:
@@ -53,7 +59,7 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
         "cash_flows": projection.cash_flows(facts["deals"])[-50:],
         "filters": {"days": days, "magic": sorted(magics) if magics else [], "symbol": sorted(symbols) if symbols else [],
                     "origin": origin or None},
-        "magics": sorted({o["magic"] for o in ops}), "symbols": sorted({o["symbol"] for o in ops if o["symbol"]}),
+        "magics": sorted({m for o in ops for m in o["magics"]}), "symbols": sorted({o["symbol"] for o in ops if o["symbol"]}),
         "cards": {"best": ranking[0] if ranking else None, "worst": ranking[-1] if len(ranking) > 1 else None,
                   "open": len(data["open"]), "today": {"date": today, "net": day["net"] if day else 0.0,
                                                        "n": day["n"] if day else 0},
@@ -120,7 +126,8 @@ def operations_csv(rows):
         notes = [reason["message"] for reason in row["reasons"]]
         if row["reversal"]:
             notes.insert(0, f"reversão ({row['legs']} pernas)")
-        writer.writerow((row["position_id"], cell(row["symbol"]), row["side"], row["magic"], row["volume"],
+        identifiers = ", ".join(map(str, row["magics"]))
+        writer.writerow((row["position_id"], cell(row["symbol"]), row["side"], identifiers, row["volume"],
                          stamp(row["entry_time"]), stamp(row["exit_time"]) if row["exit_time"] else "aberta",
                          row["duration_s"], row["gross"], row["costs"], row["net"], ", ".join(map(str, row["deals"])),
                          row["status"] + (" (saída parcial)" if row["partial"] else ""), cell("; ".join(notes))))

@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F4 · Posições com origens mistas.** Performance e Calendário conservam todos os magics do recorte por conta. O mesmo identificador deve satisfazer os filtros de origem e magic. Uma posição mista aparece uma única vez, continua excluída dos totais e leva todas as origens ao CSV. Filtros malformados são recusados.
+
 **F0 · Presets de saídas por carteira simulada.** Cada revisão aponta para os preços e percentuais de um plano confirmado no diário. Conferir o lado, os volumes redistribuídos pelo saldo atual, os custos e a proteção antes de aplicar. Stops móveis e execuções anteriores ficam na trilha original. Limitado ao contrato fictício SIM. Sem autorização de envio nativo.
 
 **F0 · Carteiras de simulação.** Em Operar, identifique a carteira antes da primeira intenção. O magic fica reservado na conta simulada, inclusive após arquivar. A identificação não reclassifica operações anteriores. O capital opcional serve de referência ao retorno realizado e à estimativa de risco. A soma das referências não pode exceder o capital único da conta. O arquivamento exige reserva e exposição zeradas.

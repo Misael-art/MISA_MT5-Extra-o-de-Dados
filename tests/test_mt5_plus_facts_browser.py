@@ -439,3 +439,33 @@ def test_probe_from_settings_is_scoped_and_loses_old_account_on_error(chrome_plu
     page.click("Verificar conexão")
     page.text("Terminal, conta ou modo indisponível ou divergente")
     assert login not in page.js("document.getElementById('main').innerText")
+
+
+def test_second_magic_in_mixed_position_is_searchable_without_double_counting(chrome_plus):
+    page, ctx = chrome_plus
+    high = 2**53 + 71
+    a, b = _qa_pair()
+    account_facts.ingest(ctx.db.engine, 11, "QA|A", [dict(a, magic=0), dict(b, magic=high)], source="QA")
+    account_facts.ingest(ctx.db.engine, 11, "QA|B", [a, b], source="QA")
+    for view in ("performance", "calendario"):
+        select_account(page, view, 11)
+        page.click("Robôs/magics")
+        assert page.js(f"""(() => {{
+          const box = document.querySelector('details.multi[open]');
+          const search = box.querySelector('input[type=search]');
+          if (!search) return false;
+          search.value = '{high}';
+          search.dispatchEvent(new Event("input", {{bubbles:true}}));
+          const rows = box.querySelectorAll(".multi-list label");
+          if (rows.length !== 1 || rows[0].innerText.trim() !== "Magic {high}") return false;
+          rows[0].click();
+          box.open = false;
+          return true;
+        }})()""")
+        page.text(f"magics {high}")
+        if view == "performance":
+            page.text("1 operação(ões) incompleta(s) fora dos totais")
+            page.text(f"0, {high}")
+            page.js("""document.querySelector("details.multi").scrollIntoView({block:"center",behavior:"instant"})""")
+            page.capture("magic-misto")
+        assert not page.errors

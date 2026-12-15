@@ -190,16 +190,19 @@ export function multiPicker(label, onChange) {
   const chosen = new Set();
   const summary = h("summary", { class: "btn" });
   const list = h("div", { class: "multi-list" });
+  const search = h("input", { type: "search", placeholder: "Buscar…", "aria-label": `Buscar em ${label}`, oninput: paint });
   const box = h("details", { class: "multi" }, summary, h("div", { class: "multi-panel" },
     h("div", { class: "toolbar" }, h("button", { onclick: () => { chosen.clear(); paint(); onChange(); } }, "Todos"),
-      h("button", { onclick: () => { chosen.clear(); paint(); box.open = false; onChange(); } }, "Limpar")), list));
+      h("button", { onclick: () => { chosen.clear(); paint(); box.open = false; onChange(); } }, "Limpar")), search, list));
   function paint() {
     summary.textContent = `${label}: ${chosen.size ? `${chosen.size} de ${items.length}` : "todos"}`;
-    clear(list, items.map(([value, text]) => h("label", { class: "check" },
-      h("input", { type: "checkbox", checked: chosen.has(value), onchange: (e) => { if (e.target.checked) chosen.add(value); else chosen.delete(value); paint(); onChange(); } }), text)));
+    const query = search.value.trim().toLowerCase();
+    const matches = items.filter(([, text]) => String(text).toLowerCase().includes(query));
+    clear(list, matches.length ? matches.map(([value, text]) => h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: chosen.has(value), onchange: (e) => { if (e.target.checked) chosen.add(value); else chosen.delete(value); paint(); onChange(); } }), text)) : h("p", { class: "hint" }, "Sem correspondência."));
   }
   paint();
-  return { el: box, values: () => [...chosen], set(next) { items = next; for (const v of [...chosen]) if (!items.some(([x]) => x === v)) chosen.delete(v); paint(); } };
+  return { el: box, values: () => [...chosen], set(next) { items = next; if (!next.length) search.value = ""; for (const v of [...chosen]) if (!items.some(([x]) => x === v)) chosen.delete(v); paint(); } };
 }
 
 export function render(main, ctx) {
@@ -515,7 +518,7 @@ function accountTab(root, { store }) {
     const columns = [
       { label: "Posição", value: (r) => String(r.position_id_text ?? r.position_id) },
       { label: "Ativo", value: (r) => r.symbol }, { label: "Lado", value: (r) => r.side },
-      { label: "Magic", num: true, value: (r) => String(r.magic_text ?? r.magic) },
+      { label: "Magic", num: true, value: (r) => (r.magics_text ?? r.magics).join(", ") },
       { label: "Volume", num: true, value: (r) => fmt.num(r.volume), csv: (r) => r.volume },
       { label: "Entrada (servidor)", value: (r) => fmt.serverTime(r.entry_time, true) },
       { label: "Saída (servidor)", value: (r) => (r.exit_time ? fmt.serverTime(r.exit_time, true) : "aberta") },

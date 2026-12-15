@@ -1688,3 +1688,46 @@ def test_simulation_named_exit_preset_requires_matching_revision_and_wallet(make
     assert proposal["estimate"]["at_targets"] == 14
     assert client.get(endpoint).json() == saved
     assert client.post(endpoint, json=use).json()["intents"][0]["protection"] == proposal
+
+
+def test_mixed_position_visible_by_each_origin_but_never_ranked(make_client):
+    import csv
+    import io
+    from mt5_extracao.collector import account_facts
+    from tests.test_mt5_plus_account_facts import _qa_pair
+    client, guard = make_client()
+    authed(client, guard)
+    engine = client.app.app.state.ctx.db.engine
+    high = 2**53 + 71
+    a, b = _qa_pair()
+    rows = [dict(a, magic=0), dict(b, magic=high)]
+    account_facts.ingest(engine, 11, "QA", rows, source="QA")
+    account_facts.ingest(engine, 11, "QB", [a, b], source="QB")
+    for magic, origin in ((high, "automático"), (0, "manual"), (f"0,{high}", "")):
+        params = dict(login=11, server="QA", magic=str(magic), origin=origin)
+        perf = client.get("/api/performance", params=params).json()
+        cal = client.get("/api/calendar", params=params).json()
+        assert perf["magics_text"] == cal["magics_text"] == ["0", str(high)]
+        assert perf["incomplete_count"] == cal["excluded"]["incompleta"] == 1
+        assert perf["operations_total"] == 1 and not perf["ranking"] and not cal["days"]
+        response = client.get("/api/performance/operations.csv", params=dict(params, digest=perf["operations_digest"]))
+        assert response.status_code == 200
+        record, = csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")), delimiter=";")
+        assert record["Magic"] == f"0, {high}" and not record["Líquido"]
+    contradictory = dict(login=11, server="QA", magic=str(high), origin="manual")
+    assert client.get("/api/performance", params=contradictory).json()["operations_total"] == 0
+    other = client.get("/api/performance", params=dict(login=11, server="QB")).json()
+    assert other["magics"] == [7] and other["summary"]["net"] == 8
+
+
+def test_malformed_magic_does_not_expand_financial_scope(make_client):
+    from mt5_extracao.collector import account_facts
+    from tests.test_mt5_plus_account_facts import _qa_pair
+    client, guard = make_client()
+    authed(client, guard)
+    account_facts.ingest(client.app.app.state.ctx.db.engine, 11, "QA", _qa_pair(), source="QA")
+    for raw in ("manual", "7,erro", "--7", "7,,8", "7.2", " ", "²"):
+        params = dict(login=11, server="QA", magic=raw)
+        for path in ("/api/performance", "/api/calendar"):
+            response = client.get(path, params=params)
+            assert response.status_code == 400 and "magic" in response.json()["message"].lower()
