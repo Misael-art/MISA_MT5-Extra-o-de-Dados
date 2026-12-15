@@ -1,4 +1,5 @@
 """Ensaio F0 sem conta, ponte ou executor nativo."""
+from contextlib import closing
 import sqlite3
 import threading
 import uuid
@@ -202,7 +203,8 @@ def test_one_mark_prices_both_sides_and_rejects_outside_band(book):
     assert state["previews"][0]["allowed"] and not state["previews"][1]["allowed"]
 
 
-def test_disagreement_between_cash_and_projected_profit_blocks_result(book):
+@pytest.mark.parametrize("legacy", [True, False])
+def test_disagreement_between_cash_and_projected_profit_blocks_result(book, legacy):
     import json
     from contextlib import closing
 
@@ -211,10 +213,12 @@ def test_disagreement_between_cash_and_projected_profit_blocks_result(book):
     book.step("fill", volume=1)
     book.step("exit", price=110, volume=1)
     with closing(sqlite3.connect(book.path.with_suffix(".plus-simulation.sqlite3"))) as db, db:
+        if legacy:
+            db.execute("DROP TABLE journal_checks")
         event = json.loads(db.execute("SELECT payload FROM journal WHERE seq=4").fetchone()[0])
         event["deal"]["profit"] = 15
         db.execute("UPDATE journal SET payload=? WHERE seq=4", (json.dumps(event),))
-    with pytest.raises(sim.SimulationError, match="Fluxo de caixa"):
+    with pytest.raises(sim.SimulationError, match="Fluxo de caixa" if legacy else "Conteúdo divergente"):
         sim.run(book.path)
 
 
@@ -525,3 +529,54 @@ def test_amendment_credits_only_the_current_reservation_and_preserves_old_cut(bo
     assert sim.run(book.path, cut=(4, legacy["digest"], legacy["risk_day"])) == legacy
     stopped = book.step("halt")
     assert all(not opt["allowed"] for same in stopped["amendments"].values() for opt in same)
+
+
+@pytest.mark.parametrize("fault", ["tail", "request", "pending", "json"])
+def test_simulation_damaged_journal_never_releases_reserved_risk(book, fault):
+    import json
+
+    reserved = book.step("reserve", side="compra", volume=5)
+    assert reserved["reserved"] == 60
+    accepted = book.step("accept")
+    assert accepted["reserved"] == 60
+    path = book.path.with_suffix(".plus-simulation.sqlite3")
+    with closing(sqlite3.connect(path)) as db, db:
+        if fault == "tail":
+            db.execute("DELETE FROM journal WHERE seq=2")
+        elif fault == "request":
+            db.execute("UPDATE journal SET request_id='outro' WHERE seq=2")
+        elif fault == "json":
+            db.execute("UPDATE journal SET payload='{' WHERE seq=2")
+        else:
+            event = accepted["events"][-1]
+            event["intent"]["pending"] = 0
+            db.execute("UPDATE journal SET payload=? WHERE seq=2", (json.dumps(event),))
+        damaged = db.execute("SELECT * FROM journal ORDER BY seq").fetchall()
+    with pytest.raises(sim.SimulationError, match="Lacuna|divergente"):
+        sim.run(book.path)
+    with pytest.raises(sim.SimulationError, match="Lacuna|divergente"):
+        sim.since(book.path, 0)
+    with pytest.raises(sim.SimulationError, match="Lacuna|divergente"):
+        sim.run(book.path, request(len(damaged), "halt"))
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT * FROM journal ORDER BY seq").fetchall() == damaged
+
+
+def test_legacy_simulation_preserves_cut_and_migrates_only_with_a_valid_command(book):
+    snapshot = book.step("reserve", side="compra", volume=2)
+    path = book.path.with_suffix(".plus-simulation.sqlite3")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE IF EXISTS journal_checks")
+        original = db.execute("SELECT * FROM journal").fetchall()
+    cut = (snapshot["seq"], snapshot["digest"], snapshot["risk_day"])
+    assert sim.run(book.path, cut=cut) == snapshot
+    assert sim.since(book.path, 0) == (snapshot["events"], False, 1)
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, request(1, "fill", book.uid, volume=1))
+    with closing(sqlite3.connect(path)) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='journal_checks'").fetchone()
+    assert book.step("accept")["reserved"] == 24
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT * FROM journal WHERE seq=1").fetchall() == original
+        assert db.execute("SELECT seq FROM journal_checks ORDER BY seq").fetchall() == [(1,), (2,)]
+    assert sim.run(book.path, cut=cut) == snapshot

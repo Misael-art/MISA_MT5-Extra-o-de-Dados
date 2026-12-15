@@ -202,6 +202,55 @@ def chrome_plus(tmp_path, request):
         assert not page.errors
 
 
+@pytest.mark.parametrize("reload_document", [False, True])
+def test_simulated_damaged_reservation_blocks_browser_until_recovery(chrome_plus, reload_document):
+    from contextlib import closing
+    from pathlib import Path
+    import sqlite3
+
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.text("Comissão de ida e volta")
+    if not reload_document:
+        page.js("""(() => {
+          const url = performance.getEntriesByType("resource").find(r => r.name.endsWith("/ws.js")).name;
+          import(url).then(ws => {
+            ws.subscribe("intents:simulacao", event => { window.lastReceipt = event.seq; });
+            window.observing = true;
+          });
+        })()""")
+        wait_for("observador de intenções", lambda: page.js("window.observing"))
+    page.click("Reservar na simulação")
+    page.text("reservado 12 · exposição 0")
+    if not reload_document:
+        wait_for("reserva já entregue", lambda: page.js("window.lastReceipt === 1"))
+    path = Path(ctx.config_path).with_suffix(".plus-simulation.sqlite3")
+    with closing(sqlite3.connect(path)) as db, db:
+        original = db.execute("SELECT payload FROM journal WHERE seq=1").fetchone()[0]
+        damaged = json.loads(original)
+        damaged["intent"]["pending"] = 0
+        db.execute("UPDATE journal SET payload=? WHERE seq=1", (json.dumps(damaged),))
+    if reload_document:
+        before = page.js("performance.timeOrigin")
+        page.call("Page.reload", ignoreCache=True)
+        wait_for("outra sessão de leitura", lambda: page.js("performance.timeOrigin") != before)
+        page.click("Boleta de simulação")
+        page.text("Diário indisponível. Confira a integridade")
+    else:
+        page.click("Reler diário")
+        page.text("Conteúdo divergente")
+    assert "reservado 0" not in page.js("document.body.innerText")
+    assert not page.js("document.querySelector('.simulation-content button') !== null")
+    page.capture("diario-integro-pendente")
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("SELECT COUNT(*) FROM journal").fetchone()[0] == 1
+        db.execute("UPDATE journal SET payload=? WHERE seq=1", (original,))
+    page.click("Reler diário")
+    page.text("reservado 12 · exposição 0")
+    page.click("Cancelar saldo pendente")
+    page.text("reservado 0 · exposição 0")
+
+
 def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page, ctx = chrome_plus
     page.click("Boleta de simulação")

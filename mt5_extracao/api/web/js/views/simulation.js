@@ -65,7 +65,15 @@ export function simulationPanel(root, interactive = false) {
   let pending = false;
   const content = h("div", { class: "simulation-content" });
   const status = h("p", { role: "status" });
-  const reload = h("button", { onclick: () => load() }, "Reler diário");
+  const reload = h("button", { onclick: () => {
+    if (failed && !disposed) {
+      offEvents();
+      failed = false;
+      connected = true;
+      offEvents = ws.subscribe("intents:simulacao", onEvent);
+    }
+    load();
+  } }, "Reler diário");
   clear(root, h("div", { class: "toolbar" }, h("strong", {}, "SIMULAÇÃO · conta 11 · servidor QA · carteira 1 · SIM"), reload),
     h("p", { class: "hint" }, "Cenário sintético local, sem conexão com a conta da barra superior. Valores em unidades fictícias. Todo o histórico em UTC."),
     status, content);
@@ -98,7 +106,7 @@ export function simulationPanel(root, interactive = false) {
       clear(status, errorBox(error), "Releia o diário para verificar o resultado. Nenhuma ação será repetida automaticamente.");
     } finally {
       busy = false;
-      reload.disabled = !connected;
+      reload.disabled = !connected && !failed;
       content.inert = !connected;
       if (pending && connected && !disposed) {
         pending = false;
@@ -265,21 +273,25 @@ export function simulationPanel(root, interactive = false) {
   let failed = false;
   const offStatus = ws.onStatus(state => {
     if (!state.connected) {
+      if (failed) reload.disabled = true;
+      if (connected || failed || revision < 0) suspend("Diário desconectado. Ações bloqueadas até a releitura.");
       failed = false;
-      if (connected || revision < 0) suspend("Diário desconectado. Ações bloqueadas até a releitura.");
     } else if (!connected && !failed) {
       connected = true;
       load();
     }
   });
-  const offEvents = ws.subscribe("intents:simulacao", message => {
+  function onEvent(message) {
     if (message.type === "error" || message.type === "unavailable") {
       failed = true;
-      suspend("Diário indisponível. Reabra o painel para verificar a conexão.");
+      suspend("Diário indisponível. Confira a integridade da cópia e use Reler diário para reconectar.");
+      clear(content);
+      reload.disabled = false;
     } else if (message.gap || message.type === "gap" || message.seq > revision) {
       load();
     }
-  });
+  }
+  let offEvents = ws.subscribe("intents:simulacao", onEvent);
   return () => { disposed = true; chart?.dispose(); offEvents(); offStatus(); };
 }
 

@@ -325,6 +325,47 @@ def _result(events, *, cut=None):
     return result
 
 
+def _fingerprint(seq, request_id, payload):
+    return hashlib.sha256(f"{seq}\n{request_id}\n{payload}".encode()).hexdigest()
+
+
+def _read_journal(db, *, after=0, through=2**63 - 1, limit=-1, migrate=False):
+    """Verificação local contra corrupção acidental. Não é uma assinatura externa."""
+    sealed = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_checks'").fetchone()
+    end = db.execute("SELECT COALESCE(MAX(seq),0) FROM journal").fetchone()[0]
+    if sealed:
+        last = db.execute("SELECT COALESCE(MAX(seq),0) FROM journal_checks").fetchone()[0]
+        if last != end:
+            raise SimulationError("Lacuna no fim do diário simulado. Verifique a cópia de recuperação.")
+    elif migrate:
+        # Bases anteriores recebem a primeira referência na próxima ação válida.
+        # A migração e o novo evento pertencem à mesma transação.
+        db.execute("CREATE TABLE journal_checks (seq INTEGER PRIMARY KEY, digest TEXT NOT NULL)")
+    select = ("SELECT j.seq,j.request_id,j.payload,c.digest FROM journal j "
+              "LEFT JOIN journal_checks c ON c.seq=j.seq" if sealed else
+              "SELECT j.seq,j.request_id,j.payload,NULL FROM journal j")
+    rows = db.execute(select + " WHERE j.seq>? AND j.seq<=? ORDER BY j.seq LIMIT ?", (after, through, limit))
+    events = []
+    for index, (seq, request_id, payload, digest) in enumerate(rows, after + 1):
+        if seq != index:
+            raise SimulationError("Lacuna na sequência do diário simulado.")
+        try:
+            event = json.loads(payload)
+            command = event["command"]
+            if (event["seq"] != seq or command["request_id"] != request_id or command["scope"] != SCOPE
+                    or not isinstance(payload, str)):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise SimulationError("Identidade ou conteúdo divergente no diário simulado.") from None
+        reference = _fingerprint(seq, request_id, payload)
+        if sealed and reference != digest:
+            raise SimulationError("Conteúdo divergente no diário simulado. Verifique a cópia de recuperação.")
+        if migrate and not sealed:
+            db.execute("INSERT INTO journal_checks VALUES (?,?)", (seq, reference))
+        events.append(event)
+    return events
+
+
 def run(config_path, command=None, *, cut=None):
     """O arquivo fica ao lado da configuração resolvida, independente da base habitual."""
     path = Path(config_path).resolve().with_suffix(".plus-simulation.sqlite3")
@@ -356,11 +397,7 @@ def run(config_path, command=None, *, cut=None):
             db.execute("BEGIN IMMEDIATE")
         if db.execute("PRAGMA application_id").fetchone()[0] != 0x53494D31:
             raise SimulationError("O arquivo não contém o diário do simulador.")
-        rows = db.execute("SELECT payload FROM journal WHERE seq <= ? ORDER BY seq",
-                          (cut[0] if cut else 2**63 - 1,))
-        events = [json.loads(row[0]) for row in rows]
-        if any(e["seq"] != index or e["command"]["scope"] != SCOPE for index, e in enumerate(events, 1)):
-            raise SimulationError("Sequência ou origem do diário divergente.")
+        events = _read_journal(db, through=cut[0] if cut else 2**63 - 1, migrate=command is not None)
         if cut is not None:
             snapshot = _result(events, cut=cut)
             if (len(events), snapshot["digest"]) != cut[:2]:
@@ -403,7 +440,9 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         event["trigger"] = trigger
     if affected is not None:
         event["affected"] = affected
-    db.execute("INSERT INTO journal VALUES (?,?,?)", (seq, command["request_id"], json.dumps(event)))
+    payload = json.dumps(event)
+    db.execute("INSERT INTO journal VALUES (?,?,?)", (seq, command["request_id"], payload))
+    db.execute("INSERT INTO journal_checks VALUES (?,?)", (seq, _fingerprint(seq, command["request_id"], payload)))
     events.append(event)
 
 
@@ -464,10 +503,7 @@ def since(config_path, cursor):
         end = db.execute("SELECT COALESCE(MAX(seq),0) FROM journal").fetchone()[0]
         gap = cursor > end
         start = 0 if gap else cursor
-        rows = db.execute("SELECT payload FROM journal WHERE seq > ? ORDER BY seq LIMIT 64", (start,))
-        items = [json.loads(row[0]) for row in rows]
-        if (len(items) != min(64, end - start)
-                or any(e["seq"] != index or e["command"]["scope"] != SCOPE
-                       for index, e in enumerate(items, start + 1))):
+        items = _read_journal(db, after=start, limit=64)
+        if len(items) != min(64, end - start):
             raise SimulationError("Lacuna na sequência do diário simulado.")
         return items, gap, start + len(items)
