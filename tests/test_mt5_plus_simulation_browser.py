@@ -1613,3 +1613,59 @@ def test_new_expert_inputs_require_restart_and_new_receipt(chrome_plus):
     assert state["intents"][0]["side"] == "venda"
     assert state["deployments"][0]["inputs_sha"] == state["intents"][0]["inputs_sha"]
     assert not page.errors
+
+
+def test_limit_projection_is_not_spent(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.text("disponível na carteira 60,00")
+    page.text("limite após esta reserva 48,00")
+    assert simulation.run(ctx.config_path)["reserved"] == 0
+    page.click("Reservar na simulação")
+    page.text("disponível na carteira 48,00")
+    page.text("limite após esta reserva 36,00")
+    assert simulation.run(ctx.config_path)["reserved"] == 12
+    page.capture("previa-limite")
+    assert not page.errors
+
+
+def test_expert_start_waits_for_manual_budget_on_control_and_receipt(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO")
+    assert page.js("""(() => {
+      const input = [...document.querySelectorAll('#main label')].find(
+        el => el.innerText.trim() === 'Limite da carteira')?.querySelector('input');
+      if (!input) return false;
+      input.value = '12';
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+      return true;
+    })()""")
+    page.click("Revisar limite")
+    page.click("Confirmar")
+    page.text("Vigente 12")
+    page.text("disponível na carteira 12,00")
+    page.text("limite após esta reserva 0,00")
+    assert not simulation.run(ctx.config_path)["reserved"]
+    page.click("Reservar na simulação")
+    page.text("Sem margem para a entrada do Expert")
+    assert page.js("""[...document.querySelectorAll("button")].some(
+      b => b.innerText === "Iniciar roteiro" && b.disabled)""")
+    page.click("Cancelar saldo pendente")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.click("Reservar na simulação")
+    page.text("Sem margem para a entrada do Expert")
+    assert page.js("""[...document.querySelectorAll("button")].some(
+      b => b.innerText === "Simular recibo do Expert" && b.disabled)""")
+    page.click("Cancelar saldo pendente")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO")
+    state = simulation.run(ctx.config_path)
+    assert state["reserved"] == state["exposure"] == 0 and not state["deals"]
+    assert not page.errors

@@ -546,16 +546,34 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         raise SimulationError("Transição ou volume incompatível com o saldo da intenção.")
     if not item["pending"] and not item["open"]:
         item.pop("protection", None)
+    if action in ("reserve", "amend"):
+        _admit_volume(items, deals, scope, now, spent, rules, limits)
+    return item["state"], item, None
+
+
+def _admit_volume(items, deals, scope, now, spent, rules, limits):
     reserved, exposure = _risk(items.values())
-    if action in ("reserve", "amend") and scope in rules:
+    if scope in rules:
         _check_wallet_rules(items, scope, rules[scope])
-    if action in ("reserve", "amend") and spent + reserved + exposure > LIMIT:
+    if spent + reserved + exposure > LIMIT:
         raise SimulationError(f"A reserva ultrapassa o limite conjunto da carteira simulada. "
                               f"Perdas {spent}, reserva {reserved}, exposição {exposure}, limite {LIMIT}.")
-    if (action in ("reserve", "amend") and scope in limits
+    if (scope in limits
             and _wallet_balance(items, deals, now // DAY_MS, scope, limits[scope]) < 0):
         raise SimulationError("A reserva ultrapassa o limite da carteira simulada.")
-    return item["state"], item, None
+
+
+def _check_activation(robot, items, deals, events, now):
+    # Não duplicar o compromisso da intenção já existente ao retomar um roteiro pausado.
+    if any(i.get("deployment_id") == robot["deployment_id"] and (i["pending"] or i["open"])
+           for i in items.values()):
+        return
+    scope = robot["scope"]
+    projected = items.copy()
+    projected[None] = dict(scope=scope, pending=robot["inputs"]["volume"], open=0,
+                           protection=robot["inputs"])
+    _admit_volume(projected, deals, scope, now, _daily_loss(deals, now // DAY_MS),
+                  _wallet_rules(events), _limits(events))
 
 
 def _unconfirmed(db, item, deal, seq):
@@ -958,8 +976,11 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
     deployment = None
     if command["action"].startswith("robot.") and command["action"] != "robot.reserve":
         from .simulation_robots import transition
-        items, _, halted = _snapshot(events)
+        items, deals, halted = _snapshot(events)
         deployment = transition(command, events, now, items, halted, _profiles(events))
+        if command["action"] in ("robot.start", "robot.resume") or (
+                command["action"] == "robot.ack" and deployment["state"] == "ATIVO"):
+            _check_activation(deployment, items, deals, events, now)
         state, item, deal = deployment["state"], None, None
     elif affected is None:
         state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
