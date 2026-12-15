@@ -2783,3 +2783,38 @@ def test_ultra_audit_receipt_position_summary(chrome_plus, tmp_path):
     page.text("Sem perdas")
     page.text("Sem prova completa")
     assert page.js("!!document.querySelector('.ultra-history button[disabled]')")
+
+
+def test_monitor_across_views_with_partial_and_recovered_rows(chrome_plus):
+    from mt5_extracao.backtest_progress import current
+    from types import SimpleNamespace
+    page, ctx = chrome_plus
+    page.route("backtests")
+    a, b, c = [("Teste", "EURUSD", tf) for tf in ("M1", "M5", "M15")]
+    watch = ctx.backtest_monitor.add("Campanha", [a, b, c])
+    watch.finish(a, {"metrics": {"trades": 1, "net_profit": 3, "initial_equity": 100, "win_rate": 1,
+                                 "profit_factor_status": "no_losses"}}, reused=True)
+    with watch.track(b):
+        current().begin(100, 200)
+        current().opened(2)
+        current().closed(SimpleNamespace(pnl=-5, exit_time="2026-01-01 10:00:00"))
+        current().advance(50)
+        page.text("1 em curso · 1 na fila")
+        page.click("Backtests ▾")
+        page.text("Sem perdas")
+        page.text("25%")
+        page.text("2026-01-01 10:00")
+        assert page.js("document.querySelectorAll('#bt-details tbody tr').length") == 3
+        page.route("laboratorio")
+        current().advance(130)
+        page.text("65%")
+        page.click("Recolher ao terminar")
+    watch.finish(b, None)
+    watch.end()
+    page.text("Interrompidos 1")
+    assert page.js("document.querySelector('#bt-details').hidden")
+    page.click("Backtests ▾")
+    page.text("falhou")
+    page.text("interrompido")
+    page.js("document.querySelector('#backtest-monitor [aria-label=\"Dispensar monitor\"]').click()")
+    assert page.js("document.querySelector('#backtest-monitor').hidden")

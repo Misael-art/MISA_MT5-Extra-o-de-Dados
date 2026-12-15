@@ -85,6 +85,8 @@ def _browser_ids(record):
 def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     app = FastAPI(title="MT5 Plus", version="0.1.0", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     from .sampler import Supervisor
+    from mt5_extracao.backtest_progress import Registry
+    ctx.backtest_monitor = Registry()
     app.state.sampler = Supervisor(ctx)
     hub = Hub()
     app.state.ctx, app.state.guard, app.state.hub = ctx, guard, hub
@@ -1855,7 +1857,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.post("/api/robots/{key}/backtest")
     async def robot_backtest(key: str, request: Request):
         body = await _body(request) or {}
-        result = await run_in_threadpool(_preset_call, robots_mod.backtest, key, body)
+        result = await run_in_threadpool(ctx.backtest_monitor.single, "Robô", key, body,
+                                         _preset_call, robots_mod.backtest, key, body)
         if isinstance(result, dict):
             with ctx._cache_lock:
                 ctx._cache.pop("robots", None)
@@ -1903,6 +1906,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     backtest_batches = backtests_mod.BacktestBatches()
     app.state.backtest_batches = backtest_batches
 
+    @app.get("/api/backtests/monitor")
+    def backtest_monitor(details: bool = True):
+        return ctx.backtest_monitor.snapshot(details)
+
     @app.get("/api/backtests/strategies")
     def backtest_strategies():
         return ctx.cached("strategies_info", 3600, backtests_mod.strategies)
@@ -1914,7 +1921,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.post("/api/backtests/strategy")
     async def backtest_strategy(request: Request):
         body = await _body(request)
-        result = await run_in_threadpool(_preset_call, backtests_mod.strategy_backtest, body)
+        result = await run_in_threadpool(ctx.backtest_monitor.single, "Estratégia", None, body,
+                                         _preset_call, backtests_mod.strategy_backtest, body)
         if isinstance(result, dict):
             ctx.events.add("backtest", f"{result['strategy']} em {result['symbol']} {result['timeframe']}: "
                                        f"{result['metrics']['trades']} operações.")

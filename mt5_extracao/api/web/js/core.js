@@ -25,6 +25,9 @@ export class ApiError extends Error {
 }
 
 export async function api(path, { method = "GET", body, signal } = {}) {
+  if (method === "POST" && /^\/api\/(backtests\/(strategy|batches)|robots\/[^/]+\/backtest|data\/battery|campaigns\/runs)$/.test(path)) {
+    window.dispatchEvent(new Event("backtest-request"));
+  }
   const response = await fetch(path, {
     method, credentials: "same-origin", cache: "no-store", signal,
     headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,

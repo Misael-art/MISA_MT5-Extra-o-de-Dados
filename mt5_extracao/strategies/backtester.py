@@ -361,6 +361,11 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     tgt_long, tgt_short = sig["target_long"].to_numpy(dtype=float), sig["target_short"].to_numpy(dtype=float)
     atr = sig["atr"].to_numpy(dtype=float)
 
+    from mt5_extracao.backtest_progress import current
+    observer = current()
+    stride = max(1, n // 200)
+    if observer is not None:
+        observer.begin(cfg.initial_equity, n)
     equity = cfg.initial_equity
     trades: List[Trade] = []
     skipped_min_lot = skipped_gap = 0
@@ -399,9 +404,13 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                             bars=i - pos["i"] + 1, exit_reason=EXIT_REASONS[reason],
                             equity_before=pos["equity_before"], stop_price=None if signal_only else float(pos["initial_stop"]),
                             target_price=None if pos["target"] is None else float(pos["target"])))
+        if observer is not None:
+            observer.closed(trades[-1])
         pos = None
 
     for i in range(n):
+        if observer is not None and i % stride == 0:
+            observer.advance(i)
         if check is not None and i % 256 == 0:
             check()
         # Nova decisão do fechamento anterior só atua na próxima abertura.
@@ -477,6 +486,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                            "remaining": volume, "risk_px": risk_px, "risk_money": None if signal_only else risk_px * ppu * volume,
                            "pnl": -cfg.commission_per_lot * volume, "i": i, "partial_done": False,
                            "equity_before": equity + cash_total}
+                    if observer is not None:
+                        observer.opened(volume)
                     if entry_policy is not None:
                         session = session_decision["session_start"]
                         session_counts[session] = session_counts.get(session, 0) + 1
@@ -583,6 +594,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         balances[-1] = floating[-1] = equity + cash_total
 
     eq_times = [times.iloc[0]] + [t.exit_time for t in trades] if n else []
+    if observer is not None:
+        observer.advance(n)
     eq_vals = [cfg.initial_equity] + list(cfg.initial_equity + np.cumsum([t.pnl for t in trades])) if n else []
     performance = unitized_equity(floating, flows, cfg.initial_equity)
     trajectory=journal.payload(valuation_metadata(spec,cfg)) if journal is not None else {}

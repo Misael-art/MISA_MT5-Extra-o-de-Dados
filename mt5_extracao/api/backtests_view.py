@@ -210,7 +210,11 @@ class BacktestBatches:
         names = {r.key: r.name for r in robots}
         budget = job["budget"]
 
+        watch = ctx.backtest_monitor.add("Lote", [(r.key, s, t.name) for r in robots for t in tfs for s in symbols])
+
         def progress(item):
+            watch.finish((item["robot"], item["symbol"], item["timeframe"]), item["run"],
+                         reused=item["skipped"], interrupted=item.get("status") == "interrupted")
             job["current"] += 1
             head = f"{names[item['robot']]} {item['symbol']} {item['timeframe']}"
             if item["run"] is None:
@@ -223,7 +227,7 @@ class BacktestBatches:
 
         try:
             results = backtest.run_batch(ctx.db, ctx.config, robots, symbols, tfs, start, end, None,
-                                         resume=job["request"]["resume"], progress=progress, budget=budget)
+                                         resume=job["request"]["resume"], progress=progress, budget=budget, watch=watch)
             failed = [r for r in results if r["run"] is None]
             skipped = sum(1 for r in results if r["skipped"])
             partial = bool(budget.reason) or len(results) < job["total"]
@@ -244,6 +248,8 @@ class BacktestBatches:
         except Exception as error:                       # falha inesperada não derruba a API
             log.exception("Lote de backtests falhou")
             job.update(state="erro", error={"state": "falha", "message": str(error)})
+        finally:
+            watch.end()
         job["elapsed_s"] = round(time.monotonic() - started, 3)
         job["stage"] = job["state"]
         summary = (job["result"] or {}).get("summary") or {}

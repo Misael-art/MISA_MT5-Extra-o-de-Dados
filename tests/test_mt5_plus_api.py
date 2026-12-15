@@ -2000,3 +2000,31 @@ def test_ultra_campaign_report_is_offline_and_guarded(make_client):
     assert data["groups"][0]["retained"] == 2 and not data["activation_authorized"]
     assert client.post(path, content=b'{"a":1,"a":2}').status_code == 422
     assert client.post(path, json=dict(batch, planned=3)).status_code == 422
+
+
+def test_backtest_monitor_local_worker_and_errors(make_client, monkeypatch):
+    from mt5_extracao.api import backtests_view
+    from mt5_extracao.backtest_progress import current
+
+    def receipt(config, db, body):
+        current().begin(100, 20)
+        current().advance(10)
+        current().closed(types.SimpleNamespace(pnl=2, exit_time="2026-01-01 10:00"))
+        return dict(body, metrics={"trades": 1, "net_profit": 2, "profit_factor_status": "no_losses"})
+
+    client, guard = make_client()
+    path = "/api/backtests/monitor"
+    assert client.get(path).status_code == 403
+    authed(client, guard)
+    assert client.get(path).json()["total"] == 0
+    assert client.post("/api/backtests/strategy", json={}).status_code == 400
+    assert client.get(path).json()["failed"] == 1
+    monkeypatch.setattr(backtests_view, "strategy_backtest", receipt)
+    response = client.post("/api/backtests/strategy", json=dict(strategy="QA", symbol="A", timeframe="M5"))
+    assert response.status_code == 200
+    data = client.get(path).json()
+    assert not data["active"] and data["rows"][0]["balance"] == 102
+    assert data["rows"][0]["pf"] is None and data["rows"][0]["best"] == 2
+    assert client.get(path + "?details=false").json()["rows"] == []
+    other, guard = make_client()
+    assert authed(other, guard).get(path).json()["total"] == 0

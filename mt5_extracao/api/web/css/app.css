@@ -472,3 +472,36 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .market-desk .clock-toggle input { width:auto; vertical-align:middle; margin-right:6px; }
 .grid-receipt { border-left:3px solid var(--accent); padding:5px 9px; font-variant-numeric:tabular-nums; background:var(--field); }
 .cash-actions { min-width:0; padding:0; border:0; margin:8px 0; }
+
+/* A fila continua acessível ao trocar de área. As tabelas rolam dentro da barra. */
+.global-header { position: sticky; top: 0; z-index: 5; min-width: 0; }
+#backtest-monitor { background: var(--surface); border-bottom: 1px solid var(--border);
+  font-size: var(--fs-small); font-variant-numeric: tabular-nums; box-shadow: 0 3px 8px #0816290a; }
+.bt-bar, .bt-summary, .bt-bar label { display: flex; align-items: center; gap: var(--gap); white-space: nowrap; }
+.bt-bar { padding: 5px 14px; overflow-x: auto; }
+.bt-bar label { gap: 4px; color: var(--ink2); cursor: pointer; }
+.bt-bar input { accent-color: var(--accent); }
+.bt-bar .bt-summary { flex: 1; color: var(--ink2); background: var(--page); border-color: var(--grid);
+  padding: 7px 12px; font-size: inherit; font-weight: 500; }
+.bt-bar .bt-summary:hover { background: var(--select); border-color: var(--accent); }
+.bt-summary strong:first-child { color: var(--ink); }
+.bt-live, .bt-executando .bt-state { color: var(--accent); font-weight: 650; }
+#backtest-monitor progress { appearance: none; background: var(--border); height: 6px; border-radius: 4px; border: 0; }
+#backtest-monitor progress::-webkit-progress-bar { background: var(--border); border-radius: 4px; }
+#backtest-monitor progress::-webkit-progress-value { background: var(--meter, var(--accent)); border-radius: 4px; }
+#backtest-monitor progress::-moz-progress-bar { background: var(--meter, var(--accent)); border-radius: 4px; }
+.bt-summary progress { flex: 1; min-width: 72px; }
+.bt-scroll { max-height: 37vh; overflow: auto; }
+.bt-scroll td, .bt-scroll th { padding: 5px 10px; }
+.bt-scroll td:nth-child(2) { min-width: 165px; }
+.bt-scroll progress { display: block; margin: 4px 0; }
+.bt-scroll small, .bt-help { display: block; color: var(--muted); font-size: 11px; }
+.bt-scroll td:first-child, .bt-scroll th:first-child { position: sticky; left: 0; background: var(--surface); }
+.bt-scroll th:first-child { z-index: 2; }
+.bt-percent { float: right; margin-left: 8px; }
+.bt-help { padding: 6px 14px; background: var(--page); }
+.bt-executando { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.bt-concluído, .bt-reutilizado { --meter: var(--good); }
+.bt-falhou { --meter: var(--bad); }
+.bt-interrompido { --meter: var(--warn); }
+.bt-stale .bt-summary, .bt-stale .bt-scroll { opacity: .65; }

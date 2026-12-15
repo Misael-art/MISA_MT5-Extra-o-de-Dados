@@ -146,6 +146,7 @@ class BatchRunner:
         self.on_event = on_event or (lambda event: None)
         self.governor = governor or ResourceGovernor(**limits_from_config(config))
         self._run = run
+        self.watch = None
         self.budget = budget or budget_mod.Budget(db, config, batch_id=batch_id)
         self.batch_id = self.budget.batch_id
         self._entries = {}
@@ -157,11 +158,20 @@ class BatchRunner:
         self._thread: Optional[threading.Thread] = None
         self.results: List[dict] = []
 
+    def observe(self, registry, group):
+        from mt5_extracao.backtest_progress import job_key
+        self.watch = registry.add(group, [job_key(j) for j in self.jobs])
+
     def start(self) -> "BatchRunner":
         if self.running:
             raise ValueError("Este executor já está em andamento; aguarde antes de iniciar outro lote.")
         self._thread = threading.Thread(target=self._coordinate, name="mt5x-backtests", daemon=True)
-        self._thread.start()
+        try:
+            self._thread.start()
+        except RuntimeError:
+            if self.watch:
+                self.watch.end()
+            raise
         return self
 
     def cancel(self) -> None:
@@ -181,6 +191,8 @@ class BatchRunner:
 
     def _emit(self, **event) -> None:
         try:
+            if self.watch and event["kind"] == FINISHED:
+                self.watch.end()
             self.on_event(event)
         except Exception:
             log.exception("Erro ao avisar o andamento dos backtests")
@@ -192,8 +204,11 @@ class BatchRunner:
                 raise ValueError(entry["preparation_error"])
             if self._validate_job is not None:
                 self._validate_job(job, entry)
-            record = self._run(self.db, self.config, job) if self._run is not None else run_job(
-                self.db, self.config, job, control=control, entry=entry)
+            from contextlib import nullcontext
+            from mt5_extracao.backtest_progress import job_key
+            with self.watch.track(job_key(job)) if self.watch else nullcontext():
+                record = self._run(self.db, self.config, job) if self._run is not None else run_job(
+                    self.db, self.config, job, control=control, entry=entry)
             return {"job": job, "run": record, "error": ""}
         except budget_mod.Interrupted as exc:
             control.result("interrupted", str(exc))
@@ -218,6 +233,7 @@ class BatchRunner:
         try:
             plan = self.budget.prepare([(job.robot, job.symbol, job.timeframe) for job in self.jobs], **self._prepare_options)
             self._entries = {id(job): entry for job, entry in zip(self.jobs, plan)}
+            from mt5_extracao.backtest_progress import job_key
             recovered = []
             for job in pending:
                 record = self.budget.recovered(self._entries[id(job)]["key"])
@@ -227,6 +243,8 @@ class BatchRunner:
                     result = dict(job=job, run=record, error="")
                     self.results.append(result)
                     recovered.append(job)
+                    if self.watch:
+                        self.watch.finish(job_key(job), record, reused=True)
                     cpu, ram = governor.read()
                     self._emit(kind=DONE, completed=len(self.results), total=total, cpu=cpu, ram=ram, **result)
             pending = [job for job in pending if job not in recovered]
@@ -259,6 +277,9 @@ class BatchRunner:
                     for future in finished:
                         running.pop(future)
                         result = future.result()
+                        if self.watch:
+                            self.watch.finish(job_key(result["job"]), result["run"],
+                                              interrupted=result.get("interrupted", False))
                         self.results.append(result)
                         interrupted += bool(result.get("interrupted"))
                         failed += result["run"] is None and not result.get("interrupted")
