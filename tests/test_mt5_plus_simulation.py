@@ -1841,3 +1841,44 @@ def test_sim_robot_foreign_magic_refused_before_profile_and_position_never_recla
     final = book.step("mark", price=94)
     assert final["balance"] == 10004 and final["performance"]["summary"]["net"] == 4
     assert len(final["deals"]) == 2 and all(d["magic"] == 101 for d in final["deals"])
+
+
+def test_stopped_robot_can_change_preset_only_with_new_receipt(book):
+    old = _register_sim_robot(book, 104)
+    uid = old["deployment_id"]
+
+    def change(revision=2):
+        return _robot_step(book, "revision", uid, preset_revision=revision)
+
+    live = _start_sim_robot(book, old)
+    cut = live["seq"], live["digest"], live["risk_day"]
+    with pytest.raises(sim.SimulationError, match="PARADO"):
+        change()
+    _robot_step(book, "pause", uid)
+    _observe_robot(book, old)
+    with pytest.raises(sim.SimulationError, match="PARADO"):
+        change()
+    _robot_step(book, "stop", uid)
+    with pytest.raises(sim.SimulationError, match="PARADO"):
+        change()
+    stopped = _observe_robot(book, old)
+    for invalid in (True, 0, 1, 3, "2"):
+        with pytest.raises(sim.SimulationError):
+            change(invalid)
+    assert sim.run(book.path) == stopped
+    updated = change()
+    new, = updated["deployments"]
+    assert new["state"] == "PARADO" and new["preset_revision"] == 2
+    assert new["magic"] == 104 and new["inputs_sha"] != old["inputs_sha"]
+    assert new["heartbeat"] is None and not new.get("receipt_id") and not new["control_id"]
+    assert sim.run(book.path, updated["events"][-1]["command"]) == updated
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", uid)
+    _robot_step(book, "start", uid)
+    with pytest.raises(sim.SimulationError, match="divergente"):
+        _observe_robot(book, old)
+    _observe_robot(book, new)
+    item, = _robot_step(book, "reserve", uid)["intents"]
+    assert item["side"] == "venda" and item["inputs_sha"] == new["inputs_sha"]
+    assert item["protection"]["stop"] == 105 and item["protection"]["target"] == 95
+    assert sim.run(book.path, cut=cut) == live

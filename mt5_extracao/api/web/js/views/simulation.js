@@ -523,20 +523,25 @@ function robotPanel(data, wallet, act, opened, timers) {
       status.textContent = `${r.name} · ${state} · v${r.preset_revision} · ${r.inputs.side} · stop ${r.inputs.stop} · alvo ${r.inputs.target}`;
       status.className = ["DESCONHECIDO", "ERRO", "TRAVADO"].includes(state) ? "notice bad" : "";
       clear(actions);
-      function command(action, label, disabled = false) {
+      function command(action, label, disabled = false, extra = {}) {
         const receipt = ["ack", "heartbeat"].includes(action);
         const button = h("button", { disabled: locked || disabled, onclick: async () => {
-          if (["start", "resume", "reserve"].includes(action)) {
+          if (["start", "resume", "reserve", "revision"].includes(action)) {
             const text = `SIMULAÇÃO · QA · 11 · carteira ${wallet} · revisão ${data.seq}. ${label} · ${status.textContent}. ` +
               `Volume 1 · reserva por entrada ${data.unit_risk} · comissão total ${2 * data.commission}. Apenas SIM.`;
             if (!await confirmDialog(text) || !button.isConnected) return;
           }
           act("robot." + action, action === "reserve" ? crypto.randomUUID() : null,
-            { deployment_id, ...(receipt ? { inputs_sha, fingerprint, control_id: r.control_id } : {}) });
+            { deployment_id, ...extra, ...(receipt ? { inputs_sha, fingerprint, control_id: r.control_id } : {}) });
         } }, label);
         actions.append(button);
       }
-      if (state === "PARADO") command("start", "Iniciar roteiro", data.halted);
+      if (state === "PARADO") {
+        command("start", "Iniciar roteiro", data.halted);
+        const next = r.preset_revision === 1 ? 2 : 1;
+        const description = preset.querySelector(`option[value="${next}"]`).textContent;
+        command("revision", `Trocar para ${description} · exige novo início e recibo`, held, { preset_revision: next });
+      }
       if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) command("ack", "Simular recibo do Expert");
       if (["ATIVO", "DESCONHECIDO"].includes(state)) command("heartbeat", "Simular sinal de vida", data.halted);
       if (state === "ATIVO") command("reserve", "Reservar pelo Expert", data.halted || held);

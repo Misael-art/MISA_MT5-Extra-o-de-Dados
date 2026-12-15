@@ -9,6 +9,7 @@ from .simulation import PORTFOLIOS, SimulationError, _digest
 
 PULSE_MS = 30_000
 ACTIONS = {"robot." + name: {"deployment_id"} for name in ("start", "pause", "resume", "stop", "reserve")}
+ACTIONS["robot.revision"] = {"deployment_id", "preset_revision"}
 ACTIONS["robot.register"] = {"deployment_id", "magic", "preset_revision"}
 for _name in ("ack", "heartbeat"):
     ACTIONS["robot." + _name] = {"deployment_id", "fingerprint", "inputs_sha", "control_id"}
@@ -105,6 +106,15 @@ def transition(data, events, now, items, halted, profiles):
         return _register(data, now, robots, profiles)
     robot = _get(robots, uid, scope)
     state = observed(robot, now)
+    if action == "robot.revision":
+        # A parada anterior tem recibo próprio. Nenhuma autorização acompanha os inputs novos.
+        if state != "PARADO" or any(i.get("deployment_id") == uid and (i["open"] or i["pending"])
+                                     for i in items.values()):
+            raise SimulationError("Troque a revisão somente com o Expert PARADO e sem saldo ou posição.")
+        if data["preset_revision"] == robot["preset_revision"]:
+            raise SimulationError("O Expert já está configurado com essa revisão.")
+        others = {key: row for key, row in robots.items() if key != uid}
+        return _register(dict(data, magic=robot["magic"]), now, others, profiles)
     if action in REQUESTS:
         allowed, following = REQUESTS[action]
         if state not in allowed or halted and action in ("robot.start", "robot.resume"):
