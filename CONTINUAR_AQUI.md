@@ -45,6 +45,10 @@ modo de conta. Os PRs do App e seus próximos aceites são:
 
 Atividade informa lacunas e retoma o trecho disponível na F1. A leitura
 conflável do terminal recebe snapshot e sequência por assinatura.
+Posições abertas e ordens pendentes incluem o escopo confirmado da
+conta. Visão geral e Operar retiram os dados anteriores quando
+a conta muda ou o socket cai. A prova sintética troca login, servidor
+e moeda durante a leitura e só publica os novos dados no escopo certo.
 O tópico `jobs` envia o estado atual da fila de trabalhos em Atividade.
 Ao reconectar, a tela recebe um snapshot novo da mesma fonte da rota de
 consulta e de cancelamento. Durante a desconexão, a tela conserva o

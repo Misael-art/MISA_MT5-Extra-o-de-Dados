@@ -34,6 +34,38 @@ export function orderColumns() {
   ];
 }
 
+export function showAccountExposure(store, topic, box, columns, empty) {
+  let snapshot = null;
+  let drawn;
+  function paint() {
+    const account = store.terminal?.account;
+    const scope = snapshot?.scope;
+    const valid = snapshot?.available && scope && account?.login_text === scope.login_text && account?.server === scope.server;
+    const displayed = valid ? snapshot : !snapshot ? "Aguardando dados atuais do terminal."
+      : snapshot.reason === "identidade_alterada" || snapshot.available ? "Aguardando dados da conta atual."
+      : "Leitura indisponível para esta conta.";
+    if (displayed === drawn) return;
+    drawn = displayed;
+    clear(box, valid ? table(columns(scope.currency), snapshot.items, { empty })
+      : h("p", { class: "muted", role: "status" }, displayed));
+  }
+  const offStore = store.on(paint);
+  const offTopic = ws.subscribe(`${topic}:principal`, (message) => {
+    if (message.type === "state") {
+      snapshot = message.data;
+      paint();
+    }
+  });
+  const offConnection = ws.onStatus(({ connected }) => {
+    if (!connected) {
+      snapshot = null;
+      paint();
+    }
+  });
+  paint();
+  return () => { offStore(); offTopic(); offConnection(); };
+}
+
 export function render(main, { store }) {
   const terminalBox = h("div");
   const accountBox = h("div", { class: "grid cards" });
@@ -60,10 +92,8 @@ export function render(main, { store }) {
       soonCard("Patrimônio do dia", "Curva de 1 s por instância a partir do coletor residente (MP-PERF-01). Perda do dia × limite e stop global chegam com a Safety (MP-RSK-01, F3/F6).", "F3")),
     h("div", { class: "section" }, card("Base de dados", baseBox)));
 
-  let currency = "";
   const renderTerminal = (t) => {
     if (!t) {
-      currency = "";
       clear(terminalBox, h("p", { class: "muted", role: "status" }, "Aguardando o estado atual do terminal."));
       clear(accountBox, metric("Conta", "—", "Aguardando atualização."));
       return;
@@ -73,7 +103,6 @@ export function render(main, { store }) {
       ok ? h("strong", {}, "Terminal conectado · ") : null, t.message,
       !ok ? h("span", {}, " ", h("a", { href: "#/configuracoes" }, "Conectar em Configurações → Conexão")) : null));
     const a = t.account;
-    currency = a ? a.currency : "";
     if (!a) {
       clear(accountBox, metric("Conta", "—", "Sem conta lida agora."));
       return;
@@ -88,24 +117,8 @@ export function render(main, { store }) {
   renderTerminal(store.terminal);
   const offStore = store.on((s) => renderTerminal(s.terminal));
 
-  clear(positionsBox, h("p", { class: "muted" }, "Carregando…"));
-  clear(ordersBox, h("p", { class: "muted" }, "Carregando…"));
-  const offPositions = ws.subscribe("positions:principal", (m) => {
-    if (m.type !== "state") return;
-    clear(positionsBox, m.data.available ? table(positionColumns(currency), m.data.items, { empty: "Nenhuma posição aberta." })
-      : h("p", { class: "muted" }, "Indisponível: terminal sem conexão."));
-  });
-  const offOrders = ws.subscribe("orders:principal", (m) => {
-    if (m.type !== "state") return;
-    clear(ordersBox, m.data.available ? table(orderColumns(), m.data.items, { empty: "Nenhuma ordem pendente." })
-      : h("p", { class: "muted" }, "Indisponível: terminal sem conexão."));
-  });
-  const offConnection = ws.onStatus((state) => {
-    if (state.connected) return;
-    for (const box of [positionsBox, ordersBox]) {
-      clear(box, h("p", { class: "muted" }, "Reconectando. Aguardando dados atuais do terminal."));
-    }
-  });
+  const offPositions = showAccountExposure(store, "positions", positionsBox, positionColumns, "Nenhuma posição aberta.");
+  const offOrders = showAccountExposure(store, "orders", ordersBox, orderColumns, "Nenhuma ordem pendente.");
   const events = [];
   let activityIncomplete = false;
   const drawActivity = () => clear(activityBox,
@@ -216,5 +229,5 @@ export function render(main, { store }) {
       : h("p", { class: "warn" }, inv.message));
   }).catch((e) => clear(baseBox, h("p", { class: "bad" }, e.message)));
 
-  return () => { alive = false; clearTimeout(timer); offStore(); offPositions(); offOrders(); offConnection(); offActivity(); };
+  return () => { alive = false; clearTimeout(timer); offStore(); offPositions(); offOrders(); offActivity(); };
 }

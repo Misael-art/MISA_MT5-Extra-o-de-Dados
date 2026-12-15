@@ -2,8 +2,7 @@
 // atalhos de TF (dígitos + Enter, §11.11), régua no botão do meio, posições e ordens ao vivo e o histórico do dia
 // (fatos gravados da conta). A boleta aparece como "em breve": ordens dependem do executor MQL5 sobre a Safety (F6).
 import { api, card, clear, cssVar, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
-import * as ws from "../ws.js";
-import { orderColumns, positionColumns } from "./overview.js";
+import { orderColumns, positionColumns, showAccountExposure } from "./overview.js";
 import { indicatorPane, realVolumeStatus } from "./operate_visual.js";
 import { createIndicatorChart, legendText } from "./indicator_chart.js";
 import { createAngularView } from "./angular_view.js";
@@ -442,15 +441,8 @@ export function render(main, { store }) {
     indicatorChart.theme();
   };
   document.addEventListener("mt5p:theme", onTheme);
-  const offPositions = ws.subscribe("positions:principal", (m) => {
-    if (m.type !== "state") return;
-    const currency = store.terminal && store.terminal.account ? store.terminal.account.currency : "";
-    clear(positionsBox, m.data.available ? table(positionColumns(currency), m.data.items, { empty: "Nenhuma posição aberta." }) : h("p", { class: "muted" }, "Indisponível: terminal sem conexão."));
-  });
-  const offOrders = ws.subscribe("orders:principal", (m) => {
-    if (m.type !== "state") return;
-    clear(ordersBox, m.data.available ? table(orderColumns(), m.data.items, { empty: "Nenhuma ordem pendente." }) : h("p", { class: "muted" }, "Indisponível: terminal sem conexão."));
-  });
+  const offPositions = showAccountExposure(store, "positions", positionsBox, positionColumns, "Nenhuma posição aberta.");
+  const offOrders = showAccountExposure(store, "orders", ordersBox, orderColumns, "Nenhuma ordem pendente.");
   return () => {
     disposed = true;
     request++;

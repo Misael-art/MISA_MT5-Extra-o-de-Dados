@@ -1852,6 +1852,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                 if message is not None:
                     activity_seq = await _handle(websocket, message, subscriptions, activity_seq)
                 now = time.monotonic()
+                exposure = None
                 for name, (topic, params, digest, checked, seq) in list(subscriptions.items()):
                     if topic.topic_class == topics_mod.DURABLE:
                         items, gap, last = ctx.events.since(activity_seq)
@@ -1868,6 +1869,13 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                         continue
                     if topic.name == "jobs":
                         data = await run_in_threadpool(activity_jobs)
+                    elif topic.name in ("positions", "orders") and params["instance"] == "principal":
+                        if exposure is None:
+                            exposure = await run_in_threadpool(ctx.cached, "current_account_exposure", 0.25,
+                                                               lambda: _current_exposure(ctx.gateway))
+                        rows = exposure[topic.name]
+                        data = {"available": rows is not None, "items": rows or [], "scope": exposure["scope"],
+                                "reason": exposure["reason"] if rows is None else None}
                     else:
                         data = await run_in_threadpool(_topic_state, ctx, hub, topic.name, params)
                     new = _digest(data)
@@ -1934,13 +1942,23 @@ def _topic_state(ctx, hub, name, params):
     if name == "account":
         status = ctx.gateway.status()
         return {"state": status["state"], "account": status.get("account")}
-    if name == "positions":
-        rows = ctx.gateway.positions()
-        return {"available": rows is not None, "items": rows or []}
-    if name == "orders":
-        rows = ctx.gateway.orders()
-        return {"available": rows is not None, "items": rows or []}
     return {"available": False}
+
+
+def _current_exposure(gateway):
+    """A origem acompanha posição e ordem e só é publicada se a conta continuou a mesma."""
+    before = gateway.status(fresh=True).get("account")
+    if not before or not before.get("login") or not before.get("server"):
+        return {"positions": None, "orders": None, "scope": None, "reason": "conta_indisponivel"}
+    positions, orders = gateway.positions(), gateway.orders()
+    after = gateway.status(fresh=True)
+    current = after.get("account") or {}
+    if (before["login"], before["server"]) != (current.get("login"), current.get("server")):
+        return {"positions": None, "orders": None, "scope": None, "reason": "identidade_alterada"}
+    scope = {"instance": "principal", "login": current["login"], "server": current["server"],
+             "login_text": str(current["login"]), "currency": current.get("currency"),
+             "observed_at_utc": after["checked_at"]}
+    return {"positions": positions, "orders": orders, "scope": scope, "reason": "leitura_indisponivel"}
 
 
 def _connect(ctx):
