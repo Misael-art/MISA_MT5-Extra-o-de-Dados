@@ -2,6 +2,8 @@
 
 ## MT5 Plus · Fila de retomada
 
+**MP-PLN-08/09 · Base #584 · App e QA.** [Gráfico ao vivo em SIM e tela privada](docs/PLANO_DE_TRABALHO.md#mercado-sim). Repetir as provas de bid e ask, cotação vencida, identidade e visualização. Provas de B3 com fonte nativa, Windows físico e paridade MQL5 permanecem separadas. Sem envio de ordens.
+
 **MP-PLN-08/09 · App e QA · base #583.** [Operar em replay](docs/PLANO_DE_TRABALHO.md#grades-sim).
 Em Linux, sete percursos de SIM em janela visível com fita diária de ação da B3 e fechamentos M1 da base.
 Conferir o recibo antes e depois da retomada, inclusive quando o salto cruza o stop e excede a reserva nominal.

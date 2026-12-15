@@ -14,7 +14,7 @@ import { createIndicatorPicker } from "./indicator_picker.js";
 import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
-const TF_KEYS = { 1: "M1", 5: "M5", 15: "M15", 30: "M30", 60: "H1", 240: "H4", D: "D1", W: "W1", M: "MN1", MN: "MN1" };
+const TF_KEYS = { D: "D1", W: "W1", M: "MN1", MN: "MN1" };
 const CHART_TYPES = [["velas", "Velas"], ["barras", "Barras"], ["linha", "Linha"]];
 
 export function render(main, { store }) {
@@ -52,11 +52,12 @@ export function render(main, { store }) {
   const angularView = createAngularView({ redraw: redrawCurrent,
     step: (direction) => indicatorChart?.stepEvent(direction), resetEvent: () => indicatorChart?.clearEvent(),
     updateMarkers: () => indicatorChart?.updateMarkers() });
+  const fullHistory = h("button", { hidden: true, onclick: () => draw(applied, true) });
   const chartHeader = h("div", {}, h("div", { class: "toolbar operate-chart-header" },
     symbol, timeframe, count, source, chartType, capture, fullscreen.element, jumpControl), angularView.element);
   chartBox.title = "No gráfico: digite o TF + Enter (5, 15, 60, D…). Botão do meio mede. Esc sai.";
   const chartScroll = h("div", { class: "operate-chart-scroll", tabindex: 0, "aria-label": "Área rolável dos painéis do gráfico" }, chartBox);
-  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, h("div", {}, meta, angularReadout));
+  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, h("div", {}, meta, fullHistory, angularReadout));
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
   const simulation = simulationDetails(true);
@@ -194,11 +195,12 @@ export function render(main, { store }) {
     meta.textContent = "Carregando…";
   }
 
-  async function draw(indicators = auto.checked ? selected : applied) {
+  async function draw(indicators = auto.checked ? selected : applied, full = false) {
     clearTimeout(autoTimer);
     autoTimer = 0;
     if (!symbol.value || !count.reportValidity()) { meta.textContent = priceMeta; return; }
     desk.reset();
+    fullHistory.hidden = true;
     applied = new Set(plottable.filter(({ id }) => indicators.has(id)).map(({ id }) => id));
     selectionStatus();
     localStorage.setItem("mt5p.symbol", symbol.value); localStorage.setItem("mt5p.tf", timeframe.value); localStorage.setItem("mt5p.count", count.value);
@@ -209,7 +211,12 @@ export function render(main, { store }) {
     meta.textContent = "Carregando…";
     try {
       const context = JSON.stringify([symbol.value, timeframe.value, count.value, source.value]);
-      const params = new URLSearchParams({ symbol: symbol.value, timeframe: timeframe.value, count: count.value, source: source.value, indicators: [...applied].join(",") });
+      // Mil barras mensais podem exigir décadas de sincronização no MT5.
+      // A mesa abre sua janela operacional antes da consulta longa, sempre na mesma origem.
+      const quick = !full && !applied.size && ["W1", "MN1"].includes(timeframe.value) &&
+        Number(count.value) > 180 && (source.value === "terminal" || (source.value === "auto" && catalog.symbols_source === "terminal"));
+      const params = new URLSearchParams({ symbol: symbol.value, timeframe: timeframe.value,
+        count: quick ? 180 : count.value, source: quick || full ? "terminal" : source.value, indicators: [...applied].join(",") });
       const data = await api(`/api/chart/bars?${params}`, { signal: inFlight.signal });
       if (mine !== request) return;                       // chegou depois de uma seleção nova
       ensureChart();
@@ -236,6 +243,11 @@ export function render(main, { store }) {
       clear(indicatorStates, notes.map((note) => h("li", {}, note)));
       stateDetails.hidden = notes.length === 0;
       meta.textContent = priceMeta = `${data.symbol} · ${data.timeframe} · ${data.bars.length} barras · origem: ${data.source} · relógio do eixo: ${data.clock}`;
+      if (quick) {
+        meta.textContent = priceMeta += " · janela SIM parcial";
+        fullHistory.textContent = "Solicitar " + count.value + " barras ao MT5 · pode sincronizar histórico";
+        fullHistory.hidden = false;
+      }
       chartBox.dataset.request = String(mine);
       chartBox.dataset.loaded = `${data.symbol}|${data.timeframe}`;
     } catch (error) {
@@ -338,16 +350,19 @@ export function render(main, { store }) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest(".operate-legend-item, .chart-primary")) return;
     if (e.key === "Escape") { typed = ""; keyHint.hidden = true; endRuler(); return; }
     if (e.key === "Enter" && typed) {
-      const tf = TF_KEYS[typed];
+      const minutes = Number(typed);
+      const tf = TF_KEYS[typed] || (/^\d+$/.test(typed)
+        ? (minutes >= 60 && minutes % 60 === 0 ? "H" + minutes / 60 : "M" + minutes)
+        : typed);
       const ok = tf && [...timeframe.options].some((o) => o.value === tf);
       keyHint.textContent = ok ? `TF ${tf}` : `TF "${typed}" não existe aqui`;
       typed = "";
-      if (ok) { timeframe.value = tf; draw(); }
+      if (ok) { timeframe.value = tf; timeframe.dispatchEvent(new Event("change")); }
       setTimeout(() => { if (!typed) keyHint.hidden = true; }, 1200);
       e.preventDefault();
       return;
     }
-    if (/^[0-9]$/.test(e.key) || /^[dwmnDWMN]$/.test(e.key)) {
+    if (/^[0-9]$/.test(e.key) || /^[dwmnhDWMNH]$/.test(e.key)) {
       typed = (typed + e.key.toUpperCase()).slice(-4);
       keyHint.textContent = `TF: ${typed}_`;
       keyHint.hidden = false;

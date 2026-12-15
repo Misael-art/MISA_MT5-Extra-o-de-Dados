@@ -159,8 +159,36 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             body = await request.json()
         except ValueError:
             body = {}
-        if not (body or {}).get("confirm"):
-            return JSONResponse({"error": CONNECT_CONFIRM, "confirm": "connect"}, status_code=428)
+        if not isinstance(body, dict) or set(body) - {"confirm", "action", "offset"}:
+            return JSONResponse({"error": "Ação inválida."}, status_code=422)
+        action = body.get("action", "connect")
+        messages = {"connect": CONNECT_CONFIRM,
+                    "background": "Iniciar o MT5 em segundo plano para leitura? Sessões existentes serão preservadas. "
+                                  "A tela privada não isola arquivos nem permissões. Nenhuma ordem será enviada.",
+                    "show": "Mostrar o MT5 neste computador? Dados da conta podem ficar visíveis.",
+                    "hide": "Ocultar a visualização sem encerrar o terminal?",
+                    "clock": "Usar o fuso informado apenas nesta sessão SIM e nesta conta? Confira o relógio do servidor."}
+        if not isinstance(action, str) or action not in messages or ("offset" in body) != (action == "clock"):
+            return JSONResponse({"error": "Modo inválido."}, status_code=422)
+        if body.get("confirm") is not True:
+            return JSONResponse({"error": messages[action], "confirm": action}, status_code=428)
+        if action == "clock":
+            value = body["offset"]
+            if type(value) not in (float, int) or not -14 <= value <= 14 or (value*4) % 1:
+                return JSONResponse({"error": "Informe UTC de −14 a +14 h em passos de 15 minutos."}, status_code=422)
+            owner = await run_in_threadpool(ctx.gateway.account_identity)
+            if not owner:
+                return JSONResponse({"error": "Conecte uma conta antes de declarar o fuso."}, status_code=409)
+            ctx.sim_clock = (owner, int(value*3600000))
+            return {"offset": value}
+        if action != "connect":
+            from .backstage import control
+            import subprocess
+            try:
+                return await run_in_threadpool(control, ctx, action)
+            except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
+                return JSONResponse({"error": str(error) if type(error) is RuntimeError else
+                                     "Confira a instalação e a posse da sessão privada."}, status_code=409)
         ctx.events.add("terminal", "Conexão ao terminal solicitada pela janela.")
         result = await run_in_threadpool(_connect, ctx)
         ctx.events.add("terminal", "Conectado." if result.get("connected") else

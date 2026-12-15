@@ -205,7 +205,7 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
         chart = {k: data[k] for k in ("kind", "account_mode", "validity", "method", "parameter", "level", "limit_price")}
         if "after_fill" in data:
             origin = items.get(data["after_fill"])
-            _check(feed and feed["source"] == "base" and origin and origin.get("grid_id")
+            _check(feed and feed["source"] in ("base", "terminal") and origin and origin.get("grid_id")
                    and origin["chart"]["kind"] == "stop" and origin["side"] == data["side"]
                    and origin["pending"] == data["volume"] and data["kind"] == "limit",
                    "Reposição sem ordem de origem.")
@@ -272,7 +272,7 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
                 _policy(item, events)
         elif action == "chart.grid":
             # Ação interna sem rota de cliente. Mover pendência e proteção atomicamente.
-            _check(feed and feed["source"] == "base" and item.get("grid_id"), "Grade fora do replay.")
+            _check(feed and feed["source"] in ("base", "terminal") and item.get("grid_id"), "Grade fora da simulação.")
             old = item["risk_unit"]
             field = data["field"]
             if item["pending"] and item["chart"]["kind"] == "limit" and field == "stop":
