@@ -7,8 +7,10 @@ a 100 e comissão de 1 por lado. A carteira admite 60 de risco simultâneo.
 Aceitar em até cinco segundos, simular execução ou perda da confirmação
 e consultar o recibo antes de outra entrada. A saída parcial afeta o
 saldo e só o fechamento entra em Performance e Calendário. Os testes
-usam o serviço de projeção da conta em dados sintéticos. Pendente prova
-visual. A boleta do terminal permanece bloqueada pelos gates de F6.
+usam o serviço de projeção da conta em dados sintéticos. O tópico de simulação mantém
+cursor próprio, recusa lacunas e bloqueia a tela desconectada. O CI
+exercita o percurso em Chrome headless com perfil temporário. Pendente
+prova visual. A boleta do terminal permanece bloqueada pelos gates de F6.
 
 
 **F1 · Escopo de posições e ordens atuais.** As duas leituras compartilham

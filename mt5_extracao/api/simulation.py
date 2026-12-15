@@ -225,3 +225,26 @@ def run(config_path, command=None):
             db.execute("INSERT INTO journal VALUES (?,?,?)", (seq, request_id, json.dumps(event)))
             events.append(event)
         return _result(events)
+
+
+def since(config_path, cursor):
+    """Lê no máximo 64 eventos confirmados. O próximo lote parte do último entregue."""
+    path = Path(config_path).resolve().with_suffix(".plus-simulation.sqlite3")
+    if path.is_symlink():
+        raise SimulationError("Diário de simulação inválido.")
+    if not path.exists():
+        return [], cursor != 0, 0
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db, db:
+        db.execute("BEGIN")
+        if db.execute("PRAGMA application_id").fetchone()[0] != 0x53494D31:
+            raise SimulationError("Origem do diário divergente.")
+        end = db.execute("SELECT COALESCE(MAX(seq),0) FROM journal").fetchone()[0]
+        gap = cursor > end
+        start = 0 if gap else cursor
+        rows = db.execute("SELECT payload FROM journal WHERE seq > ? ORDER BY seq LIMIT 64", (start,))
+        items = [json.loads(row[0]) for row in rows]
+        if (len(items) != min(64, end - start)
+                or any(e["seq"] != index or e["command"]["scope"] != SCOPE
+                       for index, e in enumerate(items, start + 1))):
+            raise SimulationError("Lacuna na sequência do diário simulado.")
+        return items, gap, start + len(items)

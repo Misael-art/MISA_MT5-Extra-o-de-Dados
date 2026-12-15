@@ -1,4 +1,5 @@
 // Ensaio F0. Nenhuma entrada deste painel vem do terminal ou usa a seleção global.
+import * as ws from "../ws.js";
 import { api, clear, errorBox, fmt, h, metric, table } from "../core.js";
 
 const endpoint = "/api/simulation";
@@ -42,6 +43,11 @@ function report(data) {
 
 export function simulationPanel(root, interactive = false) {
   let busy = false;
+  let connected = false;
+  let disposed = false;
+  let revision = -1;
+  let generation = 0;
+  let pending = false;
   const content = h("div");
   const status = h("p", { role: "status" });
   const reload = h("button", { onclick: () => load() }, "Reler diário");
@@ -50,22 +56,34 @@ export function simulationPanel(root, interactive = false) {
     status, content);
 
   async function load(command) {
-    if (busy) return;
+    if (disposed || !connected) return;
+    if (busy) {
+      if (!command) pending = true;
+      return;
+    }
+    const current = generation;
     busy = true;
     reload.disabled = true;
     content.inert = true;
     clear(status, "Consultando diário…");
     try {
       const data = await api(endpoint, command ? { method: "POST", body: command } : {});
+      if (disposed || current !== generation) return;
+      revision = data.seq;
       draw(data);
       clear(status, `Revisão ${data.seq} · ${data.events.at(-1)?.state ?? "sem intenções"}`);
     } catch (error) {
+      if (disposed || current !== generation) return;
       clear(content);
       clear(status, errorBox(error), "Releia o diário para verificar o resultado. Nenhuma ação será repetida automaticamente.");
     } finally {
       busy = false;
-      reload.disabled = false;
-      content.inert = false;
+      reload.disabled = !connected;
+      content.inert = !connected;
+      if (pending && connected && !disposed) {
+        pending = false;
+        load();
+      }
     }
   }
 
@@ -77,6 +95,7 @@ export function simulationPanel(root, interactive = false) {
     const uncertain = data.intents.some(i => i.state === "INCERTA");
     const locked = data.halted || uncertain;
     function act(action, intent, params = {}) {
+      if (busy || !connected || data.seq !== revision) return;
       load({ scope: data.scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
         action, ...(intent ? { intent_id: intent } : {}), ...params });
     }
@@ -125,13 +144,42 @@ export function simulationPanel(root, interactive = false) {
         onclick: () => act(data.halted ? "resume" : "halt") }, data.halted ? "Liberar entradas simuladas" : "Bloquear entradas simuladas")),
       active, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data));
   }
-  load();
+  function suspend(message) {
+    generation++;
+    connected = false;
+    reload.disabled = true;
+    content.inert = true;
+    clear(status, message);
+  }
+  let failed = false;
+  const offStatus = ws.onStatus(state => {
+    if (!state.connected) {
+      failed = false;
+      if (connected || revision < 0) suspend("Diário desconectado. Ações bloqueadas até a releitura.");
+    } else if (!connected && !failed) {
+      connected = true;
+      load();
+    }
+  });
+  const offEvents = ws.subscribe("intents:simulacao", message => {
+    if (message.type === "error" || message.type === "unavailable") {
+      failed = true;
+      suspend("Diário indisponível. Reabra o painel para verificar a conexão.");
+    } else if (message.gap || message.type === "gap" || message.seq > revision) {
+      load();
+    }
+  });
+  return () => { disposed = true; offEvents(); offStatus(); };
 }
 
 export function simulationDetails(interactive = false) {
   const panel = h("div");
   const details = h("details", { class: "card section" },
     h("summary", {}, interactive ? "Boleta de simulação · ambiente isolado" : "Calendário da simulação · ambiente isolado"), panel);
-  details.ontoggle = () => { if (details.open) simulationPanel(panel, interactive); };
-  return details;
+  let cleanup;
+  details.ontoggle = () => {
+    cleanup?.();
+    cleanup = details.open ? simulationPanel(panel, interactive) : null;
+  };
+  return { element: details, dispose() { details.ontoggle = null; cleanup?.(); } };
 }

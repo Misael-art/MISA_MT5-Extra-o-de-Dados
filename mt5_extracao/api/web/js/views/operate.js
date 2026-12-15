@@ -56,8 +56,9 @@ export function render(main, { store }) {
   const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, h("div", {}, meta, angularReadout));
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
+  const simulation = simulationDetails(true);
   clear(main, viewHeader("Operar", "Gráfico em leitura com barras do terminal ou da base e indicadores calculados pelo registro Python. A boleta do terminal e a negociação pelo gráfico chegam com o executor MQL5 (F6/F7)."),
-    simulationDetails(true),
+    simulation.element,
     h("div", { class: "chart-layout" },
       chartFrame,
       h("div", { class: "grid" },
@@ -446,6 +447,7 @@ export function render(main, { store }) {
   const offPositions = showAccountExposure(store, "positions", positionsBox, positionColumns, "Nenhuma posição aberta.");
   const offOrders = showAccountExposure(store, "orders", ordersBox, orderColumns, "Nenhuma ordem pendente.");
   return () => {
+    simulation.dispose();
     disposed = true;
     request++;
     inFlight?.abort();

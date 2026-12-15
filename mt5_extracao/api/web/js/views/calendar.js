@@ -44,8 +44,9 @@ export function render(main) {
   const symbols = multiPicker("Ativos", () => load());
   const groupingSelect = h("select", { "aria-label": "Agrupamento do dia", onchange: () => { grouping = groupingSelect.value; sessionStorage.setItem("mt5p.calendarGrouping", grouping); load(); } },
     h("option", { value: "saída", selected: grouping === "saída" }, "Dia da saída"), h("option", { value: "entrada", selected: grouping === "entrada" }, "Dia da entrada"));
+  const simulation = simulationDetails();
   clear(main, viewHeader("Calendário", "Resultado líquido por dia das operações fechadas, na data do relógio que o MT5 grava no deal (servidor, pela convenção do projeto; não conferido em terminal real). O agrupamento pela saída ou pela entrada é declarado; a sessão do instrumento ainda não define o dia."),
-    simulationDetails(),
+    simulation.element,
     h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, groupingSelect, syncButton(() => load())), body, h("div", { class: "section" }, detail));
 
   const params = () => {
@@ -215,5 +216,5 @@ export function render(main) {
   }
 
   load();
-  return () => { seq++; dayRequest++; dropDay(); };
+  return () => { simulation.dispose(); seq++; dayRequest++; dropDay(); };
 }

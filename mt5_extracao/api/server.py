@@ -1864,7 +1864,6 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         await websocket.accept()
         hub.enter()
         subscriptions = {}           # nome completo -> (Topic, parâmetros, digest, leitura, sequência)
-        activity_seq = 0
         try:
             while True:
                 try:
@@ -1872,12 +1871,23 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                 except asyncio.TimeoutError:
                     message = None
                 if message is not None:
-                    activity_seq = await _handle(websocket, message, subscriptions, activity_seq)
+                    await _handle(websocket, message, subscriptions)
                 now = time.monotonic()
                 exposure = None
                 for name, (topic, params, digest, checked, seq) in list(subscriptions.items()):
                     if topic.topic_class == topics_mod.DURABLE:
-                        items, gap, last = ctx.events.since(activity_seq)
+                        if topic.name == "intents":
+                            from . import simulation
+                            import sqlite3
+                            try:
+                                items, gap, last = await run_in_threadpool(simulation.since, ctx.config_path, seq)
+                            except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
+                                await websocket.send_json({"type": "error", "topic": name,
+                                                           "message": "Diário simulado indisponível."})
+                                subscriptions.pop(name)
+                                continue
+                        else:
+                            items, gap, last = ctx.events.since(seq)
                         if gap and not items:
                             await websocket.send_json({"type": "gap", "topic": name, "seq": last,
                                                        "class": topic.topic_class})
@@ -1885,7 +1895,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                             await websocket.send_json({"type": "event", "topic": name, "seq": item["seq"],
                                                        "class": topic.topic_class, "data": item, "gap": gap})
                             gap = False
-                        activity_seq = last
+                        subscriptions[name] = (topic, params, None, now, last)
                         continue
                     if now - checked < topic.interval_s:
                         continue
@@ -1914,14 +1924,14 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         finally:
             hub.leave()
 
-    async def _handle(websocket, message, subscriptions, activity_seq):
+    async def _handle(websocket, message, subscriptions):
         if not isinstance(message, dict) or message.get("op") not in ("subscribe", "unsubscribe"):
             await websocket.send_json({"type": "error", "message": "Mensagem inválida."})
-            return activity_seq
+            return
         names = message.get("topics") or []
         if not isinstance(names, list) or len(names) > 30:
             await websocket.send_json({"type": "error", "message": "Lista de tópicos inválida."})
-            return activity_seq
+            return
         for name in names:
             try:
                 topic, params = topics_mod.resolve(name)
@@ -1933,21 +1943,20 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                 continue
             if name in subscriptions:
                 continue
-            if not topic.available:
+            if not topic.available or (topic.name == "intents" and name != "intents:simulacao"):
                 await websocket.send_json({"type": "unavailable", "topic": name, "phase": topic.phase,
                                            "class": topic.topic_class,
                                            "message": f"Tópico previsto para a fase {topic.phase}."})
                 continue
+            cursor = 0
             if topic.topic_class == topics_mod.DURABLE:
                 cursors = message.get("since", {})
                 cursor = cursors.get(name, 0) if isinstance(cursors, dict) else None
                 if type(cursor) is not int or not 0 <= cursor <= 2**53 - 1:
                     await websocket.send_json({"type": "error", "topic": name,
-                                               "message": "Cursor de Atividade inválido."})
+                                               "message": "Cursor de eventos inválido."})
                     continue
-                activity_seq = cursor
-            subscriptions[name] = (topic, params, None, 0.0, 0)
-        return activity_seq
+            subscriptions[name] = (topic, params, None, 0.0, cursor)
 
     return app
 

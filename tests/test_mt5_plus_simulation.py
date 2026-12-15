@@ -136,3 +136,20 @@ def test_refused_first_step_and_foreign_database(book):
         sim.run(other, request(0, "reserve", book.uid, side="compra", volume=1))
     with closing(sqlite3.connect(other.with_suffix(".plus-simulation.sqlite3"))) as db:
         assert db.execute("SELECT name FROM sqlite_master").fetchall() == [("original",)]
+
+
+def test_stream_limited_batches_and_missing_event(book):
+    from contextlib import closing
+
+    assert sim.since(book.path, 12) == ([], True, 0)
+    for seq in range(65):
+        sim.run(book.path, request(seq, "halt" if seq % 2 == 0 else "resume"))
+    first, gap, last = sim.since(book.path, 0)
+    assert len(first) == last == 64 and not gap
+    second, gap, last = sim.since(book.path, last)
+    assert len(second) == 1 and last == 65 and not gap
+    assert first + second == sim.run(book.path)["events"]
+    with closing(sqlite3.connect(book.path.with_suffix(".plus-simulation.sqlite3"))) as db, db:
+        db.execute("DELETE FROM journal WHERE seq=2")
+    with pytest.raises(sim.SimulationError, match="Lacuna"):
+        sim.since(book.path, 0)

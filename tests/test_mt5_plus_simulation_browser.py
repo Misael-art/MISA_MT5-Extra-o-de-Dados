@@ -1,0 +1,158 @@
+"""Chrome real em perfil temporário. Serve o Plus autenticado com terminal ausente."""
+from contextlib import ExitStack
+import json
+import shutil
+import socket
+import subprocess
+import threading
+import time
+from urllib.request import urlopen
+
+import pytest
+
+uvicorn = pytest.importorskip("uvicorn")
+from websockets.sync.client import connect
+
+from mt5_extracao.api import session
+from mt5_extracao.api.context import ApiContext
+from mt5_extracao.api.server import create_app
+from mt5_extracao.api.terminal import TerminalGateway
+
+
+def wait_for(label, condition):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        value = condition()
+        if value:
+            return value
+        threading.Event().wait(0.05)
+    pytest.fail(f"Não apareceu no navegador: {label}")
+
+
+class Page:
+    def __init__(self, stack, target):
+        self.ws = stack.enter_context(connect(target["webSocketDebuggerUrl"], open_timeout=5))
+        self.errors = []
+        self.seq = 0
+        self.call("Page.enable")
+        self.call("Runtime.enable")
+
+    def call(self, method, **params):
+        self.seq += 1
+        self.ws.send(json.dumps(dict(id=self.seq, method=method, params=params)))
+        while True:
+            msg = json.loads(self.ws.recv(timeout=8))
+            if msg.get("method") == "Runtime.exceptionThrown":
+                self.errors.append(msg["params"]["exceptionDetails"]["text"])
+            if msg.get("method") == "Runtime.consoleAPICalled" and msg["params"]["type"] == "error":
+                self.errors.append("console.error")
+            if msg.get("id") == self.seq:
+                assert "error" not in msg, method
+                return msg["result"]
+
+    def js(self, code):
+        result = self.call("Runtime.evaluate", expression=code, returnByValue=True)
+        assert "exceptionDetails" not in result, result.get("exceptionDetails", {}).get("text")
+        return result["result"].get("value")
+
+    def text(self, label):
+        wait_for(label, lambda: self.js(f"document.body?.innerText.includes({json.dumps(label)})"))
+
+    def click(self, label):
+        selector = "button,summary,a,label"
+        wait_for(label, lambda: self.js(f"""(() => {{
+          const el = [...document.querySelectorAll('{selector}')].find(e =>
+            !e.disabled && !e.closest('[inert]') && e.getClientRects().length &&
+            e.innerText.trim().startsWith({json.dumps(label)}));
+          if (!el) return false;
+          el.click();
+          return true;
+        }})()"""))
+
+    def route(self, name):
+        wait_for(name, lambda: self.js(f"""(() => {{
+          const link = document.querySelector('#nav a[href="#/{name}"]');
+          if (!link) return false;
+          link.click();
+          return true;
+        }})()"""))
+
+
+@pytest.fixture
+def chrome_plus(tmp_path):
+    executable = next((path for name in ("google-chrome-stable", "google-chrome", "chromium", "brave")
+                       if (path := shutil.which(name))), None)
+    if not executable:
+        pytest.skip("Chrome/Chromium indisponível para a jornada do Plus")
+    config = tmp_path / "config.ini"
+    config.write_text(f"[DATABASE]\ntype = sqlite\npath = {tmp_path / 'base.db'}\n[BRIDGE]\nenabled = false\n",
+                      encoding="utf-8")
+    ctx = ApiContext(str(config), gateway=TerminalGateway(str(config), provider=lambda: None), log_dir=tmp_path)
+    with ExitStack() as stack:
+        sock = stack.enter_context(socket.socket())
+        sock.bind((session.HOST, 0))
+        guard = session.SessionGuard(port=sock.getsockname()[1])
+        app = session.GuardMiddleware(create_app(ctx, guard), guard, session.content_security_policy(guard.origins()))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False, lifespan="off"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        stack.callback(thread.join, 5)
+        stack.callback(setattr, server, "should_exit", True)
+        wait_for("API local", lambda: server.started)
+        profile = tmp_path / "perfil"
+        browser = stack.enter_context(subprocess.Popen(
+            [executable, "--headless=new", "--disable-gpu", "--disable-background-networking",
+             "--no-first-run", "--no-default-browser-check", "--window-size=1280,800",
+             f"--user-data-dir={profile}", "--remote-debugging-port=0", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        stack.callback(browser.terminate)
+        port_file = profile / "DevToolsActivePort"
+        wait_for("Chrome", lambda: port_file.exists() and port_file.stat().st_size)
+        port = port_file.read_text().splitlines()[0]
+
+        def tabs():
+            with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=3) as response:
+                return [tab for tab in json.load(response) if tab["type"] == "page"]
+
+        page = Page(stack, wait_for("aba do Plus", tabs)[0])
+        page.call("Page.navigate", url=guard.entry_url())
+        page.route("operar")
+        yield page, ctx
+        assert not page.errors
+
+
+def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular perda de confirmação")
+    page.text("Execução incerta")
+    assert page.js("document.querySelector('#main form button').disabled")
+    before = page.js("performance.timeOrigin")
+    page.call("Page.reload", ignoreCache=True)
+    wait_for("nova página", lambda: page.js("performance.timeOrigin") != before)
+    page.click("Boleta de simulação")
+    page.click("Conferir recibo")
+    page.text("posição aberta 1")
+    wait_for("preço de saída", lambda: page.js("""(() => {
+      const price = document.querySelector('input[min="90"]');
+      if (!price || price.closest('[inert]')) return false;
+      price.value = '110';
+      return true;
+    })()"""))
+    page.click("Simular saída")
+    page.text("líquido 8,00")
+    page.click("Abrir simulação em Performance")
+    page.text("Voltar a Operar")
+    page.text("líquido 8,00")
+    page.route("calendario")
+    page.click("Calendário da simulação")
+    page.text("líquido 8,00")
+    page.text("Recibo verificado")
+    page.text("ENCERRADA")
+    from mt5_extracao.api import simulation
+    state = simulation.run(ctx.config_path)
+    assert len(state["deals"]) == 2
+    assert state["balance"] == 10008
+    assert state["seq"] == 5

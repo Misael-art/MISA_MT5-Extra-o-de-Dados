@@ -1339,3 +1339,36 @@ def test_simulation_isolated_roundtrip_and_recovery(make_client, tmp_path):
     assert client.post(path, json=command("exit", volume=1, price=95)).status_code == 409
     assert not (tmp_path / "base.db").exists()
     assert client.get("/api/facts/accounts").json()["accounts"] == []
+
+
+def test_simulated_intents_replay_by_scope_independent_of_activity(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api.simulation import SCOPE
+
+    url = f"ws://127.0.0.1:{PORT}/api/ws"
+    client, guard = make_client()
+    authed(client, guard)
+    name = "intents:simulacao"
+    uid = str(uuid4())
+    for seq, params in enumerate([dict(action="reserve", side="compra", volume=1), dict(action="cancel")]):
+        command = dict(intent_id=uid, scope=SCOPE, expected_seq=seq, request_id=str(uuid4()), **params)
+        assert client.post("/api/simulation", json=command).status_code == 200
+    client.app.app.state.ctx.events.add("sessão", "teste")
+    with client.websocket_connect(url) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["intents:principal", name, "activity"],
+                          "since": {name: 1, "activity": 0}})
+        assert socket.receive_json()["type"] == "unavailable"
+        event = socket.receive_json()
+        assert (event["topic"], event["seq"], event["data"]["state"]) == (name, 2, "CANCELADA")
+        assert event["data"]["command"]["intent_id"] == uid
+        activity = socket.receive_json()
+        assert (activity["topic"], activity["seq"]) == ("activity", 1)
+    reopened = authed(*make_client())
+    with reopened.websocket_connect(url) as socket:
+        socket.send_json({"op": "subscribe", "topics": [name], "since": {name: 99}})
+        first = socket.receive_json()
+        assert (first["seq"], first["gap"]) == (1, True)
+        assert socket.receive_json()["seq"] == 2
+        assert reopened.post("/api/simulation", json=dict(scope=SCOPE, request_id=str(uuid4()),
+                                                          expected_seq=2, action="halt")).status_code == 200
+        assert socket.receive_json()["data"]["state"] == "BLOQUEADA"
