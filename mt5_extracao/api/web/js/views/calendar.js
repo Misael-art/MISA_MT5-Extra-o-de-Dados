@@ -62,7 +62,7 @@ export function render(main) {
     const mine = ++seq;
     dayRequest++;
     let next;
-    try { next = await api(`/api/calendar?${params()}`); } catch (error) { if (mine === seq) clear(body, errorBox(error)); return; }
+    try { next = await api(`/api/calendar?${params()}`); } catch (error) { if (mine === seq) { dropDay(); clear(detail); clear(body, errorBox(error)); } return; }
     if (mine !== seq) return;
     data = next;
     if (data.error) { dropDay(); clear(body, h("div", { class: "notice" }, data.error)); clear(detail); return; }
@@ -88,7 +88,7 @@ export function render(main) {
     const top = Math.max(0, ...yearDays.map((d) => Math.abs(d.net)));
     const yearCell = data.years.find((y) => y.year === String(year));
     const f = data.filters;
-    const scope = [f.origin ? `origem ${f.origin}` : null, f.magic.length ? `magics ${f.magic.join(", ")}` : null, f.symbol.length ? `ativos ${f.symbol.join(", ")}` : null].filter(Boolean).join(" · ") || "todas as origens, magics e ativos";
+    const scope = [f.origin ? `origem ${f.origin}` : null, f.magic.length ? `magics ${(f.magic_text ?? f.magic).join(", ")}` : null, f.symbol.length ? `ativos ${f.symbol.join(", ")}` : null].filter(Boolean).join(" · ") || "todas as origens, magics e ativos";
     const modeSwitch = h("div", { class: "toolbar" }, [["mes", "Mês"], ["ano", "Ano"]].map(([key, label]) => h("button", {
       "aria-pressed": mode === key ? "true" : "false", onclick: () => { mode = key; sessionStorage.setItem("mt5p.calendarMode", key); draw(); } }, label)));
     const nav = mode === "mes"

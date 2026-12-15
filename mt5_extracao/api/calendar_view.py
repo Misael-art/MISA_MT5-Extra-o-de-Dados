@@ -37,7 +37,7 @@ def calendar(facts: dict, magic: str = "", symbol: str = "", origin: str = "", g
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error), 400)
     data.update({"account": facts["account"], "filters": _filters(magic, symbol, origin, grouping),
-                 "magics": sorted({o["magic"] for o in ops}), "symbols": sorted({o["symbol"] for o in ops if o["symbol"]})})
+                 "magics": sorted({m for o in ops for m in o["magics"]}), "symbols": sorted({o["symbol"] for o in ops if o["symbol"]})})
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]
     if facts.get("revisions") is not None:

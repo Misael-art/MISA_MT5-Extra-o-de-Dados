@@ -247,10 +247,18 @@ def select(ops, start: int | None = None, end: int | None = None, magics=None, s
     (``manual`` = magic 0; ``automático`` = os demais)."""
     if origin is not None and origin not in ORIGINS:
         raise ValueError(f"origem desconhecida: {origin} (use {', '.join(ORIGINS)})")
+
+    def matches(op):
+        # Uma posição mista continua incompleta. O mesmo magic precisa satisfazer os dois filtros.
+        if not magics and origin is None:
+            return True
+        return any((not magics or value in magics) and
+                   (origin is None or (value == MANUAL_MAGIC) == (origin == "manual"))
+                   for value in (op.get("magics") or (op["magic"],)))
+
     return [o for o in ops if (start is None or (o["exit_time"] or o["entry_time"]) >= start)
             and (end is None or (o["exit_time"] or o["entry_time"]) <= end)
-            and (not magics or o["magic"] in magics) and (not symbols or o["symbol"] in symbols)
-            and (origin is None or (o["magic"] == MANUAL_MAGIC) == (origin == "manual"))]
+            and (not symbols or o["symbol"] in symbols) and matches(o)]
 
 
 def performance(ops, start: int | None = None, end: int | None = None, magics=None, symbols=None,
