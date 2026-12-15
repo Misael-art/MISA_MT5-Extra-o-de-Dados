@@ -1846,3 +1846,269 @@ def test_robot_cards_show_only_simulated_history_and_resume_after_navigation(chr
     page.click("Abrir dossiê desta revisão")
     page.text("Revisão congelada 10")
     assert not peer.errors and not page.errors
+
+
+def test_sim_robot_decision_has_no_money_effect_before_separate_reservation(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO")
+    page.click("Avaliar roteiro de SIM")
+    page.text("Avaliação bloqueada · PARADO")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO")
+    page.click("Avaliar roteiro de SIM")
+    page.text("Avaliação elegível · ATIVO")
+    page.text("reservado 0 · exposição 0")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.text("reservado 12 · exposição 0")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    page.route("robos")
+    page.click("Implantações simuladas")
+    page.click("Histórico de SIM Controle 101")
+    page.text("Avaliação bloqueada · PARADO")
+    page.text("Avaliação elegível · ATIVO")
+    page.text("Pedido vinculado à avaliação")
+    page.text("Negócio 1")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Filtrar diário por intenção")
+    data = simulation.run(ctx.config_path)
+    assert page.js("""(() => {
+      const select = document.querySelector('[aria-label="Filtrar diário por intenção"]');
+      select.selectedIndex = 1;
+      select.dispatchEvent(new Event("change"));
+      return select.value;
+    })()""") == data["intents"][0]["intent_id"]
+    detail = page.js("""document.querySelector('[aria-label="Eventos da intenção"]').innerText""")
+    assert data["intents"][0]["decision_id"] in detail
+    assert "Avaliação elegível" in detail and "Avaliação bloqueada" not in detail
+    assert "robot.reserve" in detail and "Aceite" in detail and "Execução" in detail
+    assert not page.errors
+
+
+def test_expert_calendar_blocks_new_entries_in_visible_simulation(chrome_plus):
+    from datetime import datetime, timezone
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    assert page.js("""(() => {
+      const s = document.querySelector('select[aria-label="Roteiro do Expert simulado"]');
+      s.value="3"; return s.selectedOptions[0]?.innerText.includes("sexta");
+    })()""")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO · v3")
+    page.text("sexta 22:00 até sábado 02:00 UTC")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.click("Simular recibo do Expert")
+    page.text("Conferir identidade do roteiro")
+    page.text("Simular sinal de vida")
+    row = simulation.run(ctx.config_path)["deployments"][0]
+    stamp = datetime.fromtimestamp(row["observed_at"]/1000, timezone.utc)
+    allowed = stamp.weekday() == 4 and stamp.hour >= 22 or stamp.weekday() == 5 and stamp.hour < 2
+    page.text("SIM Controle 101 · " + ("ATIVO" if allowed else "FORA_DA_JANELA"))
+    page.text("Dentro da janela" if allowed else "Fora da janela")
+    assert page.js("""[...document.querySelectorAll("main button")].find(
+        b => b.innerText === "Reservar pelo Expert").disabled""") == (not allowed)
+    page.capture("janela-expert-sim")
+    assert not page.errors
+
+
+def test_stop_policy_shows_own_volume_and_waits_for_receipt(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.click("Simular recibo do Expert")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    page.click("Zerar e parar este Expert")
+    page.text("Magic 101 · pendente 0 · posição aberta 1 · preço 100")
+    page.capture("confirmar-parada-expert")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["exposure"] == 12
+    page.click("Zerar e parar este Expert")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · PARANDO")
+    page.text("reservado 0 · exposição 0")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PARADO")
+    result = simulation.run(ctx.config_path)
+    assert len(result["deals"]) == 2 and result["balance"] == 9998 and not page.errors
+
+
+def test_pause_all_simulated_experts_requires_named_confirmation_and_individual_receipts(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    for magic in (101, 102):
+        page.click("Registrar Expert fictício")
+        page.text(f"SIM Controle {magic} · PARADO")
+        page.click("Iniciar roteiro")
+        page.click("Confirmar")
+        page.click("Simular recibo do Expert")
+        page.text(f"SIM Controle {magic} · ATIVO")
+    page.click("Pedir pausa de todos os Experts ativos")
+    page.text("Carteira 1 · SIM Controle 101 · v1")
+    page.text("Carteira 1 · SIM Controle 102 · v1")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 6
+    page.click("Pedir pausa de todos os Experts ativos")
+    page.click("Confirmar")
+    page.text("SIM Controle 102 · PAUSANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.text("SIM Controle 102 · PAUSANDO")
+    page.capture("pausa-parcial-experts")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 102 · PAUSADO")
+    state = simulation.run(ctx.config_path)
+    assert state["seq"] == 11 and not state["intents"] and not state["deals"] and not page.errors
+
+
+def test_start_and_reserve_expert_is_one_confirmed_request_without_implicit_fill(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO")
+    page.click("Iniciar com reserva")
+    page.text("Aceite em até 5 segundos")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 1
+    page.click("Iniciar com reserva")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.text("reservado 12 · exposição 0")
+    assert page.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Simular aceite').disabled")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    current = simulation.run(ctx.config_path)
+    assert current["seq"] == 5 and len(current["deals"]) == 1
+    assert current["deals"][0]["magic"] == 101
+    assert not page.errors
+
+
+def test_restart_host_preserves_paused_position_across_api_restart_in_browser(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.click("Simular recibo do Expert")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    page.click("Pedir pausa")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.click("Simular reinício do anfitrião")
+    page.text("SIM Controle 101 · PAUSADO · v1")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · RECONCILIANDO")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.text("SIM Controle 101 · RECONCILIANDO")
+    page.text("reservado 0 · exposição 12")
+    page.click("Simular recibo de posse")
+    page.text("Magic 101 · posição 1 · pendente 0")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · PAUSADO")
+    assert not page.js('document.body.innerText.includes("Reservar pelo Expert")')
+    state = simulation.run(ctx.config_path)
+    assert state["exposure"] == 12 and len(state["deals"]) == 1
+    assert state["events"][-1]["command"]["action"] == "robot.restore"
+    assert not page.errors
+
+
+def test_expert_from_lost_confirmation_to_frozen_dossier(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO")
+    page.click("Iniciar com reserva")
+    page.click("Confirmar")
+    page.click("Simular recibo do Expert")
+    page.click("Simular aceite")
+    page.click("Simular perda de confirmação")
+    page.text("Execução incerta")
+    pending = simulation.run(ctx.config_path)
+    assert not pending["deals"] and pending["reserved"] == 12
+    uid = pending["intents"][0]["intent_id"]
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.click("Conferir recibo")
+    page.text("reservado 0 · exposição 12")
+    page.click("Experts simulados da carteira")
+    page.click("Pedir pausa")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.click("Simular reinício do anfitrião")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · RECONCILIANDO")
+    page.text("Entradas suspensas na conta")
+    assert page.js("[...document.querySelectorAll('button')].some(b => b.innerText === 'Reservar na simulação' && b.disabled)")
+    page.capture("posse-pendente")
+    page.click("Simular recibo de posse")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · PAUSADO")
+    assert page.js("""(() => {
+      const input = document.querySelector('[aria-label="Cotação fictícia de SIM"]');
+      input.value = "105";
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+      return true;
+    })()""")
+    page.click("Marcar posições abertas")
+    page.text("líquido 3,00")
+    page.click("Abrir simulação em Performance")
+    page.text("Realizado +3,00 · flutuante 0,00")
+    page.route("calendario")
+    page.click("Calendário da simulação")
+    page.text("líquido 3,00")
+    page.click("Abrir dossiê desta revisão")
+    state = simulation.run(ctx.config_path)
+    page.text(f"Revisão congelada {state['seq']}")
+    page.text(state["digest"][:12])
+    assert [item["intent_id"] for item in state["intents"]] == [uid]
+    assert [(d["magic"], d["profit"], d["commission"]) for d in state["deals"]] == [(101, 0, -1), (101, 5, -1)]
+    assert state["balance"] == 10003 and state["exposure"] == state["reserved"] == 0
+    assert state["deployments"][0]["state"] == "PAUSADO"
+    assert page.js("""(() => {
+      const select = document.querySelector('[aria-label="Filtrar diário por intenção"]');
+      select.selectedIndex = 1;
+      select.dispatchEvent(new Event("change"));
+      return select.value;
+    })()""") == uid
+    trace = page.js("""document.querySelector('[aria-label="Eventos da intenção"]').innerText""")
+    for label in ("Início com reserva", "Interrupção simulada", "Reinício do anfitrião simulado", "Recibo de posse"):
+        assert label in trace
+    page.capture("ciclo-conciliado")
+    assert not page.errors

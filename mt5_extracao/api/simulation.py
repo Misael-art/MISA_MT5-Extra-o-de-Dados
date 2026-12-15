@@ -20,12 +20,13 @@ from mt5_extracao.collector import projection
 SCOPE = "sim-v1/isolada/QA/11/carteira-1/SIM"
 PORTFOLIOS = (SCOPE, "sim-v1/isolada/QA/11/carteira-2/SIM")
 ACCOUNT = "sim-v1/isolada/QA/11/conjunto/SIM"
-ACCOUNT_ACTIONS = {"block_delivery", "halt", "resume", "mark"}
+ACCOUNT_ACTIONS = {"robot.restart", "robot.pause_batch", "block_delivery", "halt", "resume", "mark"}
 CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "robot.restart": {"targets"}, "robot.pause_batch": {"targets"},
     "save_exit_preset": {"name", "revision", "source_seq"}, "apply_exit_preset": {"name", "revision"},
     "wallet_create": {"name", "code", "color", "magic", "capital"}, "wallet_archive": set(),
     "block_delivery": {"blocked_id"}, "manage_leg": {"leg_number", "breakeven", "trailing"},
@@ -37,6 +38,9 @@ FIELDS = {
     "reject": set(), "cancel": set(), "fill": {"volume"}, "lose_ack": {"volume"},
     "reconcile": set(), "exit": {"volume", "price"}, "halt": set(), "resume": set(),
 }
+# Conferir a conta inteira dentro da mesma transação que alteraria o risco.
+ENTRY_ACTIONS = {"reserve", "amend", "accept", "fill", "lose_ack",
+                 "robot.reserve", "robot.start_reserved", "robot.start", "robot.resume"}
 PENDING = {"GRAVADA", "ACEITA", "PARCIAL"}
 GROUP = {"cancel_scope", "exit_scope"}
 CONTROL = {"wallet_limit", "wallet_rules", "wallet_create", "wallet_archive"} | ACCOUNT_ACTIONS | GROUP
@@ -396,7 +400,7 @@ def _tightening(leg, sign, price):
         return dict(previous=leg["stop"], stop=ENTRY + best * sign, reason=reason)
 
 
-def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number, events):
+def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number, events, *, starting=None):
     action = data["action"]
     # O estado de bloqueio é reconhecido também pela versão anterior.
     if action in ("block_delivery", "halt"):
@@ -431,9 +435,10 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
     if action == "resume":
         return "LIBERADA", None, None
     owner = None
-    if action == "robot.reserve":
+    if action in ("robot.reserve", "robot.start_reserved"):
         from .simulation_robots import admit, snapshots
-        owner = admit(snapshots(events), data["deployment_id"], scope, now)
+        # A reserva inicial não é aceite. O aceite verifica a confirmação de atividade.
+        owner = starting or admit(snapshots(events), data["deployment_id"], scope, now)
         if any(i.get("deployment_id") == data["deployment_id"] and (i["open"] or i["pending"])
                for i in items.values()):
             raise SimulationError("O roteiro de SIM admite uma unidade por Expert. Confira a posição anterior.")
@@ -463,6 +468,13 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
                     expires_at=now + 5000, state="GRAVADA", order=None, position_id=seq)
         if owner:
             item.update(magic=owner["magic"], deployment_id=owner["deployment_id"], inputs_sha=owner["inputs_sha"])
+            # A avaliação só explica a revisão que o operador viu. A admissão é sempre recalculada.
+            previous = events[-1]
+            decision = previous.get("decision")
+            if (decision and decision["eligible"] and decision["inputs_sha"] == owner["inputs_sha"]
+                    and previous["command"]["deployment_id"] == owner["deployment_id"]
+                    and previous["command"]["scope"] == scope and previous["time_msc"] // DAY_MS == now // DAY_MS):
+                item["decision_id"] = previous["command"]["request_id"]
         elif profile:
             item["magic"] = profile["magic"]
         if data["scope"] != SCOPE:
@@ -745,6 +757,10 @@ def _result(events, *, cut=None):
     if any("deployment" in event for event in events):
         from .simulation_robots import snapshots
         result["deployments"] = list(snapshots(events).values())
+        pending = [r["deployment_id"] for r in result["deployments"] if r["state"] == "RECONCILIANDO"]
+        if pending:
+            enabled = False
+            result["pending_ownership"] = pending
     # Preserva dossiês de antes do orçamento diário, sem aplicar suas prévias a comandos.
     if cut and len(cut) == 2:
         legacy = {**result, "previews": _previews(valuation["remaining"], enabled)}
@@ -937,7 +953,7 @@ def run(config_path, command=None, *, cut=None):
             request_id = command["request_id"]
             previous = next((e for e in events if e["command"]["request_id"] == request_id), None)
             if previous:
-                if previous["command"] != command:
+                if _digest(previous["command"]) != _digest(command):
                     raise SimulationError("Identificador reutilizado com dados diferentes.")
                 return _result(events)
             # A decisão e a chegada tardia concorrem pelo mesmo BEGIN IMMEDIATE.
@@ -954,14 +970,24 @@ def run(config_path, command=None, *, cut=None):
             now = time.time_ns() // 1_000_000
             if events and now < events[-1]["time_msc"]:
                 raise SimulationError("Relógio anterior ao último evento. Confira a hora do sistema.")
+            if command["action"] in ENTRY_ACTIONS:
+                from .simulation_robots import snapshots
+                if any(r["state"] == "RECONCILIANDO" for r in snapshots(events).values()):
+                    raise SimulationError("Confira a posse de todos os Experts da conta antes de admitir entradas.")
             if command["action"] in ACCOUNT_ACTIONS:
                 multiple = any(e["command"]["scope"] == PORTFOLIOS[1] for e in events)
                 if command["scope"] != (ACCOUNT if multiple else SCOPE):
                     raise SimulationError("Confirme o escopo da conta simulada.")
-            if command["action"] in GROUP:
+            if command["action"] == "robot.restart":
+                _restart_host(db, events, command, now)
+            elif command["action"] == "robot.pause_batch":
+                _request_pauses(db, events, command, now)
+            elif command["action"] in GROUP:
                 _emergency(db, events, command, now)
             else:
                 _append(db, events, command, now)
+                if command["action"] == "robot.stop_policy" and command["policy"] == "flatten":
+                    _flatten_expert(db, events, command, now)
                 confirmed = events[-1]["deal"]
                 if command["action"] == "mark" or confirmed:
                     price = confirmed["price"] if confirmed else command["price"]
@@ -973,15 +999,33 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
     seq = len(events) + 1
     if command["action"] in ("exit_leg", "manage_leg"):
         leg_number = command["leg_number"]
-    deployment = None
-    if command["action"].startswith("robot.") and command["action"] != "robot.reserve":
+    deployment = decision = None
+    if command["action"] == "robot.restart":
+        state, item, deal = "REINICIO_SIMULADO", None, None
+    elif command["action"] == "robot.pause_batch":
+        state, item, deal = "PAUSAS_SOLICITADAS", None, None
+    elif command["action"] == "robot.decision":
+        from .simulation_robots import assess
+        decision = assess(command, events, now, *_snapshot(events))
+        state, item, deal = "AVALIADA", None, None
+    elif command["action"].startswith("robot.") and command["action"] != "robot.reserve":
         from .simulation_robots import transition
         items, deals, halted = _snapshot(events)
         deployment = transition(command, events, now, items, halted, _profiles(events))
         if command["action"] in ("robot.start", "robot.resume") or (
-                command["action"] == "robot.ack" and deployment["state"] == "ATIVO"):
-            _check_activation(deployment, items, deals, events, now)
+                command["action"] in ("robot.ack", "robot.restore") and deployment["state"] == "ATIVO"):
+            try:
+                _check_activation(deployment, items, deals, events, now)
+            except SimulationError as exc:
+                if command["action"] != "robot.restore":
+                    raise
+                # O recibo de posse é válido mesmo sem margem para retomar.
+                deployment.update(state="PAUSADO", restore_reason=str(exc))
         state, item, deal = deployment["state"], None, None
+        if command["action"] == "robot.start_reserved":
+            _, item, _ = _transition(db, command, items, deals, halted, seq, now, _last_mark(events),
+                                     _limits(events), _wallet_rules(events), _profiles(events), None,
+                                     events, starting=deployment)
     elif affected is None:
         state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
                                        _limits(events), _wallet_rules(events), _profiles(events), leg_number, events)
@@ -989,6 +1033,13 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
+    if decision:
+        event["decision"] = decision
+    if item and item.get("deployment_id") and not item["open"] and not item["pending"]:
+        from .simulation_robots import snapshots
+        owner = snapshots(events)[item["deployment_id"]]
+        if owner["state"] == "GERINDO":
+            deployment = dict(owner, state="PARANDO", observed_at=now)
     if deployment:
         event["deployment"] = deployment
     if parent:
@@ -1050,6 +1101,54 @@ def _protect_positions(db, events, command, now, price):
                          expected_seq=len(events), action="exit", price=price, volume=volume)
             _validate(child)
             _append(db, events, child, now, parent=command["request_id"], trigger=trigger, leg_number=number)
+
+
+def _restart_host(db, events, command, now):
+    from .simulation_robots import snapshots
+    prior = [r for r in snapshots(events).values() if r["state"] != "PARADO"]
+    if any(r["state"] not in ("ATIVO", "PAUSADO") for r in prior):
+        raise SimulationError("Reconcilie os pedidos de controle antes de ensaiar o reinício.")
+    expected = [{k: r[k] for k in ("deployment_id", "scope", "inputs_sha", "state")} for r in prior]
+    if not prior or command["targets"] != expected:
+        raise SimulationError("Confira a lista e o estado dos Experts antes do reinício simulado.")
+    for robot in prior:
+        child = dict(action="robot.disconnected", deployment_id=robot["deployment_id"], scope=robot["scope"],
+                     expected_seq=len(events), request_id=str(uuid.uuid4()))
+        _append(db, events, child, now, parent=command["request_id"])
+    _append(db, events, command, now, affected=len(prior))
+
+
+def _request_pauses(db, events, command, now):
+    """O lote vincula a lista inteira. Cada implantação precisa do próprio recibo."""
+    from .simulation_robots import observed, snapshots
+    active = [r for r in snapshots(events).values() if observed(r, now) == "ATIVO"]
+    expected = [{key: r[key] for key in ("deployment_id", "scope", "inputs_sha")} for r in active]
+    if not expected or command["targets"] != expected:
+        raise SimulationError("A lista de Experts ativos mudou. Confira o escopo e confirme novamente.")
+    for target in expected:
+        child = dict(request_id=str(uuid.uuid4()), action="robot.pause", scope=target["scope"],
+                     expected_seq=len(events), deployment_id=target["deployment_id"])
+        _validate(child)
+        _append(db, events, child, now, parent=command["request_id"])
+    _append(db, events, command, now, affected=len(expected))
+
+
+def _flatten_expert(db, events, command, now):
+    # A transição validou a identidade e a unicidade do saldo na mesma transação.
+    items, _, _ = _snapshot(events)
+    item = items[command["intent_id"]]
+    for field, action in (("pending", "cancel"), ("open", "exit")):
+        if not item[field]:
+            continue
+        child = dict(request_id=str(uuid.uuid4()), intent_id=item["intent_id"], scope=command["scope"],
+                     expected_seq=len(events), action=action)
+        if action == "exit":
+            mark = _last_mark(events)
+            if not mark:
+                raise SimulationError("Sem preço para encerrar a posição.")
+            child.update(price=(mark["deal"] or mark["command"])["price"], volume=item["open"])
+        _validate(child)
+        _append(db, events, child, now, parent=command["request_id"])
 
 
 def _emergency(db, events, command, now):

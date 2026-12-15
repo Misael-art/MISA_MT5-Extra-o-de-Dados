@@ -2,7 +2,14 @@
 
 ## MT5 Plus · Fila de retomada
 
-**Corte de 15/12.** Leia o [parecer e o arquivo do Tkinter](docs/repasse/MT5_PLUS_PARECER_20261215.md).
+**F0 · Ciclo de Experts em SIM, base #576.** App e QA acompanham o [roteiro de avanço](docs/ROADMAP.md).
+Em Operar, iniciar com reserva, simular perda da confirmação e recuperar o recibo após reiniciar a API de ensaio.
+Pausar, simular reinício do anfitrião e conferir a posse em todas as carteiras. Marcar 105 no roteiro comprador v1.
+Conferir uma intenção, dois negócios e líquido +3 em Performance, Calendário e Dossiê. Teste de referência
+`test_expert_from_lost_confirmation_to_frozen_dossier`. Repetir no Windows e conferir CI, manifesto e versão do atalho por SHA.
+Manter execução nativa e REAL bloqueadas.
+
+**Corte anterior de 15/12.** Leia o [parecer e o arquivo do Tkinter](docs/repasse/MT5_PLUS_PARECER_20261215.md).
 A evolução da interface anterior está congelada. Conservar comparação, retorno e testes de serviços comuns até D9.
 O atalho foi conferido em #574. O monitor de SIM em #575 aguarda a prova em janela visível e o CI do próprio SHA.
 O trabalho posterior preservado em outra branch não faz parte da prévia.

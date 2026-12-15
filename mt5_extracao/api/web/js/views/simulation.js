@@ -10,8 +10,11 @@ const pendingKey = "mt5p.sim.pending.v1";
 const walletScope = id => "sim-v1/isolada/QA/11/carteira-" + id + "/SIM";
 const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
-const eventScope = e => ["halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
+const eventScope = e => ["robot.restart", "robot.pause_batch", "halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  RECONCILIANDO: "Posse em conferência", REINICIO_SIMULADO: "Reinício simulado · confira a posse de cada Expert",
+  PAUSAS_SOLICITADAS: "Pausas solicitadas · confira os recibos individuais",
+  AVALIADA: "Roteiro avaliado sem reserva",
   PRESET_SALVO: "Preset de saídas salvo",
   CARTEIRA_CRIADA: "Carteira criada", CARTEIRA_ARQUIVADA: "Carteira arquivada",
   GESTAO_ATIVA: "Gestão de stop ativa", STOP_AJUSTADO: "Stop ajustado",
@@ -336,7 +339,10 @@ function trace(data, ids) {
       e.command.action === "wallet_create" ? `Identificação · ${e.command.code} · ${e.command.name} · magic ${e.command.magic}` :
       e.command.action === "save_exit_preset" ? `Salvar ${e.command.name} v${e.command.revision} · plano ${e.command.source_seq}` :
       e.command.action === "apply_exit_preset" ? `Aplicar ${e.command.name} v${e.command.revision} · plano ${e.intent.protection.preset.source_seq}` :
-      e.command.deployment_id ? `${e.deployment?.name ?? "Expert " + e.intent?.magic} · ${e.command.action}` :
+      e.decision ? e.decision.name + " · " + decisionSummary(e) :
+      e.command.deployment_id ? `${e.deployment?.name ?? "Expert " + e.intent?.magic} · ${controlLabel[e.command.action] || "Controle"} (${e.command.action})` :
+      e.command.action === "robot.restart" ? "Reinício do anfitrião simulado" :
+      e.command.action === "robot.pause_batch" ? "Pedido de pausa em lote" :
       e.command.action === "wallet_archive" ? "Arquivamento da carteira" :
       e.command.action === "manage_leg" ? `Gestão ativada na saída ${e.leg_number}` :
       e.command.action === "tighten_stop" ? `Saída ${e.leg_number} · ${e.command.change.reason} · stop ${e.command.change.previous} → ${e.command.change.stop}` :
@@ -374,6 +380,18 @@ function dossierLog(data) {
     if (chosen) {
       const parents = new Set(rows.filter(e => e.intent?.intent_id === chosen && e.parent_request)
         .map(e => e.parent_request));
+      const decision = data.intents.find(i => i.intent_id === chosen)?.decision_id;
+      if (decision) parents.add(decision);
+      // O inventário liga o recibo à intenção exata, inclusive após várias retomadas do mesmo magic.
+      for (const e of rows) {
+        if (e.command.action === "robot.restore" && e.command.inventory.some(i => i.intent_id === chosen)) {
+          parents.add(e.command.request_id);
+          parents.add(e.command.control_id);
+        }
+      }
+      for (const e of rows) {
+        if (parents.has(e.command.request_id) && e.parent_request) parents.add(e.parent_request);
+      }
       rows = rows.filter(e => e.intent?.intent_id === chosen || (!e.intent && parents.has(e.command.request_id)));
     }
     const plans = rows.filter(e => ["plan_exits", "plan_stops", "apply_exit_preset"].includes(e.command.action)
@@ -391,7 +409,7 @@ function dossierLog(data) {
           }
         } }, h("summary", {}, `Ver níveis confirmados na revisão ${e.seq}`))))) : null,
       trace({ events: rows }));
-    clear(count, `${rows.length} de ${data.events.length} eventos. O filtro inclui comandos coletivos de origem e mantém os totais da revisão inteira.`);
+    clear(count, `${rows.length} de ${data.events.length} eventos. O filtro inclui a avaliação vinculada e os comandos coletivos de origem e mantém os totais da revisão inteira.`);
   };
   select.addEventListener("change", draw);
   draw();
@@ -507,7 +525,8 @@ function robotPanel(data, wallet, act, opened, timers) {
   const magic = number(suggestion, 1, 2147483647);
   const preset = h("select", { "aria-label": "Roteiro do Expert simulado" },
     h("option", { value: 1 }, "v1 · compra · stop 95 · alvo 105"),
-    h("option", { value: 2 }, "v2 · venda · stop 105 · alvo 95"));
+    h("option", { value: 2 }, "v2 · venda · stop 105 · alvo 95"),
+    h("option", { value: 3 }, "v3 · compra · stop 95 · alvo 105 · sexta 22:00 até sábado 02:00 UTC"));
   const create = h("form", { class: "toolbar", onsubmit: e => {
     e.preventDefault();
     act("robot.register", null, { deployment_id: crypto.randomUUID(), magic: magic.valueAsNumber, preset_revision: Number(preset.value) });
@@ -517,6 +536,33 @@ function robotPanel(data, wallet, act, opened, timers) {
   } }, h("summary", {}, "Experts simulados da carteira"),
     h("p", { class: "hint" }, "SIM Controle é um roteiro fictício. Cada entrada de uma unidade exige um comando. Você simula os recibos e o sinal de vida. Validade de 30 segundos. Sem acesso ao terminal."),
     create);
+  const activeRobots = (data.deployments || []).filter(r => r.state === "ATIVO" &&
+    ["ATIVO", "FORA_DA_JANELA"].includes(data.deployment_status[r.deployment_id]));
+  if (activeRobots.length > 1) {
+    const cutoff = Math.min(...activeRobots.map(r => r.observed_at + r.pulse_ms));
+    const batch = h("button", { disabled: locked || Date.now() >= cutoff, onclick: async () => {
+      const roster = activeRobots.map(r => `Carteira ${walletId(r)} · ${r.name} · v${r.preset_revision}`).join(" / ");
+      const note = `SIMULAÇÃO · QA · 11 · revisão ${data.seq}. Pedir pausa na instância isolada. ${roster}. ` +
+        "As proteções permanecem. Confirme cada recibo em sua carteira.";
+      if (!await confirmDialog(note) || !batch.isConnected || Date.now() >= cutoff) return;
+      const targets = activeRobots.map(({ deployment_id, scope, inputs_sha }) => ({ deployment_id, scope, inputs_sha }));
+      act("robot.pause_batch", null, { targets });
+    } }, "Pedir pausa de todos os Experts ativos");
+    timers.push(setTimeout(() => { batch.disabled = true; }, Math.max(0, cutoff - Date.now())));
+    panel.append(batch);
+  }
+  const running = (data.deployments ?? []).filter(r => r.state !== "PARADO");
+  if (running.length && running.every(r => ["ATIVO", "PAUSADO"].includes(r.state))) {
+    const restart = h("button", { disabled: locked || data.halted, onclick: async () => {
+      const names = running.map(r => `Carteira ${walletId(r)} · ${r.name} · ${r.state} · v${r.preset_revision}`).join(" / ");
+      if (!await confirmDialog(`SIMULAÇÃO · QA · conta 11 · revisão ${data.seq}. ${names}. Simular interrupção na instância de ensaio. ` +
+        "Reservas e exposição continuam. Cada Expert exigirá um novo recibo de posse. O terminal não será reiniciado.") ||
+        !restart.isConnected) return;
+      const targets = running.map(({ deployment_id, scope, inputs_sha, state }) => ({ deployment_id, scope, inputs_sha, state }));
+      act("robot.restart", null, { targets });
+    } }, "Simular reinício do anfitrião");
+    panel.append(restart);
+  }
   const slots = data.deployment_capacity;
   if (slots) panel.append(h("p", { class: slots.available ? "hint" : "warn" },
     `Implantações em SIM · ${slots.used} de ${slots.limit} · as duas carteiras compartilham as vagas. ` +
@@ -527,50 +573,105 @@ function robotPanel(data, wallet, act, opened, timers) {
     const status = h("p", { role: "status" });
     const held = data.intents.some(i => i.deployment_id === deployment_id && (i.pending || i.open));
     const missing = !held && noCapacity;
+    const outside = r.entry_calendar && !data.entry_windows?.[deployment_id];
+    const schedule = r.entry_calendar ? " · sexta 22:00 até sábado 02:00 UTC" : "";
     function paint(state) {
-      status.textContent = `${r.name} · ${state} · v${r.preset_revision} · ${r.inputs.side} · stop ${r.inputs.stop} · alvo ${r.inputs.target}`;
+      const active = ["ATIVO", "FORA_DA_JANELA"].includes(state);
+      status.textContent = `${r.name} · ${state} · v${r.preset_revision} · ${r.inputs.side} · stop ${r.inputs.stop} · alvo ${r.inputs.target}${schedule}`;
       status.className = ["DESCONHECIDO", "ERRO", "TRAVADO"].includes(state) ? "notice bad" : "";
       clear(actions);
       function command(action, label, disabled = false, extra = {}) {
         const receipt = ["ack", "heartbeat"].includes(action);
-        const button = h("button", { disabled: locked || disabled, onclick: async () => {
-          if (["start", "resume", "reserve", "revision"].includes(action)) {
+        const entry = ["start", "start_reserved", "resume", "reserve"].includes(action);
+        const button = h("button", { disabled: locked || disabled || (entry && !!data.pending_ownership), onclick: async () => {
+          if (["start", "start_reserved", "resume", "reserve", "revision"].includes(action)) {
             const text = `SIMULAÇÃO · QA · 11 · carteira ${wallet} · revisão ${data.seq}. ${label} · ${status.textContent}. ` +
-              `Volume 1 · reserva por entrada ${data.unit_risk} · comissão total ${2 * data.commission}. Apenas SIM.`;
+              `Volume 1 · reserva por entrada ${data.unit_risk} · comissão total ${2 * data.commission}. Apenas SIM.` +
+              (action === "start_reserved"
+                ? " A reserva é imediata. Confirme o recibo do Expert. Aceite em até 5 segundos do pedido. A execução é separada."
+                : action === "start" ? " Início sem reserva e sem entrada automática." : "");
             if (!await confirmDialog(text) || !button.isConnected) return;
           }
-          act("robot." + action, action === "reserve" ? crypto.randomUUID() : null,
+          act("robot." + action, ["reserve", "start_reserved"].includes(action) ? crypto.randomUUID() : null,
             { deployment_id, ...extra, ...(receipt ? { inputs_sha, fingerprint, control_id: r.control_id } : {}) });
         } }, label);
         actions.append(button);
       }
+      if (state === "RECONCILIANDO") {
+        const inventory = data.intents.filter(i => i.deployment_id === deployment_id && (i.pending || i.open))
+          .map(({ intent_id, position_id, magic, open, pending, inputs_sha }) =>
+            ({ intent_id, position_id, magic, open, pending, inputs_sha }));
+        const proof = inventory.map(i => `Magic ${i.magic} · posição ${i.open} · pendente ${i.pending} · intenção ${i.intent_id}`);
+        const control = h("button", { disabled: locked || data.halted, onclick: async () => {
+          const question = `SIMULAÇÃO · QA · conta 11 · carteira ${wallet} · revisão ${data.seq}. ${r.name} · v${r.preset_revision}. ` +
+            `Simular recibo de posse e restaurar estado ${r.restore_state}. Sem margem para retomar, o Expert ficará pausado. ` + (proof.join(" / ") || "Sem posição ou pendência.");
+          if (await confirmDialog(question) && control.isConnected) act("robot.restore", null,
+            { deployment_id, inventory, inputs_sha, fingerprint, control_id: r.control_id });
+        } }, "Simular recibo de posse");
+        actions.append(control);
+        return;
+      }
+      command("decision", "Avaliar roteiro de SIM");
+      if (state === "GERINDO") actions.append(h("p", { class: "hint" },
+        "Gestão mantida até encerrar a posição. Novas entradas bloqueadas. Depois, confirme a parada."));
+      if (held && (active || ["PAUSADO", "DESCONHECIDO", "TRAVADO", "ERRO"].includes(state))) {
+        const targets = data.intents.filter(i => i.deployment_id === deployment_id && (i.pending || i.open));
+        const target = targets[0];
+        if (targets.length !== 1 || walletId(target) !== wallet || target.magic !== r.magic || target.inputs_sha !== inputs_sha) {
+          actions.append(h("p", { role: "alert" }, "Confira a posse antes de encerrar."));
+        } else {
+          function policyButton(policy, label) {
+            const button = h("button", { disabled: locked, onclick: async () => {
+              const effect = policy === "manage" ? "A proteção continua até o encerramento." :
+                "Cancelar pendências e fechar a posição apenas deste Expert na marca da simulação.";
+              const note = `SIMULAÇÃO · QA · 11 · carteira ${wallet} · revisão ${data.seq}. ${label}. ` +
+                `Magic ${r.magic} · pendente ${target.pending} · posição aberta ${target.open} · preço ${data.mark ?? "sem marca"}. ` +
+                `Comissão de saída ${target.open * data.commission}. Intenção ${target.intent_id}. ${effect} A parada exige recibo.`;
+              if (await confirmDialog(note) && button.isConnected)
+                act("robot.stop_policy", target.intent_id, { deployment_id, inputs_sha, policy });
+            } }, label);
+            actions.append(button);
+          }
+          if (target.open && !target.pending && target.protection) policyButton("manage", "Manter gestão até zerar");
+          policyButton("flatten", "Zerar e parar este Expert");
+        }
+      }
       if (state === "PARADO") {
         command("start", "Iniciar roteiro", data.halted || missing || !slots?.available);
-        const next = r.preset_revision === 1 ? 2 : 1;
-        const description = preset.querySelector(`option[value="${next}"]`).textContent;
-        command("revision", `Trocar para ${description} · exige novo início e recibo`, held, { preset_revision: next });
+        command("start_reserved", "Iniciar com reserva", data.halted || missing || held || Boolean(outside) || !slots?.available,
+          { fingerprint, inputs_sha });
+        for (const option of preset.options) {
+          const next = Number(option.value);
+          if (next !== r.preset_revision) command("revision",
+            `Trocar para ${option.textContent} · exige novo início e recibo`, held, { preset_revision: next });
+        }
       }
       if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) {
         const activating = state === "INICIANDO" || state === "RETOMANDO";
         command("ack", "Simular recibo do Expert", activating && (data.halted || missing));
       }
-      if (["ATIVO", "DESCONHECIDO"].includes(state)) command("heartbeat", "Simular sinal de vida", data.halted);
-      if (state === "ATIVO") command("reserve", "Reservar pelo Expert", data.halted || held || missing);
-      if (["ATIVO", "DESCONHECIDO", "TRAVADO"].includes(state)) command("pause", "Pedir pausa");
+      if (active || state === "DESCONHECIDO") command("heartbeat", "Simular sinal de vida", data.halted);
+      if (active) command("reserve", "Reservar pelo Expert", data.halted || held || missing || Boolean(outside));
+      if (active || ["DESCONHECIDO", "TRAVADO"].includes(state)) command("pause", "Pedir pausa");
       if (state === "PAUSADO") command("resume", "Pedir retomada", data.halted || missing);
-      if (["ATIVO", "PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"].includes(state)) command("stop", "Pedir parada", held);
+      if (active || ["PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"].includes(state)) command("stop", "Pedir parada", held);
     }
-    item.append(status, h("details", {}, h("summary", {}, "Conferir identidade do roteiro"),
+    const latest = data.events.findLast(e => e.command.deployment_id === deployment_id && e.decision);
+    item.append(status, latest && h("p", { class: "hint" }, decisionSummary(latest)), h("details", {}, h("summary", {}, "Conferir identidade do roteiro"),
       h("p", { style: "overflow-wrap:anywhere" }, `Implantação ${deployment_id} · assinatura do roteiro ${fingerprint} · hash dos inputs ${inputs_sha} · pedido ${r.control_id || "ausente"} · último recibo ${r.receipt_id || "ausente"} · último sinal ${r.heartbeat ? timestamp(r.heartbeat) + " UTC" : "ausente"}`)),
       actions);
-    if (missing) item.append(h("p", { class: "hint" },
+    if (r.entry_calendar) item.append(h("p", { class: "hint" }, outside
+      ? "Fora da janela na última leitura. Gestão e cancelamento continuam disponíveis."
+      : "Dentro da janela na última leitura. A entrada será conferida novamente no diário."));
+    if (r.restore_reason) item.append(h("p", { role: "status" }, "Posse confirmada. Retomada suspensa. " + r.restore_reason));
+    if (missing && !data.pending_ownership) item.append(h("p", { class: "hint" },
       "Sem margem para a entrada do Expert. " + (preview?.reason ??
         "Confira o limite diário da carteira e da conta. A entrada requer uma unidade.")));
     if (held) item.append(h("p", { class: "hint" }, "Para parar, cancele as pendências e encerre a posição do Expert. A pausa preserva a proteção."));
     const state = data.deployment_status[deployment_id];
     const expires = r.observed_at + r.pulse_ms - Date.now();
-    if (["ATIVO", "INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) {
-      const stale = state === "ATIVO" ? "DESCONHECIDO" : "ERRO";
+    if (["ATIVO", "FORA_DA_JANELA", "INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) {
+      const stale = ["ATIVO", "FORA_DA_JANELA"].includes(state) ? "DESCONHECIDO" : "ERRO";
       paint(expires > 0 ? state : stale);
       if (expires > 0) timers.push(setTimeout(() => {
         if (item.isConnected) paint(stale);
@@ -727,11 +828,12 @@ export function simulationPanel(root, interactive = false, monitor = null) {
       content.querySelector('[aria-label="Carteira simulada"]').focus();
     });
     const uncertain = data.intents.some(i => i.state === "INCERTA");
-    const locked = data.halted || uncertain;
+    const waiting = (data.deployments ?? []).filter(r => data.pending_ownership?.includes(r.deployment_id));
+    const locked = data.halted || uncertain || waiting.length > 0;
     const exitPending = data.intents.some(i => i.state === "INCERTA" && i.exit_price != null);
     function act(action, intent, params = {}) {
       if (disposed || busy || !connected || data.seq !== revision || wallet !== selectedWallet) return;
-      const scope = ["halt", "resume", "mark", "block_delivery"].includes(action) ? data.scope : walletScope(wallet);
+      const scope = ["robot.restart", "robot.pause_batch", "halt", "resume", "mark", "block_delivery"].includes(action) ? data.scope : walletScope(wallet);
       load({ scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
         action, ...(intent ? { intent_id: intent } : {}), ...params });
     }
@@ -877,7 +979,7 @@ export function simulationPanel(root, interactive = false, monitor = null) {
     const showPreview = () => {
       showLevels();
       const row = (allocation.previews ?? data.previews).find(value => value.volume === quantity.valueAsNumber);
-      reserve.disabled = !row?.allowed || (planned.checked && !validLevels) || (mandatory && !planned.checked);
+      reserve.disabled = locked || !row?.allowed || (planned.checked && !validLevels) || (mandatory && !planned.checked);
       preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
         : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial da conta) · `
           + (row.wallet_risk_pct == null ? "" : `${fmt.num(row.wallet_risk_pct)}% do capital da carteira · `)
@@ -919,8 +1021,9 @@ export function simulationPanel(root, interactive = false, monitor = null) {
       const entryControls = [];
       const robot = i.deployment_id && data.deployments?.find(r => r.deployment_id === i.deployment_id);
       const validUntil = robot && robot.observed_at + robot.pulse_ms;
+      const outside = robot?.entry_calendar && !data.entry_windows?.[i.deployment_id];
       const blocked = () => locked || (i.deployment_id &&
-        (!robot || data.deployment_status[i.deployment_id] !== "ATIVO" || validUntil <= Date.now()));
+        (!robot || outside || data.deployment_status[i.deployment_id] !== "ATIVO" || validUntil <= Date.now()));
       if (i.state === "INCERTA") controls.push(button("reconcile", "Conferir recibo"));
       else if (!uncertain && i.pending) {
         if (i.state === "GRAVADA") {
@@ -962,7 +1065,8 @@ export function simulationPanel(root, interactive = false, monitor = null) {
           const warning = h("span", { role: "status", class: "hint" });
           const guard = () => {
             for (const control of entryControls) control.disabled = true;
-            warning.textContent = "Entrada do Expert bloqueada. Confira o estado e o sinal de vida.";
+            warning.textContent = outside ? "Fora da janela de entrada. O cancelamento continua disponível."
+              : "Entrada do Expert bloqueada. Confira o estado e o sinal de vida.";
           };
           controls.push(warning);
           if (blocked()) guard();
@@ -1023,6 +1127,9 @@ export function simulationPanel(root, interactive = false, monitor = null) {
         h("p", { class: "notice" }, "Selecione a carteira " + walletId(data.intents.find(i => i.state === "INCERTA")) + " para conferir o recibo pendente."),
       h("p", {}, `Limite de risco ${data.risk_limit} · Conta simulada · reservado ${data.reserved} · exposição ${data.exposure}`),
       h("p", { class: "hint" }, `Perdas realizadas no dia UTC ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}`),
+      waiting.length > 0 && h("p", { class: "notice", role: "alert" },
+        "Entradas suspensas na conta. Confira o recibo de posse em Experts simulados da carteira. " +
+        waiting.map(r => `Carteira ${walletId(r)} · ${r.name}`).join(" / ")),
       walletSetup(data, allocation, wallet, own, act, uncertain),
       !allocation.archived && [budget, rulesPanel, robotPanel(data, wallet, act, robotPanels, robotTimers)],
       allocation.max_volume != null && h("p", { class: "hint" },
@@ -1126,7 +1233,17 @@ export function deploymentMonitor(compact = false) {
   return { element, dispose() { element.ontoggle = null; cleanup?.(); } };
 }
 
+function decisionSummary(e) {
+  const d = e.decision;
+  return `Avaliação ${d.eligible ? "elegível" : "bloqueada"} · ${d.state} · v${d.preset_revision} · ${d.side} · ${timestamp(e.time_msc)} UTC · revisão ${e.seq}. ` +
+    d.reasons.join(" ") + " Roteiro fictício sem sinal de mercado. A avaliação não reserva saldo.";
+}
+
 const controlLabel = {
+  "robot.restore": "Recibo de posse", "robot.disconnected": "Interrupção simulada",
+  "robot.start_reserved": "Início com reserva",
+  "robot.stop_policy": "Política de parada",
+  "robot.decision": "Avaliação",
   "robot.register": "Cadastro", "robot.start": "Pedido de início", "robot.pause": "Pedido de pausa",
   "robot.resume": "Pedido de retomada", "robot.stop": "Pedido de parada", "robot.ack": "Recibo simulado",
   "robot.reserve": "Reserva de entrada", "robot.heartbeat": "Sinal de vida", "robot.revision": "Revisão do preset",
@@ -1163,7 +1280,7 @@ function drawMonitor(content, data, selection, timers) {
         let state = data.deployment_status[uid];
         if (now < r.observed_at) state = "DESCONHECIDO";
         else if (now >= r.observed_at + r.pulse_ms) {
-          if (state === "ATIVO") state = "DESCONHECIDO";
+          if (["ATIVO", "FORA_DA_JANELA"].includes(state)) state = "DESCONHECIDO";
           if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) state = "ERRO";
         }
         const bad = ["DESCONHECIDO", "TRAVADO", "ERRO"].includes(state);
@@ -1188,6 +1305,9 @@ function drawMonitor(content, data, selection, timers) {
                   !(registered && ["halt", "resume"].includes(e.command.action))) continue;
               list.append(h("li", {}, timestamp(e.time_msc) + " UTC · " +
                 (controlLabel[e.command.action] || stateLabel[e.state] || e.command.action) + " · " + e.state,
+                e.decision && h("p", {}, decisionSummary(e)),
+                e.command.action === "robot.reserve" && h("div", {}, e.intent.decision_id
+                  ? "Pedido vinculado à avaliação " + e.intent.decision_id : "Pedido sem avaliação da mesma revisão"),
                 e.deal && h("div", {}, `Negócio ${e.deal.ticket} · ordem ${e.deal.order} · posição ${e.deal.position_id}`),
                 h("div", { class: "hint" }, "Pedido " + e.command.request_id)));
             }

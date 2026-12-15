@@ -1862,7 +1862,7 @@ def test_stopped_robot_can_change_preset_only_with_new_receipt(book):
     with pytest.raises(sim.SimulationError, match="PARADO"):
         change()
     stopped = _observe_robot(book, old)
-    for invalid in (True, 0, 1, 3, "2"):
+    for invalid in (True, 0, 1, 4, "2"):
         with pytest.raises(sim.SimulationError):
             change(invalid)
     assert sim.run(book.path) == stopped
@@ -1993,3 +1993,411 @@ def test_sim_robot_monitor_excludes_manual_risk_and_previous_day(book):
     assert (today["cash"], today["open"], today["exposure"]) == (4, 0, 0)
     assert closed["realized"] == 3 and closed["reserved"] == 24
     assert sim.run(book.path)["digest"] == closed["digest"]
+
+
+def test_sim_robot_decision_evidence_never_submits_or_renews_and_only_links_exact_revision(book):
+    robot = _register_sim_robot(book, 299)
+    uid = robot["deployment_id"]
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "decision", uid, scope=sim.PORTFOLIOS[1])
+    idle = _robot_step(book, "decision", uid)
+    assert idle["events"][-1]["decision"]["eligible"] is False
+    assert idle["reserved"] == 0 and not idle["intents"]
+    active = _start_sim_robot(book, robot)
+    book.ms += 25000
+    result = _robot_step(book, "decision", uid)
+    checked = result["events"][-1]
+    assert checked["state"] == "AVALIADA" and checked["deal"] is None and checked["intent"] is None
+    assert result["deployments"] == active["deployments"]
+    assert checked["decision"]["eligible"] is True
+    assert checked["decision"]["inputs_sha"] == robot["inputs_sha"]
+    assert not result["intents"] and not result["deals"] and result["reserved"] == 0
+    assert sim.run(book.path, checked["command"]) == result
+    cut = (result["seq"], result["digest"], result["risk_day"])
+    book.ms += 5000
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", uid)
+    stale = _robot_step(book, "decision", uid)
+    assert stale["events"][-1]["decision"]["state"] == "DESCONHECIDO"
+    _observe_robot(book, robot, "heartbeat")
+    unrelated = _robot_step(book, "reserve", uid)
+    assert not unrelated["intents"][0].get("decision_id")
+    assert not _robot_step(book, "decision", uid)["events"][-1]["decision"]["eligible"]
+    book.step("cancel")
+    book.uid = str(uuid.uuid4())
+    current = _robot_step(book, "decision", uid)["events"][-1]
+    linked = _robot_step(book, "reserve", uid)["intents"][-1]
+    assert linked["decision_id"] == current["command"]["request_id"]
+    book.step("accept")
+    final = book.step("fill", volume=1)
+    assert final["deals"][0]["intent_id"] == linked["intent_id"]
+    assert sim.run(book.path, cut=cut) == result
+    assert final["exposure"] == 12 and final["reserved"] == 0
+
+
+@pytest.mark.parametrize("action", ["reserve", "accept", "fill", "lose_ack", "target"])
+def test_sim_robot_calendar_closes_new_entry_only_after_midnight(book, action):
+    from datetime import datetime, timezone
+    # Sexta 11/12, faixa das 22h até as 02h de sábado, relógio do cenário em UTC.
+    end = int(datetime(2026, 12, 12, 2, tzinfo=timezone.utc).timestamp()) * 1000
+    book.ms = end - 1000
+    robot = _register_sim_robot(book, 610, revision=3)
+    uid = robot["deployment_id"]
+    _start_sim_robot(book, robot)
+    assert robot["entry_calendar"]["weekdays"] == [4]
+    assert robot["entry_calendar"]["ranges"] == [[1320, 120]]
+    if action != "reserve":
+        _robot_step(book, "reserve", uid)
+    if action not in ("reserve", "accept"):
+        book.step("accept")
+    if action == "target":
+        book.step("fill", volume=1)
+    before = sim.run(book.path)
+    book.ms = end
+    if action == "target":
+        settled = book.step("mark", price=105)
+        assert settled["balance"] == 10003 and settled["exposure"] == 0
+        assert len(settled["deals"]) == 2
+    else:
+        with pytest.raises(sim.SimulationError, match="janela"):
+            if action == "reserve":
+                _robot_step(book, "reserve", uid)
+            elif action == "accept":
+                book.step("accept")
+            else:
+                book.step(action, volume=1)
+        assert sim.run(book.path) == before
+        if action != "reserve":
+            assert book.step("cancel")["reserved"] == 0
+    decision = _robot_step(book, "decision", uid)["events"][-1]["decision"]
+    assert not decision["eligible"] and "janela" in " ".join(decision["reasons"])
+    assert sim.run(book.path, cut=(before["seq"], before["digest"], before["risk_day"])) == before
+    book.ms += 7 * sim.DAY_MS - 4 * 3600000
+    _observe_robot(book, robot, "heartbeat")
+    book.uid = str(uuid.uuid4())
+    assert _robot_step(book, "reserve", uid)["reserved"] == 12
+
+
+@pytest.mark.parametrize("mode", ["manage", "flatten", "cancel"])
+def test_expert_stop_policy_never_spends_manual_or_another_robot_budget(book, mode):
+    own = _register_sim_robot(book, 606)
+    uid = own["deployment_id"]
+    foreign = _register_sim_robot(book, 607)
+    for robot in (own, foreign):
+        _start_sim_robot(book, robot)
+    book.step("reserve", side="venda", volume=1)
+    book.step("accept")
+    manual = book.step("fill", volume=1)["intents"][0]
+    book.uid = str(uuid.uuid4())
+    _robot_step(book, "reserve", foreign["deployment_id"])
+    other = book.step("accept")["intents"][1]
+    book.uid = str(uuid.uuid4())
+    _robot_step(book, "reserve", uid)
+    book.step("accept")
+    if mode != "cancel":
+        book.step("fill", volume=1)
+    before = book.step("mark", price=102)
+    cmd = request(before["seq"], "robot.stop_policy", book.uid, deployment_id=uid,
+                  inputs_sha=own["inputs_sha"], policy="manage" if mode == "manage" else "flatten")
+    result = sim.run(book.path, cmd)
+    assert result == sim.run(book.path, cmd)
+    assert sim.run(book.path, cut=(before["seq"], before["digest"], before["risk_day"])) == before
+    if mode == "manage":
+        assert result["deployments"][0]["state"] == "GERINDO"
+        assert result["exposure"] == 24 and result["reserved"] == 12
+        with pytest.raises(sim.SimulationError):
+            _observe_robot(book, own)
+        with pytest.raises(sim.SimulationError):
+            _robot_step(book, "resume", uid)
+        book.ms += 31000
+        result = book.step("mark", price=105)
+        assert result["performance"]["summary"]["net"] == 3
+    else:
+        effects = [e for e in result["events"] if e.get("parent_request") == cmd["request_id"]]
+        assert len(effects) == 1
+        assert effects[0]["command"]["action"] == ("exit" if mode == "flatten" else "cancel")
+        if mode == "flatten":
+            assert effects[0]["deal"]["price"] == 102
+            assert result["performance"]["summary"]["net"] == 0
+    assert result["deployments"][0]["state"] == "PARANDO"
+    assert result["exposure"] == 12 and result["reserved"] == 12
+    assert result["intents"][0]["intent_id"] == manual["intent_id"] and result["intents"][0]["open"] == 1
+    assert result["intents"][1]["intent_id"] == other["intent_id"] and result["intents"][1]["pending"] == 1
+    assert _observe_robot(book, own)["deployments"][0]["state"] == "PARADO"
+
+
+def test_expert_policy_rejects_stale_identity_and_rolls_back_effects(book, monkeypatch):
+    own = _register_sim_robot(book, 606)
+    uid = own["deployment_id"]
+    _start_sim_robot(book, own)
+    _robot_step(book, "reserve", uid)
+    before = book.step("accept")
+    cmd = request(before["seq"], "robot.stop_policy", book.uid, deployment_id=uid,
+                  inputs_sha=own["inputs_sha"], policy="flatten")
+    for bad in (dict(intent_id=str(uuid.uuid4())), dict(inputs_sha="a"*64), dict(policy="orphan"),
+                dict(scope=sim.PORTFOLIOS[1]), dict(deployment_id=str(uuid.uuid4())), dict(expected_seq=0)):
+        with pytest.raises(sim.SimulationError):
+            sim.run(book.path, {**cmd, **bad})
+        assert sim.run(book.path) == before
+    real = sim._append
+
+    def interrupt(db, events, command, now, **kw):
+        real(db, events, command, now, **kw)
+        if kw.get("parent") == cmd["request_id"]:
+            raise RuntimeError("falha após o efeito")
+
+    with monkeypatch.context() as error:
+        error.setattr(sim, "_append", interrupt)
+        with pytest.raises(RuntimeError, match="após o efeito"):
+            sim.run(book.path, cmd)
+    assert sim.run(book.path) == before
+    uncertain = book.step("lose_ack", volume=1)
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, {**cmd, "expected_seq": uncertain["seq"]})
+    assert sim.run(book.path) == uncertain
+
+
+def test_sim_pause_batch_freezes_both_wallets_and_waits_for_each_receipt(book, monkeypatch):
+    a = _register_sim_robot(book, 601)
+    b = _register_sim_robot(book, 602, scope=sim.PORTFOLIOS[1])
+    stopped = _register_sim_robot(book, 603)
+    for robot in (a, b):
+        _start_sim_robot(book, robot)
+    before = book.step("reserve", volume=1, side="venda")
+    evidence = [{k: r[k] for k in ("deployment_id", "scope", "inputs_sha")} for r in (a, b)]
+    batch = {**request(before["seq"], "robot.pause_batch", targets=evidence), "scope": sim.ACCOUNT}
+    for bad in ([], None, evidence[:1], evidence * 2, [evidence[0], dict(evidence[1], scope=sim.SCOPE)],
+                [evidence[0], dict(evidence[1], inputs_sha="a"*64)], [evidence[0], None]):
+        with pytest.raises(sim.SimulationError):
+            sim.run(book.path, dict(batch, targets=bad))
+        assert sim.run(book.path) == before
+    original = sim._append
+
+    def fault(db, events, command, now, **kwargs):
+        original(db, events, command, now, **kwargs)
+        if command.get("deployment_id") == b["deployment_id"]:
+            raise RuntimeError("falha no segundo pedido")
+
+    with monkeypatch.context() as error:
+        error.setattr(sim, "_append", fault)
+        with pytest.raises(RuntimeError, match="segundo pedido"):
+            sim.run(book.path, batch)
+    assert sim.run(book.path) == before
+    result = sim.run(book.path, batch)
+    assert sim.run(book.path, batch) == result
+    assert result["reserved"] == 12 and not result["deals"]
+    assert result["events"][-1]["affected"] == 2
+    assert result["events"][-1]["state"] == "PAUSAS_SOLICITADAS"
+    children = [e for e in result["events"] if e.get("parent_request") == batch["request_id"]]
+    assert [e["command"]["deployment_id"] for e in children] == [a["deployment_id"], b["deployment_id"]]
+    assert len(set(e["command"]["request_id"] for e in children)) == 2
+    assert [r["state"] for r in result["deployments"]] == ["PAUSANDO", "PAUSANDO", "PARADO"]
+    half = _observe_robot(book, b)
+    assert [r["state"] for r in half["deployments"]] == ["PAUSANDO", "PAUSADO", "PARADO"]
+    final = _observe_robot(book, a)
+    assert final["deployments"][-1] == stopped
+    assert final["intents"] == before["intents"]
+    assert sim.run(book.path, cut=(result["seq"], result["digest"], result["risk_day"])) == result
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, dict(batch, request_id=str(uuid.uuid4())))
+
+
+def _reserved_start(robot, seq, intent):
+    return dict(request(seq, "robot.start_reserved", intent, deployment_id=robot["deployment_id"],
+                        inputs_sha=robot["inputs_sha"], fingerprint=robot["fingerprint"]), scope=robot["scope"])
+
+
+def test_start_with_budget_and_manual_compete_for_last_slot_across_wallets(book):
+    robot = _register_sim_robot(book, 821, scope=sim.PORTFOLIOS[1])
+    state = book.step("reserve", side="compra", volume=4)
+    seq = state["seq"]
+    start = _reserved_start(robot, seq, str(uuid.uuid4()))
+    manual = request(seq, "reserve", str(uuid.uuid4()), side="venda", volume=1)
+    barrier = threading.Barrier(2)
+
+    def send(command):
+        barrier.wait()
+        try:
+            return sim.run(book.path, command)
+        except sim.SimulationError as error:
+            assert "mudou" in str(error)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = list(pool.map(send, (start, manual)))
+    assert attempts.count(None) == 1
+    winner = sim.run(book.path)
+    assert winner["reserved"] == 60 and len(winner["intents"]) == 2
+    assert winner["seq"] == seq + 1 and not winner["deals"]
+    losing = (start, manual)[attempts.index(None)]
+    with pytest.raises(sim.SimulationError, match="limite"):
+        sim.run(book.path, dict(losing, expected_seq=winner["seq"]))
+    assert sim.run(book.path) == winner
+
+
+def test_start_with_budget_requires_receipt_and_explicit_acceptance_after_restart(book):
+    robot = _register_sim_robot(book, 822, revision=2)
+    before = sim.run(book.path)
+    start = _reserved_start(robot, before["seq"], book.uid)
+    for field in ("inputs_sha", "fingerprint", "scope"):
+        with pytest.raises(sim.SimulationError):
+            sim.run(book.path, {**start, field: sim.PORTFOLIOS[1]})
+        assert sim.run(book.path) == before
+    opened = sim.run(book.path, start)
+    assert opened == sim.run(book.path, start)
+    assert opened["reserved"] == 12 and opened["exposure"] == 0
+    assert opened["deployments"][0]["state"] == "INICIANDO"
+    assert opened["intents"][0]["side"] == "venda" and opened["intents"][0]["magic"] == 822
+    with pytest.raises(sim.SimulationError):
+        book.step("accept")
+    with pytest.raises(sim.SimulationError):
+        _observe_robot(book, robot, inputs_sha="0"*64)
+    assert sim.run(book.path) == opened
+    ready = _observe_robot(book, robot)
+    assert ready["reserved"] == 12 and not ready["deals"]
+    book.step("accept")
+    lost = book.step("lose_ack", volume=1)
+    assert not lost["reconciled"] and lost["reserved"] == 12
+    recovered = book.step("reconcile")
+    assert recovered["exposure"] == 12 and recovered["reserved"] == 0
+    result = book.step("mark", price=95)
+    assert result["realized"] == 3 and len(result["deals"]) == 2
+    assert sim.run(book.path, cut=(opened["seq"], opened["digest"], opened["risk_day"])) == opened
+
+
+def test_start_with_budget_denied_leaves_neither_request_nor_reservation(book):
+    robot = _register_sim_robot(book, 823)
+    state = book.step("reserve", side="venda", volume=5)
+    start = _reserved_start(robot, state["seq"], str(uuid.uuid4()))
+    with pytest.raises(sim.SimulationError, match="limite"):
+        sim.run(book.path, start)
+    assert sim.run(book.path) == state
+    empty = book.step("cancel")
+    sim.run(book.path, dict(start, expected_seq=empty["seq"]))
+    book.ms += 5000
+    _observe_robot(book, robot)
+    book.uid = start["intent_id"]
+    expired = book.step("accept")
+    assert expired["intents"][-1]["state"] == "EXPIRADA"
+    assert expired["reserved"] == 0 and not expired["deals"]
+
+
+def test_synthetic_host_restart_needs_exact_inventory_and_fresh_receipts(book):
+    a = _register_sim_robot(book, 451)
+    b = _register_sim_robot(book, 452, scope=sim.PORTFOLIOS[1])
+    idle = _register_sim_robot(book, 453)
+    for r in a, b:
+        _start_sim_robot(book, r)
+    _robot_step(book, "reserve", a["deployment_id"])
+    book.step("accept")
+    book.step("fill", volume=1)
+    _robot_step(book, "pause", a["deployment_id"])
+    _observe_robot(book, a)
+    book.uid = str(uuid.uuid4())
+    before = book.step("reserve", side="venda", volume=2)
+    targets = [{k: r[k] for k in ("deployment_id", "scope", "inputs_sha", "state")}
+               for r in before["deployments"][:2]]
+    restart = dict(request(before["seq"], "robot.restart", targets=targets), scope=sim.ACCOUNT)
+    for bad in ([], targets[:1], targets[::-1], targets+targets, [targets[0], dict(targets[1], state="PAUSADO")]):
+        with pytest.raises(sim.SimulationError):
+            sim.run(book.path, dict(restart, targets=bad))
+    assert sim.run(book.path) == before
+    held = sim.run(book.path, restart)
+    assert held == sim.run(book.path, restart)
+    assert [r["state"] for r in held["deployments"]] == ["RECONCILIANDO", "RECONCILIANDO", "PARADO"]
+    assert held["deployments"][2] == idle
+    assert held["intents"] == before["intents"]
+    assert held["reserved"] == 24 and held["exposure"] == 12
+    with pytest.raises(sim.SimulationError):
+        _observe_robot(book, b, "heartbeat")
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", b["deployment_id"], scope=b["scope"])
+    position, manual = held["intents"]
+    proof = [{k: position[k] for k in ("intent_id", "position_id", "magic", "open", "pending", "inputs_sha")}]
+    for invalid in ([], proof*2, [dict(proof[0], magic=452)], [dict(proof[0], open=True)],
+                    [dict(proof[0], intent_id=manual["intent_id"])], [dict(proof[0], open=0)]):
+        with pytest.raises(sim.SimulationError):
+            _observe_robot(book, a, "restore", inventory=invalid)
+        assert sim.run(book.path) == held
+    with pytest.raises(sim.SimulationError):
+        _observe_robot(book, a, "restore", inventory=proof, control_id=before["deployments"][0]["control_id"])
+    recovered = _observe_robot(book, a, "restore", inventory=proof)
+    assert recovered["deployments"][0]["state"] == "PAUSADO"
+    receipt = recovered["events"][-1]["command"]
+    assert sim.run(book.path, receipt) == recovered
+    with pytest.raises(sim.SimulationError, match="reutilizado"):
+        sim.run(book.path, dict(receipt, inventory=[dict(proof[0], open=True)]))
+    with pytest.raises(sim.SimulationError):
+        _observe_robot(book, a, "restore", inventory=proof)
+    ready = _observe_robot(book, b, "restore", inventory=[])
+    assert ready["deployments"][1]["state"] == "ATIVO"
+    assert ready["intents"] == before["intents"] and ready["deals"] == before["deals"]
+    closed = sim.run(book.path, dict(request(ready["seq"], "mark", price=105), scope=sim.ACCOUNT))
+    assert closed["reserved"] == 24 and closed["exposure"] == 0 and closed["balance"] == 10003
+    assert sim.run(book.path, cut=(held["seq"], held["digest"], held["risk_day"])) == held
+
+
+def _restart_for_qa(book):
+    prior = sim.run(book.path)
+    targets = [{k: r[k] for k in ("deployment_id", "scope", "inputs_sha", "state")}
+               for r in prior["deployments"] if r["state"] != "PARADO"]
+    command = dict(request(prior["seq"], "robot.restart", targets=targets), scope=prior["scope"])
+    return sim.run(book.path, command)
+
+
+def test_host_recovery_gates_account_until_every_owner_is_known(book):
+    first = _register_sim_robot(book, 621)
+    second = _register_sim_robot(book, 622, scope=sim.PORTFOLIOS[1])
+    for robot in first, second:
+        _start_sim_robot(book, robot)
+    book.step("reserve", side="compra", volume=1)
+    book.step("accept")
+    _restart_for_qa(book)
+    half = _observe_robot(book, first, "restore", inventory=[])
+    assert not any(p["allowed"] for p in half["previews"])
+    for command in (request(half["seq"], "reserve", str(uuid.uuid4()), side="compra", volume=1),
+                    request(half["seq"], "fill", book.uid, volume=1),
+                    request(half["seq"], "amend", book.uid, volume=2),
+                    request(half["seq"], "robot.reserve", str(uuid.uuid4()), deployment_id=first["deployment_id"])):
+        with pytest.raises(sim.SimulationError, match="posse"):
+            sim.run(book.path, command)
+    assert sim.run(book.path) == half
+    assert not _robot_step(book, "decision", first["deployment_id"])["events"][-1]["decision"]["eligible"]
+    assert book.step("cancel")["reserved"] == 0
+    final = _observe_robot(book, second, "restore", inventory=[])
+    assert final["previews"][0]["allowed"] and final["reserved"] == 0
+    assert sim.run(book.path, cut=(half["seq"], half["digest"], half["risk_day"])) == half
+
+
+def test_emergency_halt_never_clears_missing_host_proof(book):
+    robot = _register_sim_robot(book, 623)
+    _start_sim_robot(book, robot)
+    _restart_for_qa(book)
+    stopped = book.step("halt")
+    assert stopped["halted"] and stopped["deployments"][0]["state"] == "RECONCILIANDO"
+    book.step("resume")
+    with pytest.raises(sim.SimulationError, match="posse"):
+        book.step("reserve", side="venda", volume=1)
+    restored = _observe_robot(book, robot, "restore", inventory=[])
+    assert restored["deployments"][0]["state"] == "PAUSADO"
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", robot["deployment_id"])
+
+
+def test_recovery_without_headroom_stays_paused_and_cannot_replay_implicit_entry(book):
+    robot = _register_sim_robot(book, 624)
+    _start_sim_robot(book, robot)
+    book.step("reserve", side="compra", volume=5)
+    _restart_for_qa(book)
+    proof = _observe_robot(book, robot, "restore", inventory=[])
+    assert proof["reserved"] == 60 and proof["exposure"] == 0
+    assert proof["deployments"][0]["state"] == "PAUSADO"
+    assert "limite" in proof["deployments"][0]["restore_reason"]
+    assert not proof["deals"]
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "resume", robot["deployment_id"])
+    book.step("cancel")
+    _robot_step(book, "resume", robot["deployment_id"])
+    ready = _observe_robot(book, robot)
+    assert ready["deployments"][0]["state"] == "ATIVO"
+    assert "restore_reason" not in ready["deployments"][0]
