@@ -26,6 +26,7 @@ MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "save_exit_preset": {"name", "revision", "source_seq"}, "apply_exit_preset": {"name", "revision"},
     "wallet_create": {"name", "code", "color", "magic", "capital"}, "wallet_archive": set(),
     "block_delivery": {"blocked_id"}, "manage_leg": {"leg_number", "breakeven", "trailing"},
     "wallet_limit": {"limit"}, "wallet_rules": {"max_volume", "require_stop"},
@@ -73,6 +74,12 @@ def _validate(data):
                 raise SimulationError("Identificador de simulação inválido.", 400)
     if action == "wallet_create":
         _profile_fields(data)
+    if action in ("save_exit_preset", "apply_exit_preset"):
+        name = data["name"]
+        if (not isinstance(name, str) or not name.isprintable() or name.strip() != name or not 1 <= len(name) <= 48
+                or any(type(data[key]) is not int or not 1 <= data[key] <= 2**53 - 1
+                       for key in ("source_seq", "revision") if key in data)):
+            raise SimulationError("Confira o nome, a revisão e a origem do preset de saídas.", 400)
     if action == "wallet_rules" and (type(data["require_stop"]) is not bool
                                      or type(data["max_volume"]) is not int or not 1 <= data["max_volume"] <= 5):
         raise SimulationError("Informe um volume máximo de 1 a 5 e a regra de stop da carteira.", 400)
@@ -183,16 +190,56 @@ def _exit_plan(item, mark_event, stop, targets):
                     at_targets=sum(t["target_net"] for t in legs)))
 
 
+def _preset_versions(events, data):
+    """Os eventos da carteira são a biblioteca. Não se altera uma revisão já emitida."""
+    for event in events:
+        command = event["command"]
+        if (command["action"] == "save_exit_preset" and command["scope"] == data["scope"]
+                and command["name"].casefold() == data["name"].casefold()):
+            yield event
+
+
+def _save_exit_preset(events, data, item):
+    versions = list(_preset_versions(events, data))
+    if len(versions) + 1 != data["revision"] or versions and versions[0]["command"]["name"] != data["name"]:
+        raise SimulationError("Confira o nome e a próxima revisão do preset nesta carteira.")
+    seq = data["source_seq"]
+    if seq > len(events):
+        raise SimulationError("Plano de origem ausente.")
+    source = events[seq - 1]["command"]
+    if (source["action"] not in ("plan_stops", "plan_exits") or source["scope"] != data["scope"]
+            or source["intent_id"] != item["intent_id"]):
+        raise SimulationError("Escolha um plano de saídas confirmado nesta posição.")
+    return "PRESET_SALVO", item, None
+
+
+def _compile_exits(events, data, item, mark_event):
+    if data["action"] != "apply_exit_preset":
+        return _exit_plan(item, mark_event, data.get("stop"), data["targets"])
+    saved = next((e for e in _preset_versions(events, data)
+                  if e["command"]["revision"] == data["revision"] and e["command"]["name"] == data["name"]), None)
+    if not saved:
+        raise SimulationError("Revisão do preset ausente nesta carteira.")
+    source = events[saved["command"]["source_seq"] - 1]
+    if source["intent"]["side"] != item["side"]:
+        raise SimulationError("O lado da posição diverge do preset.")
+    # Copiar só os parâmetros de origem. O compilador verifica de novo cotação, saldo e custos.
+    params = source["command"]
+    plan = _exit_plan(item, mark_event, params.get("stop"), params["targets"])
+    plan["preset"] = dict(name=data["name"], revision=data["revision"], source_seq=source["seq"], saved_seq=saved["seq"])
+    return plan
+
+
 def preview_exits(config_path, command):
     _validate(command)
-    if command["action"] not in ("plan_exits", "plan_stops"):
+    if command["action"] not in ("plan_exits", "plan_stops", "apply_exit_preset"):
         raise SimulationError("A prévia aceita somente um plano de saídas.", 400)
     result = run(config_path)
     if result["seq"] != command["expected_seq"] or not result["reconciled"]:
         raise SimulationError("Atualize a posição antes de conferir os alvos.")
     for item in result["intents"]:
         if item["intent_id"] == command["intent_id"] and item.get("scope", SCOPE) == command["scope"]:
-            return _exit_plan(item, _last_mark(result["events"]), command.get("stop"), command["targets"])
+            return _compile_exits(result["events"], command, item, _last_mark(result["events"]))
     raise SimulationError("Posição ausente nesta carteira.")
 
 
@@ -348,7 +395,7 @@ def _tightening(leg, sign, price):
         return dict(previous=leg["stop"], stop=ENTRY + best * sign, reason=reason)
 
 
-def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number=None):
+def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number, events):
     action = data["action"]
     # O estado de bloqueio é reconhecido também pela versão anterior.
     if action in ("block_delivery", "halt"):
@@ -406,8 +453,10 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         items[uid] = item
     elif not item:
         raise SimulationError("Intenção desconhecida.")
-    elif action in ("plan_exits", "plan_stops"):
-        item["protection"] = _exit_plan(item, mark_event, data.get("stop"), data["targets"])
+    elif action == "save_exit_preset":
+        return _save_exit_preset(events, data, item)
+    elif action in ("plan_exits", "plan_stops", "apply_exit_preset"):
+        item["protection"] = _compile_exits(events, data, item, mark_event)
         return "PROTEGIDA", item, None
     elif action == "protect":
         if item.get("protection", {}).get("legs"):
@@ -871,7 +920,7 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         leg_number = command["leg_number"]
     if affected is None:
         state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
-                                       _limits(events), _wallet_rules(events), _profiles(events), leg_number)
+                                       _limits(events), _wallet_rules(events), _profiles(events), leg_number, events)
     else:
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None

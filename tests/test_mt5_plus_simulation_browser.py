@@ -1413,3 +1413,37 @@ def test_named_simulation_wallet_capital_magic_and_archived_receipts(chrome_plus
     end = simulation.run(ctx.config_path)
     assert end["balance"] == 10008 and [d["magic"] for d in end["deals"]] == [71, 71]
     assert not page.errors
+
+
+def test_saved_plan_revision_reopens_in_simulation_and_reconciles_after_restart(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    edit = _two_stops(page)
+    page.click("Presets de saídas da carteira")
+    edit("Nome do preset de saídas", "Duas")
+    page.click("Salvar como revisão")
+    page.text("Salvar Duas v1")
+    page.click("Confirmar")
+    page.text("Preset de saídas salvo")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.click("Presets de saídas da carteira")
+    page.click("Conferir preset de saídas")
+    page.text("Líquido estimado para 3 · nos stops -17,00 · nos alvos +14,00")
+    page.click("Aplicar revisão simulada")
+    page.text("Aplicar Duas v1 · plano 4 à posição 1")
+    page.click("Confirmar")
+    page.text("Preset aplicado · Duas v1 · plano 4")
+    page.js("""[...document.querySelectorAll('#main p')].find(e =>
+        e.innerText.includes('Preset aplicado')).scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("preset-de-saidas")
+    edit("Cotação fictícia de SIM", 104)
+    page.click("Marcar posições abertas")
+    page.text("Saída por alvo 1")
+    edit("Cotação fictícia de SIM", 98)
+    page.click("Marcar posições abertas")
+    page.text("Saída por stop 2")
+    result = simulation.run(ctx.config_path)
+    assert result["events"][5]["intent"]["protection"]["preset"]["revision"] == 1
+    assert result["performance"]["summary"]["net"] == result["calendar"]["days"][0]["net"] == -6
+    assert result["balance"] == 9994 and not result["exposure"] and not page.errors
