@@ -188,7 +188,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier",
                       "/api/equity/collector", "/api/equity/collector/stop", "/api/equity/samples", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
-                      "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/instances/registry", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
+                      "/api/facts/magics", "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/instances/registry", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
                       "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/check", "/api/presets/import", "/api/presets/open",
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
@@ -1731,3 +1731,40 @@ def test_malformed_magic_does_not_expand_financial_scope(make_client):
         for path in ("/api/performance", "/api/calendar"):
             response = client.get(path, params=params)
             assert response.status_code == 400 and "magic" in response.json()["message"].lower()
+
+
+def test_magic_aliases_are_account_bound_never_reprice_and_detect_conflict(make_client):
+    from mt5_extracao.collector import account_facts
+    from tests.test_mt5_plus_account_facts import _qa_pair
+    client, guard = make_client()
+    path = "/api/facts/magics"
+    assert client.post(path, json={}).status_code == 403
+    authed(client, guard)
+    engine = client.app.app.state.ctx.db.engine
+    high = 2**53 + 71
+    for server in ("QA", "QB"):
+        account_facts.ingest(engine, 11, server, [dict(d, magic=high) for d in _qa_pair()], source="QA")
+    account = dict(login=11, server="QA")
+    before = client.get("/api/performance", params=account).json()
+    new = dict(account, magic=str(high), label="Controle", color="#4488cc", notes="Amostra", expected_version=0)
+    assert client.post(path, json=dict(new, server="Zero")).status_code == 404
+    assert client.post(path, json=dict(new, magic="17")).status_code == 404
+    for invalid in (dict(color="rgb(0,0,0)"), dict(label="=1+2"), dict(expected_version=False),
+                    dict(magic=float(high)), dict(magic="01"), dict(notes="x" * 1001)):
+        assert client.post(path, json={**new, **invalid}).status_code == 422
+    assert client.post(path, json=new).json()["version"] == 1
+    assert client.post(path, json=dict(new, label="Atrasado")).status_code == 409
+    after = client.get("/api/performance", params=account).json()
+    assert after["operations_digest"] == before["operations_digest"] and after["summary"] == before["summary"]
+    assert after["ranking"][0]["label"] == f"Controle ({high})"
+    assert after["magic_tags"][str(high)]["notes"] == "Amostra"
+    peer = client.get("/api/performance", params=dict(account, server="QB")).json()
+    assert peer["ranking"][0]["label"] == f"Magic {high}" and peer["magic_tags"] == {}
+    cal = client.get("/api/calendar", params=account).json()
+    assert cal["magic_tags"] == after["magic_tags"]
+    day = client.get("/api/calendar/day", params=dict(account, date=cal["days"][0]["date"])).json()
+    assert day["by_magic"][0]["label"] == f"Controle ({high})"
+    clear = dict(new, label="", color="", notes="", expected_version=1)
+    assert client.post(path, json=clear).json()["version"] == 2
+    assert client.post(path, json=new).status_code == 409
+    assert client.get("/api/performance", params=account).json()["ranking"][0]["label"] == f"Magic {high}"

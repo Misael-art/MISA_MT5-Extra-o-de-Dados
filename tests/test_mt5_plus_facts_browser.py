@@ -469,3 +469,48 @@ def test_second_magic_in_mixed_position_is_searchable_without_double_counting(ch
             page.js("""document.querySelector("details.multi").scrollIntoView({block:"center",behavior:"instant"})""")
             page.capture("magic-misto")
         assert not page.errors
+
+
+def test_magic_names_conflict_in_two_tabs_and_survive_calendar_navigation(chrome_plus):
+    page, ctx = chrome_plus
+    for server in ("QA|A", "QA|B"):
+        account_facts.ingest(ctx.db.engine, 11, server, _qa_pair(), source="QA")
+
+    def start(tab, name):
+        select_account(tab, "performance", 11)
+        tab.click("Editar rótulos por magic")
+        tab.text("Revisão do rótulo 0")
+        assert tab.js(f"""(() => {{
+          document.querySelector('[aria-label="Nome do robô"]').value = '{name}';
+          document.querySelector('[aria-label="Notas do robô"]').value = 'Versão de QA';
+          document.querySelector('[aria-label="Cor do rótulo"]').value = '#223344';
+          return true;
+        }})()""")
+
+    start(page, "Anterior")
+    other = page.another_tab()
+    start(other, "Carteira azul")
+    other.click("Salvar rótulo")
+    other.text("Carteira azul (7)")
+    page.call("Page.bringToFront")
+    page.click("Salvar rótulo")
+    page.text("O rótulo mudou")
+    page.click("Recarregar rótulos")
+    page.text("Carteira azul (7)")
+    page.click("Editar rótulos por magic")
+    page.text("Revisão do rótulo 1")
+    assert page.js("""document.querySelector('[aria-label="Notas do robô"]').value === "Versão de QA" &&
+        document.querySelector('[aria-label="Cor do rótulo"]').value === '#223344'""")
+    assert page.js("document.querySelector('.ranking table').innerText.includes('Carteira azul (7)')")
+    page.capture("rotulo-magic")
+    select_account(page, "calendario", 11)
+    page.click("Robôs/magics")
+    assert page.js("""(() => {
+      const box = document.querySelector('details.multi[open]');
+      const search = box.querySelector('input[type=search]');
+      search.value = "AZUL";
+      search.dispatchEvent(new Event("input", {bubbles:true}));
+      const matches = box.querySelectorAll(".multi-list label");
+      return matches.length === 1 && matches[0].innerText.trim() === "Carteira azul (7)";
+    })()""")
+    assert not page.errors and not other.errors
