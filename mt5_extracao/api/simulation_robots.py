@@ -8,6 +8,7 @@ from __future__ import annotations
 from .simulation import PORTFOLIOS, SimulationError, _digest
 
 PULSE_MS = 30_000
+SIM_SLOTS = 10  # D15 no ensaio de uma instância, sem sessões portáteis.
 ACTIONS = {"robot." + name: {"deployment_id"} for name in ("start", "pause", "resume", "stop", "reserve")}
 ACTIONS["robot.revision"] = {"deployment_id", "preset_revision"}
 ACTIONS["robot.register"] = {"deployment_id", "magic", "preset_revision"}
@@ -50,6 +51,12 @@ def snapshots(events):
                 if robot["state"] != "PARADO":
                     robots[uid] = dict(robot, state="TRAVADO", observed_at=event["time_msc"])
     return robots
+
+
+def deployment_capacity(rows):
+    # Só o recibo final da parada ou um cadastro ainda sem início deixa uma vaga.
+    used = sum(row["state"] != "PARADO" for row in rows)
+    return dict(used=used, limit=SIM_SLOTS, available=max(0, SIM_SLOTS - used))
 
 
 def _collision(magic, robots, profiles):
@@ -119,6 +126,11 @@ def transition(data, events, now, items, halted, profiles):
         allowed, following = REQUESTS[action]
         if state not in allowed or halted and action in ("robot.start", "robot.resume"):
             raise SimulationError("Transição incompatível com o estado do Expert simulado.")
+        if action == "robot.start":
+            capacity = deployment_capacity(robots.values())
+            if not capacity["available"]:
+                raise SimulationError(f"Implantações em SIM: {capacity['used']} de {capacity['limit']}. "
+                                      "Confirme a parada de outro roteiro para liberar uma vaga.")
         if action == "robot.stop" and any(i.get("deployment_id") == uid and (i["pending"] or i["open"])
                                           for i in items.values()):
             raise SimulationError("Cancele o saldo pendente e encerre a posição deste Expert antes de parar.")
