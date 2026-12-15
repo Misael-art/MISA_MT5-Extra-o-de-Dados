@@ -43,6 +43,11 @@ def test_deals_and_receipt_share_postgresql_transaction(pg):
     check_deals_and_receipt_transaction(pg.engine)
 
 
+def test_bounded_reconciliation_in_postgresql(pg, monkeypatch):
+    from tests.test_mt5_plus_account_facts import check_bounded_reconciliation
+    check_bounded_reconciliation(pg.engine, monkeypatch)
+
+
 def test_order_history_shares_the_deal_transaction_in_postgresql(pg):
     from tests.test_mt5_plus_account_facts import check_order_history_transaction
     check_order_history_transaction(pg.engine)
