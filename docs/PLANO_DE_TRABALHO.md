@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Integridade da matriz.** A auditoria localiza funções de teste no código da suíte, incluindo métodos de classes Test. Texto em docstrings, rotinas internas e arquivos vazios não demonstram presença de teste. IDs duplicados impedem a atualização da matriz e preservam os recibos.
+
 **F0 · Duas carteiras fictícias.** Em Operar, escolha a carteira da simulação. As intenções, reservas e comandos coletivos são separados. A conta compartilha capital, limite diário, cotação, bloqueio de entradas e estado de conciliação. Acompanhe o risco por carteira no dossiê. Cenário com posições independentes, sem terminal ou habilitação operacional.
 
 **F0 · Preços e negócios de SIM.** Na boleta, em Performance, no Calendário e no dossiê, selecione os eventos de preço pelo número no diário. O horário da execução vem do recibo mesmo se a conferência for posterior. Nenhum ponto pode nascer de uma intenção ainda incerta.
