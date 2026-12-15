@@ -479,3 +479,64 @@ def test_amend_partial_entry_cancel_balance_and_two_exits(chrome_plus):
     assert len({d["position_id"] for d in snapshot["deals"]}) == 1
     assert snapshot["balance"] == snapshot["equity"] == 10002
     assert snapshot["calendar"]["days"][0]["net"] == snapshot["performance"]["summary"]["net"] == 2
+
+
+def test_frozen_simulation_filters_by_intent_and_exports_exact_dossier(chrome_plus, tmp_path):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    for n in (1, 2):
+        page.click("Reservar na simulação")
+        page.click("Simular aceite")
+        page.click("Simular execução")
+        page.text(f"reservado 0 · exposição {12 * n}")
+    page.click("Bloquear entradas simuladas")
+    page.click("Encerrar posições da carteira")
+    page.click("Confirmar na carteira simulada")
+    page.text("reservado 0 · exposição 0")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 10")
+    snapshot = simulation.run(ctx.config_path)
+    first, second = [item["intent_id"] for item in snapshot["intents"]]
+    page.text("Filtrar diário por intenção")
+    assert page.js("""(() => {
+      const select = document.querySelector('[aria-label="Filtrar diário por intenção"]');
+      select.value = %s;
+      select.dispatchEvent(new Event('change'));
+      return select.value;
+    })()""" % json.dumps(second)) == second
+    detail = page.js("""document.querySelector('[aria-label="Eventos da intenção"]').innerText""")
+    assert second in detail and first not in detail
+    assert "Saída da carteira" in detail
+    assert snapshot["events"][-1]["command"]["request_id"] in detail
+    assert "Reserva" in detail and "Aceite" in detail and "Execução" in detail
+    assert page.js("""document.querySelectorAll('[aria-label="Eventos da intenção"] tbody tr').length""") == 5
+    page.capture("trilha")
+    # Uma nova revisão em outra aba não pode entrar no arquivo.
+    other = page.another_tab()
+    other.route("operar")
+    other.click("Boleta de simulação")
+    other.click("Liberar entradas simuladas")
+    other.text("Revisão 11")
+    page.call("Page.bringToFront")
+    page.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(tmp_path))
+    page.js("""(() => {
+      const read = window.fetch;
+      window.fetch = async (...args) => {
+        if (!String(args[0]).startsWith('/api/simulation/dossier?')) return read(...args);
+        window.fetch = read;
+        return Response.json({error: 'Diário modificado desde a abertura.'}, {status: 409});
+      };
+    })()""")
+    page.click("Exportar revisão inteira em JSON")
+    page.text("Diário modificado desde a abertura.")
+    assert not list(tmp_path.glob("mt5plus-sim-*"))
+    page.click("Exportar revisão inteira em JSON")
+    exported = wait_for("arquivo do dossiê", lambda: next(tmp_path.glob("mt5plus-sim-10-*.json"), None))
+    receipt = json.loads(exported.read_text(encoding="utf-8"))
+    # A ordenação de saída é uma tupla no serviço e um array no protocolo JSON.
+    assert receipt == json.loads(json.dumps(snapshot, allow_nan=False))
+    assert receipt["seq"] == 10 and receipt["digest"] == snapshot["digest"]
+    digest = receipt.pop("digest")
+    assert digest == simulation._digest(receipt)
+    assert not other.errors

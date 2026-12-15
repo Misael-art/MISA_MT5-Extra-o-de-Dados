@@ -25,6 +25,59 @@ function trace(data, ids) {
     { empty: "Nenhum evento simulado.", maxHeight: "340px" });
 }
 
+function dossierLog(data) {
+  const select = h("select", { "aria-label": "Filtrar diário por intenção" },
+    h("option", { value: "" }, "Todas as intenções"),
+    data.intents.map(i => h("option", { value: i.intent_id },
+      `${i.filled ? "Posição" : "Reserva"} ${i.position_id} · ${i.side} · ${i.intent_id}`)));
+  const events = h("div", { role: "region", "aria-label": "Eventos da intenção" });
+  const count = h("p", { role: "status", class: "hint" });
+  const draw = () => {
+    const chosen = select.value;
+    let rows = data.events;
+    if (chosen) {
+      const parents = new Set(rows.filter(e => e.intent?.intent_id === chosen && e.parent_request)
+        .map(e => e.parent_request));
+      rows = rows.filter(e => e.intent?.intent_id === chosen || (!e.intent && parents.has(e.command.request_id)));
+    }
+    clear(events, trace({ events: rows }));
+    clear(count, `${rows.length} de ${data.events.length} eventos. O filtro inclui comandos coletivos de origem e mantém os totais da revisão inteira.`);
+  };
+  select.addEventListener("change", draw);
+  draw();
+  return [h("label", {}, "Filtrar diário por intenção ", select), count, events];
+}
+
+function dossierDownload(data, params) {
+  const status = h("span", { role: "status", class: "hint" });
+  const button = h("button", { type: "button", onclick: async () => {
+    button.disabled = true;
+    clear(status, "Conferindo a revisão…");
+    try {
+      const response = await fetch(`${endpoint}/dossier?${params}`, { credentials: "same-origin", cache: "no-store" });
+      if (!response.ok) throw new Error((await response.json()).error || "Não foi possível conferir o diário.");
+      // Preservar a representação numérica original usada no hash do serviço.
+      const blob = await response.blob();
+      const receipt = JSON.parse(await blob.text());
+      if (receipt.digest !== data.digest || receipt.seq !== data.seq || receipt.scope !== data.scope ||
+          receipt.environment !== "SIMULACAO") throw new Error("Revisão divergente. Reabra o dossiê.");
+      if (!button.isConnected) return;
+      const url = URL.createObjectURL(blob);
+      const link = h("a", { href: url, download: `mt5plus-sim-${data.seq}-${data.digest.slice(0, 12)}.json` });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      clear(status, `Revisão ${data.seq} conferida · ${data.events.length} eventos.`);
+    } catch (error) {
+      clear(status, errorBox(error));
+    } finally {
+      button.disabled = false;
+    }
+  } }, "Exportar revisão inteira em JSON");
+  return h("div", { class: "toolbar" }, button, status);
+}
+
 function report(data, chart, frozen = false) {
   const summary = data.performance.summary;
   return [
@@ -51,7 +104,7 @@ function report(data, chart, frozen = false) {
     }) : h("p", {}, "Nenhuma posição simulada encerrada."),
     !frozen && data.seq > 0 && h("a", { href: `#/dossie?sim_seq=${data.seq}&digest=${data.digest}&day=${data.risk_day}` },
       "Abrir dossiê desta revisão"),
-    h("h3", {}, "Diário da simulação"), trace(data),
+    h("h3", {}, "Diário da simulação"), frozen ? dossierLog(data) : trace(data),
   ];
 }
 
@@ -325,7 +378,7 @@ export function simulationDossier(root, query) {
       h("p", { class: "hint", style: "overflow-wrap:anywhere" }, `Cenário sintético · SHA-256 ${data.digest}`),
       !data.reconciled && h("p", { class: "notice" }, "Execução incerta nesta revisão. Somente os negócios confirmados estão no saldo."),
       h("p", {}, `Reserva ${fmt.num(data.reserved)} · exposição ${fmt.num(data.exposure)} · entradas ${data.halted ? "bloqueadas" : "sujeitas à conferência do risco"}`),
-      report(data, chart, true));
+      dossierDownload(data, params), report(data, chart, true));
     chart?.draw();
   }).catch(error => { if (!disposed) clear(body, errorBox(error)); });
   return () => { disposed = true; chart?.dispose(); };
