@@ -961,3 +961,134 @@ def test_simulated_partial_protected_from_first_fill_after_restart(chrome_plus):
     page.text("Realizado -16,00 · flutuante 0,00")
     state = simulation.run(ctx.config_path)
     assert state["seq"] == 6 and state["balance"] == 9984 and len(state["deals"]) == 2
+
+
+def test_simulated_partial_targets_after_restart(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+
+    def edit(label, value):
+        wait_for(label, lambda: page.js(f"""(() => {{
+          const input = [...document.querySelectorAll('#main label')].find(
+            el => el.innerText.trim() === '{label}' && !el.closest('[inert]'))?.querySelector('input');
+          if (!input) return false;
+          input.value = '{value}';
+          input.dispatchEvent(new Event('input', {{bubbles: true}}));
+          return true;
+        }})()"""))
+
+    page.click("Boleta de simulação")
+    edit("Volume", 3)
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    edit("Quantidade", 3)
+    page.click("Simular execução")
+    page.click("Planejar saídas parciais")
+    edit("Percentual 1", 25)
+    edit("Percentual 2", 75)
+    page.click("Prévia das saídas")
+    page.text("mínimo 4 e máximo 5")
+    edit("Percentual 1", 50)
+    edit("Percentual 2", 50)
+    page.click("Prévia das saídas")
+    page.text("Alvo 1 · preço 104 · volume 1 (50%)")
+    page.text("Alvo 2 · preço 108 · volume 2 (50%)")
+    edit("Preço do alvo 2", 107)
+    assert page.js("""[...document.querySelectorAll('button')].some(
+      b => b.innerText === 'Ativar saídas simuladas' && b.disabled)""")
+    page.click("Prévia das saídas")
+    page.click("Ativar saídas simuladas")
+    page.text("posição 1 · volume 3 · stop 95")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 3
+    page.click("Ativar saídas simuladas")
+    page.click("Confirmar")
+    page.text("Alvo 2 · preço 107 · volume 2 (50%) · restante 2")
+    edit("Cotação fictícia de SIM", 105)
+    page.click("Marcar posições abertas")
+    page.text("Saída por alvo 1")
+    page.text("reservado 0 · exposição 24")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("SAÍDA PARCIAL · PENDENTE 0 · POSIÇÃO ABERTA 2")
+    page.text("Alvo 1 · preço 104 · volume 1 (50%) · restante 0")
+    page.text("Alvo 2 · preço 107 · volume 2 (50%) · restante 2")
+    page.js("""[...document.querySelectorAll('#main li')].find(el =>
+        el.innerText.includes('restante 2')).scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("alvo-parcial")
+    edit("Cotação fictícia de SIM", 94)
+    page.click("Marcar posições abertas")
+    page.text("Saída por stop")
+    page.text("líquido -13,00")
+    page.text("reservado 0 · exposição 0")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 8")
+    page.text("Realizado -13,00 · flutuante 0,00")
+    page.text("Alvo 2 · preço 107 · volume 2 (50%)")
+    state = simulation.run(ctx.config_path)
+    assert [d["volume"] for d in state["deals"]] == [3, 1, 2]
+    assert state["balance"] == 9987 and state["daily_loss"] == 16
+    assert state["performance"]["summary"]["net"] == state["calendar"]["days"][0]["net"] == -13
+    assert not page.errors
+
+
+def test_individual_stops_survive_restart_without_double_exit(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+
+    def edit(label, value):
+        wait_for(label, lambda: page.js(f"""(() => {{
+          const input = [...document.querySelectorAll('#main label')].find(
+            el => el.innerText.trim() === '{label}' && !el.closest('[inert]'))?.querySelector('input');
+          if (!input) return false;
+          input.value = '{value}';
+          input.dispatchEvent(new Event('input', {{bubbles: true}}));
+          return true;
+        }})()"""))
+
+    page.click("Boleta de simulação")
+    edit("Volume", 3)
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    edit("Quantidade", 3)
+    page.click("Simular execução")
+    page.click("Planejar saídas parciais")
+    page.click("Usar um stop por alvo")
+    edit("Stop do alvo 1", 93)
+    edit("Stop do alvo 2", 98)
+    page.click("Prévia das saídas")
+    page.text("Alvo 2 · preço 108 · volume 2 (50%) · stop 98")
+    page.text("Líquido estimado para 3 · nos stops -17,00 · nos alvos +14,00")
+    page.text("Inclui comissão de 6,00. Risco mantido 36,00.")
+    page.click("Ativar saídas simuladas")
+    page.text("posição 1 · volume 3 · stops individuais")
+    page.click("Confirmar")
+    page.text("Stops individuais · volume protegido 3")
+    edit("Cotação fictícia de SIM", 97)
+    page.click("Marcar posições abertas")
+    page.text("Saída por stop 2")
+    page.text("reservado 0 · exposição 12")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("Alvo 1 · preço 104 · volume 1 (50%) · stop 93 · restante 1")
+    page.text("Alvo 2 · preço 108 · volume 2 (50%) · stop 98 · restante 0")
+    page.js("""[...document.querySelectorAll('#main li')].find(el =>
+        el.innerText.includes('stop 98')).scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("stop-individual")
+    edit("Cotação fictícia de SIM", 109)
+    page.click("Marcar posições abertas")
+    page.text("Saída por alvo 1")
+    page.text("reservado 0 · exposição 0")
+    page.text("líquido -3,00")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Realizado -3,00 · flutuante 0,00")
+    page.text("Alvo 2 · preço 108 · volume 2 (50%) · stop 98")
+    page.text("Líquido estimado para 3 · nos stops -17,00 · nos alvos +14,00")
+    page.text("Inclui comissão de 6,00. Risco mantido 36,00.")
+    state = simulation.run(ctx.config_path)
+    assert [d["volume"] for d in state["deals"]] == [3, 2, 1]
+    page.js("""document.querySelector('[aria-label="Estimativas dos planos confirmados"]')
+        .scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("plano-realizado")
+    assert state["balance"] == 9997 and state["daily_loss"] == 10
+    assert not page.errors

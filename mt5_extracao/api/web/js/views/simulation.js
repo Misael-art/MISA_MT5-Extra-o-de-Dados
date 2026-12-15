@@ -29,19 +29,125 @@ function allocations(data) {
       col("Realizado", p => fmt.signed(p.realized)), col("Flutuante", p => fmt.signed(p.floating))], data.portfolios)];
 }
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
-const actions = { block_delivery: "Bloqueio da entrega", wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
+const actions = { plan_stops: "Saídas com stops individuais", plan_exits: "Plano de saídas", block_delivery: "Bloqueio da entrega", wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
   mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_exit_ack: "Saída sem confirmação", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
 const col = (label, value) => ({ label, value });
 const number = (value, min, max) => h("input", { type: "number", step: 1, min, max, value, required: true, style: "width:6em" });
 
+const describeLeg = leg => `Alvo ${leg.number} · preço ${leg.price} · volume ${leg.volume} (${leg.percent}%)` +
+  (leg.stop == null ? "" : ` · stop ${leg.stop}`);
+
+function estimateText(estimate) {
+  return `Líquido estimado para ${estimate.volume} · nos stops ${fmt.signed(estimate.at_stops)} · nos alvos ${fmt.signed(estimate.at_targets)}. ` +
+    `Inclui comissão de ${fmt.num(estimate.fees)}. Risco mantido ${fmt.num(estimate.risk)}. A cotação pode ultrapassar os níveis.`;
+}
+
+function partialForm(data, item, wallet, act) {
+  const buy = item.side === "compra";
+  const floor = Math.min(data.entry, data.mark) - 1;
+  const ceiling = Math.max(data.entry, data.mark) + 1;
+  const stop = number(item.protection?.stop ?? (buy ? Math.min(floor, 95) : Math.max(ceiling, 105)),
+    buy ? data.min_price : ceiling, buy ? floor : data.max_price);
+  const single = h("label", {}, "Stop do plano ", stop);
+  const individual = h("input", { type: "checkbox", checked: item.protection?.legs?.[0]?.stop != null });
+  const count = h("select", {}, [1, 2, 3, 4, 5].map(n => h("option", { value: n }, n)));
+  const fields = h("div");
+  const result = h("div", { role: "status" });
+  const submit = h("button", { type: "submit" }, "Prévia das saídas");
+  const confirm = h("button", { type: "button", disabled: true }, "Ativar saídas simuladas");
+  let rows, generation = 0;
+  function invalidate() {
+    ++generation;
+    clear(result);
+    submit.disabled = false;
+    confirm.disabled = true;
+  }
+  const splits = [[100], [50, 50], [33, 33, 34], [25, 25, 25, 25], [20, 20, 20, 20, 20]];
+  function toggleStops() {
+    invalidate();
+    single.hidden = stop.disabled = individual.checked;
+    for (const row of rows) {
+      row.stopField.hidden = row.limit.disabled = !individual.checked;
+    }
+  }
+  individual.addEventListener("change", toggleStops);
+  function reset() {
+    invalidate();
+    const n = Number(count.value);
+    rows = splits[n - 1].map((part, index) => {
+      const first = buy ? ceiling : floor;
+      const room = buy ? data.max_price - first : first - data.min_price;
+      const offset = n === 2 && room >= 7 ? 3 + index * 4 : index;
+      const limit = number(stop.valueAsNumber || (buy ? floor : ceiling), stop.min, stop.max);
+      const stopField = h("label", {}, `Stop do alvo ${index + 1} `, limit);
+      return { limit, stopField, price: number(first + (buy ? offset : -offset), buy ? ceiling : data.min_price,
+        buy ? data.max_price : floor), percent: number(part, 1, 100) };
+    });
+    clear(fields, rows.map((row, index) => h("div", { class: "toolbar" },
+      h("label", {}, `Preço do alvo ${index + 1} `, row.price),
+      h("label", {}, `Percentual ${index + 1} `, row.percent), row.stopField)));
+    toggleStops();
+  }
+  count.value = item.open === 1 ? "1" : "2";
+  count.addEventListener("change", reset);
+  reset();
+  async function preview(event) {
+    event.preventDefault();
+    invalidate();
+    const current = generation;
+    const separate = individual.checked;
+    const action = separate ? "plan_stops" : "plan_exits";
+    const params = { ...(separate ? {} : { stop: stop.valueAsNumber }),
+      targets: rows.map(({ price, percent, limit }) => ({ price: price.valueAsNumber,
+        percent: percent.valueAsNumber, ...(separate ? { stop: limit.valueAsNumber } : {}) })) };
+    const body = { ...params, request_id: crypto.randomUUID(), action, intent_id: item.intent_id,
+      scope: walletScope(wallet), expected_seq: data.seq };
+    submit.disabled = true;
+    try {
+      const plan = await api(endpoint + "/partials/preview", { method: "POST", body });
+      if (!result.isConnected || current !== generation) return;
+      const costs = estimateText(plan.estimate);
+      clear(result, h("p", {}, costs), h("p", {}, separate ? "Um stop por alvo" : `Stop ${plan.stop} para todo o saldo`),
+        h("ul", {}, plan.legs.map(leg => h("li", {}, describeLeg(leg)))));
+      confirm.disabled = false;
+      confirm.onclick = async () => {
+        confirm.disabled = true;
+        const message = `SIMULAÇÃO · conta 11 · QA · carteira ${wallet} · SIM · revisão ${data.seq}. ` +
+          `${item.protection ? "Substituir a proteção" : "Proteger"} · ${item.side} · posição ${item.position_id} · volume ${item.open} · ${separate ? "stops individuais" : "stop " + plan.stop}. ` +
+          plan.legs.map(describeLeg).join(". ") + ". " + costs;
+        const ok = await confirmDialog(message);
+        if (!confirm.isConnected || current !== generation) return;
+        if (ok) act(action, item.intent_id, params);
+        else confirm.disabled = false;
+      };
+    } catch (error) {
+      if (current === generation) clear(result, errorBox(error));
+    } finally {
+      if (current === generation) submit.disabled = false;
+    }
+  }
+  return h("details", {}, h("summary", {}, "Planejar saídas parciais"),
+    h("p", { class: "hint" }, "Use percentuais inteiros somando 100. O volume de cada alvo é arredondado para baixo. A última saída recebe o restante. " +
+      "Uma saída manual reduz primeiro o alvo mais próximo. Ao cruzar vários alvos, vale a cotação informada. O stop único encerra todo o saldo. Um stop individual só encerra o volume restante do seu alvo."),
+    h("form", { onsubmit: preview, oninput: invalidate },
+      h("div", { class: "toolbar" }, h("label", {}, individual, " Usar um stop por alvo"), single, h("label", {}, "Total de alvos ", count)),
+      fields, submit, result, confirm));
+}
+
 function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
       e.trigger ? `Saída por ${e.trigger}` :
       e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
-    col("Stop / alvo", e => e.command.stop != null ? `${e.command.stop} / ${e.command.target}` : null),
+    col("Stop / alvo", e => {
+      if (["plan_stops", "plan_exits"].includes(e.command.action)) {
+        return h("div", {}, e.command.action === "plan_exits" && h("strong", {}, `Stop ${e.command.stop}`),
+          e.intent.protection.legs.map(leg => h("div", {}, describeLeg(leg))));
+      }
+      return e.command.stop != null ? `${e.command.stop} / ${e.command.target}` : null;
+    }),
     col("Escopo", eventScope),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
     col("Negócio", e => e.deal?.ticket), col("Posição", e => e.intent?.filled ? e.intent.position_id : null),
@@ -67,7 +173,15 @@ function dossierLog(data) {
         .map(e => e.parent_request));
       rows = rows.filter(e => e.intent?.intent_id === chosen || (!e.intent && parents.has(e.command.request_id)));
     }
-    clear(events, trace({ events: rows }));
+    const plans = rows.filter(e => ["plan_exits", "plan_stops"].includes(e.command.action)
+      && e.intent?.protection?.estimate);
+    clear(events, plans.length ? h("section", { "aria-label": "Estimativas dos planos confirmados" },
+      h("h3", {}, "Prévia ao confirmar cada plano"),
+      h("p", { class: "hint" }, "Cada estimativa vale para o volume e a cotação daquela revisão. Confira os resultados realizados pelos negócios no diário."),
+      plans.map(e => h("p", {}, h("strong", {},
+        `Revisão ${e.seq} · ${eventScope(e)} · posição ${e.intent.position_id} · `),
+        estimateText(e.intent.protection.estimate)))) : null,
+      trace({ events: rows }));
     clear(count, `${rows.length} de ${data.events.length} eventos. O filtro inclui comandos coletivos de origem e mantém os totais da revisão inteira.`);
   };
   select.addEventListener("change", draw);
@@ -468,34 +582,41 @@ export function simulationPanel(root, interactive = false) {
         const low = Math.min(data.entry, data.mark) - 1;
         const high = Math.max(data.entry, data.mark) + 1;
         if (low >= data.min_price && high <= data.max_price) {
-          const lower = number(Math.min(low, data.entry - 5), data.min_price, low);
-          const upper = number(Math.max(high, data.entry + 5), high, data.max_price);
-          const [stop, target] = buy ? [lower, upper] : [upper, lower];
-          if (i.protection) {
-            stop.value = i.protection.stop;
-            target.value = i.protection.target;
+          controls.push(partialForm(data, i, wallet, act));
+          if (!i.protection?.legs) {
+            const lower = number(Math.min(low, data.entry - 5), data.min_price, low);
+            const upper = number(Math.max(high, data.entry + 5), high, data.max_price);
+            const [stop, target] = buy ? [lower, upper] : [upper, lower];
+            if (i.protection) {
+              stop.value = i.protection.stop;
+              target.value = i.protection.target;
+            }
+            controls.push(h("form", { class: "toolbar", onsubmit: event => {
+              event.preventDefault();
+              act("protect", i.intent_id, { stop: stop.valueAsNumber, target: target.valueAsNumber });
+            } }, h("label", {}, "Stop ", stop), h("label", {}, "Alvo ", target),
+            h("button", { type: "submit" }, i.protection ? "Alterar proteção" : "Aplicar proteção")));
           }
-          controls.push(h("form", { class: "toolbar", onsubmit: event => {
-            event.preventDefault();
-            act("protect", i.intent_id, { stop: stop.valueAsNumber, target: target.valueAsNumber });
-          } }, h("label", {}, "Stop ", stop), h("label", {}, "Alvo ", target),
-          h("button", { type: "submit" }, i.protection ? "Alterar proteção" : "Aplicar proteção")));
         } else controls.push(h("span", {}, "Cotação no limite de SIM. Sem espaço para stop e alvo."));
       }
-      const state = i.state === "CANCELADA" && i.open ? "Saldo cancelado" : i.state;
+      const state = i.state === "CANCELADA" && i.open ? "Saldo cancelado" : stateLabel[i.state] ?? i.state;
       return h("section", {}, h("h3", {}, `${i.side} · ${state} · pendente ${i.pending} · posição aberta ${i.open}`),
         h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"} · flutuante ${fmt.signed(i.floating)}`),
         !i.open && i.protection && h("p", {}, `Stop ${i.protection.stop} · alvo ${i.protection.target} · aguardando execução`),
-        i.open > 0 && h("p", {}, i.protection
-          ? `Stop ${i.protection.stop} · alvo ${i.protection.target} · volume protegido ${i.open}`
+        i.open > 0 && h("p", {}, i.protection?.legs?.[0]?.stop != null
+          ? `Stops individuais · volume protegido ${i.open}`
+          : i.protection
+            ? `Stop ${i.protection.stop} · alvo ${i.protection.target} · volume protegido ${i.open}`
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
+        i.open > 0 && i.protection?.legs && h("ul", {}, i.protection.legs.map(leg =>
+          h("li", {}, `${describeLeg(leg)} · restante ${leg.remaining}`))),
         h("div", { class: "toolbar" }, controls));
     });
     clear(content, h("div", { class: "toolbar" }, h("label", {}, "Carteira da boleta ", select),
       h("strong", {}, `Carteira ${wallet} · reservado ${allocation.reserved} · exposição ${allocation.exposure}`)),
       h("p", { class: "hint" }, "As duas carteiras compartilham capital, limite diário, cotação, bloqueio de entradas e conciliação da conta. A boleta e as ações coletivas usam apenas a carteira selecionada. Abaixo, o relatório reúne a conta inteira."),
       h("p", {}, `Entrada a ${data.entry} · tick e passo 1 · saída de ${data.min_price} a ${data.max_price} · comissão ${data.commission} por unidade a cada lado · reserva ${data.unit_risk} por unidade. Aceite em até 5 s.`),
-      data.exposure > 0 && h("p", { class: "hint" }, "A proteção é opcional e cobre o saldo da posição. Cada cotação ou saída em SIM pode acionar o stop ou o alvo de outras posições. O primeiro nível atingido encerra o saldo ao preço informado. Sem feed externo."),
+      data.exposure > 0 && h("p", { class: "hint" }, "A proteção é opcional e cobre o saldo da posição. Cada cotação ou saída em SIM pode acionar o stop ou o alvo de outras posições. Cada alvo atingido encerra só o volume restante daquela saída. O stop único encerra todo o saldo. Vale o preço informado. Sem feed externo."),
       uncertain && !own.some(i => i.state === "INCERTA") &&
         h("p", { class: "notice" }, "Selecione a carteira " + walletId(data.intents.find(i => i.state === "INCERTA")) + " para conferir o recibo pendente."),
       h("p", {}, `Limite de risco ${data.risk_limit} · Conta simulada · reservado ${data.reserved} · exposição ${data.exposure}`),

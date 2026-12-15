@@ -192,7 +192,8 @@ def test_routes_are_read_only_except_declared_actions(make_client):
                       "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/check", "/api/presets/import", "/api/presets/open",
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
-                      "/api/robots/import", "/api/robots/{key}/backtest", "/api/robots/{key}/battery", "/api/session", "/api/shutdown", "/api/simulation", "/api/studies", "/api/studies/import",
+                      "/api/robots/import", "/api/robots/{key}/backtest", "/api/robots/{key}/battery", "/api/session", "/api/shutdown", "/api/simulation",
+                      "/api/simulation/partials/preview", "/api/studies", "/api/studies/import",
                       "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/link-snapshot",
                       "/api/studies/{study_id}/annotations", "/api/studies/{study_id}/protocols",
                       "/api/studies/{study_id}/protocols/{protocol_id}/evaluate",
@@ -1579,3 +1580,32 @@ def test_launch_policy_is_a_readonly_session_snapshot_without_secrets(make_clien
     assert len(response.json()["issues"]) == 3
     assert client.post(endpoint, json={}).status_code == 405
     assert config.get("ROBOTS", "allow_real") == "false"
+
+
+def test_simulation_preview_authorized_read_only_and_scoped(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api.simulation import PORTFOLIOS
+    client, guard = make_client()
+    path = "/api/simulation"
+    preview = path + "/partials/preview"
+    assert client.post(preview, json={}).status_code == 403
+    authed(client, guard)
+    uid = str(uuid4())
+
+    def command(action, seq, **params):
+        return dict(request_id=str(uuid4()), scope=PORTFOLIOS[1], expected_seq=seq, action=action,
+                    intent_id=uid, **params)
+
+    for data in (command("reserve", 0, side="compra", volume=3), command("accept", 1),
+                 command("fill", 2, volume=3)):
+        assert client.post(path, json=data).status_code == 200
+    before = client.get(path).json()
+    proposal = command("plan_exits", 3, stop=95, targets=[dict(price=104, percent=50), dict(price=108, percent=50)])
+    assert client.post(preview, json=command("exit", 3, volume=1, price=100)).status_code == 400
+    assert client.post(preview, json=dict(proposal, scope=PORTFOLIOS[0])).status_code == 409
+    result = client.post(preview, json=proposal).json()
+    assert [leg["volume"] for leg in result["legs"]] == [1, 2]
+    assert client.get(path).json() == before
+    assert client.post(path, json=proposal).json()["intents"][0]["protection"] == result
+    assert client.post(preview, json=proposal).status_code == 409
+    assert client.post(path, json=dict(proposal, request_id=str(uuid4()))).status_code == 409

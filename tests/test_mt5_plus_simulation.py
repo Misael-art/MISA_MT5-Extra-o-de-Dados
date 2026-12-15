@@ -967,3 +967,188 @@ def test_each_simulation_level_preview_matches_the_deal_contract(book):
             movement = sign * (row["price"] - 100)
             assert row["kind"] == ("stop" if movement < 0 else "target")
             assert row["results"] == [dict(volume=q, net=(movement - 2) * q) for q in range(1, 6)]
+
+
+@pytest.mark.parametrize("unit,minimum,total,expected", [
+    (1, 1, 5, [1, 1, 3]),
+    ("0.01", "0.01", "0.05", ["0.01", "0.01", "0.03"]),
+    (5, 5, 25, [5, 5, 15]),
+])
+def test_exit_volume_floor_and_last_leg_keep_exact_remainder(unit, minimum, total, expected):
+    from decimal import Decimal
+    from mt5_extracao.api.partials import allocation
+    result = allocation(total, [33, 33, 34], step=unit, minimum=minimum, maximum=total)
+    assert result == [Decimal(str(v)) for v in expected]
+    assert sum(result) == Decimal(str(total))
+
+
+def test_exit_volume_bounds_and_non_monotone_remainder():
+    from mt5_extracao.api.partials import allocation
+    with pytest.raises(ValueError, match="mínimo 4.*máximo 5"):
+        allocation(3, [25, 25, 50], step=1, minimum=1, maximum=5)
+    for volume, percentages in [(2.5, [50, 50]), (3, [60, 30]), (1, [False, 100]), (1, [101, -1]),
+                                (5, [10, 10, 10, 10, 10, 50]), (6, [100]), (0, [100])]:
+        with pytest.raises(ValueError):
+            allocation(volume, percentages, step=1, minimum=1, maximum=5)
+    # O saldo da última pode diminuir quando duas pernas alcançam o próximo degrau.
+    assert allocation(9, [40, 40, 20], step=1, minimum=3, maximum=10) == [3, 3, 3]
+    with pytest.raises(ValueError, match="mínimo 9.*máximo 9"):
+        allocation(10, [40, 40, 20], step=1, minimum=3, maximum=10)
+
+
+@pytest.mark.parametrize("side,sign", [("compra", 1), ("venda", -1)])
+def test_simulated_exit_ladder_restarts_gap_and_final_stop(book, side, sign):
+    step = book.step
+    step("reserve", side=side, volume=5)
+    step("accept")
+    step("fill", volume=5)
+    levels = [dict(price=100 + sign * n, percent=p) for n, p in [(3, 33), (5, 33), (8, 34)]]
+    plan = step("plan_exits", stop=100 - sign * 5, targets=levels)
+    assert plan["exposure"] == 60 and plan["reserved"] == 0
+    cut = (plan["seq"], plan["digest"], plan["risk_day"])
+    quote = request(plan["seq"], "mark", price=100 + sign * 6)
+    partial = sim.run(book.path, quote)
+    assert sim.run(book.path, quote) == partial
+    assert partial == sim.run(book.path)
+    assert [d["volume"] for d in partial["deals"]] == [5, 1, 1]
+    assert [e["trigger"] for e in partial["events"][-2:]] == ["alvo 1", "alvo 2"]
+    assert partial["exposure"] == 36 and partial["intents"][0]["open"] == 3
+    assert len(step("mark", price=100 + sign * 6)["deals"]) == 3
+    final = step("mark", price=100 - sign * 6)
+    assert [d["volume"] for d in final["deals"]] == [5, 1, 1, 3]
+    assert final["exposure"] == 0 and final["balance"] == 9984 and final["daily_loss"] == 24
+    assert final["performance"]["summary"]["net"] == final["calendar"]["days"][0]["net"] == -16
+    assert sim.run(book.path, cut=cut) == plan
+
+
+def test_exit_ladder_rejects_wrong_side_stale_volume_and_partial_entry(book):
+    step = book.step
+    step("reserve", side="compra", volume=4)
+    step("accept")
+    step("fill", volume=3)
+    levels = [dict(price=104, percent=50), dict(price=108, percent=50)]
+    with pytest.raises(sim.SimulationError):
+        step("plan_exits", stop=95, targets=levels)
+    step("cancel")
+    for invalid in (levels[::-1], [levels[0], levels[0]], [dict(price=100, percent=100)],
+                    [dict(price=105.5, percent=100)], [dict(price=105, percent=100, volume=3)],
+                    [dict(price=105, percent=25), dict(price=106, percent=75)]):
+        with pytest.raises(sim.SimulationError):
+            step("plan_exits", stop=95, targets=invalid)
+    step("plan_exits", stop=95, targets=levels)
+    step("lose_exit_ack", price=102, volume=1)
+    recovered = step("reconcile")
+    assert [leg["remaining"] for leg in recovered["intents"][0]["protection"]["legs"]] == [0, 2]
+    assert step("mark", price=104)["exposure"] == 24
+    final = step("mark", price=109)
+    assert final["exposure"] == 0 and final["balance"] == 10014
+
+
+def test_exit_ladder_multiple_targets_rollback_is_atomic(book, monkeypatch):
+    step = book.step
+    step("reserve", side="compra", volume=3)
+    step("accept")
+    step("fill", volume=3)
+    plan = step("plan_exits", stop=95, targets=[dict(price=104, percent=50), dict(price=108, percent=50)])
+    original = sim._deal
+
+    def fail_second(item, *args, **kwargs):
+        if item["open"] == 2:
+            raise sqlite3.OperationalError("segunda saída")
+        return original(item, *args, **kwargs)
+
+    monkeypatch.setattr(sim, "_deal", fail_second)
+    with pytest.raises(sqlite3.OperationalError, match="segunda saída"):
+        step("mark", price=110)
+    assert sim.run(book.path) == plan
+    with pytest.raises(sim.SimulationError, match="plano"):
+        step("protect", stop=95, target=105)
+
+
+def test_five_targets_and_simultaneous_quote_only_exit_once(book):
+    book.step("reserve", volume=5, side="compra")
+    book.step("accept")
+    book.step("fill", volume=5)
+    plan = book.step("plan_exits", stop=95, targets=[dict(price=p, percent=20) for p in range(101, 106)])
+    quote = request(plan["seq"], "mark", price=105)
+    ready = threading.Barrier(2)
+
+    def cycle():
+        ready.wait()
+        return sim.run(book.path, quote)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a, b = [future.result() for future in [pool.submit(cycle), pool.submit(cycle)]]
+    assert a == b == sim.run(book.path)
+    assert a["exposure"] == 0 and a["balance"] == 10015
+    assert len(a["deals"]) == 6
+    assert [e["trigger"] for e in a["events"][-5:]] == [f"alvo {i}" for i in range(1, 6)]
+    assert all(e["parent_request"] == quote["request_id"] for e in a["events"][-5:])
+    assert [e["intent"]["open"] for e in a["events"][-5:]] == [4, 3, 2, 1, 0]
+    assert [leg["remaining"] for leg in a["events"][3]["intent"]["protection"]["legs"]] == [1] * 5
+
+
+@pytest.mark.parametrize("side,sign", [("compra", 1), ("venda", -1)])
+def test_protect_each_target_independently_and_restore_scope(book, side, sign):
+    step = book.step
+    step("reserve", side=side, volume=5)
+    step("accept")
+    step("fill", volume=5)
+    levels = [dict(price=100 + sign * p, percent=q, stop=100 - sign * s)
+              for p, q, s in [(3, 20, 7), (6, 40, 2), (9, 40, 5)]]
+    command = request(3, "plan_stops", book.uid, targets=levels)
+    preview = sim.preview_exits(book.path, command)
+    original = sim.run(book.path, command)
+    assert preview == original["intents"][0]["protection"]
+    assert preview["estimate"] == dict(volume=5, fees=10, risk=60, at_stops=-31, at_targets=23)
+    assert sim.run(book.path) == original
+    initial = (original["seq"], original["digest"], original["risk_day"])
+    middle = step("mark", price=100 - sign * 3)
+    assert middle["events"][-1]["trigger"] == "stop 2"
+    assert [leg["remaining"] for leg in middle["intents"][0]["protection"]["legs"]] == [1, 0, 2]
+    assert middle["exposure"] == 36 and middle["daily_loss"] == 10
+    assert sim.run(book.path) == middle
+    up = step("mark", price=100 + sign * 7)
+    assert up["events"][-1]["trigger"] == "alvo 1"
+    assert [leg["remaining"] for leg in up["intents"][0]["protection"]["legs"]] == [0, 0, 2]
+    end = step("mark", price=100 - sign * 8)
+    assert end["events"][-1]["trigger"] == "stop 3"
+    assert [d["volume"] for d in end["deals"]] == [5, 2, 1, 2]
+    assert end["daily_loss"] == 30 and end["exposure"] == 0
+    assert end["balance"] == 9975 and end["calendar"]["days"][0]["net"] == -25
+    assert sim.run(book.path, cut=initial) == original
+
+
+def test_stops_require_all_levels_and_do_not_override_other_legs(book):
+    step = book.step
+    step("reserve", side="compra", volume=4)
+    step("accept")
+    before = step("fill", volume=4)
+    first = dict(price=104, percent=50, stop=94)
+    second = dict(price=108, percent=50, stop=97)
+    for invalid in [dict(price=108, percent=50), *(dict(second, stop=s) for s in [None, False, 99.0, 89, 100, 103])]:
+        with pytest.raises(sim.SimulationError):
+            step("plan_stops", targets=[first, invalid])
+        assert sim.run(book.path) == before
+    with pytest.raises(sim.SimulationError):
+        step("plan_exits", targets=[first, second], stop=93)
+    step("plan_stops", targets=[first, second])
+    step("lose_exit_ack", price=96, volume=1)
+    settled = step("reconcile")
+    assert settled["events"][-1]["trigger"] == "stop 2"
+    assert settled["exposure"] == 12
+    assert [leg["remaining"] for leg in settled["intents"][0]["protection"]["legs"]] == [1, 0]
+    assert step("mark", price=104)["exposure"] == 0
+
+
+def test_gap_stops_only_remaining_at_new_price_even_while_halted(book):
+    step = book.step
+    step("reserve", side="compra", volume=4)
+    step("accept")
+    step("fill", volume=4)
+    step("plan_stops", targets=[dict(price=104, percent=50, stop=92), dict(price=106, percent=50, stop=97)])
+    step("halt")
+    closed = step("mark", price=90)
+    assert [e["trigger"] for e in closed["events"][-2:]] == ["stop 2", "stop 1"]
+    assert closed["daily_loss"] == 48 and closed["exposure"] == 0 and closed["halted"]
+    assert [d["volume"] for d in closed["deals"]] == [4, 2, 2]
