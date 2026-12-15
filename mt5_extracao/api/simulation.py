@@ -312,6 +312,31 @@ def _portfolios(items, deals, day, reconciled):
     return rows
 
 
+def _cash_days(deals, calendar, balance):
+    """Fluxo por negócio confirmado em SIM, independente do dia de fechamento da posição."""
+    rows = {}
+    for deal in deals:
+        day = projection.server_date(deal["time"])
+        row = rows.setdefault(day, dict(date=day, gross=0, commissions=0, cash=0, closed=0, loss=0, tickets=[]))
+        row["gross"] += deal["profit"]
+        row["commissions"] += deal["commission"]
+        row["tickets"].append(deal["ticket"])
+        row["loss"] += _daily_loss((deal,), deal["time_msc"] // DAY_MS)
+    for day in calendar["days"]:
+        if day["date"] not in rows:
+            raise SimulationError("Dia de encerramento sem negócio confirmado.")
+        rows[day["date"]]["closed"] = day["net"]
+    running = CAPITAL
+    for key in sorted(rows):
+        row = rows[key]
+        row["cash"] = row["gross"] + row["commissions"]
+        running += row["cash"]
+        row["balance"] = running
+    if running != balance:
+        raise SimulationError("Saldo diário divergente dos negócios simulados.")
+    return [rows[key] for key in sorted(rows)]
+
+
 def _result(events, *, cut=None):
     items, deals, halted = _snapshot(events)
     reserved, exposure = _risk(items.values())
@@ -389,6 +414,10 @@ def _result(events, *, cut=None):
     if cut and _digest(result) == cut[1]:
         return {**result, "digest": cut[1]}
     result["wallet_commitments"] = committed
+    # Recibos emitidos antes da abertura de caixa por dia mantêm o conteúdo original.
+    if cut and _digest(result) == cut[1]:
+        return {**result, "digest": cut[1]}
+    result["cash_days"] = _cash_days(deals, calendar, valuation["balance"])
     result["digest"] = _digest(result)
     return result
 

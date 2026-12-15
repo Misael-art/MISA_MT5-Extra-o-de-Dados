@@ -789,3 +789,56 @@ def test_wallet_limit_change_requires_confirmation_after_another_window_reserves
     state = simulation.run(ctx.config_path)
     assert state["seq"] == 1 and state["remaining"] == 48
     assert "portfolios" not in state
+
+
+def test_simulated_settlements_explain_two_dates_and_follow_ticket_to_receipt(chrome_plus, monkeypatch):
+    from types import SimpleNamespace
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    clock = SimpleNamespace(ms=20000 * simulation.DAY_MS - 20)
+    monkeypatch.setattr(simulation, "time", SimpleNamespace(time_ns=lambda: clock.ms * 1000000))
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("POSIÇÃO ABERTA 1")
+    clock.ms += 40
+    page.click("Simular perda de confirmação da saída")
+    page.text("Saída incerta")
+    page.click("Conferir recibo")
+    page.text("líquido -2,00")
+    state = simulation.run(ctx.config_path)
+    assert len(state["cash_days"]) == 2
+    region = 'section[aria-label="Movimentos confirmados em SIM"]'
+    cells = """Array.from(document.querySelectorAll('%s tbody tr'), tr =>
+      [...tr.cells].map(td => td.innerText.trim()))""" % region
+
+    def check():
+        wait_for("movimentos visíveis", lambda: page.js("""(() => {
+            const title = document.querySelector('%s h3');
+            return !!title?.getClientRects().length &&
+              title.innerText.toLowerCase().includes("movimentos por data do negócio");
+        })()""" % region))
+        values = page.js(cells)
+        assert [row[0] for row in values] == [day["date"] for day in state["cash_days"]]
+        assert [row[1:6] for row in values] == [
+            ["0,00", "-1,00", "-1,00", "0,00", "0,00"],
+            ["0,00", "-1,00", "-1,00", "-2,00", "2,00"]]
+
+    check()
+    page.click("Abrir simulação em Performance")
+    check()
+    page.route("calendario")
+    page.click("Calendário da simulação")
+    check()
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 5")
+    check()
+    page.click("Ver negócios do dia " + state["cash_days"][1]["date"])
+    page.text("Negócios confirmados em " + state["cash_days"][1]["date"])
+    selected = page.js("""document.querySelector('[aria-label="Recibos do dia"]').innerText""")
+    assert state["events"][-1]["command"]["request_id"] in selected
+    assert state["events"][2]["command"]["request_id"] not in selected
+    assert "Recibo verificado" in selected
+    page.js("""document.querySelector('%s').scrollIntoView({block:'center',behavior:'instant'})""" % region)
+    page.capture("movimentos")

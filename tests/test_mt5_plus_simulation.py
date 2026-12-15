@@ -342,7 +342,7 @@ def test_next_day_dossier_without_new_deal_and_legacy_cut(book):
     assert sim.run(book.path, cut=(new_day["seq"], new_day["digest"], new_day["risk_day"])) == new_day
     with pytest.raises(sim.SimulationError):
         sim.run(book.path, cut=(new_day["seq"], new_day["digest"], yesterday["risk_day"]))
-    legacy = {k: v for k, v in new_day.items() if k not in ("digest", "risk_day", "daily_loss", "wallet_commitments")}
+    legacy = {k: v for k, v in new_day.items() if k not in ("digest", "risk_day", "daily_loss", "wallet_commitments", "cash_days")}
     legacy["digest"] = sim._digest(legacy)
     assert sim.run(book.path, cut=(new_day["seq"], legacy["digest"])) == legacy
 
@@ -524,7 +524,7 @@ def test_amendment_credits_only_the_current_reservation_and_preserves_old_cut(bo
     assert actual["remaining"] == choices[2]["remaining"] == 0
     assert actual["reserved"] == 60 and len(actual["events"]) == 5
     assert sim.run(book.path, cut=(4, state["digest"], state["risk_day"])) == state
-    legacy = {k: v for k, v in state.items() if k not in ("digest", "amendments", "wallet_commitments")}
+    legacy = {k: v for k, v in state.items() if k not in ("digest", "amendments", "wallet_commitments", "cash_days")}
     legacy["digest"] = sim._digest(legacy)
     assert sim.run(book.path, cut=(4, legacy["digest"], legacy["risk_day"])) == legacy
     stopped = book.step("halt")
@@ -767,3 +767,51 @@ def test_wallet_limit_rejects_unconfirmed_or_invalid_changes(book):
     with pytest.raises(sim.SimulationError, match="incerta"):
         sim.run(book.path, _wallet_request(4, 2, "wallet_limit", limit=60))
     assert sim.run(book.path) == pending
+
+
+def test_simulated_cash_days_follow_native_deal_clock_not_reconciliation_or_cycle(book):
+    book.step("reserve", side="compra", volume=2)
+    book.step("accept")
+    opened = book.step("fill", volume=2)
+    first = sim.projection.server_date(book.ms // 1000)
+    assert opened["cash_days"] == [
+        dict(date=first, gross=0, commissions=-2, cash=-2, closed=0, loss=0, tickets=[1], balance=9998)]
+    book.ms = (book.ms // sim.DAY_MS + 2) * sim.DAY_MS - 1
+    second = sim.projection.server_date(book.ms // 1000)
+    lost = book.step("lose_exit_ack", volume=1, price=94)
+    assert lost["cash_days"] == opened["cash_days"]
+    book.ms += 2
+    third = sim.projection.server_date(book.ms // 1000)
+    receipt = book.step("reconcile")
+    assert receipt["cash_days"][-1] == dict(date=second, gross=-6, commissions=-1, cash=-7,
+                                             closed=0, loss=8, tickets=[2], balance=9991)
+    assert not receipt["calendar"]["days"]
+    final = book.step("exit", volume=1, price=109)
+    assert final["cash_days"][-1] == dict(date=third, gross=9, commissions=-1, cash=8,
+                                          closed=-1, loss=0, tickets=[3], balance=9999)
+    assert final["calendar"]["days"][0]["n"] == 1
+    assert final["daily_loss"] == 0 and final["balance"] == 9999
+    for frozen in (opened, lost, receipt, final):
+        cut = (frozen["seq"], frozen["digest"], frozen["risk_day"])
+        assert sim.run(book.path, cut=cut) == frozen
+        old = {k: v for k, v in frozen.items() if k not in ("cash_days", "digest")}
+        prior = (frozen["seq"], sim._digest(old), frozen["risk_day"])
+        assert sim.run(book.path, cut=prior) == dict(old, digest=prior[1])
+
+
+def test_simulated_cash_days_group_two_wallets_by_ticket_and_admit_one_lost_receipt(book):
+    first = book.uid
+    second = str(uuid.uuid4())
+    for wallet, uid, side in ((1, first, "compra"), (2, second, "venda")):
+        for action, values in (("reserve", dict(side=side, volume=1)), ("accept", {}), ("fill", dict(volume=1))):
+            seq = sim.run(book.path)["seq"]
+            sim.run(book.path, _wallet_request(seq, wallet, action, uid, **values))
+    book.step("exit", price=105, volume=1)
+    unknown = _wallet_request(7, 2, "lose_exit_ack", second, price=102, volume=1)
+    assert sim.run(book.path, unknown)["cash_days"][0]["tickets"] == [1, 2, 3]
+    proof = _wallet_request(8, 2, "reconcile", second)
+    state = sim.run(book.path, proof)
+    assert sim.run(book.path, proof) == state
+    assert state["cash_days"] == [dict(date=sim.projection.server_date(book.ms // 1000), gross=3,
+                                       commissions=-4, cash=-1, closed=-1, loss=4,
+                                       tickets=[1, 2, 3, 4], balance=9999)]

@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0/F4 · Saldo e encerramentos.** Na simulação, abra Movimentos por data do negócio e confira os recibos do dia. O saldo usa a data efetiva de cada entrada e saída, mesmo que o recibo só seja confirmado no dia seguinte. O calendário atribui cada ciclo ao encerramento. A perda consumida no limite considera cada saída desfavorável com os custos correspondentes. Cortes antigos conservam o relatório e o hash originais.
+
 **F0 · Risco na simulação.** Em Operar, selecione a carteira e revise seu limite diário de 0 a 60 unidades simuladas. Ele persiste até nova decisão. O valor disponível para reservar é o menor entre o saldo da conta e o da carteira, descontando perdas do dia UTC, reservas e posições. O total das duas não pode superar 60. A confirmação registra a carteira e a revisão. O dossiê conserva o corte anterior e o novo. Sem terminal.
 
 **Tk · Encerramento.** A janela libera o agendamento da fila da interface e a animação de progresso quando é fechada durante uma atualização. O cancelamento não interfere com temporizadores de outras janelas.

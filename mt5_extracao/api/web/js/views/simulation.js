@@ -115,6 +115,25 @@ function simulationCharts(data, title, selection) {
   };
 }
 
+function cashDays(data) {
+  if (!data.cash_days?.length) return null;
+  const receipts = h("div", { role: "region", "aria-label": "Recibos do dia" });
+  const show = day => {
+    const tickets = new Set(day.tickets);
+    const events = data.events.filter(e => e.deal && tickets.has(e.deal.ticket));
+    clear(receipts, h("h4", {}, "Negócios confirmados em " + day.date), trace({ events }));
+  };
+  const amount = (label, key) => ({ label, num: true, value: row => fmt.num(row[key]) });
+  return h("section", { "aria-label": "Movimentos confirmados em SIM" },
+    h("h3", {}, "Movimentos por data do negócio · UTC"),
+    h("p", { class: "hint" }, "O saldo muda a cada negócio confirmado, incluindo a comissão de entrada e saídas parciais. A posição inteira entra no calendário no dia do encerramento. A perda diária inclui as duas comissões da quantidade encerrada, sem compensar ganhos."),
+    table([col("Dia", row => row.date), amount("Bruto", "gross"), amount("Comissões", "commissions"),
+      amount("Variação do saldo", "cash"), amount("Ciclos fechados", "closed"), amount("Perda no limite", "loss"),
+      amount("Saldo final", "balance"),
+      col("Recibos", day => h("button", { class: "link", onclick: () => show(day) }, "Ver negócios do dia " + day.date))],
+    data.cash_days, { maxHeight: "280px" }), receipts);
+}
+
 function report(data, chart, frozen = false) {
   const summary = data.performance.summary;
   return [
@@ -129,6 +148,7 @@ function report(data, chart, frozen = false) {
       metric("Líquido fechado", fmt.num(summary.net), `${summary.n} ${summary.n === 1 ? "operação" : "operações"} · bruto ${fmt.num(summary.gross)} · custos ${fmt.num(summary.costs)}`)),
     chart && [h("h3", {}, "Patrimônio confirmado · SIM"), chart.element,
       h("p", { class: "hint" }, "Capital inicial e cada execução ou cotação confirmada, na ordem do diário. Períodos de incerteza não produzem pontos.")],
+    cashDays(data),
     h("h3", {}, "Calendário simulado · dia da saída em UTC"),
     data.calendar.days.length ? data.calendar.days.map(day => {
       const ids = data.performance.operations.filter(o => o.status === "fechada" &&
