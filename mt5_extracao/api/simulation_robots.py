@@ -13,6 +13,7 @@ from .simulation import PORTFOLIOS, SimulationError, _digest
 PULSE_MS = 30_000
 SIM_SLOTS = 10  # D15 no ensaio de uma instância, sem sessões portáteis.
 ACTIONS = {"robot." + name: {"deployment_id"} for name in ("start", "pause", "resume", "stop", "reserve")}
+ACTIONS["robot.stop_policy"] = {"deployment_id", "intent_id", "inputs_sha", "policy"}
 ACTIONS["robot.revision"] = {"deployment_id", "preset_revision"}
 ACTIONS["robot.decision"] = {"deployment_id"}
 ACTIONS["robot.register"] = {"deployment_id", "magic", "preset_revision"}
@@ -138,6 +139,22 @@ def transition(data, events, now, items, halted, profiles):
         return _register(data, now, robots, profiles)
     robot = _get(robots, uid, scope)
     state = observed(robot, now)
+    if action == "robot.stop_policy":
+        policy = data["policy"]
+        if policy not in ("manage", "flatten") or state not in ("ATIVO", "PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"):
+            raise SimulationError("Política de parada incompatível com o estado do Expert.")
+        positions = [i for i in items.values() if i.get("deployment_id") == uid and (i["pending"] or i["open"])]
+        if len(positions) != 1:
+            raise SimulationError("Confira a posse e o saldo antes de parar.")
+        item = positions[0]
+        if (item["intent_id"] != data["intent_id"] or item.get("scope", PORTFOLIOS[0]) != scope
+                or item.get("magic") != robot["magic"] or item.get("inputs_sha") != robot["inputs_sha"]
+                or data["inputs_sha"] != robot["inputs_sha"]):
+            raise SimulationError("Confira a identidade e a revisão da posição deste Expert.")
+        if policy == "manage" and (item["pending"] or not item["open"] or not item.get("protection")):
+            raise SimulationError("Para manter a gestão, cancele as pendências e confira a proteção.")
+        return dict(robot, state="GERINDO" if policy == "manage" else "PARANDO",
+                    stop_policy=policy, control_id=data["request_id"], observed_at=now)
     if action == "robot.revision":
         # A parada anterior tem recibo próprio. Nenhuma autorização acompanha os inputs novos.
         if state != "PARADO" or any(i.get("deployment_id") == uid and (i["open"] or i["pending"])
@@ -164,6 +181,9 @@ def transition(data, events, now, items, halted, profiles):
         raise SimulationError("Recibo de outro pedido de controle. Confira o diário.")
     if data["inputs_sha"] != robot["inputs_sha"] or data["fingerprint"] != robot["fingerprint"]:
         raise SimulationError("Assinatura ou recibo de inputs divergente no simulador.")
+    if action == "robot.ack" and state == "PARANDO" and any(
+            i.get("deployment_id") == uid and (i["open"] or i["pending"]) for i in items.values()):
+        raise SimulationError("A parada depende da confirmação do saldo zerado.")
     if action == "robot.ack" and state in CONFIRMED:
         following = CONFIRMED[state]
     elif action == "robot.heartbeat" and state in ("ATIVO", "DESCONHECIDO"):

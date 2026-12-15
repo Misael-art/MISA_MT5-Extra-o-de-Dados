@@ -969,6 +969,8 @@ def run(config_path, command=None, *, cut=None):
                 _emergency(db, events, command, now)
             else:
                 _append(db, events, command, now)
+                if command["action"] == "robot.stop_policy" and command["policy"] == "flatten":
+                    _flatten_expert(db, events, command, now)
                 confirmed = events[-1]["deal"]
                 if command["action"] == "mark" or confirmed:
                     price = confirmed["price"] if confirmed else command["price"]
@@ -1002,6 +1004,11 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
     if decision:
         event["decision"] = decision
+    if item and item.get("deployment_id") and not item["open"] and not item["pending"]:
+        from .simulation_robots import snapshots
+        owner = snapshots(events)[item["deployment_id"]]
+        if owner["state"] == "GERINDO":
+            deployment = dict(owner, state="PARANDO", observed_at=now)
     if deployment:
         event["deployment"] = deployment
     if parent:
@@ -1063,6 +1070,24 @@ def _protect_positions(db, events, command, now, price):
                          expected_seq=len(events), action="exit", price=price, volume=volume)
             _validate(child)
             _append(db, events, child, now, parent=command["request_id"], trigger=trigger, leg_number=number)
+
+
+def _flatten_expert(db, events, command, now):
+    # A transição validou a identidade e a unicidade do saldo na mesma transação.
+    items, _, _ = _snapshot(events)
+    item = items[command["intent_id"]]
+    for field, action in (("pending", "cancel"), ("open", "exit")):
+        if not item[field]:
+            continue
+        child = dict(request_id=str(uuid.uuid4()), intent_id=item["intent_id"], scope=command["scope"],
+                     expected_seq=len(events), action=action)
+        if action == "exit":
+            mark = _last_mark(events)
+            if not mark:
+                raise SimulationError("Sem preço para encerrar a posição.")
+            child.update(price=(mark["deal"] or mark["command"])["price"], volume=item["open"])
+        _validate(child)
+        _append(db, events, child, now, parent=command["request_id"])
 
 
 def _emergency(db, events, command, now):

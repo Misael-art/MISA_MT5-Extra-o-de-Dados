@@ -1981,3 +1981,32 @@ def test_expert_calendar_blocks_new_entries_in_visible_simulation(chrome_plus):
         b => b.innerText === "Reservar pelo Expert").disabled""") == (not allowed)
     page.capture("janela-expert-sim")
     assert not page.errors
+
+
+def test_stop_policy_shows_own_volume_and_waits_for_receipt(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.click("Simular recibo do Expert")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    page.click("Zerar e parar este Expert")
+    page.text("Magic 101 · pendente 0 · posição aberta 1 · preço 100")
+    page.capture("confirmar-parada-expert")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["exposure"] == 12
+    page.click("Zerar e parar este Expert")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · PARANDO")
+    page.text("reservado 0 · exposição 0")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PARADO")
+    result = simulation.run(ctx.config_path)
+    assert len(result["deals"]) == 2 and result["balance"] == 9998 and not page.errors

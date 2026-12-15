@@ -2076,3 +2076,82 @@ def test_sim_robot_calendar_closes_new_entry_only_after_midnight(book, action):
     _observe_robot(book, robot, "heartbeat")
     book.uid = str(uuid.uuid4())
     assert _robot_step(book, "reserve", uid)["reserved"] == 12
+
+
+@pytest.mark.parametrize("mode", ["manage", "flatten", "cancel"])
+def test_expert_stop_policy_never_spends_manual_or_another_robot_budget(book, mode):
+    own = _register_sim_robot(book, 606)
+    uid = own["deployment_id"]
+    foreign = _register_sim_robot(book, 607)
+    for robot in (own, foreign):
+        _start_sim_robot(book, robot)
+    book.step("reserve", side="venda", volume=1)
+    book.step("accept")
+    manual = book.step("fill", volume=1)["intents"][0]
+    book.uid = str(uuid.uuid4())
+    _robot_step(book, "reserve", foreign["deployment_id"])
+    other = book.step("accept")["intents"][1]
+    book.uid = str(uuid.uuid4())
+    _robot_step(book, "reserve", uid)
+    book.step("accept")
+    if mode != "cancel":
+        book.step("fill", volume=1)
+    before = book.step("mark", price=102)
+    cmd = request(before["seq"], "robot.stop_policy", book.uid, deployment_id=uid,
+                  inputs_sha=own["inputs_sha"], policy="manage" if mode == "manage" else "flatten")
+    result = sim.run(book.path, cmd)
+    assert result == sim.run(book.path, cmd)
+    assert sim.run(book.path, cut=(before["seq"], before["digest"], before["risk_day"])) == before
+    if mode == "manage":
+        assert result["deployments"][0]["state"] == "GERINDO"
+        assert result["exposure"] == 24 and result["reserved"] == 12
+        with pytest.raises(sim.SimulationError):
+            _observe_robot(book, own)
+        with pytest.raises(sim.SimulationError):
+            _robot_step(book, "resume", uid)
+        book.ms += 31000
+        result = book.step("mark", price=105)
+        assert result["performance"]["summary"]["net"] == 3
+    else:
+        effects = [e for e in result["events"] if e.get("parent_request") == cmd["request_id"]]
+        assert len(effects) == 1
+        assert effects[0]["command"]["action"] == ("exit" if mode == "flatten" else "cancel")
+        if mode == "flatten":
+            assert effects[0]["deal"]["price"] == 102
+            assert result["performance"]["summary"]["net"] == 0
+    assert result["deployments"][0]["state"] == "PARANDO"
+    assert result["exposure"] == 12 and result["reserved"] == 12
+    assert result["intents"][0]["intent_id"] == manual["intent_id"] and result["intents"][0]["open"] == 1
+    assert result["intents"][1]["intent_id"] == other["intent_id"] and result["intents"][1]["pending"] == 1
+    assert _observe_robot(book, own)["deployments"][0]["state"] == "PARADO"
+
+
+def test_expert_policy_rejects_stale_identity_and_rolls_back_effects(book, monkeypatch):
+    own = _register_sim_robot(book, 606)
+    uid = own["deployment_id"]
+    _start_sim_robot(book, own)
+    _robot_step(book, "reserve", uid)
+    before = book.step("accept")
+    cmd = request(before["seq"], "robot.stop_policy", book.uid, deployment_id=uid,
+                  inputs_sha=own["inputs_sha"], policy="flatten")
+    for bad in (dict(intent_id=str(uuid.uuid4())), dict(inputs_sha="a"*64), dict(policy="orphan"),
+                dict(scope=sim.PORTFOLIOS[1]), dict(deployment_id=str(uuid.uuid4())), dict(expected_seq=0)):
+        with pytest.raises(sim.SimulationError):
+            sim.run(book.path, {**cmd, **bad})
+        assert sim.run(book.path) == before
+    real = sim._append
+
+    def interrupt(db, events, command, now, **kw):
+        real(db, events, command, now, **kw)
+        if kw.get("parent") == cmd["request_id"]:
+            raise RuntimeError("falha após o efeito")
+
+    with monkeypatch.context() as error:
+        error.setattr(sim, "_append", interrupt)
+        with pytest.raises(RuntimeError, match="após o efeito"):
+            sim.run(book.path, cmd)
+    assert sim.run(book.path) == before
+    uncertain = book.step("lose_ack", volume=1)
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, {**cmd, "expected_seq": uncertain["seq"]})
+    assert sim.run(book.path) == uncertain

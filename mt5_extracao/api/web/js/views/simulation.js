@@ -553,6 +553,30 @@ function robotPanel(data, wallet, act, opened, timers) {
         actions.append(button);
       }
       command("decision", "Avaliar roteiro de SIM");
+      if (state === "GERINDO") actions.append(h("p", { class: "hint" },
+        "Gestão mantida até encerrar a posição. Novas entradas bloqueadas. Depois, confirme a parada."));
+      if (held && (active || ["PAUSADO", "DESCONHECIDO", "TRAVADO", "ERRO"].includes(state))) {
+        const targets = data.intents.filter(i => i.deployment_id === deployment_id && (i.pending || i.open));
+        const target = targets[0];
+        if (targets.length !== 1 || walletId(target) !== wallet || target.magic !== r.magic || target.inputs_sha !== inputs_sha) {
+          actions.append(h("p", { role: "alert" }, "Confira a posse antes de encerrar."));
+        } else {
+          function policyButton(policy, label) {
+            const button = h("button", { disabled: locked, onclick: async () => {
+              const effect = policy === "manage" ? "A proteção continua até o encerramento." :
+                "Cancelar pendências e fechar a posição apenas deste Expert na marca da simulação.";
+              const note = `SIMULAÇÃO · QA · 11 · carteira ${wallet} · revisão ${data.seq}. ${label}. ` +
+                `Magic ${r.magic} · pendente ${target.pending} · posição aberta ${target.open} · preço ${data.mark ?? "sem marca"}. ` +
+                `Comissão de saída ${target.open * data.commission}. Intenção ${target.intent_id}. ${effect} A parada exige recibo.`;
+              if (await confirmDialog(note) && button.isConnected)
+                act("robot.stop_policy", target.intent_id, { deployment_id, inputs_sha, policy });
+            } }, label);
+            actions.append(button);
+          }
+          if (target.open && !target.pending && target.protection) policyButton("manage", "Manter gestão até zerar");
+          policyButton("flatten", "Zerar e parar este Expert");
+        }
+      }
       if (state === "PARADO") {
         command("start", "Iniciar roteiro", data.halted || missing || !slots?.available);
         for (const option of preset.options) {
@@ -1150,6 +1174,7 @@ function decisionSummary(e) {
 }
 
 const controlLabel = {
+  "robot.stop_policy": "Política de parada",
   "robot.decision": "Avaliação",
   "robot.register": "Cadastro", "robot.start": "Pedido de início", "robot.pause": "Pedido de pausa",
   "robot.resume": "Pedido de retomada", "robot.stop": "Pedido de parada", "robot.ack": "Recibo simulado",
