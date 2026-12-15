@@ -1041,6 +1041,48 @@ def test_conflatable_topics_start_with_a_snapshot_and_reset_sequence_on_reconnec
         assert snapshot["data"]["state"] == "terminal_desconectado"
 
 
+def test_live_jobs_follow_the_same_registry_as_cancel_and_reconnect(make_client):
+    import time
+
+    client, guard = make_client()
+    client = authed(client, guard)
+    state = client.app.app.state
+    job = {"created": time.monotonic(), "job_id": "qa-job", "state": "executando", "current": 1, "total": 5,
+           "request": {"symbol": "QA", "timeframe": "M1"}}
+
+    def cancel(job_id):
+        assert job_id == job["job_id"]
+        job.update(state="cancelado", elapsed_s=0.5)
+        return job.copy()
+
+    state.incremental_jobs = types.SimpleNamespace(items=lambda: [job.copy()], cancel=cancel)
+    url = f"ws://127.0.0.1:{PORT}/api/ws"
+    with client.websocket_connect(url) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["jobs"]})
+        snapshot = socket.receive_json()
+        assert snapshot["class"] == topics.CONFLATABLE
+        assert (snapshot["topic"], snapshot["snapshot"], snapshot["seq"]) == ("jobs", True, 1)
+        assert snapshot["data"]["items"][0]["current"] == 1
+        job["current"] = 2
+        for _ in range(3):
+            progress = socket.receive_json()
+            if progress["data"]["items"][0]["current"] == 2:
+                break
+        assert progress["seq"] > snapshot["seq"] and progress["data"]["items"][0]["current"] == 2
+        cancelled = client.delete("/api/activity/jobs/extracao/qa-job").json()
+        assert cancelled["state"] == "cancelado" and not cancelled["active"]
+        for _ in range(3):
+            update = socket.receive_json()
+            if update["data"] == {"items": [cancelled]}:
+                break
+        assert update["seq"] > progress["seq"] and update["data"] == {"items": [cancelled]}
+    with client.websocket_connect(url) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["jobs"], "since": {"jobs": update["seq"]}})
+        reconnected = socket.receive_json()
+        assert (reconnected["seq"], reconnected["snapshot"]) == (1, True)
+        assert reconnected["data"] == client.get("/api/activity/jobs").json()
+
+
 def test_subscribed_unknown_instance_does_not_query_the_principal_terminal(make_client, monkeypatch):
     client, guard = make_client()
     ctx = client.app.app.state.ctx

@@ -45,6 +45,10 @@ modo de conta. Os PRs do App e seus próximos aceites são:
 
 Atividade informa lacunas e retoma o trecho disponível na F1. A leitura
 conflável do terminal recebe snapshot e sequência por assinatura.
+O tópico `jobs` envia o estado atual da fila de trabalhos em Atividade.
+Ao reconectar, a tela recebe um snapshot novo da mesma fonte da rota de
+consulta e de cancelamento. Durante a desconexão, a tela conserva o
+último estado e suspende os comandos de cancelamento.
 Os próximos aceites são prova de reconexão com terminal real, identidade
 multi-instância até a base e medição de terminal a pixel.
 O teste de campo do Super ATR retoma com EURUSD M15/M5 quando o feed

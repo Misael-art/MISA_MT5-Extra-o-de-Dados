@@ -1,5 +1,10 @@
 # Plano de trabalho detalhado
 
+**F2 · Fila da Atividade ao vivo.** O tópico `jobs` usa o mesmo
+registro de trabalhos da consulta e do cancelamento. Cada reconexão
+começa com um snapshot novo. A fila informa a desconexão e mantém os
+cancelamentos indisponíveis até chegar o estado atualizado.
+
 **F0 · Inventário entre Plus e Extração.** O scanner confere ambas
 as revisões com `--legacy-root` e verifica referências a testes com
 `--audit`. A união contém 551 ações, com 195 verdes e 356 pendentes.
