@@ -1539,3 +1539,18 @@ def test_performance_visual_curve_preserves_finances_and_last_exit_per_second(ma
             assert extreme(visible, key=lambda p: p["value"]) in b
     assert client.get(path, params={"chart_points": 0}).status_code == 422
     assert client.get(path, params={"chart_points": 10001}).status_code == 422
+
+
+def test_simulated_stream_reports_cursor_on_request_without_advancing_the_journal(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api import simulation
+    client, guard = make_client()
+    authed(client, guard)
+    name = "intents:simulacao"
+    command = dict(scope=simulation.SCOPE, expected_seq=0, action="halt", request_id=str(uuid4()))
+    assert client.post("/api/simulation", json=command).status_code == 200
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws") as socket:
+        socket.send_json({"op": "subscribe", "topics": [name], "since": {name: 1}, "checkpoint": True})
+        socket.send_json({"op": "subscribe", "topics": ["intents:principal"]})
+        assert socket.receive_json() == {"type": "checkpoint", "topic": name, "seq": 1}
+    assert client.get("/api/simulation").json()["seq"] == 1

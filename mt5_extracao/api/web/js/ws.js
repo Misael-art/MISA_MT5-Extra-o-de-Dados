@@ -19,13 +19,25 @@ function connect() {
     if (socket !== channel) return;
     lastState.clear();
     status.connected = true; status.attempts = 0; notifyStatus();
-    if (listeners.size) send({ op: "subscribe", topics: [...listeners.keys()], since: Object.fromEntries(lastSeq) });
+    if (listeners.size) send({ op: "subscribe", topics: [...listeners.keys()], since: Object.fromEntries(lastSeq), checkpoint: true });
   });
+  function recover() {
+    // Assinar novamente no mesmo canal não muda seu cursor no servidor.
+    status.connected = false;
+    channel.close(4001, "Lacuna no diário");
+    notifyStatus();
+  }
   channel.addEventListener("message", (event) => {
     if (socket !== channel || channel.readyState !== WebSocket.OPEN) return;
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
     status.lastMessage = Date.now();
+    if (message.type === "checkpoint") {
+      if (message.topic === "intents:simulacao" && listeners.has(message.topic) &&
+          message.seq !== (lastSeq.get(message.topic) || 0)) recover();
+      // O cursor confirmado pelo servidor não substitui eventos ainda não recebidos.
+      return;
+    }
     if (message.type === "state") {
       const previous = lastState.get(message.topic) || 0;
       if (!listeners.has(message.topic) || !Number.isSafeInteger(message.seq) || message.seq <= previous) return;
@@ -38,12 +50,7 @@ function connect() {
       // O primeiro lote de atividade pode começar no item mais antigo retido.
       // Para intenções a sequência começa em 1, salvo uma lacuna declarada.
       if (!message.gap && (previous || message.topic === "intents:simulacao") && message.seq !== previous + 1) {
-        // Uma assinatura repetida no mesmo canal é ignorada pelo servidor.
-        // Fechar força a retomada pelo último recibo contínuo e bloqueia a boleta.
-        channel.close(4001, "Lacuna no diário");
-        status.connected = false;
-        notifyStatus();
-        return;
+        return recover();
       }
       lastSeq.set(message.topic, message.seq);
     }
@@ -64,7 +71,7 @@ function send(message) { if (socket && socket.readyState === WebSocket.OPEN) soc
 
 export function subscribe(topic, callback) {
   if (!socket) connect();
-  if (!listeners.has(topic)) { listeners.set(topic, new Set()); send({ op: "subscribe", topics: [topic], since: Object.fromEntries(lastSeq) }); }
+  if (!listeners.has(topic)) { listeners.set(topic, new Set()); send({ op: "subscribe", topics: [topic], since: Object.fromEntries(lastSeq), checkpoint: true }); }
   listeners.get(topic).add(callback);
   return () => {
     const set = listeners.get(topic);
