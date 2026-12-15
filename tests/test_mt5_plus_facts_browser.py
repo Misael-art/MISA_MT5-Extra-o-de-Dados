@@ -576,3 +576,108 @@ def test_battery_report_is_not_permission_and_matches_selected_context(chrome_pl
       return !symbol.disabled && !document.body.innerText.includes("Bateria aprovada");
     })()""")
     assert not page.errors
+
+
+
+def test_platform_flags_change_while_robot_review_stays_read_only(chrome_plus, monkeypatch):
+    page, ctx = chrome_plus
+    sample = dict(state="conectado", message="Leitura QA", checked_at="2026-12-14T12:00:00+00:00",
+                  terminal={"name": "Teste", "trade_allowed": False},
+                  account={"login": 11, "login_text": "11", "server": "QA",
+                           "trade_mode": "DEMO", "trade_allowed": True})
+    monkeypatch.setattr(ctx.gateway, "status", lambda *a, **kw: sample.copy())
+    page.route("robos")
+    page.text("Plataforma bloqueada · negociação algorítmica desligada")
+    page.text("Instância principal · 11 · QA")
+    page.capture("bloqueio-plataforma")
+    sample["terminal"] = {"name": "Teste", "trade_allowed": True}
+    sample["account"] = dict(sample["account"], trade_allowed=False)
+    page.text("A conta informa bloqueio de negociação")
+    assert page.js('!document.body.innerText.includes("Plataforma bloqueada")')
+    sample["terminal"] = {"name": "Teste", "trade_allowed": "false"}
+    sample["account"] = dict(sample["account"], trade_allowed=True)
+    page.text("Estado da negociação algorítmica indisponível")
+    page.route("configuracoes")
+    page.click("Conexão e instâncias")
+    page.text("Instância principal (config.ini)")
+    page.text("Estado da negociação algorítmica indisponível")
+    assert page.js('!document.body.innerText.includes("negociação algorítmica ligada")')
+    page.route("robos")
+    sample["terminal"] = {"name": "Teste", "trade_allowed": True}
+    page.text("Negociação algorítmica ligada no terminal")
+    page.text("Operação REAL bloqueada no Plus")
+    sample.update(state="terminal_desconectado", terminal=None, account=None)
+    page.text("Plataforma sem leitura confirmada")
+    assert page.js('!document.body.innerText.includes("Negociação algorítmica ligada no terminal")')
+    assert not page.errors
+
+
+
+def test_disconnected_window_discards_first_delayed_terminal_response(chrome_plus, monkeypatch):
+    page, ctx = chrome_plus
+    sample = dict(state="conectado", message="Leitura QA", checked_at="2026-12-14T12:00:00+00:00",
+                  terminal={"name": "Teste", "trade_allowed": False},
+                  account={"login": 11, "server": "QA_NOVA", "trade_mode": "DEMO", "trade_allowed": True})
+    monkeypatch.setattr(ctx.gateway, "status", lambda *a, **kw: sample.copy())
+    page.call("Page.addScriptToEvaluateOnNewDocument", source="""{
+      const original = window.fetch;
+      const trace = window.terminalQA = {};
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (args[0] === "/api/terminal") {
+          response.json = () => new Promise(resolve => {
+            trace.release = () => {
+              resolve({state:"conectado",terminal:{trade_allowed:true},account:{login:1,server:"QA_VELHA"}});
+              requestAnimationFrame(() => { trace.processed = true; });
+            };
+          });
+        }
+        return response;
+      };
+      window.WebSocket = class extends WebSocket {
+        addEventListener(type, listener, ...options) {
+          if (type !== "message") return super.addEventListener(type, listener, ...options);
+          return super.addEventListener(type, event => {
+            const m = JSON.parse(event.data);
+            if (m.topic !== "terminal" || m.type !== "state") return listener(event);
+            if (!trace.first) trace.first = this;
+            else if (this !== trace.first) trace.snapshot = () => listener(event);
+          }, ...options);
+        }
+      };
+    }""")
+    page.call("Page.reload", ignoreCache=True)
+    wait_for("primeiro retrato retido", lambda: page.js("!!(terminalQA.first && terminalQA.release)"))
+    page.js("terminalQA.first.close()")
+    wait_for("novo canal antes do primeiro retrato", lambda: page.js("!!terminalQA.snapshot"))
+    page.js("terminalQA.release()")
+    wait_for("leitura antiga processada", lambda: page.js("terminalQA.processed"))
+    assert not page.js('document.body.innerText.includes("QA_VELHA")')
+    page.js("terminalQA.snapshot()")
+    page.text("QA_NOVA")
+    assert not page.errors
+
+
+def test_platform_identity_in_settings_follows_socket_without_clearing_form(chrome_plus, monkeypatch):
+    page, ctx = chrome_plus
+    sample = dict(state="conectado", message="Leitura QA", checked_at="2026-12-14T12:00:00+00:00",
+                  terminal={"name": "Teste", "trade_allowed": False},
+                  account={"login": 11, "login_text": "11", "server": "QA_ANTIGA", "trade_mode": "DEMO"})
+    monkeypatch.setattr(ctx.gateway, "status", lambda *a, **kw: sample.copy())
+    page.route("configuracoes")
+    page.click("Conexão e instâncias")
+    page.text("Instância principal (config.ini)")
+    page.text("Instância principal · 11 · QA_ANTIGA")
+    assert page.js("document.querySelector('main tbody').innerText.includes('QA_ANTIGA')")
+    page.click("Cadastrar instância")
+    page.text("NOVA INSTÂNCIA")
+    page.js("document.querySelector('main form input').value='Rascunho'")
+    sample["account"] = {"login": 12, "login_text": "12", "server": "QA_NOVA", "trade_mode": "DEMO"}
+    page.text("Instância principal · 12 · QA_NOVA")
+    assert not page.js("document.body.innerText.includes('QA_ANTIGA')")
+    assert page.js("document.querySelector('main tbody').innerText.includes('QA_NOVA')")
+    sample.update(state="terminal_desconectado", account=None, terminal=None)
+    page.text("Plataforma sem leitura confirmada")
+    assert not page.js("document.body.innerText.includes('QA_NOVA')")
+    assert page.js("document.querySelector('main form input').value") == "Rascunho"
+    assert not page.errors

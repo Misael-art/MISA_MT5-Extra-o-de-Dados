@@ -2,7 +2,7 @@
 // mt5x robots. Iniciar, pausar, zerar e parar ficam para a F8 (executor e travas); nada aqui opera robôs ou envia ordem.
 import { superAtrSignals } from "./super_atr_signals.js";
 import { equityChart } from "../result_charts.js";
-import { api, clear, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
+import { platformFlags, api, clear, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
 
 const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace(".", ","));
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
@@ -33,14 +33,18 @@ function launchPolicy() {
     h("h2", {}, "Operação REAL bloqueada no Plus"), check), box);
 }
 
-export function render(main) {
+export function render(main, { store }) {
+  const platform = h("div", { role: "status" }, platformFlags(store.terminal));
+  const offPlatform = store.on((state, keys) => {
+    if (keys.includes("terminal")) clear(platform, platformFlags(state.terminal));
+  });
   const body = h("div");
   const detail = h("div");
   const importPath = h("input", { type: "text", placeholder: "caminho de um .mq5/.ex5 ou de uma pasta de robôs neste computador", "aria-label": "Caminho para importar", style: "min-width:420px" });
   const status = h("p", { class: "hint muted", role: "status" });
   clear(main, viewHeader("Robôs", "Catálogo dos robôs do projeto, o detalhe de cada um e o backtest das estratégias Python com a sua base. Nada nesta tela inicia, pausa ou para robôs."),
     h("div", { class: "toolbar" }, h("button", { onclick: () => load(true) }, "Reler o catálogo"), importPath, h("button", { onclick: () => importNow() }, "Importar")), status,
-    launchPolicy(), h("div", { class: "section" }, body), detail,
+    launchPolicy(), platform, h("div", { class: "section" }, body), detail,
     h("div", { class: "grid two section" },
       soonCard("Robôs em operação", "Cartões por implantação com estado, sinal de vida, posição, resultado do dia e só as ações válidas para o estado (MP-ROB-13).", "F8"),
       soonCard("Strategy Tester, bateria completa, presets e PLAY DEMO", "Backtest, replay e bateria completa (--deep) no Tester, criar preset e PLAY com as mesmas travas do MT5 Extração (MP-PAR-05). A bateria de segurança sobre o backtest gravado já está no detalhe do robô.", "F8/F9")));
@@ -237,5 +241,5 @@ export function render(main) {
   }
 
   api("/api/data/inventory").then((inv) => { inventory = inv.items || []; }).catch(() => {}).finally(() => load(false));
-  return () => { openRequest++; equityView?.dispose(); liveView?.dispose(); };
+  return () => { offPlatform(); openRequest++; equityView?.dispose(); liveView?.dispose(); };
 }
