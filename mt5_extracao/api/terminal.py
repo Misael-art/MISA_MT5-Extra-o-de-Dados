@@ -158,7 +158,11 @@ class TerminalGateway:
         self._status_cache = (now, result)
         return result
 
-    def _read_status(self) -> dict:
+    def status_for_directory(self, directory: str) -> dict:
+        """Leitura sem cache. A instalação precisa conferir antes de ler a conta."""
+        return self._read_status(directory)
+
+    def _read_status(self, directory=None) -> dict:
         checked = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
         info, problem = self._call("terminal_info")
         if problem == UNAVAILABLE:
@@ -168,6 +172,10 @@ class TerminalGateway:
         if info is None or getattr(info, "connected", None) is False:
             return {"state": DISCONNECTED, "checked_at": checked, "terminal": None, "account": None,
                     "message": "Terminal indisponível: a ponte responde, mas nenhum terminal está conectado a ela."}
+        if directory is not None:
+            from pathlib import PureWindowsPath
+            if PureWindowsPath(getattr(info, "path", "") or "") != PureWindowsPath(directory):
+                raise ValueError("O diretório do terminal diverge do cadastro.")
         account_raw, problem = self._call("account_info")
         account = None
         if account_raw is not None:

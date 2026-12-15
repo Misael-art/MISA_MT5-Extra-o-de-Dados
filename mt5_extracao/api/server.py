@@ -196,6 +196,18 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except (SQLAlchemyError, OSError):
             return JSONResponse({"error": "Não foi possível confirmar o cadastro."}, status_code=503)
 
+    @app.get("/api/instances/{uid}/probe")
+    def probe_instance(uid: str, revision: int = Query(..., ge=1)):
+        from sqlalchemy.exc import SQLAlchemyError
+        from .instance_probe import check
+        from .instances import Conflict
+        try:
+            return check(ctx, uid, revision)
+        except Conflict as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except (SQLAlchemyError, OSError):
+            return JSONResponse({"error": "Consulta temporariamente indisponível."}, status_code=503)
+
     @app.get("/api/account")
     def account():
         status = ctx.gateway.status()

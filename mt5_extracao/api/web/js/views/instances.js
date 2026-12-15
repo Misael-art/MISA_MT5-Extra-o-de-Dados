@@ -3,6 +3,7 @@ import { api, clear, confirmDialog, h, table } from "../core.js";
 
 export function instanceRegistry(container) {
   const text = value => h("span", { style: "display:block;white-space:normal;overflow-wrap:anywhere;max-width:15rem" }, value);
+  const short = value => h("span", {}, value);
   const rows = h("div"), found = h("div"), editor = h("div"), status = h("p", { role: "status" });
   let revision = 0;
   const scan = h("button", { onclick: discover }, "Procurar instalações");
@@ -11,6 +12,37 @@ export function instanceRegistry(container) {
   const toolbar = h("div", { class: "toolbar" }, scan, add, reload);
   clear(container, toolbar, status, rows, found, editor);
 
+  function verify(row) {
+    const fields = row.cells;
+    function reset() {
+      clear(fields.state, "Cadastrada");
+      for (const cell of [fields.account, fields.type, fields.mode]) clear(cell, "—");
+      clear(fields.bridge, row.bridge.port + " · sem leitura");
+    }
+    const result = h("div", { role: "status" });
+    const button = h("button", { type: "button", onclick: async () => {
+      if (button.disabled) return;
+      const request = revision;
+      button.disabled = true;
+      reset();
+      clear(result, "Verificando a ponte…");
+      try {
+        const data = await api(`/api/instances/${encodeURIComponent(row.id)}/probe?revision=${row.revision}`);
+        if (request !== revision || !button.isConnected) return;
+        if (!data.available) { clear(result, text(data.message)); return; }
+        if (data.id !== row.id || data.revision !== row.revision) throw new Error("Identidade da leitura divergente.");
+        clear(fields.state, "Consultada");
+        clear(fields.account, `${data.login} · ${data.server}`);
+        clear(fields.type, data.trade_mode);
+        clear(fields.mode, data.margin_mode);
+        clear(fields.bridge, row.bridge.port + " · verificada");
+        clear(result, text(`Leitura pontual em ${data.checked_at} UTC · ${data.currency} · ${data.company || "corretora indisponível"} · build ${data.build ?? "indisponível"}`));
+      } catch (e) { clear(result, text(e.message)); }
+      finally { button.disabled = false; }
+    } }, "Verificar conexão");
+    return h("div", {}, button, result);
+  }
+
   async function refresh() {
     const mine = ++revision;
     clear(editor);
@@ -18,19 +50,25 @@ export function instanceRegistry(container) {
     try {
       const data = await api("/api/instances");
       if (revision !== mine) return;
+      for (const row of data.instances) {
+        if (row.wine_prefix && row.revision) row.cells = {
+          state: short("Cadastrada"), account: text("—"), type: short("—"), mode: short("—"),
+          bridge: text(row.bridge.port + " · inativa")
+        };
+      }
       clear(rows, table([
         { label: "Instância", value: r => h("span", { style: "white-space:normal;overflow-wrap:anywhere" }, /^#[0-9a-f]{6}$/i.test(r.color)
           ? h("span", { style: `color:${r.color}`, "aria-hidden": "true" }, "● ") : null, r.name) },
-        { label: "Estado", value: r => text(({ cadastrada: "Cadastrada", conectado: "Conectado",
+        { label: "Estado", value: r => r.cells?.state || short(({ cadastrada: "Cadastrada", conectado: "Conectado",
           backend_ausente: "Indisponível", terminal_desconectado: "Desconectado" })[r.state] || r.state) },
-        { label: "Conta", value: r => r.login_text ? text(`${r.login_text} · ${r.server}`) : "—" },
-        { label: "Tipo", value: r => r.trade_mode || "—" }, { label: "Modo", value: r => r.margin_mode || "—" },
-        { label: "Ponte", value: r => r.bridge.port && (r.bridge.enabled || r.revision)
-          ? `${r.bridge.port}${r.bridge.enabled ? "" : " · inativa"}` : "não usada" },
+        { label: "Conta", value: r => r.cells?.account || (r.login_text ? text(`${r.login_text} · ${r.server}`) : "—") },
+        { label: "Tipo", value: r => r.cells?.type || r.trade_mode || "—" }, { label: "Modo", value: r => r.cells?.mode || r.margin_mode || "—" },
+        { label: "Ponte", value: r => r.cells?.bridge || (r.bridge.enabled ? String(r.bridge.port) : "não usada") },
         { label: "Terminal", value: r => r.terminal_path ? h("details", {},
           h("summary", {}, "Ver pasta"), text(r.terminal_path), r.wine_prefix ? text(r.wine_prefix) : null) : "—" },
         { label: "Cadastro", value: r => r.revision
-          ? h("button", { onclick: () => edit(r) }, text("Editar " + r.name)) : text("Configuração da sessão") }], data.instances),
+          ? h("div", {}, h("button", { onclick: () => edit(r) }, text("Editar " + r.name)),
+            r.wine_prefix ? verify(r) : text("Verificação nativa pendente")) : text("Configuração da sessão") }], data.instances),
         h("p", { class: "hint" }, data.instances[0].registry));
     } catch (e) { if (revision === mine) clear(rows, e.message); }
   }
