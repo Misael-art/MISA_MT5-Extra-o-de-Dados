@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**Tk · Encerramento.** A janela libera o agendamento da fila da interface e a animação de progresso quando é fechada durante uma atualização. O cancelamento não interfere com temporizadores de outras janelas.
+
 **F1 · Retomada do diário.** Quando falta um evento sem aviso no fluxo durável, a boleta bloqueia as ações e a janela reconecta usando o último recibo contínuo. A mensagem de reinício com lacuna declarada preserva o contrato do servidor.
 
 **F9 · Seleção da campanha.** Uma alteração nos campos descarta a prévia da tela. As gravações permanecem em Planos salvos. Uma comparação atrasada conserva o vínculo ao lote e não substitui o plano reaberto. A execução usa a assinatura vista na confirmação.
