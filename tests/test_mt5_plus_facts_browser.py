@@ -409,3 +409,33 @@ def test_configure_inactive_instance_in_browser_without_opening_terminal(chrome_
     assert ratio >= 4.5
     rows = registered(ctx.db)
     assert len(rows) == 1 and rows[0]["revision"] == 2 and rows[0]["login"] is None
+
+
+def test_probe_from_settings_is_scoped_and_loses_old_account_on_error(chrome_plus, tmp_path, monkeypatch):
+    from functools import partial
+
+    from mt5_extracao.api import instances
+    from tests.test_mt5_plus_instances import terminal, instance
+    from tests.test_mt5_plus_instance_probe import _source
+
+    page, ctx = chrome_plus
+    monkeypatch.setattr(instances.mt5_locator.paths, "is_windows", lambda: False)
+    instances.save(ctx, instance(terminal(tmp_path, "teste")))
+    ctx.instance_source = _source
+    page.route("configuracoes")
+    page.click("Conexão e instâncias")
+    page.click("Verificar conexão")
+    login = str(2**53 + 19200)
+    page.text(f"{login} · Servidor-{login}")
+    page.text("19200 · verificada")
+    page.text("BRL · Fake · build 5000")
+    assert page.js("""[...document.querySelectorAll('#main tr')].some(row =>
+        ['Consultada', 'DEMO', 'hedging'].every(value => row.innerText.includes(value)))""")
+    assert login not in page.js("document.getElementById('topbar').innerText")
+    page.js("""[...document.querySelectorAll('button')].find(
+        el => el.innerText === 'Verificar conexão').scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("leitura-pontual")
+    ctx.instance_source = partial(_source, change="account")
+    page.click("Verificar conexão")
+    page.text("Terminal, conta ou modo indisponível ou divergente")
+    assert login not in page.js("document.getElementById('main').innerText")

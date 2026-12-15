@@ -98,6 +98,7 @@ class ApiContext:
         self.started = time.time()
         self.log_dir = Path(log_dir) if log_dir else None
         self._cache = {}
+        self.instance_probes = threading.BoundedSemaphore(2)
         self._cache_lock = threading.Lock()
 
     # --- base -----------------------------------------------------------------------------------------
@@ -167,7 +168,7 @@ class ApiContext:
             "state": status["state"], "message": status["message"],
             "login": account.get("login"), "login_text": account.get("login_text"), "server": account.get("server"),
             "trade_mode": account.get("trade_mode"), "margin_mode": account.get("margin_mode"),
-            "registry": "Somente a instância principal fornece dados nesta versão. Os demais cadastros ficam inativos até a qualificação da conexão."}]
+            "registry": "Verificar conexão consulta uma ponte Wine já ativa e confere a instalação sem iniciar o terminal. A leitura é pontual. Apenas a principal alimenta as demais telas."}]
 
     # --- configurações -----------------------------------------------------------------------------------
 

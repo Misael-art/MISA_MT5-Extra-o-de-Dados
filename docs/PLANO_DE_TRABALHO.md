@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F3 · Conferência de instalação Wine.** Em Configurações, Conexão e instâncias, use Verificar conexão em uma instalação cadastrada. A consulta exige uma ponte local já ativa com porta e prefixo correspondentes. Um leitor isolado confere o caminho do terminal e compara duas leituras da identidade. A conta observada só vale para aquela consulta. O recarregamento não reaproveita a informação. Sem início, reinício, autenticação no terminal ou seleção automática de conta.
+
 **F3 · Cadastro de instalações.** Em Configurações, Conexão e instâncias, procure terminais ou indique a pasta local. Confirme nome, cor, caminho e, no Linux, prefixo e porta exclusivos. Editar conserva a identidade do cadastro. O caminho de outra instalação exige cadastro próprio. A busca usa o localizador do instalador e não abre terminais. A conexão e a coleta permanecem limitadas à instância principal. Corretora, versão, conta e modo das demais instâncias dependem de leitura autenticada.
 
 **F10 · Inspeção T8.8.** A tela Robôs mostra a política carregada pela sessão, as chaves ausentes e os limites inválidos. Não altera a configuração nem recebe confirmação. Uma sessão DEMO repetida com o mesmo identificador e duração só conta uma vez. Durações divergentes ou inválidas impedem usar o histórico como comprovação. A conta incorreta, a falta de autorização manual, o tempo insuficiente, o risco excessivo e a bateria sem aprovação persistem como bloqueios. A inspeção local não constitui prova em DEMO ou permissão para REAL.
