@@ -1693,13 +1693,17 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             ctx.events.add("robos", f"Importado(s) {len(result['robots'])} robô(s): " + ", ".join(r["name"] for r in result["robots"][:8]))
         return result
 
-    from mt5_extracao.robots.super_atr_signals import SuperAtrSignals
-    from mt5_extracao.timeframes import Timeframe
-
-    signal_monitor = SuperAtrSignals()
+    # Um monitor por aplicativo. Um leitor da simulação não precisa carregar o motor de indicadores.
+    signal_monitor = None
+    signal_lock = threading.Lock()
 
     @app.get("/api/robots/super-atr/signals")
     def super_atr_live(symbol: str = Query(..., min_length=1, max_length=64), timeframe: str = Query("M15", max_length=3)):
+        nonlocal signal_monitor
+        with signal_lock:
+            if signal_monitor is None:
+                from mt5_extracao.robots.super_atr_signals import SuperAtrSignals
+                signal_monitor = SuperAtrSignals()
         try:
             return signal_monitor.poll(
                 symbol, timeframe, ctx.gateway.account_identity,

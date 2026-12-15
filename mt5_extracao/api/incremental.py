@@ -6,11 +6,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
-import pandas as pd
-
-from mt5_extracao import resample, services
-from mt5_extracao.analytics import datasets
-from mt5_extracao.indicator_calculator import IndicatorCalculator
+from mt5_extracao import services
 from mt5_extracao.timeframes import Timeframe
 
 from .studies import StudyError
@@ -66,6 +62,7 @@ class _History:
         return self.problem
 
     def get_historical_data(self, symbol, timeframe, *, start_dt, end_dt, bars):
+        import pandas as pd
         if self.gateway.account_identity() != self.account:
             self.problem = "O terminal desconectou ou mudou de conta ou servidor durante a extração."
             return None
@@ -152,6 +149,8 @@ class IncrementalJobs:
             return job.copy()
 
     def submit(self, ctx, symbols, tf, period=None):
+        from mt5_extracao import resample
+        from mt5_extracao.analytics import datasets
         with self._lock:
             if self._extractor is not None:
                 raise StudyError("extracao_em_andamento", "Já existe uma extração do MT5 em andamento.", 409)
@@ -224,6 +223,7 @@ class IncrementalJobs:
         self._extractor = None
 
     def _start_series(self, ctx, db, job, series, tf, period_start, results, item):
+        from mt5_extracao.indicator_calculator import IndicatorCalculator
         extractor = services.create_extractor(ctx.config, item.history, db, IndicatorCalculator())
         extractor.external_source = None
         self._extractor = extractor

@@ -210,11 +210,12 @@ def _streaks(pnl):
 
 
 def _metrics(closed) -> dict:
-    from mt5_extracao.trade_analytics import stats
+    from mt5_extracao.trade_analytics import METRIC_VERSION, MIN_TRADES
     pnl = [o["net"] for o in closed]
     if not pnl:
-        base = {"n": 0, "win_rate_decided": None, "metric_version": stats.METRIC_VERSION}
+        base = {"n": 0, "win_rate_decided": None, "metric_version": METRIC_VERSION}
     else:
+        from mt5_extracao.trade_analytics import stats
         base = stats.metrics(pnl)
         base.pop("max_drawdown_pct", None)     # exige capital declarado (§14.2); não há capital aqui
     cumulative, peak, drawdown = 0.0, 0.0, 0.0
@@ -228,7 +229,7 @@ def _metrics(closed) -> dict:
                  "swap": sum(o["swap"] for o in closed), "drawdown_trade_money": drawdown,
                  "wins": sum(1 for v in pnl if v > 0), "losses": sum(1 for v in pnl if v < 0),
                  "zeros": sum(1 for v in pnl if v == 0), "streaks": _streaks(pnl),
-                 "small_sample": len(pnl) < stats.MIN_TRADES, "min_trades": stats.MIN_TRADES})
+                 "small_sample": len(pnl) < MIN_TRADES, "min_trades": MIN_TRADES})
     return base
 
 
