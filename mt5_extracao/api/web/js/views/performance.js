@@ -309,7 +309,7 @@ function accountTab(root, { store }) {
 
   async function load() {
     const mine = ++seq;
-    const params = new URLSearchParams({ days: store.period });
+    const params = new URLSearchParams({ days: store.period, chart_points: 4000 });
     if (account) { const [login, server] = JSON.parse(account); params.set("login", login); params.set("server", server); }
     if (origin) params.set("origin", origin);
     if (magics.values().length) params.set("magic", magics.values().join(","));
@@ -367,6 +367,7 @@ function accountTab(root, { store }) {
     const dailyFrame = resultChartFrame(dailyBox, [primaryDaily]);
     charts.push(curveFrame.dispose, dailyFrame.dispose);
     const curveCard = card("Resultado acumulado por operação fechada", curveFrame.element,
+      data.chart_reduced && h("p", { class: "hint" }, `Gráfico reduzido a até ${fmt.int(data.chart_points)} pontos por curva. Último valor por segundo e extremos por intervalo. Métricas e CSV usam o recorte integral.`),
       h("p", { class: "hint" }, curveMode === "por robô" ? "Uma curva por magic; somadas em cada saída reproduzem a consolidada." : "Todas as origens do recorte juntas."));
     const dailyCard = card("Resultado diário", dailyFrame.element, distribution(s));
     function markPrimary(key, scroll = false) {

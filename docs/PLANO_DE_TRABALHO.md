@@ -1,5 +1,13 @@
 # Plano de trabalho detalhado
 
+**F4 · Curvas de Performance.** O Plus pede até 4.000 pontos por
+curva para desenhar. Nas séries maiores usa a última saída de cada
+segundo, preserva início e fim, mínimos e máximos por intervalo na
+ordem em que ocorreram. A tela identifica a redução. A API sem esse
+parâmetro mantém a série integral. Calendário, ranking, métricas, CSV
+e assinatura das operações usam toda a seleção antes do corte visual.
+A consulta ainda lê e projeta os fatos. Medir o refiltro P6 à parte.
+
 **F0 · Proteção posterior de SIM.** Em Operar, depois de executar ou
 cancelar todo o saldo pendente, aplique stop e alvo ao volume aberto.
 A última cotação e a entrada devem ficar entre os níveis. Uma saída
