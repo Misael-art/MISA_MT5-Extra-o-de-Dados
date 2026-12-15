@@ -343,3 +343,12 @@ tr:has(.angular-event-row-actions [aria-current="true"]) { background: var(--sel
 :root[data-theme="dark"] .angular-direction--1 { color: #fb7185; }
 .revision-reason { display: grid; gap: 6px; margin: 8px 0; }
 .revision-reason textarea { width: min(32rem, 100%); box-sizing: border-box; }
+
+dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
+.commands .toolbar, .commands [role="option"] { display: flex; justify-content: space-between; gap: .75rem; }
+.commands input { width: 100%; margin-block: .75rem; }
+.commands [role="listbox"] { overflow: auto; max-height: 48vh; }
+.commands [role="option"] { padding: .55rem .75rem; cursor: pointer; border: 2px solid transparent; }
+.commands [role="option"]:hover, .commands [aria-selected="true"] { border-color: var(--accent); }
+.commands [aria-selected="true"] { font-weight: 700; }
+.commands [role="status"] { display: block; margin-top: .75rem; }
