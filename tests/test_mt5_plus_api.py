@@ -1467,3 +1467,41 @@ def test_sync_from_explicit_selection_requires_same_terminal_before_any_read(mak
     assert client.post(path, json=payload).json()["ok"]
     assert len(calls) == fake.order_reads == 1
     assert [a["login_text"] for a in _stored(client)] == [str(fake.login)]
+
+
+def test_performance_csv_all_filtered_rows_and_stale_snapshot(make_client):
+    import csv
+    import io
+    from mt5_extracao.collector import account_facts
+    from tests.test_mt5_plus_account_facts import _qa_pair
+
+    client, guard = make_client()
+    path = "/api/performance/operations.csv"
+    assert client.get(path).status_code == 403
+    authed(client, guard)
+    engine = client.app.app.state.ctx.db.engine
+    first = 2**53 + 1
+    params = {"login": first, "server": "QA|A", "magic": "7", "days": 0}
+    rows = [dict(row, ticket=first + 2*i + j, position_id=first+i,
+                 magic=7 if i < 501 else 8, time=row["time"]+i*180)
+            for i in range(502) for j, row in enumerate(_qa_pair())]
+    for server in ("QA|A", "QA|B"):
+        account_facts.ingest(engine, first, server, rows, source="QA")
+    snapshot = client.get("/api/performance", params=params).json()
+    assert snapshot["operations_total"] == 501 and len(snapshot["operations"]) == 500
+    assert client.get(path, params=params).status_code == 422
+    request = {**params, "digest": snapshot["operations_digest"]}
+    response = client.get(path, params=request)
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/csv")
+    records = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")), delimiter=";"))
+    assert [r["Posição"] for r in records] == [str(first+i) for i in reversed(range(501))]
+    assert records[-1]["Deals"] == f"{first}, {first+1}"
+    assert sum(float(r["Líquido"]) for r in records) == snapshot["summary"]["net"] == 4008
+    assert client.get(path, params={**request, "server": "QA|B"}).status_code == 409
+    assert client.get(path, params={**request, "magic": "8"}).status_code == 409
+    account_facts.ingest(engine, first, "QA|A", [dict(rows[1], commission=-3)], source="QA")
+    assert client.get(path, params=request).status_code == 409
+    updated = client.get("/api/performance", params=params).json()
+    export = client.get(path, params={**request, "digest": updated["operations_digest"]})
+    changed = list(csv.DictReader(io.StringIO(export.content.decode("utf-8-sig")), delimiter=";"))
+    assert changed[-1]["Estado"] == "incompleta" and changed[-1]["Líquido"] == ""

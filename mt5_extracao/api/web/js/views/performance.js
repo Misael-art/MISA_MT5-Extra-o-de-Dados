@@ -526,10 +526,37 @@ function accountTab(root, { store }) {
       { label: "Obs.", wrap: true, value: (r) => [r.reversal ? `reversão (${r.legs} pernas)` : "", ...r.reasons.map((x) => x.message)].filter(Boolean).join("; ") },
     ];
     const shown = data.operations.length < data.operations_total ? `${data.operations.length} mais recentes de ${data.operations_total}` : `${data.operations.length}`;
+    const notice = h("span", { role: "status", class: "hint" });
+    const snapshot = seq;
+    const download = h("button", { onclick: async () => {
+      if (snapshot !== seq) return;
+      const f = data.filters;
+      const params = new URLSearchParams({ login: data.account.login_text ?? data.account.login,
+        server: data.account.server, days: f.days, origin: f.origin || "", digest: data.operations_digest,
+        magic: (f.magic_text ?? f.magic).join(","), symbol: f.symbol.join(",") });
+      download.disabled = true;
+      clear(notice, "Conferindo o resultado…");
+      try {
+        const response = await fetch(`/api/performance/operations.csv?${params}`, { credentials: "same-origin", cache: "no-store" });
+        if (!response.ok) throw new Error((await response.json()).error || "Falha ao conferir a exportação.");
+        if (!response.headers.get("Content-Type")?.startsWith("text/csv")) throw new Error("Arquivo CSV indisponível.");
+        const blob = await response.blob();
+        if (!download.isConnected || snapshot !== seq) return;
+        const url = URL.createObjectURL(blob);
+        const link = h("a", { href: url, download: "mt5plus-operacoes.csv" });
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+        clear(notice, `CSV gerado com ${data.operations_total} operações.`);
+      } catch (error) {
+        if (snapshot === seq) clear(notice, errorBox(error));
+      } finally { download.disabled = false; }
+    } }, "Exportar CSV");
     return h("section", { class: "card section" }, h("h2", {}, "Operações", h("span", { class: "right" }, h("span", { class: "muted" }, shown),
-      h("button", { onclick: () => downloadCsv("mt5plus-operacoes.csv", columns, data.operations) }, "Exportar CSV"))),
+      download)), notice,
       table(columns, data.operations, { maxHeight: "520px" }),
-      h("p", { class: "hint" }, "Duração da entrada à última saída, em segundos no CSV. Motivo de saída e MFE/MAE da conta dependem das amostras do coletor (F3/F4)."));
+      h("p", { class: "hint" }, "O CSV inclui todas as operações do filtro, com duração em segundos. Motivo de saída e MFE/MAE da conta dependem das amostras do coletor (F3/F4)."));
   }
 
   clear(body, h("p", { class: "muted" }, "Carregando…"));

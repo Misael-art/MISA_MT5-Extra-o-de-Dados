@@ -18,7 +18,7 @@ from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from mt5_extracao.api import session as session_mod
@@ -399,6 +399,26 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return _browser_ids(performance_view.performance(ctx.config, facts, days, magic, symbol, origin))
         except studies_mod.StudyError as error:
             return _study_error(error)
+
+    @app.get("/api/performance/operations.csv")
+    def performance_csv(login: int, server: str = Query(..., min_length=1, max_length=128),
+                        digest: str = Query(..., pattern="^[0-9a-f]{64}$"),
+                        days: int = Query(0, ge=0, le=36500), magic: str = Query("", max_length=400),
+                        symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20)):
+        from . import performance_view
+        facts = _facts_for(ctx, login, server)
+        if "error" in facts:
+            return JSONResponse({"error": facts["error"]}, status_code=409)
+        try:
+            data = performance_view.performance(ctx.config, facts, days, magic, symbol, origin, export=True)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        if data["operations_digest"] != digest:
+            return JSONResponse({"error": "O resultado mudou. Atualize Performance e confira antes de exportar."},
+                                status_code=409)
+        return StreamingResponse(performance_view.operations_csv(data["operations"]), media_type="text/csv",
+                                 headers={"Content-Disposition": 'attachment; filename="mt5plus-operacoes.csv"',
+                                          "Cache-Control": "no-store"})
 
     @app.get("/api/operate/history")
     def operate_history(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128)):

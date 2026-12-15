@@ -4,6 +4,11 @@ Os números são os de ``collector.projection`` (operações por ``position_id``
 ``METRIC_VERSION``); esta camada só lê os filtros da tela e acrescenta o resultado do dia do servidor (o mesmo relógio
 de Operar, ``[APP] broker_utc_offset``). A tela não recalcula nada (INV-9). Nada aqui envia, altera ou cancela ordens.
 """
+import csv
+import datetime as dt
+import hashlib
+import io
+import json
 import time
 
 from .studies import StudyError
@@ -20,7 +25,7 @@ def _texts(raw: str) -> set:
 
 
 def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str = "", origin: str = "",
-                now=None) -> dict:
+                now=None, *, export=False) -> dict:
     from mt5_extracao.collector import projection
     from .operate_view import server_day_start
     ops = projection.operations(facts["deals"])
@@ -35,7 +40,14 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
     day = next((d for d in data["daily"] if d["date"] == today), None)
     ranking = data["ranking"]
     data["operations_total"] = len(data["operations"])
-    data["operations"] = data["operations"][:MAX_OPERATIONS]
+    # O corte inclui a conta e as linhas anteriores à redução visual, inclusive pendências.
+    digest = hashlib.sha256(json.dumps([facts["account"], days, sorted(magics or ()),
+                                       sorted(symbols or ()), origin], sort_keys=True).encode())
+    for row in data["operations"]:
+        digest.update(json.dumps(row, sort_keys=True, separators=(",", ":")).encode())
+    data["operations_digest"] = digest.hexdigest()
+    if not export:
+        data["operations"] = data["operations"][:MAX_OPERATIONS]
     data.update({
         "account": facts["account"], "deals": len(facts["deals"]),
         "cash_flows": projection.cash_flows(facts["deals"])[-50:],
@@ -52,3 +64,36 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
     if facts.get("revisions") is not None:
         data["fact_revisions"] = facts["revisions"]
     return data
+
+
+def operations_csv(rows):
+    """Entrega em blocos sem materializar uma segunda cópia da tabela."""
+    def stamp(epoch):
+        if not epoch:
+            return "—"
+        return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%d/%m/%Y %H:%M:%S")
+
+    def cell(value):
+        if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + value
+        return value
+
+    out = io.StringIO()
+    out.write(chr(0xfeff))
+    writer = csv.writer(out, delimiter=";")
+    writer.writerow(("Posição", "Ativo", "Lado", "Magic", "Volume", "Entrada (servidor)", "Saída (servidor)",
+                     "Duração", "Bruto", "Custos", "Líquido", "Deals", "Estado", "Obs."))
+    for row in rows:
+        notes = [reason["message"] for reason in row["reasons"]]
+        if row["reversal"]:
+            notes.insert(0, f"reversão ({row['legs']} pernas)")
+        writer.writerow((row["position_id"], cell(row["symbol"]), row["side"], row["magic"], row["volume"],
+                         stamp(row["entry_time"]), stamp(row["exit_time"]) if row["exit_time"] else "aberta",
+                         row["duration_s"], row["gross"], row["costs"], row["net"], ", ".join(map(str, row["deals"])),
+                         row["status"] + (" (saída parcial)" if row["partial"] else ""), cell("; ".join(notes))))
+        if out.tell() >= 65536:
+            yield out.getvalue()
+            out.seek(0)
+            out.truncate()
+    if out.tell():
+        yield out.getvalue()
