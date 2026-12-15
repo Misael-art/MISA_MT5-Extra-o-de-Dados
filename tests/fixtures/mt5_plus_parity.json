@@ -8207,7 +8207,7 @@
    "service": "navegação da casca",
    "route": "—",
    "mt5_plus_now": "Barra lateral › Configurações (⚑)",
-   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de a81b093 (publicada sem diferença como release plus-a81b0938a91e), rodando do snapshot de revisão para que logs/ e exports/ fossem pastas isoladas (nunca as do usuário); configuração e base SQLite sintéticas privadas (QAWIN/QAWDO/QAPETR M5 de outubro, QAWDO favorito, [RESOURCES] obsolete_days/logs_keep_days/exports_keep_days = 30), terminal ausente, Brave headless, sem erros no console. A barra lateral abre Configurações com as abas Aparência, Conexão, Recursos, Configuração, Diagnóstico e Sobre.",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de a81b093 (publicada sem diferença como release plus-a81b0938a91e), rodando do snapshot de revisão para que logs/ e exports/ fossem pastas isoladas (nunca as do usuário); configuração e base SQLite sintéticas privadas (QAWIN/QAWDO/QAPETR M5 de outubro, QAWDO favorito, [RESOURCES] obsolete_days/logs_keep_days/exports_keep_days = 30), terminal ausente, Brave headless, sem erros no console. A barra lateral abre Configurações com as abas Aparência, Conexão, Recursos, Configuração, Diagnóstico e Sobre. Teste de acesso e navegação em test_settings_theme_survives_navigation_and_shutdown_never_claims_success_without_owner.",
    "notes": ""
   },
   {
@@ -8239,7 +8239,7 @@
    "service": "create_app(shutdown=…) → uvicorn should_exit",
    "route": "POST /api/shutdown (428 → confirmação)",
    "mt5_plus_now": "Configurações › Sobre e sessão › Encerrar o MT5 Plus",
-   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): Encerrar → diálogo de confirmação → Confirmar; processo da API saiu e o arquivo de sessão foi removido (duas releases).",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): Encerrar → diálogo de confirmação → Confirmar; processo da API saiu e o arquivo de sessão foi removido (duas releases). Ver test_browser_shutdown_reports_only_the_request_after_confirmation e test_shutdown_requires_a_session_owner_and_only_schedules_once usam callback isolado e distinguem solicitação e término efetivo.",
    "notes": "Encerra só a API do MT5 Plus; MT5 e robôs não são afetados."
   },
   {
@@ -8255,7 +8255,7 @@
    "service": "ApiContext.inventory → DatabaseManager.data_inventory",
    "route": "GET /api/data/inventory?fresh=true",
    "mt5_plus_now": "Dados › Atualizar lista",
-   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): mesma evidência de Atualizar lista (mesmo callback refresh_inventory no Tk).",
+   "e2e": "QA E2E 2026-12-08 pelo run.sh --plus (release plus-fd141b3863d8, configuração e base sintéticas): mesma evidência de Atualizar lista (mesmo callback refresh_inventory no Tk). Ver test_data_preserves_filter_and_fresh_rows_after_delayed_first_reply confere a atualização da lista na aba Dados.",
    "notes": "Sem atalho F5 dedicado; colunas de volume e de robôs aparecem desde a Minha base (b8900e3)."
   },
   {
@@ -8383,7 +8383,7 @@
    "service": "app.js applyTheme (tokens de ui/visual_tokens.py)",
    "route": "GET /api/tokens",
    "mt5_plus_now": "Configurações › Aparência › Tema (Do sistema, Claro, Escuro)",
-   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de a81b093 (publicada sem diferença como release plus-a81b0938a91e), rodando do snapshot de revisão para que logs/ e exports/ fossem pastas isoladas (nunca as do usuário); configuração e base SQLite sintéticas privadas (QAWIN/QAWDO/QAPETR M5 de outubro, QAWDO favorito, [RESOURCES] obsolete_days/logs_keep_days/exports_keep_days = 30), terminal ausente, Brave headless, sem erros no console. Escuro aplicou --surface #18222E e Claro #FFFFFF; a escolha fica guardada na janela.",
+   "e2e": "QA E2E 2026-12-09 pelo run.sh --plus na árvore de a81b093 (publicada sem diferença como release plus-a81b0938a91e), rodando do snapshot de revisão para que logs/ e exports/ fossem pastas isoladas (nunca as do usuário); configuração e base SQLite sintéticas privadas (QAWIN/QAWDO/QAPETR M5 de outubro, QAWDO favorito, [RESOURCES] obsolete_days/logs_keep_days/exports_keep_days = 30), terminal ausente, Brave headless, sem erros no console. Escuro aplicou --surface #18222E e Claro #FFFFFF; a escolha fica guardada na janela. Troca clara e escura e retenção após recarga em test_settings_theme_survives_navigation_and_shutdown_never_claims_success_without_owner.",
    "notes": ""
   },
   {

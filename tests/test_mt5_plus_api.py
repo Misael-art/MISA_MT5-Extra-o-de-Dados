@@ -1803,3 +1803,39 @@ def test_simulated_expert_requires_live_receipt_before_reserving(make_client, mo
     assert post(3, "heartbeat", **receipt).json()["deployment_status"][uid] == "ATIVO"
     assert post(4, "reserve", intent_id=str(uuid4()), volume=2).status_code == 400
     assert post(4, "reserve", intent_id=str(uuid4())).json()["reserved"] == 12
+
+
+@pytest.mark.parametrize("value", [1, "false", "true", ["sim"], {"sim": True}, False, None])
+def test_shutdown_accepts_only_explicit_boolean_confirmation(make_client, value):
+    client = authed(*make_client())
+    reply = client.post("/api/shutdown", json={"confirm": value})
+    assert reply.status_code == 428 and reply.json()["confirm"] == "shutdown"
+
+
+def test_shutdown_requires_a_session_owner_and_only_schedules_once(make_client):
+    client, guard = make_client()
+    authed(client, guard)
+    url = "/api/shutdown"
+    assert client.post(url, json=["confirm"]).status_code == 428
+    assert client.post(url, json={"confirm": True}).status_code == 503
+    import threading
+    called = threading.Event()
+    requests = []
+
+    def stop_own_session():
+        requests.append(True)
+        called.set()
+
+    context = client.app.app.state.ctx
+    app = session_mod.GuardMiddleware(create_app(context, guard, shutdown=stop_own_session),
+                                       guard, session_mod.content_security_policy(guard.origins()))
+    with TestClient(app, base_url=BASE) as owner:
+        authed(owner, guard)
+        assert owner.post(url, json={}).status_code == 428
+        assert not requests
+        for _ in range(2):
+            response = owner.post(url, json={"confirm": True})
+            assert response.status_code == 202
+            assert response.json() == {"ok": True, "state": "encerramento_solicitado"}
+        assert called.wait(2)
+        assert requests == [True]

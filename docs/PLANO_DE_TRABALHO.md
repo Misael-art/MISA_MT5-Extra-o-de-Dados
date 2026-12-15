@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F1 · Encerramento da sessão do Plus.** Em Configurações, conferir o alcance do pedido, cancelar e confirmar em uma sessão de ensaio. A tela distingue pedido aceito e ausência de controle. A matriz referencia os testes de encerramento, aparência e atualização da lista.
+
 **F0 · Recuperação de Experts em simulação.** [Diretrizes e critérios por fase](ROADMAP.md).
 O operador pode avaliar o roteiro, iniciar com reserva, solicitar pausas em lote, escolher como parar com saldo aberto
 e reproduzir a perda de posse. A conferência depende do inventário de cada implantação e da revisão dos parâmetros.

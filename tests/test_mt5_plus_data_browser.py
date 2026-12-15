@@ -112,3 +112,68 @@ def test_incremental_four_series_then_study(chrome_plus):
     page.text("Analisar · estudo persistido")
     wait_for("origem GBPUSD H1", lambda: page.js(
         """document.querySelector('select[aria-label="Série gravada"]')?.value === "GBPUSD|H1" """))
+
+
+def test_settings_theme_survives_navigation_and_shutdown_never_claims_success_without_owner(chrome_plus):
+    page, _ = chrome_plus
+    page.route("configuracoes")
+    page.text("Aparência")
+    for value, expected in [("claro", "light"), ("escuro", "dark")]:
+        assert page.js("""(() => {
+          const select = document.querySelector('select[aria-label="Tema"]');
+          if (!select) return false;
+          select.value = "%s";
+          select.dispatchEvent(new Event("change", {bubbles: true}));
+          return document.documentElement.dataset.theme === "%s";
+        })()""" % (value, expected))
+    page.route("dados")
+    page.text("Atualizar lista")
+    page.call("Page.reload")
+    page.text("Atualizar lista")
+    assert page.js("document.documentElement.dataset.theme") == "dark"
+    page.route("configuracoes")
+    page.click("Sobre e sessão")
+    page.click("Encerrar o MT5 Plus")
+    page.text("MT5 e os robôs não são afetados")
+    page.click("Cancelar")
+    wait_for("cancelamento", lambda: page.js("!document.querySelector('dialog')"))
+    assert not page.js("document.body.innerText.includes('MT5 Plus encerrado')")
+    page.click("Encerrar o MT5 Plus")
+    page.click("Confirmar")
+    page.text("Não há controle de encerramento para esta sessão")
+    assert not page.js("document.body.innerText.includes('MT5 Plus encerrado')")
+    page.route("operar")
+    page.click("Boleta de simulação")
+    page.text("Sem intenções")
+
+
+@pytest.fixture
+def owner_window(monkeypatch, request):
+    import threading
+    from tests import test_mt5_plus_simulation_browser as browser
+    build = browser.create_app
+    called = threading.Event()
+
+    def with_owner(ctx, guard):
+        return build(ctx, guard, shutdown=called.set)
+
+    monkeypatch.setattr(browser, "create_app", with_owner)
+    page, _ = request.getfixturevalue("chrome_plus")
+    return page, called
+
+
+def test_browser_shutdown_reports_only_the_request_after_confirmation(owner_window):
+    page, called = owner_window
+    page.route("configuracoes")
+    page.click("Sobre e sessão")
+    page.click("Encerrar o MT5 Plus")
+    page.click("Cancelar")
+    wait_for("fechar confirmação", lambda: page.js("!document.querySelector('dialog')"))
+    assert not called.is_set()
+    page.click("Encerrar o MT5 Plus")
+    page.click("Confirmar")
+    page.text("Encerramento solicitado")
+    assert called.wait(2)
+    assert page.js("""[...document.querySelectorAll("button")].some(b =>
+        b.innerText === "Encerrar o MT5 Plus" && b.disabled)""")
+    assert not page.js("document.body.innerText.includes('MT5 Plus encerrado')")
