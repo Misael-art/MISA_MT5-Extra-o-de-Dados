@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F1 · Rolagem e detalhe em Robôs.** Conferir botões, rótulos e foco após cada mudança de geometria e tema em 96 e 144 dpi. A região rolável só é reconfigurada quando muda de tamanho. O job Windows segue como aceite separado.
+
 **F0 · Capacidade de implantação em SIM.** A instância de ensaio tem dez vagas compartilhadas. Pausa, perda de sinal e solicitações de parada sem recibo continuam ocupando vaga. Conferir o indicador em Operar. O consumo de 1, 5 e 10 Experts nativos e o limite de sessões portáteis exigem qualificação própria.
 
 **F0 · Bloqueio com o Plus fechado.** No ensaio de recuperação, a página é descarregada e a API encerra antes de o serviço de teste registrar o bloqueio em SIM. Conferir na nova sessão a pendência manual e a posição do Expert, cancelar o saldo, encerrar a posição e confirmar a parada. O comando independente no terminal exige qualificação própria.

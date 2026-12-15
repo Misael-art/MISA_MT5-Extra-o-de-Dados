@@ -160,8 +160,12 @@ class RobotsPanel:
             return
         needs_scroll = self._body_stacked and content_height > canvas_height + 4
         height = max(canvas_height, content_height) if needs_scroll else canvas_height
-        self.body_canvas.itemconfigure(self._body_window, width=canvas_width, height=height)
-        self.body_canvas.configure(scrollregion=(0, 0, canvas_width, height))
+        # A rolagem também emite Configure. Só refaça a janela se as dimensões mudaram.
+        size = tuple(int(float(self.body_canvas.itemcget(self._body_window, key))) for key in ("width", "height"))
+        if size != (canvas_width, height):
+            self.body_canvas.itemconfigure(self._body_window, width=canvas_width, height=height)
+        if str(self.body_canvas.cget("scrollregion")) != f"0 0 {canvas_width} {height}":
+            self.body_canvas.configure(scrollregion=(0, 0, canvas_width, height))
         if needs_scroll:
             if not self.body_scrollbar.winfo_manager():
                 self.body_scrollbar.pack(side=tk.RIGHT, fill=tk.Y, before=self.body_canvas)

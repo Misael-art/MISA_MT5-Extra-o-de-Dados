@@ -40,15 +40,15 @@ def _reach_label(ui, detail, label):
     while True:
         content = detail.tests_viewport.content
         inner.yview_moveto(label.winfo_y() / max(1, content.winfo_height()))
-        ui.pump(.02)
         body = ui.robots_panel.body
         # Primeiro revela o próprio viewport. O rótulo pode estar desmapeado
         # pelo Canvas; sua posição global não serve de entrada para a rolagem.
         outer.yview_moveto(_layout_y(inner, body) / max(1, body.winfo_height()))
-        ui.pump(.05)
         page = ui.robots_panel.page_viewport
         page.canvas.yview_moveto(_layout_y(outer, page.content) / max(1, page.content.winfo_height()))
-        ui.pump(.05)
+        # As três coordenadas são locais. Processe a rolagem em conjunto e espere
+        # a interseção real, inclusive se o Tk precisar de outra rodada de eventos.
+        ui.root.update()
         mapped = label.winfo_ismapped() and label.winfo_viewable()
         top = bottom = None
         if mapped:
@@ -79,7 +79,7 @@ def _reach_label(ui, detail, label):
 
 
 @pytest.mark.parametrize("scaling", [96 / 72, 144 / 72])
-def test_backtest_context_wraps_inside_actual_viewport_and_remains_scrollable(ui, scaling, request):
+def test_backtest_context_wraps_inside_actual_viewport_and_remains_scrollable(ui, scaling, request, monkeypatch):
     previous_scaling = float(ui.root.tk.call("tk", "scaling"))
     request.addfinalizer(lambda: ui.root.tk.call("tk", "scaling", previous_scaling))
     _set_ui_scaling(ui, scaling)
@@ -124,6 +124,18 @@ def test_backtest_context_wraps_inside_actual_viewport_and_remains_scrollable(ui
     canvas.focus_force()
     for _ in range(12):
         canvas.event_generate("<Next>")
-        ui.pump(.02)
+        ui.root.update()
     assert canvas.yview()[1] >= .999
     assert detail.shown_run is run and run == original
+    # Repetir a notificação das dimensões atuais não deve remontar a grade ou a janela.
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    view = ui.robots_panel
+    cell = detail.run_control_cells[0]
+    monkeypatch.setattr(view.body_canvas, "itemconfigure", Mock(wraps=view.body_canvas.itemconfigure))
+    monkeypatch.setattr(cell, "grid", Mock(wraps=cell.grid))
+    for _ in range(3):
+        view._sync_body_viewport()
+        detail._layout_run_controls(SimpleNamespace(width=detail.run_controls.winfo_width()))
+    view.body_canvas.itemconfigure.assert_not_called()
+    cell.grid.assert_not_called()
