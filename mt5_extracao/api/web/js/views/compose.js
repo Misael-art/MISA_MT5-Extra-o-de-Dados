@@ -8,7 +8,7 @@ const GROUPS = [["orientation", "Orientação"], ["protection", "Proteção"], [
   ["conditional_policy", "Política condicional (temporal)"], ["filters", "Filtros (sessão, cooldown)"]];
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
-export function renderCompose(container) {
+export function renderCompose(container, inventoryRequest) {
   const robotSel = h("select", { "aria-label": "Expert", style: "min-width:260px" }, h("option", { value: "" }, "Carregando catálogo…"));
   const seriesSel = h("select", { "aria-label": "Ativo / TF do preset", style: "min-width:220px" }, h("option", { value: "" }, "Carregando inventário…"));
   const openButton = h("button", { class: "primary", onclick: () => openPresets() }, "Abrir presets");
@@ -235,7 +235,7 @@ export function renderCompose(container) {
   [start, end, deposit].forEach((el) => el.addEventListener("change", updatePackageLink));
   robotSel.addEventListener("change", renderEligibility);
 
-  Promise.all([api("/api/presets/robots"), api("/api/data/inventory")]).then(([cat, inv]) => {
+  Promise.all([api("/api/presets/robots"), inventoryRequest]).then(([cat, inv]) => {
     if (!alive) return;
     robots = cat.items || [];
     clear(robotSel, robots.length ? robots.map((r) => h("option", { value: r.key }, `${r.name} (${r.key})${r.eligible ? "" : " · fora do perfil"}`))

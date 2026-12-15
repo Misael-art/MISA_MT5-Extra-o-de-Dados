@@ -115,7 +115,7 @@ def _stop_worker(worker):
 
 
 @pytest.fixture
-def chrome_plus(tmp_path):
+def chrome_plus(tmp_path, request):
     browsers = ("google-chrome-stable", "google-chrome", "chromium", "brave")
     executable = os.environ.get("MT5_PLUS_TEST_BROWSER") or next(
         (path for name in browsers if (path := shutil.which(name))), None)
@@ -124,6 +124,9 @@ def chrome_plus(tmp_path):
     config = tmp_path / "config.ini"
     config.write_text(f"[DATABASE]\ntype = sqlite\npath = {tmp_path / 'base.db'}\n[BRIDGE]\nenabled = false\n",
                       encoding="utf-8")
+    if getattr(request, "param", None) == "serie_sintetica_utc":
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write("[APP]\nbroker_utc_offset = 0\n")
     ctx = ApiContext(str(config), gateway=TerminalGateway(str(config), provider=lambda: None), log_dir=tmp_path)
     with ExitStack() as stack:
         sock = stack.enter_context(socket.socket())

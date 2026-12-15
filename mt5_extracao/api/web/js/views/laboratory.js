@@ -62,11 +62,12 @@ export function render(main) {
   [family, stage].forEach((el) => el.addEventListener("change", draw));
   search.addEventListener("input", draw);
   clear(body, h("p", { class: "muted" }, "Carregando manifesto…"));
-  const stopStudy = renderStudy(studyBox);
-  const stopCompose = renderCompose(composeBox);
+  const inventoryRequest = api("/api/data/inventory?fresh=true");
+  const stopStudy = renderStudy(studyBox, inventoryRequest);
+  const stopCompose = renderCompose(composeBox, inventoryRequest);
   const stopValidate = renderValidate(validateBox);
-  const stopExperiments = renderExperiments(experimentsBox);
-  const stopCampaigns = renderCampaigns(campaignsBox);
+  const stopExperiments = renderExperiments(experimentsBox, inventoryRequest);
+  const stopCampaigns = renderCampaigns(campaignsBox, inventoryRequest);
   const stopMatrix = renderResultsMatrix(matrixBox);
   const stopPatterns = renderPatterns(patternsBox);
   const stopFeatures = renderFeatures(featuresBox);

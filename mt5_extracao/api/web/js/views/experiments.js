@@ -18,7 +18,7 @@ const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
 const select = (label, entries, value) => h("select", { "aria-label": label }, entries.map(([k, v]) => h("option", { value: k, selected: k === value }, v)));
 
-export function renderExperiments(container) {
+export function renderExperiments(container, inventoryRequest) {
   const status = h("p", { class: "hint muted", role: "status" });
   const listBox = h("div");
   const detailBox = h("div");
@@ -220,7 +220,7 @@ export function renderExperiments(container) {
     drawRoles();
   }
 
-  Promise.all([api("/api/validation/options"), api("/api/data/inventory")]).then(([o, inv]) => {
+  Promise.all([api("/api/validation/options"), inventoryRequest]).then(([o, inv]) => {
     if (!alive) return;
     strategies = o.strategies;
     series = (inv.items || []).filter((r) => r.timeframe_name);

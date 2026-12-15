@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F9 · Inventário do Laboratório.** Ao abrir o Laboratório, Analisar, Compor, Experimentos e Campanhas compartilham a consulta atualizada das séries. A quantidade de barras na base acompanha a atualização. O estudo salvo mantém a janela e a revisão.
+
 **F0 · Saída incerta em SIM.** Ao perder a confirmação de saída, conserve a exposição até conferir o recibo. Registre o resultado no dia UTC da execução. A ausência do recibo mantém a incerteza. O comando original permanece idempotente, inclusive após reinício.
 
 **F4 · Curvas de Performance.** O Plus pede até 4.000 pontos por

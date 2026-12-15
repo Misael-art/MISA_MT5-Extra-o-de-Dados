@@ -34,7 +34,7 @@ function hashContext() {
 }
 const epoch = (iso) => Math.floor(Date.parse(iso) / 1000);
 
-export function renderStudy(container) {
+export function renderStudy(container, inventoryRequest) {
   const pref = readPref();
   const fromData = hashContext();
   if (fromData) {
@@ -1238,7 +1238,7 @@ export function renderStudy(container) {
     for (const key of [...storedKeys]) if (!storedCatalog.find((x) => JSON.stringify([x.feature_id, x.algorithm_version]) === key)) storedKeys.delete(key);
     if (data.available) renderStored(); else clear(storedList, h("p", { class: "muted" }, data.message || "Fatos gravados indisponíveis nesta base."));
   }).catch((error) => clear(storedList, h("p", { class: "muted" }, `Fatos gravados indisponíveis: ${error.message}`)));
-  Promise.all([api("/api/data/inventory"), api("/api/studies/catalog"),
+  Promise.all([inventoryRequest, api("/api/studies/catalog"),
     api("/api/chart/catalog").catch(() => null)]).then(([inv, cat, plot]) => {
     if (disposed) return;
     for (const [i, ind] of (plot?.indicators || []).entries()) {
