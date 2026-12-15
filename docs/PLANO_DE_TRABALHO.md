@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F1 · Primeira navegação no navegador.** A verificação espera o documento principal do endereço previsto e o evento de DOM carregado. A tela de entrada troca o documento depois de obter a sessão. Confirmar também as janelas secundárias e o novo processo da API.
+
 **F0 · Alteração de volume em SIM.** A carteira com capital informado mostra a reserva percentual. Sem capital, o percentual da carteira fica indisponível. A prévia usa distâncias em ticks de SIM, comissão dos dois lados e líquidos pelos níveis do plano. Reabrir o dossiê anterior também faz parte do aceite.
 
 **F0 · Recarga do gráfico de saídas.** Conferir se a página mudou, se a nova árvore está pronta e se o tema claro foi aplicado antes de validar a posição de venda. Conferir novamente os dois lados, três dimensões, o volume restante após reinício e a revisão congelada.

@@ -9,6 +9,7 @@ import socket
 import subprocess
 import threading
 import time
+from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 import pytest
@@ -41,17 +42,40 @@ class Page:
         self.call("Runtime.enable")
 
     def call(self, method, **params):
+        # O aceite do CDP pode preceder a troca de documento. /entrar ainda faz
+        # outra navegação depois de obter o cookie. Nunca avaliar JS nesse intervalo.
+        target = None
+        if method in ("Page.navigate", "Page.reload"):
+            current = self.call("Page.getFrameTree")["frameTree"]["frame"]
+            url = urlsplit(params.get("url", current["url"]))
+            path = "/" if url.path == "/entrar" else url.path
+            target = (url.scheme, url.netloc, path)
         self.seq += 1
         self.ws.send(json.dumps(dict(id=self.seq, method=method, params=params)))
-        while True:
-            msg = json.loads(self.ws.recv(timeout=8))
+        result = None
+        ready = target is None
+        matched = False
+        deadline = time.monotonic() + 8
+        while result is None or not ready:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, method
+            msg = json.loads(self.ws.recv(timeout=remaining))
             if msg.get("method") == "Runtime.exceptionThrown":
                 self.errors.append(msg["params"]["exceptionDetails"]["text"])
             if msg.get("method") == "Runtime.consoleAPICalled" and msg["params"]["type"] == "error":
                 self.errors.append("console.error")
+            if target and msg.get("method") == "Page.frameNavigated":
+                frame = msg["params"]["frame"]
+                if not frame.get("parentId"):
+                    url = urlsplit(frame["url"])
+                    matched = (url.scheme, url.netloc, url.path) == target and frame["loaderId"] != current["loaderId"]
+                    ready = False
+            if matched and msg.get("method") == "Page.domContentEventFired":
+                ready = True
             if msg.get("id") == self.seq:
                 assert "error" not in msg, method
-                return msg["result"]
+                result = msg["result"]
+        return result
 
     def js(self, code):
         result = self.call("Runtime.evaluate", expression=code, returnByValue=True)
