@@ -42,8 +42,10 @@ a { color: var(--accent); }
 .badge.soon { color: var(--muted); border-style: dashed; font-weight: 600; }
 .badge.ro { color: var(--good); }
 .spacer { flex: 1; }
-.killswitch { border: 1px dashed var(--border); color: var(--muted); border-radius: var(--radius-sm); padding: 4px 10px;
-  font-weight: 700; font-size: 12px; letter-spacing: .4px; white-space: nowrap; cursor: help; }
+.topbar .emergency-sim { border: 1px solid var(--warn); color: var(--ink); font-weight: 700; white-space: nowrap; }
+dialog.emergency-sim { width: min(36rem, 90vw); max-height: 90vh; overflow: auto; }
+.emergency-sim .toolbar { flex-wrap: wrap; }
+.emergency-sim .simulation-content { overflow-wrap: anywhere; }
 select, input[type="search"], input[type="number"], input[type="text"] { background: var(--field); color: var(--ink);
   border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 5px 8px; font: inherit; min-height: 30px; }
 
