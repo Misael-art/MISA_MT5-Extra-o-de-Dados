@@ -1,4 +1,5 @@
 // Ensaio F0. Nenhuma entrada deste painel vem do terminal ou usa a seleção global.
+import { chartTrading } from "./chart_trading.js";
 import { planChart } from "./plan_chart.js";
 import { simulationPrice } from "./simulation_price.js";
 import { equityChart } from "../result_charts.js";
@@ -10,8 +11,9 @@ const pendingKey = "mt5p.sim.pending.v1";
 const walletScope = id => "sim-v1/isolada/QA/11/carteira-" + id + "/SIM";
 const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
-const eventScope = e => ["robot.restart", "robot.pause_batch", "halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
+const eventScope = e => ["chart.quote", "robot.restart", "robot.pause_batch", "halt", "resume", "mark", "block_delivery"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  PENDENTE_SIM: "Pendente no gráfico", LIMITE_ATIVO: "Stop disparado · aguardando limite", ALTERADA_SIM: "Nível alterado",
   RECONCILIANDO: "Posse em conferência", REINICIO_SIMULADO: "Reinício simulado · confira a posse de cada Expert",
   PAUSAS_SOLICITADAS: "Pausas solicitadas · confira os recibos individuais",
   AVALIADA: "Roteiro avaliado sem reserva",
@@ -99,7 +101,8 @@ function allocations(data) {
       col("Realizado", p => fmt.signed(p.realized)), col("Flutuante", p => fmt.signed(p.floating))], data.portfolios)];
 }
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
-const actions = { plan_stops: "Saídas com stops individuais", plan_exits: "Plano de saídas", block_delivery: "Bloqueio da entrega", wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
+const actions = { "chart.place": "Ordem no gráfico", "chart.move": "Alteração no gráfico", "chart.quote": "Cotação de SIM",
+  "chart.close": "Saída pelo gráfico", "chart.resize": "Volume da pendente", plan_stops: "Saídas com stops individuais", plan_exits: "Plano de saídas", block_delivery: "Bloqueio da entrega", wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
   mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_exit_ack: "Saída sem confirmação", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
@@ -179,6 +182,7 @@ function presetControls(data, item, wallet, act) {
 }
 
 function partialForm(data, item, wallet, act) {
+  if (item.entry_price != null) data = { ...data, entry: item.entry_price };
   const buy = item.side === "compra";
   const floor = Math.min(data.entry, data.mark) - 1;
   const ceiling = Math.max(data.entry, data.mark) + 1;
@@ -279,6 +283,7 @@ function rulesLabel(rules) {
 }
 
 function management(data, item, leg, wallet, act) {
+  if (item.entry_price != null) data = { ...data, entry: item.entry_price };
   if (leg.management) return h("p", { class: "hint" }, rulesLabel(leg.management));
   if (leg.stop == null || !leg.remaining) return null;
   const direction = item.side === "compra" ? 1 : -1;
@@ -335,6 +340,10 @@ function management(data, item, leg, wallet, act) {
 function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
+      e.command.action === "chart.place" ? `Gráfico · ${e.command.kind} · ${e.command.account_mode} · ${e.command.method} · ${e.command.level}` :
+      e.command.action === "chart.resize" ? `Novo volume · ${e.command.volume}` :
+      e.command.action === "chart.move" ? `Alteração · ${e.command.field} → ${e.command.price}` :
+      e.command.action.startsWith("chart.") && e.trigger ? `${stateLabel[e.state] ?? e.state} · ${e.trigger}` :
       e.trigger ? `Saída por ${e.trigger}` :
       e.command.action === "wallet_create" ? `Identificação · ${e.command.code} · ${e.command.name} · magic ${e.command.magic}` :
       e.command.action === "save_exit_preset" ? `Salvar ${e.command.name} v${e.command.revision} · plano ${e.command.source_seq}` :
@@ -351,11 +360,13 @@ function trace(data, ids) {
       e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
     col("Stop / alvo", e => {
       if (e.command.action === "manage_leg") return rulesLabel(e.command);
-      if (["plan_stops", "plan_exits", "apply_exit_preset"].includes(e.command.action)) {
+      if (["plan_stops", "plan_exits", "apply_exit_preset"].includes(e.command.action) ||
+          (e.command.action.startsWith("chart.") && e.intent?.protection?.legs)) {
         return h("div", {}, e.intent.protection.legs[0].stop == null && h("strong", {}, `Stop ${e.intent.protection.stop}`),
           e.intent.protection.legs.map(leg => h("div", {}, describeLeg(leg))));
       }
-      return e.command.stop != null ? `${e.command.stop} / ${e.command.target}` : null;
+      const levels = e.intent?.chart ? e.intent.protection : e.command;
+      return levels?.stop != null || levels?.target != null ? `${levels.stop ?? "—"} / ${levels.target ?? "—"}` : null;
     }),
     col("Escopo", eventScope), col("Magic", e => e.deal?.magic ?? e.intent?.magic ?? e.deployment?.magic ?? e.command.magic),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
@@ -706,7 +717,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
   let busy = false;
   let connected = false;
   let disposed = false;
-  const priceSelection = {};
+  const priceSelection = {}, chartState = {};
   const robotTimers = [], robotPanels = new Set();
   function dropRobotTimers() { while (robotTimers.length) clearTimeout(robotTimers.pop()); }
   let selectedWallet = 1;
@@ -799,6 +810,10 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       if (command) {
         if ([400, 409, 422].includes(error.status) && command.action !== "block_delivery") {
           // Recusa explícita do serviço para este comando. Não houve aceite.
+          if (command.action.startsWith("chart.")) {
+            clear(proof, errorBox(error), "Ordem recusada. Confira novamente os níveis do gráfico.");
+            pending = true;
+          }
           if (sessionStorage.getItem(pendingKey) === command.request_id) sessionStorage.removeItem(pendingKey);
         } else {
           // Uma resposta perdida permite apenas consultar a prova. Não repetir o POST.
@@ -852,7 +867,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
     const exitPending = data.intents.some(i => i.state === "INCERTA" && i.exit_price != null);
     function act(action, intent, params = {}) {
       if (disposed || busy || !connected || data.seq !== revision || wallet !== selectedWallet) return;
-      const scope = ["robot.restart", "robot.pause_batch", "halt", "resume", "mark", "block_delivery"].includes(action) ? data.scope : walletScope(wallet);
+      const scope = ["chart.quote", "robot.restart", "robot.pause_batch", "halt", "resume", "mark", "block_delivery"].includes(action) ? data.scope : walletScope(wallet);
       load({ scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
         action, ...(intent ? { intent_id: intent } : {}), ...params });
     }
@@ -1049,7 +1064,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       h("button", { type: "submit" }, "Marcar posições abertas"));
     const active = own.filter(i => i.pending || i.open).reverse().map(i => {
       const qty = number(i.pending || i.open, 1, 5);
-      const price = number(data.entry, data.min_price, data.max_price);
+      const price = number(i.entry_price ?? data.entry, data.min_price, data.max_price);
       const button = (action, label, disabled = false) => h("button", { type: "button", disabled, onclick: () => {
         const params = {};
         if (["fill", "lose_ack", "amend", "exit", "lose_exit_ack"].includes(action)) {
@@ -1071,7 +1086,11 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
         (!robot || outside || data.deployment_status[i.deployment_id] !== "ATIVO" || validUntil <= Date.now()));
       if (i.state === "INCERTA") controls.push(button("reconcile", "Conferir recibo"));
       else if (!uncertain && i.pending) {
-        if (i.state === "GRAVADA") {
+        if (i.chart) {
+          controls.push(h("span", {}, `Gráfico SIM · ${i.chart.kind} · entrada ${i.chart.level}` +
+            (i.chart.limit_price == null ? "" : ` · limite ${i.chart.limit_price}`) +
+            (i.expires_at == null ? " · até cancelar" : ` · vence ${timestamp(i.expires_at)} UTC`)));
+        } else if (i.state === "GRAVADA") {
           const accept = button("accept", "Simular aceite", blocked());
           entryControls.push(accept);
           controls.push(h("span", {}, `Aceite até ${timestamp(i.expires_at)} UTC`), accept, button("reject", "Simular recusa"));
@@ -1124,13 +1143,13 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
           h("label", {}, "Preço de saída ", price), button("exit", "Simular saída"),
           button("lose_exit_ack", "Simular perda de confirmação da saída"));
         const buy = i.side === "compra";
-        const low = Math.min(data.entry, data.mark) - 1;
-        const high = Math.max(data.entry, data.mark) + 1;
+        const low = Math.min(i.entry_price ?? data.entry, data.mark) - 1;
+        const high = Math.max(i.entry_price ?? data.entry, data.mark) + 1;
         if (low >= data.min_price && high <= data.max_price) {
           if (i.protection?.legs?.some(leg => leg.management && leg.remaining)) {
             controls.push(h("p", { class: "hint" }, "Plano protegido até encerrar as saídas com gestão ativa."));
           } else controls.push(partialForm(data, i, wallet, act), presetControls(data, i, wallet, act));
-          if (!i.protection?.legs) {
+          if (!i.chart && !i.protection?.legs) {
             const lower = number(Math.min(low, data.entry - 5), data.min_price, low);
             const upper = number(Math.max(high, data.entry + 5), high, data.max_price);
             const [stop, target] = buy ? [lower, upper] : [upper, lower];
@@ -1150,11 +1169,11 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       return h("section", {}, h("h3", {}, `${i.side} · ${state} · pendente ${i.pending} · posição aberta ${i.open}`),
         h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"} · flutuante ${fmt.signed(i.floating)}`),
         i.deployment_id && h("p", {}, `Expert simulado · magic ${i.magic} · implantação ${i.deployment_id}`),
-        !i.open && i.protection && h("p", {}, `Stop ${i.protection.stop} · alvo ${i.protection.target} · aguardando execução`),
+        !i.open && i.protection && h("p", {}, `Stop ${i.protection.stop ?? "—"} · alvo ${i.protection.target ?? "—"} · aguardando execução`),
         i.open > 0 && h("p", {}, i.protection?.legs?.[0]?.stop != null
           ? `Stops individuais · volume protegido ${i.open}`
           : i.protection
-            ? `Stop ${i.protection.stop} · alvo ${i.protection.target} · volume protegido ${i.open}`
+            ? `Stop ${i.protection.stop ?? "—"} · alvo ${i.protection.target ?? "—"} · ${i.protection.stop == null ? "volume sem stop" : "volume protegido"} ${i.open}`
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
         i.open > 0 && i.protection?.preset && h("p", {}, `Preset aplicado · ${i.protection.preset.name} v${i.protection.preset.revision} · plano ${i.protection.preset.source_seq}`),
         !uncertain && i.open > 0 && i.protection?.legs && planChart(`Níveis da posição ${i.position_id}`, data, i, i.protection),
@@ -1166,7 +1185,8 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
     clear(content, h("div", { class: "toolbar" }, h("label", {}, "Carteira da boleta ", select),
       h("strong", {}, `Carteira ${wallet} · reservado ${allocation.reserved} · exposição ${allocation.exposure}`)),
       h("p", { class: "hint" }, "As duas carteiras compartilham capital, limite diário, cotação, bloqueio de entradas e conciliação da conta. A boleta e as ações coletivas usam apenas a carteira selecionada. Abaixo, o relatório reúne a conta inteira."),
-      h("p", {}, `Entrada a ${data.entry} · tick e passo 1 · saída de ${data.min_price} a ${data.max_price} · comissão ${data.commission} por unidade a cada lado · reserva ${data.unit_risk} por unidade. Aceite em até 5 s.`),
+      !allocation.archived && chartTrading(data, wallet, own, act, chartState, locked),
+      h("p", {}, `Boleta de ensaio manual · Entrada a ${data.entry} · tick e passo 1 · saída de ${data.min_price} a ${data.max_price} · comissão ${data.commission} por unidade a cada lado · reserva ${data.unit_risk} por unidade. Aceite em até 5 s.`),
       data.exposure > 0 && h("p", { class: "hint" }, "A proteção configurada cobre o volume ainda aberto. Cada cotação ou saída em SIM pode acionar o stop ou o alvo de outras posições. Cada alvo atingido encerra só o volume restante daquela saída. O stop único encerra todo o saldo. Vale o preço informado. Sem feed externo."),
       uncertain && !own.some(i => i.state === "INCERTA") &&
         h("p", { class: "notice" }, "Selecione a carteira " + walletId(data.intents.find(i => i.state === "INCERTA")) + " para conferir o recibo pendente."),
@@ -1229,7 +1249,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
 export function simulationDetails(interactive = false) {
   const panel = h("div");
   const details = h("details", { class: "card section" },
-    h("summary", {}, interactive ? "Boleta de simulação · ambiente isolado" : "Calendário da simulação · ambiente isolado"), panel);
+    h("summary", {}, interactive ? "Boleta de simulação · ambiente isolado · Negociar no gráfico SIM" : "Calendário da simulação · ambiente isolado"), panel);
   let cleanup;
   details.ontoggle = () => {
     cleanup?.();

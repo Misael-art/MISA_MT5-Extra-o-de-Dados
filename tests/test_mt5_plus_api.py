@@ -193,7 +193,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
                       "/api/robots/import", "/api/robots/{key}/backtest", "/api/robots/{key}/battery", "/api/session", "/api/shutdown", "/api/simulation",
-                      "/api/simulation/partials/preview", "/api/studies", "/api/studies/import",
+                      "/api/simulation/chart/preview", "/api/simulation/partials/preview", "/api/studies", "/api/studies/import",
                       "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/link-snapshot",
                       "/api/studies/{study_id}/annotations", "/api/studies/{study_id}/protocols",
                       "/api/studies/{study_id}/protocols/{protocol_id}/evaluate",
@@ -1839,3 +1839,34 @@ def test_shutdown_requires_a_session_owner_and_only_schedules_once(make_client):
             assert response.json() == {"ok": True, "state": "encerramento_solicitado"}
         assert called.wait(2)
         assert requests == [True]
+
+
+def test_chart_preview_rechecks_scope_and_preserves_receipt(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api import simulation as sim
+    client, guard = make_client()
+    path = "/api/simulation"
+    preview = path + "/chart/preview"
+    order = dict(action="chart.place", side="venda", kind="market", level=100, volume=2, limit_price=None,
+                 expected_seq=0, request_id=str(uuid4()), intent_id=str(uuid4()), scope=sim.SCOPE,
+                 validity="gtc", method="alvo_r", parameter=2, stop=103, target=None, account_mode="netting")
+    assert client.post(preview, json=order).status_code == 403
+    authed(client, guard)
+    catalog = client.get(path + "/levels?chart=true").json()
+    assert set(catalog["kinds"]) == {"market", "market_next_open", "limit", "stop", "stop_limit"}
+    assert "martingale" in catalog["research"] and "martingale" not in catalog["policies"]
+    assert client.post(preview, json=order).json() == dict(price=100, risk=24, costs=4, available=36,
+                                                           target=94, stop=103, net=dict(stop=-10, target=8),
+                                                           manifest="sim.chart.v1", legs=[], stop_distance=3, risk_pct=None)
+    for bad in (dict(order, account_mode="DEMO"), dict(order, symbol="EURUSD"), dict(order, method="martingale")):
+        for route in (path, preview):
+            assert client.post(route, json=bad).status_code in (400, 409)
+    assert client.get(path).json()["seq"] == 0
+    state = client.post(path, json=order).json()
+    assert client.post(preview, json=order).status_code == 409
+    assert state["net_position"]["volume"] == 2 and state["exposure"] == 24
+    quote = dict(action="chart.quote", request_id=str(uuid4()), expected_seq=state["seq"], scope=sim.SCOPE, price=94)
+    result = client.post(path, json=quote).json()
+    assert result["performance"]["summary"]["net"] == 8 and result["net_position"] is None
+    params = dict(seq=state["seq"], digest=state["digest"], day=state["risk_day"])
+    assert client.get(path + "/dossier", params=params).json() == state

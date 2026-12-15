@@ -273,6 +273,9 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         import sqlite3
         from . import simulation
         try:
+            if preview == "chart":
+                from .chart_orders import preview as chart_preview
+                return chart_preview(ctx.config_path, command)
             if preview:
                 return simulation.preview_exits(ctx.config_path, command)
             data = simulation.run(ctx.config_path, command, cut=cut)
@@ -300,7 +303,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return simulation_result()
 
     @app.get("/api/simulation/levels")
-    def simulation_levels():
+    def simulation_levels(chart: bool = False):
+        if chart:
+            from .chart_orders import catalog
+            return catalog()
         from .simulation import protection_levels
         return protection_levels()
 
@@ -309,6 +315,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                            digest: str = Query(..., pattern="^[0-9a-f]{64}$"),
                            day: Optional[int] = Query(None, ge=0)):
         return simulation_result(cut=(seq, digest) if day is None else (seq, digest, day))
+
+    @app.post("/api/simulation/chart/preview")
+    async def chart_preview(request: Request):
+        return await run_in_threadpool(simulation_result, await _body(request), preview="chart")
 
     @app.post("/api/simulation/partials/preview")
     async def simulation_preview(request: Request):

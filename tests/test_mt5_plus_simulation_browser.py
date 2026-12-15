@@ -2258,3 +2258,201 @@ def test_sim_emergency_keeps_uncertain_receipt_blocked_across_tabs(chrome_plus):
     status = simulation.run(ctx.config_path)
     assert status["halted"] and len(status["deals"]) == 1 and status["exposure"] == 12
     assert not peer.errors and not page.errors
+
+
+def _open_order_chart(page):
+    page.click("Boleta de simulação")
+    page.click("Negociar no gráfico SIM")
+    page.text("Conferir ordem SIM")
+
+
+def _chart_input(page, name, value):
+    wait_for(name, lambda: page.js("""(() => {
+      const input = document.querySelector('.sim-desk [aria-label="' + %s + '"]');
+      if (!input || input.disabled || input.closest('[inert]')) return false;
+      input.value = %s;
+      input.dispatchEvent(new Event('change', {bubbles:true}));
+      return input.value === %s;
+    })()""" % (json.dumps(name), json.dumps(str(value)), json.dumps(str(value)))))
+
+
+def _chart_pointer(page, price, label=None):
+    box = page.js("""(() => {
+      const plot = document.querySelector('.order-plot');
+      plot.scrollIntoView({block:'center'});
+      const rect = plot.getBoundingClientRect();
+      const handle = [...plot.querySelectorAll('button')].find(b => b.innerText.includes(%s));
+      const target = handle?.getBoundingClientRect();
+      return [rect.x + rect.width * 0.38, rect.y + rect.height * (111 - %d) / 22,
+        target ? target.x + target.width / 2 : null, target ? target.y + target.height / 2 : null];
+    })()""" % (json.dumps(label or "nenhum"), price))
+    x, y, start_x, start_y = box
+    if label:
+        assert start_x is not None
+    page.call("Input.dispatchMouseEvent", type="mousePressed", x=start_x if label else x,
+              y=start_y if label else y, button="left", buttons=1, clickCount=1, modifiers=0 if label else 8)
+    if label:
+        page.call("Input.dispatchMouseEvent", type="mouseMoved", x=start_x, y=y, button="left", buttons=1)
+    page.call("Input.dispatchMouseEvent", type="mouseReleased", x=start_x if label else x, y=y,
+              button="left", buttons=0, clickCount=1, modifiers=0 if label else 8)
+
+
+def test_chart_shift_drag_and_protect_reconcile_in_dossier(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    _open_order_chart(page)
+    _chart_pointer(page, 98)
+    page.text("Rascunho · compra Limit a 98")
+    assert simulation.run(ctx.config_path)["seq"] == 0
+    page.click("Conferir ordem SIM")
+    page.click("Confirmar")
+    page.text("Pendente · 98")
+    _chart_pointer(page, 97, "Pendente")
+    page.text("Entrada 98 → 97")
+    page.js("""document.querySelector('dialog[open] button[value="cancel"]').click()""")
+    assert simulation.run(ctx.config_path)["reserved"] == 10
+    _chart_pointer(page, 97, "Pendente")
+    page.click("Confirmar")
+    page.text("Pendente · 97")
+    page.capture("grafico-pendente")
+    _chart_input(page, "Nova cotação no gráfico", 97)
+    page.click("Avançar um tick SIM")
+    page.text("Posição 1 · 97")
+    _chart_pointer(page, 94, "Posição 1")
+    page.click("Confirmar")
+    page.text("Stop · 94")
+    _chart_pointer(page, 103, "Posição 1")
+    page.click("Confirmar")
+    page.text("Alvo · 103")
+    page.capture("grafico-oco")
+    _chart_input(page, "Nova cotação no gráfico", 103)
+    page.click("Avançar um tick SIM")
+    page.text("líquido 4,00")
+    page.click("Abrir simulação em Performance")
+    page.text("Realizado +4,00 · flutuante 0,00")
+    page.click("Abrir dossiê desta revisão")
+    state = simulation.run(ctx.config_path)
+    page.text(state["digest"][:12])
+    assert [d["price"] for d in state["deals"]] == [97, 103]
+    assert state["balance"] == 10004 and not state["exposure"]
+    assert not page.errors
+
+
+def test_chart_stop_limit_resumes_and_cancels_only_own_pending(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    _open_order_chart(page)
+    _chart_input(page, "Lado do gráfico", "venda")
+    _chart_input(page, "Ordem do gráfico", "stop_limit")
+    _chart_input(page, "Entrada no gráfico", 98)
+    _chart_input(page, "Retorno Stop Limit", 99)
+    page.click("Conferir ordem SIM")
+    page.click("Confirmar")
+    page.text("Pendente · 98")
+    _chart_input(page, "Nova cotação no gráfico", 96)
+    page.click("Avançar um tick SIM")
+    page.text("Disparada · 98")
+    page.restart_api()
+    _open_order_chart(page)
+    page.text("Limite · 99")
+    _chart_input(page, "Novo volume da pendente", 2)
+    page.click("Conferir volume")
+    page.text("volume 1 → 2")
+    page.click("Confirmar")
+    page.text("Novo volume · 2")
+    assert simulation.run(ctx.config_path)["intents"][0]["triggered"]
+    page.click("Cancelar ordem SIM")
+    page.click("Confirmar")
+    page.text("reservado 0 · exposição 0")
+    state = simulation.run(ctx.config_path)
+    assert not state["deals"] and state["intents"][0]["state"] == "CANCELADA"
+    assert not page.errors
+
+
+def test_chart_obsolete_confirmation_after_another_tab_changes_mark(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    _open_order_chart(page)
+    peer = page.another_tab()
+    peer.route("operar")
+    _open_order_chart(peer)
+    page.call("Page.bringToFront")
+    page.click("Conferir ordem SIM")
+    page.text("Apenas no diário fictício")
+    peer.call("Page.bringToFront")
+    _chart_input(peer, "Nova cotação no gráfico", 101)
+    peer.click("Avançar um tick SIM")
+    peer.text("SIM · 101 · carteira 1")
+    page.call("Page.bringToFront")
+    page.text("SIM · 101 · carteira 1")
+    page.click("Confirmar")
+    wait_for("diálogo obsoleto retirado", lambda: page.js("!document.querySelector('dialog[open]')"))
+    page.click("Conferir ordem SIM")
+    page.text("compra 1 · Mercado 101")
+    page.click("Confirmar")
+    page.text("Posição 1 · 101")
+    state = simulation.run(ctx.config_path)
+    assert len(state["intents"]) == len(state["deals"]) == 1 and state["balance"] == 9999
+    assert not page.errors and not peer.errors
+
+
+def test_chart_confirm_plan_and_reconcile_partial_cash(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    _open_order_chart(page)
+    _chart_input(page, "Modo de conta SIM", "exchange")
+    _chart_input(page, "Volume no gráfico", 2)
+    page.click("Planejar parciais")
+    page.click("Stop por saída")
+    for n, target, stop in ((1, 103, 96), (2, 106, 94)):
+        _chart_input(page, f"Preço da saída {n}", target)
+        _chart_input(page, f"Stop da saída {n}", stop)
+    page.click("Conferir ordem SIM")
+    page.text("Saída 2 · volume 1 · stop 94 · alvo 106")
+    assert simulation.run(ctx.config_path)["seq"] == 0
+    page.click("Confirmar")
+    page.text("Exchange · posição da conta · compra 2")
+    page.text("Alvo 2 · 106")
+    _chart_input(page, "Nova cotação no gráfico", 103)
+    page.click("Avançar um tick SIM")
+    page.text("Exchange · posição da conta · compra 1")
+    assert simulation.run(ctx.config_path)["net_position"]["volume"] == 1
+    _chart_input(page, "Nova cotação no gráfico", 94)
+    page.click("Avançar um tick SIM")
+    page.text("reservado 0 · exposição 0")
+    state = simulation.run(ctx.config_path)
+    assert state["balance"] == 9993 and state["performance"]["summary"]["net"] == -7
+    assert state["net_position"] is None and not page.errors
+
+
+def test_chart_ladder_and_keyboard_place_then_refuse_crossing(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    _open_order_chart(page)
+    page.click("Escada de preços SIM")
+    page.js("""document.querySelector('[aria-label="Vender no nível 103"]').click()""")
+    page.text("Rascunho · venda Limit a 103")
+    page.click("Conferir ordem SIM")
+    page.click("Confirmar")
+    page.text("Pendente · 103")
+    snapshot = simulation.run(ctx.config_path)
+    page.call("Page.bringToFront")
+    wait_for("foco no nível da pendente", lambda: page.js("""(() => {
+        const button = document.querySelector('button[aria-label="Pendente · 103"]');
+        if (!button || button.disabled || button.closest("[inert]")) return false;
+        button.focus();
+        return document.activeElement === button;
+    })()"""))
+    for event in ("keyDown", "keyUp"):
+        page.call("Input.dispatchKeyEvent", type=event, code="Enter", key="Enter", windowsVirtualKeyCode=13)
+    _chart_input(page, "Novo preço do nível", 99)
+    page.click("Conferir alteração")
+    page.text("Limite já negociável")
+    page.text("Pendente · 103")
+    assert simulation.run(ctx.config_path) == snapshot
+    _chart_input(page, "Novo preço do nível", 102)
+    page.click("Conferir alteração")
+    page.click("Confirmar")
+    page.text("Pendente · 102")
+    assert simulation.run(ctx.config_path)["reserved"] == 10
+    assert not page.errors

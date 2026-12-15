@@ -20,12 +20,13 @@ from mt5_extracao.collector import projection
 SCOPE = "sim-v1/isolada/QA/11/carteira-1/SIM"
 PORTFOLIOS = (SCOPE, "sim-v1/isolada/QA/11/carteira-2/SIM")
 ACCOUNT = "sim-v1/isolada/QA/11/conjunto/SIM"
-ACCOUNT_ACTIONS = {"robot.restart", "robot.pause_batch", "block_delivery", "halt", "resume", "mark"}
+ACCOUNT_ACTIONS = {"chart.quote", "robot.restart", "robot.pause_batch", "block_delivery", "halt", "resume", "mark"}
 CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "chart.quote": {"price"},
     "robot.restart": {"targets"}, "robot.pause_batch": {"targets"},
     "save_exit_preset": {"name", "revision", "source_seq"}, "apply_exit_preset": {"name", "revision"},
     "wallet_create": {"name", "code", "color", "magic", "capital"}, "wallet_archive": set(),
@@ -39,9 +40,9 @@ FIELDS = {
     "reconcile": set(), "exit": {"volume", "price"}, "halt": set(), "resume": set(),
 }
 # Conferir a conta inteira dentro da mesma transação que alteraria o risco.
-ENTRY_ACTIONS = {"reserve", "amend", "accept", "fill", "lose_ack",
+ENTRY_ACTIONS = {"chart.place", "chart.resize", "reserve", "amend", "accept", "fill", "lose_ack",
                  "robot.reserve", "robot.start_reserved", "robot.start", "robot.resume"}
-PENDING = {"GRAVADA", "ACEITA", "PARCIAL"}
+PENDING = {"PENDENTE_SIM", "LIMITE_ATIVO", "GRAVADA", "ACEITA", "PARCIAL"}
 GROUP = {"cancel_scope", "exit_scope"}
 CONTROL = {"wallet_limit", "wallet_rules", "wallet_create", "wallet_archive"} | ACCOUNT_ACTIONS | GROUP
 
@@ -54,12 +55,15 @@ class SimulationError(ValueError):
 
 def _validate(data):
     from .simulation_robots import ACTIONS
+    from .chart_orders import FIELDS as chart_fields
     if not isinstance(data, dict):
         raise SimulationError("Informe o comando da simulação.", 400)
     action = data.get("action")
-    if not isinstance(action, str) or action not in FIELDS and action not in ACTIONS:
+    if not isinstance(action, str) or action not in FIELDS and action not in ACTIONS and action not in chart_fields:
         raise SimulationError("Ação de simulação desconhecida.", 400)
-    required = {"action", "request_id", "scope", "expected_seq"} | (FIELDS[action] if action in FIELDS else ACTIONS[action])
+    required = {"action", "request_id", "scope", "expected_seq"} | (FIELDS.get(action) if action in FIELDS else chart_fields.get(action, ACTIONS.get(action)))
+    if action == "chart.place":
+        required.update({"calendar", "targets"}.intersection(data))
     if action == "reserve" and ("stop" in data or "target" in data):
         required.update(("stop", "target"))
     if action not in CONTROL and (action not in ACTIONS or action == "robot.reserve"):
@@ -92,30 +96,33 @@ def _validate(data):
         raise SimulationError("Lado inválido.", 400)
     for key, low, high in (("limit", 0, LIMIT), ("leg_number", 1, 5), ("volume", 1, 5), ("price", MIN_PRICE, MAX_PRICE),
                            ("stop", MIN_PRICE, MAX_PRICE), ("target", MIN_PRICE, MAX_PRICE)):
+        if action == "chart.place" and key in ("stop", "target") and data[key] is None:
+            continue
         if key in data and (type(data[key]) is not int or not low <= data[key] <= high):
             raise SimulationError(f"{key} deve ser inteiro entre {low} e {high}.", 400)
 
 
 def _risk(items):
-    return (sum(i["pending"] for i in items) * UNIT_RISK,
-            sum(i["open"] for i in items) * UNIT_RISK)
+    return (sum(i["pending"] * i.get("risk_unit", UNIT_RISK) for i in items),
+            sum(i["open"] * i.get("risk_unit", UNIT_RISK) for i in items))
 
 
 def _daily_loss(deals, day):
-    # SIM tem preço de entrada único e a mesma comissão por unidade nos dois lados.
+    # Cada posição de SIM preserva seu preço de execução e a comissão por unidade.
     # O volume ainda aberto já tem a comissão de ida reservada no UNIT_RISK.
     return sum(max(0, -d["profit"] - d["commission"] + COMMISSION * d["volume"])
                for d in deals if d["entry"] == 1 and d["time_msc"] // DAY_MS == day)
 
 
 def _deal(item, volume, now, seq, ticket, price=None):
+    entry = item.get("entry_price", ENTRY)
     closing_position = price is not None
     sell = item["side"] == "venda"
     return dict(intent_id=item["intent_id"], order=seq if closing_position else item["order"],
                 position_id=item["position_id"], ticket=ticket, symbol="SIM", magic=item.get("magic", 0),
                 type=int(sell != closing_position), entry=int(closing_position),
-                time=now // 1000, time_msc=now, price=price if closing_position else ENTRY, volume=volume,
-                profit=(price - ENTRY) * (-1 if sell else 1) * volume if closing_position else 0,
+                time=now // 1000, time_msc=now, price=price if closing_position else entry, volume=volume,
+                profit=(price - entry) * (-1 if sell else 1) * volume if closing_position else 0,
                 commission=-COMMISSION * volume, fee=0, swap=0, source="simulacao")
 
 
@@ -143,10 +150,10 @@ def protection_levels():
     return levels
 
 
-def _protection(data, side, price):
+def _protection(data, side, price, entry=ENTRY):
     direction = 1 if side == "compra" else -1
     if not all((data["stop"] - p) * direction < 0 < (data["target"] - p) * direction
-               for p in (ENTRY, price)):
+               for p in (entry, price)):
         raise SimulationError("Confira o lado. Entrada e cotação precisam ficar entre stop e alvo.")
     return dict(stop=data["stop"], target=data["target"])
 
@@ -172,7 +179,7 @@ def _exit_plan(item, mark_event, stop, targets):
         limit = row["stop"] if individual else stop
         if type(limit) is not int or not MIN_PRICE <= limit <= MAX_PRICE:
             raise SimulationError("Cada stop deve ser um preço inteiro no intervalo de SIM.", 400)
-        _protection(dict(stop=limit, target=row["price"]), item["side"], price)
+        _protection(dict(stop=limit, target=row["price"]), item["side"], price, item.get("entry_price", ENTRY))
         previous = row["price"]
     try:
         amounts = allocation(item["open"], [t["percent"] for t in targets], step=1, minimum=1, maximum=5)
@@ -190,7 +197,7 @@ def _exit_plan(item, mark_event, stop, targets):
     return dict(stop=stop, target=previous, legs=legs,
                 estimate=dict(
                     volume=item["open"], fees=item["open"] * 2 * COMMISSION,
-                    risk=item["open"] * UNIT_RISK,
+                    risk=item["open"] * item.get("risk_unit", UNIT_RISK),
                     at_stops=sum(t["stop_net"] for t in legs),
                     at_targets=sum(t["target_net"] for t in legs)))
 
@@ -310,7 +317,7 @@ def _profile_action(data, profiles, items):
 
 def _wallet_usage(items, scope):
     active = [i for i in items.values() if i.get("scope", SCOPE) == scope and (i["pending"] or i["open"])]
-    return sum(i["pending"] + i["open"] for i in active), any(not i.get("protection") for i in active)
+    return sum(i["pending"] + i["open"] for i in active), any(i.get("protection", {}).get("stop") is None for i in active)
 
 
 def _check_wallet_rules(items, scope, rule, *, changing=False):
@@ -362,7 +369,8 @@ def _manage_leg(item, data, mark_event):
         raise SimulationError("A saída já tem gestão ativa. Preserve o stop vigente.")
     sign = 1 if item["side"] == "compra" else -1
     mark = (mark_event["deal"] or mark_event["command"])["price"]
-    until = sign * (leg["price"] - ENTRY)
+    entry = item.get("entry_price", ENTRY)
+    until = sign * (leg["price"] - entry)
     rules = {}
     for name, fields in (("breakeven", {"trigger", "lock"}), ("trailing", {"trigger", "distance", "step"})):
         rule = data[name]
@@ -372,7 +380,7 @@ def _manage_leg(item, data, mark_event):
                 or any(type(v) is not int or not (0 if k == "lock" else 1) <= v <= MAX_PRICE - ENTRY
                        for k, v in rule.items())):
             raise SimulationError("Use pontos inteiros de 1 a 10 na gestão. A trava permite zero.", 400)
-        if not sign * (mark - ENTRY) < rule["trigger"] < until:
+        if not sign * (mark - entry) < rule["trigger"] < until:
             raise SimulationError("O gatilho deve ficar além da cotação atual e antes do alvo.")
         if name == "breakeven" and rule["lock"] >= rule["trigger"]:
             raise SimulationError("A trava deve ser menor que o gatilho do breakeven.", 400)
@@ -382,10 +390,10 @@ def _manage_leg(item, data, mark_event):
     _replace_leg(item, dict(leg, management=rules))
 
 
-def _tightening(leg, sign, price):
+def _tightening(leg, sign, price, entry=ENTRY):
     """Pontos de SIM desde a entrada. A grade de passos começa no disparo do trailing."""
-    gain = (price - ENTRY) * sign
-    best = (leg["stop"] - ENTRY) * sign
+    gain = (price - entry) * sign
+    best = (leg["stop"] - entry) * sign
     reason = None
     rules = leg.get("management", {})
     be = rules.get("breakeven")
@@ -397,7 +405,7 @@ def _tightening(leg, sign, price):
         if level > best:
             best, reason = level, "trailing"
     if reason:
-        return dict(previous=leg["stop"], stop=ENTRY + best * sign, reason=reason)
+        return dict(previous=leg["stop"], stop=entry + best * sign, reason=reason)
 
 
 def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number, events, *, starting=None):
@@ -428,12 +436,15 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         if _wallet_balance(items, deals, now // DAY_MS, scope, data["limit"]) < 0:
             raise SimulationError("O limite da carteira deve cobrir perdas do dia, reservas e posições.")
         return "LIMITE_DEFINIDO", None, None
-    if action == "mark":
-        if not any(i["open"] for i in items.values()):
+    if action in ("mark", "chart.quote"):
+        if action == "mark" and not any(i["open"] or (i.get("chart") and i["pending"]) for i in items.values()):
             raise SimulationError("Não há posição simulada para marcar.")
         return "COTACAO", None, None
     if action == "resume":
         return "LIBERADA", None, None
+    if action.startswith("chart."):
+        from .chart_orders import transition
+        return transition(data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, events)
     owner = None
     if action in ("robot.reserve", "robot.start_reserved"):
         from .simulation_robots import admit, snapshots
@@ -461,7 +472,11 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         if action == "amend":
             raise SimulationError("Volume fixo na revisão do Expert simulado.")
     qty = data.get("volume")
+    if item and item.get("chart") and action in ("accept", "reject", "amend", "fill", "lose_ack", "protect"):
+        raise SimulationError("Use os níveis do gráfico. A execução depende da cotação de SIM.")
     if action == "reserve":
+        from .chart_orders import check_owner
+        check_owner(items, "hedging", scope, data["side"])
         if item:
             raise SimulationError("A intenção já existe. Consulte o diário.")
         item = dict(intent_id=uid, side=data["side"], pending=qty, open=0, filled=0,
@@ -504,7 +519,7 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         # Comando interno. Não consta de FIELDS e nunca é aceito na API.
         leg = _managed_leg(item, leg_number)
         price = (mark_event["deal"] or mark_event["command"])["price"]
-        change = _tightening(leg, 1 if item["side"] == "compra" else -1, price)
+        change = _tightening(leg, 1 if item["side"] == "compra" else -1, price, item.get("entry_price", ENTRY))
         if not change or data["change"] != change:
             raise SimulationError("Ajuste de stop divergente da cotação.")
         net = _net_at_price(item, leg["volume"], change["stop"])
@@ -653,7 +668,7 @@ def _valuation(events, items, reserved, exposure, realized, perf):
             raise SimulationError("Volume divergente entre o diário e a posição projetada.")
         item["floating"] = None
         if certain and item["open"]:
-            item["floating"] = (mark - ENTRY) * item["open"] * (1 if item["side"] == "compra" else -1)
+            item["floating"] = (mark - item.get("entry_price", ENTRY)) * item["open"] * (1 if item["side"] == "compra" else -1)
     if projected:
         raise SimulationError("Posição simulada sem intenção correspondente.")
     floating = sum(i["floating"] or 0 for i in items) if certain else None
@@ -664,13 +679,14 @@ def _valuation(events, items, reserved, exposure, realized, perf):
 
 def _confirmed_curve(events):
     """Conferência independente por fluxo de caixa e saldo assinado de SIM."""
-    cash, units = CAPITAL, 0
+    cash, units, basis = CAPITAL, 0, 0
     points = [dict(seq=0, equity=CAPITAL, balance=CAPITAL, mark=None)]
     for event in events:
         deal = event["deal"]
         if deal:
             signed = deal["volume"] * (1 if deal["type"] == 0 else -1)
             units += signed
+            basis += signed * event["intent"].get("entry_price", ENTRY)
             cash += deal["commission"] - signed * deal["price"]
             mark = deal["price"]
         elif event["state"] == "COTACAO":
@@ -678,7 +694,7 @@ def _confirmed_curve(events):
         else:
             continue
         points.append(dict(seq=event["seq"], equity=cash + units * mark,
-                           balance=cash + units * ENTRY, mark=mark))
+                           balance=cash + basis, mark=mark))
     return points
 
 
@@ -852,6 +868,9 @@ def _result(events, *, cut=None):
     if cut and _digest(result) == cut[1]:
         return {**result, "digest": cut[1]}
     result["cash_days"] = _cash_days(deals, calendar, valuation["balance"])
+    if any(i.get("chart") for i in items.values()):
+        from .chart_orders import consolidated
+        result["net_position"] = consolidated(items)
     # Até aqui é possível conferir o dossiê anterior às prévias detalhadas de alteração.
     if cut and amendments and _digest(result) == cut[1]:
         return {**result, "digest": cut[1]}
@@ -970,7 +989,8 @@ def run(config_path, command=None, *, cut=None):
             now = time.time_ns() // 1_000_000
             if events and now < events[-1]["time_msc"]:
                 raise SimulationError("Relógio anterior ao último evento. Confira a hora do sistema.")
-            if command["action"] in ENTRY_ACTIONS:
+            if command["action"] in ENTRY_ACTIONS or (command["action"] == "chart.move" and
+                    _snapshot(events)[0].get(command["intent_id"], {}).get("pending")):
                 from .simulation_robots import snapshots
                 if any(r["state"] == "RECONCILIANDO" for r in snapshots(events).values()):
                     raise SimulationError("Confira a posse de todos os Experts da conta antes de admitir entradas.")
@@ -989,9 +1009,17 @@ def run(config_path, command=None, *, cut=None):
                 if command["action"] == "robot.stop_policy" and command["policy"] == "flatten":
                     _flatten_expert(db, events, command, now)
                 confirmed = events[-1]["deal"]
-                if command["action"] == "mark" or confirmed:
-                    price = confirmed["price"] if confirmed else command["price"]
+                market = command["action"] == "chart.place" and command["kind"] == "market"
+                if command["action"] in ("mark", "chart.quote") or confirmed or market:
+                    from .chart_orders import advance
+                    price = confirmed["price"] if confirmed else command["level"] if market else command["price"]
+                    # Uma cotação liquida primeiro proteções existentes. A nova entrada
+                    # pode cruzar sua própria proteção se houver um salto de preço.
                     _protect_positions(db, events, command, now, price)
+                    count = len(events)
+                    advance(db, events, command, now, price)
+                    if len(events) > count:
+                        _protect_positions(db, events, command, now, price)
         return _result(events)
 
 
@@ -1070,21 +1098,21 @@ def _protect_positions(db, events, command, now, price):
             stops = sorted(legs, key=lambda leg: -sign * leg["stop"])
             exits = [(f"stop {leg['number']}", leg["remaining"], leg["number"]) for leg in stops
                      if leg["remaining"] and (price - leg["stop"]) * sign <= 0]
-        elif (price - levels["stop"]) * sign <= 0:
+        elif levels.get("stop") is not None and (price - levels["stop"]) * sign <= 0:
             exits = [("stop", item["open"], None)]
         else:
             exits = []
         if not exits and legs:
             exits = [(f"alvo {leg['number']}", leg["remaining"], leg["number"]) for leg in legs
                      if leg["remaining"] and (price - leg["price"]) * sign >= 0]
-        if not legs and (price - levels["target"]) * sign >= 0:
+        if not legs and levels.get("target") is not None and (price - levels["target"]) * sign >= 0:
             exits = [("alvo", item["open"], None)]
         # Excluir as saídas já cruzadas. Cada saída sobrevivente só pode apertar o stop.
         closing = {number for _, _, number in exits}
         for leg in legs or ():
             if not leg["remaining"] or leg["number"] in closing or not leg.get("management"):
                 continue
-            change = _tightening(leg, sign, price)
+            change = _tightening(leg, sign, price, item.get("entry_price", ENTRY))
             if change:
                 adjustment = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=item.get("scope", SCOPE),
                                   expected_seq=len(events), action="tighten_stop", change=change)
