@@ -1,3 +1,4 @@
+import { instanceRegistry } from "./instances.js";
 // Configurações (§11.12): aparência, conexão, instâncias, recursos (mt5x resources), configuração em leitura, diagnóstico
 // e sessão.
 import { api, card, clear, confirmedPost, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
@@ -41,6 +42,7 @@ function aparencia(panel) {
 function conexao(panel, store) {
   const status = h("div");
   const instances = h("div");
+  const updateInstances = instanceRegistry(instances);
   const connect = h("button", { class: "primary", onclick: async () => {
     connect.disabled = true;
     try {
@@ -57,20 +59,13 @@ function conexao(panel, store) {
         h("dt", {}, "Verificado em"), h("dd", {}, fmt.dateTime(t.checked_at) + " UTC"),
         t.terminal ? [h("dt", {}, "Terminal"), h("dd", {}, `${t.terminal.name || ""} · build ${t.terminal.build ?? "?"} · negociação algorítmica ${t.terminal.trade_allowed ? "ligada" : "desligada"}`)] : null));
     }).catch((e) => clear(status, errorBox(e)));
-    api("/api/instances").then((data) => clear(instances, table([
-      { label: "Instância", value: (r) => r.name }, { label: "Estado", value: (r) => r.state },
-      { label: "Conta", value: (r) => (r.login ? `${r.login} · ${r.server}` : "—") },
-      { label: "Tipo", value: (r) => r.trade_mode || "—" }, { label: "Modo", value: (r) => r.margin_mode || "—" },
-      { label: "Ponte", value: (r) => (r.bridge.enabled ? `porta ${r.bridge.port}` : "não usada") },
-      { label: "Terminal", value: (r) => r.terminal_path || "—" }], data.instances),
-      h("p", { class: "hint muted" }, data.instances[0] ? data.instances[0].registry : ""))).catch((e) => clear(instances, errorBox(e)));
+    updateInstances();
   };
   clear(panel,
     card("Terminal", status, h("div", { class: "toolbar section" }, connect,
       h("span", { class: "muted" }, "Conectar usa o conector do MT5 Extração; pode iniciar a ponte e abrir o terminal no Wine. Nenhuma ordem é enviada."))),
     h("div", { class: "section" }, card("Instâncias", instances)),
     h("div", { class: "grid two section" },
-      soonCard("Cadastro de instâncias", "Detecção de terminais, nome, cor, prefixo e porta por instância, coletor por instância (MP-INS-01/02/07).", "F3"),
       soonCard("Custos, carteiras e rótulos de magic", "Regras de custo por mercado, carteiras operacionais e rótulos (MP-CST, MP-CAR, MP-TAG).", "F4/F6")));
   refresh();
 }

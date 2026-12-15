@@ -2,6 +2,8 @@
 import csv
 import json
 
+import pytest
+
 from mt5_extracao.collector import account_facts
 from tests.test_mt5_plus_account_facts import _qa_pair
 from tests.test_mt5_plus_simulation_browser import chrome_plus, wait_for  # noqa: F401
@@ -338,3 +340,72 @@ def test_robot_policy_read_only_missing_invalid_and_insufficient(chrome_plus):
     page.text("7 dias")
     page.capture("politica")
     assert ctx.config.get("ROBOTS", "allow_real") == "false"
+
+
+@pytest.mark.parametrize("theme", ["escuro", "claro"])
+def test_configure_inactive_instance_in_browser_without_opening_terminal(chrome_plus, tmp_path, monkeypatch, theme):
+    from mt5_extracao.bootstrap import mt5_locator
+    from tests.test_mt5_plus_instances import terminal
+    from mt5_extracao.api.instances import registered
+
+    page, ctx = chrome_plus
+    path = terminal(tmp_path, "ambiente-qa")
+    monkeypatch.setattr(mt5_locator.paths, "is_windows", lambda: False)
+    monkeypatch.setattr(mt5_locator, "find_installations",
+                        lambda: mt5_locator.find_wine_installations([path.parents[2]]))
+    page.route("configuracoes")
+    page.click("Conexão e instâncias")
+    page.text("Instância principal (config.ini)")
+    page.click("Procurar instalações")
+    page.click("Usar instalação")
+    page.text("NOVA INSTÂNCIA")
+    assert page.js("""document.activeElement.getAttribute('aria-label')""") == "Nome da instância"
+    assert page.js("""[...document.querySelectorAll('#main input')].some(el => el.value.endsWith('Terminal QA'))""")
+    assert not registered(ctx.db)
+    page.js("""document.querySelector('[aria-label="Nome da instância"]').value = 'Mesa QA'""")
+    page.js("""document.querySelector('[aria-label="Porta da ponte"]').value = '19200'""")
+    page.click("Salvar instância")
+    page.text("Apenas cadastro local")
+    page.click("Cancelar")
+    wait_for("retorno ao formulário", lambda: page.js("!document.querySelector('dialog[open]')"))
+    assert not registered(ctx.db)
+    page.click("Salvar instância")
+    page.click("Confirmar")
+    page.text("Mesa QA · revisão 1 salva. Conexão inativa.")
+    page.click("Editar Mesa QA")
+    page.js("""document.querySelector('[aria-label="Nome da instância"]').value = 'Mesa B'""")
+    page.click("Salvar instância")
+    page.click("Confirmar")
+    page.text("Mesa B · revisão 2 salva. Conexão inativa.")
+    page.js(f"localStorage.setItem('mt5p.theme','{theme}')")
+    before = page.js("performance.timeOrigin")
+    page.call("Page.reload", ignoreCache=True)
+    wait_for("reabrir configurações", lambda: page.js("performance.timeOrigin") != before)
+    page.text("Editar Mesa B")
+    page.text("19200 · inativa")
+    assert page.js("document.documentElement.dataset.theme") == ("dark" if theme == "escuro" else "light")
+    page.js("""[...document.querySelectorAll('button')].find(
+        el => el.innerText === 'Editar Mesa B').scrollIntoView({block:'center',behavior:'instant'})""")
+    wait_for("tabela de instâncias estabilizada", lambda: page.js("""(() => {
+        const button = [...document.querySelectorAll("button")].find(el => el.innerText === "Editar Mesa B");
+        const wrap = button?.closest(".table-wrap");
+        return wrap && wrap.getAnimations({subtree:true}).length === 0 &&
+            wrap.scrollWidth <= wrap.clientWidth && wrap.innerText.includes("Cadastrada");
+    })()"""))
+    ratio = page.js("""(() => {
+        const button = [...document.querySelectorAll('button')].find(el => el.innerText === 'Editar Mesa B');
+        const cell = button.closest('tr').querySelector('td');
+        const luma = color => {
+            const [r, g, b] = color.match(/[0-9]+/g).slice(0, 3).map(Number).map(x => x / 255)
+                .map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+            return 0.2126*r + 0.7152*g + 0.0722*b;
+        };
+        const fg = luma(getComputedStyle(cell).color);
+        const bg = luma(getComputedStyle(cell.closest('.card')).backgroundColor);
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    })()""")
+    page.capture("instancia-inativa")
+    print(f"Contraste da instância após recarga em tema {theme} {ratio:.2f}")
+    assert ratio >= 4.5
+    rows = registered(ctx.db)
+    assert len(rows) == 1 and rows[0]["revision"] == 2 and rows[0]["login"] is None

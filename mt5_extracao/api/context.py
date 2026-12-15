@@ -165,9 +165,9 @@ class ApiContext:
             "bridge": {"enabled": self.config.getboolean("BRIDGE", "enabled", fallback=False),
                        "port": self.config.getint("BRIDGE", "port", fallback=18812)},
             "state": status["state"], "message": status["message"],
-            "login": account.get("login"), "server": account.get("server"),
+            "login": account.get("login"), "login_text": account.get("login_text"), "server": account.get("server"),
             "trade_mode": account.get("trade_mode"), "margin_mode": account.get("margin_mode"),
-            "registry": "Cadastro de várias instâncias (MP-INS-02) chega na F3; hoje a instância vem do config.ini."}]
+            "registry": "Somente a instância principal fornece dados nesta versão. Os demais cadastros ficam inativos até a qualificação da conexão."}]
 
     # --- configurações -----------------------------------------------------------------------------------
 
