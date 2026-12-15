@@ -84,6 +84,8 @@ def _browser_ids(record):
 
 def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     app = FastAPI(title="MT5 Plus", version="0.1.0", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+    from .sampler import Supervisor
+    app.state.sampler = Supervisor(ctx)
     hub = Hub()
     app.state.ctx, app.state.guard, app.state.hub = ctx, guard, hub
 
@@ -264,6 +266,35 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def equity_history():
         from .equity import read
         return read(ctx)
+
+    @app.get("/api/equity/collector")
+    def collector_status():
+        return app.state.sampler.status()
+
+    @app.post("/api/equity/collector")
+    async def collector_start(request: Request):
+        from sqlalchemy.exc import SQLAlchemyError
+        body = await _body(request)
+        if (not isinstance(body, dict) or set(body) != {"scope", "interval"}
+                or type(body["interval"]) is not int or not 1 <= body["interval"] <= 60
+                or not isinstance(body["scope"], dict)):
+            return JSONResponse({"error": "Informe a conta e um intervalo inteiro entre 1 e 60 s."}, status_code=400)
+        try:
+            return await run_in_threadpool(app.state.sampler.start, body["scope"], body["interval"])
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except SQLAlchemyError:
+            return JSONResponse({"error": "Não foi possível reservar a conta para coleta."}, status_code=503)
+
+    @app.post("/api/equity/collector/stop")
+    async def collector_stop(request: Request):
+        body = await _body(request)
+        if not isinstance(body, dict) or set(body) != {"generation"} or not isinstance(body["generation"], str):
+            return JSONResponse({"error": "Informe a sessão de coleta."}, status_code=400)
+        try:
+            return await run_in_threadpool(app.state.sampler.stop, body["generation"])
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
 
     @app.post("/api/equity/samples")
     async def equity_sample(request: Request):
@@ -1999,6 +2030,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                                 "reason": exposure["reason"] if rows is None else None}
                     else:
                         data = await run_in_threadpool(_topic_state, ctx, hub, topic.name, params)
+                    if topic.name == "health" or (topic.name == "equity" and params.get("instance") == "principal"):
+                        data["collector"] = app.state.sampler.status()
                     new = _digest(data)
                     if new != digest:
                         seq += 1

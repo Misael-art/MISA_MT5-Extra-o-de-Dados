@@ -32,6 +32,17 @@ function equityPlot(root, items) {
   return () => { frame.dispose(); cleanup(); };
 }
 
+const phase = { starting: "Iniciando", running: "Coletando", waiting: "Aguardando", offline: "Sem conexão com o terminal",
+    retry: "Recuperando", failed: "Interrompido", stopping: "Parada solicitada", off: "Desligado" };
+
+export function collectorLabel(c) {
+  if (!c) return "Coletor sem confirmação";
+  const sample = c.age_ms == null ? "" : c.age_ms < 0 ? " · confira o relógio" : ` · amostra há ${fmt.num(c.age_ms / 1000, 1)} s`;
+  const ram = c.rss_mib == null ? "" : ` · ${fmt.num(c.rss_mib, 1)} MiB`;
+  const cpu = c.cpu_pct == null ? "" : ` · CPU ${fmt.num(c.cpu_pct, 2)}%`;
+  return `Coletor · ${phase[c.phase] || "Desconhecido"}` + (c.active ? sample + ram + cpu : "");
+}
+
 export function equityTab(root, { store }) {
   function accountKey() {
     const a = store.terminal?.account;
@@ -45,22 +56,81 @@ export function equityTab(root, { store }) {
   const refresh = h("button", { onclick: () => load() }, "Reler patrimônio");
   const save = h("button", { class: "primary", disabled: true, onclick: async () => {
     const scope = current?.scope, original = revision;
-    if (!scope || !online || writing) return;
+    if (!scope || !online || writing || save.disabled) return;
     const ok = await confirmDialog(`${description(scope)}. Gravar uma amostra de patrimônio na base local? Apenas leitura do terminal.`);
     if (!ok || disposed) return;
-    if (revision !== original || !online || writing) {
+    if (revision !== original || !online || writing || save.disabled) {
       clear(status, "A leitura mudou. Confira a conta antes de confirmar novamente.");
       return;
     }
     await load(scope);
   } }, "Gravar amostra");
-  clear(root, h("div", { class: "toolbar" }, save, refresh), status,
+  let collector = null, busy = false;
+  const seconds = h("input", { type: "number", min: 1, max: 60, step: 1, value: 1, "aria-label": "Intervalo em segundos" });
+  const control = h("button", { disabled: true, onclick: changeCollector }, "Iniciar coleta");
+  const progress = h("p", { class: "hint" });
+  const notice = h("p", { role: "status", class: "warn" });
+  function controls() {
+    const active = !!collector?.active;
+    save.disabled = !online || writing || busy || !current || active || identity(current.scope) !== accountKey();
+    seconds.disabled = active || busy;
+    control.disabled = busy || !online || !collector || (active ? collector.phase === "stopping" : save.disabled);
+    control.textContent = active ? "Parar coleta" : "Iniciar coleta";
+    if (!collector || !online) {
+      clear(progress, "Coletor sem confirmação. Confira a conexão antes de agir.");
+      return;
+    }
+    const c = collector;
+    if (active) seconds.value = c.interval;
+    const measured = c.effective_ms == null ? "Intervalo efetivo pendente" : `Intervalo efetivo (mediana) ${c.effective_ms} ms`;
+    clear(progress, collectorLabel(c),
+      c.scope ? ` · ${description(c.scope)} · a cada ${c.interval} s · ${measured} · ${c.count} gravações · ${c.restarts} reinícios` : "",
+      c.last_ms ? ` · Última gravação ${stamp(c.last_ms)} UTC` : "", c.error ? " · " + c.error : "");
+  }
+
+  async function changeCollector() {
+    if (control.disabled) return;
+    const active = collector.active, generation = collector.generation;
+    const scope = active ? collector.scope : current.scope;
+    const interval = seconds.valueAsNumber;
+    clear(notice);
+    if (!active && (!Number.isInteger(interval) || interval < 1 || interval > 60)) {
+      clear(notice, "Escolha um intervalo inteiro de 1 a 60 segundos.");
+      return;
+    }
+    const action = active ? "Parar a coleta desta conta?" :
+      `Gravar patrimônio a cada ${interval} s? A coleta continua com a janela fechada enquanto a API estiver ativa. Para encerrar, use Parar coleta. Apenas leitura do terminal.`;
+    if (!await confirmDialog(`${description(scope)}. ${action}`) || disposed) return;
+    if (control.disabled || active !== collector.active || generation !== collector.generation ||
+        (!active && identity(scope) !== accountKey())) {
+      clear(notice, "A conta ou a coleta mudou. Confira o estado antes de confirmar novamente.");
+      return;
+    }
+    busy = true;
+    controls();
+    try {
+      const next = await api("/api/equity/collector" + (active ? "/stop" : ""),
+        { method: "POST", body: active ? { generation } : { scope, interval } });
+      if (!disposed && online && collector?.generation === generation) collector = next;
+    } catch (error) {
+      if (disposed) return;
+      clear(notice, error.message + " Confira o estado da coleta.");
+      collector = null;
+      try { collector = await api("/api/equity/collector"); } catch { /* a assinatura reconfirma o estado */ }
+    } finally {
+      busy = false;
+      if (!disposed) { controls(); load(); }
+    }
+  }
+
+  clear(root, h("div", { class: "toolbar" }, save, refresh,
+      h("label", {}, "Intervalo (s) ", seconds), control), status, progress, notice,
     h("p", { class: "hint" }, "Uma amostra por conta, servidor e segundo de recepção. Hora do servidor indisponível em account_info. A leitura da aba não grava dados."),
     body);
 
   function reset() {
     current = null;
-    save.disabled = true;
+    controls();
     disposePlot?.();
     disposePlot = null;
     clear(body);
@@ -74,7 +144,7 @@ export function equityTab(root, { store }) {
       return;
     }
     current = data;
-    save.disabled = writing || !online;
+    controls();
     clear(status, description(data.scope), data.inserted == null ? "" :
       data.inserted ? " · Amostra gravada." : " · Amostra já registrada.");
     if (!data.latest) { clear(body, h("p", {}, "Nenhuma amostra de patrimônio nesta conta.")); return; }
@@ -112,7 +182,7 @@ export function equityTab(root, { store }) {
       if (scope) writing = false;
       if (!disposed && mine === revision) {
         refresh.disabled = !online;
-        save.disabled = !online || !current || identity(current.scope) !== accountKey();
+        controls();
       } else if (scope && !disposed && online) load();
     }
   }
@@ -129,6 +199,8 @@ export function equityTab(root, { store }) {
   const offStatus = ws.onStatus(state => {
     if (online === state.connected) return;
     online = state.connected;
+    collector = null;
+    controls();
     if (online) load();
     else {
       revision++;
@@ -139,6 +211,8 @@ export function equityTab(root, { store }) {
   });
   const off = ws.subscribe("equity:principal", message => {
     if (disposed || !online) return;
+    collector = message.data?.collector || null;
+    controls();
     if (message.type !== "state" || !message.data.available) {
       revision++;
       reset();

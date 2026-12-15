@@ -103,3 +103,112 @@ def test_equity_rechecks_identity_between_observation_and_write(make_client):
     backend.account_info = lambda: next(replies)
     assert client.post("/api/equity/samples", json=scope).status_code == 409
     assert not inspect(client.app.app.state.ctx.db.engine).has_table("_mt5p_equity_samples")
+
+
+def test_session_equity_collector_survives_page_close_and_blocks_another_writer(make_client):
+    from mt5_extracao.api.sampler import Supervisor
+    from mt5_extracao.collector import equity
+    client = authed(*make_client(backend=LiveFake()))
+    app = client.app.app
+    ctx = app.state.ctx
+    scope = client.get("/api/equity").json()["scope"]
+    assert not client.get("/api/equity/collector").json()["active"]
+    service = app.state.sampler
+    service.factory = LiveFake
+    other = Supervisor(ctx, factory=LiveFake)
+    start = {"scope": scope, "interval": 1}
+    for bad in (True, 0, 61, 1.2):
+        assert client.post("/api/equity/collector", json=dict(start, interval=bad)).status_code == 400
+    try:
+        with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws") as socket:
+            socket.send_json({"op": "subscribe", "topics": ["equity:principal"]})
+            assert socket.receive_json()["data"]["latest"] is None
+            opened = client.post("/api/equity/collector", json=start)
+            assert opened.status_code == 200 and opened.json()["active"]
+            assert client.post("/api/equity/collector", json=start).status_code == 409
+        with pytest.raises(ValueError, match="escritor"):
+            other.start(scope, 1)
+        assert service.wait_samples(2, timeout=10)
+        actual = client.get("/api/equity/collector").json()
+        assert actual["count"] >= 2 and actual["effective_ms"] > 0
+        assert client.post("/api/equity/samples", json=scope).status_code == 409
+        assert client.post("/api/equity/collector/stop", json={"generation": "antiga"}).status_code == 409
+        assert service.status()["active"]
+        stop = client.post("/api/equity/collector/stop", json={"generation": opened.json()["generation"]})
+        assert stop.status_code == 200 and not stop.json()["active"]
+        assert len(equity.history(ctx.db.engine, scope)["items"]) == stop.json()["count"]
+        other.start(scope, 1)
+        assert other.wait_samples(1, timeout=10)
+    finally:
+        service.close()
+        other.close()
+
+
+def test_session_collector_fences_stale_writer_and_simultaneous_manual_sample(tmp_path, monkeypatch):
+    from mt5_extracao.collector import equity
+    engine = create_engine("sqlite:///" + str(tmp_path / "lease.db"))
+    raw = vars(LiveFake().account_info())
+    scope = equity.identity(raw)
+    clock = [1000]
+    monkeypatch.setattr(equity, "_now", lambda: clock[0])
+    try:
+        equity.claim(engine, scope, "first", 1)
+        with pytest.raises(ValueError, match="escritor"):
+            equity.record(engine, scope, raw, 2000)
+        clock[0] += 90000
+        equity.claim(engine, scope, "second", 1)
+        equity.release(engine, scope, "first")
+        with pytest.raises(ValueError, match="escritor"):
+            equity.record(engine, scope, raw, clock[0], owner="first")
+        assert equity.record(engine, scope, raw, clock[0], owner="second")
+    finally:
+        engine.dispose()
+
+
+class ChangedAccount(LiveFake):
+    def account_info(self):
+        account = super().account_info()
+        if getattr(self, "seen", False):
+            account.server = "Outra"
+        self.seen = True
+        return account
+
+
+def test_collector_stops_on_mid_read_switch_and_never_uses_default_adapter(make_client):
+    client = authed(*make_client(backend=LiveFake()))
+    service = client.app.app.state.sampler
+    scope = client.get("/api/equity").json()["scope"]
+    with pytest.raises(ValueError, match="adaptador"):
+        service.start(scope, 1)
+    service.factory = ChangedAccount
+    try:
+        service.start(scope, 1)
+        assert not service.wait_samples(1, timeout=10)
+        result = service.status()
+        assert not result["active"] and "mudou" in result["error"]
+        assert not client.get("/api/equity").json()["items"]
+    finally:
+        service.close()
+
+
+def _interrupted_source(marker):
+    if not marker.exists():
+        marker.touch()
+        raise SystemExit(2)
+    return LiveFake()
+
+
+def test_collector_worker_recovery_preserves_single_writer(make_client, tmp_path):
+    from functools import partial
+    client = authed(*make_client(backend=LiveFake()))
+    service = client.app.app.state.sampler
+    scope = client.get("/api/equity").json()["scope"]
+    service.factory = partial(_interrupted_source, tmp_path / "worker-exited")
+    try:
+        start = service.start(scope, 1)
+        assert service.wait_samples(1, timeout=10)
+        result = service.stop(start["generation"])
+        assert result["restarts"] == 1 and result["count"] >= 1
+        assert len(client.get("/api/equity").json()["items"]) == result["count"]
+    finally:
+        service.close()

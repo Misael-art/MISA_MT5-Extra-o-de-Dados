@@ -270,3 +270,56 @@ def test_equity_sample_chart_keeps_gap_and_never_writes_changed_identity(chrome_
     page.text("Sem identidade de conta")
     assert page.js("""[...document.querySelectorAll('button')].some(
         b => b.innerText.trim() === 'Gravar amostra' && b.disabled)""")
+
+
+def test_equity_collector_is_explicit_survives_navigation_and_stops_from_plus(chrome_plus):
+    from mt5_extracao.api.terminal import TerminalGateway
+    from tests.test_mt5_plus_api import LiveFake
+
+    page, ctx = chrome_plus
+    ctx.gateway = TerminalGateway(ctx.config_path, provider=LiveFake, cache_seconds=0)
+    ctx.test_sampler.factory = LiveFake
+    page.route("performance")
+    page.click("Patrimônio")
+    page.text("Coletor · Desligado")
+    page.text("Nenhuma amostra de patrimônio nesta conta.")
+    page.js("""document.querySelector('[aria-label="Intervalo em segundos"]').value = '0'""")
+    page.click("Iniciar coleta")
+    page.text("Escolha um intervalo inteiro")
+    assert not ctx.test_sampler.status()["active"]
+    page.js("""document.querySelector('[aria-label="Intervalo em segundos"]').value = '1'""")
+    page.click("Iniciar coleta")
+    page.text("A coleta continua com a janela fechada")
+    page.click("Confirmar")
+    page.text("Parar coleta")
+    page.route("operar")
+    assert ctx.test_sampler.wait_samples(2, timeout=10)
+    page.route("atividade")
+    page.text("Patrimônio da instância principal")
+    wait_for("consumo do coletor", lambda: page.js(
+        """['main','footer'].every(id => document.getElementById(id).innerText.includes('· CPU '))"""))
+    page.capture("saude-coletor")
+    assert page.js("""(() => {
+      const el = document.getElementById('footer');
+      el.scrollIntoView({block:'end',behavior:'instant'});
+      const rect = el.getBoundingClientRect();
+      return rect.top > document.getElementById('topbar').getBoundingClientRect().bottom && rect.bottom <= innerHeight + 1;
+    })()""")
+    page.capture("rodape-coletor")
+    page.js("window.scrollTo({top:0,behavior:'instant'})")
+    page.route("performance")
+    page.click("Patrimônio")
+    page.text("Intervalo efetivo (mediana)")
+    page.text("Última gravação")
+    page.text("Patrimônio observado")
+    page.capture("coletor")
+    assert page.js("""[...document.querySelectorAll('button')].some(
+      b => b.innerText.trim() === 'Gravar amostra' && b.disabled)""")
+    page.click("Parar coleta")
+    page.text("Parar a coleta desta conta?")
+    page.click("Confirmar")
+    wait_for("parada do coletor", lambda: page.js(
+        """document.getElementById('main').innerText.includes('Coletor · Desligado')"""))
+    assert not ctx.test_sampler.status()["active"]
+    page.click("Reler patrimônio")
+    page.text("Último registro")
