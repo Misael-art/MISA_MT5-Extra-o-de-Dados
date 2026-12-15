@@ -1,0 +1,114 @@
+"""Aba Dados em janela, usando somente a base da composição descartável."""
+import hashlib
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from mt5_extracao.api.terminal import TerminalGateway
+from mt5_extracao.timeframes import Timeframe
+from tests.fakes import FakeMT5
+from tests.test_mt5_plus_simulation_browser import chrome_plus, wait_for  # noqa: F401
+from tests.test_mt5_plus_studies import _bars
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_data_preserves_filter_and_fresh_rows_after_delayed_first_reply(chrome_plus, failure):
+    page, ctx = chrome_plus
+    # A primeira resposta fica retida no cliente, inclusive no caso de erro.
+    # O servidor calcula de fato os dois inventários em bases distintas no tempo.
+    page.js("""(() => {
+      const read = window.fetch;
+      window.fetch = async (...args) => {
+        if (!String(args[0]).startsWith('/api/data/base?')) return read(...args);
+        window.fetch = read;
+        const reply = await read(...args);
+        const body = await reply.text();
+        return new Promise(resolve => {
+          window.releaseInventory = () => resolve(new Response(body, {status: %d}));
+        });
+      };
+    })()""" % (503 if failure else 200))
+    page.route("dados")
+    wait_for("primeira resposta retida", lambda: page.js("typeof window.releaseInventory === 'function'"))
+    page.js("""(() => {
+      const input = document.querySelector('[aria-label="Filtrar ativo"]');
+      input.focus(); input.value = 'eur'; input.dispatchEvent(new Event('input'));
+    })()""")
+    ctx.db.save_ohlcv_data("EURUSD", "15 minutos", _bars(120, "15min"))
+    ctx.db.save_ohlcv_data("GBPUSD", "15 minutos", _bars(120, "15min"))
+    page.click("Atualizar lista")
+    page.text("1 visível(is) no filtro")
+    page.call("Runtime.evaluate", expression="""(async () => {
+      window.releaseInventory();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    })()""", awaitPromise=True)
+    assert page.js("""document.querySelector('[aria-label="Filtrar ativo"]').value""") == "eur"
+    assert page.js("""[...document.querySelectorAll('#main tbody tr')].some(r=>r.innerText.includes('EURUSD'))""")
+    assert not page.js("""[...document.querySelectorAll('#main tbody tr')].some(r=>r.innerText.includes('GBPUSD'))""")
+    assert not page.errors
+
+
+class SeriesTerminal(FakeMT5):
+    advance = False
+
+    def terminal_info(self):
+        return SimpleNamespace(connected=True, name="QA", company="QA", trade_allowed=False, build=5000)
+
+    def account_info(self):
+        return SimpleNamespace(login=11, server="QA", trade_mode=0, trade_allowed=False, currency="USD")
+
+    def symbol_info(self, symbol):
+        return SimpleNamespace(custom=False, name=symbol) if symbol in self.symbols else None
+
+    def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+        # O FakeMT5 tem um fim fixo. Desloca esse fim em uma barra na terceira rodada.
+        if self.advance and start_pos:
+            start_pos -= 1
+        return super().copy_rates_from_pos(symbol, timeframe, start_pos, count)
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_incremental_four_series_then_study(chrome_plus):
+    page, ctx = chrome_plus
+    fake = SeriesTerminal(symbols=["EURUSD", "GBPUSD"])
+    ctx.gateway = TerminalGateway(str(ctx.config_path), provider=lambda: fake, cache_seconds=0)
+    page.route("dados")
+    page.text("Histórico de barras do MT5")
+
+    def update(symbol, tf, initial=False):
+        wait_for("seleção da série", lambda: page.js("""(() => {
+          const sym = document.querySelector('[aria-label="Símbolo para extração"]');
+          const tf = document.querySelector('[aria-label="Timeframe para extração"]');
+          if (!tf?.options.length) return false;
+          sym.value = %s; sym.dispatchEvent(new Event('input'));
+          tf.value = %s; tf.dispatchEvent(new Event('change'));
+          return !!tf.value;
+        })()""" % (json.dumps(symbol), json.dumps(tf))))
+        page.click("Atualizar série")
+        phase = "Primeira carga" if initial else "Atualização"
+        page.text(f"{phase} concluída · {symbol} {tf} · QA")
+        frame = ctx.db.load_ohlcv(symbol, Timeframe[tf].label)
+        assert len(frame) and frame.time.is_unique and frame.time.is_monotonic_increasing
+        return frame
+
+    def fingerprint(df):
+        return hashlib.sha256(df.to_csv(index=False).encode()).hexdigest()
+
+    chosen = [("EURUSD", "M1"), ("EURUSD", "M15"), ("GBPUSD", "M5"), ("GBPUSD", "H1")]
+    before = {item: update(*item, initial=True) for item in chosen}
+    for item in chosen:
+        assert fingerprint(update(*item)) == fingerprint(before[item])
+        page.text("0 novas")
+    fake.advance = True
+    for item in chosen:
+        frame = update(*item)
+        page.text("1 nova ·")
+        assert len(frame) == len(before[item]) + 1
+        assert fingerprint(frame.iloc[:-1]) == fingerprint(before[item])
+        print(item, len(frame), fingerprint(before[item]), fingerprint(frame))
+    page.capture("incremental")
+    page.click("Estudar série")
+    page.text("Analisar · estudo persistido")
+    wait_for("origem GBPUSD H1", lambda: page.js(
+        """document.querySelector('select[aria-label="Série gravada"]')?.value === "GBPUSD|H1" """))
