@@ -499,3 +499,29 @@ def test_simulated_missing_exit_receipt_never_releases_the_position(book):
         book.step("reconcile")
     assert sim.run(book.path) == state
     assert state["exposure"] == 12 and len(state["deals"]) == 1
+
+
+def test_amendment_credits_only_the_current_reservation_and_preserves_old_cut(book):
+    book.step("reserve", side="venda", volume=2)
+    book.step("accept")
+    other = book.uid
+    book.uid = str(uuid.uuid4())
+    book.step("reserve", side="compra", volume=1)
+    state = book.step("accept")
+    assert state["reserved"] == 36 and state["remaining"] == 24
+    choices = state["amendments"][book.uid]
+    assert [row["remaining"] for row in choices] == [24, 12, 0, -12, -24]
+    assert [row["allowed"] for row in choices] == [False, True, True, False, False]
+    assert state["amendments"][other][3]["allowed"]
+    assert not state["amendments"][other][1]["allowed"]
+    with pytest.raises(sim.SimulationError, match="limite conjunto"):
+        book.step("amend", volume=4)
+    actual = book.step("amend", volume=3)
+    assert actual["remaining"] == choices[2]["remaining"] == 0
+    assert actual["reserved"] == 60 and len(actual["events"]) == 5
+    assert sim.run(book.path, cut=(4, state["digest"], state["risk_day"])) == state
+    legacy = {k: v for k, v in state.items() if k not in ("digest", "amendments")}
+    legacy["digest"] = sim._digest(legacy)
+    assert sim.run(book.path, cut=(4, legacy["digest"], legacy["risk_day"])) == legacy
+    stopped = book.step("halt")
+    assert all(not opt["allowed"] for same in stopped["amendments"].values() for opt in same)

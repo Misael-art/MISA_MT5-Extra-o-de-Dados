@@ -375,3 +375,58 @@ def test_browser_with_unconfirmed_exit_never_resends(chrome_plus):
     from mt5_extracao.api import simulation
     closed = simulation.run(ctx.config_path)
     assert closed["exposure"] == 0 and [d["entry"] for d in closed["deals"]] == [0, 1]
+
+
+def test_amend_partial_entry_cancel_balance_and_two_exits(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+
+    def edit(label, value):
+        wait_for(label, lambda: page.js(f"""(() => {{
+          const input = [...document.querySelectorAll('#main label')].find(
+            el => el.innerText.trim() === '{label}' && !el.closest('[inert]'))?.querySelector('input');
+          if (!input) return false;
+          input.value = '{value}';
+          input.dispatchEvent(new Event('input', {{bubbles: true}}));
+          return true;
+        }})()"""))
+
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    edit("Quantidade", 3)
+    page.text("Nova reserva 36,00 · disponível após alteração 24,00")
+    assert page.js("""[...document.querySelectorAll('button')].filter(e =>
+        e.innerText === 'Simular execução' || e.innerText === 'Simular perda de confirmação')
+        .filter(e => e.disabled).length""") == 2
+    page.click("Alterar volume")
+    page.text("reservado 36 · exposição 0")
+    edit("Quantidade", 2)
+    page.click("Simular execução")
+    page.text("reservado 12 · exposição 24")
+    page.click("Cancelar saldo pendente")
+    page.text("SALDO CANCELADO · PENDENTE 0 · POSIÇÃO ABERTA 2")
+    page.text("reservado 0 · exposição 24")
+    page.capture("saldo-cancelado")
+    edit("Quantidade", 1)
+    edit("Preço de saída", 96)
+    page.click("Simular saída")
+    page.text("reservado 0 · exposição 12")
+    page.text("Perdas realizadas no dia UTC 6,00 · disponível 42,00")
+    page.text("Realizado -7,00 · flutuante -4,00")
+    page.capture("saida-parcial")
+    edit("Preço de saída", 110)
+    page.click("Simular saída")
+    page.text("reservado 0 · exposição 0")
+    page.text("Perdas realizadas no dia UTC 6,00 · disponível 54,00")
+    page.click("Abrir simulação em Performance")
+    page.text("1 operação · líquido 2,00")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 7")
+    page.text("Realizado +2,00 · flutuante 0,00")
+    snapshot = simulation.run(ctx.config_path)
+    assert snapshot["digest"] in page.js("document.body.innerText")
+    assert [d["volume"] for d in snapshot["deals"]] == [2, 1, 1]
+    assert len({d["position_id"] for d in snapshot["deals"]}) == 1
+    assert snapshot["balance"] == snapshot["equity"] == 10002
+    assert snapshot["calendar"]["days"][0]["net"] == snapshot["performance"]["summary"]["net"] == 2

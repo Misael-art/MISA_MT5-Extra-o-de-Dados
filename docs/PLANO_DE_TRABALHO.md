@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Alteração e saldo em SIM.** O serviço calcula o saldo disponível após substituir apenas a reserva selecionada. Na boleta, confira a prévia antes de alterar o volume. Cancelar a pendência depois de uma execução parcial deixa a posição aberta e mostra o saldo cancelado.
+
 **F2 · Paleta de comandos.** Use Ctrl+K ou o botão da barra global. Filtre telas e períodos, escolha com as setas e confirme com Enter. Esc fecha sem alterar a seleção. A paleta omite comandos operacionais e respeita os diálogos de confirmação já abertos.
 
 **F9 · Inventário do Laboratório.** Ao abrir o Laboratório, Analisar, Compor, Experimentos e Campanhas compartilham a consulta atualizada das séries. A quantidade de barras na base acompanha a atualização. O estudo salvo mantém a janela e a revisão.

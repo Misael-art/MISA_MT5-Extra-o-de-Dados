@@ -184,11 +184,33 @@ export function simulationPanel(root, interactive = false) {
       else if (!uncertain && i.pending) {
         if (i.state === "GRAVADA") controls.push(h("span", {}, `Aceite até ${timestamp(i.expires_at)} UTC`),
           button("accept", "Simular aceite", locked), button("reject", "Simular recusa"));
-        else controls.push(h("label", {}, "Quantidade ", qty),
-          i.state === "ACEITA" && button("amend", "Alterar volume", locked),
-          button("fill", "Simular execução", locked), button("lose_ack", "Simular perda de confirmação", locked));
+        else {
+          const amend = i.state === "ACEITA" && button("amend", "Alterar volume");
+          const fill = button("fill", "Simular execução");
+          const lost = button("lose_ack", "Simular perda de confirmação");
+          const note = h("span", { role: "status", class: "hint" });
+          const previewChange = () => {
+            const row = data.previews.find(value => value.volume === qty.valueAsNumber);
+            fill.disabled = lost.disabled = locked || !row || row.volume > i.pending;
+            if (amend) {
+              const option = data.amendments?.[i.intent_id]?.find(value => value.volume === qty.valueAsNumber);
+              amend.disabled = locked || !option?.allowed;
+              note.textContent = !option ? "Informe uma quantidade inteira entre 1 e 5."
+                : row.volume === i.pending ? "Quantidade igual ao saldo pendente."
+                : option.remaining < 0 ? "Alteração acima do limite disponível da carteira."
+                : `Nova reserva ${fmt.num(option.reservation)} · disponível após alteração ${fmt.num(option.remaining)}`;
+            } else {
+              note.textContent = !row || row.volume > i.pending
+                ? `Informe uma quantidade inteira de 1 a ${i.pending}.` : "";
+            }
+          };
+          qty.addEventListener("input", previewChange);
+          previewChange();
+          controls.push(h("label", {}, "Quantidade ", qty), amend, fill, lost, note);
+        }
         controls.push(button("cancel", "Cancelar saldo pendente"));
       } else if (!uncertain && i.open) {
+        qty.max = i.open;
         controls.push(h("label", {}, "Quantidade ", qty),
           h("label", {}, "Preço de saída ", price), button("exit", "Simular saída"),
           button("lose_exit_ack", "Simular perda de confirmação da saída"));
@@ -210,7 +232,8 @@ export function simulationPanel(root, interactive = false) {
           h("button", { type: "submit" }, i.protection ? "Alterar proteção" : "Aplicar proteção")));
         } else controls.push(h("span", {}, "Cotação no limite de SIM. Sem espaço para stop e alvo."));
       }
-      return h("section", {}, h("h3", {}, `${i.side} · ${i.state} · pendente ${i.pending} · posição aberta ${i.open}`),
+      const state = i.state === "CANCELADA" && i.open ? "Saldo cancelado" : i.state;
+      return h("section", {}, h("h3", {}, `${i.side} · ${state} · pendente ${i.pending} · posição aberta ${i.open}`),
         h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"} · flutuante ${fmt.signed(i.floating)}`),
         i.open > 0 && h("p", {}, i.protection
           ? `Stop ${i.protection.stop} · alvo ${i.protection.target} · volume protegido ${i.open}`
