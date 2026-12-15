@@ -162,3 +162,41 @@ def test_historical_orders_retain_last_receipt_and_exact_tickets(chrome_plus):
     page.text("A conta conectada difere da seleção")
     assert fake.order_reads == previous
     assert page.js(receipt) != confirmed
+
+
+def test_export_rejects_changed_rows_beyond_500_and_reloads(chrome_plus, tmp_path):
+    page, ctx = chrome_plus
+    rows = [dict(row, position_id=i+1, ticket=2*i+j+1, time=row["time"]+180*i)
+            for i in range(501) for j, row in enumerate(_qa_pair())]
+    account_facts.ingest(ctx.db.engine, 11, "QA", rows, source="QA")
+    page.call("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(tmp_path))
+    page.route("performance")
+    page.text("500 mais recentes de 501")
+    file = tmp_path / "mt5plus-operacoes.csv"
+
+    def download():
+        assert page.js("""(() => {
+            const button = [...document.querySelectorAll('main section.card:not(.ranking) > h2 button')]
+                .find(el => el.innerText === 'Exportar CSV');
+            if (!button || button.disabled) return false;
+            button.click();
+            return true;
+        })()""")
+
+    account_facts.ingest(ctx.db.engine, 11, "QA", [dict(rows[1], commission=-3)], source="QA")
+    download()
+    page.text("O resultado mudou")
+    assert not file.exists()
+    before = page.js("performance.timeOrigin")
+    page.call("Page.reload", ignoreCache=True)
+    wait_for("nova consulta", lambda: page.js("performance.timeOrigin") != before)
+    page.text("500 mais recentes de 501")
+    page.text("total não conciliado")
+    download()
+    page.text("CSV gerado com 501 operações")
+    wait_for("CSV integral", lambda: file.is_file() and file.stat().st_size)
+    with file.open(encoding="utf-8-sig", newline="") as stream:
+        records = list(csv.DictReader(stream, delimiter=";"))
+    assert len(records) == 501 and records[-1]["Estado"] == "incompleta"
+    assert records[-1]["Líquido"] == "" and records[-1]["Deals"] == "1, 2"
+    assert sum(float(r["Líquido"] or 0) for r in records) == 4000

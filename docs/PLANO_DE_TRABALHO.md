@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**F4 · CSV de operações.** A tabela exibe até 500 linhas recentes.
+O CSV de Performance inclui todo o filtro, em blocos no servidor.
+Conta, servidor, filtros e linhas participam da conferência do corte.
+Uma mudança, mesmo fora da tabela, exige atualizar e conferir a tela.
+A projeção em memória e o arquivo de download ainda dependem do tamanho
+da seleção. Verificar amostras grandes separadamente.
+
 **F0 · Reinício da API de simulação.** O teste de navegador encerra a
 API do cenário depois de perder a confirmação. A aba deve sinalizar
 desconexão e deixar os comandos inativos. Outro processo abre o mesmo
