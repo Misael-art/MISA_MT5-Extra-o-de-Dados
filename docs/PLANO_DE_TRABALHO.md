@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Preços e negócios de SIM.** Na boleta, em Performance, no Calendário e no dossiê, selecione os eventos de preço pelo número no diário. O horário da execução vem do recibo mesmo se a conferência for posterior. Nenhum ponto pode nascer de uma intenção ainda incerta.
+
 **F0 · Diário por intenção.** No dossiê da simulação escolha uma intenção para filtrar o diário e ver os pedidos de origem. A exportação JSON confere a revisão inteira com o serviço antes de baixar, mesmo quando o diário avançou em outra aba.
 
 **F3/F9 · Atualização em Dados.** A última consulta do inventário preserva o filtro mesmo se a chamada anterior falhar mais tarde. O caminho Dados → Atualizar série → Estudar série conserva o símbolo e o timeframe.
