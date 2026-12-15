@@ -800,6 +800,7 @@ def account_snapshot(engine, login, server) -> dict:
     with _read_transaction(engine) as connection:
         rows = _load_deals(connection, login, server) if inspect(connection).has_table(DEALS_TABLE) else []
         return {"account": {"login": login, "server": server}, "deals": rows,
+                "magic_tags": _magic_tags(connection, login, server),
                 "last_sync": _latest_sync(connection, login, server),
                 "revisions": _revision_summary(connection, login, server)}
 
@@ -929,3 +930,54 @@ def resolve_revision(engine, revision_id, login, server, decision, reason, actor
     log.warning("Fatos da conta %s@%s: revisão %s do ticket %s %s → %s (%s).", login, server, row["id"],
                 row["ticket"], row["state"], target, decision)
     return decided
+
+
+magic_tags = Table(
+    "_mt5p_magic_tags", _metadata,
+    Column("login", BigInteger, primary_key=True, autoincrement=False),
+    Column("server", String(128), primary_key=True),
+    Column("magic", BigInteger, primary_key=True, autoincrement=False),
+    Column("version", Integer, nullable=False),
+    Column("label", String(64), nullable=False),
+    Column("color", String(7), nullable=False),
+    Column("notes", Text, nullable=False),
+)
+
+
+def _magic_tags(connection, login, server):
+    if not inspect(connection).has_table(magic_tags.name):
+        return {}
+    result = connection.execute(select(magic_tags).where(
+        magic_tags.c.login == login, magic_tags.c.server == server)).mappings()
+    return {str(r["magic"]): {k: r[k] for k in ("version", "label", "notes", "color")} for r in result}
+
+
+def name_magic(engine, login, server, magic, label, color, notes, version):
+    import re
+    valid_id = isinstance(magic, str) and re.fullmatch(r"0|-?[1-9][0-9]{0,18}", magic)
+    if not valid_id or not -(2**63) <= int(magic) < 2**63:
+        raise RevisionError("parametro_invalido", "Informe o magic exato da lista.")
+    if (not isinstance(label, str) or len(label) > 64 or not label.isprintable() or label != label.strip()
+            or label.startswith(("=", "-", "+", "@")) or not isinstance(notes, str) or len(notes) > 1000
+            or "\x00" in notes or not isinstance(color, str) or type(version) is not int or version < 0):
+        raise RevisionError("parametro_invalido", "Confira o nome, as notas e a revisão do rótulo.")
+    if not ((not label and not color and not notes) or (label and re.fullmatch("#[0-9a-fA-F]{6}", color))):
+        raise RevisionError("parametro_invalido", "Escolha um nome e uma cor ou limpe todos os campos.")
+    if not inspect(engine).has_table(magic_tags.name):
+        with _write_transaction(engine, ("schema",)) as connection:
+            magic_tags.create(connection, checkfirst=True)
+    with _write_transaction(engine, (login, server)) as connection:
+        values = _load_deals(connection, login, server) if inspect(connection).has_table(DEALS_TABLE) else []
+        if not any(d.get("type") in projection.TRADE_TYPES and d.get("position_id")
+                   and int(d.get("magic") or 0) == int(magic) for d in values):
+            raise RevisionError("magic_ausente", "Magic ausente nas operações desta conta.")
+        current = _magic_tags(connection, login, server).get(magic, {})
+        if current.get("version", 0) != version:
+            raise RevisionError("conflito", "O rótulo mudou. Reabra a edição para conferir.")
+        attrs = dict(label=label, notes=notes, color=color, version=version + 1)
+        if current:
+            connection.execute(update(magic_tags).where(magic_tags.c.login == login, magic_tags.c.server == server,
+                                                       magic_tags.c.magic == int(magic)).values(**attrs))
+        else:
+            connection.execute(insert(magic_tags).values(login=login, server=server, magic=int(magic), **attrs))
+    return attrs

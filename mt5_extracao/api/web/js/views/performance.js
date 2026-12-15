@@ -182,7 +182,64 @@ export const duration = (s) => {
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
   return d ? `${d}d ${hh}h${String(mm).padStart(2, "0")}` : hh ? `${hh}h${String(mm).padStart(2, "0")}` : mm ? `${mm}min${ss ? ` ${ss}s` : ""}` : `${ss}s`;
 };
-export const magicLabel = (m) => (String(m) === "0" ? "Manual (magic 0)" : `Magic ${m}`);
+export function magicLabel(m, tags = {}) {
+  const label = tags[m]?.label;
+  if (String(m) === "0") return label ? `${label} (manual, magic 0)` : "Manual (magic 0)";
+  return label ? `${label} (${m})` : `Magic ${m}`;
+}
+
+function magicEditor(data, reload) {
+  const ids = data.magics_text ?? data.magics;
+  if (!ids.length) return null;
+  const tags = data.magic_tags || {};
+  const login = data.account.login_text ?? data.account.login;
+  const server = data.account.server;
+  const select = h("select", { "aria-label": "Magic do rótulo", onchange: reset },
+    ids.map(id => h("option", { value: id }, magicLabel(id, tags))));
+  const label = h("input", { "aria-label": "Nome do robô", maxlength: 64, required: true });
+  const color = h("input", { "aria-label": "Cor do rótulo", type: "color" });
+  const notes = h("textarea", { "aria-label": "Notas do robô", maxlength: 1000, rows: 2 });
+  const status = h("div", { role: "status" });
+  const save = h("button", { type: "submit" }, "Salvar rótulo");
+  const remove = h("button", { type: "button", onclick: () => submit(true) }, "Remover rótulo");
+  const form = h("form", { onsubmit: e => { e.preventDefault(); submit(false); } },
+    h("p", { class: "hint" }, `Conta ${login} · ${server}. O nome identifica o magic nesta conta. A origem dos negócios permanece a mesma.`),
+    h("div", { class: "toolbar" }, select, h("label", {}, "Nome ", label), h("label", {}, "Cor ", color),
+      h("label", {}, "Notas ", notes), save, remove), status);
+  function reset() {
+    const tag = tags[select.value] || {};
+    label.value = tag.label || "";
+    color.value = tag.color || "#4488cc";
+    notes.value = tag.notes || "";
+    remove.disabled = !tag.label;
+    clear(status, `Revisão do rótulo ${tag.version || 0}`);
+  }
+  async function submit(erase) {
+    if (save.disabled || !form.isConnected) return;
+    const magic = select.value;
+    const body = { magic, login, server, expected_version: tags[magic]?.version || 0,
+      label: erase ? "" : label.value.trim(), notes: erase ? "" : notes.value, color: erase ? "" : color.value };
+    const fields = [select, label, color, notes, save, remove];
+    fields.forEach(field => { field.disabled = true; });
+    try {
+      await api("/api/facts/magics", { method: "POST", body });
+      if (!form.isConnected) return;
+      toast(erase ? "Rótulo removido." : "Rótulo salvo.");
+      reload();
+    } catch (error) {
+      if (!form.isConnected) return;
+      clear(status, errorBox(error));
+      if (error.status === 409) {
+        status.append(h("button", { type: "button", onclick: reload }, "Recarregar rótulos"));
+      } else {
+        fields.forEach(field => { field.disabled = false; });
+        remove.disabled = !tags[magic]?.label;
+      }
+    }
+  }
+  reset();
+  return h("details", {}, h("summary", {}, "Editar rótulos por magic"), form);
+}
 
 // Multisseleção num menu: marcar, "Todos" (= sem filtro) e "Limpar".
 export function multiPicker(label, onChange) {
@@ -198,8 +255,9 @@ export function multiPicker(label, onChange) {
     summary.textContent = `${label}: ${chosen.size ? `${chosen.size} de ${items.length}` : "todos"}`;
     const query = search.value.trim().toLowerCase();
     const matches = items.filter(([, text]) => String(text).toLowerCase().includes(query));
-    clear(list, matches.length ? matches.map(([value, text]) => h("label", { class: "check" },
-      h("input", { type: "checkbox", checked: chosen.has(value), onchange: (e) => { if (e.target.checked) chosen.add(value); else chosen.delete(value); paint(); onChange(); } }), text)) : h("p", { class: "hint" }, "Sem correspondência."));
+    clear(list, matches.length ? matches.map(([value, text, color]) => h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: chosen.has(value), onchange: (e) => { if (e.target.checked) chosen.add(value); else chosen.delete(value); paint(); onChange(); } }),
+      /^#[0-9a-f]{6}$/i.test(color || "") && h("span", { "aria-hidden": true, style: `background:${color};width:1em;height:1em;display:inline-block;border:1px solid currentColor` }), text)) : h("p", { class: "hint" }, "Sem correspondência."));
   }
   paint();
   return { el: box, values: () => [...chosen], set(next) { items = next; if (!next.length) search.value = ""; for (const v of [...chosen]) if (!items.some(([x]) => x === v)) chosen.delete(v); paint(); } };
@@ -326,7 +384,7 @@ function accountTab(root, { store }) {
       clear(body, h("div", { class: "notice" }, data.error, " ", store.terminal && store.terminal.state === "conectado" ? "Use “Sincronizar histórico da conta”." : ""));
       return;
     }
-    magics.set((data.magics_text ?? data.magics).map((m) => [String(m), magicLabel(m)]));
+    magics.set((data.magics_text ?? data.magics).map((m) => [String(m), magicLabel(m, data.magic_tags), data.magic_tags?.[m]?.color]));
     symbols.set(data.symbols.map((s) => [s, s]));
     draw(data);
   }
@@ -365,7 +423,7 @@ function accountTab(root, { store }) {
     const primaryCurve = primaryChartButton("Resultado acumulado", () => markPrimary("acumulado", true));
     const primaryDaily = primaryChartButton("Resultado diário", () => markPrimary("diario", true));
     const curveFrame = byMagic ? comparisonChart(curveBox,
-      data.curves_by_magic.map((c, i) => ({ label: magicLabel(c.magic_text ?? c.magic), color: COLORS[i % COLORS.length], points: dedupe(c.points) })),
+      data.curves_by_magic.map((c, i) => ({ label: magicLabel(c.magic_text ?? c.magic, data.magic_tags), color: COLORS[i % COLORS.length], points: dedupe(c.points) })),
       [primaryCurve, curveSwitch], { reference: 0 })
       : resultChartFrame(curveBox, [primaryCurve, curveSwitch]);
     const dailyFrame = resultChartFrame(dailyBox, [primaryDaily]);
@@ -387,6 +445,7 @@ function accountTab(root, { store }) {
 
     clear(body,
       seal,
+      magicEditor(data, () => load()),
       syncEvidence(data.last_sync),
       revisionNotice(data.fact_revisions),
       h("p", { class: "hint muted" }, data.scope),

@@ -7,7 +7,7 @@ sessão do instrumento não é usada (``projection.CLOCK``). Nada aqui envia, al
 """
 import re
 
-from .performance_view import _ints, _texts
+from .performance_view import _ints, _label_magics, _texts
 from .studies import StudyError
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -36,6 +36,7 @@ def calendar(facts: dict, magic: str = "", symbol: str = "", origin: str = "", g
         data = projection.calendar(selected, grouping)
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error), 400)
+    _label_magics(facts, data, "by_magic", "key")
     data.update({"account": facts["account"], "filters": _filters(magic, symbol, origin, grouping),
                  "magics": sorted({m for o in ops for m in o["magics"]}), "symbols": sorted({o["symbol"] for o in ops if o["symbol"]})})
     if facts.get("last_sync") is not None:
@@ -54,6 +55,7 @@ def day(facts: dict, date: str, magic: str = "", symbol: str = "", origin: str =
         data = projection.calendar_day(selected, date, grouping)
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error), 400)
+    _label_magics(facts, data, "by_magic", "key")
     data.update({"account": facts["account"], "filters": _filters(magic, symbol, origin, grouping)})
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]

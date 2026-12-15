@@ -292,3 +292,8 @@ def test_feature_cache_identity_and_additive_legacy_schema(pg, monkeypatch):
     pd.testing.assert_frame_equal(repaired, expected, check_dtype=False)
     cache.features(pg, None, trades)
     assert calls == [1]
+
+
+def test_concurrent_magic_labels_in_postgresql(pg):
+    from tests.test_mt5_plus_account_facts import check_concurrent_magic_labels
+    check_concurrent_magic_labels(pg.engine, pg.engine)

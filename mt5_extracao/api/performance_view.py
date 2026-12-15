@@ -17,6 +17,16 @@ from .studies import StudyError
 MAX_OPERATIONS = 500
 
 
+def _label_magics(facts, data, group, field):
+    # Apenas apresentação. O digest e o CSV continuam vinculados às operações originais.
+    tags = data["magic_tags"] = facts.get("magic_tags", {})
+    for row in data.get(group, ()):
+        magic = str(row[field])
+        label = tags.get(magic, {}).get("label")
+        if label:
+            row["label"] = f"{label} ({magic})" if magic != "0" else f"{label} (manual, magic 0)"
+
+
 def _ints(raw: str) -> set:
     if raw == "":
         return set()
@@ -44,6 +54,7 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
     day_start, offset = server_day_start(config, now)
     today = projection.server_date(day_start)
     day = next((d for d in data["daily"] if d["date"] == today), None)
+    _label_magics(facts, data, "ranking", "magic")
     ranking = data["ranking"]
     data["operations_total"] = len(data["operations"])
     # O corte inclui a conta e as linhas anteriores à redução visual, inclusive pendências.

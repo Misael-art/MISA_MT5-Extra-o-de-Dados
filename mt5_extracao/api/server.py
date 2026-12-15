@@ -423,6 +423,27 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                              "o terminal da conta conectado."}
         return _browser_ids({"available": True, "account": {"login": login, "server": server}, **history})
 
+    @app.post("/api/facts/magics")
+    async def set_magic_tag(request: Request):
+        from mt5_extracao.collector import account_facts
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        fields = ("magic", "label", "color", "notes", "expected_version")
+        selected = _requested_account(body) if isinstance(body, dict) else None
+        if selected is None or set(body) != {"login", "server", *fields}:
+            return JSONResponse({"state": "parametro_invalido", "message": "Confira conta, servidor e rótulo."},
+                                status_code=422)
+        if ctx.db is None:
+            return JSONResponse({"state": "falha", "message": "Base indisponível."}, status_code=503)
+        try:
+            return await run_in_threadpool(account_facts.name_magic, ctx.db.engine, *selected,
+                                           *(body[key] for key in fields))
+        except account_facts.RevisionError as error:
+            status = {"magic_ausente": 404, "conflito": 409}.get(error.code, 422)
+            return JSONResponse({"state": error.code, "message": str(error)}, status_code=status)
+
     @app.get("/api/facts/revisions")
     def fact_revisions(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
                        state: str = Query("", max_length=16), limit: int = Query(200, ge=1, le=1000)):

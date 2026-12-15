@@ -771,3 +771,41 @@ def check_bounded_reconciliation(engine, monkeypatch):
     assert repeated == dict(added=0, financial=0, metadata=0, known=2, retransmitted=count)
     assert [r["seen_count"] for r in account_facts.list_revisions(engine, 11, "QA")] == [4]
     assert max(observed) <= account_facts._CHUNK
+
+
+def test_concurrent_magic_labels_survive_restart_without_changing_facts(tmp_path):
+    url = f"sqlite:///{tmp_path / 'tags.db'}"
+    first, second = create_engine(url), create_engine(url)
+    check_concurrent_magic_labels(first, second)
+    first.dispose()
+    second.dispose()
+    reopened = create_engine(url)
+    assert account_facts.account_snapshot(reopened, 11, "QA")["magic_tags"]["7"]["version"] == 1
+    assert _net(reopened)[1] == 8
+    reopened.dispose()
+
+
+def check_concurrent_magic_labels(first, second):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    account_facts.ingest(first, 11, "QA", _qa_pair())
+    account_facts.ingest(first, 12, "QA", _qa_pair())
+    original = account_facts.account_snapshot(first, 11, "QA")
+    assert original["magic_tags"] == {}
+    ready = Barrier(2)
+
+    def change(engine, name):
+        ready.wait(timeout=5)
+        try:
+            return account_facts.name_magic(engine, 11, "QA", "7", name, "#1155aa", "", 0)["label"]
+        except account_facts.RevisionError as error:
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(change, first, "Leste"), pool.submit(change, second, "Oeste")]
+        results = {job.result() for job in jobs}
+    current = account_facts.account_snapshot(second, 11, "QA")
+    assert results == {"conflito", current["magic_tags"]["7"]["label"]} and len(results) == 2
+    assert current["magic_tags"]["7"]["version"] == 1
+    assert {**current, "magic_tags": {}} == original
+    assert account_facts.account_snapshot(second, 12, "QA")["magic_tags"] == {}

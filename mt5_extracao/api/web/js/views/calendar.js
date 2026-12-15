@@ -66,7 +66,7 @@ export function render(main) {
     if (mine !== seq) return;
     data = next;
     if (data.error) { dropDay(); clear(body, h("div", { class: "notice" }, data.error)); clear(detail); return; }
-    magics.set((data.magics_text ?? data.magics).map((m) => [String(m), magicLabel(m)]));
+    magics.set((data.magics_text ?? data.magics).map((m) => [String(m), magicLabel(m, data.magic_tags), data.magic_tags?.[m]?.color]));
     symbols.set(data.symbols.map((s) => [s, s]));
     const last = data.days.length ? data.days[data.days.length - 1].date : new Date().toISOString().slice(0, 10);
     year = year ?? Number(last.slice(0, 4));
