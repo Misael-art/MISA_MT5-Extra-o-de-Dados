@@ -6,26 +6,40 @@ mesmo que "Exportar pacote" grava em pasta. Nada aqui executa o MT5, aplica pres
 """
 import io
 import json
+import threading
+import weakref
 import zipfile
 from typing import Optional
 
 from .studies import StudyError
 
 
+_CATALOG_LOCK = threading.Lock()
 _CATALOG = {"key": None, "at": 0.0, "robots": []}
 CATALOG_SECONDS = 30      # ler a biblioteca MQL5 custa ~1 s (fontes + fingerprint); mudança aparece em até 30 s
 
 
 def _catalog(config, db) -> list:
     import time
-    from mt5_extracao.robots import catalog
-    key = (id(db), config.get("ROBOTS", "library_dirs", fallback="") if config is not None else "")
-    now = time.monotonic()
-    # >=: com CATALOG_SECONDS = 0 toda chamada relê; no Windows monotonic() anda em passos de ~15,6 ms e a diferença
-    # entre duas chamadas seguidas pode ser 0, o que com > deixaria o catálogo antigo em uso.
-    if _CATALOG["key"] != key or now - _CATALOG["at"] >= CATALOG_SECONDS:
-        _CATALOG.update(key=key, at=now, robots=catalog.load_catalog(config, db))
-    return _CATALOG["robots"]
+    from mt5_extracao.robots import catalog, store
+    folders = config.get("ROBOTS", "library_dirs", fallback="") if config is not None else ""
+    risk = config.getfloat("STRATEGY", "risk_per_trade", fallback=0.01) if config is not None else 0.01
+    key = (folders, risk)
+    # Compor e Campanhas pedem o catálogo em paralelo. Compartilhar a leitura,
+    # sem reutilizar a identidade numérica de uma conexão já encerrada.
+    with _CATALOG_LOCK:
+        now = time.monotonic()
+        previous = _CATALOG.get("db_ref")
+        if (previous is not None and previous() is db and _CATALOG["key"] == key
+                and now - _CATALOG["at"] < CATALOG_SECONDS):
+            return _CATALOG["robots"]
+        robots = catalog.load_catalog(config, db, summary_runs=store.load_run_summaries(db))
+        try:
+            reference = weakref.ref(db)
+        except TypeError:
+            return robots
+        _CATALOG.update(db_ref=reference, key=key, at=now, robots=robots)
+        return robots
 
 
 def _robot(config, db, robot_key: str):

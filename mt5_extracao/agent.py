@@ -37,7 +37,8 @@ def status(config, db) -> dict:
     from mt5_extracao.strategies import REGISTRY, specs
     from mt5_extracao.strategies.validation import load_validations
     base = base_state(db)
-    catalog = robots_core.load_catalog(config, db)
+    from mt5_extracao.robots import store
+    catalog = robots_core.load_catalog(config, db, summary_runs=store.load_run_summaries(db))
     by_stage: Dict[str, int] = {}
     for robot in catalog:
         by_stage[robot.stage] = by_stage.get(robot.stage, 0) + 1

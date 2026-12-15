@@ -165,3 +165,43 @@ def test_positives_is_the_robot_view(env):
     assert [(r["symbol"], r["timeframe"], r["status"]) for r in rows] == [
         ("EURUSD", "H1", matrix.APPROVED), ("GBPUSD", "H1", matrix.PROMISING)]     # aprovado antes, mesmo com PF menor
     assert matrix.positives(matrix.build(db, None, robots), robots[2].key) == []
+
+
+@pytest.mark.parametrize("ledger, pf", [([[1, 8, 1], [2, -4, 1]], 2.0), ([[1, 3, 1], [2, 1, 1]], None)])
+def test_light_catalog_and_matrix_keep_ledger_factor_without_loading_curves(env, ledger, pf):
+    from sqlalchemy import event
+    from mt5_extracao import agent
+    from mt5_extracao.api import presets
+    db, (_, robot, _) = env
+    record = run(db, robot, "EURUSD", "M15", 4, trades=2, pf=9, when="2025-11-01")
+    record.update(run_id=uuid.uuid4().hex, trades=ledger, equity=[10000, 10004], created_at="2025-11-02")
+    store.save_run(db, record)
+    store.save_check(db, {"check_id": uuid.uuid4().hex, "robot_key": robot.key, "preset": "", "approved": True,
+                          "allows_real": False, "static_status": "", "statistical_status": "", "run_id": record["run_id"],
+                          "items": [], "created_at": "2025-11-03", "symbol": "EURUSD", "timeframe": "M15"})
+    full = store.load_runs(db)
+    assert full[0]["equity"] == [10000, 10004]
+    catalogue = catalog.load_catalog(None, db)
+    stages = {r.key: r.stage for r in catalogue}
+    labels = {r.key: r.stage_label for r in catalogue}
+    reads = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if "_robot_runs" in statement.lower() and statement.lstrip().upper().startswith("SELECT"):
+            reads.append(statement.lower())
+
+    event.listen(db.engine, "before_cursor_execute", capture)
+    try:
+        summary = matrix.build(db)
+        assert cell(summary, robot, "EURUSD", "M15")["profit_factor"] == pf
+        assert {r["key"]: r["stage"] for r in summary["robots"]} == labels
+        assert agent.status(None, db)["robots"]["total"] == len(stages)
+        assert {r.key: r.stage for r in presets._catalog(None, db)} == stages
+        assert reads and not any("equity_json" in sql or "account_balance_json" in sql for sql in reads)
+        lean = store.load_run_summaries(db)
+        assert [r["metrics"] for r in lean] == [r["metrics"] for r in full]
+        assert all("equity" not in r and "trades" not in r for r in lean)
+        assert store.load_checks(db, runs=lean) == store.load_checks(db, runs=full)
+        assert store.load_checks(db, runs=lean)[0]["approved"] == (pf is not None)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", capture)
