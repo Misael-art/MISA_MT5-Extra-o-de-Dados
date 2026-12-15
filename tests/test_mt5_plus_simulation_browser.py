@@ -2818,3 +2818,22 @@ def test_monitor_across_views_with_partial_and_recovered_rows(chrome_plus):
     page.text("interrompido")
     page.js("document.querySelector('#backtest-monitor [aria-label=\"Dispensar monitor\"]').click()")
     assert page.js("document.querySelector('#backtest-monitor').hidden")
+
+
+def test_ultra_portfolio_monitor_reconciles_same_campaign(chrome_plus, tmp_path):
+    from tests.test_mt5_plus_ultra_audit import portfolio_fixture, seal
+    page, _ = chrome_plus
+    page.route("laboratorio")
+    page.click("Ultra · Conferir")
+    src, extra = portfolio_fixture()
+    path = tmp_path / "books.json"
+    path.write_text(json.dumps(dict(campaign=seal(src), comparison=seal(extra))))
+    root = page.call("DOM.getDocument")["root"]["nodeId"]
+    field = page.call("DOM.querySelector", nodeId=root, selector=".ultra-review input[type=file]")["nodeId"]
+    page.call("DOM.setFileInputFiles", nodeId=field, files=[str(path)])
+    page.click("Capital compartilhado")
+    page.text("EFEITO DE INCLUIR AS ALTERNATIVAS")
+    page.text("PILAR OPERACIONAL · OCORRÊNCIAS")
+    assert page.js("document.querySelectorAll('.ultra-books table').length") == 3
+    assert page.js("document.querySelectorAll('.ultra-books table')[1].tBodies[0].rows.length") == 2
+    assert page.js("document.querySelectorAll('.ultra-books table')[2].tBodies[0].rows[0].cells[5].innerText") == "3"

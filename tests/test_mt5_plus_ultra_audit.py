@@ -91,3 +91,65 @@ def test_resealed_module_cannot_substitute_an_input():
     src["comparison"]["observations"]["preset"][0][0] = src["preset_sha256"]
     with pytest.raises(ValueError):
         ultra_replay.replay(src)
+
+
+def portfolio_fixture():
+    src = report()
+    g = src["groups"][0]
+    for c in g["candidates"]:
+        c["parameters"]["InpRiskPct"] = "0.5"
+        c["configuration_id"] = digest(dict(preset=c["preset"], parameters=c["parameters"]))
+    stages = g["candidates"][0]["metrics"]
+    g["cut_points"] = ["2026-04-01", "2026-05-01"]
+    full = dict(stages["search"], n=3, net=10)
+    g["portfolio"].update(activation_authorized=False, accepted=3, measures=stages, full=full,
+                          cap_pct=1, max_open_positions=1, opened_together=0, blocked_by_cap=1,
+                          blocked_by_account_limits={"diário": 2}, book_keys=[["big", i] for i in range(3)])
+    fields = ["seq", "pnl", "order", "gradient", "stop_limit", "trailing", "reason"]
+    rows = [[i, pnl, "A mercado", "Sem registro", "Outro tipo de ordem", "Aplicado", "sl"]
+            for i, pnl in enumerate([3, 2, 5])]
+    g["comparison"] = dict(columns=fields, books={"big": rows})
+    source = seal(src)
+    base = dict(members=["big"], risk_pct={"big": 0.5}, cap_pct=1, max_open_positions=1, opened_together=0,
+                accepted=6, blocked_by_cap=1, blocked_by_account_limits={"diário": 1}, book_sha256="a"*64,
+                measures={k: dict(stages[k]) for k in ("search", "validation")})
+    alt = dict(copy.deepcopy(base), members=["big", "small"], risk_pct={"big": .5, "small": .5}, book_sha256="b"*64)
+    extra = dict(schema="comparacao-livros/1", activation_authorized=False, reserve_evaluated=False,
+                 cut=g["cut_points"][1], source=source["sha256"], runs=[base, alt])
+    return src, extra
+
+
+def test_shared_books_and_evidence_separate_configured_from_observed():
+    from mt5_extracao.api.ultra_audit import audit
+    src, extra = portfolio_fixture()
+    data = audit(dict(campaign=seal(src), comparison=seal(extra)))["groups"][0]
+    book = data["portfolios"][0]
+    assert book["accepted"] == 3 and book["limits"] == 2 and book["verified"]
+    assert book["observed"]["trailing"] == 3 and book["observed"]["market"] == 3
+    assert book["observed"]["gradient"] == 0 and book["unknown_gradient"] == 3
+    assert len(data["comparisons"]) == 2 and data["comparisons"][1]["added"] == ["robot · M1"]
+    assert audit(seal(src))["groups"][0]["comparisons"] == []
+
+
+@pytest.mark.parametrize("case", ["repeated", "pnl", "source", "reserve", "membership", "cap", "risk", "control"])
+def test_portfolio_rejects_mixed_or_unreconciled_evidence(case):
+    from mt5_extracao.api.ultra_audit import audit
+    src, extra = portfolio_fixture()
+    g = src["groups"][0]
+    if case == "repeated":
+        g["portfolio"]["book_keys"][2] = ["big", 0]
+    if case == "pnl":
+        g["comparison"]["books"]["big"][0][1] += .02
+    if case == "reserve":
+        extra["reserve_evaluated"] = True
+    if case == "membership":
+        extra["runs"][1]["members"][1] = "not-in-group"
+    if case == "cap":
+        extra["runs"][1]["cap_pct"] = 2
+    if case == "risk":
+        extra["runs"][1]["risk_pct"]["small"] = 1
+    if case == "control":
+        extra["runs"][0]["measures"]["validation"]["net"] += .1
+    extra["source"] = "0"*64 if case == "source" else seal(src)["sha256"]
+    with pytest.raises(ValueError):
+        audit(dict(campaign=seal(src), comparison=seal(extra)))

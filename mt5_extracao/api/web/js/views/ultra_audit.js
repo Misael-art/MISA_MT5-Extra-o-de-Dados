@@ -55,7 +55,7 @@ function draw(node, data, group) {
         {label:"Acerto", value:r=>fmt.pct(r[1].win_rate)}], stages),
       h("p", { class: "hint" }, "SHA do relatório individual · " + (row.report_sha256 || "ausente")),
       h("details", {}, h("summary", {}, "Parâmetros da execução"), h("pre", {}, JSON.stringify(row.parameters,null,2))),
-      h("p", { class:"hint" }, "Métodos observados · " + (row.methods ? Object.keys(row.methods).join(", ") || "nenhum" : "sem prova de utilização")));
+      h("p", { class:"hint" }, "Métodos observados · " + (Object.keys(row.methods).join(", ") || "sem atestado individual")));
   };
   let page = 0;
   function refresh() {
@@ -89,9 +89,52 @@ function draw(node, data, group) {
   clear(node, h("div", {class:"ultra-metrics"}, badge("Grupo", group.rows.length), badge("Positivas com amostra",group.retained),
     badge("Alternativas preservadas",group.alternatives),badge("Capital · "+group.currency,fmt.num(group.capital))),
     h("p",{class:"hint"},"Mínimo de "+ data.minimum +" operações por etapa. A reserva é exibida separadamente. A aprovação individual não qualifica a carteira."),
-    h("div",{class:"toolbar"},filter,query,save),list,detail,
-    h("p",{class:"hint"},"Pilar observado · "+(group.observed.join(", ") || "sem comprovação por método") +
+    sharedBooks(group), h("div",{class:"toolbar"},filter,query,save),list,detail,
+    h("p",{class:"hint"},"Atestado por método na campanha · "+(group.observed.join(", ") || "sem comprovação por método") +
       (group.pending.length ? " · Pendências por rota · "+group.pending.join(", "):"")+
       " · Sem validação de exposição intrabar ou de custos ausentes. A assinatura confere a integridade interna."));
   refresh();
+}
+
+function sharedBooks(group) {
+  if (!group.portfolios.length) return null;
+  const title = r => r.name === "portfolio" ? "Ultra" : "Experimental";
+  const cost = m => m.n ? fmt.signed(m.net) : "Sem operações";
+  const dd = m => m.n ? fmt.pct(m.max_drawdown_pct, 2) : "—";
+  const section = h("details", { class: "ultra-books" },
+    h("summary", {}, "Capital compartilhado · Carteiras e métodos observados"),
+    h("p", { class: "hint" }, "Período integral · " + group.currency + " · Resultado dos livros conciliados, com limites pelo saldo fechado. A exposição flutuante e a margem não foram simuladas."),
+    table([
+      {label:"Carteira", value:title}, {label:"Rotas", value:r=>r.members, num:true},
+      {label:"Aceitas", value:r=>r.accepted, num:true}, {label:"Pico posições", value:r=>r.peak, num:true},
+      {label:"Teto", value:r=>fmt.num(r.cap)+"%", num:true},
+      {label:"Barradas pelo teto", value:r=>r.blocked, num:true},
+      {label:"Outros limites", value:r=>r.limits, num:true},
+      {label:"Líquido", value:r=>cost(r.full), num:true, cls:r=>fmt.signClass(r.full.net)},
+      {label:"PF", value:r=>factor(r.full), num:true}, {label:"DD", value:r=>dd(r.full), num:true}
+    ], group.portfolios),
+    group.portfolios.map(r => h("p", { class: "hint" }, h("strong", {}, title(r) + " · "), r.warnings.join(" ") || "Conferir o passe nativo.")));
+  if (group.comparisons.length) {
+    const cases = group.comparisons;
+    section.append(h("h3", {}, "Efeito de incluir as alternativas"),
+      h("p", { class:"hint" }, "Somente procura e validação · Mesmo capital e teto · A reserva ficou fora da comparação. Bloqueios acumulados até o corte."),
+      table([
+        {label:"Adição ao Ultra", value:r=>r.added.length ? r.added.map(x=>x.replace(/^mql5:hdk_/,"")).join(" + ") : "Controle"},
+        {label:"Líq. procura", value:r=>cost(r.search), num:true, cls:r=>fmt.signClass(r.search.net)},
+        {label:"DD procura", value:r=>dd(r.search), num:true},
+        {label:"N val.", value:r=>r.validation.n, num:true},
+        {label:"Líq. val.", value:r=>cost(r.validation), num:true, cls:r=>r.validation.n?fmt.signClass(r.validation.net):"warn"},
+        {label:"PF val.", value:r=>factor(r.validation), num:true},
+        {label:"DD val.", value:r=>dd(r.validation), num:true},
+        {label:"Por queda máxima", value:r=>r.reasons["queda máxima"] || 0, num:true,
+          cls:r=>r.reasons["queda máxima"]?"bad":""}
+      ], cases),
+      h("p", {class:"hint"}, "Comparação de registros de estudo. Mais rotas podem disputar o mesmo limite. Nenhuma composição foi promovida."));
+  }
+  const columns = { market:"A mercado", pending:"Pendentes", stop_limit:"Stop-limit", gradient:"Gradiente", trailing:"Trailing", target:"Alvo", stop:"SL", expert:"Saída Expert" };
+  section.append(h("h3", {}, "Pilar Operacional · Ocorrências nos livros"),
+    table([{label:"Carteira", value:title}, ...Object.entries(columns).map(([key,label]) =>
+      ({ label, value:r=>r.observed[key], num:true })), {label:"Sem registro de grade", value:r=>r.unknown_gradient, num:true}], group.portfolios),
+    h("p", {class:"hint"}, "Zero indica ausência de ocorrência identificada. Uma saída Expert não identifica o gatilho. SL reúne as saídas por stop. Categorias podem se sobrepor."));
+  return section;
 }
