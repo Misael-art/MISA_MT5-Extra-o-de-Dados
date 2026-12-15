@@ -305,6 +305,22 @@ def _result(events, *, cut=None):
     remaining = max(0, LIMIT - reserved - exposure - spent)
     result.update(risk_day=day, daily_loss=spent, remaining=remaining,
                   previews=_previews(remaining, enabled))
+    # Dossiês já emitidos sem prévias de alteração devem conservar o mesmo hash.
+    if cut and _digest(result) == cut[1]:
+        return {**result, "digest": cut[1]}
+    amendments = {}
+    for uid, item in items.items():
+        if item["state"] != "ACEITA":
+            continue
+        # Somente a reserva desta pendência é substituída pela nova quantidade.
+        available = LIMIT - spent - reserved - exposure + item["pending"] * UNIT_RISK
+        options = _previews(available, enabled)
+        for row in options:
+            if row["volume"] == item["pending"]:
+                row["allowed"] = False
+        amendments[uid] = options
+    if amendments:
+        result["amendments"] = amendments
     result["digest"] = _digest(result)
     return result
 
