@@ -1866,7 +1866,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                         continue
                     if now - checked < topic.interval_s:
                         continue
-                    data = await run_in_threadpool(_topic_state, ctx, hub, topic.name, params)
+                    if topic.name == "jobs":
+                        data = await run_in_threadpool(activity_jobs)
+                    else:
+                        data = await run_in_threadpool(_topic_state, ctx, hub, topic.name, params)
                     new = _digest(data)
                     if new != digest:
                         seq += 1

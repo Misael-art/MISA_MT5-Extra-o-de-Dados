@@ -11,9 +11,8 @@ const markCls = { falha: "bad", ok: "good" };
 const code = (text) => { const el = h("code", {}, text); el.style.overflowWrap = "anywhere"; return el; };
 
 export function render(main) {
-  let alive = true;
-  let timer = null;
-  const jobsBox = h("div");
+  const jobsNotice = h("p", { class: "hint", role: "status" }, "Aguardando a fila desta sessão…");
+  const jobsTable = h("div");
   const eventsBox = h("div");
   const logBox = h("div");
   const statusBox = h("div", {}, h("p", { class: "muted" }, "Carregando o retrato do projeto…"));
@@ -27,7 +26,7 @@ export function render(main) {
   const commandQuery = h("input", { type: "search", placeholder: "Filtrar comando ou argumento…", "aria-label": "Filtrar comandos" });
 
   clear(main, viewHeader("Atividade", "Trabalhos desta sessão, eventos ao vivo, logs, o retrato do projeto, a auditoria e os comandos da CLI. Nada aqui envia ordem."),
-    card("Trabalhos", h("p", { class: "hint" }, "Estudos do Laboratório, validações do Filtro C, execuções de campanha e lotes de backtests pedidos nesta sessão. Cancelar não desfaz o que já foi gravado."), jobsBox),
+    card("Trabalhos", h("p", { class: "hint" }, "Estudos do Laboratório, validações do Filtro C, execuções de campanha e lotes de backtests pedidos nesta sessão. Cancelar não desfaz o que já foi gravado."), jobsNotice, jobsTable),
     h("div", { class: "grid two section" },
       card("Retrato do projeto", h("p", { class: "hint" }, "O mesmo de mt5x status: base, robôs, validações e as próximas ações sugeridas."),
         h("div", { class: "toolbar" }, h("button", { onclick: () => loadStatus() }, "Atualizar")), statusBox),
@@ -41,27 +40,70 @@ export function render(main) {
 
   // --- trabalhos ---------------------------------------------------------------------------------------------
   let jobs = [];
+  let jobsFresh = false;
+  const canceling = new Set();
+  const keyOf = (job) => `${job.kind}/${job.job_id}`;
   const progress = (j) => (j.total ? `${fmt.int(j.current ?? 0)}/${fmt.int(j.total)}` : "—");
-  const drawJobs = () => clear(jobsBox, table([
-    { label: "Tipo", value: (j) => h("a", { href: j.link, title: j.where }, j.kind_label) }, { label: "Trabalho", value: (j) => j.title },
-    { label: "Estado", value: (j) => STATE[j.state] || j.state, cls: (j) => stateCls(j.state) },
-    { label: "Etapa", wrap: true, value: (j) => (j.message || (j.active ? j.stage : "")) || "—" },
-    { label: "Progresso", num: true, value: progress },
-    { label: "Tempo", num: true, value: (j) => (j.elapsed_s === null || j.elapsed_s === undefined ? "—" : `${fmt.num(j.elapsed_s, 1)} s`) },
-    { label: "", value: (j) => (j.active ? h("button", { disabled: j.cancel_requested, onclick: () => cancelJob(j) }, "Cancelar") : "") }],
-    jobs, { empty: "Nenhum trabalho nesta sessão.", maxHeight: "320px" }));
-  async function loadJobs() {
-    const wasActive = jobs.some((j) => j.active);
-    try { jobs = (await api("/api/activity/jobs")).items; drawJobs(); }
-    catch (e) { clear(jobsBox, errorBox(e)); }
-    const active = jobs.some((j) => j.active);
-    if (wasActive && !active) loadStatus();             // um trabalho terminou: validações gravadas mudam o retrato
-    if (alive) timer = setTimeout(loadJobs, active ? 1000 : 4000);
+  function drawJobs() {
+    const focused = jobsTable.contains(document.activeElement) ? document.activeElement.dataset.jobAction : null;
+    const scroll = jobsTable.querySelector(".table-wrap");
+    const columns = [
+      { label: "Tipo", value: (j) => h("a", { href: j.link, title: j.where, dataset: { jobAction: `open/${keyOf(j)}` } }, j.kind_label) },
+      { label: "Trabalho", value: (j) => j.title },
+      { label: "Estado", value: (j) => STATE[j.state] || j.state, cls: (j) => stateCls(j.state) },
+      { label: "Etapa", wrap: true, value: (j) => (j.message || (j.active ? j.stage : "")) || "—" },
+      { label: "Progresso", num: true, value: progress },
+      { label: "Tempo", num: true, value: (j) => j.elapsed_s == null ? "—" : `${fmt.num(j.elapsed_s, 1)} s` },
+      { label: "", value: (j) => j.active ? h("button", { dataset: { jobAction: `cancel/${keyOf(j)}` },
+        disabled: !jobsFresh || j.cancel_requested || canceling.has(keyOf(j)), onclick: () => cancelJob(j) },
+      j.cancel_requested || canceling.has(keyOf(j)) ? "Cancelamento pedido" : "Cancelar") : "" },
+    ];
+    clear(jobsTable, table(columns, jobs, { empty: "Nenhum trabalho nesta sessão.", maxHeight: "320px" }));
+    if (scroll) jobsTable.querySelector(".table-wrap")?.scrollTo(scroll.scrollLeft, scroll.scrollTop);
+    if (focused) [...jobsTable.querySelectorAll("[data-job-action]")].find(el => el.dataset.jobAction === focused)?.focus();
   }
+  const offJobStatus = ws.onStatus(({ connected }) => {
+    if (connected) return;
+    if (jobsFresh) {
+      jobsFresh = false;
+      drawJobs();
+    }
+    jobsNotice.hidden = false;
+    jobsNotice.textContent = jobs.length ? "Fila desconectada. O último estado fica visível até reconectar."
+      : "Aguardando a conexão com a fila desta sessão…";
+  });
+  const offJobs = ws.subscribe("jobs", (message) => {
+    if (message.type === "unavailable" || message.type === "error") {
+      jobsFresh = false;
+      jobsNotice.hidden = false;
+      jobsNotice.textContent = "Fila de trabalhos indisponível nesta sessão.";
+      drawJobs();
+      return;
+    }
+    if (message.type !== "state") return;
+    const wasActive = jobs.some((j) => j.active);
+    jobs = message.data.items;
+    jobsFresh = true;
+    jobsNotice.hidden = true;
+    for (const key of canceling) {
+      if (!jobs.some(j => keyOf(j) === key && j.active)) canceling.delete(key);
+    }
+    drawJobs();
+    if (wasActive && !jobs.some(j => j.active)) loadStatus();
+  });
   async function cancelJob(job) {
-    try { await api(`/api/activity/jobs/${job.kind}/${job.job_id}`, { method: "DELETE" }); toast("Cancelamento pedido."); }
-    catch (e) { toast(e.message, "bad"); }
-    clearTimeout(timer); loadJobs();
+    const key = keyOf(job);
+    if (!jobsFresh || canceling.has(key)) return;
+    canceling.add(key);
+    drawJobs();
+    try {
+      await api(`/api/activity/jobs/${job.kind}/${job.job_id}`, { method: "DELETE" });
+      toast("Cancelamento pedido.");
+    } catch (e) {
+      canceling.delete(key);
+      drawJobs();
+      toast(e.message, "bad");
+    }
   }
 
   // --- eventos e logs ----------------------------------------------------------------------------------------
@@ -177,6 +219,6 @@ export function render(main) {
   }
   commandQuery.addEventListener("input", drawCommands);
 
-  loadJobs(); loadLog(); loadStatus(); loadCommands();
-  return () => { alive = false; clearTimeout(timer); off(); };
+  loadLog(); loadStatus(); loadCommands();
+  return () => { offJobs(); offJobStatus(); off(); };
 }
