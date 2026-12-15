@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import threading
+import tempfile
 import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
@@ -230,7 +231,9 @@ def chrome_plus(tmp_path, request):
         stack.callback(thread.join, 5)
         stack.callback(setattr, server, "should_exit", True)
         wait_for("API local", lambda: server.started)
-        profile = tmp_path / "perfil"
+        # Perfil curto e exclusivo. Chrome cria sockets Unix no perfil e no temporário.
+        from pathlib import Path
+        profile = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="p-")))
         diagnostics = stack.enter_context((tmp_path / "chrome.log").open("wb"))
         visible = os.environ.get("MT5_PLUS_TEST_VISIBLE") == "1"
         window = [] if visible else ["--headless=new", "--disable-gpu"]
@@ -252,6 +255,17 @@ def chrome_plus(tmp_path, request):
                 return [tab for tab in json.load(response) if tab["type"] == "page"]
 
         page = Page(stack, wait_for("aba do Plus", tabs)[0])
+        # O encerramento pelo CDP deixa o Chrome concluir a escrita do perfil
+        # antes de remover a pasta. terminate fica como salvaguarda do ExitStack.
+        def close_profile():
+            from websockets.exceptions import ConnectionClosed
+            if browser.poll() is None:
+                try:
+                    page.call("Browser.close")
+                except ConnectionClosed:
+                    pass  # Algumas versões fecham o socket antes de responder.
+                browser.wait(timeout=5)
+        stack.callback(close_profile)
         page.evidence = tmp_path if visible else None
         page.call("Page.navigate", url=guard.entry_url())
         page.route("operar")
@@ -2643,4 +2657,91 @@ def test_harmonic_cash_on_chart_resume_and_liquidate(chrome_plus, tmp_path):
     page.click("Próximo negócio")
     page.text("Estoque zerado")
     assert page.js("document.querySelectorAll('.cash-log > div').length") == 2
+    assert not page.errors
+
+
+def test_cash_live_chart_uses_confirmed_last_not_bid(chrome_plus):
+    from types import SimpleNamespace
+    from tests.fakes import FakeMT5
+    from mt5_extracao.api.terminal import TerminalGateway
+
+    class Tape(FakeMT5):
+        price, flags = 4100, 8
+
+        def symbol_info(self, symbol):
+            return SimpleNamespace(name=symbol, visible=True, custom=False, digits=2, trade_tick_size=.01,
+                                   currency_profit="BRL", exchange="B3", volume_min=100, volume_step=100,
+                                   trade_contract_size=1, path="QA", description="Sintético")
+
+        def symbol_info_tick(self, symbol):
+            return SimpleNamespace(time_msc=self.stamp, flags=self.flags, volume_real=100, last=self.price/100,
+                                   bid=(self.price-1)/100, ask=(self.price+1)/100)
+
+        def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+            t = self.stamp // 60000 * 60
+            rows = self._rates(range(t - 60 * (count - 1), t + 1, 60))
+            for field in ("open", "close", "low", "high"):
+                rows[field] = self.price/100
+            return rows
+
+    page, ctx = chrome_plus
+    tape = Tape(symbols=("PETR4",))
+    tape.stamp = int(time.time()*1000)
+    ctx.gateway = TerminalGateway(ctx.config_path, provider=lambda: tape, cache_seconds=0)
+    page.route("performance")
+    page.text("Performance")
+    page.route("operar")
+    page.click("Simular neste gráfico")
+    page.text("Terminal · Bid")
+    page.click("Harmônico · ação B3")
+    page.text("Último negócio amostrado")
+    _desk_input(page, "Piso em centavos", 4088)
+    page.click("Armar harmônico SIM")
+    page.click("Confirmar")
+    page.text("pendentes 200")
+    tape.price, tape.flags, tape.stamp = 4095, 2, int(time.time()*1000)
+    page.text("Bid 40.94")
+    assert "Compra SIM 100" not in page.js("document.querySelector('.market-desk').innerText")
+    tape.flags, tape.stamp = 8, int(time.time()*1000)
+    page.text("Compra SIM 100")
+    page.text("Estoque 100")
+    tape.price, tape.stamp = 4101, int(time.time()*1000)
+    page.text("Venda SIM 100")
+    page.text("Estoque 0")
+    assert not page.errors
+
+
+def test_terminal_chart_all_periods_by_name_and_keyboard(chrome_plus):
+    from tests.fakes import FakeMT5
+    from mt5_extracao.timeframes import Timeframe
+
+    class Periods(FakeMT5):
+        def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
+            self.last_period = timeframe
+            self.last_count = count
+            return self._rates(range(1700000000, 1700000000 + count * 60, 60))
+
+    page, ctx = chrome_plus
+    feed = Periods(symbols=("QA",))
+    ctx.gateway = TerminalGateway(ctx.config_path, provider=lambda: feed, cache_seconds=0)
+    page.route("performance")
+    page.text("Performance")
+    page.route("operar")
+    page.text("QA · M5 ·")
+    assert page.js("""[...document.querySelector('[aria-label="Timeframe"]').options].map(o => o.value)""") == [
+        tf.name for tf in Timeframe]
+    for tf in Timeframe:
+        page.js("""(() => {
+          const box = document.querySelector('.chart-box');
+          for (const key of [...'%s', 'Enter']) box.dispatchEvent(new KeyboardEvent('keydown', {key}));
+        })()""" % tf.name)
+        page.text(f"QA · {tf.name} ·")
+        assert feed.last_period == tf.mt5
+        if tf.name in ("W1", "MN1"):
+            page.text("janela SIM parcial")
+            assert feed.last_count == 180
+            page.click("Solicitar 1000 barras")
+            page.text(f"QA · {tf.name} · 1000 barras")
+            assert feed.last_count == 1000
+        assert page.js(f"""!!document.querySelector('[data-loaded="QA|{tf.name}"] canvas')""")
     assert not page.errors

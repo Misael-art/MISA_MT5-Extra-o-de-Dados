@@ -1966,3 +1966,24 @@ def test_cash_replay_rejects_external_commands_and_unseen_prices(make_client):
         assert client.post(path, json=body).status_code == 409
     assert client.post(path, json={"op": "latest"}).json() == state
     assert not client.get("/api/simulation").json()["events"]
+
+
+def test_plus_window_controls_are_closed_and_session_scoped(make_client, monkeypatch):
+    from mt5_extracao.api import backstage
+    client, guard = make_client(LiveFake())
+    path = "/api/terminal/connect"
+    assert client.post(path, json={"action": "show", "confirm": True}).status_code == 403
+    authed(client, guard)
+    calls = []
+    def control(ctx, action):
+        calls.append(action)
+        return {"requested": action}
+    monkeypatch.setattr(backstage, "control", control)
+    for action in ("show", "hide", "background"):
+        assert client.post(path, json=dict(action=action)).status_code == 428
+        assert client.post(path, json=dict(action=action, confirm=True)).json()["requested"] == action
+    for params in (dict(action="launch"), dict(action="background", command="arbitrary"),
+                   dict(action="clock", offset=30), dict(action="clock", offset=True)):
+        assert client.post(path, json=dict(params, confirm=True)).status_code == 422
+    assert client.post(path, json=dict(action="clock", offset=2, confirm=True)).json() == {"offset": 2}
+    assert calls == ["show", "hide", "background"]

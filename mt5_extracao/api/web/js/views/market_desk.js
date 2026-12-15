@@ -29,9 +29,11 @@ export function marketDesk(box, series, at, showBars, restore) {
     const valid = () => generation === id && panel.open && panel.isConnected;
     const live = context.source === "terminal";
     const status = h("div", { role: "status", class: "market-status" }, "Conferindo origem…");
+    const cadence = h("div", { class: "hint", hidden: !live, title: "Intervalo entre leituras concluídas. Não mede a latência da corretora." });
+    let cycle = 0, previousRead = 0, lastSample = 0;
     const warning = h("div", { role: "alert" });
     const body = h("div");
-    clear(host, status, warning, body);
+    clear(host, status, cadence, warning, body);
     let snapshot, busy = false, timer, expiry, frozen = true, lines = [], moving, frame;
     const unpaint = () => {
       cancelAnimationFrame(frame);
@@ -52,7 +54,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       clock.hidden = !toggle.checked;
       if (!live) { clear(clock, "Replay · vela fechada · 100%"); return; }
       const seconds = q.duration;
-      const elapsed = Math.floor(q.stamp / 1000) - q.bar.time;
+      const elapsed = Math.floor(q.server_stamp / 1000) - q.bar.time;
       const fmt = n => [Math.floor(n / 3600), Math.floor(n % 3600 / 60), n % 60].map(x => String(x).padStart(2, "0")).join(":");
       if (!(seconds > elapsed && elapsed >= 0)) { clear(clock, "Sem relógio confirmado"); return; }
       clear(clock, "No tick · " + fmt(elapsed) + " decorridos · faltam " + fmt(seconds - elapsed) +
@@ -102,6 +104,48 @@ export function marketDesk(box, series, at, showBars, restore) {
     const bands = h("details", {}, h("summary", {}, "Gradiente harmônico · geometria"),
       field("Faixas", bandChoice), bandInfo,
       h("p", { class: "hint" }, "Somente geometria sobre fechamentos anteriores. Compras bloqueadas. Para simular estoque, use Harmônico à vista no topo de Operar com uma fita B3."));
+    const cashInfo = h("div", { role: "status" });
+    const cashInputs = ["Piso em centavos", "Intervalos", "Capital em centavos", "Taxa por lote em centavos", "Vender %"]
+      .map((name,i) => input(name, ["", 3, 3000000, 50, 100][i], i === 3 ? 0 : 1, [1e9, 12, 1e11, 1e5, 100][i]));
+    const cashArm = button("Armar harmônico SIM", () => cashAction("cash_arm"));
+    const cashExit = button("Liquidar estoque SIM", () => cashAction("cash_exit"));
+    const cashView = h("details", {}, h("summary", {}, "Harmônico · ação B3 ao vivo"), cashInfo,
+      h("div", { class: "market-form" }, cashInputs.map(el => field(el.getAttribute("aria-label"), el))),
+      cashArm, cashExit, h("p", { class: "hint" }, "Conta SIM em BRL independente. Lotes de 100. Só negocia no último negócio amostrado, sem garantia de fila. Venda na faixa superior. Um pregão por ciclo."));
+    async function cashAction(op) {
+      if (busy || frozen || !valid() || !snapshot.cash) return;
+      const payload = { revision: snapshot.cash.seq };
+      const [low, levels, cash, fee, sell] = cashInputs.map(el => el.valueAsNumber);
+      if (op === "cash_arm") payload.cash_plan = { low, levels, cash, fee, sell };
+      setBusy(true);
+      try {
+        const text = op === "cash_arm" ? "Armar " + levels + " parcelas em " + context.symbol + " com R$ " +
+          (cash/100).toFixed(2) + ", piso " + prices(low) + ", teto " + prices(snapshot.cash.price) +
+          ", taxa por lote R$ " + (fee/100).toFixed(2) + " e venda de " + sell + "%?" :
+          "Cancelar compras SIM e vender o estoque nos próximos negócios observados?";
+        if (!await confirmDialog(text) || !valid() || frozen) return;
+        const data = await call(op, payload);
+        if (valid()) accept(data);
+      } catch (error) {
+        if (valid()) { clear(warning, errorBox(error)); block("Releia o mercado para conferir o estoque."); }
+      } finally { setBusy(false); schedule(); }
+    }
+    function cashStatus(s) {
+      cashArm.disabled = !s?.price || !!s.shares || !!s.orders?.some(o => o.remaining);
+      cashExit.disabled = !s?.orders?.length || !!s.liquidate;
+      if (!s?.price) {
+        clear(cashInfo, s?.waiting ? "Aguardando um negócio confirmado com volume." :
+          "Exige ação à vista da B3 em BRL com lote de 100 e passo de R$ 0,01.");
+        return;
+      }
+      const money = value => "R$ " + (value/100).toFixed(2);
+      clear(cashInfo, h("strong", {}, "Último negócio amostrado " + money(s.price)),
+        h("p", {}, "Estoque " + s.shares + " · caixa " + money(s.cash) + " · patrimônio " + money(s.equity)),
+        s.liquidate && (s.shares ? "Aguardando venda SIM" : "Estoque zerado"),
+        s.orders.map(o => h("div", {}, "H" + o.level + " · " + money(o.limit) + " → " + money(o.target) +
+          " · pendentes " + o.remaining)), s.fills.slice(-6).reverse().map(f => h("div", {}, f.side + " SIM " +
+          f.amount + " × " + money(f.price) + " · taxa " + money(f.fee))));
+    }
     const studying = () => !live && bandChoice.value !== "off";
     bandChoice.onchange = () => {
       if (snapshot && !busy && !frozen) { update(); paint(snapshot.intents); }
@@ -175,8 +219,8 @@ export function marketDesk(box, series, at, showBars, restore) {
       parameter.parentNode.hidden = !label.textContent;
       targetTicks.disabled = method.value === "alvo_r" || !!parts.value.trim();
       stopTicks.disabled = method.value === "signal_guard";
-      if (!live) adds.parentNode.hidden = spacing.parentNode.hidden = grid.value === "none";
-      if (!live) vector.parentNode.hidden = grid.value !== "gradiente_vetor";
+      adds.parentNode.hidden = spacing.parentNode.hidden = grid.value === "none";
+      vector.parentNode.hidden = grid.value !== "gradiente_vetor";
       start.disabled = busy || frozen || studying();
       if (studying()) {
         clear(info, "Oculte as faixas harmônicas para criar uma nova entrada SIM.");
@@ -212,7 +256,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       try { fn(); } catch (error) { clear(warning, errorBox(error)); }
     }
     function place() {
-      for (const el of [volume, parameter, stopTicks, targetTicks, level, limit, ...(live ? [] : [adds, spacing])]) {
+      for (const el of [volume, parameter, stopTicks, targetTicks, level, limit, adds, spacing]) {
         if (!el.disabled && !el.parentNode.hidden && (!el.value || !el.reportValidity())) throw new Error("Confira os campos da proposta.");
       }
       const sign = side.value === "compra" ? 1 : -1;
@@ -239,6 +283,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       review(action("chart.place", crypto.randomUUID(), params), plan);
     }
     function setBusy(value) {
+      if (value) { cycle++; clearTimeout(timer); }
       busy = value;
       next.disabled = value || frozen || live || !snapshot?.remaining;
       bandChoice.disabled = value || frozen;
@@ -304,6 +349,14 @@ export function marketDesk(box, series, at, showBars, restore) {
             axisLabelVisible: true, title: "H" + j });
           lines.push({ owner, line });
         });
+      }
+      if (live && owner && !preview) {
+        for (const o of snapshot.cash?.orders || []) {
+          if (!o.remaining && o.bought === o.sold) continue;
+          const line = owner.createPriceLine({ price: o.limit/100, color: "#9471e9", lineWidth: 2, lineStyle: 2,
+            axisLabelVisible: true, title: "SIM H" + o.level });
+          lines.push({ owner, line });
+        }
       }
       const shared = new Set();
       const add = (i, key, n, title, color, fixed = false) => {
@@ -417,7 +470,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       const changed = first || snapshot.seq !== data.seq;
       // A marcação a mercado muda o total, mas deve preservar a edição em andamento.
       const structure = rows => JSON.stringify(rows, (key, value) => key === "floating" ? undefined : value);
-      const redraw = first || structure(snapshot.intents) !== structure(data.intents) || frozen;
+      const redraw = first || snapshot.cash?.seq !== data.cash?.seq || structure(snapshot.intents) !== structure(data.intents) || frozen;
       const refresh = first || snapshot.presets.length !== data.presets.length;
       const prior = preset.value;
       snapshot = data;
@@ -432,12 +485,15 @@ export function marketDesk(box, series, at, showBars, restore) {
       }
       if (changed) showBars(data, first);
       candle(q);
+      if (live) cashStatus(data.cash);
       actions.disabled = false;
       next.disabled = busy || live || !data.remaining;
+      status.dataset.stamp = String(q.stamp);
       clear(status, context.symbol + " · " + context.timeframe + (live ? " · Terminal · Bid " + prices(q.bid) + " / Ask " + prices(q.ask)
         : " · Reprodução · " + prices(q.bid) + " · faltam " + data.remaining) +
         " · " + new Date(q.stamp).toISOString().slice(0, 19).replace("T", " ") + (live ? " UTC" : " · eixo do servidor") +
         " · revisão " + data.seq);
+      if (live && !changed && !redraw && !refresh) return;
       const expanded = !!audit.querySelector("details[open]");
       clear(audit, h("strong", {}, "Conta SIM · realizado " + data.realized + " · flutuante " + data.floating +
         " · risco " + data.reserved_plan + " / 60 ticks"),
@@ -463,6 +519,9 @@ export function marketDesk(box, series, at, showBars, restore) {
       if (redraw) { renderOrders(); paint(data.intents); }
     }
     function block(message) {
+      cycle++;
+      previousRead = 0;
+      cadence.textContent = "";
       frozen = true;
       next.disabled = true;
       actions.disabled = true;
@@ -474,23 +533,39 @@ export function marketDesk(box, series, at, showBars, restore) {
     }
     function schedule() {
       clearTimeout(timer);
-      if (valid() && live && !frozen) timer = setTimeout(() => sync("sync"), 1200);
+      if (valid() && live && !frozen && !busy) {
+        const wait = document.hidden ? 1200 : Math.max(20, 100 - (performance.now() - lastSample));
+        timer = setTimeout(() => sync("sync", true), wait);
+      }
     }
-    async function sync(op) {
+    async function sync(op, automatic = false) {
       if (!valid()) return;
       if (busy || moving != null) { schedule(); return; }
-      setBusy(true);
+      // Uma leitura por vez. A prévia do operador invalida qualquer resposta em trânsito.
+      if (!automatic) setBusy(true);
+      const reading = ++cycle;
+      lastSample = performance.now();
       try {
         const data = await call(op, op === "next" ? { seq: snapshot.seq } : {});
-        if (!valid()) return;
+        if (!valid() || reading !== cycle || moving != null) return;
         clear(warning);
         accept(data);
+        if (live) {
+          const now = performance.now();
+          const interval = automatic && previousRead ? Math.round(now - previousRead) + " ms" : "medindo";
+          previousRead = now;
+          cadence.textContent = "Leitura · " + interval + " · idade do tick na leitura " +
+            Math.round(Date.now() - data.quote.stamp) + " ms · amostragem";
+        }
       } catch (error) {
-        if (valid()) {
+        if (valid() && reading === cycle) {
           block("Simulação suspensa. Confira a origem e releia o diário.");
           clear(warning, errorBox(error));
         }
-      } finally { setBusy(false); schedule(); }
+      } finally {
+        if (!automatic) setBusy(false);
+        if (reading === cycle || !automatic) schedule();
+      }
     }
     for (const el of [kind, side, method, grid]) el.addEventListener("change", update);
     parts.oninput = update;
@@ -514,13 +589,12 @@ export function marketDesk(box, series, at, showBars, restore) {
       parts, name, button("Salvar saída", () => guarded(save)), preset);
     actions.append(levels, exits, h("details", {}, h("summary", {}, "Janela de entrada"),
       field("De", windowStart), field("Até", windowEnd), "Horários iguais permitem o dia todo no relógio da fonte."),
-      live ? h("p", { class: "hint" }, "Grades disponíveis somente em pesquisa sobre a base.") :
-        h("details", {}, h("summary", {}, "Grades · pesquisa"),
+        h("details", {}, h("summary", {}, live ? "Grades · SIM ao vivo" : "Grades · pesquisa"),
           grid, field("Adições", adds), field("Espaçamento · ticks ou múltiplo ATR", spacing), field("Unidades por nível · inicial, adições", vector)),
-      ...(!live ? [bands] : []), info, start, orders);
+      ...(live ? [cashView] : [bands]), info, start, orders);
     start.className = "primary";
     clear(body, h("p", { class: "hint" }, live ?
-      "SIM · terminal somente leitura. Cotações amostradas com esta tela aberta. Saltos entre amostras não são observados." :
+      "SIM ao vivo · REAL bloqueada. Bid e ask amostrados com a tela aberta. Saltos entre amostras podem ultrapassar o stop." :
       "SIM · fechamentos da base. Passo inferido dos preços, sem spread nem trajetória intrabar. O histórico não é mercado ao vivo."),
       h("div", { class: "toolbar" }, button("Reler mercado SIM", () => sync("sync")), !live && next, h("label", { class: "clock-toggle" }, toggle, "Tempo e % da vela")),
       audit, actions, h("p", { class: "hint" }, "1 unidade SIM · comissão de 1 tick por lado. Saldo em ticks, sem conversão monetária. Sem envio ao MT5."));

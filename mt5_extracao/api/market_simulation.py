@@ -27,22 +27,59 @@ def _ticks(value, step):
     return int(round(n))
 
 
+def _offset_ms(ctx, owner):
+    declared = getattr(ctx, "sim_clock", None)
+    if declared and declared[0] == owner:
+        return declared[1]
+    raw = ctx.config.get("APP", "broker_utc_offset", fallback="").strip()
+    hours = Decimal(raw or "0")
+    check(hours.is_finite() and -14 <= hours <= 14 and hours * 60 == int(hours * 60),
+          "Confira o fuso declarado para o servidor.")
+    return int(hours * 3600000)
+
+
+def _fresh(stamp):
+    check(-1000 <= time.time_ns() // 1_000_000 - stamp <= MAX_AGE_MS,
+          "Cotação vencida ou relógio divergente. Confira o fuso do servidor e a conexão.")
+
+
+def _duration(tf, opening):
+    if tf.name != "MN1":
+        return tf.minutes * 60
+    from datetime import datetime, timezone
+    # Eixo nominal do servidor, antes da conversão do tick para UTC.
+    start = datetime.fromtimestamp(opening, timezone.utc)
+    end = datetime(start.year + (start.month == 12), start.month % 12 + 1, 1, tzinfo=timezone.utc)
+    return int(end.timestamp()) - opening
+
+
 def _source(ctx, symbol, tf, source):
     import pandas as pd
 
+    offset, trade = 0, None
     if source == "terminal":
         observed = ctx.gateway.chart_observation(symbol, tf.mt5)
         check(observed, "Cotação indisponível. Confira o terminal e a identidade da fonte.")
         owner, tick, step, raw = observed
         check(isinstance(step, (float, int)) and math.isfinite(step) and step > 0, "Tick do contrato indisponível.")
         frame = pd.DataFrame(raw)
-        stamp = int(tick.time_msc)
-        check(-1000 <= time.time_ns() // 1_000_000 - stamp <= MAX_AGE_MS, "Cotação vencida ou relógio divergente.")
+        server_stamp = int(tick.time_msc)
+        offset = _offset_ms(ctx, owner)
+        stamp = server_stamp - offset
+        _fresh(stamp)
         bid, ask = _ticks(tick.bid, step), _ticks(tick.ask, step)
         check(bid <= ask, "Bid e ask divergentes.")
         revision = sim._digest(owner)
+        if re.fullmatch("[A-Z]{4}[3456]", symbol) and hasattr(ctx.gateway, "cash_contract"):
+            if ctx.gateway.cash_contract(symbol, owner):
+                # LAST e negócio efetivo. Mudança de bid/ask não reaproveita volume anterior.
+                if (int(getattr(tick, "flags", 0)) & 8 and getattr(tick, "last", 0) > 0
+                        and 0 < getattr(tick, "volume_real", 0) <= 10**9):
+                    trade = dict(price=_ticks(tick.last, .01), size=int(tick.volume_real), stamp=server_stamp)
+                else:
+                    trade = {}
         times = [int(t) for t in frame.time]
-        check(times and times[-1] * 1000 <= stamp < (times[-1] + tf.minutes * 60) * 1000,
+        check(times and times[-1] * 1000 <= server_stamp < (times[-1] + _duration(tf, times[-1])) * 1000,
               "Cotação fora da barra do terminal. Recarregue a fonte.")
     else:
         frame, _ = ctx.bars(symbol, tf.name, 180, "base")
@@ -64,7 +101,7 @@ def _source(ctx, symbol, tf, source):
               "Barra sem preços consistentes.")
         bars.append(dict(time=t, open=o, high=h, low=low, close=c))
     key = sim._digest([symbol, tf.name, source, step, revision or sim._digest(bars)])
-    return key, bars, frame, step, bid, ask, stamp
+    return key, bars, frame, step, bid, ask, stamp, offset, trade
 
 
 def _plan(command, grid, quote):
@@ -74,7 +111,7 @@ def _plan(command, grid, quote):
     from mt5_extracao.trade_analytics.execution.engine import ExitPolicy
     from mt5_extracao.trade_analytics.execution.modes import MODES
 
-    check(quote["source"] == "base", "Grades exigem o ensaio de pesquisa sobre a base.")
+    check(quote["source"] in ("base", "terminal"), "Fonte de simulação desconhecida.")
     vector = isinstance(grid, dict) and grid.get("mode") == "gradiente_vetor"
     fields = {"mode", "levels", "distance"} | ({"volumes"} if vector else set())
     check(isinstance(grid, dict) and set(grid) == fields
@@ -99,6 +136,8 @@ def _plan(command, grid, quote):
     distance = int(policy.grid_spacing_points or (policy.grid_spacing_atr * quote["atr"]))
     check(distance > 0, "ATR anterior insuficiente para armar a grade.")
     direction = 1 if command["side"] == "compra" else -1
+    mark = quote["bid" if direction > 0 else "ask"]
+    check((mark - command["stop"]) * direction > 0, "O spread já atinge o stop. Confira os preços.")
     forward = policy.grid_direction == "favor"
     step = direction * distance * (1 if forward else -1)
     legs = [command] + [dict(command, level=command["level"] + step * n, volume=volumes[n],
@@ -113,7 +152,7 @@ def _plan(command, grid, quote):
     return legs
 
 
-def _react(db, events, parent, now, price):
+def _react(db, events, parent, now, quote):
     """Reage só depois dos fills e das saídas deste fechamento, no mesmo commit."""
     items = sim._snapshot(events)[0]
     for event in list(events):
@@ -126,6 +165,7 @@ def _react(db, events, parent, now, price):
         group = [i for i in items.values() if i.get("grid_id") == gid and (i["open"] or i["pending"])]
         filled = [i for i in group if i["open"]]
         sign = chart_orders._sign(root)
+        price = quote["bid" if sign > 0 else "ask"]
         mode = event["plan"]["mode"]
 
         def move(item, field, value, reason):
@@ -182,7 +222,7 @@ def _settle(db, events, parent, now, quote):
     sim._protect_positions(db, events, parent, now, price)
     retire()
     if parent["action"] == "chart.quote":
-        _react(db, events, parent, now, price)
+        _react(db, events, parent, now, quote)
 
 
 def _presets(db):
@@ -265,7 +305,7 @@ def _apply(db, events, data, quote, now):
     check(command["expected_seq"] == len(events), "O mercado ou a posição mudou. Confira a nova revisão.")
     old = sim._snapshot(events)[0].get(command["intent_id"])
     check(not old or not old.get("grid_id") or command["action"] in ("cancel", "chart.close"),
-          "A grade tem níveis congelados. Cancele as pendências ou encerre o conjunto.")
+          "O plano controla os níveis. Cancele as pendências ou encerre o conjunto.")
     if old and old.get("grid_id") and old["open"]:
         check(command.get("volume") == old["open"], "Confirme todo o volume da perna para fechar o conjunto.")
     plan = _plan(command, data.get("grid"), quote)
@@ -284,8 +324,54 @@ def _apply(db, events, data, quote, now):
         _settle(db, events, command, now, quote)
 
 
+def _cash(db, data, trade):
+    from .harmonic_replay import _advance, _arm
+    op = data["op"]
+    db.execute("CREATE TABLE IF NOT EXISTS cash_grid(id INTEGER PRIMARY KEY, payload TEXT)")
+    row = db.execute("SELECT payload FROM cash_grid ORDER BY id DESC LIMIT 1").fetchone()
+    if trade is None:
+        check(not row, "Contrato B3 sem confirmação. Estoque SIM preservado.")
+        return None
+    state = json.loads(row[0]) if row else None
+    if not state and not trade:
+        return {"waiting": True}
+    if op in ("cash_arm", "cash_exit"):
+        check(type(data["revision"]) is int and state and state["seq"] == data["revision"],
+              "Revise a grade harmônica antes de confirmar.")
+    if op == "cash_exit":
+        check(state["orders"] and not state.get("liquidate"), "Sem grade para liquidar.")
+        state["liquidate"] = True
+        for order in state["orders"]:
+            order.update(remaining=0, closing=True)
+        # Nenhuma saída no negócio anterior à confirmação.
+        state["after"] = max(state["stamp"], (trade or {}).get("stamp", 0))
+    elif op == "cash_arm":
+        check(trade and trade["stamp"] == state["stamp"] and trade["price"] == state["price"],
+              "Negócio mudou. Releia antes de armar.")
+        check(not state["shares"] and not any(o["remaining"] for o in state["orders"]), "Grade já ativa.")
+        plan = data["cash_plan"]
+        check(isinstance(plan, dict) and set(plan) == {"cash", "low", "levels", "fee", "sell"},
+              "Confira as parcelas e a saída.")
+        state.update(orders=[], fills=[], liquidate=False)
+        _arm(state, plan)
+    elif op != "sync" or not trade or (state and trade["stamp"] <= max(state["stamp"], state.get("after", 0))):
+        return state
+    else:
+        stamp = trade["stamp"]
+        if not state:
+            state = dict(orders=[], fills=[], cursor=0, shares=0, equity=0, cash=0, seq=0)
+        if state["orders"] and (state["shares"] or any(o["remaining"] for o in state["orders"])):
+            check(stamp // sim.DAY_MS == state["stamp"] // sim.DAY_MS,
+                  "Mudança de pregão. Confira eventos societários e estoque antes de retomar.")
+        state["stamp"] = stamp
+        _advance(state, [(state["cursor"] + 1, stamp, None, trade["price"], trade["size"])])
+    state["seq"] += 1
+    db.execute("INSERT INTO cash_grid VALUES(?,?)", (state["seq"], json.dumps(state)))
+    return state
+
+
 def _session(db, events, data, market):
-    book, bars, frame, step, bid, ask, stamp = market
+    book, bars, frame, step, bid, ask, stamp, offset, trade = market
     op, source = data["op"], data["source"]
     previous = next((e for e in reversed(events) if e["state"] == "COTACAO"), None)
     prior = previous["command"]["quote"] if previous else None
@@ -298,6 +384,7 @@ def _session(db, events, data, market):
         bid = ask = _ticks(bars[index]["close"], step)
         stamp = bars[index]["time"] * 1000
     else:
+        _fresh(stamp)
         check(op != "next", "Avanço manual exclusivo da base.")
         index = len(bars) - 1
         if prior:
@@ -309,7 +396,8 @@ def _session(db, events, data, market):
                  atr=math.ceil(round(float(atr) / step, 8)) if math.isfinite(atr) else 0)
     if source == "terminal":
         tf = timeframes.Timeframe[data["timeframe"]]
-        quote["duration"] = tf.minutes * 60 if tf.name != "MN1" else None
+        quote["server_stamp"] = stamp + offset
+        quote["duration"] = _duration(tf, bars[index]["time"])
     changed = not prior or any(quote[k] != prior[k] for k in ("bid", "ask", "bar", "index"))
     now = stamp if source == "base" else time.time_ns() // 1_000_000
     check(not events or now >= events[-1]["time_msc"], "Relógio anterior ao último registro.")
@@ -327,6 +415,8 @@ def _session(db, events, data, market):
             _save_preset(db, data["preset"])
         if op in ("preview", "confirm"):
             _apply(db, events, data, quote, now)
+        cash = _cash(db, data, trade) if source == "terminal" else None
+        check(op not in ("cash_arm", "cash_exit") or cash, "Harmônico exige ação à vista B3 elegível.")
         state = sim._result(events)
         for i in state["intents"]:
             if i.get("grid_id"):
@@ -344,7 +434,7 @@ def _session(db, events, data, market):
                 except ValueError:
                     continue  # A precisão observada é insuficiente para separar todos os níveis.
         return dict(book=book, presets=_presets(db), quote=quote, seq=len(events), intents=state["intents"],
-                    harmonic=bands,
+                    harmonic=bands, cash=cash,
                     reserved_plan=risk, available=state["remaining"], realized=state["realized"],
                     floating=state["floating"], net=state["performance"]["summary"].get("net"),
                     deals=state["deals"][-50:], digest=state["digest"], net_position=state.get("net_position"),
@@ -358,7 +448,7 @@ def _session(db, events, data, market):
 def market_session(ctx, data):
     check(isinstance(data, dict), "Informe uma ação de SIM.")
     op = data.get("op")
-    check(op in ("sync", "next", "preview", "confirm", "save_exit"), "Ação indisponível.")
+    check(op in ("sync", "next", "preview", "confirm", "save_exit", "cash_arm", "cash_exit"), "Ação indisponível.")
     fields = {"op", "source", "symbol", "timeframe", "book"}
     if op == "next":
         fields.add("seq")
@@ -366,6 +456,10 @@ def market_session(ctx, data):
         fields.add("command")
         if "grid" in data:
             fields.add("grid")
+    if op in ("cash_arm", "cash_exit"):
+        fields.add("revision")
+        if op == "cash_arm":
+            fields.add("cash_plan")
     if op == "save_exit" or (op in ("preview", "confirm") and "preset" in data):
         fields.add("preset")
     if op == "sync" and "book" not in data:
@@ -387,6 +481,8 @@ def market_session(ctx, data):
                    "payload TEXT NOT NULL, PRIMARY KEY(scope, name, version))")
         events = sim._read_journal(db, migrate=True)
         result = _session(db, events, data, market)
+        if data["source"] == "terminal" and op != "sync":
+            _fresh(result["quote"]["stamp"])
         if op == "preview":
             db.rollback()
         return result

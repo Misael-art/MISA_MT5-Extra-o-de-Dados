@@ -46,10 +46,28 @@ function conexao(panel, store) {
   const status = h("div");
   const instances = h("div");
   const { refresh: updateInstances, showPrincipal } = instanceRegistry(instances);
+  const hidden = h("input", { type: "checkbox", checked: true });
+  const offset = h("input", { type: "number", min: -14, max: 14, step: 0.25, placeholder: "UTC ± horas", "aria-label": "Fuso do servidor para SIM" });
+  const message = h("p", { role: "status" });
+  function operation(label, action) {
+    return h("button", { onclick: async e => {
+      const el = e.currentTarget;
+      if (action === "clock" && (!offset.value || !offset.reportValidity())) {
+        clear(message, "Confira o fuso vigente informado pelo servidor."); return;
+      }
+      el.disabled = true;
+      try {
+        const result = await confirmedPost("/api/terminal/connect", { action, ...(action === "clock" ? { offset: offset.valueAsNumber } : {}) });
+        if (result) clear(message, action === "clock" ? "Fuso UTC " + result.offset + " h declarado para esta sessão SIM." :
+          action === "show" ? "Visualização local solicitada." : "Visualização ocultada. A conexão continua ativa.");
+      } catch (error) { clear(message, errorBox(error)); }
+      finally { el.disabled = false; }
+    } }, label);
+  }
   const connect = h("button", { class: "primary", onclick: async () => {
     connect.disabled = true;
     try {
-      const result = await confirmedPost("/api/terminal/connect");
+      const result = await confirmedPost("/api/terminal/connect", { action: hidden.checked ? "background" : "connect" });
       if (result) toast(result.connected ? "Terminal conectado (somente leitura)." : `Não conectou: ${result.error || result.mode || "veja Atividade"}`, result.connected ? "" : "bad");
       refresh();
     } catch (error) { toast(error.message, "bad"); }
@@ -67,8 +85,11 @@ function conexao(panel, store) {
     updateInstances();
   };
   clear(panel,
-    card("Terminal", status, h("div", { class: "toolbar section" }, connect,
-      h("span", { class: "muted" }, "Conectar usa o conector do MT5 Extração; pode iniciar a ponte e abrir o terminal no Wine. Nenhuma ordem é enviada."))),
+    card("Terminal", status, h("div", { class: "toolbar section" }, h("label", {}, hidden, " Segundo plano"), connect,
+      operation("Ver MT5", "show"), operation("Ocultar MT5", "hide")),
+      h("p", { class: "hint" }, "Linux · tela virtual com visualização local. Windows · janela da sessão iniciada pelo Plus. Uma sessão já em uso é preservada. Ocultar não encerra o terminal."),
+      h("div", { class: "toolbar" }, offset, operation("Declarar fuso para SIM", "clock")),
+      h("p", { class: "hint" }, "Declare apenas o desvio confirmado do servidor em relação a UTC, em horas. A declaração vale para a conta conectada enquanto a API estiver aberta."), message),
     h("div", { class: "section" }, card("Instâncias", instances)),
     h("div", { class: "grid two section" },
       card("Rótulos de magic", h("p", {}, "Em Performance, abra Conta e escolha Editar rótulos por magic. O nome e a cor são exclusivos da conta e do servidor.")),

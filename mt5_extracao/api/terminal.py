@@ -308,6 +308,18 @@ class TerminalGateway:
                 return None
             return before, tick, getattr(info, "trade_tick_size", None), rates
 
+    def cash_contract(self, symbol, owner):
+        """Confirmação positiva do lote padrão da B3, sem inferir praça pelo ticker."""
+        with self._lock:
+            info, problem = self._call("symbol_info", symbol)
+            return bool(not problem and info and getattr(info, "name", None) == symbol
+                        and getattr(info, "exchange", "") in ("B3", "BVMF", "BOVESPA")
+                        and getattr(info, "currency_profit", "") == "BRL"
+                        and getattr(info, "trade_contract_size", None) == 1
+                        and getattr(info, "trade_tick_size", None) == .01
+                        and getattr(info, "volume_min", None) == getattr(info, "volume_step", None) == 100
+                        and self.account_identity() == owner)
+
     def symbol_is_observed(self, symbol):
         info, problem = self._call("symbol_info", symbol)
         return not problem and getattr(info, "custom", None) is False and getattr(info, "name", None) == symbol

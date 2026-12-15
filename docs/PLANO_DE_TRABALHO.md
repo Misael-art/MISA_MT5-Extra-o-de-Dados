@@ -1,5 +1,48 @@
 # Plano de trabalho detalhado
 
+<a id="mercado-sim"></a>
+**F0/F7 · Operar com cotação do terminal em SIM · MP-CHT-T e MP-PLN-08/09, sobre #584.**
+Em Configurações → Conexão e instâncias, conferir a instalação e confirmar a conexão. Verificar a identidade
+na barra do Plus. Em Operar, escolher o ativo observado pelo terminal, a origem Terminal, o tempo gráfico e
+Simular neste gráfico → Grades · SIM ao vivo. Armar o plano, conferir o risco estimado e acompanhar as posições,
+ordens de adição, stop, alvo e recibos. Encerrar a grade retira as pendências restantes. O envio nativo continua
+bloqueado. O ambiente mostrado na barra identifica o fornecedor do preço. Todas as ordens desta mesa são locais.
+
+- A origem entrega 180 barras quando disponíveis. O ATR usa barras anteriores à vela em formação. Entradas de
+  compra e saídas de venda usam ask. Entradas de venda e saídas de compra usam bid. Stop, alvo e avanço da
+  âncora consideram o lado de liquidação. Os volumes são unidades de SIM, sem equivalência certificada ao lote real.
+- O gráfico usa o eixo do servidor. A idade do tick usa UTC. Confira o fuso vigente com a fonte. Quando necessário,
+  declare em Configurações o desvio do servidor para a sessão SIM da conta atual. Nunca ajustar o fuso para aceitar
+  cotação vencida. Atualizar a declaração quando mudar a regra sazonal. A leitura recusa preço vencido há mais de
+  dez segundos, marca futura além da tolerância, conta divergente e tick incompatível com a barra.
+- Somente a tela aberta faz amostragem. Perda de conexão, troca de contexto e tela fechada podem ocultar movimentos.
+  Reabra o mesmo contexto, releia o diário e confira o estado antes de agir. Um salto pode ultrapassar o orçamento
+  nominal. Não há garantia de observação de todos os negócios, de preenchimento ou de ordem de fila.
+- O harmônico no gráfico usa um diário de caixa independente por contexto. Exige contrato identificado da B3 em BRL,
+  unidade contratual 1, passo de R$ 0,01 e lote mínimo e incremento de 100 ações. Somente negócios LAST com preço e
+  volume atualizam o estoque. Um horário em milissegundos é consumido no máximo uma vez. Negócios simultâneos podem
+  ser omitidos. A liquidação usa novas observações. Troca de pregão com exposição suspende a progressão para revisão.
+
+**F5 · Períodos e cadência.** Em Operar, use o seletor ou digite o código do período com o foco no gráfico e
+tecle Enter. Confira M1, M2, M3, M4, M5, M6, M10, M12, M15, M20, M30, H1, H2, H3, H4, H6, H8, H12, D1,
+W1 e MN1. A existência de barras depende da fonte. O mês termina na virada do calendário do servidor. Em W1
+e MN1, com origem Terminal e sem indicadores, a primeira janela operacional é de até 180 barras. A carga maior
+continua disponível sob demanda, com aviso. A ausência de histórico não autoriza trocar a fonte em silêncio.
+
+Com Simular neste gráfico aberto, a consulta automática em primeiro plano mira um início a cada 100 ms,
+aguarda a leitura anterior e desacelera com a aba oculta. A tela mostra o intervalo efetivo e a idade do tick
+ao receber a resposta. Não use esses números como latência de execução. A confirmação exige nova leitura.
+O fluxo é amostrado. As estratégias nativas precisam de validação separada pelo executor. A abertura da tela
+não liga Experts nem altera permissões. Fora da mesa SIM o estudo permanece uma fotografia da consulta.
+
+**F1 · MT5 em segundo plano.** O Plus inicia sem obrigar a conexão. A opção Segundo plano começa selecionada.
+Conectar exige confirmação. No Linux o processo busca Xvfb com xvfb-run e xauth, ou KWin com Xwayland e D-Bus.
+A visualização local usa ffmpeg, ffplay e xdotool, sem servidor de desktop remoto. No Windows, o Plus solicita
+inicialização oculta e só controla janelas do processo próprio. Sessões já existentes permanecem com o dono atual.
+Ocultar não encerra o MT5. O isolamento de tela não restringe o sistema de arquivos, a rede ou o usuário do sistema.
+Não usar o modo oculto como substituto de um ambiente separado ou das travas nativas. Mantenha a instalação de
+ensaio sem Experts, com negociação automática desabilitada e perfil próprio. O acesso habitual continua inalterado.
+
 <a id="grades-sim"></a>
 **F0 · Gradientes em SIM · MP-PLN-08 e MP-PLN-09.** App e QA, sobre #583.
 Em Operar, escolher a base, Simular neste gráfico e Grades. Cada confirmação exige a revisão atual do diário.
