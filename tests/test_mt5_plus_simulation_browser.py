@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 import base64
 import json
+import multiprocessing
 import os
 import shutil
 import socket
@@ -86,10 +87,38 @@ class Page:
         }})()"""))
 
 
+def _replacement_api(config, ready):
+    """Processo novo. Somente o SQLite do cenário sobrevive à API anterior."""
+    ctx = ApiContext(str(config), gateway=TerminalGateway(str(config), provider=lambda: None), log_dir=config.parent)
+    with socket.socket() as sock, ready:
+        sock.bind((session.HOST, 0))
+        guard = session.SessionGuard(port=sock.getsockname()[1])
+        app = session.GuardMiddleware(create_app(ctx, guard), guard, session.content_security_policy(guard.origins()))
+
+        class LocalServer(uvicorn.Server):
+            async def startup(self, sockets=None):
+                await super().startup(sockets=sockets)
+                if self.started:
+                    ready.send((guard.entry_url(), guard.origins()[0]))
+
+        LocalServer(uvicorn.Config(app, log_level="warning", access_log=False, lifespan="off")).run(sockets=[sock])
+
+
+def _stop_worker(worker):
+    if worker.is_alive():
+        worker.terminate()
+    worker.join(5)
+    if worker.is_alive():
+        worker.kill()
+        worker.join(5)
+    assert not worker.is_alive()
+
+
 @pytest.fixture
 def chrome_plus(tmp_path):
-    executable = os.environ.get("MT5_PLUS_TEST_BROWSER") or next((path for name in ("google-chrome-stable", "google-chrome", "chromium", "brave")
-                       if (path := shutil.which(name))), None)
+    browsers = ("google-chrome-stable", "google-chrome", "chromium", "brave")
+    executable = os.environ.get("MT5_PLUS_TEST_BROWSER") or next(
+        (path for name in browsers if (path := shutil.which(name))), None)
     if not executable:
         pytest.skip("Chrome/Chromium indisponível para a jornada do Plus")
     config = tmp_path / "config.ini"
@@ -118,6 +147,7 @@ def chrome_plus(tmp_path):
             stdout=subprocess.DEVNULL, stderr=diagnostics))
         stack.callback(browser.terminate)
         port_file = profile / "DevToolsActivePort"
+
         def ready():
             if browser.poll() is not None:
                 pytest.fail(f"Chrome encerrou na inicialização (código {browser.returncode}). Confira chrome.log.")
@@ -133,6 +163,7 @@ def chrome_plus(tmp_path):
         page.evidence = tmp_path if visible else None
         page.call("Page.navigate", url=guard.entry_url())
         page.route("operar")
+
         def another_tab():
             target = page.call("Target.createTarget", url="about:blank")["targetId"]
             tab = wait_for("segunda aba", lambda: next((t for t in tabs() if t["id"] == target), None))
@@ -141,6 +172,28 @@ def chrome_plus(tmp_path):
             other.call("Page.navigate", url=guard.origins()[0] + "/")
             return other
 
+        def restart_api():
+            server.should_exit = True
+            thread.join(5)
+            assert not thread.is_alive()
+            page.text("Diário desconectado. Ações bloqueadas até a releitura.")
+            assert page.js("!!document.querySelector('#main [inert] form')")
+            assert page.js("""[...document.querySelectorAll(".simulation-content button")].every(
+                b => Number(getComputedStyle(b).opacity) < 1)""")
+            page.capture("desconectada")
+            mp = multiprocessing.get_context("spawn")
+            receiver, sender = mp.Pipe(duplex=False)
+            with receiver, sender:
+                worker = mp.Process(target=_replacement_api, args=(config, sender))
+                worker.start()
+                stack.callback(_stop_worker, worker)
+                assert receiver.poll(10), "O processo da nova API não iniciou."
+                entry, origin = receiver.recv()
+            page.call("Page.navigate", url=entry)
+            wait_for("nova sessão do Plus", lambda: page.js("location.origin") == origin)
+            page.route("operar")
+
+        page.restart_api = restart_api
         page.another_tab = another_tab
         yield page, ctx
         assert not page.errors
@@ -234,3 +287,29 @@ def test_emergency_simulated_scope_and_read_only_observer(chrome_plus):
     from mt5_extracao.api import simulation
     snapshot = simulation.run(ctx.config_path)
     assert snapshot["halted"] and snapshot["balance"] == 9998 and len(snapshot["deals"]) == 2
+
+
+def test_browser_recovers_lost_ack_in_new_server_process(chrome_plus):
+    from mt5_extracao.api import simulation
+
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular perda de confirmação")
+    page.text("Execução incerta")
+    uncertain = simulation.run(ctx.config_path)
+    assert uncertain["reserved"] == 12 and len(uncertain["events"]) == 3
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("Execução incerta")
+    assert simulation.run(ctx.config_path) == uncertain
+    page.click("Conferir recibo")
+    page.text("POSIÇÃO ABERTA 1")
+    page.click("Simular saída")
+    page.text("líquido -2,00")
+    page.capture("reconciliada")
+    final = simulation.run(ctx.config_path)
+    assert final["seq"] == 5 and final["balance"] == 9998
+    assert [d["intent_id"] for d in final["deals"]] == [uncertain["intents"][0]["intent_id"]] * 2
+    assert final["reserved"] == final["exposure"] == 0

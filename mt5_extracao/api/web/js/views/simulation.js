@@ -60,7 +60,7 @@ export function simulationPanel(root, interactive = false) {
   let revision = -1;
   let generation = 0;
   let pending = false;
-  const content = h("div");
+  const content = h("div", { class: "simulation-content" });
   const status = h("p", { role: "status" });
   const reload = h("button", { onclick: () => load() }, "Reler diário");
   clear(root, h("div", { class: "toolbar" }, h("strong", {}, "SIMULAÇÃO · conta 11 · servidor QA · carteira 1 · SIM"), reload),
