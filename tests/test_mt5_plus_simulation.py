@@ -1244,3 +1244,85 @@ def test_wallet_rule_validation_does_not_coerce_numbers_and_flags(book):
     assert not sim.run(book.path)["events"]
     valid = sim.run(book.path, _wallet_request(0, 1, "wallet_rules", max_volume=5, require_stop=True))
     assert valid["portfolios"][0]["require_stop"] is True
+
+
+@pytest.mark.parametrize("side,sign", [("compra", 1), ("venda", -1)])
+def test_close_selected_leg_uses_mark_and_preserves_other_stops(book, side, sign):
+    step = book.step
+    step("reserve", side=side, volume=3)
+    step("accept")
+    step("fill", volume=3)
+    step("plan_stops", targets=[dict(price=100 + sign * p, percent=50, stop=100 - sign * s)
+                                for p, s in [(4, 7), (8, 2)]])
+    step("mark", price=100 + sign * 3)
+    before = step("halt")
+    cut = (before["seq"], before["digest"], before["risk_day"])
+    command = request(before["seq"], "exit_leg", book.uid, leg_number=2)
+    after = sim.run(book.path, command)
+    assert after == sim.run(book.path, command)
+    assert [leg["remaining"] for leg in after["intents"][0]["protection"]["legs"]] == [1, 0]
+    assert after["events"][-1]["leg_number"] == 2
+    assert after["deals"][-1]["volume"] == 2 and after["deals"][-1]["price"] == 100 + sign * 3
+    assert after["exposure"] == 12 and after["halted"]
+    with pytest.raises(sim.SimulationError, match="sem saldo"):
+        step("exit_leg", leg_number=2)
+    assert sim.run(book.path) == after
+    end = step("mark", price=100 - sign * 7)
+    assert end["events"][-1]["trigger"] == "stop 1"
+    assert end["exposure"] == 0 and end["balance"] == 9993
+    assert end["performance"]["summary"]["net"] == end["calendar"]["days"][0]["net"] == -7
+    assert sim.run(book.path, cut=cut) == before
+
+
+def test_close_leg_rejects_stale_plan_wrong_scope_and_supplied_execution(book):
+    step = book.step
+    step("reserve", side="compra", volume=4)
+    step("accept")
+    step("fill", volume=4)
+    first = step("plan_exits", stop=95, targets=[dict(price=104, percent=50), dict(price=108, percent=50)])
+    command = request(first["seq"], "exit_leg", book.uid, leg_number=2)
+    current = step("plan_exits", stop=96, targets=[dict(price=105, percent=25), dict(price=108, percent=75)])
+    with pytest.raises(sim.SimulationError, match="mudou"):
+        sim.run(book.path, command)
+    command["expected_seq"] = current["seq"]
+    with pytest.raises(sim.SimulationError, match="outra carteira"):
+        sim.run(book.path, dict(command, scope=sim.PORTFOLIOS[1]))
+    for change in (dict(volume=1), dict(price=110), dict(leg_number=True), dict(leg_number=2.0),
+                   dict(leg_number=0), dict(leg_number=6)):
+        with pytest.raises(sim.SimulationError) as exc:
+            sim.run(book.path, {**command, **change})
+        assert exc.value.status == 400
+    assert sim.run(book.path) == current
+    assert sim.run(book.path, command)["exposure"] == 12
+    assert step("exit_leg", leg_number=1)["balance"] == 9992
+
+
+def test_manual_leg_and_quote_race_close_once(book):
+    step = book.step
+    step("reserve", side="compra", volume=3)
+    step("accept")
+    step("fill", volume=3)
+    state = step("plan_exits", stop=95, targets=[dict(price=104, percent=50), dict(price=108, percent=50)])
+    barrier = threading.Barrier(2)
+
+    def execute(command):
+        barrier.wait()
+        try:
+            sim.run(book.path, command)
+        except sim.SimulationError as exc:
+            assert exc.status == 409 and "mudou" in str(exc)
+            return False
+        return True
+
+    close = request(state["seq"], "exit_leg", book.uid, leg_number=2)
+    mark = request(state["seq"], "mark", price=108)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(execute, [close, mark]))
+    assert sum(results) == 1
+    if results[0]:
+        step("mark", price=108)
+    end = sim.run(book.path)
+    assert sorted(d["volume"] for d in end["deals"]) == [1, 2, 3]
+    assert sorted(e["leg_number"] for e in end["events"] if "leg_number" in e) == [1, 2]
+    assert end["balance"] == (10002 if results[0] else 10018)
+    assert end["exposure"] == end["reserved"] == 0

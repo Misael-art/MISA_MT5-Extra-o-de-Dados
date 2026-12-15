@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F7 · Encerrar uma saída simulada.** Em Operar, abra a boleta de simulação e ative as saídas parciais. Ao lado de cada alvo com saldo, confira a carteira, a posição, o volume e a cotação antes de confirmar. Se o plano ou a cotação mudar, confira novamente. A saída por quantidade continua consumindo primeiro o alvo mais próximo. O diário distingue a escolha manual do disparo por stop ou alvo.
+
 **F9 · Compor.** A mudança de Expert ou série descarta a lista anterior, o detalhe, a comparação, o link do pacote e a consulta de resultados. A edição de um Manual durante a conferência invalida o pedido de gravação anterior. Confira novamente os valores antes de salvar. Testar ainda a troca do depósito durante uma consulta sem modificar o preset.
 
 **F0 · Regras por carteira na simulação.** Em Operar, Boleta de simulação, escolha a carteira e abra Regras de volume e proteção. O máximo soma posições e pendências sem compensar lados. Stop obrigatório exige proteção desde a primeira execução. Uma posição sem proteção impede habilitar essa regra enquanto estiver descoberta. A alteração não pode reduzir o limite abaixo do volume comprometido. A revisão e as condições anteriores permanecem no diário.

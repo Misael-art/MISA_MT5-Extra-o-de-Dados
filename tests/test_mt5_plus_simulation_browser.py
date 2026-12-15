@@ -1032,10 +1032,7 @@ def test_simulated_partial_targets_after_restart(chrome_plus):
     assert not page.errors
 
 
-def test_individual_stops_survive_restart_without_double_exit(chrome_plus):
-    from mt5_extracao.api import simulation
-    page, ctx = chrome_plus
-
+def _two_stops(page):
     def edit(label, value):
         wait_for(label, lambda: page.js(f"""(() => {{
           const input = [...document.querySelectorAll('#main label')].find(
@@ -1064,6 +1061,14 @@ def test_individual_stops_survive_restart_without_double_exit(chrome_plus):
     page.text("posição 1 · volume 3 · stops individuais")
     page.click("Confirmar")
     page.text("Stops individuais · volume protegido 3")
+    return edit
+
+
+def test_individual_stops_survive_restart_without_double_exit(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+
+    edit = _two_stops(page)
     edit("Cotação fictícia de SIM", 97)
     page.click("Marcar posições abertas")
     page.text("Saída por stop 2")
@@ -1264,3 +1269,41 @@ def test_wallet_stop_cannot_be_changed_with_an_obsolete_dialog(chrome_plus):
     state = simulation.run(ctx.config_path)
     assert state["seq"] == 1 and "protection" not in state["intents"][0]
     assert "portfolios" not in state
+
+
+def test_exit_selected_leg_and_recover_remaining_after_restart(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+
+    edit = _two_stops(page)
+    edit("Cotação fictícia de SIM", 103)
+    page.click("Marcar posições abertas")
+    page.text("Cotação atualizada")
+    page.click("Encerrar saída 2")
+    page.text("posição 1 · saída 2 · volume 2 · preço 103")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 5
+    page.click("Encerrar saída 2")
+    page.click("Confirmar")
+    page.text("Encerramento manual da saída 2")
+    page.text("reservado 0 · exposição 12")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("Alvo 1 · preço 104 · volume 1 (50%) · stop 93 · restante 1")
+    page.text("Alvo 2 · preço 108 · volume 2 (50%) · stop 98 · restante 0")
+    assert page.js("""[...document.querySelectorAll('#main button')].filter(b =>
+        b.innerText.startsWith('Encerrar saída')).map(b => b.innerText)""") == ["Encerrar saída 1"]
+    page.js("""[...document.querySelectorAll('#main button')].find(el =>
+        el.innerText === 'Encerrar saída 1').scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("saida-escolhida")
+    edit("Cotação fictícia de SIM", 93)
+    page.click("Marcar posições abertas")
+    page.text("Saída por stop 1")
+    page.text("líquido -7,00")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Realizado -7,00 · flutuante 0,00")
+    page.text("Encerramento manual da saída 2")
+    state = simulation.run(ctx.config_path)
+    assert [d["volume"] for d in state["deals"]] == [3, 2, 1]
+    assert state["balance"] == 9993 and state["exposure"] == 0
+    assert not page.errors
