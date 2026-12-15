@@ -22,7 +22,7 @@ MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
-    "protect": {"stop", "target"},
+    "protect": {"stop", "target"}, "lose_exit_ack": {"volume", "price"},
     "cancel_scope": set(), "exit_scope": set(),
     "mark": {"price"}, "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
     "reject": set(), "cancel": set(), "fill": {"volume"}, "lose_ack": {"volume"},
@@ -132,20 +132,24 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event):
             raise SimulationError("Confira o lado. Entrada e cotação precisam ficar entre stop e alvo.")
         item["protection"] = dict(stop=data["stop"], target=data["target"])
         return "PROTEGIDA", item, None
-    elif action == "exit" and 0 < qty <= item["open"] and not item["pending"]:
-        item["open"] -= qty
-        if not item["open"]:
-            item.pop("protection", None)
+    elif action in ("exit", "lose_exit_ack") and 0 < qty <= item["open"] and not item["pending"]:
         deal = _deal(item, qty, now, seq, len(deals) + 1, data["price"])
-        return ("SAIDA_PARCIAL" if item["open"] else "ENCERRADA"), item, deal
+        if action == "exit":
+            return _closed(item, deal)
+        item["exit_price"] = data["price"]
+        return _unconfirmed(db, item, deal, seq)
     elif action == "reconcile" and item["state"] == "INCERTA":
         row = db.execute("SELECT payload FROM receipts WHERE intent_id=? AND seq=?",
                          (uid, item["receipt_seq"])).fetchone()
         if not row:
             raise SimulationError("Sem prova de execução. A intenção continua incerta.")
         deal = json.loads(row[0])
-        if deal != _deal(item, item["receipt_volume"], item["receipt_time"], item["receipt_seq"], len(deals) + 1):
+        if deal != _deal(item, item["receipt_volume"], item["receipt_time"], item["receipt_seq"],
+                         len(deals) + 1, item.get("exit_price")):
             raise SimulationError("Recibo divergente. A intenção continua incerta.")
+        if "exit_price" in item:
+            del item["exit_price"]
+            return _closed(item, deal)
         return _filled(item, deal)
     elif item["state"] not in PENDING:
         raise SimulationError("Ação incompatível com a situação da intenção.")
@@ -164,8 +168,7 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event):
         deal = _deal(item, qty, now, seq, len(deals) + 1)
         if action == "fill":
             return _filled(item, deal)
-        db.execute("INSERT INTO receipts VALUES (?,?,?)", (uid, seq, json.dumps(deal)))
-        item.update(state="INCERTA", receipt_seq=seq, receipt_time=now, receipt_volume=qty)
+        return _unconfirmed(db, item, deal, seq)
     else:
         raise SimulationError("Transição ou volume incompatível com o saldo da intenção.")
     reserved, exposure = _risk(items.values())
@@ -173,6 +176,20 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event):
         raise SimulationError(f"A reserva ultrapassa o limite conjunto da carteira simulada. "
                               f"Perdas {spent}, reserva {reserved}, exposição {exposure}, limite {LIMIT}.")
     return item["state"], item, None
+
+
+def _unconfirmed(db, item, deal, seq):
+    db.execute("INSERT INTO receipts VALUES (?,?,?)", (item["intent_id"], seq, json.dumps(deal)))
+    item.update(state="INCERTA", receipt_seq=seq, receipt_time=deal["time_msc"], receipt_volume=deal["volume"])
+    return item["state"], item, None
+
+
+def _closed(item, deal):
+    item["open"] -= deal["volume"]
+    if not item["open"]:
+        item.pop("protection", None)
+    item["state"] = "SAIDA_PARCIAL" if item["open"] else "ENCERRADA"
+    return item["state"], item, deal
 
 
 def _filled(item, deal):
@@ -349,8 +366,10 @@ def run(config_path, command=None, *, cut=None):
                 _emergency(db, events, command, now)
             else:
                 _append(db, events, command, now)
-                if command["action"] in {"mark", "exit"}:
-                    _protect_positions(db, events, command, now)
+                confirmed = events[-1]["deal"]
+                if command["action"] == "mark" or (confirmed and confirmed["entry"] == 1):
+                    price = confirmed["price"] if confirmed else command["price"]
+                    _protect_positions(db, events, command, now, price)
         return _result(events)
 
 
@@ -372,9 +391,8 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
     events.append(event)
 
 
-def _protect_positions(db, events, command, now):
+def _protect_positions(db, events, command, now, price):
     """O preço de SIM vale para todas as posições. Entradas a 100 ficam dentro das proteções."""
-    price = command["price"]
     items, _, _ = _snapshot(events)
     for uid, item in items.items():
         levels = item.get("protection")

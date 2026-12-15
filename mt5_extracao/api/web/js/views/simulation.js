@@ -7,7 +7,7 @@ const endpoint = "/api/simulation";
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
 const actions = { protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
   mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
-  reject: "Recusa", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
+  reject: "Recusa", lose_exit_ack: "Saída sem confirmação", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
 const col = (label, value) => ({ label, value });
 const number = (value, min, max) => h("input", { type: "number", step: 1, min, max, value, required: true, style: "width:6em" });
@@ -114,6 +114,7 @@ export function simulationPanel(root, interactive = false) {
     }
     const uncertain = data.intents.some(i => i.state === "INCERTA");
     const locked = data.halted || uncertain;
+    const exitPending = data.intents.some(i => i.state === "INCERTA" && i.exit_price != null);
     function act(action, intent, params = {}) {
       if (busy || !connected || data.seq !== revision) return;
       load({ scope: data.scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
@@ -168,11 +169,11 @@ export function simulationPanel(root, interactive = false) {
       const price = number(data.entry, data.min_price, data.max_price);
       const button = (action, label, disabled = false) => h("button", { type: "button", disabled, onclick: () => {
         const params = {};
-        if (["fill", "lose_ack", "amend", "exit"].includes(action)) {
+        if (["fill", "lose_ack", "amend", "exit", "lose_exit_ack"].includes(action)) {
           if (!qty.reportValidity()) return;
           params.volume = qty.valueAsNumber;
         }
-        if (action === "exit") {
+        if (action === "exit" || action === "lose_exit_ack") {
           if (!price.reportValidity()) return;
           params.price = price.valueAsNumber;
         }
@@ -189,7 +190,8 @@ export function simulationPanel(root, interactive = false) {
         controls.push(button("cancel", "Cancelar saldo pendente"));
       } else if (!uncertain && i.open) {
         controls.push(h("label", {}, "Quantidade ", qty),
-          h("label", {}, "Preço de saída ", price), button("exit", "Simular saída"));
+          h("label", {}, "Preço de saída ", price), button("exit", "Simular saída"),
+          button("lose_exit_ack", "Simular perda de confirmação da saída"));
         const buy = i.side === "compra";
         const low = Math.min(data.entry, data.mark) - 1;
         const high = Math.max(data.entry, data.mark) + 1;
@@ -219,7 +221,9 @@ export function simulationPanel(root, interactive = false) {
       data.exposure > 0 && h("p", { class: "hint" }, "A proteção é opcional e cobre o saldo da posição. Cada cotação ou saída em SIM pode acionar o stop ou o alvo de outras posições. O primeiro nível atingido encerra o saldo ao preço informado. Sem feed externo."),
       h("p", {}, `Limite de risco ${data.risk_limit} · reservado ${data.reserved} · exposição ${data.exposure}`),
       h("p", { class: "hint" }, `Perdas realizadas no dia UTC ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}`),
-      uncertain && h("p", { class: "notice", role: "alert" }, "Execução incerta. As reservas continuam retidas até a conferência do recibo."),
+      uncertain && h("p", { class: "notice", role: "alert" }, exitPending
+        ? "Saída incerta. A posição e a exposição continuam no último valor confirmado. Confira o recibo antes de agir."
+        : "Execução incerta. As reservas continuam retidas até a conferência do recibo."),
       data.halted && h("p", { class: "notice" }, "Entradas bloqueadas. Pendências e posições exigem tratamento separado."),
       h("div", { class: "toolbar" }, enter, h("button", { disabled: data.halted && uncertain,
         onclick: () => act(data.halted ? "resume" : "halt") }, data.halted ? "Liberar entradas simuladas" : "Bloquear entradas simuladas")),

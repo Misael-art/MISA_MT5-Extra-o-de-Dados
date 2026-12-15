@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Saída incerta em SIM.** Ao perder a confirmação de saída, conserve a exposição até conferir o recibo. Registre o resultado no dia UTC da execução. A ausência do recibo mantém a incerteza. O comando original permanece idempotente, inclusive após reinício.
+
 **F4 · Curvas de Performance.** O Plus pede até 4.000 pontos por
 curva para desenhar. Nas séries maiores usa a última saída de cada
 segundo, preserva início e fim, mínimos e máximos por intervalo na
