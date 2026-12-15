@@ -170,7 +170,31 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     @app.get("/api/instances")
     def instances():
-        return {"instances": ctx.instances()}
+        from .instances import registered
+        return {"instances": ctx.instances() + registered(ctx.db)}
+
+    @app.get("/api/instances/discovery")
+    def discover_instances():
+        from .instances import discover
+        return discover()
+
+    @app.post("/api/instances/registry")
+    async def register_instance(request: Request):
+        from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+        from .instances import Conflict, save
+        body = await _body(request)
+        if not isinstance(body, dict) or body.get("confirm") is not True:
+            return JSONResponse({"error": "Confirme explicitamente o cadastro local."}, status_code=428)
+        try:
+            return await run_in_threadpool(save, ctx, body)
+        except Conflict as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except IntegrityError:
+            return JSONResponse({"error": "Cadastro em conflito. Releia as instâncias."}, status_code=409)
+        except (SQLAlchemyError, OSError):
+            return JSONResponse({"error": "Não foi possível confirmar o cadastro."}, status_code=503)
 
     @app.get("/api/account")
     def account():
