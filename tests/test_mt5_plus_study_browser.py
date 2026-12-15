@@ -218,3 +218,70 @@ def test_preset_evidence_is_tied_to_dates_and_deposit(chrome_plus, tmp_path, mon
     set_field("Fim do teste", "2025-02-02")
     assert not page.js("document.querySelector('[aria-label=Compor]').innerText.includes('Sem evidência nativa salva')")
     assert not page.errors
+
+
+def test_manifest_renders_each_method_and_preserves_stage(chrome_plus):
+    from mt5_extracao.capabilities import manifest
+    page, _ = chrome_plus
+    data = manifest.build()["entries"]
+    page.route("laboratorio")
+    page.text(f"{len(data)} de {len(data)} entradas")
+    rendered = page.js("""[...document.querySelectorAll('button[data-method]')].map(button => {
+      button.click();
+      const group = document.querySelector('fieldset[data-method]');
+      return [group.dataset.method, group.disabled,
+        [...group.querySelectorAll('[data-param]')].map(f => [f.dataset.param, f.type, f.value === "" ? null : JSON.parse(f.value)])];
+    })""")
+    assert rendered == [[row["key"], row["stage"] != "Pesquisa" or bool(row.get("blocked")),
+                         [[p["name"], "select-one" if p["kind"] == "bool" else "number",
+                           p["default"]] for p in row["params"]]]
+                        for row in data]
+    row = next(r for r in data if r["stage"] == "Pesquisa" and not r.get("blocked")
+               and any(p["kind"] == "int" and p["default"] is not None for p in r["params"]))
+    key = next(p["name"] for p in row["params"] if p["kind"] == "int" and p["default"] is not None)
+    page.js(f"""document.querySelector('button[data-method="{row["key"]}"]').click()""")
+    page.js(f"""(() => {{
+        const el = document.querySelector('fieldset[data-method] [data-param="{key}"]');
+        el.value = '4.5';
+        el.dispatchEvent(new Event('input', {{bubbles:true}}));
+    }})()""")
+    assert page.js("""!!document.querySelector('fieldset[data-method] :invalid')""")
+    page.js(f"""(() => {{
+        const el = document.querySelector('fieldset[data-method] [data-param="{key}"]');
+        el.value = '37';
+        el.dispatchEvent(new Event('input', {{bubbles:true}}));
+        el.scrollIntoView({{block:"center",behavior:"instant"}});
+    }})()""")
+    assert page.js("""!document.querySelector('fieldset[data-method] :invalid')""")
+    page.text("→ 37")
+    page.capture("metodo")
+    page.click("Restaurar valores declarados")
+    assert not page.js("""document.querySelector('fieldset[data-method]').innerText.includes('→ 37')""")
+    assert not page.errors
+
+
+def test_manual_fields_use_manifest_limits_and_preserve_original(chrome_plus, tmp_path, monkeypatch):
+    from mt5_extracao.presets import manual
+    page, ctx = chrome_plus
+    robot = _preset_setup(page, ctx, tmp_path, monkeypatch)
+    page.click("Abrir presets")
+    wait_for("pacote EURUSD", lambda: _package(page))
+    page.js("""document.querySelector('[aria-label="Nome do Manual"]').value = 'Limites'""")
+    page.click("Salvar como Manual")
+    page.text("Editar este Manual")
+    assert page.js("""(() => {
+      const control = document.querySelector('[aria-label="Parâmetro fast"]');
+      return [control.min, control.step, control.value];
+    })()""") == ["1", "1", "20"]
+    page.js("""(() => {
+      const control = document.querySelector('[aria-label="Parâmetro fast"]');
+      control.value = "1.5";
+      control.dispatchEvent(new Event("input", {bubbles:true}));
+      control.scrollIntoView({block:"center",behavior:"instant"});
+    })()""")
+    page.click("Salvar revisão")
+    page.text("Edição recusada. fast exige um inteiro")
+    assert manual.list_manual(ctx.db, robot.key, "EURUSD", "M15")[0].identity.revision == 1
+    assert page.js("""document.querySelector('[aria-label="Parâmetro fast"]').getAttribute('aria-invalid')""") == "true"
+    page.capture("campo-manual")
+    assert not page.errors

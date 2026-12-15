@@ -2,13 +2,14 @@
 // Abrir cria o Default imutável do perfil efetivo (como o Tk). Manual: editar por grupos, conferir (Composition + adaptador
 // nativo, como a prévia do Tk), Salvar revisão, Salvar como Manual, Renomear e Importar Manual. Nada aqui executa o MT5,
 // aplica preset em conta ou envia ordem; Backtest e Replay nativos seguem no MT5 Extração.
+import { parameter } from "./method_fields.js";
 import { api, clear, h, table } from "../core.js";
 
 const GROUPS = [["orientation", "Orientação"], ["protection", "Proteção"], ["profit_exit", "Saída de lucro"], ["partial_exit_plan", "Parciais"],
   ["conditional_policy", "Política condicional (temporal)"], ["filters", "Filtros (sessão, cooldown)"]];
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
-export function renderCompose(container, inventoryRequest) {
+export function renderCompose(container, inventoryRequest, manifestRequest) {
   const robotSel = h("select", { "aria-label": "Expert", style: "min-width:260px" }, h("option", { value: "" }, "Carregando catálogo…"));
   const seriesSel = h("select", { "aria-label": "Ativo / TF do preset", style: "min-width:220px" }, h("option", { value: "" }, "Carregando inventário…"));
   const openButton = h("button", { class: "primary", onclick: () => openPresets() }, "Abrir presets");
@@ -105,6 +106,7 @@ export function renderCompose(container, inventoryRequest) {
     const ticket = detailRead;
     try {
       const d = await api(`/api/presets/${encodeURIComponent(item.preset_id)}?${new URLSearchParams({ robot: opened.robot, revision: String(item.revision) })}`);
+      const catalog = await manifestRequest;
       if (!alive || ticket !== detailRead) return;
       if (d.preset_id !== item.preset_id || d.revision !== item.revision)
         throw new Error("A revisão recebida diverge da solicitada.");
@@ -119,7 +121,7 @@ export function renderCompose(container, inventoryRequest) {
           section("Configuração (hash)", d.config_hash), section("Contexto de teste gravado", d.test_context || "nenhum (rascunho)"),
           section("Arquivo .set", `${d.filename} · sha256 ${String(d.parameters_sha256).slice(0, 16)}`)),
         h("details", {}, h("summary", {}, "Parâmetros nativos do .set"), h("pre", { class: "mono" }, d.set_text)),
-        actions(d), editor(d));
+        actions(d), editor(d, catalog));
       updatePackageLink(); clear(evidenceBox);
     } catch (error) { if (alive && ticket === detailRead) clear(detailBox, h("p", { class: "muted" }, `Detalhe indisponível: ${error.message}`)); }
   }
@@ -163,10 +165,14 @@ export function renderCompose(container, inventoryRequest) {
       note);
   }
 
-  function editor(d) {
+  function editor(d, catalog) {
     const editable = d.category === "Manual" && d.source_compatible;
     const comp = d.composition;
-    const params = Object.entries(comp.strategy.params).map(([key, value]) => [key, value, h("input", { type: "number", step: "any", value: String(value), "aria-label": `Parâmetro ${key}`, disabled: !editable, style: "width:110px" })]);
+    const method = catalog?.entries.find(entry => entry.key === `strategy.${comp.strategy.key}`);
+    const params = Object.entries(comp.strategy.params).map(([name, original]) => {
+      const spec = method?.params.find(p => p.name === name);
+      return parameter(spec ?? { name, kind: typeof original === "boolean" ? "bool" : "number" }, original, editable);
+    });
     const sizingMode = h("select", { "aria-label": "Modo de lote", disabled: !editable }, h("option", { value: "risk_fraction", selected: comp.sizing.mode === "risk_fraction" }, "Risco por saldo"), h("option", { value: "fixed_volume", selected: comp.sizing.mode === "fixed_volume" }, "Volume fixo"));
     const risk = h("input", { type: "number", step: "0.01", min: "0", value: String(((comp.sizing.params || {}).risk_fraction ?? 0) * 100), "aria-label": "Risco por operação (%)", disabled: !editable, style: "width:90px" });
     const volume = h("input", { type: "number", step: "any", min: "0", value: String((comp.sizing.params || {}).volume ?? ""), "aria-label": "Volume fixo (lotes)", disabled: !editable, style: "width:90px" });
@@ -176,11 +182,9 @@ export function renderCompose(container, inventoryRequest) {
     const note = h("p", { class: "hint muted", role: "status" });
     function build() {
       const data = copy(comp);
-      for (const [key, original, input] of params) {
-        if (!input.value.trim()) throw new Error(`Preencha o parâmetro ${key}.`);
-        const value = Number(String(input.value).replace(",", "."));
-        if (!Number.isFinite(value)) throw new Error(`Parâmetro ${key}: número inválido.`);
-        if (String(value) !== String(original)) data.strategy.params[key] = value;
+      for (const param of params) {
+        const value = param.read();
+        if (value !== param.initial) data.strategy.params[param.name] = value;
       }
       // Lote só é remontado se o usuário mexeu nele (risco % / 100 pode trazer ruído binário).
       const touched = sizingMode.value !== comp.sizing.mode || risk.value !== initial.risk || volume.value !== initial.volume;
@@ -232,7 +236,10 @@ export function renderCompose(container, inventoryRequest) {
       finally { panel.inert = false; }
     }
     const panel = h("details", { open: editable, oninput: changed, onchange: changed }, h("summary", {}, editable ? "Editar este Manual" : (d.category === "Default" ? "Parâmetros (Default preservado · use Salvar como Manual para editar)" : "Parâmetros (revisão de outra fonte · só consulta)")),
-      h("div", { class: "toolbar" }, h("strong", {}, "Estratégia"), params.map(([key, , input]) => h("label", { class: "chip" }, key, input))),
+      h("p", { class: "hint" }, method
+        ? `Estratégia · ${method.key} · manifesto atual v${method.method_version} · ${method.stage}. Valores da revisão ${d.revision}.`
+        : "Sem esquema de estratégia disponível. A conferência usa o adaptador do Expert."),
+      h("div", { class: "toolbar" }, params.map(p => p.field)),
       h("div", { class: "toolbar" }, h("strong", {}, "Lotes"), h("label", { class: "chip" }, "Modo", sizingMode), h("label", { class: "chip" }, "Risco %", risk), h("label", { class: "chip" }, "Volume", volume)),
       groups.map(([, label, area]) => h("label", { class: "block" }, h("span", { class: "hint" }, label), area)),
       editable ? h("div", { class: "toolbar" }, h("button", { onclick: check }, "Conferir alterações"), h("button", { class: "primary", onclick: save }, "Salvar revisão")) : null,

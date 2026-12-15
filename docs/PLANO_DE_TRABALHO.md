@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F9 · Formulários do manifesto.** No Laboratório, filtre o manifesto e abra uma chave canônica. Os campos exibem unidade e faixa declaradas. Sem padrão, o dado fica vazio. Métodos propostos ou bloqueados permitem apenas consulta. Em Compor, a estratégia de um Manual usa os mesmos tipos e mantém a revisão de origem para a conferência pelo adaptador. Ausência de conflito declarado não comprova compatibilidade.
+
 **F7 · Encerrar uma saída simulada.** Em Operar, abra a boleta de simulação e ative as saídas parciais. Ao lado de cada alvo com saldo, confira a carteira, a posição, o volume e a cotação antes de confirmar. Se o plano ou a cotação mudar, confira novamente. A saída por quantidade continua consumindo primeiro o alvo mais próximo. O diário distingue a escolha manual do disparo por stop ou alvo.
 
 **F9 · Compor.** A mudança de Expert ou série descarta a lista anterior, o detalhe, a comparação, o link do pacote e a consulta de resultados. A edição de um Manual durante a conferência invalida o pedido de gravação anterior. Confira novamente os valores antes de salvar. Testar ainda a troca do depósito durante uma consulta sem modificar o preset.
