@@ -13,6 +13,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing
+from contextvars import ContextVar
 from pathlib import Path
 
 from mt5_extracao.collector import projection
@@ -51,6 +52,15 @@ class SimulationError(ValueError):
     def __init__(self, message, status=409):
         super().__init__(message)
         self.status = status
+
+
+# Contexto limitado à requisição autenticada do gráfico. O contrato SIM original
+# continua com seus limites fixos. Nenhum campo HTTP habilita este contexto.
+MARKET = ContextVar("simulation_market", default=None)
+
+
+def valid_price(value):
+    return type(value) is int and (1 <= value <= 10**12 if MARKET.get() else MIN_PRICE <= value <= MAX_PRICE)
 
 
 def _validate(data):
@@ -97,6 +107,8 @@ def _validate(data):
     for key, low, high in (("limit", 0, LIMIT), ("leg_number", 1, 5), ("volume", 1, 5), ("price", MIN_PRICE, MAX_PRICE),
                            ("stop", MIN_PRICE, MAX_PRICE), ("target", MIN_PRICE, MAX_PRICE)):
         if action == "chart.place" and key in ("stop", "target") and data[key] is None:
+            continue
+        if key in ("price", "stop", "target") and key in data and valid_price(data[key]):
             continue
         if key in data and (type(data[key]) is not int or not low <= data[key] <= high):
             raise SimulationError(f"{key} deve ser inteiro entre {low} e {high}.", 400)
@@ -168,7 +180,7 @@ def _exit_plan(item, mark_event, stop, targets):
     keys = {"price", "percent", "stop"} if individual else {"price", "percent"}
     if (not isinstance(targets, list) or not 1 <= len(targets) <= 5
             or any(not isinstance(t, dict) or set(t) != keys or
-                   type(t["price"]) is not int or not MIN_PRICE <= t["price"] <= MAX_PRICE for t in targets)):
+                   not valid_price(t["price"]) for t in targets)):
         raise SimulationError("Informe de um a cinco alvos com preço inteiro no intervalo de SIM.", 400)
     price = (mark_event["deal"] or mark_event["command"])["price"]
     sign = 1 if item["side"] == "compra" else -1
@@ -177,7 +189,7 @@ def _exit_plan(item, mark_event, stop, targets):
         if (row["price"] - previous) * sign <= 0:
             raise SimulationError("Os alvos precisam avançar a favor da posição, além da cotação.")
         limit = row["stop"] if individual else stop
-        if type(limit) is not int or not MIN_PRICE <= limit <= MAX_PRICE:
+        if not valid_price(limit):
             raise SimulationError("Cada stop deve ser um preço inteiro no intervalo de SIM.", 400)
         _protection(dict(stop=limit, target=row["price"]), item["side"], price, item.get("entry_price", ENTRY))
         previous = row["price"]
@@ -256,6 +268,8 @@ def preview_exits(config_path, command):
 
 
 def _last_mark(events):
+    if MARKET.get():
+        return next((e for e in reversed(events) if e["state"] == "COTACAO"), None)
     return next((e for e in reversed(events) if e["deal"] or e["state"] == "COTACAO"), None)
 
 
@@ -668,7 +682,8 @@ def _valuation(events, items, reserved, exposure, realized, perf):
             raise SimulationError("Volume divergente entre o diário e a posição projetada.")
         item["floating"] = None
         if certain and item["open"]:
-            item["floating"] = (mark - item.get("entry_price", ENTRY)) * item["open"] * (1 if item["side"] == "compra" else -1)
+            liquidation = MARKET.get()["ask"] if MARKET.get() and item["side"] == "venda" else mark
+            item["floating"] = (liquidation - item.get("entry_price", ENTRY)) * item["open"] * (1 if item["side"] == "compra" else -1)
     if projected:
         raise SimulationError("Posição simulada sem intenção correspondente.")
     floating = sum(i["floating"] or 0 for i in items) if certain else None
@@ -680,6 +695,7 @@ def _valuation(events, items, reserved, exposure, realized, perf):
 def _confirmed_curve(events):
     """Conferência independente por fluxo de caixa e saldo assinado de SIM."""
     cash, units, basis = CAPITAL, 0, 0
+    short, quote = 0, None
     points = [dict(seq=0, equity=CAPITAL, balance=CAPITAL, mark=None)]
     for event in events:
         deal = event["deal"]
@@ -693,7 +709,15 @@ def _confirmed_curve(events):
             mark = event["command"]["price"]
         else:
             continue
-        points.append(dict(seq=event["seq"], equity=cash + units * mark,
+        spread_cost = 0
+        if MARKET.get():
+            if event["state"] == "COTACAO":
+                quote = event["command"]["quote"]
+            if deal and event["intent"]["side"] == "venda":
+                short -= signed
+            mark = quote["bid"]
+            spread_cost = short * (quote["ask"] - mark)
+        points.append(dict(seq=event["seq"], equity=cash + units * mark - spread_cost,
                            balance=cash + basis, mark=mark))
     return points
 
@@ -783,7 +807,7 @@ def _result(events, *, cut=None):
         if _digest(legacy) == cut[1]:
             return {**legacy, "digest": cut[1]}
     last_day = events[-1]["time_msc"] // DAY_MS if events else 0
-    today = time.time_ns() // 1_000_000 // DAY_MS
+    today = last_day if MARKET.get() else time.time_ns() // 1_000_000 // DAY_MS
     day = max(today, last_day)
     if cut:
         day = cut[2] if len(cut) == 3 else last_day
@@ -1023,7 +1047,7 @@ def run(config_path, command=None, *, cut=None):
         return _result(events)
 
 
-def _append(db, events, command, now, *, parent=None, affected=None, trigger=None, leg_number=None):
+def _append(db, events, command, now, *, parent=None, affected=None, trigger=None, leg_number=None, grid=None):
     seq = len(events) + 1
     if command["action"] in ("exit_leg", "manage_leg"):
         leg_number = command["leg_number"]
@@ -1061,6 +1085,8 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
+    if grid:
+        item["grid_id"], event["plan"] = grid
     if decision:
         event["decision"] = decision
     if item and item.get("deployment_id") and not item["open"] and not item["pending"]:
@@ -1092,6 +1118,8 @@ def _protect_positions(db, events, command, now, price):
         if not levels or not item["open"]:
             continue
         sign = 1 if item["side"] == "compra" else -1
+        if MARKET.get():
+            price = MARKET.get()["bid" if sign > 0 else "ask"]
         legs = levels.get("legs")
         if legs and "stop" in legs[0]:
             # Primeiro o stop mais próximo. Todos usam o preço efetivamente informado.

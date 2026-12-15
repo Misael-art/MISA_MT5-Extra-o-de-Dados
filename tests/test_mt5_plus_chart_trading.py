@@ -9,7 +9,7 @@ from mt5_extracao.api import simulation as sim
 def command(path, action, **fields):
     snapshot = sim.run(path)
     return dict(action=action, request_id=str(uuid.uuid4()), scope=fields.pop("scope", snapshot["scope"]),
-                expected_seq=snapshot["seq"], **fields)
+                expected_seq=fields.pop("expected_seq", snapshot["seq"]), **fields)
 
 
 def place(path, kind="market", side="compra", price=100, **extra):
@@ -301,3 +301,72 @@ def test_chart_gap_rollback_includes_quote_and_children(tmp_path, monkeypatch):
     receipt = sim.run(path, quote)
     assert receipt["realized"] == -2 and receipt["exposure"] == receipt["reserved"] == 0
     assert sim.run(path, quote) == receipt
+
+
+def _replay_context(tmp_path):
+    import pandas as pd
+    from mt5_extracao.api.context import ApiContext
+    from mt5_extracao.api.terminal import TerminalGateway
+    path = tmp_path / "config.ini"
+    path.write_text(f"[DATABASE]\ntype = sqlite\npath = {tmp_path/'bars.db'}\n[BRIDGE]\nenabled = false\n")
+    ctx = ApiContext(str(path), gateway=TerminalGateway(str(path), provider=lambda: None), log_dir=tmp_path)
+    data = pd.DataFrame({"time": pd.date_range("2025-02-01", periods=180, freq="min"), "open": 1.0900,
+                         "close": 1.0900, "high": 1.0901, "low": 1.0899, "tick_volume": 100,
+                         "spread": 1, "real_volume": 0})
+    for n, value in ((150, 1.0898), (151, 1.0896), (152, 1.0910)):
+        data.loc[n, ["close", "low", "high"]] = value, min(value, 1.0899), max(value, 1.0901)
+    assert ctx.db.save_ohlcv_data("EURUSD", "1 minuto", data)
+    return ctx
+
+
+def test_market_grid_freezes_atr_reprices_and_replays(tmp_path):
+    from mt5_extracao.api.market_simulation import market_session
+    ctx = _replay_context(tmp_path)
+    base = dict(source="base", symbol="EURUSD", timeframe="M1")
+    def run(op, **extra):
+        return market_session(ctx, dict(base, op=op, **extra))
+
+    current = run("sync")
+    base["book"] = current["book"]
+    assert len(current["history"]) == 150 and current["quote"]["bid"] == 10900
+    assert current["quote"]["atr"] == 2
+    order = place(tmp_path / "blank.ini", price=10900, stop=10892, target=10910,
+                  account_mode="netting", expected_seq=current["seq"])
+    grid = dict(mode="gradiente_dinamico", levels=2, distance=1)
+    for invalid in (dict(grid, levels=7), dict(grid, distance=10), dict(grid, mode="martingale")):
+        with pytest.raises(sim.SimulationError):
+            run("confirm", command=order, grid=invalid)
+    with pytest.raises(sim.SimulationError):
+        run("confirm", command=dict(order, stop=10870), grid=grid)
+    preview = run("preview", command=order, grid=grid)
+    assert preview["reserved_plan"] == 24 and not run("sync")["intents"]
+    armed = run("confirm", command=order, grid=grid)
+    assert [i["chart"]["level"] for i in armed["intents"]] == [10900, 10898, 10896]
+    assert run("confirm", command=order, grid=grid)["seq"] == armed["seq"]
+    second = run("next", seq=armed["seq"])
+    assert second["net_position"]["volume"] == 2
+    with pytest.raises(sim.SimulationError):
+        run("next", seq=armed["seq"])
+    third = run("next", seq=second["seq"])
+    assert third["net_position"]["average"] == 10898
+    final = run("next", seq=third["seq"])
+    assert final["net"] == final["realized"] == 30
+    assert final["reserved_plan"] == 0 and len(final["deals"]) == 6
+    assert run("sync")["digest"] == final["digest"]
+    assert sim.run(ctx.config_path)["seq"] == 0
+
+
+def test_market_manual_flatten_retires_unfilled_grid(tmp_path):
+    from mt5_extracao.api.market_simulation import market_session
+    ctx = _replay_context(tmp_path)
+    base = dict(source="base", symbol="EURUSD", timeframe="M1")
+    snap = market_session(ctx, dict(base, op="sync"))
+    order = place(tmp_path / "blank.ini", price=10900, stop=10892, target=10910, expected_seq=snap["seq"])
+    base.update(book=snap["book"], op="confirm")
+    grid = dict(mode="gradiente_fixo", levels=2, distance=2)
+    armed = market_session(ctx, dict(base, command=order, grid=grid))
+    close = command(tmp_path / "blank.ini", "chart.close", intent_id=order["intent_id"], volume=1)
+    close["expected_seq"] = armed["seq"]
+    end = market_session(ctx, dict(base, command=close))
+    assert end["realized"] == -2 and end["reserved_plan"] == 0
+    assert all(not i["open"] and not i["pending"] for i in end["intents"])
