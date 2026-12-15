@@ -193,7 +193,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
                       "/api/robots/import", "/api/robots/{key}/backtest", "/api/robots/{key}/battery", "/api/session", "/api/shutdown", "/api/simulation",
-                      "/api/simulation/chart/preview", "/api/simulation/market", "/api/simulation/partials/preview", "/api/simulation/ultra-replay", "/api/studies", "/api/studies/import",
+                      "/api/simulation/chart/preview", "/api/simulation/harmonic", "/api/simulation/market", "/api/simulation/partials/preview", "/api/simulation/ultra-replay", "/api/studies", "/api/studies/import",
                       "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/link-snapshot",
                       "/api/studies/{study_id}/annotations", "/api/studies/{study_id}/protocols",
                       "/api/studies/{study_id}/protocols/{protocol_id}/evaluate",
@@ -1948,4 +1948,21 @@ def test_ultra_receipt_local_read_only(make_client):
     source["comparison"]["deals"][1]["profit"] += 10
     assert client.post(path, json=source).status_code == 422
     assert client.post(path, content=b"0" * (4 * 1024 * 1024 + 1)).status_code == 413
+    assert not client.get("/api/simulation").json()["events"]
+
+
+def test_cash_replay_rejects_external_commands_and_unseen_prices(make_client):
+    from tests.test_mt5_plus_gradients import tape
+    client, guard = make_client()
+    path = "/api/simulation/harmonic"
+    load = dict(op="load", archive=tape(), start=1)
+    assert client.post(path, json=load).status_code == 403
+    authed(client, guard)
+    assert client.post(path, content=b"0" * 5_601_025).status_code == 413
+    state = client.post(path, json=load).json()
+    assert state["history"] == [[1, 4100]]
+    for body in (dict(op="send", run=state["run"]), dict(op="next", run=state["run"], seq=0, count=1, price=100),
+                 dict(load, source="terminal"), dict(load, allow_real=True)):
+        assert client.post(path, json=body).status_code == 409
+    assert client.post(path, json={"op": "latest"}).json() == state
     assert not client.get("/api/simulation").json()["events"]

@@ -42,13 +42,30 @@ export function marketDesk(box, series, at, showBars, restore) {
       lines = [];
     };
     const ghost = h("div", { class: "market-ghost", hidden: true });
-    box.append(ghost);
+    const clock = h("div", { class: "candle-clock", hidden: true });
+    const toggle = h("input", { type: "checkbox", checked: localStorage.getItem("mt5p.candle") !== "off" });
+    toggle.onchange = () => {
+      localStorage.setItem("mt5p.candle", toggle.checked ? "on" : "off");
+      clock.hidden = !toggle.checked || frozen;
+    };
+    function candle(q) {
+      clock.hidden = !toggle.checked;
+      if (!live) { clear(clock, "Replay · vela fechada · 100%"); return; }
+      const seconds = q.duration;
+      const elapsed = Math.floor(q.stamp / 1000) - q.bar.time;
+      const fmt = n => [Math.floor(n / 3600), Math.floor(n % 3600 / 60), n % 60].map(x => String(x).padStart(2, "0")).join(":");
+      if (!(seconds > elapsed && elapsed >= 0)) { clear(clock, "Sem relógio confirmado"); return; }
+      clear(clock, "No tick · " + fmt(elapsed) + " decorridos · faltam " + fmt(seconds - elapsed) +
+        " · " + Math.floor(100 * elapsed / seconds) + "%");
+    }
+    box.append(ghost, clock);
     cleanup = () => {
       clearTimeout(timer);
       clearTimeout(expiry);
       box.removeEventListener("click", pick, true);
       unpaint();
       ghost.remove();
+      clock.remove();
     };
     const call = (op, extra = {}) => api(endpoint, { method: "POST",
       body: { ...context, op, ...(snapshot ? { book: snapshot.book } : {}), ...extra } });
@@ -75,13 +92,16 @@ export function marketDesk(box, series, at, showBars, restore) {
     const preset = select("Pré-configurações salvas", {});
     const name = h("input", { placeholder: "Nome da saída", maxLength: 40, "aria-label": "Nome da saída" });
     const grid = select("Grade de pesquisa", { none: "Sem grade", gradiente_dinamico: "Grade dinâmica · ATR(14)",
-      gradiente_fixo: "Grade fixa · ticks" });
+      gradiente_fixo: "Grade fixa · ticks", gradiente_direcional: "Direcional · a favor",
+      gradiente_reposicao: "Direcional com reposição",
+      gradiente_vetor: "Vetor de lotes · preço médio", gradiente_reancorado: "Reancoragem dinâmica · ATR" });
+    const vector = h("input", { "aria-label": "Vetor de lotes", value: "1,2,1" });
     const bandChoice = select("Intervalos harmônicos", { off: "Ocultar faixas", three: "3 intervalos",
       five: "5 intervalos", eight: "8 intervalos", twelve: "12 intervalos" });
     const bandInfo = h("p", { class: "hint", role: "status" });
     const bands = h("details", {}, h("summary", {}, "Gradiente harmônico · geometria"),
       field("Faixas", bandChoice), bandInfo,
-      h("p", { class: "hint" }, "Somente geometria sobre fechamentos anteriores. Compras bloqueadas. O modelo de estoque exige ativo à vista da B3 e especificação vigente."));
+      h("p", { class: "hint" }, "Somente geometria sobre fechamentos anteriores. Compras bloqueadas. Para simular estoque, use Harmônico à vista no topo de Operar com uma fita B3."));
     const studying = () => !live && bandChoice.value !== "off";
     bandChoice.onchange = () => {
       if (snapshot && !busy && !frozen) { update(); paint(snapshot.intents); }
@@ -156,14 +176,21 @@ export function marketDesk(box, series, at, showBars, restore) {
       targetTicks.disabled = method.value === "alvo_r" || !!parts.value.trim();
       stopTicks.disabled = method.value === "signal_guard";
       if (!live) adds.parentNode.hidden = spacing.parentNode.hidden = grid.value === "none";
+      if (!live) vector.parentNode.hidden = grid.value !== "gradiente_vetor";
       start.disabled = busy || frozen || studying();
       if (studying()) {
         clear(info, "Oculte as faixas harmônicas para criar uma nova entrada SIM.");
         return;
       }
       clear(info, grid.value === "none" ? "Shift + clique no preço para criar uma pendente. Arraste as linhas pelo rótulo."
-        : "Pesquisa · entrada a mercado e adições contra o movimento. Stop e alvo comuns. " +
-          (grid.value === "gradiente_fixo" ? "Distância fixa em ticks." : "ATR anterior congelado em " + q.atr + " ticks."));
+        : "SIM · mercado, stop e alvo do conjunto. " + ({
+          gradiente_fixo: "Adições contra. Distância fixa em ticks.",
+          gradiente_dinamico: "Adições contra. ATR anterior congelado em " + q.atr + " ticks.",
+          gradiente_direcional: "Adições a favor por stop. A proteção avança à entrada anterior.",
+          gradiente_reposicao: "Até 2 stops a favor. Um retorno por stop, um passo atrás, só após execução. Stop e alvo iniciais fixos.",
+          gradiente_vetor: "Uma quantidade por nível, incluindo a entrada. Alvo pela média ponderada. Máximo de cinco unidades SIM.",
+          gradiente_reancorado: "ATR inicial de " + q.atr + " ticks. A cada passo a favor, desloca limites e stop até a primeira adição."
+        })[grid.value]);
     }
     function pick(e) {
       if (studying() || !valid() || !e.shiftKey || busy || frozen || moving) return;
@@ -208,6 +235,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         ranges: [[windowStart.valueAsNumber / 60000, windowEnd.valueAsNumber / 60000]],
         weekdays: [0, 1, 2, 3, 4, 5, 6], month_days: Array.from({ length: 31 }, (_, i) => i + 1) };
       const plan = grid.value === "none" ? null : { mode: grid.value, levels: adds.valueAsNumber, distance: spacing.valueAsNumber };
+      if (plan?.mode === "gradiente_vetor") plan.volumes = vector.value.split(",").map(Number);
       review(action("chart.place", crypto.randomUUID(), params), plan);
     }
     function setBusy(value) {
@@ -233,7 +261,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         paint(related, true);
         const summary = related.map(i => {
           const p = i.protection, c = i.chart;
-          return [catalog.kinds[c.kind], i.side, i.open || i.pending || command.volume || old?.pending,
+          return [c.after_fill && "Reposição após execução", catalog.kinds[c.kind], i.side, i.open || i.pending || command.volume || old?.pending,
             "a " + prices(i.entry_price ?? c.level), c.limit_price && "limite " + prices(c.limit_price),
             p?.stop && "stop " + prices(p.stop), p?.target && "alvo " + prices(p.target),
             ...((p?.legs || []).map(t => "saída " + t.volume + " a " + prices(t.price) + " / SL " + prices(t.stop ?? p.stop)))].filter(Boolean).join(" · ");
@@ -243,7 +271,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         const prompt = [operation[command.action], context.symbol, context.timeframe, live ? "Mercado observado" : "Reprodução",
           "Carteira " + wallet.value, "revisão " + snapshot.seq,
           extra.preset ? "Saída " + extra.preset.name + " · v" + extra.preset.version : "Saídas do plano",
-          summary,
+          ...(plan ? [grid.selectedOptions[0].textContent, info.textContent] : []), summary,
           "Risco conjunto estimado " + preview.reserved_plan + " / 60 ticks",
           "Disponível " + preview.available + " · realizado após a ação " + preview.realized,
           "Comissão SIM 1 tick por unidade por lado. Saltos podem exceder o stop. Exclusivamente local."].join(" · ");
@@ -327,7 +355,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         const c = i.chart, p = i.protection, fixed = !!i.grid_id;
         if (i.open) add(i, "position", i.entry_price, "Posição " + i.open, "#347fc2", fixed || !!p?.legs);
         else {
-          add(i, "level", c.level, i.triggered ? "Disparada" : "Pendente", "#b37821", fixed || i.triggered || c.kind === "market_next_open");
+          add(i, "level", c.level, c.after_fill ? "Reposição" : i.triggered ? "Disparada" : "Pendente", "#b37821", fixed || i.triggered || c.kind === "market_next_open");
           add(i, "limit_price", c.limit_price, "Limite", "#b37821", fixed);
         }
         if (p?.legs) for (const leg of p.legs.filter(l => l.remaining)) {
@@ -369,6 +397,8 @@ export function marketDesk(box, series, at, showBars, restore) {
         };
         return h("section", { class: "market-order" },
           h("strong", {}, "#" + i.order + " · " + i.side + " · " + (i.open ? "Posição " + i.open : "Pendente " + i.pending)),
+          i.chart.after_fill && h("span", {}, snapshot.intents.some(o => o.intent_id === i.chart.after_fill && o.open)
+            ? " · Reposição ativa" : " · Reserva condicional"),
           i.exit_preset && h("span", {}, " · Saída " + i.exit_preset.name + " · v" + i.exit_preset.version),
           h("span", {}, " · " + prices(i.entry_price ?? i.chart.level) + " · " + catalog.kinds[i.chart.kind] + (i.triggered ? " · disparada" : "")),
           h("div", { class: "toolbar" }, qty,
@@ -401,6 +431,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         level.step = limit.step = q.step;
       }
       if (changed) showBars(data, first);
+      candle(q);
       actions.disabled = false;
       next.disabled = busy || live || !data.remaining;
       clear(status, context.symbol + " · " + context.timeframe + (live ? " · Terminal · Bid " + prices(q.bid) + " / Ask " + prices(q.ask)
@@ -410,13 +441,23 @@ export function marketDesk(box, series, at, showBars, restore) {
       const expanded = !!audit.querySelector("details[open]");
       clear(audit, h("strong", {}, "Conta SIM · realizado " + data.realized + " · flutuante " + data.floating +
         " · risco " + data.reserved_plan + " / 60 ticks"),
+        data.intents.some(i => i.grid_id) && h("div", { class: "grid-receipt" },
+          data.intents.filter(i => i.grid_id && i.grid_id === i.intent_id).map(root => {
+            const group = data.intents.filter(i => i.grid_id === root.intent_id);
+            const sum = k => group.reduce((a,i) => a+i[k], 0);
+            return h("div", {}, h("strong", {}, grid.querySelector('option[value="' + root.plan.mode + '"]')?.textContent || "Grade"),
+              " · abertas " + sum("open") + " · pendentes " + sum("pending"),
+              sum("open") ? " · stop " + prices(root.protection.stop) + " · alvo " + prices(root.protection.target) : " · encerrada",
+              h("div", {}, group.map(i => (i.open ? "● " : i.pending ? "○ " : "– ") +
+                (i.open || i.pending || i.filled) + " × " + prices(i.entry_price ?? i.chart.level)).join("    /    ")));
+          })),
         h("details", {}, h("summary", {}, "Recibos e negócios SIM"),
           h("p", {}, "Revisão " + data.digest.slice(0, 12) + " · líquido fechado " + (data.net ?? "—")),
           data.intents.filter(i => i.exit_preset).map(i => h("div", {}, "#" + i.order + " · Saída " +
             i.exit_preset.name + " · v" + i.exit_preset.version)),
           data.deals.slice().reverse().map(d => h("div", {}, "#" + d.ticket + " · " + (d.entry ? "Saída" : "Entrada") +
             " · " + d.volume + " a " + prices(d.price) + " · bruto " + d.profit + " · comissão " + d.commission)),
-          data.events.slice().reverse().map(e => h("div", {}, e.seq + " · " + e.action + " · " + e.state))));
+          data.events.slice().reverse().map(e => h("div", {}, e.seq + " · " + (e.trigger || e.action) + " · " + e.state))));
       audit.querySelector("details").open = expanded;
       if (changed || first) update();
       if (redraw) { renderOrders(); paint(data.intents); }
@@ -427,6 +468,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       actions.disabled = true;
       clearTimeout(timer);
       clearTimeout(expiry);
+      clock.hidden = true;
       clear(status, message);
       unpaint();
     }
@@ -474,14 +516,14 @@ export function marketDesk(box, series, at, showBars, restore) {
       field("De", windowStart), field("Até", windowEnd), "Horários iguais permitem o dia todo no relógio da fonte."),
       live ? h("p", { class: "hint" }, "Grades disponíveis somente em pesquisa sobre a base.") :
         h("details", {}, h("summary", {}, "Grades · pesquisa"),
-          grid, field("Adições", adds), field("Espaçamento · ticks ou múltiplo ATR", spacing)),
+          grid, field("Adições", adds), field("Espaçamento · ticks ou múltiplo ATR", spacing), field("Unidades por nível · inicial, adições", vector)),
       ...(!live ? [bands] : []), info, start, orders);
     start.className = "primary";
     clear(body, h("p", { class: "hint" }, live ?
       "SIM · terminal somente leitura. Cotações amostradas com esta tela aberta. Saltos entre amostras não são observados." :
       "SIM · fechamentos da base. Passo inferido dos preços, sem spread nem trajetória intrabar. O histórico não é mercado ao vivo."),
-      h("div", { class: "toolbar" }, button("Reler mercado SIM", () => sync("sync")), !live && next),
-      actions, audit, h("p", { class: "hint" }, "1 unidade SIM · comissão de 1 tick por lado. Saldo em ticks, sem conversão monetária. Sem envio ao MT5."));
+      h("div", { class: "toolbar" }, button("Reler mercado SIM", () => sync("sync")), !live && next, h("label", { class: "clock-toggle" }, toggle, "Tempo e % da vela")),
+      audit, actions, h("p", { class: "hint" }, "1 unidade SIM · comissão de 1 tick por lado. Saldo em ticks, sem conversão monetária. Sem envio ao MT5."));
     box.addEventListener("click", pick, true);
     await sync("sync");
   }

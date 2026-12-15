@@ -460,3 +460,15 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .ultra-stamp { font-weight:600; font-variant-numeric:tabular-nums; }
 .harmonic-levels { margin-top:8px; display:grid; gap:5px; grid-template-columns:repeat(2,1fr); }
 .harmonic-levels span { border-left:3px solid #9262cd; padding-left:6px; font-variant-numeric:tabular-nums; }
+.harmonic-replay summary { cursor:pointer; color:var(--accent); font-weight:650; }
+.harmonic-replay canvas { display:block; width:100%; margin:10px 0; border-radius:8px; }
+.harmonic-replay input { max-width:100%; }
+.harmonic-replay .toolbar { flex-wrap:wrap; }
+.cash-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; align-items:end; margin:8px 0; }
+.cash-form input { display:block; width:100%; }
+.cash-log { font-variant-numeric:tabular-nums; max-height:160px; overflow:auto; }
+.cash-log div { padding:6px 4px; border-bottom:1px solid var(--border); }
+.candle-clock { position:absolute; left:12px; top:38px; z-index:4; border-radius:5px; padding:5px 9px; background:var(--surface); color:var(--ink); font-variant-numeric:tabular-nums; pointer-events:none; }
+.market-desk .clock-toggle input { width:auto; vertical-align:middle; margin-right:6px; }
+.grid-receipt { border-left:3px solid var(--accent); padding:5px 9px; font-variant-numeric:tabular-nums; background:var(--field); }
+.cash-actions { min-width:0; padding:0; border:0; margin:8px 0; }
