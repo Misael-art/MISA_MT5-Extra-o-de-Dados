@@ -197,3 +197,18 @@ def test_sdk_python_run_keeps_legacy_surface_and_forwards_all_arguments(monkeypa
     assert "composition" not in inspect.signature(sdk.run_python).parameters
     assert sdk.run_python(*arguments[:5]) is sentinel
     assert captured[-1] == (*arguments[:5], None, None, None, None, "backtest", None, True, None, None, None)
+
+
+def test_sdk_catalog_delegates_without_supplying_internal_summaries(monkeypatch):
+    config, db, robots = object(), object(), [object()]
+    calls = []
+
+    def lookup(config=None, db=None, **internal):
+        calls.append((config, db, internal))
+        return robots
+
+    monkeypatch.setattr(sdk, "_load_catalog", lookup)
+    assert sdk.load_catalog() is robots
+    assert sdk.load_catalog(config, db) is robots
+    assert sdk.load_catalog(db=db, config=config) is robots
+    assert calls == [(None, None, {}), (config, db, {}), (config, db, {})]
