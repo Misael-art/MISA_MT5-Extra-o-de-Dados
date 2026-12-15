@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Revisão do roteiro de SIM.** Trocar os parâmetros entre os dois presets fixos exige parada confirmada e posição e saldo pendente zerados. A implantação conserva o magic e o histórico. O próximo início exige novo recibo dos inputs e do pedido de controle.
+
 **F0 · Experts simulados.** Em Operar, registrar um roteiro de uma unidade em SIM e simular o recibo do primeiro comando. A pausa impede entradas do roteiro e preserva a proteção das posições abertas. A parada exige zerar antes a exposição desse Expert. Ensaiar a concorrência entre carteiras e o manual, a expiração de 30 segundos e a recuperação do diário. Sem acesso ao terminal.
 
 **F1 · Primeira abertura concorrente.** A coluna spread_profile é adicionada dentro da mesma transação que inspeciona a base. Conferir duas sessões concorrentes durante o primeiro cadastro em arquivo de ensaio e a reabertura após falha na migração. Nenhum terminal é iniciado.

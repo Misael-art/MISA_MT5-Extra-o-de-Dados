@@ -1571,3 +1571,45 @@ def test_synthetic_expert_stop_keeps_manual_risk_and_recovers_after_restart(chro
     assert state["intents"][0]["state"] == "ACEITA"
     assert [d["magic"] for d in state["deals"]] == [101, 101]
     assert not page.errors
+
+
+def test_new_expert_inputs_require_restart_and_new_receipt(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO · v1")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO · v1")
+    assert page.js('!document.body.innerText.includes("Trocar para v2")')
+    page.click("Pedir parada")
+    page.text("SIM Controle 101 · PARANDO")
+    page.click("Simular recibo do Expert")
+    page.click("Trocar para v2")
+    page.text("v2 · venda · stop 105 · alvo 95")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · PARADO · v2")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.text("SIM Controle 101 · PARADO · v2")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO · v2")
+    assert page.js('!document.body.innerText.includes("Reservar pelo Expert")')
+    page.click("Simular recibo do Expert")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.text("VENDA · INTENÇÃO GRAVADA")
+    page.text("Origens registradas por magic · Expert 101")
+    assert page.js('!document.body.innerText.includes("manual 0")')
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    state = simulation.run(ctx.config_path)
+    assert state["intents"][0]["side"] == "venda"
+    assert state["deployments"][0]["inputs_sha"] == state["intents"][0]["inputs_sha"]
+    assert not page.errors
