@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F9 · Contexto da bateria.** Selecionar o backtest no detalhe de Robôs e conferir o recibo com a referência da avaliação. Mudar a seleção retira o parecer anterior. A aprovação estatística não habilita o terminal.
+
 **F5 · Contexto do Super ATR.** Na aba Robôs, trocar o ativo e o par de tempos durante uma leitura. A leitura anterior deixa de valer ao editar o símbolo. A série do terminal e o ensaio sintético têm aceites separados.
 
 **F2 · Releitura durante um pedido em SIM.** A resposta que já contém o evento observado basta para reconhecer aquela revisão. Uma revisão posterior em outra aba exige nova leitura, assim como lacunas e falhas. Manter as ações indisponíveis enquanto falta a confirmação.

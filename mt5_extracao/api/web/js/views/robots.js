@@ -143,11 +143,25 @@ export function render(main) {
     const symbols = [...new Set(r.runs.map((x) => x.symbol))];
     const symbol = h("select", { "aria-label": "Backtest avaliado" }, h("option", { value: "" }, "o mais recente"), symbols.map((s) => h("option", { value: s }, s)));
     const preset = h("select", { "aria-label": "Preset da bateria" }, h("option", { value: "" }, "sem preset"), r.presets.map((p) => h("option", { value: p, selected: p === r.preset }, p)));
+    const forget = () => clear(out);
+    symbol.addEventListener("change", forget);
+    preset.addEventListener("change", forget);
     const go = h("button", { class: "primary", onclick: async () => {
-      go.disabled = true; clear(out, h("p", { class: "hint muted" }, "Rodando a bateria…"));
-      try { const res = await api(`/api/robots/${encodeURIComponent(r.key)}/battery`, { method: "POST", body: { symbol: symbol.value || null, preset: preset.value || null } }); report(res.battery, out); }
-      catch (error) { clear(out, errorBox(error)); }
-      finally { go.disabled = false; }
+      const query = { symbol: symbol.value || null, preset: preset.value || null };
+      go.disabled = symbol.disabled = preset.disabled = true;
+      clear(out, h("p", { class: "hint muted" }, "Rodando a bateria…"));
+      try {
+        const { battery } = await api(`/api/robots/${encodeURIComponent(r.key)}/battery`, { method: "POST", body: query });
+        if (!out.isConnected) return;
+        if (battery.robot_key !== r.key || (battery.preset || null) !== query.preset ||
+            (query.symbol && battery.symbol?.toLowerCase() !== query.symbol.toLowerCase()) ||
+            symbol.value !== (query.symbol ?? "") || preset.value !== (query.preset ?? "")) {
+          clear(out, h("p", { class: "bad", role: "alert" }, "O relatório diverge da seleção. Reabra o robô e confira o histórico."));
+          return;
+        }
+        report(battery, out);
+      } catch (error) { clear(out, errorBox(error)); }
+      finally { go.disabled = symbol.disabled = preset.disabled = false; }
     } }, "Rodar bateria");
     const history = r.checks.length ? h("details", {}, h("summary", {}, `Baterias gravadas (${r.checks.length})`), table([
       { label: "Quando", value: (c) => String(c.created_at).slice(0, 16) }, { label: "Backtest", value: (c) => `${c.symbol || "—"} ${c.timeframe || ""}` },
@@ -162,9 +176,10 @@ export function render(main) {
     const group = (name, status) => [h("h4", {}, `${name[0].toUpperCase()}${name.slice(1)}: ${status}`),
       table([{ label: "", value: (i) => i.icon }, { label: "Item", value: (i) => i.name }, { label: "Detalhe", wrap: true, value: (i) => i.detail || "—" },
         { label: "O que fazer", value: (i) => i.fix || "—" }], b.items.filter((i) => i.group === name))];
-    clear(out, h("div", { class: `notice ${b.approved ? "" : "bad"}` }, b.approved
-        ? `Aprovada: pode rodar em conta de demonstração.${b.allows_real ? "" : " Sem a parte de código conferida, nunca em conta real."} Confira os avisos (⚠).`
-        : "Reprovada: corrija os itens marcados com ✗ e rode a bateria de novo."),
+    clear(out, h("div", { class: `notice ${b.approved ? "" : "bad"}`, role: "status" },
+        h("strong", {}, b.approved ? "Bateria aprovada. Confira os avisos." : "Bateria reprovada. Confira os itens com falha."),
+        " Esta avaliação não autoriza operação em DEMO ou REAL."),
+      h("p", { class: "hint" }, `Bateria ${b.check_id || "sem identificador"} · backtest ${b.run_id || "ausente"} · código ${b.fingerprint || "sem identificação"}`),
       h("p", { class: "hint" }, `Sobre o backtest de ${b.symbol || "—"} ${b.timeframe || ""}${b.preset ? ` · preset ${b.preset}` : ""} · ${String(b.created_at).slice(0, 19)}`),
       group("estática", b.static_status), group("estatística", b.statistical_status));
   }
