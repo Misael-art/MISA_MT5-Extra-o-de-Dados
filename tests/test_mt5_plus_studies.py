@@ -1813,7 +1813,7 @@ def test_calendar_grouping_filters_year_totals_and_day_detail_follow_the_project
     no_revisions = {"pending": 0, "applied": 0, "rejected": 0, "superseded": 0, "metadata": 0, "pending_items": []}
     assert cal == json.loads(json.dumps({**projection.calendar(ops), "account": cal["account"], "filters": cal["filters"],
                                          "magics": [0, 111, 222], "symbols": ["X", "Y"],
-                                         "fact_revisions": no_revisions}))
+                                         "fact_revisions": no_revisions, "magic_tags": {}}))
     assert [(d["date"], d["n"], d["net"]) for d in cal["days"]] == [(d0, 2, 21.0), (d1, 1, 23.0), (d40, 1, -10.0)]
     assert (cal["days"][0]["best"], cal["days"][0]["worst"]) == (38.0, -17.0) and cal["grouping"] == "saída"
     assert sum(m["net"] for m in cal["months"]) == pytest.approx(sum(y["net"] for y in cal["years"])) == pytest.approx(34.0)
