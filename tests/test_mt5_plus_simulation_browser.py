@@ -1735,3 +1735,51 @@ def test_isolated_halt_with_app_unloaded_preserves_expert_and_manual_commitments
     assert final["halted"] and final["balance"] == 9998 and len(final["deals"]) == 2
     assert all(deal["magic"] == 101 for deal in final["deals"])
     assert not page.errors
+
+
+@pytest.mark.parametrize("newer", [False, True])
+def test_pending_socket_event_reads_only_revisions_missing_from_post(chrome_plus, newer):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.text("Comissão de ida e volta")
+    page.js("""(() => {
+      window.traceQA = {reads: 0, events: [], posted: false};
+      const t = window.traceQA;
+      const url = performance.getEntriesByType("resource").find(r => r.name.endsWith("/ws.js")).name;
+      import(url).then(ws => {
+        ws.subscribe("intents:simulacao", m => {
+          if (m.type === "event") t.events.push(m.seq);
+        });
+        const normal = window.fetch;
+        window.fetch = async (path, args) => {
+          if (path !== "/api/simulation") return normal(path, args);
+          if (args.method === "GET") t.reads++;
+          const response = await normal(path, args);
+          if (args.method === "POST") await new Promise(finish => {
+            t.posted = true; t.release = finish;
+          });
+          return response;
+        };
+        t.ready = true;
+      });
+    })()""")
+    wait_for("assinatura antes da reserva", lambda: page.js("traceQA.ready"))
+    page.click("Reservar na simulação")
+    wait_for("evento antes da resposta", lambda: page.js("traceQA.posted && traceQA.events.includes(1)"))
+    assert page.js("!!document.querySelector('.simulation-content[inert]')")
+    if newer:
+        peer = page.another_tab()
+        peer.route("operar")
+        peer.click("Boleta de simulação")
+        peer.click("Cancelar saldo pendente")
+        peer.text("Revisão 2 · Carteira 1 · Saldo cancelado")
+        wait_for("segunda revisão recebida", lambda: page.js("traceQA.events.includes(2)"))
+    page.js("traceQA.release()")
+    page.text("Revisão 2 · Carteira 1 · Saldo cancelado" if newer else "Simular aceite")
+    wait_for("resposta estável", lambda: page.js("!!document.querySelector('.simulation-content:not([inert]) form')"))
+    assert page.js("traceQA.reads") == int(newer)
+    result = simulation.run(ctx.config_path)
+    assert result["seq"] == (2 if newer else 1)
+    assert result["reserved"] == (0 if newer else 12)
+    assert not page.errors
