@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import time
 import uuid
@@ -25,6 +26,7 @@ MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "wallet_create": {"name", "code", "color", "magic", "capital"}, "wallet_archive": set(),
     "block_delivery": {"blocked_id"}, "manage_leg": {"leg_number", "breakeven", "trailing"},
     "wallet_limit": {"limit"}, "wallet_rules": {"max_volume", "require_stop"},
     "plan_exits": {"stop", "targets"}, "plan_stops": {"targets"}, "exit_leg": {"leg_number"},
@@ -36,7 +38,7 @@ FIELDS = {
 }
 PENDING = {"GRAVADA", "ACEITA", "PARCIAL"}
 GROUP = {"cancel_scope", "exit_scope"}
-CONTROL = {"wallet_limit", "wallet_rules"} | ACCOUNT_ACTIONS | GROUP
+CONTROL = {"wallet_limit", "wallet_rules", "wallet_create", "wallet_archive"} | ACCOUNT_ACTIONS | GROUP
 
 
 class SimulationError(ValueError):
@@ -69,6 +71,8 @@ def _validate(data):
                     raise ValueError
             except ValueError:
                 raise SimulationError("Identificador de simulação inválido.", 400)
+    if action == "wallet_create":
+        _profile_fields(data)
     if action == "wallet_rules" and (type(data["require_stop"]) is not bool
                                      or type(data["max_volume"]) is not int or not 1 <= data["max_volume"] <= 5):
         raise SimulationError("Informe um volume máximo de 1 a 5 e a regra de stop da carteira.", 400)
@@ -96,7 +100,7 @@ def _deal(item, volume, now, seq, ticket, price=None):
     closing_position = price is not None
     sell = item["side"] == "venda"
     return dict(intent_id=item["intent_id"], order=seq if closing_position else item["order"],
-                position_id=item["position_id"], ticket=ticket, symbol="SIM", magic=0,
+                position_id=item["position_id"], ticket=ticket, symbol="SIM", magic=item.get("magic", 0),
                 type=int(sell != closing_position), entry=int(closing_position),
                 time=now // 1000, time_msc=now, price=price if closing_position else ENTRY, volume=volume,
                 profit=(price - ENTRY) * (-1 if sell else 1) * volume if closing_position else 0,
@@ -205,6 +209,53 @@ def _wallet_rules(events):
     return {e["command"]["scope"]: e["command"] for e in events if e["command"]["action"] == "wallet_rules"}
 
 
+def _profiles(events):
+    profiles = {}
+    for event in events:
+        data = event["command"]
+        if data["action"] == "wallet_create":
+            profiles[data["scope"]] = {k: data[k] for k in ("name", "code", "magic", "capital", "color")}
+        elif data["action"] == "wallet_archive":
+            profiles[data["scope"]]["archived"] = True
+    return profiles
+
+
+def _profile_fields(data):
+    if (not isinstance(data["name"], str) or not data["name"].isprintable()
+            or not 1 <= len(data["name"]) <= 48 or data["name"].strip() != data["name"]):
+        raise SimulationError("Use um nome de 1 a 48 caracteres sem espaços nas extremidades.", 400)
+    if not isinstance(data["code"], str) or not re.fullmatch("[A-Z][A-Z0-9]{0,7}", data["code"]):
+        raise SimulationError("Use de 1 a 8 letras maiúsculas ou dígitos, começando por letra.", 400)
+    if not isinstance(data["color"], str) or not re.fullmatch("#[0-9a-fA-F]{6}", data["color"]):
+        raise SimulationError("Cor inválida para a carteira simulada.", 400)
+    if type(data["magic"]) is not int or not 1 <= data["magic"] <= 2147483647:
+        raise SimulationError("O magic de SIM deve ser um inteiro positivo até 2147483647.", 400)
+    if data["capital"] is not None and (type(data["capital"]) is not int or data["capital"] <= 0):
+        raise SimulationError("Informe capital inicial inteiro positivo ou deixe em branco.", 400)
+
+
+def _profile_action(data, profiles, items):
+    scope = data["scope"]
+    own = [item for item in items.values() if item.get("scope", SCOPE) == scope]
+    if data["action"] == "wallet_archive":
+        if scope not in profiles:
+            raise SimulationError("A carteira ainda não tem identificação própria.")
+        if any(item["open"] or item["pending"] for item in own):
+            raise SimulationError("Encerre o saldo aberto e cancele as pendências antes de arquivar.")
+        return "CARTEIRA_ARQUIVADA", None, None
+    if scope in profiles or own:
+        raise SimulationError("A identidade não pode ser atribuída sobre uma carteira com histórico.")
+    for profile in profiles.values():
+        if profile["magic"] == data["magic"]:
+            raise SimulationError("O magic já está reservado por outra carteira da simulação.")
+        if profile["code"] == data["code"] or profile["name"].casefold() == data["name"].casefold():
+            raise SimulationError("Nome ou sigla em uso na simulação.")
+    assigned = sum(p["capital"] or 0 for p in profiles.values())
+    if assigned + (data["capital"] or 0) > CAPITAL:
+        raise SimulationError("A soma do capital inicial informado excede o capital da conta simulada.")
+    return "CARTEIRA_CRIADA", None, None
+
+
 def _wallet_usage(items, scope):
     active = [i for i in items.values() if i.get("scope", SCOPE) == scope and (i["pending"] or i["open"])]
     return sum(i["pending"] + i["open"] for i in active), any(not i.get("protection") for i in active)
@@ -297,7 +348,7 @@ def _tightening(leg, sign, price):
         return dict(previous=leg["stop"], stop=ENTRY + best * sign, reason=reason)
 
 
-def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, leg_number=None):
+def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number=None):
     action = data["action"]
     # O estado de bloqueio é reconhecido também pela versão anterior.
     if action in ("block_delivery", "halt"):
@@ -306,6 +357,11 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
     if uncertain and (action != "reconcile" or uncertain["intent_id"] != data.get("intent_id")):
         raise SimulationError("Confirmação incerta. Confira o recibo antes de prosseguir.")
     scope = data["scope"]
+    profile = profiles.get(scope)
+    if profile and profile.get("archived") and action not in ACCOUNT_ACTIONS:
+        raise SimulationError("Carteira arquivada. Consulte os recibos preservados.")
+    if action in ("wallet_create", "wallet_archive"):
+        return _profile_action(data, profiles, items)
     if action == "wallet_rules":
         current = rules.get(scope, {})
         if (current.get("max_volume", 5), current.get("require_stop", False)) == (data["max_volume"], data["require_stop"]):
@@ -341,6 +397,8 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
             raise SimulationError("A intenção já existe. Consulte o diário.")
         item = dict(intent_id=uid, side=data["side"], pending=qty, open=0, filled=0,
                     expires_at=now + 5000, state="GRAVADA", order=None, position_id=seq)
+        if profile:
+            item["magic"] = profile["magic"]
         if data["scope"] != SCOPE:
             item["scope"] = data["scope"]
         if "stop" in data:
@@ -642,18 +700,36 @@ def _result(events, *, cut=None):
     if amendments:
         result["amendments"] = amendments
     multiple = any(e["command"]["scope"] == PORTFOLIOS[1] for e in events)
-    if multiple or limits or rules:
+    profiles = _profiles(events)
+    # O magic não nulo foi reservado exclusivamente para esta boleta manual de SIM.
+    by_magic = {profile["magic"]: profile for profile in profiles.values()}
+    for record in perf["ranking"]:
+        who = by_magic.get(record["magic"])
+        if who:
+            record.update(origin="manual", label=f"{who['code']} · {who['name']}")
+    if multiple or limits or rules or profiles:
         result["scope"] = ACCOUNT if multiple else SCOPE
         rows = _portfolios(items, deals, day, valuation["reconciled"])
         for key in ("exposure", "reserved", "daily_loss", "realized", "floating"):
             if result[key] is not None and sum(row[key] for row in rows) != result[key]:
                 raise SimulationError("Saldo das carteiras divergente do total da conta simulada.")
-        if limits or rules:
+        if limits or rules or profiles:
             for row in rows:
                 scope = row["scope"]
                 available = min(remaining, balances.get(scope, LIMIT))
                 row.update(limit=limits.get(scope, LIMIT), available=available,
                            previews=_previews(available, enabled))
+                if scope in profiles:
+                    profile = profiles[scope]
+                    capital = profile["capital"]
+                    archived = profile.get("archived", False)
+                    pct = 100 * row["realized"] / capital if capital and valuation["reconciled"] else None
+                    row.update(profile=profile, archived=archived, return_pct=pct)
+                    for preview in row["previews"]:
+                        if archived:
+                            preview.update(allowed=False, reason="Carteira arquivada.")
+                        if capital:
+                            preview["wallet_risk_pct"] = 100 * preview["reservation"] / capital
                 if rules:
                     used, unprotected = usage[scope]
                     rule = rules.get(scope, {})
@@ -795,7 +871,7 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         leg_number = command["leg_number"]
     if affected is None:
         state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
-                                       _limits(events), _wallet_rules(events), leg_number)
+                                       _limits(events), _wallet_rules(events), _profiles(events), leg_number)
     else:
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None

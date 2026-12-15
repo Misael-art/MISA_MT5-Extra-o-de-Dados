@@ -1465,3 +1465,100 @@ def test_moving_stop_exit_keeps_remaining_envelope_and_exact_cut(book):
     assert sim.run(book.path, cut=(active["seq"], active["digest"], active["risk_day"])) == active
     end = step("mark", price=100)
     assert end["intents"][0]["open"] == 1
+
+
+def _wallet_profile(seq, scope=sim.SCOPE, **changes):
+    values = dict(name="Tendência", code="TND", color="#2255aa", magic=71, capital=4000)
+    return dict(request(seq, "wallet_create", **{**values, **changes}), scope=scope)
+
+
+def test_wallet_identity_is_unique_and_preserves_frozen_cash(book):
+    before = sim.run(book.path, _wallet_profile(0))
+    assert before["portfolios"][0]["profile"]["magic"] == 71
+    assert before["portfolios"][0]["return_pct"] == 0
+    other = sim.PORTFOLIOS[1]
+    with pytest.raises(sim.SimulationError, match="magic"):
+        sim.run(book.path, _wallet_profile(1, other, code="REV", name="Reversão", capital=None))
+    with pytest.raises(sim.SimulationError, match="capital"):
+        sim.run(book.path, _wallet_profile(1, other, code="REV", name="Reversão", capital=6001, magic=72))
+    second = sim.run(book.path, _wallet_profile(1, other, code="REV", name="Reversão", capital=None, magic=72))
+    assert second["portfolios"][1]["return_pct"] is None and second["capital"] == 10000
+    step = book.step
+    step("reserve", side="compra", volume=2)
+    step("accept")
+    step("lose_ack", volume=2)
+    open_state = step("reconcile")
+    assert open_state["intents"][0]["magic"] == 71 and open_state["deals"][0]["magic"] == 71
+    with pytest.raises(sim.SimulationError, match="saldo"):
+        sim.run(book.path, request(open_state["seq"], "wallet_archive"))
+    end = step("exit", volume=2, price=110)
+    assert [d["magic"] for d in end["deals"]] == [71, 71]
+    assert end["performance"]["ranking"][0]["origin"] == "manual"
+    assert end["performance"]["ranking"][0]["label"] == "TND · Tendência"
+    assert end["portfolios"][0]["return_pct"] == pytest.approx(0.4)
+    assert end["portfolios"][1]["return_pct"] is None
+    archived = sim.run(book.path, request(end["seq"], "wallet_archive"))
+    assert archived["portfolios"][0]["archived"] and archived["deals"] == end["deals"]
+    assert all(not row["allowed"] for row in archived["portfolios"][0]["previews"])
+    assert sim.run(book.path, cut=(end["seq"], end["digest"], end["risk_day"])) == end
+    book.uid = str(uuid.uuid4())
+    with pytest.raises(sim.SimulationError, match="arquivada"):
+        step("reserve", side="venda", volume=1)
+    assert sim.run(book.path) == archived
+    other_state = sim.run(book.path, dict(request(archived["seq"], "reserve", book.uid, side="venda", volume=1),
+                                          scope=other))
+    assert other_state["intents"][-1]["magic"] == 72 and other_state["reserved"] == 12
+
+
+def test_wallet_profile_validation_and_no_reclassification(book):
+    for edit in (dict(code=""), dict(name=" "), dict(name="A\nB"), dict(magic=0), dict(magic=True),
+                 dict(capital=0), dict(capital=True), dict(color="red"), dict(color="#11111Z")):
+        with pytest.raises(sim.SimulationError) as problem:
+            sim.run(book.path, _wallet_profile(0, **edit))
+        assert problem.value.status == 400
+    book.step("reserve", side="venda", volume=1)
+    canceled = book.step("cancel")
+    with pytest.raises(sim.SimulationError, match="histórico"):
+        sim.run(book.path, _wallet_profile(2))
+    assert sim.run(book.path) == canceled
+
+
+def test_wallet_concurrent_magic_reservation_has_only_one_owner(book):
+    barrier = threading.Barrier(2)
+    a = _wallet_profile(0)
+    b = _wallet_profile(0, sim.PORTFOLIOS[1], name="Reversão", code="REV")
+
+    def create(command):
+        barrier.wait()
+        try:
+            sim.run(book.path, command)
+            return True
+        except sim.SimulationError as exc:
+            assert exc.status == 409 and "mudou" in str(exc)
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(create, (a, b)))
+    assert sum(results) == 1
+    loser = b if results[0] else a
+    with pytest.raises(sim.SimulationError, match="magic"):
+        sim.run(book.path, dict(loser, expected_seq=1))
+    state = sim.run(book.path)
+    assert sum("profile" in p for p in state["portfolios"]) == state["seq"] == 1
+
+
+def test_wallet_archived_retains_identifier_risk_and_history(book):
+    sim.run(book.path, _wallet_profile(0))
+    step = book.step
+    step("reserve", side="venda", volume=1)
+    step("accept")
+    step("fill", volume=1)
+    closed = step("exit", volume=1, price=110)
+    assert closed["portfolios"][0]["return_pct"] == pytest.approx(-.3)
+    end = sim.run(book.path, request(closed["seq"], "wallet_archive"))
+    assert end["remaining"] == 48 and end["portfolios"][0]["daily_loss"] == 12
+    with pytest.raises(sim.SimulationError, match="magic"):
+        sim.run(book.path, _wallet_profile(6, sim.PORTFOLIOS[1], name="Outra", code="OUT"))
+    with pytest.raises(sim.SimulationError, match="arquivada"):
+        sim.run(book.path, request(6, "wallet_limit", limit=31))
+    assert sim.run(book.path) == end
