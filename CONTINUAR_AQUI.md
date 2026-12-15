@@ -26,7 +26,7 @@ O inventário duplo encontrou 425 IDs no Plus e 549 no Extração
 `python -m mt5_extracao.api.parity --legacy-root CAMINHO_DA_REVISAO --audit`
 verifica a união e as referências a testes. As seis ações verdes sem
 origem nesta composição do Plus têm origem no Extração. O relatório
-aponta também 41 ações verdes cujo recibo não identifica um teste pelo
+aponta também 37 ações verdes cujo recibo não identifica um teste pelo
 nome. A comprovação desses percursos permanece separada da contagem.
 
 A equipe do App conduz as verificações desta fila. Os aceites nativos de
@@ -56,6 +56,7 @@ mantém a decisão sobre a ativação REAL. Consultar os jobs do SHA em avaliaç
 | F9 · Bateria de segurança | App sobre 52b752392b29. Conferir troca de relatório e recusa de contexto em test_battery_report_is_not_permission_and_matches_selected_context. |
 | F8 · MP-ROB-11 | App sobre 654eaf9f5c9a. Executar test_platform_flags_change_while_robot_review_stays_read_only. A instância principal usa dados do terminal por leitura e a simulação é independente. |
 | F0 · MP-ROB-13 | App sobre 3541674a6f6b. Validar test_robot_cards_show_only_simulated_history_and_resume_after_navigation em SIM. Sem qualificação nativa do anfitrião. |
+| F1 · Sessão | App sobre 9d872d116507. Conferir test_shutdown_requires_a_session_owner_and_only_schedules_once e test_browser_shutdown_reports_only_the_request_after_confirmation em sessão de ensaio. |
 | F1 · Leitura | Parcial. Aceitar recuperação e frescor por tópico, incluindo ordem de eventos, lacunas e escopo. Medir aquisição → pixel com fonte simulada e Wine para fechar NFR-P1. |
 | F2 · Cockpit | Parcial. Navegação e configurações em prévia. Testar contexto de seleção, layout salvo, teclado, leitor de tela e escala nas dimensões do contrato. |
 | F3 · Coletor | Parcial. App sobre 90b454e72c69. A conferência de versões por ticket limita o conjunto de trabalho a 900 observações por bloco na mesma transação. Conferir test_bounded_reconciliation_in_postgresql no CI e o pico na releitura integral. Deals e recibo de leitura gravados por conta; correções de tickets já gravados ficam em revisão até decisão. Completar identidade multi-instância, reconciliação, retenção e restauração. O ensaio de 8 h exige duas instâncias qualificadas. |

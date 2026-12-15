@@ -2048,19 +2048,29 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     # --- encerrar ---------------------------------------------------------------------------------------
 
+    closing = False
+    closing_lock = threading.Lock()
+
     @app.post("/api/shutdown")
     async def stop(request: Request):
+        nonlocal closing
         try:
             body = await request.json()
         except ValueError:
             body = {}
-        if not (body or {}).get("confirm"):
-            return JSONResponse({"error": "Encerrar fecha esta janela do MT5 Plus (o MT5 e os robôs não são "
-                                          "afetados).", "confirm": "shutdown"}, status_code=428)
-        ctx.events.add("sessão", "Encerramento pedido pela janela.")
-        if shutdown is not None:
-            asyncio.get_running_loop().call_later(0.3, shutdown)
-        return {"ok": True}
+        if not isinstance(body, dict) or body.get("confirm") is not True:
+            return JSONResponse({"error": "Solicitar o encerramento desta sessão do Plus? As janelas que usam "
+                                          "a mesma API perderão a conexão. O MT5 e os robôs não são afetados.",
+                                 "confirm": "shutdown"}, status_code=428)
+        if shutdown is None:
+            return JSONResponse({"error": "Não há controle de encerramento para esta sessão. "
+                                          "Feche a aba para sair desta janela."}, status_code=503)
+        with closing_lock:
+            if not closing:
+                asyncio.get_running_loop().call_later(0.3, shutdown)
+                closing = True
+                ctx.events.add("sessão", "Encerramento pedido pela janela.")
+        return JSONResponse({"ok": True, "state": "encerramento_solicitado"}, status_code=202)
 
     # --- WebSocket -------------------------------------------------------------------------------------
 
