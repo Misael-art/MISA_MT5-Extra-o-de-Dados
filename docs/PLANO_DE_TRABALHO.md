@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Diário por intenção.** No dossiê da simulação escolha uma intenção para filtrar o diário e ver os pedidos de origem. A exportação JSON confere a revisão inteira com o serviço antes de baixar, mesmo quando o diário avançou em outra aba.
+
 **F3/F9 · Atualização em Dados.** A última consulta do inventário preserva o filtro mesmo se a chamada anterior falhar mais tarde. O caminho Dados → Atualizar série → Estudar série conserva o símbolo e o timeframe.
 
 **Tk · Bateria de robôs.** A troca de resultado recalcula a região rolável e a barra quando a aba volta a ficar visível ou a altura solicitada pelo texto muda sem redimensionar a janela.
