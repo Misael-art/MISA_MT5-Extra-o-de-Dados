@@ -358,3 +358,101 @@ def test_unconfirmed_action_after_losses_keeps_budget_and_rejects_amendment(book
     assert lost["daily_loss"] == 48 and lost["reserved"] == 12 and lost["remaining"] == 0
     assert book.step("reconcile")["exposure"] == 12
     assert book.step("exit", volume=1, price=110)["remaining"] == 0
+
+
+@pytest.mark.parametrize("side,stop,target,price,trigger,net", [
+    ("compra", 96, 105, 95, "stop", -7), ("venda", 104, 95, 95, "alvo", 3),
+    ("venda", 104, 95, 104, "stop", -6), ("compra", 96, 105, 107, "alvo", 5),
+])
+def test_simulated_protection_after_partial_halt_and_restart(book, side, stop, target, price, trigger, net):
+    step = book.step
+    step("reserve", volume=2, side=side)
+    step("accept")
+    step("fill", volume=2)
+    armed = step("protect", stop=stop, target=target)
+    assert armed["intents"][0]["protection"] == {"stop": stop, "target": target}
+    step("exit", price=100, volume=1)
+    step("halt")
+    reopened = sim.run(book.path)
+    assert reopened["exposure"] == 12
+    mark = request(reopened["seq"], "mark", price=price)
+    result = sim.run(book.path, mark)
+    assert result["halted"] and result["exposure"] == 0
+    assert result["events"][-1]["trigger"] == trigger
+    assert result["events"][-1]["parent_request"] == mark["request_id"]
+    assert "protection" not in result["intents"][0]
+    assert result["deals"][-1]["volume"] == 1 and result["deals"][-1]["price"] == price
+    assert result["balance"] == result["equity"] == 10000 + net - 2
+    assert result["daily_loss"] == 2 + max(0, -net)
+    assert result["performance"]["summary"]["net"] == result["calendar"]["days"][0]["net"] == net - 2
+    assert sim.run(book.path, mark) == result
+    assert sim.run(book.path, cut=(armed["seq"], armed["digest"], armed["risk_day"])) == armed
+
+
+def test_simulated_protection_rejects_stale_prices_and_quantity(book):
+    step = book.step
+    step("reserve", volume=2, side="compra")
+    step("accept")
+    step("fill", volume=1)
+    with pytest.raises(sim.SimulationError):
+        step("protect", stop=98, target=104)
+    step("cancel")
+    state = step("mark", price=104)
+    for invalid in (dict(stop=95, target=104), dict(stop=101, target=108), dict(stop=98.5, target=107),
+                    dict(stop=89, target=108), dict(stop=95, target=108, volume=1)):
+        with pytest.raises(sim.SimulationError):
+            step("protect", **invalid)
+    assert sim.run(book.path) == state
+    step("protect", stop=95, target=108)
+    step("protect", stop=96, target=109)
+    assert step("mark", price=108)["exposure"] == 12
+    assert step("mark", price=96)["exposure"] == 0
+
+
+def test_protected_stop_and_target_compete_on_same_revision(book):
+    book.step("reserve", volume=1, side="compra")
+    book.step("accept")
+    book.step("fill", volume=1)
+    armed = book.step("protect", stop=95, target=105)
+    barrier = threading.Barrier(2)
+
+    def cross(price):
+        barrier.wait()
+        try:
+            return sim.run(book.path, request(armed["seq"], "mark", price=price))["events"][-1]["trigger"]
+        except sim.SimulationError as error:
+            assert "mudou" in str(error)
+            return "obsoleta"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = set(pool.map(cross, (95, 105)))
+    assert results in ({"obsoleta", "alvo"}, {"obsoleta", "stop"})
+    final = sim.run(book.path)
+    assert final["exposure"] == 0 and len(final["deals"]) == 2
+
+
+def test_simulated_protection_rolls_back_mark_and_both_sides(book, monkeypatch):
+    for side, stop, target in (("compra", 94, 105), ("venda", 105, 94)):
+        book.uid = str(uuid.uuid4())
+        book.step("reserve", volume=1, side=side)
+        book.step("accept")
+        book.step("fill", volume=1)
+        book.step("protect", stop=stop, target=target)
+    before = sim.run(book.path)
+    mark = request(before["seq"], "mark", price=106)
+    original = sim._deal
+
+    def fail_second(*args):
+        if args[0]["side"] == "venda":
+            raise RuntimeError("falha ao executar stop")
+        return original(*args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sim, "_deal", fail_second)
+        with pytest.raises(RuntimeError, match="executar stop"):
+            sim.run(book.path, mark)
+    assert sim.run(book.path) == before
+    after = sim.run(book.path, mark)
+    assert [e["trigger"] for e in after["events"][-2:]] == ["alvo", "stop"]
+    assert after["balance"] == 9996 and after["daily_loss"] == 8
+    assert after["exposure"] == 0 and len(after["deals"]) == 4
