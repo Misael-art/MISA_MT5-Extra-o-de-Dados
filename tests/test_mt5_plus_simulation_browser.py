@@ -1146,8 +1146,12 @@ def test_plan_chart_shows_ordered_levels_risk_and_remaining_on_reload(chrome_plu
 
     if side == "venda":
         page.js("localStorage.setItem('mt5p.theme','claro')")
+        before = page.js("performance.timeOrigin")
         page.call("Page.reload", ignoreCache=True)
-        wait_for("tema claro", lambda: page.js("document.documentElement.dataset.theme") == "light")
+        wait_for("novo documento no tema claro", lambda: page.js(f"""
+          performance.timeOrigin !== {before} && document.readyState === "complete" &&
+            document.documentElement?.dataset.theme === "light"
+        """))
     page.click("Boleta de simulação")
     update("Lado", side)
     update("Volume", 5)

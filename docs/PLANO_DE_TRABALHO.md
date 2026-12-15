@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Recarga do gráfico de saídas.** Conferir se a página mudou, se a nova árvore está pronta e se o tema claro foi aplicado antes de validar a posição de venda. Conferir novamente os dois lados, três dimensões, o volume restante após reinício e a revisão congelada.
+
 **F4 · Rótulos por magic.** Na aba Conta de Performance, editar nome, cor e notas por origem. A revisão vista acompanha a gravação. Uma alteração concorrente exige recarregar o registro. Calendário e ranking usam o mesmo nome sem alterar os fatos.
 
 **F0 · Reinício com carteira arquivada.** No ensaio de desconexão a carteira ativa conserva o formulário bloqueado. A arquivada mantém o painel inerte com o seletor, sem formulário ou comando de reserva. A nova sessão deve preservar o estado, o retorno realizado e o magic dos negócios.
