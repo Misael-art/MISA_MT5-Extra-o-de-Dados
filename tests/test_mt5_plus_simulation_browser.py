@@ -260,7 +260,7 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page.click("Simular perda de confirmação")
     page.text("Execução incerta")
     page.capture("incerta")
-    assert page.js("document.querySelector('#main form button').disabled")
+    assert page.js("[...document.querySelectorAll('#main form button')].some(b => b.innerText.trim() === 'Reservar na simulação' && b.disabled)")
     before = page.js("performance.timeOrigin")
     page.call("Page.reload", ignoreCache=True)
     wait_for("nova página", lambda: page.js("performance.timeOrigin") != before)
@@ -714,4 +714,78 @@ def test_simulation_socket_recovers_omitted_event_without_skipping_cursor(chrome
     assert page.js("window.sequences") == [1, 2, 3]
     assert page.js("window.skipped && window.resumed")
     page.text("Entradas bloqueadas")
-    assert page.js("document.querySelector('#main form button').disabled")
+    assert page.js("[...document.querySelectorAll('#main form button')].some(b => b.innerText.trim() === 'Reservar na simulação' && b.disabled)")
+
+
+def test_simulated_wallet_limit_confirm_reload_and_apply(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+
+    def limit(value):
+        wait_for("limite editável", lambda: page.js("""(() => {
+          const field = [...document.querySelectorAll('#main label')].find(
+            el => el.innerText.trim() === 'Limite da carteira' && !el.closest('[inert]'))?.querySelector('input');
+          if (!field) return false;
+          field.value = '%s';
+          field.dispatchEvent(new Event('input', {bubbles:true}));
+          return true;
+        })()""" % value))
+
+    page.click("Boleta de simulação")
+    limit(12)
+    page.click("Revisar limite")
+    page.text("Alterar o limite diário da carteira de 60 para 12?")
+    page.click("Cancelar")
+    assert not simulation.run(ctx.config_path)["events"]
+    page.click("Revisar limite")
+    page.click("Confirmar")
+    page.text("Revisão 1 · Carteira 1 · Limite atualizado")
+    page.text("disponível na carteira 12,00")
+    page.click("Reservar na simulação")
+    page.text("Comprometido 12 · disponível na carteira 0,00")
+    before = page.js("performance.timeOrigin")
+    page.call("Page.reload", ignoreCache=True)
+    wait_for("nova página", lambda: page.js("performance.timeOrigin") != before)
+    page.click("Boleta de simulação")
+    page.text("Comprometido 12 · disponível na carteira 0,00")
+    page.text("volume acima do limite disponível")
+    limit(11)
+    page.text("Vigente 12 · Comprometido 12")
+    page.text("Informe um inteiro de 12 a 60.")
+    assert page.js("""['Revisar limite','Reservar na simulação'].every(name =>
+      [...document.querySelectorAll('button')].some(b => b.innerText.trim() === name && b.disabled))""")
+    page.js("""document.querySelector('#main .simulation-content form').scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("limite-carteira")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 2")
+    page.text("Limite da carteira · 12,00")
+    state = simulation.run(ctx.config_path)
+    assert state["seq"] == 2 and state["remaining"] == 48
+    assert [row["available"] for row in state["portfolios"]] == [0, 48]
+
+
+def test_wallet_limit_change_requires_confirmation_after_another_window_reserves(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    wait_for("limite da carteira", lambda: page.js("""(() => {
+        const input = document.querySelector('#main input[max="60"]');
+        if (!input || input.closest('[inert]')) return false;
+        input.value = "24";
+        input.dispatchEvent(new Event("input", {bubbles:true}));
+        return true;
+    })()"""))
+    page.click("Revisar limite")
+    page.text("Alterar o limite diário da carteira de 60 para 24?")
+    peer = page.another_tab()
+    peer.route("operar")
+    peer.click("Boleta de simulação")
+    peer.click("Reservar na simulação")
+    peer.text("Conta simulada · reservado 12")
+    page.call("Page.bringToFront")
+    page.text("Conta simulada · reservado 12")
+    page.click("Confirmar")
+    page.text("Confira o saldo e revise o limite novamente.")
+    state = simulation.run(ctx.config_path)
+    assert state["seq"] == 1 and state["remaining"] == 48
+    assert "portfolios" not in state

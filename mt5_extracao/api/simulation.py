@@ -25,6 +25,7 @@ MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
 UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
+    "wallet_limit": {"limit"},
     "protect": {"stop", "target"}, "lose_exit_ack": {"volume", "price"},
     "cancel_scope": set(), "exit_scope": set(),
     "mark": {"price"}, "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
@@ -33,7 +34,7 @@ FIELDS = {
 }
 PENDING = {"GRAVADA", "ACEITA", "PARCIAL"}
 GROUP = {"cancel_scope", "exit_scope"}
-CONTROL = {"halt", "resume", "mark"} | GROUP
+CONTROL = {"wallet_limit", "halt", "resume", "mark"} | GROUP
 
 
 class SimulationError(ValueError):
@@ -64,7 +65,7 @@ def _validate(data):
                 raise SimulationError("Identificador de simulação inválido.", 400)
     if "side" in data and data["side"] not in ("compra", "venda"):
         raise SimulationError("Lado inválido.", 400)
-    for key, low, high in (("volume", 1, 5), ("price", MIN_PRICE, MAX_PRICE),
+    for key, low, high in (("limit", 0, LIMIT), ("volume", 1, 5), ("price", MIN_PRICE, MAX_PRICE),
                            ("stop", MIN_PRICE, MAX_PRICE), ("target", MIN_PRICE, MAX_PRICE)):
         if key in data and (type(data[key]) is not int or not low <= data[key] <= high):
             raise SimulationError(f"{key} deve ser inteiro entre {low} e {high}.", 400)
@@ -97,13 +98,31 @@ def _last_mark(events):
     return next((e for e in reversed(events) if e["deal"] or e["state"] == "COTACAO"), None)
 
 
-def _transition(db, data, items, deals, halted, seq, now, mark_event):
+def _limits(events):
+    return {e["command"]["scope"]: e["command"]["limit"] for e in events
+            if e["command"]["action"] == "wallet_limit"}
+
+
+def _wallet_balance(items, deals, day, scope, limit):
+    own = {uid: item for uid, item in items.items() if item.get("scope", SCOPE) == scope}
+    spent = _daily_loss((d for d in deals if d["intent_id"] in own), day)
+    return limit - spent - sum(_risk(own.values()))
+
+
+def _transition(db, data, items, deals, halted, seq, now, mark_event, limits):
     action = data["action"]
     if action == "halt":
         return "BLOQUEADA", None, None
     uncertain = next((i for i in items.values() if i["state"] == "INCERTA"), None)
     if uncertain and (action != "reconcile" or uncertain["intent_id"] != data.get("intent_id")):
         raise SimulationError("Confirmação incerta. Confira o recibo antes de prosseguir.")
+    scope = data["scope"]
+    if action == "wallet_limit":
+        if data["limit"] == limits.get(scope, LIMIT):
+            raise SimulationError("O limite da carteira já tem esse valor.")
+        if _wallet_balance(items, deals, now // DAY_MS, scope, data["limit"]) < 0:
+            raise SimulationError("O limite da carteira deve cobrir perdas do dia, reservas e posições.")
+        return "LIMITE_DEFINIDO", None, None
     if action == "mark":
         if not any(i["open"] for i in items.values()):
             raise SimulationError("Não há posição simulada para marcar.")
@@ -183,6 +202,9 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event):
     if action in ("reserve", "amend") and spent + reserved + exposure > LIMIT:
         raise SimulationError(f"A reserva ultrapassa o limite conjunto da carteira simulada. "
                               f"Perdas {spent}, reserva {reserved}, exposição {exposure}, limite {LIMIT}.")
+    if (action in ("reserve", "amend") and scope in limits
+            and _wallet_balance(items, deals, now // DAY_MS, scope, limits[scope]) < 0):
+        raise SimulationError("A reserva ultrapassa o limite da carteira simulada.")
     return item["state"], item, None
 
 
@@ -330,12 +352,18 @@ def _result(events, *, cut=None):
     # Dossiês já emitidos sem prévias de alteração devem conservar o mesmo hash.
     if cut and _digest(result) == cut[1]:
         return {**result, "digest": cut[1]}
+    limits = _limits(events)
+    committed = {scope: -_wallet_balance(items, deals, day, scope, 0) for scope in PORTFOLIOS}
+    balances = {scope: cap - committed[scope] for scope, cap in limits.items()}
+    if any(value < 0 for value in balances.values()):
+        raise SimulationError("Saldo abaixo do limite da carteira. Confira os eventos simulados.")
     amendments = {}
     for uid, item in items.items():
         if item["state"] != "ACEITA":
             continue
         # Somente a reserva desta pendência é substituída pela nova quantidade.
-        available = LIMIT - spent - reserved - exposure + item["pending"] * UNIT_RISK
+        account_free = LIMIT - spent - reserved - exposure
+        available = min(account_free, balances.get(item.get("scope", SCOPE), LIMIT)) + item["pending"] * UNIT_RISK
         options = _previews(available, enabled)
         for row in options:
             if row["volume"] == item["pending"]:
@@ -343,13 +371,24 @@ def _result(events, *, cut=None):
         amendments[uid] = options
     if amendments:
         result["amendments"] = amendments
-    if any(item.get("scope", SCOPE) != SCOPE for item in items.values()):
-        result["scope"] = ACCOUNT
+    multiple = PORTFOLIOS[1] in limits or any(item.get("scope", SCOPE) != SCOPE for item in items.values())
+    if multiple or limits:
+        result["scope"] = ACCOUNT if multiple else SCOPE
         rows = _portfolios(items, deals, day, valuation["reconciled"])
         for key in ("exposure", "reserved", "daily_loss", "realized", "floating"):
             if result[key] is not None and sum(row[key] for row in rows) != result[key]:
                 raise SimulationError("Saldo das carteiras divergente do total da conta simulada.")
+        if limits:
+            for row in rows:
+                scope = row["scope"]
+                available = min(remaining, balances.get(scope, LIMIT))
+                row.update(limit=limits.get(scope, LIMIT), available=available,
+                           previews=_previews(available, enabled))
+            result["previews"] = rows[0]["previews"]
         result["portfolios"] = rows
+    if cut and _digest(result) == cut[1]:
+        return {**result, "digest": cut[1]}
+    result["wallet_commitments"] = committed
     result["digest"] = _digest(result)
     return result
 
@@ -462,7 +501,7 @@ def run(config_path, command=None, *, cut=None):
 def _append(db, events, command, now, *, parent=None, affected=None, trigger=None):
     seq = len(events) + 1
     if affected is None:
-        state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events))
+        state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events), _limits(events))
     else:
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None

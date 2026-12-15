@@ -342,7 +342,7 @@ def test_next_day_dossier_without_new_deal_and_legacy_cut(book):
     assert sim.run(book.path, cut=(new_day["seq"], new_day["digest"], new_day["risk_day"])) == new_day
     with pytest.raises(sim.SimulationError):
         sim.run(book.path, cut=(new_day["seq"], new_day["digest"], yesterday["risk_day"]))
-    legacy = {k: v for k, v in new_day.items() if k not in ("digest", "risk_day", "daily_loss")}
+    legacy = {k: v for k, v in new_day.items() if k not in ("digest", "risk_day", "daily_loss", "wallet_commitments")}
     legacy["digest"] = sim._digest(legacy)
     assert sim.run(book.path, cut=(new_day["seq"], legacy["digest"])) == legacy
 
@@ -524,7 +524,7 @@ def test_amendment_credits_only_the_current_reservation_and_preserves_old_cut(bo
     assert actual["remaining"] == choices[2]["remaining"] == 0
     assert actual["reserved"] == 60 and len(actual["events"]) == 5
     assert sim.run(book.path, cut=(4, state["digest"], state["risk_day"])) == state
-    legacy = {k: v for k, v in state.items() if k not in ("digest", "amendments")}
+    legacy = {k: v for k, v in state.items() if k not in ("digest", "amendments", "wallet_commitments")}
     legacy["digest"] = sim._digest(legacy)
     assert sim.run(book.path, cut=(4, legacy["digest"], legacy["risk_day"])) == legacy
     stopped = book.step("halt")
@@ -693,3 +693,77 @@ def test_portfolio_unknown_receipt_cannot_cross_scope_or_be_unblocked_from_old_c
         p["scope"] for p in state["portfolios"]]
     assert state["exposure"] == 0 and state["daily_loss"] == 8
     assert state["balance"] == 10000 and state["remaining"] == 52
+
+
+def test_wallet_limit_survives_restart_and_binds_amendment_losses_and_old_cut(book):
+    first = book.step("reserve", side="compra", volume=1)
+    before = book.step("accept")
+    limit = request(2, "wallet_limit", limit=24)
+    approved = sim.run(book.path, limit)
+    assert sim.run(book.path, limit) == approved == sim.run(book.path)
+    assert approved["remaining"] == 48
+    assert approved["wallet_commitments"] == {sim.SCOPE: 12, sim.PORTFOLIOS[1]: 0}
+    assert approved["portfolios"][0]["available"] == 12
+    assert approved["portfolios"][1]["available"] == 48
+    assert sim.run(book.path, cut=(2, before["digest"], before["risk_day"])) == before
+    assert sim.run(book.path, cut=(1, first["digest"], first["risk_day"])) == first
+    assert [row["allowed"] for row in approved["amendments"][book.uid]] == [False, True, False, False, False]
+    with pytest.raises(sim.SimulationError, match="limite da carteira"):
+        book.step("amend", volume=3)
+    with pytest.raises(sim.SimulationError, match="limite da carteira"):
+        sim.run(book.path, request(3, "wallet_limit", limit=11))
+    assert sim.run(book.path) == approved
+    book.step("amend", volume=2)
+    book.step("fill", volume=2)
+    book.step("exit", volume=1, price=94)
+    after = book.step("exit", volume=1, price=108)
+    assert after["portfolios"][0]["available"] == 16
+    assert after["portfolios"][1]["available"] == 52
+    assert after["daily_loss"] == 8
+    assert after["wallet_commitments"] == {sim.SCOPE: 8, sim.PORTFOLIOS[1]: 0}
+    with pytest.raises(sim.SimulationError, match="limite da carteira"):
+        sim.run(book.path, request(7, "reserve", str(uuid.uuid4()), volume=2, side="compra"))
+    other = _wallet_request(7, 2, "reserve", str(uuid.uuid4()), volume=3, side="venda")
+    held = sim.run(book.path, other)
+    assert [row["available"] for row in held["portfolios"]] == [16, 16]
+    book.ms += sim.DAY_MS
+    today = sim.run(book.path)
+    assert [row["available"] for row in today["portfolios"]] == [24, 24]
+    assert sim.run(book.path, cut=(8, held["digest"], held["risk_day"])) == held
+
+
+def test_wallet_limit_and_reservation_use_one_revision(book):
+    gate = threading.Barrier(2)
+    commands = [_wallet_request(0, 2, "wallet_limit", limit=0),
+                _wallet_request(0, 2, "reserve", book.uid, volume=1, side="venda")]
+
+    def submit(cmd):
+        gate.wait()
+        try:
+            return sim.run(book.path, cmd)["seq"]
+        except sim.SimulationError as exc:
+            assert "Releia" in str(exc)
+            return 0
+
+    with ThreadPoolExecutor(2) as pool:
+        result = list(pool.map(submit, commands))
+    assert sorted(result) == [0, 1]
+    with pytest.raises(sim.SimulationError, match="limite da carteira"):
+        sim.run(book.path, dict(commands[result.index(0)], expected_seq=1))
+    assert sim.run(book.path)["seq"] == 1
+
+
+def test_wallet_limit_rejects_unconfirmed_or_invalid_changes(book):
+    for bad in (-1, 61, True, 1.5, "12"):
+        with pytest.raises(sim.SimulationError) as error:
+            sim.run(book.path, request(0, "wallet_limit", limit=bad))
+        assert error.value.status == 400
+    limited = sim.run(book.path, _wallet_request(0, 2, "wallet_limit", limit=0))
+    assert limited["scope"] == sim.ACCOUNT
+    assert not any(p["allowed"] for p in limited["portfolios"][1]["previews"])
+    book.step("reserve", volume=1, side="compra")
+    book.step("accept")
+    pending = book.step("lose_ack", volume=1)
+    with pytest.raises(sim.SimulationError, match="incerta"):
+        sim.run(book.path, _wallet_request(4, 2, "wallet_limit", limit=60))
+    assert sim.run(book.path) == pending
