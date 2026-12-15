@@ -215,7 +215,7 @@ export function render(main) {
       return;
     }
     const result = job.result;
-    const written = result ? ` · ${fmt.int(result.rows_added)} novas · ${fmt.int(result.rows)} na base` : "";
+    const written = result ? ` · ${fmt.int(result.rows_added)} ${result.rows_added === 1 ? "nova" : "novas"} · ${fmt.int(result.rows)} na base` : "";
     const last = result?.last ? ` · última ${result.last.replace("T", " ")} (hora do servidor)` : "";
     const through = result?.period_through ? ` · intervalo até ${fmt.dateTime(result.period_through)}` : "";
     const emptyPeriod = job.state === "concluido" && result?.period_has_bars === false ? " · sem barras na base para o período" : "";
@@ -398,6 +398,7 @@ export function render(main) {
       h("p", { class: "hint muted" }, "Ctrl/Shift para escolher várias. O intervalo de datas vale para todas."));
   }
   const draw = () => {
+    if (!base) return;
     const rows = visible();
     const cols = [["Seleção", "Seleção"], ["★", "★"], ["Ativo", "Ativo"], ["TF", null], ["Volume", "Volume"], ["Robô Lucrativo", "Robô Lucrativo"],
       ["Status da Base", "Status da Base"], ["Benchmark", "Benchmark"], ["Barras", "Detalhes na Base"], ["Período", null], ["Série", null]];
@@ -409,21 +410,32 @@ export function render(main) {
     counts();
   };
   filter.addEventListener("input", draw);
+  let inventoryRevision = 0;
   function load(fresh, tools = true) {
+    const mine = ++inventoryRevision;
     if (!base) clear(body, h("p", { class: "muted" }, "Carregando a base…"));
     const q = new URLSearchParams();
     if (fresh) q.set("fresh", "true");
     if (sort.column) { q.set("sort", sort.column); if (sort.reverse) q.set("reverse", "true"); }
     if (sort.column === "Seleção") q.set("selected", [...checked].join(","));
     api(`/api/data/base?${q}`).then((data) => {
+      if (!viewOpen || mine !== inventoryRevision) return;
       base = data;
       items = data.rows.map((r) => ({ ...r, table: r.key }));
       clear(seriesNames, [...new Set(items.map((r) => r.symbol))].map((name) => h("option", { value: name })));
       syncSeriesActions();
       for (const key of [...checked]) if (!items.some((r) => r.key === key)) checked.delete(key);
       draw(); if (tools) renderResample(); renderMulti();
-    }).catch((e) => clear(body, errorBox(e)));
+    }).catch(e => {
+      if (!viewOpen || mine !== inventoryRevision) return;
+      base = null;
+      items = [];
+      syncSeriesActions();
+      counts();
+      clear(body, errorBox(e));
+    });
   }
+  counts();
   load(false);
   readIncremental(false);
   return () => {

@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F3/F9 · Atualização em Dados.** A última consulta do inventário preserva o filtro mesmo se a chamada anterior falhar mais tarde. O caminho Dados → Atualizar série → Estudar série conserva o símbolo e o timeframe.
+
 **Tk · Bateria de robôs.** A troca de resultado recalcula a região rolável e a barra quando a aba volta a ficar visível ou a altura solicitada pelo texto muda sem redimensionar a janela.
 
 **F0 · Diário em SIM.** A gravação preserva uma soma de verificação por evento na mesma transação. A consulta e os comandos falham se o conteúdo não confere ou se o fim do diário foi perdido. Diários anteriores ganham a referência na próxima ação válida, sem alterar os recibos anteriores. A conferência local não atesta a origem de uma cópia restaurada.
