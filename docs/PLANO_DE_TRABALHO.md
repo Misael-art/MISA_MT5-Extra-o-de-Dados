@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Diário em SIM.** A gravação preserva uma soma de verificação por evento na mesma transação. A consulta e os comandos falham se o conteúdo não confere ou se o fim do diário foi perdido. Diários anteriores ganham a referência na próxima ação válida, sem alterar os recibos anteriores. A conferência local não atesta a origem de uma cópia restaurada.
+
 **F0 · Leitura de resultados do Laboratório.** O status, a matriz e o catálogo de composição dispensam curvas de execuções anteriores. O fator de lucro continua conferido com o livro. Campanhas e Compor compartilham a mesma leitura por base e configuração. O estudo escolhido durante a inicialização prevalece sobre a prévia automática.
 
 **F0 · Alteração e saldo em SIM.** O serviço calcula o saldo disponível após substituir apenas a reserva selecionada. Na boleta, confira a prévia antes de alterar o volume. Cancelar a pendência depois de uma execução parcial deixa a posição aberta e mostra o saldo cancelado.
