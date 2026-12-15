@@ -1607,3 +1607,55 @@ def test_extraction_dialog_update_progress_cancel_and_result_are_coherent(ui, re
     assert ("cancelado(s)" in summary) == bool(result[2])
     assert str(buttons["Atualizar até agora"].cget("state")) == "normal"
     dialog.destroy()
+
+
+def test_destroy_cancels_owned_ui_queue_and_preserves_other_timers():
+    from mt5_extracao.ui_manager import UIManager
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"sem display gráfico: {exc}")
+    root.withdraw()
+    closed = False
+    marker = root.tk.call("after", 60000, "set marker 1")
+    try:
+        manager = UIManager(types.SimpleNamespace(root=root))
+        before = set(root.tk.call("after", "info"))
+        manager._pump_ui_queue()
+        owned = set(root.tk.call("after", "info")) - before
+        assert len(owned) == 1
+        child = tk.Toplevel(root)
+        child.destroy()
+        assert owned <= set(root.tk.call("after", "info"))
+        root.destroy()
+        closed = True
+        assert manager._connection_cancel.is_set()
+        pending = set(root.tk.call("after", "info"))
+        assert marker in pending
+        assert not (owned & pending)
+    finally:
+        root.tk.call("after", "cancel", marker)
+        if not closed:
+            root.destroy()
+
+
+def test_destroy_stops_busy_indicator_with_work_in_flight():
+    from mt5_extracao.ui.components import BackgroundActivity
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"sem display gráfico: {exc}")
+    root.withdraw()
+    try:
+        activity = BackgroundActivity(root)
+        prior = set(root.tk.call("after", "info"))
+        activity.begin("test", "Ensaio")
+        running = set(root.tk.call("after", "info")) - prior
+        assert len(running) >= 2
+        activity.destroy()
+        assert not (running & set(root.tk.call("after", "info")))
+        activity.finish("test")
+    finally:
+        root.destroy()

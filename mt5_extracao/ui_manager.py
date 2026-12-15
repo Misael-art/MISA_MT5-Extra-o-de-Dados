@@ -63,7 +63,9 @@ class UIManager:
         self._ui_queue = queue.Queue()   # chamadas vindas de outras threads (ver call_in_ui)
         self._terminal_lock = threading.Lock()   # uma abertura do terminal por vez (ver _open_organized_terminal)
         self._connection_cancel = threading.Event()
-        self.root.bind("<Destroy>",lambda event:self._connection_cancel.set() if event.widget is self.root else None,add="+")
+        self._pump_job = None
+        self._pump_closed = False
+        self.root.bind("<Destroy>", self._stop_ui_queue, add="+")
 
         # O que existe na base (preenchido por refresh_inventory)
         self.inventory = []
@@ -291,7 +293,23 @@ class UIManager:
             self.log(f"Painel de resultados aberto no navegador ({cells} combinação(ões) testada(s)): {path}")
         self.run_bg(work, done)
 
+    def _stop_ui_queue(self, event):
+        if event.widget is not self.root:
+            return
+        self._pump_closed = True
+        self._connection_cancel.set()
+        if self._pump_job is not None:
+            self.root.after_cancel(self._pump_job)
+            self._pump_job = None
+
+    def _schedule_ui_queue(self):
+        if not self._pump_closed and self._pump_job is None:
+            self._pump_job = self.root.after(100, self._pump_ui_queue)
+
     def _pump_ui_queue(self):
+        self._pump_job = None
+        if self._pump_closed:
+            return
         try:
             while True:
                 fn, args = self._ui_queue.get_nowait()
@@ -310,7 +328,7 @@ class UIManager:
             self._gc_ticks = 0
             gc.collect()
         try:
-            self.root.after(100, self._pump_ui_queue)
+            self._schedule_ui_queue()
         except tk.TclError:
             pass
 
@@ -388,7 +406,7 @@ class UIManager:
         # ali, derrubando o processo. Desligada, a contagem de referências segue liberando quase tudo na hora e os
         # ciclos são coletados por _pump_ui_queue, na thread principal, a cada ~2 s.
         gc.disable()
-        self.root.after(100, self._pump_ui_queue)
+        self._schedule_ui_queue()
         self.theme = Theme(self.root, dark=bool(self.prefs.get("dark")))
         self.style = ttk.Style()
 
