@@ -505,3 +505,7 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .bt-falhou { --meter: var(--bad); }
 .bt-interrompido { --meter: var(--warn); }
 .bt-stale .bt-summary, .bt-stale .bt-scroll { opacity: .65; }
+.ultra-books { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.ultra-books summary { color: var(--accent); }
+.ultra-books h3 { margin: 12px 0 6px; font-size: var(--fs-body); }
+.ultra-books .hint { margin: 5px 0; }

@@ -1,5 +1,10 @@
 # Plano de trabalho detalhado
 
+<a id="livros-ultra"></a>
+**F9 · LAB-MULTI · Capital compartilhado, sobre #587.** Em Laboratório → Ultra → Capital compartilhado, conferir as métricas de saldo fechado, o pico de posições, os bloqueios e as ocorrências da carteira e da experimental. As entradas usam apenas as chaves aceitas do livro do relatório. Cada par de execução e sequência deve ser único e o líquido deve conciliar ao centavo. Uma categoria de saída genérica não prova qual método a gerou. Uma grade sem registro continua sem prova.
+
+O leitor aceita o relatório canônico isolado ou o par JSON com campaign e comparison. O segundo é uma evidência de estudo comparacao-livros/1 de um único grupo, assinada por digest, vinculada ao relatório e ao corte de reserva. Usar os livros conciliados do serviço de campanhas, excluir entradas e saídas a partir do corte, verificar procura e validação e comparar o controle e as adições com os mesmos riscos. Conferir métricas do controle, teto, membros, amostra e risco por rota. O leitor confere a consistência dos resumos. Não reconstitui os livros alternativos a partir de resumos e não autentica o produtor. O gerador integrado ainda depende da linha de campanhas. Ver exemplos em test_mt5_plus_ultra_audit e test_mt5_plus_simulation_browser. Nenhuma habilitação de execução.
+
 <a id="monitor-backtests"></a>
 **F9 · MP-PAR-04 · Monitor do Plus, sobre #586.** A barra geral permanece entre telas. Abrir Backtests na barra para ver o progresso por execução Python. A fila inclui testes individuais, lotes, campanhas por plano e bateria da Minha base. A barra conta os testes processados, inclusive falhas, distinguindo os reutilizados dentro dos concluídos. A fração em curso acompanha barras e só encerra após o retorno do serviço. Tempos estimados têm peso igual por trabalho. Interrupções não simulam sucesso. A opção de recolher ao concluir é local.
 
