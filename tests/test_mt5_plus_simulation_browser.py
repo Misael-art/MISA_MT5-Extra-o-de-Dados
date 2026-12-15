@@ -346,3 +346,29 @@ def test_simulated_protection_on_restart_and_frozen_dossier(chrome_plus):
     page.text("95 / 105")
     page.text("Realizado -8,00 · flutuante 0,00")
     assert not page.js("document.body.innerText.includes('Aplicar proteção')")
+
+
+def test_browser_with_unconfirmed_exit_never_resends(chrome_plus):
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.click("Simular perda de confirmação da saída")
+    page.text("Saída incerta")
+    page.text("exposição 12")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("Saída incerta")
+    assert not page.js("document.body.innerText.includes('Simular saída')")
+    page.capture("saida-incerta")
+    page.click("Conferir recibo")
+    page.text("ENCERRADA")
+    page.text("líquido -2,00")
+    page.text("exposição 0")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 5")
+    page.text("Realizado -2,00 · flutuante 0,00")
+    from mt5_extracao.api import simulation
+    closed = simulation.run(ctx.config_path)
+    assert closed["exposure"] == 0 and [d["entry"] for d in closed["deals"]] == [0, 1]

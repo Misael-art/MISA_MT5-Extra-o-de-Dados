@@ -456,3 +456,46 @@ def test_simulated_protection_rolls_back_mark_and_both_sides(book, monkeypatch):
     assert [e["trigger"] for e in after["events"][-2:]] == ["alvo", "stop"]
     assert after["balance"] == 9996 and after["daily_loss"] == 8
     assert after["exposure"] == 0 and len(after["deals"]) == 4
+
+
+@pytest.mark.parametrize("volume", [1, 2])
+def test_simulated_unknown_exit_holds_risk_across_restart_and_midnight(book, volume):
+    book.step("reserve", side="compra", volume=2)
+    book.step("accept")
+    opened = book.step("fill", volume=2)
+    book.ms = (book.ms // sim.DAY_MS + 1) * sim.DAY_MS - 10
+    exit_request = request(opened["seq"], "lose_exit_ack", book.uid, volume=volume, price=98)
+    uncertain = sim.run(book.path, exit_request)
+    assert not uncertain["reconciled"] and uncertain["equity"] is None
+    assert uncertain["deals"] == opened["deals"] and uncertain["exposure"] == 24
+    assert uncertain["intents"][0]["open"] == 2
+    assert sim.run(book.path, exit_request) == uncertain
+    book.ms += 20
+    book.step("halt")
+    for action, payload in (("exit", {"volume": 1, "price": 99}), ("resume", {}), ("exit_scope", {})):
+        with pytest.raises(sim.SimulationError, match="incerta"):
+            sim.run(book.path, request(sim.run(book.path)["seq"], action,
+                      book.uid if action == "exit" else None, **payload))
+    confirmed = book.step("reconcile")
+    assert confirmed["reconciled"] and confirmed["halted"]
+    assert confirmed["deals"][-1]["time_msc"] == book.ms - 20
+    assert confirmed["exposure"] == (2 - volume) * 12 and confirmed["daily_loss"] == 0
+    assert confirmed["balance"] == 9998 - 3 * volume
+    with pytest.raises(sim.SimulationError):
+        book.step("reconcile")
+    assert sim.run(book.path, exit_request) == confirmed
+
+
+def test_simulated_missing_exit_receipt_never_releases_the_position(book):
+    from contextlib import closing
+
+    book.step("reserve", side="venda", volume=1)
+    book.step("accept")
+    book.step("fill", volume=1)
+    state = book.step("lose_exit_ack", volume=1, price=99)
+    with closing(sqlite3.connect(book.path.with_suffix(".plus-simulation.sqlite3"))) as db, db:
+        db.execute("DELETE FROM receipts")
+    with pytest.raises(sim.SimulationError, match="Sem prova"):
+        book.step("reconcile")
+    assert sim.run(book.path) == state
+    assert state["exposure"] == 12 and len(state["deals"]) == 1
