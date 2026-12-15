@@ -2,7 +2,7 @@
 import { simulationPrice } from "./simulation_price.js";
 import { equityChart } from "../result_charts.js";
 import * as ws from "../ws.js";
-import { api, clear, errorBox, fmt, h, metric, table } from "../core.js";
+import { api, clear, confirmDialog, errorBox, fmt, h, metric, table } from "../core.js";
 
 const endpoint = "/api/simulation";
 const walletScope = id => "sim-v1/isolada/QA/11/carteira-" + id + "/SIM";
@@ -10,6 +10,7 @@ const walletId = item => item.scope === walletScope(2) ? 2 : 1;
 
 const eventScope = e => ["halt", "resume", "mark"].includes(e.command.action) ? "Conta" : "Carteira " + walletId(e.command);
 const stateLabel = {
+  LIMITE_DEFINIDO: "Limite atualizado",
   PENDENCIAS_CANCELADAS: "Pendências canceladas", POSICOES_ENCERRADAS: "Posições encerradas",
   BLOQUEADA: "Entradas bloqueadas", LIBERADA: "Entradas liberadas", COTACAO: "Cotação atualizada",
   ACEITA: "Intenção aceita", GRAVADA: "Intenção gravada", RECUSADA: "Intenção recusada",
@@ -21,12 +22,13 @@ const stateLabel = {
 function allocations(data) {
   if (!data.portfolios) return null;
   return [h("h3", {}, "Risco por carteira"),
-    table([col("Carteira", p => "Carteira " + p.wallet), col("Reserva", p => fmt.num(p.reserved)),
+    table([col("Carteira", p => "Carteira " + p.wallet), col("Limite", p => fmt.num(p.limit ?? data.risk_limit)),
+      col("Disponível", p => fmt.num(p.available ?? data.remaining)), col("Reserva", p => fmt.num(p.reserved)),
       col("Exposição", p => fmt.num(p.exposure)), col("Perda do dia", p => fmt.num(p.daily_loss)),
       col("Realizado", p => fmt.signed(p.realized)), col("Flutuante", p => fmt.signed(p.floating))], data.portfolios)];
 }
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
-const actions = { protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
+const actions = { wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
   mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_exit_ack: "Saída sem confirmação", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
@@ -35,7 +37,8 @@ const number = (value, min, max) => h("input", { type: "number", step: 1, min, m
 
 function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
-    col("Comando", e => e.trigger ? `Saída por ${e.trigger}` : actions[e.command.action]), col("Estado", e => e.state),
+    col("Comando", e => e.trigger ? `Saída por ${e.trigger}` :
+      e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
     col("Stop / alvo", e => e.command.action === "protect" ? `${e.command.stop} / ${e.command.target}` : null),
     col("Escopo", eventScope),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
@@ -228,7 +231,7 @@ export function simulationPanel(root, interactive = false) {
     const locked = data.halted || uncertain;
     const exitPending = data.intents.some(i => i.state === "INCERTA" && i.exit_price != null);
     function act(action, intent, params = {}) {
-      if (busy || !connected || data.seq !== revision || wallet !== selectedWallet) return;
+      if (disposed || busy || !connected || data.seq !== revision || wallet !== selectedWallet) return;
       const scope = ["halt", "resume", "mark"].includes(action) ? data.scope : walletScope(wallet);
       load({ scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
         action, ...(intent ? { intent_id: intent } : {}), ...params });
@@ -252,12 +255,32 @@ export function simulationPanel(root, interactive = false) {
         prompt.showModal();
       } }, label);
     }
+    const limit = allocation.limit ?? data.risk_limit;
+    const committed = data.wallet_commitments[walletScope(wallet)];
+    const cap = number(limit, committed, data.risk_limit);
+    const apply = h("button", { type: "submit", disabled: true }, "Revisar limite");
+    const feedback = h("span", { class: "hint", role: "status" });
+    cap.addEventListener("input", () => {
+      apply.disabled = uncertain || !cap.validity.valid || cap.valueAsNumber === limit;
+      cap.setAttribute("aria-invalid", String(!cap.validity.valid));
+      feedback.textContent = cap.validity.valid ? "" : `Informe um inteiro de ${committed} a ${data.risk_limit}.`;
+    });
+    const budget = h("form", { class: "toolbar", onsubmit: async event => {
+      event.preventDefault();
+      if (apply.disabled) return;
+      const next = cap.valueAsNumber, snapshot = generation;
+      if (await confirmDialog(`SIMULAÇÃO · conta 11 · QA · carteira ${wallet} · revisão ${data.seq}. Alterar o limite diário da carteira de ${limit} para ${next}? Já comprometido ${committed}. O limite da conta permanece ${data.risk_limit}.`)) {
+        if (snapshot === generation && cap.isConnected) act("wallet_limit", null, { limit: next });
+        else if (!disposed && connected) clear(status, "A simulação mudou. Confira o saldo e revise o limite novamente.");
+      }
+    } }, h("label", {}, "Limite da carteira ", cap), apply,
+    feedback, h("span", { class: "hint" }, `Vigente ${limit} · Comprometido ${committed} · disponível na carteira ${fmt.num(allocation.available ?? data.remaining)} · mínimo ${committed}, máximo ${data.risk_limit}`));
     const side = h("select", {}, h("option", { value: "compra" }, "Compra"), h("option", { value: "venda" }, "Venda"));
     const quantity = number(1, 1, 5);
     const preview = h("p", { class: "hint", role: "status" });
     const reserve = h("button", { type: "submit", class: "primary" }, "Reservar na simulação");
     const showPreview = () => {
-      const row = data.previews.find(value => value.volume === quantity.valueAsNumber);
+      const row = (allocation.previews ?? data.previews).find(value => value.volume === quantity.valueAsNumber);
       reserve.disabled = !row?.allowed;
       preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
         : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial) · `
@@ -362,6 +385,7 @@ export function simulationPanel(root, interactive = false) {
         h("p", { class: "notice" }, "Selecione a carteira " + walletId(data.intents.find(i => i.state === "INCERTA")) + " para conferir o recibo pendente."),
       h("p", {}, `Limite de risco ${data.risk_limit} · Conta simulada · reservado ${data.reserved} · exposição ${data.exposure}`),
       h("p", { class: "hint" }, `Perdas realizadas no dia UTC ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}`),
+      budget,
       uncertain && h("p", { class: "notice", role: "alert" }, exitPending
         ? "Saída incerta. A posição e a exposição continuam no último valor confirmado. Confira o recibo antes de agir."
         : "Execução incerta. As reservas continuam retidas até a conferência do recibo."),
@@ -431,7 +455,7 @@ export function simulationDossier(root, query) {
   api(`${endpoint}/dossier?${params}`).then(data => {
     if (disposed) return;
     chart = simulationCharts(data, "Patrimônio no corte simulado");
-    clear(body, h("p", {}, `Revisão congelada ${data.seq} · ${timestamp(data.events.at(-1).time_msc)} UTC · SIM · conta 11 · QA · ${data.portfolios ? "carteiras 1 e 2" : "carteira 1"}`),
+    clear(body, h("p", {}, `Revisão congelada ${data.seq} · ${timestamp(data.events.at(-1).time_msc)} UTC · SIM · conta 11 · QA · ${data.scope !== walletScope(1) ? "carteiras 1 e 2" : "carteira 1"}`),
       h("p", { class: "hint", style: "overflow-wrap:anywhere" }, `Cenário sintético · SHA-256 ${data.digest}`),
       !data.reconciled && h("p", { class: "notice" }, "Execução incerta nesta revisão. Somente os negócios confirmados estão no saldo."),
       h("p", {}, `Reserva ${fmt.num(data.reserved)} · exposição ${fmt.num(data.exposure)} · entradas ${data.halted ? "bloqueadas" : "sujeitas à conferência do risco"}`),

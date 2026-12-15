@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Risco na simulação.** Em Operar, selecione a carteira e revise seu limite diário de 0 a 60 unidades simuladas. Ele persiste até nova decisão. O valor disponível para reservar é o menor entre o saldo da conta e o da carteira, descontando perdas do dia UTC, reservas e posições. O total das duas não pode superar 60. A confirmação registra a carteira e a revisão. O dossiê conserva o corte anterior e o novo. Sem terminal.
+
 **Tk · Encerramento.** A janela libera o agendamento da fila da interface e a animação de progresso quando é fechada durante uma atualização. O cancelamento não interfere com temporizadores de outras janelas.
 
 **F1 · Retomada do diário.** Quando falta um evento sem aviso no fluxo durável, a boleta bloqueia as ações e a janela reconecta usando o último recibo contínuo. A mensagem de reinício com lacuna declarada preserva o contrato do servidor.
