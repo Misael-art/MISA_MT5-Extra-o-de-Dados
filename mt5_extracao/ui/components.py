@@ -700,6 +700,10 @@ class ScrollableContent(ttk.Frame):
         self.canvas.itemconfigure(self._window, width=event.width)
         self._content_changed()
 
+    def refresh_layout(self, _event=None):
+        """Recalcula o espaço após trocar o conteúdo, mesmo sem resize do frame."""
+        self._content_changed()
+
     def _content_changed(self, _event=None):
         if self._geometry_sync is None:
             self._geometry_sync = self.after_idle(self._sync_content)
