@@ -682,7 +682,26 @@ function robotPanel(data, wallet, act, opened, timers) {
   return panel;
 }
 
-export function simulationPanel(root, interactive = false, monitor = null) {
+export function openSimulationEmergency(event) {
+  const previous = event.currentTarget;
+  const panel = h("div");
+  const dialog = h("dialog", { class: "emergency-sim", "aria-labelledby": "emergency-sim-title" },
+    h("div", { class: "toolbar" }, h("h2", { id: "emergency-sim-title" }, "Somente simulação"),
+      h("button", { autofocus: true, onclick: () => dialog.close() }, "Fechar emergência")),
+    h("p", { class: "notice" }, "A parada do terminal não está disponível no Plus. " +
+      "Para o terminal, use PARAR TUDO em Robôs no MT5 Extração ou o arquivo HDK_KILL.txt."),
+    panel);
+  document.body.append(dialog);
+  dialog.showModal();
+  const dispose = simulationPanel(panel, true, null, true);
+  dialog.onclose = () => {
+    dispose();
+    dialog.remove();
+    (previous.isConnected ? previous : document.querySelector(".topbar .emergency-sim"))?.focus();
+  };
+}
+
+export function simulationPanel(root, interactive = false, monitor = null, emergencyOnly = false) {
   let chart;
   let busy = false;
   let connected = false;
@@ -766,7 +785,7 @@ export function simulationPanel(root, interactive = false, monitor = null) {
         return;
       }
       if (announced > revision) return;
-      if (!monitor) chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
+      if (!monitor && !emergencyOnly) chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
       draw(data);
       chart?.draw();
       const last = data.events.at(-1);
@@ -869,6 +888,32 @@ export function simulationPanel(root, interactive = false, monitor = null) {
         content.append(prompt);
         prompt.showModal();
       } }, label);
+    }
+    if (emergencyOnly) {
+      const totals = [1, 2].map(id => {
+        const entries = data.intents.filter(i => walletId(i) === id);
+        const sum = key => entries.reduce((n, i) => n + i[key], 0);
+        return h(id === wallet ? "strong" : "span", {},
+          `Carteira ${id} · pendente ${sum("pending")} · posição ${sum("open")}`);
+      });
+      const lastBlock = data.events.findLast(e => e.state === "BLOQUEADA");
+      clear(content,
+        h("p", { role: "status", class: "notice" }, data.halted
+          ? `Bloqueio confirmado nas duas carteiras · revisão ${lastBlock.seq} · pedido ${lastBlock.command.request_id}`
+          : "Sem bloqueio de emergência. Bloquear impede novas entradas e preserva as pendências e posições."),
+        !data.halted && h("button", { onclick: () => act("halt") }, "Bloquear as duas carteiras de SIM"),
+        h("p", {}, `Conta · reservado ${fmt.num(data.reserved)} · exposição ${fmt.num(data.exposure)}`),
+        totals.map(line => h("p", {}, line)),
+        uncertain && h("p", { class: "notice", role: "alert" },
+          "Resultado incerto. Confira o recibo na boleta de simulação antes de cancelar ou encerrar."),
+        waiting.length > 0 && h("p", { class: "notice" }, "Há Experts com posse em conferência."),
+        data.halted && h("label", {}, "Escopo para cancelar e encerrar ", select),
+        data.halted && h("div", { class: "toolbar" },
+          emergency("cancel_scope", "Cancelar pendências da carteira", own.filter(i => i.pending)),
+          emergency("exit_scope", "Encerrar posições da carteira", own.filter(i => i.open))),
+        data.halted && h("p", { class: "hint" },
+          "Cancele primeiro as pendências da carteira selecionada. O bloqueio continua até liberação na boleta de simulação."));
+      return;
     }
     const limit = allocation.limit ?? data.risk_limit;
     const committed = data.wallet_commitments[walletScope(wallet)];
@@ -1146,7 +1191,7 @@ export function simulationPanel(root, interactive = false, monitor = null) {
       !allocation.archived && preview, active, data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
   }
   function suspend(message) {
-    if (monitor) { dropRobotTimers(); clear(content); }
+    if (monitor || emergencyOnly) { dropRobotTimers(); clear(content); }
     generation++;
     connected = false;
     reload.disabled = true;

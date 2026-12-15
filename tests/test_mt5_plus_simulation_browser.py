@@ -2175,3 +2175,86 @@ def test_expert_from_lost_confirmation_to_frozen_dossier(chrome_plus):
         assert label in trace
     page.capture("ciclo-conciliado")
     assert not page.errors
+
+
+def test_sim_emergency_from_another_view_preserves_other_wallet_until_confirmed(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("POSIÇÃO ABERTA 1")
+    page.click("Reservar na simulação")
+    page.text("reservado 12 · exposição 12")
+    wait_for("segunda carteira", lambda: page.js("""(() => {
+      const field = document.querySelector('select[aria-label="Carteira simulada"]');
+      if (!field || field.closest('[inert]')) return false;
+      field.value = '2';
+      field.dispatchEvent(new Event('change'));
+      return true;
+    })()"""))
+    page.text("Carteira 2 · reservado 0")
+    page.click("Reservar na simulação")
+    page.text("Conta simulada · reservado 24 · exposição 12")
+    page.route("configuracoes")
+    page.click("Emergência SIM")
+    page.text("Somente simulação")
+    page.text("Carteira 2 · pendente 1 · posição 0")
+    assert not simulation.run(ctx.config_path)["halted"]
+    page.click("Bloquear as duas carteiras de SIM")
+    page.text("Bloqueio confirmado nas duas carteiras")
+    assert page.js("""[...document.querySelectorAll('dialog button')].some(b =>
+        b.innerText === 'Encerrar posições da carteira' && b.disabled)""")
+    page.click("Cancelar pendências da carteira")
+    page.text("Cancelar apenas o volume pendente")
+    page.click("Confirmar na carteira simulada")
+    page.text("Carteira 1 · pendente 0 · posição 1")
+    page.click("Encerrar posições da carteira")
+    page.text("Preço simulado de saída 100,00")
+    page.click("Confirmar na carteira simulada")
+    page.text("Carteira 1 · pendente 0 · posição 0")
+    page.text("Carteira 2 · pendente 1 · posição 0")
+    page.capture("emergencia-sim")
+    page.click("Fechar emergência")
+    wait_for("volta à tela original", lambda: page.js("!document.querySelector('dialog[open]') && location.hash === '#/configuracoes'"))
+    page.route("operar")
+    page.click("Boleta de simulação")
+    page.text("Entradas bloqueadas")
+    page.restart_api()
+    page.click("Emergência SIM")
+    page.text("Bloqueio confirmado nas duas carteiras")
+    page.text("Carteira 2 · pendente 1 · posição 0")
+    status = simulation.run(ctx.config_path)
+    assert status["halted"] and status["exposure"] == 0 and status["reserved"] == 12
+    assert status["balance"] == 9998 and len(status["deals"]) == 2
+    assert [e["command"]["action"] for e in status["events"]][-5:] == [
+        "halt", "cancel", "cancel_scope", "exit", "exit_scope"]
+    assert not page.errors
+
+
+def test_sim_emergency_keeps_uncertain_receipt_blocked_across_tabs(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular perda de confirmação")
+    page.text("Execução incerta")
+    peer = page.another_tab()
+    peer.click("Emergência SIM")
+    peer.click("Bloquear as duas carteiras de SIM")
+    peer.text("Bloqueio confirmado nas duas carteiras")
+    peer.text("Resultado incerto")
+    assert peer.js("""[...document.querySelectorAll("dialog[open] button")].filter(b =>
+      ["Cancelar pendências da carteira", "Encerrar posições da carteira"].includes(b.innerText) && b.disabled).length""") == 2
+    page.call("Page.bringToFront")
+    page.text("Entradas bloqueadas")
+    page.click("Conferir recibo")
+    page.text("POSIÇÃO ABERTA 1")
+    peer.call("Page.bringToFront")
+    peer.text("Carteira 1 · pendente 0 · posição 1")
+    assert not peer.js("document.querySelector('dialog[open]').innerText.includes('Resultado incerto')")
+    status = simulation.run(ctx.config_path)
+    assert status["halted"] and len(status["deals"]) == 1 and status["exposure"] == 12
+    assert not peer.errors and not page.errors

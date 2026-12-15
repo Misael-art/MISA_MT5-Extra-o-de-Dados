@@ -1,3 +1,4 @@
+import { openSimulationEmergency } from "./views/simulation.js";
 import { collectorLabel } from "./views/equity.js";
 // Casca do MT5 Plus: tema, barra global, navegação (§11.1–11.2), rodapé e roteamento por hash.
 import { api, clear, fmt, h } from "./core.js";
@@ -144,9 +145,8 @@ function renderTopbar() {
     h("button", { id: "open-commands", class: "chip", "aria-haspopup": "dialog",
       "aria-keyshortcuts": "Control+K", onclick: openCommands }, "Paleta de comandos", h("kbd", {}, "Ctrl+K")),
     h("span", { class: "spacer" }),
-    h("span", { class: "killswitch", role: "note", tabindex: "0",
-      title: "PARAR TUDO pelo MT5 Plus chega com o executor (F6). Hoje use o PARAR TUDO do MT5 Extração (Robôs) ou o arquivo HDK_KILL.txt; a parada de emergência funciona sem esta janela." },
-      "PARAR TUDO · em breve"));
+    h("button", { class: "emergency-sim", "aria-haspopup": "dialog", onclick: openSimulationEmergency,
+      title: "Somente o simulador. A parada do terminal está indisponível no Plus." }, "Emergência SIM"));
 }
 
 // --- navegação ------------------------------------------------------------------------------------------

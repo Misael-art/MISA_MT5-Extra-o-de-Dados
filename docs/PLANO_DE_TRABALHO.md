@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Emergência SIM.** Na barra global, abrir o painel de simulação a partir de outra tela. Bloquear as duas carteiras, conferir o recibo, cancelar pendências e encerrar posições com confirmações separadas por carteira. Se houver execução incerta, conferir primeiro na boleta. Reabrir a API de teste e conferir a persistência do bloqueio e a exposição da outra carteira. A liberação permanece na boleta. O controle nativo de MP-KIL-01 ainda depende de Safety, F6 e provas por instância.
+
 **F10 · Partida do navegador de ensaio.** O teste espera o arquivo da porta e o caminho de depuração no prazo original. O diagnóstico separa perfil ausente, porta incompleta e falhas de processo sem expor os endereços privados.
 
 **F1 · Encerramento da sessão do Plus.** Em Configurações, conferir o alcance do pedido, cancelar e confirmar em uma sessão de ensaio. A tela distingue pedido aceito e ausência de controle. A matriz referencia os testes de encerramento, aparência e atualização da lista.
