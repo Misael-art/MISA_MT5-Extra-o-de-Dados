@@ -1,4 +1,5 @@
 // Ensaio F0. Nenhuma entrada deste painel vem do terminal ou usa a seleção global.
+import { planChart } from "./plan_chart.js";
 import { simulationPrice } from "./simulation_price.js";
 import { equityChart } from "../result_charts.js";
 import * as ws from "../ws.js";
@@ -109,7 +110,7 @@ function partialForm(data, item, wallet, act) {
       const plan = await api(endpoint + "/partials/preview", { method: "POST", body });
       if (!result.isConnected || current !== generation) return;
       const costs = estimateText(plan.estimate);
-      clear(result, h("p", {}, costs), h("p", {}, separate ? "Um stop por alvo" : `Stop ${plan.stop} para todo o saldo`),
+      clear(result, planChart("Prévia de preços do plano", data, item, plan), h("p", {}, costs), h("p", {}, separate ? "Um stop por alvo" : `Stop ${plan.stop} para todo o saldo`),
         h("ul", {}, plan.legs.map(leg => h("li", {}, describeLeg(leg)))));
       confirm.disabled = false;
       confirm.onclick = async () => {
@@ -128,7 +129,7 @@ function partialForm(data, item, wallet, act) {
       if (current === generation) submit.disabled = false;
     }
   }
-  return h("details", {}, h("summary", {}, "Planejar saídas parciais"),
+  return h("details", { class: "sim-plan-controls" }, h("summary", {}, "Planejar saídas parciais"),
     h("p", { class: "hint" }, "Use percentuais inteiros somando 100. O volume de cada alvo é arredondado para baixo. A última saída recebe o restante. " +
       "Uma saída manual reduz primeiro o alvo mais próximo. Ao cruzar vários alvos, vale a cotação informada. O stop único encerra todo o saldo. Um stop individual só encerra o volume restante do seu alvo."),
     h("form", { onsubmit: preview, oninput: invalidate },
@@ -178,9 +179,15 @@ function dossierLog(data) {
     clear(events, plans.length ? h("section", { "aria-label": "Estimativas dos planos confirmados" },
       h("h3", {}, "Prévia ao confirmar cada plano"),
       h("p", { class: "hint" }, "Cada estimativa vale para o volume e a cotação daquela revisão. Confira os resultados realizados pelos negócios no diário."),
-      plans.map(e => h("p", {}, h("strong", {},
+      plans.map(e => h("div", {}, h("strong", {},
         `Revisão ${e.seq} · ${eventScope(e)} · posição ${e.intent.position_id} · `),
-        estimateText(e.intent.protection.estimate)))) : null,
+        estimateText(e.intent.protection.estimate),
+        h("details", { ontoggle: event => {
+          const box = event.currentTarget;
+          if (box.open && !box.querySelector("figure")) {
+            box.append(planChart(`Preços confirmados na revisão ${e.seq}`, data, e.intent, e.intent.protection));
+          }
+        } }, h("summary", {}, `Ver níveis confirmados na revisão ${e.seq}`))))) : null,
       trace({ events: rows }));
     clear(count, `${rows.length} de ${data.events.length} eventos. O filtro inclui comandos coletivos de origem e mantém os totais da revisão inteira.`);
   };
@@ -608,6 +615,7 @@ export function simulationPanel(root, interactive = false) {
           : i.protection
             ? `Stop ${i.protection.stop} · alvo ${i.protection.target} · volume protegido ${i.open}`
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
+        !uncertain && i.open > 0 && i.protection?.legs && planChart(`Níveis da posição ${i.position_id}`, data, i, i.protection),
         i.open > 0 && i.protection?.legs && h("ul", {}, i.protection.legs.map(leg =>
           h("li", {}, `${describeLeg(leg)} · restante ${leg.remaining}`))),
         h("div", { class: "toolbar" }, controls));

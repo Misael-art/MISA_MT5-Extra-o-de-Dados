@@ -162,13 +162,16 @@ def _exit_plan(item, mark_event, stop, targets):
         stop = max((t["stop"] for t in targets), key=lambda value: sign * value)
     legs = [dict(t, number=n, volume=int(q), remaining=int(q))
             for n, (t, q) in enumerate(zip(targets, amounts), 1)]
+    for leg in legs:
+        leg["stop_net"] = _net_at_price(item, leg["volume"], leg.get("stop", stop))
+        leg["target_net"] = _net_at_price(item, leg["volume"], leg["price"])
     # Estimativas da revisão armada, sem liberar a reserva conservadora diante de saltos.
     return dict(stop=stop, target=previous, legs=legs,
                 estimate=dict(
                     volume=item["open"], fees=item["open"] * 2 * COMMISSION,
                     risk=item["open"] * UNIT_RISK,
-                    at_stops=sum(_net_at_price(item, t["volume"], t.get("stop", stop)) for t in legs),
-                    at_targets=sum(_net_at_price(item, t["volume"], t["price"]) for t in legs)))
+                    at_stops=sum(t["stop_net"] for t in legs),
+                    at_targets=sum(t["target_net"] for t in legs)))
 
 
 def preview_exits(config_path, command):
