@@ -1,3 +1,4 @@
+import { collectorLabel } from "./views/equity.js";
 // Casca do MT5 Plus: tema, barra global, navegação (§11.1–11.2), rodapé e roteamento por hash.
 import { api, clear, fmt, h } from "./core.js";
 import * as ws from "./ws.js";
@@ -142,8 +143,6 @@ function renderTopbar() {
     h("label", { class: "chip" }, "Período", period),
     h("button", { id: "open-commands", class: "chip", "aria-haspopup": "dialog",
       "aria-keyshortcuts": "Control+K", onclick: openCommands }, "Paleta de comandos", h("kbd", {}, "Ctrl+K")),
-    h("span", { class: "chip", title: "Coletor residente por instância (MP-COL) chega na F3; hoje a leitura acontece com a janela aberta." },
-      h("span", { class: "dot", "aria-hidden": "true" }), "Coletor residente", h("span", { class: "badge soon" }, "F3")),
     h("span", { class: "spacer" }),
     h("span", { class: "killswitch", role: "note", tabindex: "0",
       title: "PARAR TUDO pelo MT5 Plus chega com o executor (F6). Hoje use o PARAR TUDO do MT5 Extração (Robôs) ou o arquivo HDK_KILL.txt; a parada de emergência funciona sem esta janela." },
@@ -184,6 +183,8 @@ function renderFooter() {
     h("span", {}, `Terminal verificado: ${footerState.checked ? footerState.checked.slice(11, 19) + " UTC" : "—"}`),
     h("span", {}, `Relógio local: ${now.toLocaleTimeString("pt-BR")}`),
     h("span", {}, `API: ${footerState.rss ? fmt.num(footerState.rss, 0) + " MiB" : "—"}`),
+    h("span", { title: footerState.collector?.error || "Abra Performance e escolha Patrimônio para iniciar ou parar a coleta." },
+      collectorLabel(footerState.collector), footerState.collector?.error ? " · " + footerState.collector.error : ""),
     footerState.appSha ? h("span", { title: footerState.appSha }, `Versão ${footerState.appSha.slice(0, 12)}`) : null,
     h("span", { class: "spacer" }),
     h("span", {}, h("span", { class: "badge ro" }, "SEM NEGOCIAÇÃO"), " nenhuma ordem é enviada pelo MT5 Plus"));
@@ -201,6 +202,7 @@ async function boot() {
     footerState.ws = s.connected;
     if (disconnected) {
       footerState.checked = null;
+      footerState.collector = null;
       store.set({ terminal: null });
     }
     renderFooter();
@@ -215,6 +217,7 @@ async function boot() {
   ws.subscribe("health", (m) => {
     if (m.type !== "state") return;
     footerState.rss = m.data.rss_mib;
+    footerState.collector = m.data.collector;
     footerState.appSha = m.data.app_sha;
     renderFooter();
   });

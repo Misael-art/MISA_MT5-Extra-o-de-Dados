@@ -134,17 +134,21 @@ def main(argv=None) -> int:
         while not server.should_exit:
             time.sleep(15)
             idle = app_hub.idle_for()
-            if args.idle_exit and idle > args.idle_exit:
+            if args.idle_exit and idle > args.idle_exit and not sampler.status()["active"]:
                 ctx.events.add("sessão", f"Sem janela aberta há {int(idle)} s; encerrando a API.")
                 server.should_exit = True
 
+    sampler = app.app.state.sampler
     app_hub = app.app.state.hub
     threading.Thread(target=after_start, daemon=True, name="mt5plus-open").start()
     threading.Thread(target=idle_watch, daemon=True, name="mt5plus-idle").start()
     try:
         server.run(sockets=[sock])
     finally:
-        _clear_state(session_file)
+        try:
+            sampler.close()
+        finally:
+            _clear_state(session_file)
     return 0
 
 

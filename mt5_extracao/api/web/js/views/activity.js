@@ -1,3 +1,4 @@
+import { collectorLabel } from "./equity.js";
 // Atividade (§11.9): trabalhos desta sessão com progresso e cancelamento, eventos ao vivo, logs filtráveis,
 // retrato do projeto (mt5x status), auditoria (mt5x audit) e catálogo de comandos (mt5x commands).
 import { api, card, clear, errorBox, fmt, h, table, toast, viewHeader } from "../core.js";
@@ -11,6 +12,20 @@ const markCls = { falha: "bad", ok: "good" };
 const code = (text) => { const el = h("code", {}, text); el.style.overflowWrap = "anywhere"; return el; };
 
 export function render(main) {
+  const monitor = h("p", { class: "hint" });
+  const offHealth = ws.subscribe("health", m => {
+    if (m.type !== "state") return;
+    const c = m.data.collector;
+    clear(monitor, collectorLabel(c),
+      c?.last_ms ? " · Última gravação " + new Date(c.last_ms).toISOString() : "",
+      c?.scope ? ` · ${c.restarts} reinícios · ${c.count} gravações` : "", c?.error ? " · " + c.error : "");
+  });
+  let monitorOnline = null;
+  const offMonitor = ws.onStatus(s => {
+    if (monitorOnline === s.connected) return;
+    monitorOnline = s.connected;
+    clear(monitor, s.connected ? "Aguardando a próxima leitura do coletor…" : "Sem conexão. Estado do coletor desconhecido.");
+  });
   const jobsNotice = h("p", { class: "hint", role: "status" }, "Aguardando a fila desta sessão…");
   const jobsTable = h("div");
   const eventsBox = h("div");
@@ -26,6 +41,8 @@ export function render(main) {
   const commandQuery = h("input", { type: "search", placeholder: "Filtrar comando ou argumento…", "aria-label": "Filtrar comandos" });
 
   clear(main, viewHeader("Atividade", "Trabalhos desta sessão, eventos ao vivo, logs, o retrato do projeto, a auditoria e os comandos da CLI. Nada aqui envia ordem."),
+    card("Patrimônio da instância principal", monitor,
+      h("p", { class: "hint" }, "Saúde medida a cada 5 s. O consumo de CPU é a média do processo dedicado desde o início. Para iniciar ou parar, abra Performance e escolha Patrimônio.")),
     card("Trabalhos", h("p", { class: "hint" }, "Estudos do Laboratório, validações do Filtro C, execuções de campanha e lotes de backtests pedidos nesta sessão. Cancelar não desfaz o que já foi gravado."), jobsNotice, jobsTable),
     h("div", { class: "grid two section" },
       card("Retrato do projeto", h("p", { class: "hint" }, "O mesmo de mt5x status: base, robôs, validações e as próximas ações sugeridas."),
@@ -220,5 +237,5 @@ export function render(main) {
   commandQuery.addEventListener("input", drawCommands);
 
   loadLog(); loadStatus(); loadCommands();
-  return () => { offJobs(); offJobStatus(); off(); };
+  return () => { offHealth(); offMonitor(); offJobs(); offJobStatus(); off(); };
 }

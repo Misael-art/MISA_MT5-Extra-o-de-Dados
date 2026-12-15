@@ -133,6 +133,8 @@ def chrome_plus(tmp_path, request):
         sock.bind((session.HOST, 0))
         guard = session.SessionGuard(port=sock.getsockname()[1])
         app = session.GuardMiddleware(create_app(ctx, guard), guard, session.content_security_policy(guard.origins()))
+        ctx.test_sampler = app.app.state.sampler
+        stack.callback(ctx.test_sampler.close)
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False, lifespan="off"))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
         thread.start()

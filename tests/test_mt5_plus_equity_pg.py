@@ -30,3 +30,23 @@ def test_equity_pg_keeps_one_observation_for_two_terminals_and_reports_gap():
         current = equity.history(db.engine, scope)
         assert current["missing_seconds"] == 2
         assert [r["equity"] for r in current["items"]] == [105, 98]
+
+
+def test_equity_pg_reserves_one_writer_per_account():
+    with isolated_postgresql_database(PG_URL) as db:
+        scope = dict(login="11", server="QA", currency="USD", instance="principal")
+        ready = threading.Barrier(2)
+
+        def reserve(owner):
+            ready.wait()
+            try:
+                equity.claim(db.engine, scope, owner, 1)
+            except ValueError:
+                return None
+            return owner
+
+        with ThreadPoolExecutor(2) as pool:
+            owners = list(pool.map(reserve, ["primeira", "segunda"]))
+        assert owners.count(None) == 1
+        equity.release(db.engine, scope, next(owner for owner in owners if owner))
+        equity.claim(db.engine, scope, "terceira", 60)

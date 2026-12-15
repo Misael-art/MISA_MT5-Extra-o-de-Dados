@@ -6,6 +6,7 @@ de um tick ou da máquina ao servidor. A leitura nunca cria tabela.
 from __future__ import annotations
 
 import math
+import time
 
 from sqlalchemy import BigInteger, Column, Float, MetaData, String, Table, inspect, select
 
@@ -26,6 +27,73 @@ samples = Table(
 )
 
 
+writers = Table(
+    "_mt5p_equity_writers", metadata,
+    Column("login", String(24), primary_key=True),
+    Column("server", String(255), primary_key=True),
+    Column("owner", String(64), nullable=False),
+    Column("expires_ms", BigInteger, nullable=False),
+    Column("interval_s", BigInteger, nullable=False),
+)
+
+
+def _now():
+    return time.time_ns() // 1_000_000
+
+
+def _writer(scope):
+    return (writers.c.login == scope["login"]) & (writers.c.server == scope["server"])
+
+
+def _schema(engine):
+    inspector = inspect(engine)
+    if not all(inspector.has_table(t.name) for t in (samples, writers)):
+        with _write_transaction(engine, ("schema",)) as conn:
+            metadata.create_all(conn)
+
+
+def claim(engine, scope, owner, interval):
+    if type(interval) is not int or not 1 <= interval <= 60 or not owner:
+        raise ValueError("Intervalo ou escritor inválido.")
+    _schema(engine)
+    with _write_transaction(engine, (scope["login"], scope["server"])) as conn:
+        now = _now()
+        row = conn.execute(select(writers).where(_writer(scope))).mappings().first()
+        if row and now < row["expires_ms"]:
+            raise ValueError("Já existe um escritor ativo nesta conta.")
+        conn.execute(writers.delete().where(_writer(scope)))
+        conn.execute(writers.insert().values(login=scope["login"], server=scope["server"], owner=owner,
+                                             expires_ms=now + (interval + 15) * 1000, interval_s=interval))
+
+
+def heartbeat(engine, scope, owner):
+    with _write_transaction(engine, (scope["login"], scope["server"])) as conn:
+        _renew(conn, scope, owner)
+
+
+def release(engine, scope, owner):
+    with _write_transaction(engine, (scope["login"], scope["server"])) as conn:
+        conn.execute(writers.delete().where(_writer(scope), writers.c.owner == owner))
+
+
+def _renew(conn, scope, owner):
+    row = conn.execute(select(writers).where(_writer(scope))).mappings().first()
+    now = _now()
+    active = row and now < row["expires_ms"]
+    if owner is None:
+        if active:
+            raise ValueError("Outro escritor está ativo nesta conta. Pause a coleta para gravar manualmente.")
+        return
+    if not active or row["owner"] != owner:
+        raise ValueError("O escritor não mantém a reserva desta conta.")
+    conn.execute(writers.update().where(_writer(scope), writers.c.owner == owner)
+                 .values(expires_ms=now + (row["interval_s"] + 15) * 1000))
+
+
+class SlotConflict(ValueError):
+    """Outra leitura já ocupou este segundo."""
+
+
 def identity(raw, instance="principal"):
     raw = raw or {}
     login, server, currency = raw.get("login"), raw.get("server"), raw.get("currency")
@@ -40,24 +108,23 @@ def _account(scope):
     return (samples.c.login == scope["login"]) & (samples.c.server == scope["server"])
 
 
-def record(engine, scope, raw, received_ms):
+def record(engine, scope, raw, received_ms, *, owner=None):
     if (type(received_ms) is not int or not 0 <= received_ms < 2**53
             or identity(raw, scope.get("instance")) != scope):
         raise ValueError("A conta ou o instante mudou durante a leitura.")
     if any(type(raw.get(k)) not in (float, int) or not math.isfinite(raw[k]) for k in VALUES):
         raise ValueError("Amostra incompleta. Confira saldo, patrimônio, crédito, margem e flutuante.")
-    if not inspect(engine).has_table(samples.name):
-        with _write_transaction(engine, ("schema",)) as conn:
-            metadata.create_all(conn)
+    _schema(engine)
     slot = received_ms // 1000
     with _write_transaction(engine, (scope["login"], scope["server"])) as conn:
+        _renew(conn, scope, owner)
         unit = conn.scalar(select(samples.c.currency).where(_account(scope)).limit(1))
         if unit is not None and unit != scope["currency"]:
             raise ValueError("A moeda diverge das amostras desta conta.")
         prior = conn.execute(select(samples).where(_account(scope), samples.c.slot == slot)).mappings().first()
         if prior is not None:
             if any(prior[k] != raw[k] for k in VALUES):
-                raise ValueError("Já existe outra observação nesse segundo. Mantida a primeira amostra.")
+                raise SlotConflict("Já existe outra observação nesse segundo. Mantida a primeira amostra.")
             return False
         conn.execute(samples.insert().values(**scope, slot=slot, received_ms=received_ms, server_ms=None,
                                              **{name: raw[name] for name in VALUES}))
