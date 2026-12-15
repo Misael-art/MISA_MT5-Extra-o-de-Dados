@@ -513,9 +513,9 @@ def test_favorites_file_is_migrated_to_the_database(ui):
     assert ui.favorite_symbols == ["WDO$N"]
 
 
-def _show_inventory(ui):
+def _show_inventory(ui, geometry="1280x800"):
     panel = ui.inventory_panel
-    ui.root.geometry("1280x800")
+    ui.root.geometry(geometry)
     ui.root.deiconify()
     ui.notebook.select(panel.frame)
     ui.root.update_idletasks()
@@ -532,7 +532,8 @@ def _show_inventory(ui):
     return panel
 
 
-def test_inventory_keeps_selection_visible_with_a_tall_journey(ui):
+@pytest.mark.parametrize("geometry", ["1280x800", "1028x729", "980x630"])
+def test_inventory_keeps_selection_visible_with_a_tall_journey(ui, geometry):
     _set_ui_scaling(ui, 144 / 72)
     panel = ui.inventory_panel
     deadline = time.monotonic() + 5
@@ -544,7 +545,7 @@ def test_inventory_keeps_selection_visible_with_a_tall_journey(ui):
     details.configure(text="\n".join([
         "Preset do ativo e carteira de campeões. Aguarde a conclusão dos testes para conferir a reserva."
     ] * 24))
-    _show_inventory(ui)
+    _show_inventory(ui, geometry)
     item = next(iter(panel.rows))
     assert _click(panel.tree, panel._clicked, item, "Seleção") == "break"
     assert item in panel.checked

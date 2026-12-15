@@ -1,5 +1,11 @@
 # Plano de trabalho detalhado
 
+**Extração · Inventário a 144 dpi.** A coluna Seleção fica junto do
+ativo. A altura da jornada considera o espaço ocupado pelos controles
+e reserva cabeçalho, rolagem e linhas da tabela. Os casos de janela
+compacta, seleção e atenção rodam no CI Windows. A promoção depende
+do aceite dos testes da revisão.
+
 **Extração · Diagnóstico Windows.** A suíte de 2ccfbfc avançou após
 aprovar os testes de Inventário e presets do PR #439. As cinco falhas
 posteriores reproduzem o conjunto anterior. O incremento restaura

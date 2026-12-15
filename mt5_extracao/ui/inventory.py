@@ -19,9 +19,10 @@ log = logging.getLogger(__name__)
 
 EXPORT_FORMATS = (("CSV", "csv"), ("Excel", "excel"), ("Parquet", "parquet"), ("DuckDB", "duckdb"))
 TICKS = "Ticks gravados"
-BASE_COLUMNS = (*COLUMNS[:2], TICKS, *COLUMNS[2:])
-WIDTHS = (34, 95, 104, 88, 115, 170, 78, 165, 70)
-ANCHORS = ("center", "w", "e", "e", "e", "w", "w", "w", "center")
+BASE_COLUMNS = (*COLUMNS[:2], COL_SELECTED, TICKS, *COLUMNS[2:-1])
+WIDTHS = (34, 95, 70, 104, 88, 115, 170, 78, 165)
+ANCHORS = ("center", "w", "center", "e", "e", "e", "w", "w", "w")
+JOURNEY_PAD = 10
 
 
 class InventoryPanel:
@@ -42,11 +43,9 @@ class InventoryPanel:
         body.master.pack(fill=tk.BOTH, expand=True)
         self.journey_view = ScrollableContent(body, ui.theme)
         self.journey_view.canvas.configure(height=1)
-        self.journey_view.pack(fill=tk.X, pady=(0, 10))
+        self.journey_view.pack(fill=tk.X, pady=(0, JOURNEY_PAD))
         self.journey = AssetJourney(self.journey_view.content, self)
         self.journey.frame.pack(fill=tk.X)
-        body.bind("<Configure>", self._fit_journey, add="+")
-        self.journey_view.content.bind("<Configure>", self._fit_journey, add="+")
         self.summary = ttk.Label(body, text="Lendo a base...", style="Muted.TLabel")
         self.summary.pack(anchor="w", pady=(0, 8))
         Tooltip(self.summary, "Ticks gravados: registros da extração de ticks. "
@@ -132,12 +131,26 @@ class InventoryPanel:
         self.tree.bind("<Double-Button-1>", self._double_clicked)
         self.tree.bind("<space>", lambda e: self.toggle_checked(self.tree.selection()))
         self.tree.bind("<<TreeviewSelect>>", self._choose_series)
+        self._fixed_blocks = ((self.summary, 8), (quick, 8), (actions, 10), (self.result_legend, 8),
+                              (self.progress_frame, 10))
+        body.bind("<Configure>", self._fit_journey, add="+")
+        body.bind("<Map>", self._fit_journey, add="+")
+        self.journey_view.content.bind("<Configure>", self._fit_journey, add="+")
+        for block, _padding in self._fixed_blocks:
+            block.bind("<Configure>", self._fit_journey, add="+")
         self._update_buttons()
 
-    def _fit_journey(self, _event):
+    def _fit_journey(self, _event=None):
         view = self.journey_view
-        # Reserve espaço para filtros, ações e tabela quando os cartões quebram muitas linhas.
-        limit = max(1, view.master.winfo_height() // 3)
+        available = view.master.winfo_height()
+        occupied = JOURNEY_PAD + 2 * int(view.canvas.cget("highlightthickness"))
+        occupied += sum(block.winfo_reqheight() + padding for block, padding in self._fixed_blocks
+                        if block.winfo_manager())
+        row_height = int(ttk.Style(self.tree).lookup(self.tree.cget("style"), "rowheight")
+                         or self.ui.theme.font.metrics("linespace"))
+        headings = max(row_height, self.tree_frame.winfo_reqheight() - row_height * int(self.tree.cget("height")))
+        # A tabela precisa de cabeçalho, rolagem horizontal e pelo menos duas linhas.
+        limit = max(1, min(available // 3, available - occupied - headings - 2 * row_height))
         height = min(view.content.winfo_reqheight(), limit)
         if int(view.canvas.cget("height")) != height:
             view.canvas.configure(height=height)
@@ -618,6 +631,7 @@ class InventoryPanel:
         self.progress_label.config(text=f"Preparando {total} backtest(s)...")
         self.cancel_button.state(["!disabled"])
         self.progress_frame.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0), before=self.tree_frame)
+        self._fit_journey()
         ui.log(f"Bateria de backtests iniciada: {total} combinação(ões) a executar.")
         self.runner = executor
         ui.log(f"Checkpoint do lote: {self.runner.batch_id}." +
@@ -640,6 +654,7 @@ class InventoryPanel:
         ui, kind = self.ui, event["kind"]
         if kind == runner.FINISHED:
             self.progress_frame.pack_forget()
+            self._fit_journey()
             partial = bool(self.runner and (self.runner.budget.reason or self.runner.error))
             label = "Backtests interrompidos" if partial else "Backtests concluídos"
             text = f"{label}: {event['ok']} testado(s), {event['failed']} com falha"
