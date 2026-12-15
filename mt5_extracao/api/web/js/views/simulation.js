@@ -496,6 +496,9 @@ function report(data, chart, frozen = false) {
 
 function robotPanel(data, wallet, act, opened, timers) {
   const robots = (data.deployments || []).filter(r => walletId(r) === wallet);
+  const allocation = data.portfolios?.find(p => p.wallet === wallet);
+  const preview = (allocation?.previews ?? data.previews).find(row => row.volume === 1);
+  const noCapacity = !data.halted && data.reconciled && !preview?.allowed;
   const locked = !data.reconciled;
   const used = new Set((data.portfolios || []).map(p => p.profile?.magic));
   for (const r of data.deployments ?? []) used.add(r.magic);
@@ -519,6 +522,7 @@ function robotPanel(data, wallet, act, opened, timers) {
     const item = h("section", { "aria-label": r.name }), actions = h("div", { class: "toolbar" });
     const status = h("p", { role: "status" });
     const held = data.intents.some(i => i.deployment_id === deployment_id && (i.pending || i.open));
+    const missing = !held && noCapacity;
     function paint(state) {
       status.textContent = `${r.name} · ${state} · v${r.preset_revision} · ${r.inputs.side} · stop ${r.inputs.stop} · alvo ${r.inputs.target}`;
       status.className = ["DESCONHECIDO", "ERRO", "TRAVADO"].includes(state) ? "notice bad" : "";
@@ -537,21 +541,27 @@ function robotPanel(data, wallet, act, opened, timers) {
         actions.append(button);
       }
       if (state === "PARADO") {
-        command("start", "Iniciar roteiro", data.halted);
+        command("start", "Iniciar roteiro", data.halted || missing);
         const next = r.preset_revision === 1 ? 2 : 1;
         const description = preset.querySelector(`option[value="${next}"]`).textContent;
         command("revision", `Trocar para ${description} · exige novo início e recibo`, held, { preset_revision: next });
       }
-      if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) command("ack", "Simular recibo do Expert");
+      if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) {
+        const activating = state === "INICIANDO" || state === "RETOMANDO";
+        command("ack", "Simular recibo do Expert", activating && (data.halted || missing));
+      }
       if (["ATIVO", "DESCONHECIDO"].includes(state)) command("heartbeat", "Simular sinal de vida", data.halted);
-      if (state === "ATIVO") command("reserve", "Reservar pelo Expert", data.halted || held);
+      if (state === "ATIVO") command("reserve", "Reservar pelo Expert", data.halted || held || missing);
       if (["ATIVO", "DESCONHECIDO", "TRAVADO"].includes(state)) command("pause", "Pedir pausa");
-      if (state === "PAUSADO") command("resume", "Pedir retomada", data.halted);
+      if (state === "PAUSADO") command("resume", "Pedir retomada", data.halted || missing);
       if (["ATIVO", "PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"].includes(state)) command("stop", "Pedir parada", held);
     }
     item.append(status, h("details", {}, h("summary", {}, "Conferir identidade do roteiro"),
       h("p", { style: "overflow-wrap:anywhere" }, `Implantação ${deployment_id} · assinatura do roteiro ${fingerprint} · hash dos inputs ${inputs_sha} · pedido ${r.control_id || "ausente"} · último recibo ${r.receipt_id || "ausente"} · último sinal ${r.heartbeat ? timestamp(r.heartbeat) + " UTC" : "ausente"}`)),
       actions);
+    if (missing) item.append(h("p", { class: "hint" },
+      "Sem margem para a entrada do Expert. " + (preview?.reason ??
+        "Confira o limite diário da carteira e da conta. A entrada requer uma unidade.")));
     if (held) item.append(h("p", { class: "hint" }, "Para parar, cancele as pendências e encerre a posição do Expert. A pausa preserva a proteção."));
     const state = data.deployment_status[deployment_id];
     const expires = r.observed_at + r.pulse_ms - Date.now();
@@ -857,7 +867,7 @@ export function simulationPanel(root, interactive = false) {
       preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
         : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial da conta) · `
           + (row.wallet_risk_pct == null ? "" : `${fmt.num(row.wallet_risk_pct)}% do capital da carteira · `)
-          + (row.reason ?? (row.remaining < 0 ? "volume acima do limite disponível" : `limite restante ${fmt.num(row.remaining)}`))
+          + (row.reason ?? (row.remaining < 0 ? "volume acima do limite disponível" : `limite após esta reserva ${fmt.num(row.remaining)}`))
           + (mandatory && !planned.checked ? " · Stop obrigatório. Marque Proteger desde a primeira execução." : "");
     };
     quantity.addEventListener("input", showPreview);

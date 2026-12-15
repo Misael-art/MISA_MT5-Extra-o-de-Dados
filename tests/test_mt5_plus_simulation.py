@@ -1882,3 +1882,44 @@ def test_stopped_robot_can_change_preset_only_with_new_receipt(book):
     assert item["side"] == "venda" and item["inputs_sha"] == new["inputs_sha"]
     assert item["protection"]["stop"] == 105 and item["protection"]["target"] == 95
     assert sim.run(book.path, cut=cut) == live
+
+
+@pytest.mark.parametrize("constraint", ["conta", "carteira", "volume"])
+def test_robot_start_rechecks_manual_load_and_limits_on_receipt(book, constraint):
+    robot = _register_sim_robot(book, 121)
+    uid = robot["deployment_id"]
+    _robot_step(book, "start", uid)
+    if constraint == "carteira":
+        sim.run(book.path, request(2, "wallet_limit", limit=12))
+    if constraint == "volume":
+        sim.run(book.path, request(2, "wallet_rules", max_volume=1, require_stop=False))
+    count = 5 if constraint == "conta" else 1
+    prior = book.step("reserve", volume=count, side="compra")
+    with pytest.raises(sim.SimulationError, match="limite|Máximo"):
+        _observe_robot(book, robot)
+    assert sim.run(book.path) == prior
+    assert prior["reserved"] == count * 12 and len(prior["intents"]) == 1
+    book.step("cancel")
+    assert _observe_robot(book, robot)["deployments"][0]["state"] == "ATIVO"
+    _robot_step(book, "stop", uid)
+    _observe_robot(book, robot)
+    book.uid = str(uuid.uuid4())
+    loaded = book.step("reserve", volume=count, side="venda")
+    with pytest.raises(sim.SimulationError, match="limite|Máximo"):
+        _robot_step(book, "start", uid)
+    assert sim.run(book.path) == loaded
+
+
+def test_resume_uses_its_own_existing_reservation_and_never_releases_it(book):
+    robot = _register_sim_robot(book, 121)
+    uid = robot["deployment_id"]
+    sim.run(book.path, request(1, "wallet_limit", limit=12))
+    _start_sim_robot(book, robot)
+    _robot_step(book, "reserve", uid)
+    _robot_step(book, "pause", uid)
+    _observe_robot(book, robot)
+    _robot_step(book, "resume", uid)
+    restored = _observe_robot(book, robot)
+    assert restored["reserved"] == 12 and restored["deployments"][0]["state"] == "ATIVO"
+    assert book.step("accept")["reserved"] == 12
+    assert book.step("fill", volume=1)["exposure"] == 12
