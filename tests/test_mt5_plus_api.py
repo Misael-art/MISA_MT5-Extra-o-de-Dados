@@ -1768,3 +1768,37 @@ def test_magic_aliases_are_account_bound_never_reprice_and_detect_conflict(make_
     assert client.post(path, json=clear).json()["version"] == 2
     assert client.post(path, json=new).status_code == 409
     assert client.get("/api/performance", params=account).json()["ranking"][0]["label"] == f"Magic {high}"
+
+
+def test_simulated_expert_requires_live_receipt_before_reserving(make_client, monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from mt5_extracao.api import simulation
+    client, guard = make_client()
+    authed(client, guard)
+    path = "/api/simulation"
+    uid = str(uuid4())
+    clock = SimpleNamespace(ms=1000000000)
+    monkeypatch.setattr(simulation, "time", SimpleNamespace(time_ns=lambda: clock.ms * 1000000))
+
+    def post(seq, action, **fields):
+        body = dict(scope=simulation.SCOPE, expected_seq=seq, action="robot." + action,
+                    deployment_id=uid, request_id=str(uuid4()), **fields)
+        return client.post(path, json=body)
+
+    assert post(0, "register", magic=True, preset_revision=1).status_code == 400
+    assert post(0, "register", magic=71, preset_revision=5).status_code == 400
+    row = post(0, "register", magic=71, preset_revision=1).json()["deployments"][0]
+    pending = post(1, "start").json()
+    assert pending["deployment_status"][uid] == "INICIANDO"
+    receipt = {key: row[key] for key in ("inputs_sha", "fingerprint")}
+    assert post(2, "ack", **receipt).status_code == 400
+    receipt["control_id"] = pending["events"][-1]["command"]["request_id"]
+    assert post(2, "ack", **receipt).json()["deployment_status"][uid] == "ATIVO"
+    clock.ms += row["pulse_ms"]
+    current = client.get(path).json()
+    assert current["seq"] == 3 and current["deployment_status"][uid] == "DESCONHECIDO"
+    assert post(3, "reserve", intent_id=str(uuid4())).status_code == 409
+    assert post(3, "heartbeat", **receipt).json()["deployment_status"][uid] == "ATIVO"
+    assert post(4, "reserve", intent_id=str(uuid4()), volume=2).status_code == 400
+    assert post(4, "reserve", intent_id=str(uuid4())).json()["reserved"] == 12
