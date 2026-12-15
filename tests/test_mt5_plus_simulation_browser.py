@@ -596,3 +596,70 @@ def test_sim_price_uses_confirmed_receipts_and_follows_live_revision(chrome_plus
     observer.text("Saída · venda · negócio 2 · posição 1 · 1 a 107,00")
     observer.text("líquido 5,00")
     assert not observer.errors
+
+
+def test_simulated_wallet_switch_keeps_account_budget_and_scoped_cancel(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.text("Comissão de ida e volta 2,00")
+    page.click("Reservar na simulação")
+    page.text("reservado 12 · exposição 0")
+
+    def select(wallet):
+        wait_for("carteira da boleta", lambda: page.js("""(() => {
+          const field = document.querySelector('select[aria-label="Carteira simulada"]');
+          if (!field || field.closest('[inert]')) return false;
+          field.value = '%s';
+          field.dispatchEvent(new Event('change'));
+          return true;
+        })()""" % wallet))
+
+    select(2)
+    page.text("Carteira 2 · reservado 0 · exposição 0")
+    assert not page.js("document.body.innerText.includes('Cancelar saldo pendente')")
+    page.click("Reservar na simulação")
+    page.text("Conta simulada · reservado 24 · exposição 0")
+    page.text("Carteira 2 · reservado 12 · exposição 0")
+    page.click("Bloquear entradas simuladas")
+    page.click("Cancelar pendências da carteira")
+    dialog = page.js("document.querySelector('dialog[open]').innerText")
+    assert "carteira 2" in dialog
+    before = simulation.run(ctx.config_path)
+    assert before["intents"][0]["intent_id"] not in dialog
+    assert before["intents"][1]["intent_id"] in dialog
+    page.click("Confirmar na carteira simulada")
+    page.text("Carteira 2 · reservado 0 · exposição 0")
+    select(1)
+    page.text("Carteira 1 · reservado 12 · exposição 0")
+    assert "Revisão 5 · Carteira 2 · Pendências canceladas" in page.js("document.body.innerText")
+    page.capture("carteiras")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 5")
+    page.text("Risco por carteira")
+    page.text("Carteira 2")
+    result = simulation.run(ctx.config_path)
+    assert result["halted"] and result["remaining"] == 48
+    assert [item["pending"] for item in result["intents"]] == [1, 0]
+
+
+def test_portfolio_switch_preserves_confirmed_price_chart(chrome_plus):
+    page, _ = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("Entrada · compra · negócio 1 · posição 1")
+    root = 'section[aria-label="Preços e negócios confirmados de SIM"]'
+    series = f"""document.querySelectorAll('{root} canvas').length"""
+    count = wait_for("preço exibido", lambda: page.js(series))
+    for wallet in (2, 1):
+        wait_for("troca na boleta", lambda: page.js("""(() => {
+          const field = document.querySelector('select[aria-label="Carteira simulada"]');
+          if (!field || field.closest('[inert]')) return false;
+          field.value = '%s';
+          field.dispatchEvent(new Event('change'));
+          return true;
+        })()""" % wallet))
+        page.text(f"Carteira {wallet} · reservado 0 · exposição {12 if wallet == 1 else 0}")
+        assert page.js(series) == count

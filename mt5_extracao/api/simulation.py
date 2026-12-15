@@ -17,6 +17,9 @@ from pathlib import Path
 from mt5_extracao.collector import projection
 
 SCOPE = "sim-v1/isolada/QA/11/carteira-1/SIM"
+PORTFOLIOS = (SCOPE, "sim-v1/isolada/QA/11/carteira-2/SIM")
+ACCOUNT = "sim-v1/isolada/QA/11/conjunto/SIM"
+ACCOUNT_ACTIONS = {"halt", "resume", "mark"}
 CAPITAL, LIMIT, ENTRY, COMMISSION = 10000, 60, 100, 1
 MIN_PRICE, MAX_PRICE = 90, 110
 DAY_MS = 86_400_000
@@ -48,7 +51,8 @@ def _validate(data):
     required = {"action", "request_id", "scope", "expected_seq"} | FIELDS[action]
     if action not in CONTROL:
         required.add("intent_id")
-    if set(data) != required or data["scope"] != SCOPE or type(data["expected_seq"]) is not int:
+    scopes = (SCOPE, ACCOUNT) if action in ACCOUNT_ACTIONS else PORTFOLIOS
+    if set(data) != required or data["scope"] not in scopes or type(data["expected_seq"]) is not int:
         raise SimulationError("Escopo ou campos inválidos. Use apenas a carteira simulada.", 400)
     for key in ("request_id", "intent_id"):
         if key in data:
@@ -113,12 +117,16 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event):
         raise SimulationError("Limite diário excedido. Cancele o saldo pendente antes de prosseguir.")
     uid = data["intent_id"]
     item = items.get(uid)
+    if item and item.get("scope", SCOPE) != data["scope"]:
+        raise SimulationError("Intenção de outra carteira simulada.")
     qty = data.get("volume")
     if action == "reserve":
         if item:
             raise SimulationError("A intenção já existe. Consulte o diário.")
         item = dict(intent_id=uid, side=data["side"], pending=qty, open=0, filled=0,
                     expires_at=now + 5000, state="GRAVADA", order=None, position_id=seq)
+        if data["scope"] != SCOPE:
+            item["scope"] = data["scope"]
         items[uid] = item
     elif not item:
         raise SimulationError("Intenção desconhecida.")
@@ -268,6 +276,20 @@ def _digest(result):
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _portfolios(items, deals, day, reconciled):
+    """Duas carteiras fictícias na mesma conta. Sem duplicar capital nem saldo elegível."""
+    rows = []
+    for index, scope in enumerate(PORTFOLIOS, 1):
+        own = {uid: item for uid, item in items.items() if item.get("scope", SCOPE) == scope}
+        leg = [deal for deal in deals if deal["intent_id"] in own]
+        reserved, exposed = _risk(own.values())
+        rows.append(dict(wallet=index, scope=scope, reserved=reserved, exposure=exposed,
+                         daily_loss=_daily_loss(leg, day),
+                         realized=sum(d["profit"] + d["commission"] for d in leg),
+                         floating=sum(i["floating"] or 0 for i in own.values()) if reconciled else None))
+    return rows
+
+
 def _result(events, *, cut=None):
     items, deals, halted = _snapshot(events)
     reserved, exposure = _risk(items.values())
@@ -321,6 +343,13 @@ def _result(events, *, cut=None):
         amendments[uid] = options
     if amendments:
         result["amendments"] = amendments
+    if any(item.get("scope", SCOPE) != SCOPE for item in items.values()):
+        result["scope"] = ACCOUNT
+        rows = _portfolios(items, deals, day, valuation["reconciled"])
+        for key in ("exposure", "reserved", "daily_loss", "realized", "floating"):
+            if result[key] is not None and sum(row[key] for row in rows) != result[key]:
+                raise SimulationError("Saldo das carteiras divergente do total da conta simulada.")
+        result["portfolios"] = rows
     result["digest"] = _digest(result)
     return result
 
@@ -352,7 +381,7 @@ def _read_journal(db, *, after=0, through=2**63 - 1, limit=-1, migrate=False):
         try:
             event = json.loads(payload)
             command = event["command"]
-            if (event["seq"] != seq or command["request_id"] != request_id or command["scope"] != SCOPE
+            if (event["seq"] != seq or command["request_id"] != request_id or command["scope"] not in (*PORTFOLIOS, ACCOUNT)
                     or not isinstance(payload, str)):
                 raise ValueError
         except (KeyError, TypeError, ValueError):
@@ -415,6 +444,10 @@ def run(config_path, command=None, *, cut=None):
             now = time.time_ns() // 1_000_000
             if events and now < events[-1]["time_msc"]:
                 raise SimulationError("Relógio anterior ao último evento. Confira a hora do sistema.")
+            if command["action"] in ACCOUNT_ACTIONS:
+                multiple = any(e["command"]["scope"] == PORTFOLIOS[1] for e in events)
+                if command["scope"] != (ACCOUNT if multiple else SCOPE):
+                    raise SimulationError("Confirme o escopo da conta simulada.")
             if command["action"] in GROUP:
                 _emergency(db, events, command, now)
             else:
@@ -460,7 +493,7 @@ def _protect_positions(db, events, command, now, price):
             trigger = "alvo"
         else:
             continue
-        child = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=SCOPE, expected_seq=len(events),
+        child = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=item.get("scope", SCOPE), expected_seq=len(events),
                      action="exit", price=price, volume=item["open"])
         _validate(child)
         _append(db, events, child, now, parent=command["request_id"], trigger=trigger)
@@ -474,13 +507,14 @@ def _emergency(db, events, command, now):
     if not state["reconciled"]:
         raise SimulationError("Execução incerta. Confira o recibo antes da ação coletiva.")
     closing_positions = command["action"] == "exit_scope"
-    if closing_positions and state["reserved"]:
+    own = [i for i in state["intents"] if i.get("scope", SCOPE) == command["scope"]]
+    if closing_positions and any(i["pending"] for i in own):
         raise SimulationError("Cancele as pendências antes de encerrar as posições da simulação.")
-    targets = [i for i in state["intents"] if i["open" if closing_positions else "pending"]]
+    targets = [i for i in own if i["open" if closing_positions else "pending"]]
     if not targets:
         raise SimulationError("Nenhum saldo elegível na carteira simulada.")
     for item in targets:
-        child = dict(request_id=str(uuid.uuid4()), intent_id=item["intent_id"], scope=SCOPE,
+        child = dict(request_id=str(uuid.uuid4()), intent_id=item["intent_id"], scope=command["scope"],
                      expected_seq=len(events), action="exit" if closing_positions else "cancel")
         if closing_positions:
             child.update(price=state["mark"], volume=item["open"])
