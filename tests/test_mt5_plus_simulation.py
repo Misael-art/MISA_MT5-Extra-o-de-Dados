@@ -25,7 +25,7 @@ def book(tmp_path, monkeypatch):
 
     def step(action, **kwargs):
         return sim.run(path, request(sim.run(path)["seq"], action,
-                                     None if action in sim.CONTROL else clock.uid, **kwargs))
+                                     None if action in {"halt", "resume", "mark"} else clock.uid, **kwargs))
 
     clock.uid, clock.path, clock.step = str(uuid.uuid4()), path, step
     return clock
@@ -153,3 +153,66 @@ def test_stream_limited_batches_and_missing_event(book):
         db.execute("DELETE FROM journal WHERE seq=2")
     with pytest.raises(sim.SimulationError, match="Lacuna"):
         sim.since(book.path, 0)
+
+
+def test_synthetic_preflight_partial_balance_and_uncertain_equity(book):
+    initial = sim.run(book.path)
+    assert initial["equity"] == initial["balance"] == 10000
+    assert initial["previews"][1] == dict(volume=2, reservation=24, risk_pct=0.24, fees=4,
+                                         remaining=36, allowed=True)
+    assert initial["seq"] == 0
+    state = book.step("reserve", side="compra", volume=2)
+    assert state["previews"][2]["allowed"] and not state["previews"][3]["allowed"]
+    book.step("accept")
+    missing = book.step("lose_ack", volume=2)
+    assert missing["equity"] is None and missing["floating"] is None and not missing["reconciled"]
+    assert all(not row["allowed"] for row in missing["previews"])
+    current = book.step("reconcile")
+    assert current["equity"] == current["balance"] == 9998 and current["floating"] == 0
+    marked = book.step("mark", price=97)
+    assert marked["balance"] == 9998 and marked["equity"] == 9992 and marked["floating"] == -6
+    assert not marked["performance"]["summary"]["n"]
+    assert sim.run(book.path) == marked
+    partial = book.step("exit", price=108, volume=1)
+    assert partial["realized"] == 5 and partial["balance"] == 10005 and partial["floating"] == 8
+    assert partial["exposure"] == 12 and partial["equity"] == 10013
+    assert partial["performance"]["summary"]["n"] == 0
+    final = book.step("exit", price=93, volume=1)
+    assert final["equity"] == final["balance"] == 9997
+    assert final["performance"]["summary"]["net"] == final["realized"] == -3
+    assert final["calendar"]["days"][0]["net"] == -3
+    assert [(p["seq"], p["equity"]) for p in final["equity_curve"]] == [
+        (0, 10000), (4, 9998), (5, 9992), (6, 10013), (7, 9997)]
+    assert final["equity_curve"][-1]["balance"] == 9997
+
+
+def test_one_mark_prices_both_sides_and_rejects_outside_band(book):
+    for side in ("compra", "venda"):
+        book.uid = str(uuid.uuid4())
+        book.step("reserve", side=side, volume=2)
+        book.step("accept")
+        book.step("fill", volume=2)
+    with pytest.raises(sim.SimulationError):
+        book.step("mark", price=111)
+    state = book.step("mark", price=105)
+    assert state["floating"] == 0
+    assert state["balance"] == state["equity"] == 9996
+    assert [i["floating"] for i in state["intents"]] == [10, -10]
+    assert state["exposure"] == 48
+    assert state["previews"][0]["allowed"] and not state["previews"][1]["allowed"]
+
+
+def test_disagreement_between_cash_and_projected_profit_blocks_result(book):
+    import json
+    from contextlib import closing
+
+    book.step("reserve", side="compra", volume=1)
+    book.step("accept")
+    book.step("fill", volume=1)
+    book.step("exit", price=110, volume=1)
+    with closing(sqlite3.connect(book.path.with_suffix(".plus-simulation.sqlite3"))) as db, db:
+        event = json.loads(db.execute("SELECT payload FROM journal WHERE seq=4").fetchone()[0])
+        event["deal"]["profit"] = 15
+        db.execute("UPDATE journal SET payload=? WHERE seq=4", (json.dumps(event),))
+    with pytest.raises(sim.SimulationError, match="Fluxo de caixa"):
+        sim.run(book.path)

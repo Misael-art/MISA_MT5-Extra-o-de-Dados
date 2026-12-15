@@ -1,5 +1,13 @@
 # Plano de trabalho detalhado
 
+**F0 · Patrimônio de SIM.** A prévia por volume calcula a reserva e a
+comissão total estimada pelo mesmo contrato do diário. A última cotação
+ou execução fictícia marca todas as posições de SIM. O saldo inclui os
+negócios confirmados. O patrimônio inclui ainda o flutuante e fica
+indisponível durante incerteza. O fluxo de caixa por unidades compradas
+e vendidas confere o saldo e a curva a cada leitura. O ensaio cobre
+saída parcial, ganho e perda sem presumir equivalência com a corretora.
+
 **F4 · Identidade nos fatos.** A apresentação de contas e revisões
 preserva os dígitos de login e ticket e o servidor inteiro. A decisão
 aceita login decimal canônico da tela. A prova sintética distingue duas
