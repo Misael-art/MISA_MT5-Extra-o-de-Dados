@@ -1776,3 +1776,32 @@ def test_extraction_dialog_update_progress_cancel_and_result_are_coherent(ui, re
     assert ("cancelado(s)" in summary) == bool(result[2])
     assert str(buttons["Atualizar até agora"].cget("state")) == "normal"
     dialog.destroy()
+
+
+def test_inventory_preserves_one_full_row_in_windows_client_area(ui):
+    """Dimensões internas observadas no Windows a 144 dpi, independentes das decorações do desktop."""
+    from tkinter import ttk
+    _set_ui_scaling(ui, 144 / 72)
+    panel = _show_inventory(ui)
+    body = panel.tree_frame.master
+    style = ttk.Style(panel.tree)
+    style.configure(panel.tree.cget("style") or "Treeview", rowheight=54)
+    body.pack_forget()
+    body.place(x=0, y=0, width=892, height=228)
+    ui.root.update_idletasks()
+    item = next(iter(panel.rows))
+    panel.tree.see(item)
+    panel.tree.update_idletasks()
+    x, y, width, height = panel.tree.bbox(item, "Seleção")
+    assert height == 54 and y + height <= panel.tree.winfo_height()
+    assert panel.tree.identify_region(x + width // 2, y + height // 2) == "cell"
+    assert _click(panel.tree, panel._clicked, item, "Seleção") == "break"
+    assert item in panel.checked
+    panel.journey_view.canvas.yview_moveto(1)
+    ui.root.update_idletasks()
+    panel.backtest_button.focus_force()
+    ui.root.update()
+    top = panel.backtest_button.winfo_rooty()
+    assert body.winfo_rooty() <= top
+    assert top + panel.backtest_button.winfo_height() <= body.winfo_rooty() + body.winfo_height()
+    assert ui.root.winfo_containing(panel.backtest_button.winfo_rootx() + 8, top + 8) == panel.backtest_button

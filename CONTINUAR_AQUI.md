@@ -2,10 +2,12 @@
 
 ## Extração · Diagnóstico Windows do PR #486
 
-O job 152138481976 de 306f7a0de16a ainda encontrou uma tabela de 9 px
-e duas seleções sem efeito. App deve conferir o novo recorte rolável em
-1280×800, 1028×729 e 980×630 com jornada longa, seleção e tema antes
-de promover o Extração. Conferir também cada teste pulado no Windows.
+No job 152153592061 de 9ae2008e23af restou uma falha, em 980×630.
+A célula começava em 43 px e terminava em 97 px numa árvore de 45 px.
+App deve repetir test_inventory_preserves_one_full_row_in_windows_client_area
+e os três tamanhos da jornada longa em Windows, Linux com tela e Windows
+físico. Preservar o atalho até o aceite da revisão. Conferir seleção,
+tema, foco do backtest e rolagem em 892×228 de área útil.
 
 A execução Windows de 2ccfbfc confirmou que os dois testes portados
 do PR #439 passaram. Em seguida, a suíte encontrou cinco falhas já

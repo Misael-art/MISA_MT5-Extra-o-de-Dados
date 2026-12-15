@@ -1,13 +1,13 @@
 # Plano de trabalho detalhado
 
-**Extração · Inventário a 144 dpi.** Após as três falhas no Windows de
-306f7a0de16a, resumo e legenda passam à área rolável. O tamanho mínimo da
-barra nativa deixa de determinar a altura desse bloco. O teste mede a
-célula inteira e identifica a região de clique. A coluna Seleção fica junto do
-ativo. A altura da jornada considera o espaço ocupado pelos controles
-e reserva cabeçalho, rolagem e linhas da tabela. Os casos de janela
-compacta, seleção e atenção rodam no CI Windows. A promoção depende
-do aceite dos testes da revisão.
+**Extração · Inventário a 144 dpi.** Em 9ae2008e23af o Windows
+passou nos testes de seleção, atenção e janelas maiores. No caso
+980×630, o espaço de 892×228 ainda era consumido pelas barras fixas
+mesmo com a jornada reduzida a um pixel. Os controles agora compartilham
+a área rolável, quebram em linhas conforme a largura disponível e
+acompanham o foco. O progresso da bateria permanece fixo. Conferir uma
+linha inteira com clique real na região da célula e acesso ao backtest.
+A promoção continua pendente do resultado Windows.
 
 **Extração · Diagnóstico Windows.** A suíte de 2ccfbfc avançou após
 aprovar os testes de Inventário e presets do PR #439. As cinco falhas

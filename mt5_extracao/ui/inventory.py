@@ -58,8 +58,8 @@ class InventoryPanel:
                               "Status da Base: pela data da última barra gravada; não certifica integridade ou cobertura. "
                               "Selecione uma série e use Analisar > Qualidade dos dados.", ui.theme)
 
-        quick = FilterBar(body, padding=6)
-        quick.pack(fill=tk.X, pady=(0, 8))
+        quick = FilterBar(self.journey_view.content, padding=6)
+        quick.pack(fill=tk.X, pady=(0, 8), before=self.summary)
         ttk.Button(quick, text=ui.theme.glyphs("☑ Selecionar Todos"), command=self.check_all).pack(side=tk.LEFT)
         ttk.Button(quick, text=ui.theme.glyphs("☐ Deselecionar Todos"), command=self.uncheck_all).pack(
             side=tk.LEFT, padx=(8, 0))
@@ -74,8 +74,8 @@ class InventoryPanel:
         experts["menu"] = self.expert_menu
         experts.pack(side=tk.RIGHT, padx=(0, 8))
 
-        actions = FilterBar(body, padding=6)
-        actions.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0))
+        actions = FilterBar(self.journey_view.content, padding=6)
+        actions.pack(fill=tk.X, pady=(0, 8), before=self.summary)
         self.backtest_button = ttk.Button(actions, text="Iniciar Backtest", style="Accent.TButton",
                                           command=self.start_backtest)
         self.backtest_button.pack(side=tk.LEFT)
@@ -134,7 +134,15 @@ class InventoryPanel:
         self.tree.bind("<Double-Button-1>", self._double_clicked)
         self.tree.bind("<space>", lambda e: self.toggle_checked(self.tree.selection()))
         self.tree.bind("<<TreeviewSelect>>", self._choose_series)
-        self._fixed_blocks = ((quick, 8), (actions, 10), (self.progress_frame, 10))
+        # As duas barras podem ser maiores que toda a área útil a 144 dpi.
+        # Mantém os controles no início do painel rolável e o progresso fixo.
+        self._fixed_blocks = ((self.progress_frame, 10),)
+        self._bars = (quick, actions)
+        self._columns = {}
+        for bar in self._bars:
+            for child in bar.pack_slaves():
+                child.bind("<FocusIn>", self._reveal_control, add="+")
+            bar.bind("<Configure>", self._fit_journey, add="+")
         body.bind("<Configure>", self._fit_journey, add="+")
         body.bind("<Map>", self._fit_journey, add="+")
         self.journey_view.content.bind("<Configure>", self._fit_journey, add="+")
@@ -142,17 +150,52 @@ class InventoryPanel:
             block.bind("<Configure>", self._fit_journey, add="+")
         self._update_buttons()
 
+    def _reveal_control(self, event):
+        view = self.journey_view
+        canvas = view.canvas
+        top = event.widget.winfo_rooty() - view.content.winfo_rooty()
+        bottom = top + event.widget.winfo_height()
+        visible = max(1, canvas.winfo_height() - 2 * int(canvas.cget("highlightthickness")))
+        offset = canvas.canvasy(0)
+        if top < offset or bottom > offset + visible:
+            canvas.yview_moveto(max(0, top - 2) / max(1, view.content.winfo_height()))
+
+    def _layout_controls(self, bar):
+        width = bar.winfo_width() - 12
+        if width <= 0:
+            return
+        controls = bar.winfo_children()
+        widths = [child.winfo_reqwidth() + 8 for child in controls]
+        # A largura de cada coluna é a maior entre as linhas que a usam.
+        columns = len(controls)
+        while columns > 1 and sum(max(widths[i::columns]) for i in range(columns)) > width:
+            columns -= 1
+        if self._columns.get(bar) == columns:
+            return
+        self._columns[bar] = columns
+        for child in bar.pack_slaves():
+            child.pack_forget()
+        for index, child in enumerate(controls):
+            row, col = divmod(index, columns)
+            child.grid(row=row, column=col, sticky="w", padx=(0, 8), pady=2)
+
     def _fit_journey(self, _event=None):
         view = self.journey_view
         available = view.master.winfo_height()
+        for bar in self._bars:
+            self._layout_controls(bar)
         occupied = JOURNEY_PAD
         occupied += sum(block.winfo_reqheight() + padding for block, padding in self._fixed_blocks
                         if block.winfo_manager())
         row_height = int(ttk.Style(self.tree).lookup(self.tree.cget("style") or "Treeview", "rowheight")
                          or self.ui.theme.font.metrics("linespace"))
         headings = max(row_height, self.tree_frame.winfo_reqheight() - row_height * int(self.tree.cget("height")))
-        # A tabela precisa de cabeçalho, rolagem horizontal e pelo menos duas linhas.
-        limit = max(1, min(available // 3, available - occupied - headings - 2 * row_height))
+        # Preserva duas linhas se também couber um controle da jornada.
+        # Em janela compacta conserva pelo menos uma linha inteira clicável.
+        usable = available - occupied - headings
+        rows = 2 if usable >= 3 * row_height else 1
+        controls = sum(bar.winfo_reqheight() + 8 for bar in self._bars)
+        limit = max(1, min(controls + available // 3, usable - rows * row_height))
         height = min(view.content.winfo_reqheight() + 2 * int(view.canvas.cget("highlightthickness")), limit)
         if view.winfo_pixels(view.cget("height")) != height:
             view.configure(height=height)
