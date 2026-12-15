@@ -2355,6 +2355,12 @@ def test_chart_stop_limit_resumes_and_cancels_only_own_pending(chrome_plus):
     page.restart_api()
     _open_order_chart(page)
     page.text("Limite · 99")
+    _chart_input(page, "Novo volume da pendente", 2)
+    page.click("Conferir volume")
+    page.text("volume 1 → 2")
+    page.click("Confirmar")
+    page.text("Novo volume · 2")
+    assert simulation.run(ctx.config_path)["intents"][0]["triggered"]
     page.click("Cancelar ordem SIM")
     page.click("Confirmar")
     page.text("reservado 0 · exposição 0")
@@ -2430,7 +2436,13 @@ def test_chart_ladder_and_keyboard_place_then_refuse_crossing(chrome_plus):
     page.click("Confirmar")
     page.text("Pendente · 103")
     snapshot = simulation.run(ctx.config_path)
-    page.js("""document.querySelector('[aria-label="Pendente · 103"]').focus()""")
+    page.call("Page.bringToFront")
+    wait_for("foco no nível da pendente", lambda: page.js("""(() => {
+        const button = document.querySelector('button[aria-label="Pendente · 103"]');
+        if (!button || button.disabled || button.closest("[inert]")) return false;
+        button.focus();
+        return document.activeElement === button;
+    })()"""))
     for event in ("keyDown", "keyUp"):
         page.call("Input.dispatchKeyEvent", type=event, code="Enter", key="Enter", windowsVirtualKeyCode=13)
     _chart_input(page, "Novo preço do nível", 99)

@@ -26,7 +26,7 @@ POLICIES = {
 }
 FIELDS = {"chart.place": {"kind", "side", "level", "limit_price", "volume", "stop", "target",
                            "account_mode", "validity", "method", "parameter"},
-          "chart.move": {"field", "price"}, "chart.close": {"volume"}}
+          "chart.move": {"field", "price"}, "chart.resize": {"volume"}, "chart.close": {"volume"}}
 
 
 def catalog():
@@ -214,13 +214,17 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
         if action == "chart.close":
             _check(0 < data["volume"] <= item["open"], "Confira o saldo aberto.")
             return sim._closed(item, sim._deal(item, data["volume"], now, seq, len(deals) + 1, mark))
-        if action == "chart.move":
-            field, price = data["field"], data["price"]
+        if action in ("chart.move", "chart.resize"):
+            field, price = data.get("field"), data.get("price")
             _check(item["pending"] or item["open"], "Ordem encerrada.")
             if item["pending"]:
                 _check(not halted, "Alteração de pendência bloqueada.")
                 _check(item["expires_at"] is None or now < item["expires_at"], "Prazo encerrado. Atualize a cotação.")
-            if field in ("stop", "target"):
+            if action == "chart.resize":
+                _check(item["pending"] and not item["filled"] and item["pending"] != data["volume"],
+                       "Escolha um novo volume para a entrada ainda sem execução.")
+                item["pending"] = data["volume"]
+            elif field in ("stop", "target"):
                 _check(not item.get("protection", {}).get("legs"), "Edite o plano de saídas da posição.")
                 _check(not (field == "target" and item["chart"]["method"] == "alvo_r"), "Alvo definido em R.")
                 old = item.get("protection", {}).get(field)
@@ -233,12 +237,12 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
                        ((field == "level" and not item["triggered"]) or
                         (field == "limit_price" and item["chart"]["kind"] == "stop_limit")), "Nível não editável.")
                 item["chart"] = {**item["chart"], field: price}
-                if item.get("protection", {}).get("legs"):
-                    plan = item["protection"]
-                    rows = [{k: leg[k] for k in ("price", "percent", "stop") if k in leg} for leg in plan["legs"]]
-                    if "stop" in rows[0]:
-                        item["protection"] = {}
-                    _attach_plan(item, rows)
+            if item.get("protection", {}).get("legs"):
+                plan = item["protection"]
+                rows = [{k: leg[k] for k in ("price", "percent", "stop") if k in leg} for leg in plan["legs"]]
+                if "stop" in rows[0]:
+                    item["protection"] = {}
+                _attach_plan(item, rows)
             if item["chart"]["method"] == "alvo_r":
                 _policy(item, events)
         elif action == "chart.expire":
@@ -270,14 +274,14 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
             raise sim.SimulationError("Transição de gráfico inválida.")
     _validate_order(item, mark)
     sim._admit_volume(items, deals, scope, now, sim._daily_loss(deals, now // sim.DAY_MS), rules, limits)
-    return ("ALTERADA_SIM" if action == "chart.move" else item["state"]), item, None
+    return ("ALTERADA_SIM" if action in ("chart.move", "chart.resize") else item["state"]), item, None
 
 
 def preview(path, data):
     """Submete apenas à transição em memória. A confirmação repete as travas na transação."""
     sim._validate(data)
     action = data["action"]
-    _check(action in ("chart.place", "chart.move", "chart.close"), "Prévia exclusiva do gráfico de SIM.")
+    _check(action in ("chart.place", "chart.move", "chart.resize", "chart.close"), "Prévia exclusiva do gráfico de SIM.")
     state = sim.run(path)
     _check(data["expected_seq"] == state["seq"] and state["reconciled"], "Atualize a revisão de SIM.")
     events = state["events"]
@@ -303,12 +307,15 @@ def preview(path, data):
     capital = profile.get("capital")
     if levels.get("legs"):
         net = dict(stop=levels["estimate"]["at_stops"], target=levels["estimate"]["at_targets"])
+    cap = sim._limits(events).get(data["scope"], sim.LIMIT)
+    free = sim._wallet_balance(items, deals, now // sim.DAY_MS, data["scope"], cap)
+    account_free = sim.LIMIT - reserved - exposure - sim._daily_loss(deals, now // sim.DAY_MS)
     return dict(price=ref, stop=levels.get("stop"), target=levels.get("target"), net=net,
                 legs=levels.get("legs", []), manifest=item["chart"].get("manifest"),
                 stop_distance=abs(levels["stop"] - ref) if levels.get("stop") is not None else None,
                 risk_pct=volume * item["risk_unit"] * 100 / capital if capital else None,
                 risk=volume * item["risk_unit"], costs=2 * sim.COMMISSION * volume,
-                available=sim.LIMIT - reserved - exposure - sim._daily_loss(deals, now // sim.DAY_MS))
+                available=min(account_free, free))
 
 
 def _moving_stop(item, bars, price):

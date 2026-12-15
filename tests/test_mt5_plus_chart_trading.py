@@ -214,3 +214,90 @@ def test_chart_leg_volume_failures_and_gap_through_stop(tmp_path):
     result = tick(path, 93)
     assert result["exposure"] == result["reserved"] == 0
     assert result["realized"] == -4 and [d["price"] for d in result["deals"]] == [93, 93]
+
+
+def test_chart_resize_revalidates_budget_legs_and_expected_revision(tmp_path):
+    from mt5_extracao.api import chart_orders
+    path = tmp_path / "sim.ini"
+    targets = [dict(price=103, percent=50), dict(price=105, percent=50)]
+    order = place(path, "limit", price=98, stop=95, targets=targets, volume=2)
+    sim.run(path, command(path, "wallet_limit", limit=40))
+    with pytest.raises(sim.SimulationError, match="simulação mudou"):
+        sim.run(path, order)
+    order = place(path, "limit", price=98, stop=95, targets=targets, volume=2)
+    state = sim.run(path, order)
+    uid = order["intent_id"]
+    amend = command(path, "chart.resize", intent_id=uid, volume=4)
+    review = chart_orders.preview(path, amend)
+    assert review["risk"] == 40 and [leg["volume"] for leg in review["legs"]] == [2, 2]
+    for qty in (True, 0, 1, 2, 5):
+        with pytest.raises(sim.SimulationError):
+            sim.run(path, dict(amend, volume=qty))
+    assert sim.run(path) == state
+    result = sim.run(path, amend)
+    assert result["reserved"] == 40 and sim.run(path, amend) == result
+    assert sim.run(path, cut=(state["seq"], state["digest"], state["risk_day"])) == state
+    assert tick(path, 98)["exposure"] == 40
+    with pytest.raises(sim.SimulationError):
+        sim.run(path, command(path, "chart.resize", intent_id=uid, volume=3))
+    assert tick(path, 103)["intents"][0]["open"] == 2
+    assert tick(path, 105)["performance"]["summary"]["net"] == 16
+
+
+def test_triggered_limit_resize_keeps_trigger_and_expiry(tmp_path):
+    path = tmp_path / "sim.ini"
+    order = place(path, "stop_limit", price=104, limit_price=101, validity="hour")
+    sim.run(path, order)
+    armed = tick(path, 104)
+    amend = command(path, "chart.resize", intent_id=order["intent_id"], volume=3)
+    candidate = sim.run(path, amend)["intents"][0]
+    assert candidate["triggered"] and candidate["expires_at"] == armed["intents"][0]["expires_at"]
+    assert tick(path, 101)["deals"][0]["volume"] == 3
+
+
+def test_chart_competing_orders_only_one_reservation_survives(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    path = tmp_path / "sim.ini"
+    sim.run(path, command(path, "chart.quote", price=100))
+    orders = [place(path, "stop", price=101, volume=2, scope=scope) for scope in sim.PORTFOLIOS]
+    barrier = Barrier(2)
+
+    def execute(order):
+        barrier.wait()
+        try:
+            sim.run(path, order)
+            return order
+        except sim.SimulationError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as threads:
+        winners = [item for item in threads.map(execute, orders) if item]
+    assert len(winners) == 1
+    record = sim.run(path, winners[0])
+    assert record["reserved"] == 44 and len(record["intents"]) == 1
+    assert len(tick(path, 105)["deals"]) == 1
+    assert len(sim.run(path, winners[0])["deals"]) == 1
+
+
+def test_chart_gap_rollback_includes_quote_and_children(tmp_path, monkeypatch):
+    path = tmp_path / "sim.ini"
+    order = place(path, "limit", price=98, stop=96)
+    original = sim.run(path, order)
+    quote = command(path, "chart.quote", price=94)
+    append = sim._append
+
+    def interrupt(*args, **kwargs):
+        append(*args, **kwargs)
+        if kwargs.get("trigger") == "stop":
+            raise RuntimeError("interrupção sintética")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sim, "_append", interrupt)
+        with pytest.raises(RuntimeError, match="interrupção sintética"):
+            sim.run(path, quote)
+    assert sim.run(path) == original
+    receipt = sim.run(path, quote)
+    assert receipt["realized"] == -2 and receipt["exposure"] == receipt["reserved"] == 0
+    assert sim.run(path, quote) == receipt

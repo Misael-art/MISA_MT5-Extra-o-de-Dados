@@ -102,7 +102,7 @@ function allocations(data) {
 }
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
 const actions = { "chart.place": "Ordem no gráfico", "chart.move": "Alteração no gráfico", "chart.quote": "Cotação de SIM",
-  "chart.close": "Saída pelo gráfico", plan_stops: "Saídas com stops individuais", plan_exits: "Plano de saídas", block_delivery: "Bloqueio da entrega", wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
+  "chart.close": "Saída pelo gráfico", "chart.resize": "Volume da pendente", plan_stops: "Saídas com stops individuais", plan_exits: "Plano de saídas", block_delivery: "Bloqueio da entrega", wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
   mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_exit_ack: "Saída sem confirmação", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
@@ -341,6 +341,7 @@ function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
       e.command.action === "chart.place" ? `Gráfico · ${e.command.kind} · ${e.command.account_mode} · ${e.command.method} · ${e.command.level}` :
+      e.command.action === "chart.resize" ? `Novo volume · ${e.command.volume}` :
       e.command.action === "chart.move" ? `Alteração · ${e.command.field} → ${e.command.price}` :
       e.command.action.startsWith("chart.") && e.trigger ? `${stateLabel[e.state] ?? e.state} · ${e.trigger}` :
       e.trigger ? `Saída por ${e.trigger}` :
@@ -359,11 +360,13 @@ function trace(data, ids) {
       e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
     col("Stop / alvo", e => {
       if (e.command.action === "manage_leg") return rulesLabel(e.command);
-      if (["plan_stops", "plan_exits", "apply_exit_preset"].includes(e.command.action)) {
+      if (["plan_stops", "plan_exits", "apply_exit_preset"].includes(e.command.action) ||
+          (e.command.action.startsWith("chart.") && e.intent?.protection?.legs)) {
         return h("div", {}, e.intent.protection.legs[0].stop == null && h("strong", {}, `Stop ${e.intent.protection.stop}`),
           e.intent.protection.legs.map(leg => h("div", {}, describeLeg(leg))));
       }
-      return e.command.stop != null ? `${e.command.stop} / ${e.command.target}` : null;
+      const levels = e.intent?.chart ? e.intent.protection : e.command;
+      return levels?.stop != null || levels?.target != null ? `${levels.stop ?? "—"} / ${levels.target ?? "—"}` : null;
     }),
     col("Escopo", eventScope), col("Magic", e => e.deal?.magic ?? e.intent?.magic ?? e.deployment?.magic ?? e.command.magic),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
@@ -1170,7 +1173,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
         i.open > 0 && h("p", {}, i.protection?.legs?.[0]?.stop != null
           ? `Stops individuais · volume protegido ${i.open}`
           : i.protection
-            ? `Stop ${i.protection.stop ?? "—"} · alvo ${i.protection.target ?? "—"} · volume ${i.open}`
+            ? `Stop ${i.protection.stop ?? "—"} · alvo ${i.protection.target ?? "—"} · ${i.protection.stop == null ? "volume sem stop" : "volume protegido"} ${i.open}`
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
         i.open > 0 && i.protection?.preset && h("p", {}, `Preset aplicado · ${i.protection.preset.name} v${i.protection.preset.revision} · plano ${i.protection.preset.source_seq}`),
         !uncertain && i.open > 0 && i.protection?.legs && planChart(`Níveis da posição ${i.position_id}`, data, i, i.protection),

@@ -40,7 +40,7 @@ FIELDS = {
     "reconcile": set(), "exit": {"volume", "price"}, "halt": set(), "resume": set(),
 }
 # Conferir a conta inteira dentro da mesma transação que alteraria o risco.
-ENTRY_ACTIONS = {"chart.place", "reserve", "amend", "accept", "fill", "lose_ack",
+ENTRY_ACTIONS = {"chart.place", "chart.resize", "reserve", "amend", "accept", "fill", "lose_ack",
                  "robot.reserve", "robot.start_reserved", "robot.start", "robot.resume"}
 PENDING = {"PENDENTE_SIM", "LIMITE_ATIVO", "GRAVADA", "ACEITA", "PARCIAL"}
 GROUP = {"cancel_scope", "exit_scope"}

@@ -131,7 +131,7 @@ function draw(body, data, wallet, own, act, state, locked) {
         if (stale()) return changed();
         message += action === "chart.close"
           ? ` Comissão de saída ${fmt.num(review.commission)} · líquido do volume ${fmt.signed(review.net)}.`
-          : ` Referência ${review.price} · stop ${review.stop ?? "—"} (líquido ${fmt.signed(review.net.stop)}) · alvo ${review.target ?? "—"} (líquido ${fmt.signed(review.net.target)}). Risco reservado para a ordem ${fmt.num(review.risk)} · custos de ida e volta ${fmt.num(review.costs)} · saldo de risco da conta ${fmt.num(review.available)}. Estimativa sem saltos de preço.`;
+          : ` Referência ${review.price} · stop ${review.stop ?? "—"} (líquido ${fmt.signed(review.net.stop)}) · alvo ${review.target ?? "—"} (líquido ${fmt.signed(review.net.target)}). Risco reservado para a ordem ${fmt.num(review.risk)} · custos de ida e volta ${fmt.num(review.costs)} · saldo de risco disponível ${fmt.num(review.available)}. Estimativa sem saltos de preço.`;
         if (review.manifest) {
           message += ` Plano ${review.manifest} · distância do stop ${review.stop_distance ?? "—"} · ` +
             (review.risk_pct == null ? "carteira sem capital definido." : `${fmt.num(review.risk_pct)}% da carteira.`);
@@ -172,6 +172,7 @@ function draw(body, data, wallet, own, act, state, locked) {
       clear(adjust, h("label", {}, label + " → ", input), h("button", { onclick: () => {
         if (input.reportValidity() && input.value !== "") move(item, field, input.valueAsNumber);
       } }, "Conferir alteração"));
+      input.onkeydown = e => { if (e.key === "Escape") { clear(adjust); control.focus(); } };
       input.focus();
     }
     let drag;
@@ -193,6 +194,11 @@ function draw(body, data, wallet, own, act, state, locked) {
       else edit();
     };
     control.onlostpointercapture = () => { drag = null; ghost.hidden = true; };
+    control.onkeydown = e => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      if (!e.repeat) edit();
+    };
     control.onclick = e => { if (!e.detail) edit(); };
   }
   line("SIM", mark, "current");
@@ -220,6 +226,19 @@ function draw(body, data, wallet, own, act, state, locked) {
       }
     } else if (plan?.target != null) line("Alvo", plan.target, "profit", i, c.method === "alvo_r" ? null : "target");
     controls.append(choose, h("span", {}, `${catalog.modes[c.account_mode]} · ${i.state} · ${catalog.policies[c.method][0]}`));
+    if (i.pending) {
+      const volumeEdit = number("Novo volume da pendente", i.pending, 1, 5);
+      const resize = h("button", { disabled: true, onclick: () => {
+        if (volumeEdit.value && volumeEdit.reportValidity()) {
+          confirm(`Ordem ${i.order} · ${i.side} · volume ${i.pending} → ${volumeEdit.value}. Prazo e disparo preservados.`,
+            "chart.resize", i.intent_id, { volume: volumeEdit.valueAsNumber });
+        }
+      } }, "Conferir volume");
+      volumeEdit.oninput = volumeEdit.onchange = () => {
+        resize.disabled = locked || !volumeEdit.value || volumeEdit.valueAsNumber === i.pending;
+      };
+      controls.append(h("label", {}, "Volume pendente ", volumeEdit), resize);
+    }
     if (i.pending) controls.append(h("button", { disabled: !data.reconciled, onclick: () =>
       confirm(`Cancelar ordem ${i.order} · volume ${i.pending} · intenção ${i.intent_id}.`, "cancel", i.intent_id, {}) },
     "Cancelar ordem SIM"));
@@ -345,7 +364,7 @@ function draw(body, data, wallet, own, act, state, locked) {
   clear(body, net && h("p", {}, `${catalog.modes[net.account_mode]} · posição da conta · ${net.side} ${net.volume} · preço médio ${fmt.num(net.average)} · pernas ${net.positions.join(", ")}`),
     h("div", { class: "order-layout" }, h("div", {},
     h("div", { class: "toolbar" }, h("strong", {}, `SIM · ${mark} · carteira ${wallet}`), quoteBar),
-    h("div", { class: "hint" }, "Shift + clique cria uma pendente. Arraste a posição para definir stop ou alvo. Clique no nível para editar pelo teclado."),
+    h("div", { class: "hint" }, "Cada tick pode executar entradas e saídas nas duas carteiras SIM. Shift + clique prepara uma pendente. Arraste a posição para definir stop ou alvo. Clique no nível para editar pelo teclado."),
     plot, controls, adjust, hint, ladder), form),
     h("details", {}, h("summary", {}, "Regras do ensaio e métodos do Pilar"),
       h("p", {}, "Últimos 100 eventos de preço. Cada cotação manual forma uma barra de um tick. Preço único, sem spread. A próxima abertura é a próxima cotação. Ordens vencem na primeira cotação a partir do prazo. Um salto executa ao preço observado. A stop-limit aguarda o retorno após o disparo."),
