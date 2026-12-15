@@ -37,6 +37,27 @@ export function renderCompose(container, inventoryRequest) {
 
   let robots = [], items = [], opened = null, shown = null, compareA = null, compareB = null, alive = true;
 
+  let selection = 0, detailRead = 0, comparison = 0, evidenceRead = 0;
+
+  function clearDetail() {
+    ++detailRead;
+    shown = null;
+    clear(detailBox);
+    updatePackageLink();
+  }
+
+  function invalidate() {
+    ++selection;
+    ++comparison;
+    opened = compareA = compareB = null;
+    items = [];
+    importButton.disabled = true;
+    clear(listBox);
+    clear(compareBox);
+    clearDetail();
+    clear(status);
+  }
+
   function robotRow() { return robots.find((r) => r.key === robotSel.value) || null; }
   function renderEligibility() {
     const r = robotRow();
@@ -50,15 +71,19 @@ export function renderCompose(container, inventoryRequest) {
     const r = robotRow();
     const [symbol, timeframe] = (seriesSel.value || "|").split("|");
     if (!r || !symbol) { status.textContent = "Escolha Expert e Ativo / TF."; return; }
+    invalidate();
+    const ticket = selection;
     status.textContent = "Abrindo presets (cria o Default deste contexto se ainda não existir)…";
     try {
       const data = await api("/api/presets/open", { method: "POST", body: { robot: r.key, symbol, timeframe } });
-      if (!alive) return;
+      if (!alive || ticket !== selection) return;
+      if (data.robot !== r.key || data.symbol !== symbol || data.timeframe !== timeframe)
+        throw new Error("A resposta não corresponde à seleção. Confira a série e o Expert.");
       opened = data; items = data.items; compareA = compareB = null; clear(compareBox); importButton.disabled = false;
       renderList();
       status.textContent = `${items.length} preset(s) de ${r.name} em ${symbol} ${timeframe}. Selecionado no MT5 Extração: ${(items.find((i) => i.preset_id === data.selected) || items[0]).label}.`;
       showDetail(items.find((i) => i.preset_id === data.selected) || items[0]);
-    } catch (error) { status.textContent = `Presets indisponíveis: ${error.message}`; }
+    } catch (error) { if (alive && ticket === selection) status.textContent = `Presets indisponíveis: ${error.message}`; }
   }
 
   function renderList() {
@@ -76,8 +101,13 @@ export function renderCompose(container, inventoryRequest) {
 
   async function showDetail(item) {
     if (!opened) return;
+    clearDetail();
+    const ticket = detailRead;
     try {
       const d = await api(`/api/presets/${encodeURIComponent(item.preset_id)}?${new URLSearchParams({ robot: opened.robot, revision: String(item.revision) })}`);
+      if (!alive || ticket !== detailRead) return;
+      if (d.preset_id !== item.preset_id || d.revision !== item.revision)
+        throw new Error("A revisão recebida diverge da solicitada.");
       shown = d;
       const comp = d.composition;
       const section = (name, value) => [h("dt", {}, name), h("dd", { class: "mono" }, typeof value === "string" ? value : JSON.stringify(value))];
@@ -91,11 +121,16 @@ export function renderCompose(container, inventoryRequest) {
         h("details", {}, h("summary", {}, "Parâmetros nativos do .set"), h("pre", { class: "mono" }, d.set_text)),
         actions(d), editor(d));
       updatePackageLink(); clear(evidenceBox);
-    } catch (error) { clear(detailBox, h("p", { class: "muted" }, `Detalhe indisponível: ${error.message}`)); }
+    } catch (error) { if (alive && ticket === detailRead) clear(detailBox, h("p", { class: "muted" }, `Detalhe indisponível: ${error.message}`)); }
   }
 
   function reloadFrom(data, note) {
-    opened = data; items = data.items; renderList();
+    invalidate();
+    if (data.robot !== robotSel.value || `${data.symbol}|${data.timeframe}` !== seriesSel.value) {
+      status.textContent = `Gravado em ${data.symbol} ${data.timeframe}. Abra os presets desse contexto para conferir.`;
+      return;
+    }
+    opened = data; items = data.items; importButton.disabled = false; renderList();
     status.textContent = note;
     showDetail(items.find((i) => i.preset_id === data.item.preset_id && i.revision === data.item.revision) || data.item);
   }
@@ -113,7 +148,12 @@ export function renderCompose(container, inventoryRequest) {
       if (mine === asked) preview.textContent = text;
     }
     async function run(path, body, done) {
-      try { reloadFrom(await api(path, { method: "POST", body: { robot: opened.robot, ...body } }), done); }
+      const ticket = detailRead;
+      if (shown !== d) return;
+      try {
+        const data = await api(path, { method: "POST", body: { robot: opened.robot, ...body } });
+        if (alive && ticket === detailRead) reloadFrom(data, done);
+      }
       catch (error) { note.textContent = error.message; }
     }
     name.addEventListener("input", previewName); previewName();
@@ -137,6 +177,7 @@ export function renderCompose(container, inventoryRequest) {
     function build() {
       const data = copy(comp);
       for (const [key, original, input] of params) {
+        if (!input.value.trim()) throw new Error(`Preencha o parâmetro ${key}.`);
         const value = Number(String(input.value).replace(",", "."));
         if (!Number.isFinite(value)) throw new Error(`Parâmetro ${key}: número inválido.`);
         if (String(value) !== String(original)) data.strategy.params[key] = value;
@@ -153,38 +194,62 @@ export function renderCompose(container, inventoryRequest) {
       }
       return data;
     }
+    let edit = 0, checking = 0;
+    function changed() {
+      ++edit;
+      clear(changesBox);
+      clear(note);
+    }
     async function check() {
+      const request = ++checking, stamp = edit;
+      if (shown !== d) return null;
       try {
         const r = await api("/api/presets/check", { method: "POST", body: { robot: opened.robot, preset_id: d.preset_id, revision: d.revision, composition: build() } });
+        if (!alive || shown !== d || request !== checking) return null;
+        if (stamp !== edit) {
+          note.textContent = "Valores alterados durante a conferência. Confira novamente antes de salvar.";
+          return null;
+        }
         clear(changesBox, r.changes.length ? table([{ label: "Campo", value: (c) => c.path }, { label: "Antes", value: (c) => JSON.stringify(c.before) }, { label: "Depois", value: (c) => JSON.stringify(c.after) }], r.changes) : null);
         note.textContent = r.same_configuration ? "Mesma configuração: nada a salvar." : `${r.changes.length} alteração(ões) aceitas pelo adaptador nativo · configuração ${r.config_hash.slice(0, 12)}. Salve a revisão para exportar.`;
         return r;
-      } catch (error) { clear(changesBox); note.textContent = `Edição recusada: ${error.message}`; return null; }
+      } catch (error) {
+        if (alive && shown === d && request === checking && stamp === edit) {
+          clear(changesBox);
+          note.textContent = `Edição recusada. ${error.message}`;
+        }
+        return null;
+      }
     }
     async function save() {
       const r = await check();
-      if (!r || r.same_configuration) return;
+      if (!r || r.same_configuration || !alive || shown !== d || !panel.isConnected) return;
+      panel.inert = true;
       try {
         const saved = await api(`/api/presets/${encodeURIComponent(d.preset_id)}/revision`, { method: "POST", body: { robot: opened.robot, composition: r.composition, expected_revision: d.revision } });
-        reloadFrom(saved, `Revisão v${saved.item.revision} de ${saved.item.label} salva e selecionada.`);
+        if (alive && shown === d) reloadFrom(saved, `Revisão v${saved.item.revision} de ${saved.item.label} salva e selecionada.`);
       } catch (error) { note.textContent = `Revisão recusada: ${error.message}`; }
+      finally { panel.inert = false; }
     }
-    return h("details", { open: editable }, h("summary", {}, editable ? "Editar este Manual" : (d.category === "Default" ? "Parâmetros (Default preservado · use Salvar como Manual para editar)" : "Parâmetros (revisão de outra fonte · só consulta)")),
+    const panel = h("details", { open: editable, oninput: changed, onchange: changed }, h("summary", {}, editable ? "Editar este Manual" : (d.category === "Default" ? "Parâmetros (Default preservado · use Salvar como Manual para editar)" : "Parâmetros (revisão de outra fonte · só consulta)")),
       h("div", { class: "toolbar" }, h("strong", {}, "Estratégia"), params.map(([key, , input]) => h("label", { class: "chip" }, key, input))),
       h("div", { class: "toolbar" }, h("strong", {}, "Lotes"), h("label", { class: "chip" }, "Modo", sizingMode), h("label", { class: "chip" }, "Risco %", risk), h("label", { class: "chip" }, "Volume", volume)),
       groups.map(([, label, area]) => h("label", { class: "block" }, h("span", { class: "hint" }, label), area)),
       editable ? h("div", { class: "toolbar" }, h("button", { onclick: check }, "Conferir alterações"), h("button", { class: "primary", onclick: save }, "Salvar revisão")) : null,
       note, changesBox);
+    return panel;
   }
 
   async function consult() {
     if (!shown || !opened) return;
+    const ticket = ++evidenceRead;
     const params = { robot: opened.robot, revision: String(shown.revision) };
     if (start.value) params.start = start.value;
     if (end.value) params.end = end.value;
     if (deposit.value) params.deposit = deposit.value;
     try {
       const r = await api(`/api/presets/${encodeURIComponent(shown.preset_id)}/evidence?${new URLSearchParams(params)}`);
+      if (!alive || ticket !== evidenceRead) return;
       if (!r.found) { clear(evidenceBox, h("p", { class: "hint muted" }, `${r.message} (${r.basis})`)); return; }
       const p = r.proof;
       const text = p.functional_cycle ? "Replay nativo conferido com o backtest" : p.status === "contract_only" ? "Somente contratos: nenhum negócio; aceite pendente"
@@ -194,36 +259,44 @@ export function renderCompose(container, inventoryRequest) {
         table([{ label: "Entrada", value: (x) => x.entry_time }, { label: "Saída", value: (x) => x.exit_time }, { label: "Lado", value: (x) => (x.direction > 0 ? "Compra" : "Venda") },
           { label: "Volume", num: true, value: (x) => x.volume }, { label: "Resultado", num: true, value: (x) => x.pnl }], p.ledger || [], { maxHeight: "260px" }),
         h("details", {}, h("summary", {}, "Prova e métricas completas"), h("pre", { class: "mono" }, JSON.stringify({ proof: p, metrics: r.metrics }, null, 1))));
-    } catch (error) { clear(evidenceBox, h("p", { class: "notice" }, `Consulta recusada: ${error.message}`)); }
+    } catch (error) { if (alive && ticket === evidenceRead) clear(evidenceBox, h("p", { class: "notice" }, `Consulta recusada: ${error.message}`)); }
   }
 
   importInput.addEventListener("change", async () => {
     const file = importInput.files && importInput.files[0];
     if (!file || !opened) return;
+    const context = opened, ticket = detailRead;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!alive || opened !== context || ticket !== detailRead) return;
       let binary = ""; for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       const data = await api("/api/presets/import", { method: "POST", body: { robot: opened.robot, package: btoa(binary) } });
-      reloadFrom(data, `Manual ${data.item.label} v${data.item.revision} importado e selecionado.`);
-    } catch (error) { status.textContent = `Importação recusada: ${error.message}`; }
-    importInput.value = "";
+      if (alive && ticket === detailRead) reloadFrom(data, `Manual ${data.item.label} v${data.item.revision} importado e selecionado.`);
+    } catch (error) { if (alive && ticket === detailRead) status.textContent = `Importação recusada. ${error.message}`; }
+    finally { importInput.value = ""; }
   });
 
   async function runCompare() {
+    const ticket = ++comparison;
+    clear(compareBox);
     if (!opened || !compareA || !compareB) { clear(compareBox, compareA ? h("p", { class: "hint muted" }, `A = ${compareA.label} v${compareA.revision}; escolha B.`) : null); return; }
     try {
       const params = new URLSearchParams({ robot: opened.robot, a: compareA.preset_id, ra: String(compareA.revision), b: compareB.preset_id, rb: String(compareB.revision) });
       const c = await api(`/api/presets/compare?${params}`);
+      if (!alive || ticket !== comparison) return;
       clear(compareBox, h("h3", { class: "section" }, `Comparação antes de aplicar · A ${c.left.label} v${c.left.revision} × B ${c.right.label} v${c.right.revision}`),
         h("p", { class: "hint muted" }, c.same_configuration ? "Mesma configuração (hash igual)." : `${c.differences.length} diferença(s); "ausente" não é zero.`),
         c.differences.length ? table([
           { label: "Seção", value: (r) => r.section }, { label: "Campo", value: (r) => r.path },
           { label: "A", value: (r) => JSON.stringify(r.left) }, { label: "B", value: (r) => JSON.stringify(r.right) },
         ], c.differences) : null);
-    } catch (error) { clear(compareBox, h("p", { class: "muted" }, `Comparação indisponível: ${error.message}`)); }
+    } catch (error) { if (alive && ticket === comparison) clear(compareBox, h("p", { class: "muted" }, `Comparação indisponível: ${error.message}`)); }
   }
 
   function updatePackageLink() {
+    ++evidenceRead;
+    clear(evidenceBox);
+    packageLink.removeAttribute("href");
     packageLink.hidden = !shown; evidenceButton.hidden = !shown;
     if (!shown || !opened) return;
     const params = { robot: opened.robot, revision: String(shown.revision) };
@@ -232,7 +305,8 @@ export function renderCompose(container, inventoryRequest) {
     if (deposit.value) params.deposit = deposit.value;
     packageLink.href = `/api/presets/${encodeURIComponent(shown.preset_id)}/package.zip?${new URLSearchParams(params)}`;
   }
-  [start, end, deposit].forEach((el) => el.addEventListener("change", updatePackageLink));
+  [start, end, deposit].forEach(el => el.addEventListener("input", updatePackageLink));
+  [robotSel, seriesSel].forEach(el => el.addEventListener("change", invalidate));
   robotSel.addEventListener("change", renderEligibility);
 
   Promise.all([api("/api/presets/robots"), inventoryRequest]).then(([cat, inv]) => {
