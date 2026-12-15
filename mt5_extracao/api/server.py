@@ -1859,17 +1859,44 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def robot_files(key: str):
         return _preset_call(robots_mod.files, key)
 
-    @app.post("/api/robots/{key}/backtest")
-    async def robot_backtest(key: str, request: Request):
-        body = await _body(request) or {}
-        result = await run_in_threadpool(ctx.backtest_monitor.single, "Robô", key, body,
-                                         _preset_call, robots_mod.backtest, key, body)
+    from . import individual
+    individuals = individual.Individuals()
+
+    def run_one(kind, key, body, ident=None, restart=None):
+        robot = kind == "robot"
+        args = (robots_mod.backtest, key, body) if robot else (backtests_mod.strategy_backtest, body)
+        result = ctx.backtest_monitor.single("Robô" if robot else "Estratégia", key, body,
+                                             _preset_call, *args, ident=ident, restart=restart)
         if isinstance(result, dict):
-            with ctx._cache_lock:
-                ctx._cache.pop("robots", None)
-            run = result["run"]
-            ctx.events.add("robos", f"Backtest {key} em {run['symbol']} {run['timeframe']}: {run['metrics']['trades']} operações.")
+            if robot:
+                with ctx._cache_lock:
+                    ctx._cache.pop("robots", None)
+            run = result["run"] if robot else result
+            ctx.events.add("robos" if robot else "backtest",
+                           f"Backtest {key or run['strategy']} em {run['symbol']} {run['timeframe']}: "
+                           f"{run['metrics']['trades']} operações.")
+        elif restart:
+            ctx.events.add("backtest", "Retomada recusada. Confira plano, recursos e revisão.", "WARNING")
         return result
+
+    def restart_one(kind, saved, bid, modes):
+        key = saved["key"] if kind == "robot" else None
+        return individuals.submit(kind, lambda ident: run_one(kind, key, saved["body"], ident, (saved, modes)),
+                                  ident=bid)
+
+    async def individual_request(kind, key, request, background):
+        body = await _body(request) or {}
+        if not background:
+            return await run_in_threadpool(run_one, kind, key, body)
+        try:
+            return JSONResponse(individuals.submit(kind, lambda ident: run_one(kind, key, body, ident)),
+                                status_code=202)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=409)
+
+    @app.post("/api/robots/{key}/backtest")
+    async def robot_backtest(key: str, request: Request, background: bool = False):
+        return await individual_request("robot", key, request, background)
 
     # --- Dossiê: fotografia do Dashboard Contínuo (mt5x dashboard, modo ativo ou robô) e o documento HTML ----------
     from . import dossier_view as dossier_mod
@@ -1921,6 +1948,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return JSONResponse({"error": "Controle inválido."}, status_code=400)
         if action == {"action": "recover"}:
             handlers = {
+                "strategy": lambda body, bid, modes: restart_one("strategy", body, bid, modes),
+                "robot": lambda body, bid, modes: restart_one("robot", body, bid, modes),
                 "batch": lambda body, bid, modes: backtest_batches.submit(ctx, body, recovery_id=bid, controls=modes),
                 "base": lambda body, bid, modes: base_batteries.submit(ctx, body, _forget_base_extras,
                                                                      recovery_id=bid, controls=modes),
@@ -1947,13 +1976,24 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return _preset_call(backtests_mod.options)
 
     @app.post("/api/backtests/strategy")
-    async def backtest_strategy(request: Request):
-        body = await _body(request)
-        result = await run_in_threadpool(ctx.backtest_monitor.single, "Estratégia", None, body,
-                                         _preset_call, backtests_mod.strategy_backtest, body)
-        if isinstance(result, dict):
-            ctx.events.add("backtest", f"{result['strategy']} em {result['symbol']} {result['timeframe']}: "
-                                       f"{result['metrics']['trades']} operações.")
+    async def backtest_strategy(request: Request, background: bool = False):
+        return await individual_request("strategy", None, request, background)
+
+    @app.get("/api/backtests/individuals")
+    def individual_history(offset: int = Query(0, ge=0)):
+        return _with_db(individual.history, offset)
+
+    @app.get("/api/backtests/individuals/{ident}")
+    def individual_result(ident: str):
+        status = individuals.status(ident)
+        if status:
+            return JSONResponse(status, status_code=202 if status["state"] == "running" else 409)
+        try:
+            result = _with_db(individual.read, ident)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        if result is None:
+            return JSONResponse({"error": "Resultado individual ausente."}, status_code=404)
         return result
 
     @app.post("/api/backtests/batches")

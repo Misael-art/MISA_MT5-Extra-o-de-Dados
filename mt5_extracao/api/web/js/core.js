@@ -25,7 +25,7 @@ export class ApiError extends Error {
 }
 
 export async function api(path, { method = "GET", body, signal } = {}) {
-  if (method === "POST" && /^\/api\/(backtests\/(strategy|batches)|robots\/[^/]+\/backtest|data\/battery|campaigns\/runs)$/.test(path)) {
+  if (method === "POST" && /^\/api\/(backtests\/(strategy|batches)|robots\/[^/]+\/backtest|data\/battery|campaigns\/runs)$/.test(path.split("?")[0])) {
     window.dispatchEvent(new Event("backtest-request"));
   }
   const response = await fetch(path, {

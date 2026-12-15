@@ -94,7 +94,7 @@ def _tf(text):
 
 def strategy_backtest(config, db, body) -> dict:
     """``mt5x --json backtest`` (data), mais curva, operações e o CSV de ``--trades-out``."""
-    from mt5_extracao.strategies import get_strategy, research, specs
+    from mt5_extracao.strategies import get_strategy, research
     from mt5_extracao.strategies.backtester import run_backtest
     from mt5_extracao.strategies.super_atr_cross import resolve_backtest
     body = body if isinstance(body, dict) else {}
@@ -110,21 +110,32 @@ def strategy_backtest(config, db, body) -> dict:
     if not _RUNNING.acquire(blocking=False):
         raise StudyError("backtest_em_andamento", "Já há um backtest de estratégia em andamento; aguarde.", 409)
     try:
-        df = db.load_ohlcv(symbol, source_tf.label, start, end)
-        if df.empty:
-            raise StudyError("sem_dados", research.missing_message([symbol], source_tf), 404)
-        spec = specs.load_spec(db, symbol)
-        result = run_backtest(df, strategy, spec, research.backtest_config(config))
-        from mt5_extracao.backtest_progress import current
-        observer = current()
-        if observer:
-            observer.seal()
+        from types import SimpleNamespace
+        from mt5_extracao.analytics import datasets
+        from mt5_extracao.robots import catalog
+        from .individual import execute
+
+        def calculate(manifest, control, prior, guard, frozen_start):
+            snapshot = datasets.load(db, manifest)
+            df, spec = snapshot.bars, snapshot.spec
+            if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != source_tf.name:
+                raise ValueError("Série congelada incompatível.")
+            result = run_backtest(df, strategy, spec, research.backtest_config(config), check=guard.check)
+            return _strategy_result(result, df, spec, strategy, symbol, tf, source_tf)
+
+        robot = SimpleNamespace(key="python:" + strategy.key, kind=catalog.PYTHON,
+                                backtest_source_timeframe=source_tf.name, timeframes=[tf.name])
+        request = {k: body[k] for k in ("strategy", "symbol", "timeframe", "params", "date_from", "date_to") if k in body}
+        return execute(config, db, "strategy", robot, symbol, tf, start, end, request, calculate)
     except StudyError:
         raise
     except ValueError as error:
         raise _refuse(error, "recusado_pelo_backtest")
     finally:
         _RUNNING.release()
+
+
+def _strategy_result(result, df, spec, strategy, symbol, tf, source_tf):
     m = result.metrics
     if source_tf is not tf:
         m.update(source_timeframe=source_tf.name, signal_model="closed_bars_next_open")

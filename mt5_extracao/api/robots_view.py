@@ -103,7 +103,9 @@ def backtest(config, db, key: str, body) -> dict:
     if days == "invalido":
         raise StudyError("parametro_invalido", "Período: " + ", ".join(label for label, _ in PERIODS) + ".")
     start = None
-    if days:                                    # como o Tk: os últimos N dias corridos até a última barra da série
+    from mt5_extracao.backtest_progress import current
+    restart = current().watch.restart if current() else None
+    if days and not restart:                    # como o Tk: os últimos N dias corridos até a última barra da série
         from mt5_extracao.study import period_start
         source_tf = timeframes.parse(robot.backtest_source_timeframe) or tf
         series = next((i for i in db.data_inventory() if i["symbol"] == symbol and timeframes.parse(i["timeframe"]) == source_tf), None)
@@ -113,12 +115,21 @@ def backtest(config, db, key: str, body) -> dict:
     if not _RUNNING.acquire(blocking=False):
         raise StudyError("backtest_em_andamento", "Já há um backtest em andamento; aguarde.", 409)
     try:
-        run = service.run_python(db, config, robot, symbol, tf.label, start)
+        from .individual import execute
+
+        def calculate(manifest, control, prior, guard, frozen_start):
+            run = prior or service.run_python(db, config, robot, symbol, tf.label, frozen_start,
+                                              data_manifest_id=manifest, control=control)
+            return _jsonable({"run": _run_view(run)})
+
+        request = {k: body[k] for k in ("symbol", "timeframe", "period") if k in body}
+        return execute(config, db, "robot", robot, symbol, tf, start, None, request, calculate)
+    except StudyError:
+        raise
     except (KeyError, ValueError) as error:
         raise StudyError("backtest_recusado", str(error))
     finally:
         _RUNNING.release()
-    return _jsonable({"run": _run_view(run)})
 
 
 def import_path(db, path) -> dict:

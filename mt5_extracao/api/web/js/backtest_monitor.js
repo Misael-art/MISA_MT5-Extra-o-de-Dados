@@ -54,25 +54,28 @@ export function startMonitor() {
     h("div", { class: "bt-scroll", tabindex: 0, role: "region", "aria-label": "Resultados por execução" },
       h("table", {}, h("thead", {}, h("tr", {}, headers.map((name, i) =>
         h("th", { scope: "col", class: i > 1 ? "num" : "" }, name)))), body)),
-    h("div", { class: "bt-help" }, "Retomada automática por plano salvo · Teste avulso pausado apenas nesta sessão · PF e DD por operação encerrada · Saldo sem aportes · Pico em lotes · Horários da série · Estimativas por barras · — sem medição"));
+    h("div", { class: "bt-help" }, "Retomada automática de testes Python com plano salvo · Pausas manuais são mantidas · PF e DD por operação encerrada · Saldo sem aportes · Pico em lotes · Horários da série · Estimativas por barras · — sem medição"));
   const alert = h("span", { role: "status", class: "warn" });
   clear(root, h("div", { class: "bt-bar" }, summary, commands, alert, h("label", { title: "Reduzir a barra ao terminar" },
     auto, "Recolher ao terminar"), hide), box);
 
-  let sending = false, restarting = false;
+  let change = 0, sending = false, restarting = false;
   async function control(action, target, name) {
     if (sending || !last || root.classList.contains("bt-stale")) return;
     const revision = last.revision;
     if (action === "stop" && !await confirmDialog("Parar " + name + "? Os resultados concluídos serão mantidos. Para continuar depois, use Pausar.")) return;
     sending = true;
+    ++change;
+    commands.inert = body.inert = true;
     try {
-      await api("/api/backtests/monitor", { method:"POST", body:{ action, revision, target } });
+      draw(await api("/api/backtests/monitor", { method:"POST", body:{ action, revision, target } }));
     } catch (e) { toast(e.message, "bad"); }
-    finally { sending = false; schedule(0); }
+    finally { ++change; commands.inert = body.inert = sending = false; schedule(0); }
   }
 
   function draw(data) {
     const finished = !data.active;
+    if (last?.completed !== data.completed && data.completed) window.dispatchEvent(new Event("individual-update"));
     root.hidden = !data.total || (finished && dismissed === data.version);
     if (root.hidden) { last = data; clear(body); return; }
     if (last?.version !== data.version) clear(body);
@@ -130,17 +133,24 @@ export function startMonitor() {
   }
   async function poll() {
     if (busy) { urgent = true; return; }
+    if (sending) return;
+    const initial = change;
     busy = true;
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), 5000);
     try {
       const data = await api("/api/backtests/monitor?details=" + expanded, { signal: controller.signal });
-      if (root.classList.contains("bt-stale")) recover();
+      if (initial !== change) return;
+      if (root.classList.contains("bt-stale")) {
+        window.dispatchEvent(new Event("individual-update"));
+        recover();
+      }
       alert.textContent = "";
       root.classList.remove("bt-stale");
       if (!expanded || data.rows.length || !data.total) draw(data);
       else urgent = true;
     } catch {
+      if (initial !== change) return;
       alert.textContent = "Desatualizado · reconectando";
       root.classList.add("bt-stale");
     } finally {
@@ -168,11 +178,12 @@ export function startMonitor() {
     restarting = true;
     api("/api/backtests/monitor", { method: "POST", body: { action: "recover" } })
     .then(result => {
-      if (result.resumed) toast("Planos retomados por checkpoint · " + result.resumed);
+      if (result.resumed) toast("Retomada solicitada · " + result.resumed);
       if (result.blocked) toast("Confira os planos que não puderam ser retomados.", "warn");
     }).catch(() => toast("Recuperação de backtests indisponível. Confira a conexão.", "warn"))
     .finally(() => { restarting = false; schedule(0); });
   }
+  window.addEventListener("online", () => schedule(0));
   recover();
   poll();
 }

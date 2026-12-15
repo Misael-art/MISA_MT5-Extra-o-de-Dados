@@ -2862,3 +2862,57 @@ def test_monitor_scoped_and_global_controls(chrome_plus):
     wait_for("parada", lambda: ctx.backtest_monitor.snapshot()["controllable"] == 0)
     watch.end()
     page.text("Interrompidos 2")
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_individual_backtest_disconnect_and_reopen(chrome_plus, monkeypatch):
+    """O cálculo local termina sem rede. A tela consulta o mesmo resultado sem reenviar."""
+    from mt5_extracao import timeframes
+    from mt5_extracao.api.individual import history, read
+    from mt5_extracao.strategies import backtester
+    from tests.test_mt5_plus_studies import _bars
+
+    page, ctx = chrome_plus
+    engine = backtester.run_backtest
+    release = threading.Event()
+    calls = []
+
+    def controlled(*args, **kwargs):
+        calls.append(1)
+        assert release.wait(30)
+        return engine(*args, **kwargs)
+
+    def network(offline):
+        page.call("Network.emulateNetworkConditions", offline=offline, latency=0,
+                  downloadThroughput=-1, uploadThroughput=-1)
+
+    monkeypatch.setattr(backtester, "run_backtest", controlled)
+    ctx.db.save_ohlcv_data("X", timeframes.parse("M5").label, _bars(800))
+    page.route("backtests")
+    page.text("Rodar backtest")
+    page.js("""const strategy = document.querySelector('select[aria-label="Estratégia"]');
+        strategy.value = 'ema_atr'; strategy.dispatchEvent(new Event('change'))""")
+    page.call("Network.enable")
+    try:
+        page.click("Rodar backtest")
+        wait_for("cálculo iniciado", lambda: len(calls) == 1)
+        page.text("Em execução")
+        network(True)
+        page.text("Desatualizado")
+        release.set()
+        saved, = wait_for("resultado persistido sem rede", lambda: history(ctx.db)["items"])
+        before = read(ctx.db, saved["id"])
+        assert before["bars"] == 800 and before["strategy"] == "ema_atr"
+    finally:
+        release.set()
+        network(False)
+    page.text("Baixar operações (CSV)")
+    page.text("Abrir resultado")
+    page.call("Page.reload", ignoreCache=True)
+    page.route("backtests")
+    page.click("Abrir resultado")
+    page.text("Baixar operações (CSV)")
+    page.text(saved["id"])
+    assert history(ctx.db)["items"] == [saved]
+    assert read(ctx.db, saved["id"]) == before and calls == [1]
+    assert not page.errors
