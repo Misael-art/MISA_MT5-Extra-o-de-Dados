@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F10 · Partida do navegador de ensaio.** O teste espera o arquivo da porta e o caminho de depuração no prazo original. O diagnóstico separa perfil ausente, porta incompleta e falhas de processo sem expor os endereços privados.
+
 **F1 · Encerramento da sessão do Plus.** Em Configurações, conferir o alcance do pedido, cancelar e confirmar em uma sessão de ensaio. A tela distingue pedido aceito e ausência de controle. A matriz referencia os testes de encerramento, aparência e atualização da lista.
 
 **F0 · Recuperação de Experts em simulação.** [Diretrizes e critérios por fase](ROADMAP.md).
