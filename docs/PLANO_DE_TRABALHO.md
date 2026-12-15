@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F3 · Primeira carga com cobertura.** A primeira série de 5.401 barras excedia o prazo da tela. O SQLite reutiliza o comando de gravação, com lotes de até 200 versões e recibos na mesma transação. Na prova local com cobertura, a gravação sintética caiu de 12,015 s para 1,581 s. Repetir a jornada com as quatro séries, o caso de erro no segundo lote e a chegada tardia em PostgreSQL.
+
 **F9 · Compatibilidade do catálogo.** O SDK 1 aceita config e db, inclusive omitidos. A composição no Plus continua usando resumos do serviço interno. Repetir a verificação de assinaturas sem mudar a superfície publicada.
 
 **F3 · Conferência de instalação Wine.** Em Configurações, Conexão e instâncias, use Verificar conexão em uma instalação cadastrada. A consulta exige uma ponte local já ativa com porta e prefixo correspondentes. Um leitor isolado confere o caminho do terminal e compara duas leituras da identidade. A conta observada só vale para aquela consulta. O recarregamento não reaproveita a informação. Sem início, reinício, autenticação no terminal ou seleção automática de conta.

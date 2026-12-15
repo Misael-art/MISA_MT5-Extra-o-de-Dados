@@ -461,6 +461,22 @@ class DatabaseManager:
                            "ON CONFLICT (table_name, time, content_sha256) DO NOTHING")
         add_receipt = text(f"INSERT INTO {self.RECEIPTS_TABLE} VALUES (:t,:time,:h,:rcv,:rec,:origin) "
                            "ON CONFLICT (table_name, time, content_sha256, received_at_utc) DO NOTHING")
+        # Não montar uma instrução por barra. Cada lote mantém a mesma transação do bruto.
+        versions, arrivals = [], []
+
+        def flush():
+            if versions:
+                conn.execute(add_version, versions)
+                conn.execute(add_receipt, arrivals)
+                versions.clear()
+                arrivals.clear()
+
+        def enqueue(stamp, digest, payload, received, source):
+            versions.append(dict(t=table_name, time=stamp, h=digest, payload=payload))
+            arrivals.append(dict(t=table_name, time=stamp, h=digest, rcv=received, rec=recorded, origin=source))
+            if len(versions) == self._UPSERT_CHUNK_ROWS:
+                flush()
+
         by_stamp = {}
         for record in records:
             stamp = key(record["time"])
@@ -468,16 +484,13 @@ class DatabaseManager:
             by_stamp.setdefault(stamp, {})[digest] = record
             if stamp not in receipts and stamp in current:  # bruto anterior ao contrato
                 legacy_payload, legacy_digest = self._market_payload(current[stamp])
-                conn.execute(add_version, {"t": table_name, "time": stamp, "h": legacy_digest, "payload": legacy_payload})
-                conn.execute(add_receipt, {"t": table_name, "time": stamp, "h": legacy_digest,
-                                           "rcv": self._UNKNOWN_RECEIPT, "rec": recorded, "origin": "legacy"})
+                enqueue(stamp, legacy_digest, legacy_payload, self._UNKNOWN_RECEIPT, "legacy")
                 receipts[stamp] = [(legacy_digest, self._UNKNOWN_RECEIPT)]
-            conn.execute(add_version, {"t": table_name, "time": stamp, "h": digest, "payload": payload})
-            conn.execute(add_receipt, {"t": table_name, "time": stamp, "h": digest, "rcv": incoming,
-                                       "rec": recorded, "origin": origin})
+            enqueue(stamp, digest, payload, incoming, origin)
             receipts.setdefault(stamp, [])
             if (digest, incoming) not in receipts[stamp]:
                 receipts[stamp].append((digest, incoming))
+        flush()
         apply = []
         for stamp, candidates in by_stamp.items():
             digest, _, conflict = self._winner(receipts[stamp])
@@ -514,11 +527,18 @@ class DatabaseManager:
                 r['time'] = r['time'].to_pydatetime()
         with self.engine.begin() as conn:
             records = self._receive(conn, table_name, records, received_at, origin)
+            # SQLite reaproveita um único comando parametrizado via executemany.
+            # PostgreSQL mantém o INSERT multivalorado para limitar viagens ao servidor.
+            insert = postgresql_insert if self.dialect == 'postgresql' else sqlite_insert
+            stmt = insert(table)
+            update_cols = {c: stmt.excluded[c] for c in data.columns if c != 'time'}
+            upsert = stmt.on_conflict_do_update(index_elements=['time'], set_=update_cols)
             for i in range(0, len(records), self._UPSERT_CHUNK_ROWS):
-                insert = postgresql_insert if self.dialect == 'postgresql' else sqlite_insert
-                stmt = insert(table).values(records[i:i + self._UPSERT_CHUNK_ROWS])
-                update_cols = {c: stmt.excluded[c] for c in data.columns if c != 'time'}
-                conn.execute(stmt.on_conflict_do_update(index_elements=['time'], set_=update_cols))
+                block = records[i:i + self._UPSERT_CHUNK_ROWS]
+                if self.dialect == 'postgresql':
+                    conn.execute(upsert.values(block))
+                else:
+                    conn.execute(upsert, block)
         return len(records)
 
     def load_ohlcv_as_of(self, symbol, timeframe_name, as_of, *, mode="causal", start=None, end=None):

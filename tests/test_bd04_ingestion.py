@@ -206,15 +206,18 @@ def _receipts(db):
         return conn.execute(text("SELECT COUNT(*) FROM _ohlcv_receipts")).scalar_one()
 
 
-def test_failure_in_second_chunk_rolls_back_everything_and_retry_is_clean(tmp_path, monkeypatch):
+@pytest.mark.parametrize("target", [DatabaseManager.RECEIPTS_TABLE, DatabaseManager.VERSIONS_TABLE, "raw"])
+def test_failure_in_second_chunk_rolls_back_everything_and_retry_is_clean(tmp_path, monkeypatch, target):
     from sqlalchemy import event
     db = _db(tmp_path)
     _bar(db, 101.0, T1)
     monkeypatch.setattr(DatabaseManager, "_UPSERT_CHUNK_ROWS", 2)
     calls = {"n": 0}
 
+    target = db.get_table_name_for_symbol(SYMBOL, "1 minuto") if target == "raw" else target
+
     def fail_second_insert(conn, cursor, statement, *args):
-        if statement.lstrip().upper().startswith("INSERT INTO") and "_ohlcv_revisions" not in statement:
+        if statement.lstrip().startswith(f"INSERT INTO {target} "):
             calls["n"] += 1
             if calls["n"] == 2:
                 raise RuntimeError("falha injetada no segundo bloco")
@@ -224,6 +227,7 @@ def test_failure_in_second_chunk_rolls_back_everything_and_retry_is_clean(tmp_pa
     bars["close"] += 1000
     assert db.save_ohlcv_data(SYMBOL, "1 minuto", bars, received_at=T2) is False
     event.remove(db.engine, "before_cursor_execute", fail_second_insert)
+    assert calls["n"] == 2
     stored = db.load_ohlcv(SYMBOL, "1 minuto")
     assert len(stored) == 3 and stored["close"].max() < 1000      # 1º bloco desfeito, nada parcial
     assert _receipts(db) == 3                                       # só os recebimentos da 1ª gravação
@@ -249,3 +253,24 @@ def test_real_volume_capability_changes_only_dependent_consumers_and_snapshot_st
     assert (datasets.load(db, frozen.manifest_id).bars["real_volume"] == 5.0).all()
     assert db.load_ohlcv(SYMBOL, "1 minuto")["real_volume"].isna().all()
     assert set(data_eligibility.FAMILIES) >= {"tick_volume", "real_volume", "aggressor", "book_snapshots"}
+
+
+def test_first_load_batches_receipts_without_changing_rows(tmp_path):
+    from collections import Counter
+    from sqlalchemy import event
+    db = _db(tmp_path)
+    calls = Counter()
+
+    def writes(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO"):
+            calls[statement.split()[2]] += 1
+
+    count = 5401
+    bars = m1_bars(pd.date_range("2024-06-14 17:58", periods=count, freq="min"))
+    event.listen(db.engine, "before_cursor_execute", writes)
+    assert db.save_ohlcv_data(SYMBOL, "1 minuto", bars, received_at=T1)
+    assert _raw_count(db) == _receipts(db) == count
+    maximum = (count + db._UPSERT_CHUNK_ROWS - 1) // db._UPSERT_CHUNK_ROWS
+    for table in (db.VERSIONS_TABLE, db.RECEIPTS_TABLE, db.get_table_name_for_symbol(SYMBOL, "1 minuto")):
+        assert 0 < calls[table] <= maximum
+    pd.testing.assert_series_equal(db.load_ohlcv(SYMBOL, "1 minuto").close, bars.close, check_dtype=False)
