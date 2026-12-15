@@ -1,5 +1,9 @@
 # Plano de trabalho detalhado
 
+**Extração · Bateria de robôs.**
+
+Na revisão 65786c2e5d91, conferir a atualização de uma bateria curta por uma longa sem redimensionar o painel. O detalhe deve mostrar a barra de rolagem e o motivo final. App acompanha test_battery_replacement_without_resize e test_long_persisted_battery_reaches_final_reason_in_small_and_large_windows em Linux com tela, CI Windows e Windows físico. A prévia depende dos aceites próprios.
+
 **Extração · Inventário a 144 dpi.** Em 9ae2008e23af o Windows
 passou nos testes de seleção, atenção e janelas maiores. No caso
 980×630, o espaço de 892×228 ainda era consumido pelas barras fixas

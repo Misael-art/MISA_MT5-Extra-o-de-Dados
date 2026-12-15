@@ -1,5 +1,9 @@
 # Retomar MT5X em um host limpo
 
+## Extração · Bateria de robôs
+
+Na revisão 65786c2e5d91, conferir a atualização de uma bateria curta por uma longa sem redimensionar o painel. O detalhe deve mostrar a barra de rolagem e o motivo final. App acompanha test_battery_replacement_without_resize e test_long_persisted_battery_reaches_final_reason_in_small_and_large_windows em Linux com tela, CI Windows e Windows físico. A prévia depende dos aceites próprios.
+
 ## Extração · Diagnóstico Windows do PR #486
 
 No job 152153592061 de 9ae2008e23af restou uma falha, em 980×630.

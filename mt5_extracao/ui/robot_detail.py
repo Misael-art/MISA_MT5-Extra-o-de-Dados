@@ -265,6 +265,7 @@ class RobotDetail:
         # Bateria e tempo real
         self.battery_viewport = ScrollableContent(battery, self.theme)
         self.battery_viewport.pack(fill=tk.BOTH, expand=True)
+        self.battery_viewport.canvas.bind("<Map>", self.battery_viewport.refresh_layout, add="+")
         self.battery_text = ttk.Label(self.battery_viewport.content, text="", style="Surface.TLabel",
                                       wraplength=400, justify=tk.LEFT)
         self.battery_text.pack(anchor="w", fill=tk.X)
@@ -353,6 +354,9 @@ class RobotDetail:
         self.files_label.config(text=f"{count} arquivo(s): fonte, includes e presets" if count > 1 else "")
         self._show_tests()
         self.battery_text.config(text=battery_text(robot))
+        # A altura da janela no canvas é fixa. Substituir um texto curto por
+        # outro mais longo pode mudar só a altura pedida, sem emitir Configure.
+        self.battery_viewport.refresh_layout()
         has_signals = robot.key == ROBOT_KEY
         self.live_signals.show(has_signals)
         self.live_text.config(text=("Barras M1 do terminal. O cruzamento contrário indica saída e nova entrada. "
