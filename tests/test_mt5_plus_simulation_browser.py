@@ -271,8 +271,9 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page.text("POSIÇÃO ABERTA 1")
     page.text("Realizado -1,00 · flutuante 0,00")
     wait_for("preço de saída", lambda: page.js("""(() => {
-      const price = document.querySelector('input[min="90"]');
-      if (!price || price.closest('[inert]')) return false;
+      const price = [...document.querySelectorAll('#main label')].find(el =>
+        el.innerText.trim() === 'Preço de saída' && el.getClientRects().length)?.querySelector('input');
+      if (!price || price.disabled || price.closest('[inert]') || price.min !== '90' || price.max !== '110') return false;
       price.value = '110';
       return true;
     })()"""))
@@ -294,6 +295,7 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     state = simulation.run(ctx.config_path)
     assert len(state["deals"]) == 2
     assert state["balance"] == 10008
+    assert state["deals"][1]["price"] == 110
     assert state["seq"] == 5
     page.click("Abrir dossiê desta revisão")
     page.text("Revisão congelada 5")
@@ -905,3 +907,57 @@ def test_simulation_lost_post_response_requires_proof_in_same_tab_after_reload(c
         with pytest.raises(simulation.SimulationError, match="entrega bloqueada"):
             simulation.run(ctx.config_path, sent)
         page.capture("entrega-bloqueada")
+
+
+def test_simulated_partial_protected_from_first_fill_after_restart(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+
+    def edit(label, value):
+        wait_for(label, lambda: page.js(f"""(() => {{
+          const input = [...document.querySelectorAll('#main label')].find(
+            el => el.innerText.trim() === '{label}' && !el.closest('[inert]'))?.querySelector('input');
+          if (!input) return false;
+          input.value = '{value}';
+          input.dispatchEvent(new Event('input', {{bubbles: true}}));
+          return true;
+        }})()"""))
+
+    page.click("Boleta de simulação")
+    page.click("Proteger desde a primeira execução")
+    edit("Volume", 3)
+    edit("Stop inicial", 101)
+    assert page.js("""[...document.querySelectorAll('button')].some(
+      b => b.innerText === 'Reservar na simulação' && b.disabled)""")
+    edit("Stop inicial", 95)
+    page.text("reserva 36,00")
+    page.text("Líquido estimado nos níveis · stop -21,00")
+    page.click("Reservar na simulação")
+    page.text("Stop 95 · alvo 105 · aguardando execução")
+    page.click("Simular aceite")
+    edit("Quantidade", 2)
+    page.click("Simular execução")
+    page.text("Stop 95 · alvo 105 · volume protegido 2")
+    page.text("reservado 12 · exposição 24")
+    page.js("""[...document.querySelectorAll('#main p')].find(el =>
+        el.innerText.includes('volume protegido 2')).scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("protegida-parcial")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.text("Stop 95 · alvo 105 · volume protegido 2")
+    edit("Cotação fictícia de SIM", 94)
+    page.click("Marcar posições abertas")
+    page.text("Cancelamento do saldo por proteção")
+    page.text("Saída por stop")
+    page.text("líquido -16,00")
+    page.text("reservado 0 · exposição 0")
+    page.js("""[...document.querySelectorAll('#main td')].find(el =>
+        el.innerText.includes('Cancelamento do saldo por proteção')).scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("stop-parcial")
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 6")
+    page.text("Cancelamento do saldo por proteção")
+    page.text("95 / 105")
+    page.text("Realizado -16,00 · flutuante 0,00")
+    state = simulation.run(ctx.config_path)
+    assert state["seq"] == 6 and state["balance"] == 9984 and len(state["deals"]) == 2
