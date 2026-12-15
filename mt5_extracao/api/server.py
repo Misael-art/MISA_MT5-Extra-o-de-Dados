@@ -1644,6 +1644,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
 
+    @app.get("/api/robots/policy/launch")
+    def robot_launch_policy():
+        from mt5_extracao.robots.controls import real_policy
+        return dict(real_policy(ctx.config), launch_available=False, source="configuracao_da_sessao")
+
     @app.get("/api/robots/{key}")
     def robot_detail(key: str, preset: str = Query("", max_length=200)):
         return _preset_call(robots_mod.detail, key, preset)

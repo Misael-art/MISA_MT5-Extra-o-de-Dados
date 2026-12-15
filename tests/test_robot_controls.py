@@ -376,3 +376,82 @@ def test_generated_experts_refuse_the_wrong_execution_environment(robot):
     account = {"login": 123, "server": "FakeDemo", "demo": True}
     active = sessions.telemetry_source(robot, "observer.txt", account=account, lease_filename="lease.txt")
     assert "int OnInit() { if(!(!MQLInfoInteger(MQL_TESTER) && AccountInfoInteger(ACCOUNT_LOGIN)==123" in active
+
+
+@pytest.fixture
+def operational_evidence(robot, monkeypatch):
+    """Política de ensaio sempre desligada. Nenhum lançamento e nenhuma confirmação."""
+    config = configparser.ConfigParser()
+    config.read_dict({"ROBOTS": {"allow_real": "false", "min_demo_days": "7", "max_real_risk_pct": "0.20"}})
+    facts = {"mandatory_stop": True, "risk_pct": .25, "daily_loss_pct": 2, "max_drawdown_pct": 10}
+    robot.preset_risks["A"] = risk.RiskRating(risk.LOW, ["stop obrigatório"], facts)
+    monkeypatch.setattr(catalog, "load_catalog", lambda config: [robot])
+    monkeypatch.setattr(battery, "static_items", lambda *args: [])
+    monkeypatch.setattr(live, "stop_active", lambda config: False)
+    identity = controls.context_digest(robot, "EURUSD", "H1", "A", {}, None)
+    session = dict(identity=identity, session="ensaio", verified_demo=True, observed_seconds=4 * 86400)
+    evidence = [session]
+    monkeypatch.setattr(store, "load_records", lambda db: {robot.key: {"meta": {"demo_sessions": evidence}}})
+
+    def blocked():
+        issues = controls.play_issues(config, robot, "EURUSD", "H1", "A",
+                                      dict(login=11, server="QA", demo=False), db=object())
+        assert any("allow_real" in x for x in issues)
+        return " ".join(issues)
+
+    return config["ROBOTS"], evidence, blocked
+
+
+@pytest.mark.parametrize("field,value", [("max_real_risk_pct", "nan"), ("max_real_risk_pct", "inf"),
+                                         ("max_real_risk_pct", "0"), ("max_real_risk_pct", "inexistente"),
+                                         ("min_demo_days", "0"), ("min_demo_days", "-1"),
+                                         ("min_demo_days", "7.1")])
+def test_invalid_real_policy_always_reports_a_block(operational_evidence, field, value):
+    policy, _, blocked = operational_evidence
+    policy[field] = value
+    assert field in blocked()
+
+
+def test_same_demo_receipt_never_qualifies_twice(operational_evidence):
+    _, records, blocked = operational_evidence
+    first = records[0]
+    records.extend([dict(first), dict(first, identity="outro", session="estranho")])
+    issues = blocked()
+    assert "7 dias" in issues and "excede o teto" in issues
+    records.append(dict(first, session="outro"))
+    assert "7 dias" not in blocked()
+    records.append(dict(first, observed_seconds=3600))
+    assert "divergente" in blocked()
+
+
+@pytest.mark.parametrize("seconds", [float("inf"), float("nan"), -1, True, None, "inválido"])
+def test_demo_seconds_must_be_finite_and_nonnegative(operational_evidence, seconds):
+    _, records, blocked = operational_evidence
+    records[0]["observed_seconds"] = seconds
+    issues = blocked()
+    assert "7 dias" in issues and "inválid" in issues
+
+
+def test_plus_inspection_never_starts_or_confirms_real(operational_evidence):
+    policy, _, blocked = operational_evidence
+    snapshot = dict(policy)
+    config = configparser.ConfigParser()
+    config.read_dict({"ROBOTS": snapshot})
+    result = controls.real_policy(config)
+    assert result["max_real_risk_pct"] == .2
+    assert result["min_demo_days"] == 7 and not result["allow_real"]
+    assert "bateria completa" in blocked() and dict(policy) == snapshot
+
+
+def test_real_account_confirmation_rejects_wrong_or_unconfirmed_account(monkeypatch):
+    from mt5_extracao.ui import robot_controls
+    notices = []
+    monkeypatch.setattr(robot_controls.messagebox, "showerror", lambda title, message, **kwargs: notices.append(message))
+    stub = SimpleNamespace(controller=SimpleNamespace(chosen={"qa": ("EURUSD", "H1", "A")}),
+                           robot=SimpleNamespace(key="qa"), symbol="EURUSD", timeframe="H1", preset="A",
+                           mode="play", stage=2, account={"login": 11, "demo": False}, window=None,
+                           account_entry=SimpleNamespace(get=lambda: "12"), real_var=SimpleNamespace(get=lambda: False),
+                           consent=controls.Consent("qa", 0))
+    robot_controls.ExecutionDialog.confirm(stub)
+    assert "não confere" in notices[-1]
+    assert not stub.consent.confirmed and not stub.consent.real_authorized

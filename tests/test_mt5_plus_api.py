@@ -1558,3 +1558,24 @@ def test_simulated_stream_reports_cursor_on_request_without_advancing_the_journa
         socket.send_json({"op": "subscribe", "topics": ["intents:principal"]})
         assert socket.receive_json() == {"type": "checkpoint", "topic": name, "seq": 1}
     assert client.get("/api/simulation").json()["seq"] == 1
+
+
+
+def test_launch_policy_is_a_readonly_session_snapshot_without_secrets(make_client):
+    client, guard = make_client()
+    endpoint = "/api/robots/policy/launch"
+    assert client.get(endpoint).status_code == 403
+    authed(client, guard)
+    missing = client.get(endpoint)
+    assert missing.status_code == 200 and "segredo" not in missing.text
+    assert not missing.json()["allow_real"] and not missing.json()["launch_available"]
+    assert sorted(missing.json()["defaults"]) == ["allow_real", "max_real_risk_pct", "min_demo_days"]
+    config = client.app.app.state.ctx.config
+    config.read_dict({"ROBOTS": {"allow_real": "false", "max_real_risk_pct": "inf", "min_demo_days": "zero",
+                                  "api_token": "nao-divulgar"}})
+    response = client.get(endpoint)
+    assert response.status_code == 200 and "nao-divulgar" not in response.text
+    assert response.json()["max_real_risk_pct"] is None and response.json()["min_demo_days"] is None
+    assert len(response.json()["issues"]) == 3
+    assert client.post(endpoint, json={}).status_code == 405
+    assert config.get("ROBOTS", "allow_real") == "false"

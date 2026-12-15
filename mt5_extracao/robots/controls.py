@@ -196,6 +196,59 @@ class Consent:
             raise ValueError("Conta REAL exige autorização específica deste lançamento.")
 
 
+def real_policy(config):
+    """Retrato somente leitura. O Plus nunca usa este retrato como autorização."""
+    issues = []
+    enabled = config.get("ROBOTS", "allow_real", raw=True, fallback="false").strip().lower() == "true"
+    if not enabled:
+        issues.append("ROBOTS.allow_real bloqueia a conta REAL. Cada lançamento também exige autorização específica.")
+    try:
+        maximum = config.getfloat("ROBOTS", "max_real_risk_pct", raw=True, fallback=1.0)
+        if not math.isfinite(maximum) or maximum <= 0:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        maximum = None
+        issues.append("Teto ROBOTS.max_real_risk_pct inválido. Exige percentual finito e positivo.")
+    try:
+        minimum = config.getint("ROBOTS", "min_demo_days", raw=True, fallback=7)
+        if minimum < 1:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        minimum = None
+        issues.append("Prazo ROBOTS.min_demo_days inválido. Exige dias inteiros positivos.")
+    defaults = [key for key in ("allow_real", "min_demo_days", "max_real_risk_pct")
+                if not config.has_option("ROBOTS", key)]
+    return dict(allow_real=enabled, min_demo_days=minimum, max_real_risk_pct=maximum,
+                defaults=defaults, issues=issues)
+
+
+def _observed_demo(evidence, identity):
+    """Um recibo por sessão. Duplicatas divergentes bloqueiam a avaliação."""
+    if not isinstance(evidence, list):
+        return 0, "Histórico DEMO inválido."
+    sessions = {}
+    for item in evidence:
+        if not isinstance(item, dict):
+            return 0, "Registro DEMO inválido."
+        if item.get("identity") != identity or item.get("verified_demo") is not True:
+            continue
+        seconds = item.get("observed_seconds")
+        key = item.get("session")
+        if (type(seconds) not in (int, float) or not 0 <= seconds < math.inf or
+                (key is not None and (not isinstance(key, str) or not key.strip()))):
+            return 0, "Tempo ou identificação de sessão DEMO inválidos."
+        if key in sessions:
+            if sessions[key] != seconds:
+                return 0, "Tempo divergente para a mesma sessão DEMO."
+            continue
+        sessions[key] = seconds
+    try:
+        total = math.fsum(sessions.values())
+    except OverflowError:
+        return 0, "Tempo total DEMO inválido."
+    return total, None
+
+
 def play_issues(config, robot, symbol, timeframe, preset, account, db=None):
     """Demo pode ter prejuízo; isso não dispensa as proteções operacionais do Expert."""
     from . import battery, live
@@ -218,7 +271,7 @@ def play_issues(config, robot, symbol, timeframe, preset, account, db=None):
         issues.append("Stop obrigatório não comprovado para este preset.")
     for role in ("risk_pct", "daily_loss_pct", "max_drawdown_pct"):
         value = facts.get(role)
-        if not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        if type(value) not in (int, float) or not 0 < value < math.inf:
             issues.append(f"Proteção {role} não comprovada ou sem limite.")
     checks = [c for c in robot.checks if c.get("fingerprint") == catalog.fingerprint(robot)
               and (c.get("preset") or "") == (preset or "")]
@@ -232,22 +285,23 @@ def play_issues(config, robot, symbol, timeframe, preset, account, db=None):
     if live.stop_active(config):
         issues.append("PARAR TUDO está ativo. Sua liberação exige decisão explícita.")
     if account and account.get("demo") is False:
-        if config.get("ROBOTS", "allow_real", fallback="false").strip().lower() != "true":
-            issues.append("Conta REAL está bloqueada em ROBOTS.allow_real. Sua liberação na configuração exige decisão financeira explícita; as confirmações por lançamento continuam obrigatórias.")
+        policy = real_policy(config)
+        issues.extend(policy["issues"])
         if not checks or not checks[0].get("allows_real") or checks[0].get("symbol") != symbol or checks[0].get("timeframe") != timeframe:
             issues.append("Conta REAL exige bateria completa aprovada.")
-        maximum = config.getfloat("ROBOTS", "max_real_risk_pct", fallback=1.0)
-        if facts.get("risk_pct", math.inf) > maximum:
+        maximum = policy["max_real_risk_pct"]
+        pct = facts.get("risk_pct")
+        if maximum is not None and type(pct) in (int, float) and pct > maximum:
             issues.append(f"Risco excede o teto REAL de {maximum:g}% por operação.")
-        # Dias acompanhados, sem inferir que o estágio Demo comprova operação.
-        minimum = max(1, config.getint("ROBOTS", "min_demo_days", fallback=7))
+        minimum = policy["min_demo_days"]
         from . import store
         meta = store.load_records(db).get(robot.key, {}).get("meta", {}) if db is not None else {}
         evidence = meta.get("demo_sessions", [])
         identity = context_digest(robot, symbol, timeframe, preset, {}, None)
-        seconds = sum(max(0, float(item.get("observed_seconds", 0))) for item in evidence
-                      if item.get("identity") == identity and item.get("verified_demo") is True)
-        if seconds / 86400 < minimum:
+        seconds, error = _observed_demo(evidence, identity)
+        if error:
+            issues.append(error)
+        if minimum is not None and seconds / 86400 < minimum:
             issues.append(f"Conta REAL exige {minimum} dias em demo comprovados na bateria operacional.")
     return issues
 

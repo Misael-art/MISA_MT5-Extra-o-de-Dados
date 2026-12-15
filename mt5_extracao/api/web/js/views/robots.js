@@ -9,6 +9,30 @@ const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 1
 
 
 
+function launchPolicy() {
+  const box = h("div", { role: "status" });
+  const check = h("button", { onclick: read }, "Conferir política");
+  async function read() {
+    check.disabled = true;
+    clear(box, "Conferindo a configuração carregada pela API…");
+    try {
+      const p = await api("/api/robots/policy/launch");
+      const flag = p.allow_real ? "ativado na configuração" : "desligado";
+      const days = p.min_demo_days == null ? "prazo inválido" : `${p.min_demo_days} dias`;
+      const risk = p.max_real_risk_pct == null ? "inválido" : `${String(p.max_real_risk_pct).replace(".", ",")}%`;
+      clear(box, h("p", {}, `Configuração da sessão · allow_real ${flag} · mínimo em DEMO ${days} · risco máximo por operação ${risk}`),
+        p.defaults.length > 0 && h("p", { class: "warn" }, "Política ausente ou incompleta. Valores padrão para " + p.defaults.join(", ") + "."),
+        p.issues.map(message => h("p", { class: "warn" }, message)),
+        h("p", { class: "hint" }, "Confirmação manual pendente. Esta tela não libera operações. A conta, a bateria do preset e o tempo comprovado em DEMO exigem validações próprias."));
+    } catch (e) {
+      clear(box, "Política indisponível. Operação bloqueada.", errorBox(e));
+    } finally { check.disabled = false; }
+  }
+  read();
+  return h("section", { class: "card section" }, h("div", { class: "toolbar" },
+    h("h2", {}, "Operação REAL bloqueada no Plus"), check), box);
+}
+
 export function render(main) {
   const body = h("div");
   const detail = h("div");
@@ -16,7 +40,7 @@ export function render(main) {
   const status = h("p", { class: "hint muted", role: "status" });
   clear(main, viewHeader("Robôs", "Catálogo dos robôs do projeto, o detalhe de cada um e o backtest das estratégias Python com a sua base. Nada nesta tela inicia, pausa ou para robôs."),
     h("div", { class: "toolbar" }, h("button", { onclick: () => load(true) }, "Reler o catálogo"), importPath, h("button", { onclick: () => importNow() }, "Importar")), status,
-    h("div", { class: "section" }, body), detail,
+    launchPolicy(), h("div", { class: "section" }, body), detail,
     h("div", { class: "grid two section" },
       soonCard("Robôs em operação", "Cartões por implantação com estado, sinal de vida, posição, resultado do dia e só as ações válidas para o estado (MP-ROB-13).", "F8"),
       soonCard("Strategy Tester, bateria completa, presets e PLAY DEMO", "Backtest, replay e bateria completa (--deep) no Tester, criar preset e PLAY com as mesmas travas do MT5 Extração (MP-PAR-05). A bateria de segurança sobre o backtest gravado já está no detalhe do robô.", "F8/F9")));
