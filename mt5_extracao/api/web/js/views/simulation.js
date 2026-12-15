@@ -38,9 +38,10 @@ const number = (value, min, max) => h("input", { type: "number", step: 1, min, m
 
 function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
-    col("Comando", e => e.trigger ? `Saída por ${e.trigger}` :
+    col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
+      e.trigger ? `Saída por ${e.trigger}` :
       e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
-    col("Stop / alvo", e => e.command.action === "protect" ? `${e.command.stop} / ${e.command.target}` : null),
+    col("Stop / alvo", e => e.command.stop != null ? `${e.command.stop} / ${e.command.target}` : null),
     col("Escopo", eventScope),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
     col("Negócio", e => e.deal?.ticket), col("Posição", e => e.intent?.filled ? e.intent.position_id : null),
@@ -346,9 +347,53 @@ export function simulationPanel(root, interactive = false) {
     const quantity = number(1, 1, 5);
     const preview = h("p", { class: "hint", role: "status" });
     const reserve = h("button", { type: "submit", class: "primary" }, "Reservar na simulação");
+    const planned = h("input", { type: "checkbox" });
+    const initialStop = number(95, data.min_price, data.max_price);
+    const initialTarget = number(105, data.min_price, data.max_price);
+    const estimate = h("span", { role: "status", class: "hint" });
+    const protectionPanel = h("fieldset", { hidden: true, disabled: true },
+      h("legend", {}, "Proteção de SIM"),
+      h("div", { class: "toolbar" }, h("label", {}, "Stop inicial ", initialStop),
+        h("label", {}, "Alvo inicial ", initialTarget), estimate),
+      h("p", { class: "hint" }, "O primeiro nível atingido cancela o saldo de entrada e encerra o volume aberto ao preço informado. A saída pode ultrapassar o nível. A reserva considera o pior preço de SIM."));
+    let levels = null, validLevels = false, fetching = false;
+    function showLevels() {
+      protectionPanel.hidden = protectionPanel.disabled = !planned.checked;
+      validLevels = false;
+      if (!planned.checked) return;
+      if (!levels) {
+        clear(estimate, "Consultando níveis da simulação…");
+        return;
+      }
+      const find = (kind, input) => levels[side.value].find(l =>
+        l.kind === kind && l.price === input.valueAsNumber)?.results.find(r => r.volume === quantity.valueAsNumber);
+      const stop = find("stop", initialStop), target = find("target", initialTarget);
+      validLevels = !!stop && !!target;
+      clear(estimate, validLevels
+        ? `Líquido estimado nos níveis · stop ${fmt.signed(stop.net)} · alvo ${fmt.signed(target.net)}`
+        : "Confira o volume e o lado dos níveis em relação à entrada.");
+    }
+    planned.addEventListener("change", async () => {
+      showPreview();
+      if (!planned.checked || levels || fetching) return;
+      fetching = true;
+      try {
+        levels = await api(endpoint + "/levels");
+        if (planned.isConnected) showPreview();
+      } catch {
+        if (planned.isConnected) clear(estimate, "Prévia indisponível. Desmarque e marque a proteção para consultar novamente.");
+      } finally { fetching = false; }
+    });
+    side.addEventListener("change", () => {
+      initialStop.value = side.value === "compra" ? 95 : 105;
+      initialTarget.value = side.value === "compra" ? 105 : 95;
+      showPreview();
+    });
+    for (const input of [initialStop, initialTarget]) input.addEventListener("input", () => showPreview());
     const showPreview = () => {
+      showLevels();
       const row = (allocation.previews ?? data.previews).find(value => value.volume === quantity.valueAsNumber);
-      reserve.disabled = !row?.allowed;
+      reserve.disabled = !row?.allowed || (planned.checked && !validLevels);
       preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
         : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial) · `
           + (row.remaining < 0 ? "volume acima do limite disponível" : `limite restante ${fmt.num(row.remaining)}`);
@@ -357,9 +402,11 @@ export function simulationPanel(root, interactive = false) {
     showPreview();
     const enter = h("form", { class: "toolbar", onsubmit: event => {
       event.preventDefault();
-      if (!reserve.disabled) act("reserve", crypto.randomUUID(), { side: side.value, volume: quantity.valueAsNumber });
+      showPreview();
+      if (!reserve.disabled) act("reserve", crypto.randomUUID(), { side: side.value, volume: quantity.valueAsNumber,
+        ...(planned.checked ? { stop: initialStop.valueAsNumber, target: initialTarget.valueAsNumber } : {}) });
     } }, h("label", {}, "Lado ", side), h("label", {}, "Volume ", quantity),
-      reserve);
+      h("label", {}, planned, " Proteger desde a primeira execução"), protectionPanel, reserve);
     const mark = number(data.mark ?? data.entry, data.min_price, data.max_price);
     mark.setAttribute("aria-label", "Cotação fictícia de SIM");
     const changeMark = h("form", { class: "toolbar", onsubmit: event => {
@@ -438,6 +485,7 @@ export function simulationPanel(root, interactive = false) {
       const state = i.state === "CANCELADA" && i.open ? "Saldo cancelado" : i.state;
       return h("section", {}, h("h3", {}, `${i.side} · ${state} · pendente ${i.pending} · posição aberta ${i.open}`),
         h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"} · flutuante ${fmt.signed(i.floating)}`),
+        !i.open && i.protection && h("p", {}, `Stop ${i.protection.stop} · alvo ${i.protection.target} · aguardando execução`),
         i.open > 0 && h("p", {}, i.protection
           ? `Stop ${i.protection.stop} · alvo ${i.protection.target} · volume protegido ${i.open}`
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),

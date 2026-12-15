@@ -247,6 +247,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def simulation_snapshot():
         return simulation_result()
 
+    @app.get("/api/simulation/levels")
+    def simulation_levels():
+        from .simulation import protection_levels
+        return protection_levels()
+
     @app.get("/api/simulation/dossier")
     def simulation_dossier(seq: int = Query(..., ge=1, le=2**63 - 1),
                            digest: str = Query(..., pattern="^[0-9a-f]{64}$"),

@@ -51,6 +51,8 @@ def _validate(data):
     if not isinstance(action, str) or action not in FIELDS:
         raise SimulationError("Ação de simulação desconhecida.", 400)
     required = {"action", "request_id", "scope", "expected_seq"} | FIELDS[action]
+    if action == "reserve" and ("stop" in data or "target" in data):
+        required.update(("stop", "target"))
     if action not in CONTROL:
         required.add("intent_id")
     scopes = (SCOPE, ACCOUNT) if action in ACCOUNT_ACTIONS else PORTFOLIOS
@@ -95,6 +97,34 @@ def _deal(item, volume, now, seq, ticket, price=None):
                 time=now // 1000, time_msc=now, price=price if closing_position else ENTRY, volume=volume,
                 profit=(price - ENTRY) * (-1 if sell else 1) * volume if closing_position else 0,
                 commission=-COMMISSION * volume, fee=0, swap=0, source="simulacao")
+
+
+def protection_levels():
+    """Prévia estática do contrato SIM, com a mesma comissão e o mesmo negócio da execução."""
+    levels = {}
+    for side in ("compra", "venda"):
+        item = dict(side=side, intent_id=None, order=None, position_id=None)
+        rows = []
+        for price in range(MIN_PRICE, MAX_PRICE + 1):
+            if price == ENTRY:
+                continue
+            kind = "stop" if (price < ENTRY) == (side == "compra") else "target"
+            amounts = []
+            for volume in range(1, 6):
+                start = _deal(item, volume, 0, 1, 1)
+                end = _deal(item, volume, 0, 2, 2, price)
+                amounts.append(dict(volume=volume, net=end["profit"] + start["commission"] + end["commission"]))
+            rows.append(dict(price=price, kind=kind, results=amounts))
+        levels[side] = rows
+    return levels
+
+
+def _protection(data, side, price):
+    direction = 1 if side == "compra" else -1
+    if not all((data["stop"] - p) * direction < 0 < (data["target"] - p) * direction
+               for p in (ENTRY, price)):
+        raise SimulationError("Confira o lado. Entrada e cotação precisam ficar entre stop e alvo.")
+    return dict(stop=data["stop"], target=data["target"])
 
 
 def _last_mark(events):
@@ -150,6 +180,8 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits):
                     expires_at=now + 5000, state="GRAVADA", order=None, position_id=seq)
         if data["scope"] != SCOPE:
             item["scope"] = data["scope"]
+        if "stop" in data:
+            item["protection"] = _protection(data, item["side"], ENTRY)
         items[uid] = item
     elif not item:
         raise SimulationError("Intenção desconhecida.")
@@ -157,11 +189,7 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits):
         if not item["open"] or item["pending"] or not mark_event:
             raise SimulationError("Proteção exige posição aberta sem saldo pendente.")
         price = (mark_event["deal"] or mark_event["command"])["price"]
-        direction = 1 if item["side"] == "compra" else -1
-        if not all((data["stop"] - p) * direction < 0 < (data["target"] - p) * direction
-                   for p in (ENTRY, price)):
-            raise SimulationError("Confira o lado. Entrada e cotação precisam ficar entre stop e alvo.")
-        item["protection"] = dict(stop=data["stop"], target=data["target"])
+        item["protection"] = _protection(data, item["side"], price)
         return "PROTEGIDA", item, None
     elif action in ("exit", "lose_exit_ack") and 0 < qty <= item["open"] and not item["pending"]:
         deal = _deal(item, qty, now, seq, len(deals) + 1, data["price"])
@@ -202,6 +230,8 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits):
         return _unconfirmed(db, item, deal, seq)
     else:
         raise SimulationError("Transição ou volume incompatível com o saldo da intenção.")
+    if not item["pending"] and not item["open"]:
+        item.pop("protection", None)
     reserved, exposure = _risk(items.values())
     if action in ("reserve", "amend") and spent + reserved + exposure > LIMIT:
         raise SimulationError(f"A reserva ultrapassa o limite conjunto da carteira simulada. "
@@ -565,7 +595,7 @@ def _protect_positions(db, events, command, now, price):
     items, _, _ = _snapshot(events)
     for uid, item in items.items():
         levels = item.get("protection")
-        if not levels:
+        if not levels or not item["open"]:
             continue
         sign = 1 if item["side"] == "compra" else -1
         if (price - levels["stop"]) * sign <= 0:
@@ -574,6 +604,11 @@ def _protect_positions(db, events, command, now, price):
             trigger = "alvo"
         else:
             continue
+        if item["pending"]:
+            cancel = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=item.get("scope", SCOPE),
+                          expected_seq=len(events), action="cancel")
+            _validate(cancel)
+            _append(db, events, cancel, now, parent=command["request_id"], trigger=trigger)
         child = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=item.get("scope", SCOPE), expected_seq=len(events),
                      action="exit", price=price, volume=item["open"])
         _validate(child)

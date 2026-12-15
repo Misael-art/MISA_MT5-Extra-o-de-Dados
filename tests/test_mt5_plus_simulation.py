@@ -858,3 +858,112 @@ def test_simulated_delayed_and_block_delivery_cannot_both_win(book):
     else:
         assert state["halted"] and state["reserved"] == 0
     assert sim.run(book.path) == state
+
+
+@pytest.mark.parametrize("side,stop,target,price,trigger,net", [
+    ("compra", 95, 105, 94, "stop", -16), ("venda", 105, 95, 94, "alvo", 8),
+    ("compra", 95, 105, 105, "alvo", 6), ("venda", 105, 95, 105, "stop", -14),
+])
+def test_planned_protection_cancels_pending_remainder_before_exit(book, side, stop, target, price, trigger, net):
+    step = book.step
+    initial = step("reserve", side=side, volume=3, stop=stop, target=target)
+    assert initial["reserved"] == 36 and not initial["deals"]
+    assert initial["intents"][0]["protection"] == dict(stop=stop, target=target)
+    step("accept")
+    step("lose_ack", volume=2)
+    with pytest.raises(sim.SimulationError, match="incerta"):
+        step("mark", price=price)
+    partial = step("reconcile")
+    assert partial["reserved"] == 12 and partial["exposure"] == 24
+    assert sim.run(book.path) == partial
+    assert step("halt")["halted"]
+    command = request(sim.run(book.path)["seq"], "mark", price=price)
+    closed = sim.run(book.path, command)
+    assert closed == sim.run(book.path, command)
+    assert [e["command"]["action"] for e in closed["events"][-3:]] == ["mark", "cancel", "exit"]
+    assert all(e["parent_request"] == command["request_id"] for e in closed["events"][-2:])
+    assert closed["events"][-1]["trigger"] == trigger
+    assert closed["reserved"] == closed["exposure"] == 0
+    assert closed["halted"] and len(closed["deals"]) == 2
+    assert closed["balance"] == 10000 + net and closed["performance"]["summary"]["net"] == net
+    assert closed["calendar"]["days"][0]["net"] == net
+    assert closed["daily_loss"] == max(-net, 0)
+    step("resume")
+    with pytest.raises(sim.SimulationError):
+        step("fill", volume=1)
+
+
+def test_planned_protection_rolls_back_cancel_if_stop_fails(book, monkeypatch):
+    book.step("reserve", side="compra", volume=2, stop=95, target=105)
+    book.step("accept")
+    before = book.step("fill", volume=1)
+    command = request(before["seq"], "mark", price=95)
+
+    def failure(*args):
+        raise RuntimeError("saída falhou")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sim, "_deal", failure)
+        with pytest.raises(RuntimeError, match="saída falhou"):
+            sim.run(book.path, command)
+    assert sim.run(book.path) == before
+    assert sim.run(book.path, command)["balance"] == 9993
+
+
+def test_plan_validates_both_levels_and_leaves_other_unfilled_intent_untouched(book):
+    for fields in (dict(stop=95), dict(target=105), dict(stop=100, target=110),
+                   dict(stop=99.5, target=101), dict(stop=105, target=95), dict(stop=90, target=112)):
+        with pytest.raises(sim.SimulationError):
+            book.step("reserve", side="compra", volume=1, **fields)
+    assert sim.run(book.path)["seq"] == 0
+    book.step("reserve", side="compra", volume=1, stop=95, target=105)
+    book.step("accept")
+    book.step("fill", volume=1)
+    book.uid = str(uuid.uuid4())
+    book.step("reserve", side="venda", volume=2, stop=105, target=95)
+    book.step("accept")
+    after = book.step("mark", price=94)
+    assert len(after["deals"]) == 2 and after["reserved"] == 24
+    assert after["intents"][1]["state"] == "ACEITA"
+    assert "protection" not in book.step("cancel")["intents"][1]
+
+
+def test_stop_competes_with_fill_on_same_partial_revision(book):
+    book.step("reserve", side="compra", volume=2, stop=95, target=105)
+    book.step("accept")
+    current = book.step("fill", volume=1)
+    seq = current["seq"]
+    barrier = threading.Barrier(2)
+
+    def submit(command):
+        barrier.wait()
+        try:
+            return sim.run(book.path, command)["seq"]
+        except sim.SimulationError as exc:
+            assert "mudou" in str(exc)
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(submit, [request(seq, "mark", price=95),
+                                        request(seq, "fill", book.uid, volume=1)]))
+    assert results.count(None) == 1
+    after = sim.run(book.path)
+    if after["exposure"]:
+        assert after["exposure"] == 24 and after["reserved"] == 0
+        after = book.step("mark", price=95)
+        assert after["balance"] == 9986
+    else:
+        assert after["balance"] == 9993
+    assert after["exposure"] == after["reserved"] == 0
+    assert sum(d["volume"] for d in after["deals"] if d["entry"] == 1) == after["intents"][0]["filled"]
+
+
+def test_each_simulation_level_preview_matches_the_deal_contract(book):
+    levels = sim.protection_levels()
+    assert set(levels) == {"compra", "venda"}
+    for side, sign in (("compra", 1), ("venda", -1)):
+        assert {row["price"] for row in levels[side]} == set(range(90, 111)) - {100}
+        for row in levels[side]:
+            movement = sign * (row["price"] - 100)
+            assert row["kind"] == ("stop" if movement < 0 else "target")
+            assert row["results"] == [dict(volume=q, net=(movement - 2) * q) for q in range(1, 6)]
