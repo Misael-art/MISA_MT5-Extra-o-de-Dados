@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Entrega incerta na simulação.** A aba guarda o identificador da ação até conferir a resposta ou o diário após uma falha. Reabrir a boleta na mesma aba e origem procura o recibo sem retransmissão. Se ainda não existir, a entrega pode ser bloqueada de forma explícita, com bloqueio conjunto de novas entradas. Essa decisão não substitui o tratamento de uma execução incerta que já consta do diário. A proteção contra a entrega tardia fica no diário local. O aviso pendente da aba não migra para outro navegador ou origem.
+
 **F1 · Conferência do cursor.** No tópico de intenções simuladas, a janela pede um ponto de controle quando o diário fica ocioso. O servidor informa o número entregue na primeira leitura vazia e depois a cada três segundos de ociosidade, sujeito à cadência de leitura. Um cursor divergente força a reconexão a partir do último evento contínuo, sem criar recibos ou depender de novo comando. Os demais tópicos e clientes anteriores conservam o protocolo.
 
 **F0/F4 · Saldo e encerramentos.** Na simulação, abra Movimentos por data do negócio e confira os recibos do dia. O saldo usa a data efetiva de cada entrada e saída, mesmo que o recibo só seja confirmado no dia seguinte. O calendário atribui cada ciclo ao encerramento. A perda consumida no limite considera cada saída desfavorável com os custos correspondentes. Cortes antigos conservam o relatório e o hash originais.
