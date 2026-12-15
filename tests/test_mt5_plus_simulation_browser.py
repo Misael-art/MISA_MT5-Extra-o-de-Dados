@@ -540,3 +540,59 @@ def test_frozen_simulation_filters_by_intent_and_exports_exact_dossier(chrome_pl
     digest = receipt.pop("digest")
     assert digest == simulation._digest(receipt)
     assert not other.errors
+
+
+def test_sim_price_uses_confirmed_receipts_and_follows_live_revision(chrome_plus):
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular perda de confirmação")
+    page.text("Execução incerta")
+    selector = 'section[aria-label="Preços e negócios confirmados de SIM"]'
+    assert not page.js(f"document.querySelector('{selector}') !== null")
+    page.click("Conferir recibo")
+    page.text("Entrada · compra · negócio 1 · posição 1 · 1 a 100,00")
+    wait_for("preço confirmado", lambda: page.js(f"!!document.querySelector('{selector} canvas')"))
+    observer = page.another_tab()
+    observer.route("performance")
+    observer.click("Simulação")
+    observer.text("Entrada · compra · negócio 1 · posição 1 · 1 a 100,00")
+    original = observer.js("performance.timeOrigin")
+    page.call("Page.bringToFront")
+    page.click("Aplicar proteção")
+    page.text("Stop 95 · alvo 105")
+    wait_for("marcação", lambda: page.js("""(() => {
+      const mark = document.querySelector('input[aria-label="Cotação fictícia de SIM"]');
+      if (!mark || mark.closest('[inert]')) return false;
+      mark.value = '107';
+      return true;
+    })()"""))
+    page.click("Marcar posições abertas")
+    page.text("Saída por alvo")
+    observer.call("Page.bringToFront")
+    observer.text("Saída · venda · negócio 2 · posição 1 · 1 a 107,00")
+    assert observer.js("performance.timeOrigin") == original
+    assert observer.js(f"document.querySelectorAll('{selector} option').length") == 3
+    observer.js(f"""(() => {{
+        const select = document.querySelector('{selector} select');
+        select.selectedIndex = 1;
+        select.dispatchEvent(new Event('change'));
+        select.scrollIntoView({{block:'center'}});
+    }})()""")
+    observer.text("Cotação · 107,00 · evento 6")
+    observer.js(f"""window.previousSimSelect = document.querySelector('{selector} select'); true""")
+    observer.click("Reler diário")
+    wait_for("novo recibo após a releitura", lambda: observer.js(f"""
+        !!document.querySelector('{selector} select') && !window.previousSimSelect.isConnected"""))
+    assert observer.js(f"""document.querySelector('{selector} select').value""") == "6"
+    observer.text("Cotação · 107,00 · evento 6")
+    observer.js(f"""document.querySelector('{selector}').scrollIntoView({{block:'center'}})""")
+    observer.capture("marcacao")
+    observer.click("Seguir último evento")
+    assert observer.js(f"""document.querySelector('{selector} select').value""") == "7"
+    observer.click("Abrir dossiê desta revisão")
+    observer.text("Revisão congelada 7")
+    observer.text("Saída · venda · negócio 2 · posição 1 · 1 a 107,00")
+    observer.text("líquido 5,00")
+    assert not observer.errors

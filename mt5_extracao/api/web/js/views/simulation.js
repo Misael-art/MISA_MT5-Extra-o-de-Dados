@@ -1,4 +1,5 @@
 // Ensaio F0. Nenhuma entrada deste painel vem do terminal ou usa a seleção global.
+import { simulationPrice } from "./simulation_price.js";
 import { equityChart } from "../result_charts.js";
 import * as ws from "../ws.js";
 import { api, clear, errorBox, fmt, h, metric, table } from "../core.js";
@@ -78,6 +79,18 @@ function dossierDownload(data, params) {
   return h("div", { class: "toolbar" }, button, status);
 }
 
+function simulationCharts(data, title, selection) {
+  const equity = equityChart(data.equity_curve, title);
+  const price = simulationPrice(data.events, selection);
+  if (!price) return equity;
+  return {
+    element: [equity?.element, h("h3", {}, "Preço de SIM · negócios e cotações"), price.element,
+      h("p", { class: "hint" }, "Eixo horizontal por evento do diário. Setas para cima indicam compras e para baixo, vendas. Selecione um ponto ou escolha o evento na lista. Apenas preços fictícios confirmados.")],
+    draw() { equity?.draw(); price.draw(); },
+    dispose() { equity?.dispose(); price.dispose(); },
+  };
+}
+
 function report(data, chart, frozen = false) {
   const summary = data.performance.summary;
   return [
@@ -113,6 +126,7 @@ export function simulationPanel(root, interactive = false) {
   let busy = false;
   let connected = false;
   let disposed = false;
+  const priceSelection = {};
   let revision = -1;
   let generation = 0;
   let pending = false;
@@ -147,7 +161,7 @@ export function simulationPanel(root, interactive = false) {
       if (disposed || current !== generation) return;
       revision = data.seq;
       chart?.dispose();
-      chart = equityChart(data.equity_curve, "Curva de patrimônio da simulação");
+      chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
       draw(data);
       chart?.draw();
       clear(status, `Revisão ${data.seq} · ${data.events.at(-1)?.state ?? "sem intenções"}`);
@@ -373,7 +387,7 @@ export function simulationDossier(root, query) {
   if (query.has("day")) params.set("day", query.get("day"));
   api(`${endpoint}/dossier?${params}`).then(data => {
     if (disposed) return;
-    chart = equityChart(data.equity_curve, "Patrimônio no corte simulado");
+    chart = simulationCharts(data, "Patrimônio no corte simulado");
     clear(body, h("p", {}, `Revisão congelada ${data.seq} · ${timestamp(data.events.at(-1).time_msc)} UTC · SIM · conta 11 · QA · carteira 1`),
       h("p", { class: "hint", style: "overflow-wrap:anywhere" }, `Cenário sintético · SHA-256 ${data.digest}`),
       !data.reconciled && h("p", { class: "notice" }, "Execução incerta nesta revisão. Somente os negócios confirmados estão no saldo."),
