@@ -11,7 +11,7 @@ const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
 const iso = (d) => d.toISOString().slice(0, 10);
 
-export function renderCampaigns(container) {
+export function renderCampaigns(container, inventoryRequest) {
   const robotSel = h("select", { "aria-label": "Robô da campanha", style: "min-width:240px" }, h("option", { value: "" }, "Carregando catálogo…"));
   const symbols = h("input", { type: "text", list: "campanha-ativos", placeholder: "ativos separados por vírgula", "aria-label": "Ativos da campanha", style: "min-width:220px" });
   const symbolList = h("datalist", { id: "campanha-ativos" });
@@ -162,7 +162,7 @@ export function renderCampaigns(container) {
     } catch (error) { clear(savedBox, h("p", { class: "muted" }, `Planos indisponíveis: ${error.message}`)); }
   }
 
-  Promise.all([api("/api/campaigns/robots"), api("/api/data/inventory"), api("/api/validation/options")]).then(([r, inv, o]) => {
+  Promise.all([api("/api/campaigns/robots"), inventoryRequest, api("/api/validation/options")]).then(([r, inv, o]) => {
     if (!alive) return;
     robots = r.items;
     clear(robotSel, robots.map((x) => h("option", { value: x.key }, `${x.name} (${x.key})${x.executable ? "" : " · só prévia"}`)));
