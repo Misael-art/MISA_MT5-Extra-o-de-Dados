@@ -2,6 +2,11 @@
 
 ## MT5 Plus · Fila de retomada
 
+**Corte de 15/12.** Leia o [parecer e o arquivo do Tkinter](docs/repasse/MT5_PLUS_PARECER_20261215.md).
+A evolução da interface anterior está congelada. Conservar comparação, retorno e testes de serviços comuns até D9.
+O atalho foi conferido em #574. O monitor de SIM em #575 aguarda a prova em janela visível e o CI do próprio SHA.
+O trabalho posterior preservado em outra branch não faz parte da prévia.
+
 A matriz desta composição tem 195 de 551 ações verdes, com rota, tela e
 referência de evidência para cada uma. Os critérios de novos recursos e
 os aceites de ambiente seguem o [registro da especificação][spec-plus].

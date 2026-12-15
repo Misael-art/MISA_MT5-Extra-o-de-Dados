@@ -1,5 +1,10 @@
 # Roadmap: construtor de bases MT5 completo (Windows + Linux)
 
+**Diretriz de 15/12/2026.** Direcionar a evolução da interface ao MT5 Plus.
+O [arquivo do Tkinter e o parecer por fase](repasse/MT5_PLUS_PARECER_20261215.md) registram
+o congelamento do cliente legado. As referências anteriores a melhorias de tela no Tk são históricas.
+A retirada permanece condicionada a D9.
+
 ## Drive — revisão sintética de 07/11/2026
 
 SQLite/uma conta: PR302 com entrada privada de recuperação, retry sem duplicata e restauração isolada. 99 testes integrados e 28 focados no ajuste final do cofre (sobrepostos), launcher Linux/Xvfb e doctor offline aprovados. Múltiplas contas, pacotes por ativo e reunião serão PRs próprias dependentes, ainda pendentes. Teste real do proprietário só depois da composição sintética completa. [Contrato e aceites](PLANO_DE_TRABALHO.md#t2030-host1-drive--estado-de-revisão-em-07112026).

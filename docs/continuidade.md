@@ -1,3 +1,9 @@
+## 15/12/2026 · Interface do MT5 Plus
+
+[Consultar o parecer e os objetos arquivados](repasse/MT5_PLUS_PARECER_20261215.md).
+O cliente Tkinter está congelado para evolução. Preservar as ações ainda sem equivalente, os testes de compatibilidade
+e o retorno. Prévia #574, monitor #575 em revisão e protótipos separados. Operação nativa bloqueada.
+
 ## Drive — remoção idempotente no cofre, 07/11/2026
 
 O adaptador trata a ausência de uma senha dentro da operação do backend, antes da sanitização genérica de erros. Assim criar a primeira chave ou desconectar sem chave anterior continua idempotente, sem expor mensagens do cofre. Dois testes dirigidos aprovados com backend simulado; sem acesso a credenciais reais. Correção do mesmo objetivo na PR302, separada do incremento de múltiplas contas.
