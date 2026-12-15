@@ -238,6 +238,10 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
            "valuation": {**result.valuation, "stored_cashflow_encoding": "sparse_bar_close_events"},
            "trades": [[str(t.exit_time), float(t.pnl), float(t.volume)] for t in result.trades],
            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")}
+    from mt5_extracao.backtest_progress import current
+    observer = current()
+    if observer:
+        observer.seal()
     store.save_run(db, run, **({"control": control} if control is not None else {}))
     from mt5_extracao.trade_analytics import importers       # Laboratório (T16.2): operações completas no livro
     importers.safely(importers.record_python_run, db, run, result.trades, trajectory=result.trajectory)
@@ -645,7 +649,18 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
     failed = False
     try:
         plan = budget.prepare(jobs, start=start, end=end, preset=preset, resume_latest=resume and batch_id is None)
-        for (robot, symbol, timeframe), entry in zip(jobs, plan):
+        if watch:
+            watch.prepared(budget)
+        def ordered_pairs():
+            if not watch:
+                yield from zip(jobs, plan)
+                return
+            pairs = list(zip(jobs, plan))
+            while pairs:
+                index = next((i for i, ((r, s, t), _) in enumerate(pairs) if not watch.deferred((r.key, s, t))), 0)
+                yield pairs.pop(index)
+
+        for (robot, symbol, timeframe), entry in ordered_pairs():
             item = {"robot": robot.key, "symbol": symbol, "timeframe": timeframe, "run": None, "error": "", "skipped": False}
             control = None
             try:

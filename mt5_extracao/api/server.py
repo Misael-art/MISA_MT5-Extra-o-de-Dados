@@ -85,8 +85,13 @@ def _browser_ids(record):
 def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     app = FastAPI(title="MT5 Plus", version="0.1.0", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
     from .sampler import Supervisor
-    from mt5_extracao.backtest_progress import Registry
+    from mt5_extracao.backtest_progress import Registry, Stopped
     ctx.backtest_monitor = Registry()
+
+    @app.exception_handler(Stopped)
+    async def stopped_test(request, exc):
+        return JSONResponse({"error": "Teste interrompido pelo monitor."}, status_code=409)
+
     app.state.sampler = Supervisor(ctx)
     hub = Hub()
     app.state.ctx, app.state.guard, app.state.hub = ctx, guard, hub
@@ -1905,6 +1910,29 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     from . import backtests_view as backtests_mod
     backtest_batches = backtests_mod.BacktestBatches()
     app.state.backtest_batches = backtest_batches
+
+    from .backtest_resume import Recovery
+    recovery = Recovery()
+
+    @app.post("/api/backtests/monitor")
+    async def backtest_control(request: Request):
+        action = await _body(request)
+        if not isinstance(action, dict):
+            return JSONResponse({"error": "Controle inválido."}, status_code=400)
+        if action == {"action": "recover"}:
+            handlers = {
+                "batch": lambda body, bid, modes: backtest_batches.submit(ctx, body, recovery_id=bid, controls=modes),
+                "base": lambda body, bid, modes: base_batteries.submit(ctx, body, _forget_base_extras,
+                                                                     recovery_id=bid, controls=modes),
+                "campaign": lambda body, bid, modes: campaign_runs.submit(ctx, body, controls=modes),
+            }
+            return await run_in_threadpool(recovery.recover, ctx, handlers)
+        if set(action) != {"revision", "action", "target"}:
+            return JSONResponse({"error": "Informe revisão e escopo do comando."}, status_code=400)
+        try:
+            return await run_in_threadpool(ctx.backtest_monitor.control, **action)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=409)
 
     @app.get("/api/backtests/monitor")
     def backtest_monitor(details: bool = True):

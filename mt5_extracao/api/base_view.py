@@ -116,7 +116,7 @@ class Batteries:
         self._lock = threading.Lock()
         self._jobs: dict = {}
 
-    def submit(self, ctx, body, on_finish=None) -> dict:
+    def submit(self, ctx, body, on_finish=None, *, recovery_id=None, controls=None) -> dict:
         from mt5_extracao.robots import catalog, runner
         body = body if isinstance(body, dict) else {}
         db = ctx.db
@@ -148,8 +148,11 @@ class Batteries:
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "created": time.monotonic(),
                    "request": {"series": [item["table"] for item in series], "robots": [r.key for r in robots]},
                    "current": 0, "total": len(jobs), "lines": [], "result": None, "error": None, "results": []}
-            batch = runner.BatchRunner(db, ctx.config, jobs, on_event=lambda event: self._event(ctx, job, event, on_finish))
+            from .backtest_resume import Resume
+            batch = runner.BatchRunner(db, ctx.config, jobs, batch_id=recovery_id,
+                                       on_event=lambda event: self._event(ctx, job, event, on_finish))
             batch.observe(ctx.backtest_monitor, "Minha base")
+            batch.watch.recovery = Resume(db, "base", job["request"], controls)
             job.update(runner=batch, batch_id=batch.batch_id)
             self._jobs[job["job_id"]] = job
             finished = [k for k, v in sorted(self._jobs.items(), key=lambda kv: kv[1]["created"])

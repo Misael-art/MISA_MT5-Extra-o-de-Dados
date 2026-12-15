@@ -116,3 +116,90 @@ def test_batch_stream_uses_each_result_once(monkeypatch):
     watch.end()
     assert len(result) == 2 and current() is None
     assert registry.snapshot()["reused"] == 1 and registry.snapshot()["completed"] == 2
+
+
+def test_controls_scoped_pause_resume_stop_and_stale_action():
+    import threading
+    import pytest
+    from mt5_extracao.backtest_progress import Stopped
+    registry = Registry()
+    a, b = ("A", "EURUSD", "H1"), ("B", "EURUSD", "M5")
+    w = registry.add("Lote", [a, b])
+    row = registry.snapshot()["rows"][0]["id"]
+    rev = registry.snapshot()["revision"]
+    registry.control(rev, "pause", row)
+    with pytest.raises(ValueError):
+        registry.control(rev, "resume", row)
+    entered, completed = threading.Event(), threading.Event()
+
+    def work():
+        entered.set()
+        with w.track(a):
+            current().begin(100, 100)
+            current().advance(25)
+        completed.set()
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    assert entered.wait(2)
+    with w.track(b):
+        current().begin(100, 100)
+        current().advance(40)
+        assert registry.snapshot()["paused"] == 1 and not completed.is_set()
+        registry.control(registry.snapshot()["revision"], "resume", row)
+        assert completed.wait(3)
+        registry.control(registry.snapshot()["revision"], "stop", registry.snapshot()["rows"][1]["id"])
+        with pytest.raises(Stopped):
+            current().advance(60)
+    worker.join(2)
+    w.finish(a, {"metrics":{"trades":0}})
+    w.finish(b, None)
+    w.end()
+    data = registry.snapshot()
+    assert data["completed"] == 1 and data["interrupted"] == 1 and data["failed"] == 0
+    assert data["percent"] < 100 and not data["active"]
+    new = registry.add("Lote", [a])
+    with pytest.raises(ValueError):
+        registry.control(registry.snapshot()["revision"], "stop", row)
+    registry.control(registry.snapshot()["revision"], "pause", None)
+    assert registry.snapshot()["paused"] == 1
+    registry.control(registry.snapshot()["revision"], "resume", None)
+    assert registry.snapshot()["paused"] == 0
+    new.end()
+
+
+def test_recovery_after_owner_exit_keeps_pauses_and_checks_claim(tmp_path, monkeypatch):
+    import json
+    from sqlalchemy import create_engine, text
+    from mt5_extracao.api.backtest_resume import Recovery, Resume
+    from mt5_extracao.robots import budget, catalog
+    from mt5_extracao import process_owner
+
+    db = SimpleNamespace(engine=create_engine("sqlite:///" + str(tmp_path / "owned.db")))
+    budget.ensure_schema(db)
+    key = ("python:ema_atr", "EURUSD", "H1")
+    owner = json.dumps({"pid": 101})
+    plan = dict(signature="f"*64, jobs=[{"key": budget.job_key(*key), "kind": catalog.PYTHON}])
+    with db.engine.begin() as conn:
+        conn.execute(text("INSERT INTO _robot_batch_queue "
+                          "(batch_id,plan_json,owner_json,status,reason,elapsed,updated_at) "
+                          "VALUES ('id',:plan,:owner,'running','',0,'2026-01-01')"),
+                     dict(plan=json.dumps(plan), owner=owner))
+    r = Registry()
+    watch = r.add("Lote", [key])
+    watch.recovery = Resume(db, "batch", {"robots": ["python:ema_atr"]})
+    guard = SimpleNamespace(_claimed=True, _owner_json=owner, _plan=plan, batch_id="id")
+    watch.prepared(guard)
+    r.control(r.snapshot()["revision"], "pause", None)
+    ctx, seen = SimpleNamespace(db=db), []
+    handlers = {"batch": lambda body, bid, modes: seen.append((body, bid, modes))}
+    service = Recovery()
+    monkeypatch.setattr(process_owner, "is_alive", lambda identity: True)
+    assert service.recover(ctx, handlers)["resumed"] == 0
+    monkeypatch.setattr(process_owner, "is_alive", lambda identity: False)
+    assert service.recover(ctx, handlers)["resumed"] == 1
+    assert seen == [({"robots": ["python:ema_atr"]}, "id", {budget.job_key(*key): "pause"})]
+    assert service.recover(ctx, handlers)["resumed"] == 0
+    watch.end()
+    assert Recovery().recover(ctx, handlers)["resumed"] == 0
+    db.engine.dispose()

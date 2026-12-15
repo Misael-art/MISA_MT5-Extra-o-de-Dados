@@ -1,4 +1,4 @@
-import { api, clear, fmt, h } from "./core.js";
+import { api, clear, confirmDialog, fmt, h, toast } from "./core.js";
 
 const pct = value => value == null ? "—" : fmt.num(value, Number.isInteger(value) ? 0 : 1) + "%";
 const duration = s => s == null ? "—" : s < 60 ? s + " s" :
@@ -9,7 +9,17 @@ const cell = (...content) => h("td", { class: "num" }, ...content);
 const outcome = (amount, stamp) => cell(h("span", { class: fmt.signClass(amount) }, fmt.signed(amount)),
   stamp && h("small", { title: stamp }, fmt.dateTime(stamp).slice(0, 16)));
 
-function detail(r) {
+function buttons(item, command) {
+  const target = item.id || null;
+  const name = target ? item.name : "todos os testes";
+  const toggle = item.paused ? "Retomar" : "Pausar";
+  const button = (label, action, symbol) => h("button", { title: label + " " + name,
+    "aria-label": label + " " + name, onclick: () => command(action, target, name) }, target ? symbol : label);
+  return h("span", { class: "bt-actions" }, button(toggle, item.paused ? "resume" : "pause", item.paused ? "▶" : "Ⅱ"),
+    button("Parar", "stop", "■"));
+}
+
+function detail(r, command) {
   const colour = { "concluído": "good", "reutilizado": "good", "falhou": "bad", "interrompido": "warn" }[r.state] || "";
   const waiting = r.state === "fila";
   const estimate = waiting || r.state === "executando";
@@ -19,6 +29,7 @@ function detail(r) {
     h("td", {}, h("span", { class: "bt-state " + colour }, r.state),
       h("span", { class: "bt-percent" }, pct(r.percent)),
       meter(r.percent, "Progresso de " + r.name)),
+    cell(r.stoppable && buttons(r, command)),
     cell(estimate ? duration(r.eta) : "—", waiting && r.eta != null && small("duração")),
     cell(factor), cell(fmt.pct(r.dd, 2), r.floating_dd != null && small("Flut. " + fmt.pct(r.floating_dd, 2))),
     cell(fmt.money(r.balance, r.currency), r.initial != null && small("Inicial " + fmt.num(r.initial))),
@@ -36,16 +47,29 @@ export function startMonitor() {
   const summary = h("button", { class: "bt-summary", "aria-expanded": "false", "aria-controls": "bt-details" });
   const hide = h("button", { title: "Dispensar monitor", "aria-label": "Dispensar monitor" }, "×");
   const body = h("tbody");
-  const headers = ["Teste", "Progresso", "Estimativa", "PF", "DD máx.", "Saldo", "Líquido", "Pico lotes",
+  const commands = h("span", { class: "bt-commands" });
+  const headers = ["Teste", "Progresso", "Ações", "Estimativa", "PF", "DD máx.", "Saldo", "Líquido", "Pico lotes",
     "Maior perda", "Maior ganho", "Vitórias / Op.", "Acerto"];
   const box = h("div", { id: "bt-details", hidden: true },
     h("div", { class: "bt-scroll", tabindex: 0, role: "region", "aria-label": "Resultados por execução" },
       h("table", {}, h("thead", {}, h("tr", {}, headers.map((name, i) =>
         h("th", { scope: "col", class: i > 1 ? "num" : "" }, name)))), body)),
-    h("div", { class: "bt-help" }, "PF e DD por operação encerrada · Saldo sem aportes · Pico em lotes · Horários da série · Estimativas por barras · — sem medição"));
+    h("div", { class: "bt-help" }, "Retomada automática por plano salvo · Teste avulso pausado apenas nesta sessão · PF e DD por operação encerrada · Saldo sem aportes · Pico em lotes · Horários da série · Estimativas por barras · — sem medição"));
   const alert = h("span", { role: "status", class: "warn" });
-  clear(root, h("div", { class: "bt-bar" }, summary, alert, h("label", { title: "Reduzir a barra ao terminar" },
+  clear(root, h("div", { class: "bt-bar" }, summary, commands, alert, h("label", { title: "Reduzir a barra ao terminar" },
     auto, "Recolher ao terminar"), hide), box);
+
+  let sending = false, restarting = false;
+  async function control(action, target, name) {
+    if (sending || !last || root.classList.contains("bt-stale")) return;
+    const revision = last.revision;
+    if (action === "stop" && !await confirmDialog("Parar " + name + "? Os resultados concluídos serão mantidos. Para continuar depois, use Pausar.")) return;
+    sending = true;
+    try {
+      await api("/api/backtests/monitor", { method:"POST", body:{ action, revision, target } });
+    } catch (e) { toast(e.message, "bad"); }
+    finally { sending = false; schedule(0); }
+  }
 
   function draw(data) {
     const finished = !data.active;
@@ -55,7 +79,9 @@ export function startMonitor() {
     if (finished && last?.active && auto.checked) expanded = false;
     const compact = finished && auto.checked && !expanded;
     const issues = data.failed || data.interrupted;
-    const status = finished ? (issues ? "Encerrado com pendências" : "Concluído") : "Em execução";
+    if (last?.revision !== data.revision || last?.controllable !== data.controllable || last?.paused !== data.paused)
+      clear(commands, data.controllable > 0 && buttons({ paused: data.paused === data.controllable }, control));
+    const status = finished ? (issues ? "Encerrado com pendências" : "Concluído") : data.paused && data.paused === data.controllable ? "Pausa solicitada" : "Em execução";
     hide.hidden = !finished;
     box.hidden = !expanded;
     summary.setAttribute("aria-expanded", String(expanded));
@@ -64,6 +90,7 @@ export function startMonitor() {
       h("span", {}, data.completed + " de " + data.total + (data.completed === 1 ? " concluído" : " concluídos")),
       data.reused > 0 && h("span", {}, data.reused + (data.reused === 1 ? " reutilizado" : " reutilizados")),
       !finished && h("span", {}, data.running + " em curso · " + data.pending + " na fila"),
+      data.paused > 0 && h("span", {class:"warn"}, "Pausas " + data.paused),
       data.failed > 0 && h("span", { class: "bad" }, "Falhas " + data.failed),
       data.interrupted > 0 && h("span", { class: "warn" }, "Interrompidos " + data.interrupted),
       !compact && meter(data.percent, "Progresso geral"),
@@ -76,7 +103,18 @@ export function startMonitor() {
         const signature = JSON.stringify(row);
         const old = body.children[i];
         if (old?.signature === signature) return;
-        const tr = detail(row);
+        const tr = detail(row, control);
+        if (old && old.children[2].firstChild && tr.children[2].firstChild &&
+            old.children[2].textContent === tr.children[2].textContent && old.rowKey === row.id) {
+          // Manter o foco na ação mesmo quando os indicadores mudam.
+          for (let j = 0; j < tr.cells.length; j++) {
+            if (j !== 2) old.cells[j].replaceChildren(...tr.cells[j].childNodes);
+          }
+          old.className = tr.className;
+          old.signature = signature;
+          return;
+        }
+        tr.rowKey = row.id;
         tr.signature = signature;
         if (old) old.replaceWith(tr);
         else body.append(tr);
@@ -97,6 +135,7 @@ export function startMonitor() {
     const deadline = setTimeout(() => controller.abort(), 5000);
     try {
       const data = await api("/api/backtests/monitor?details=" + expanded, { signal: controller.signal });
+      if (root.classList.contains("bt-stale")) recover();
       alert.textContent = "";
       root.classList.remove("bt-stale");
       if (!expanded || data.rows.length || !data.total) draw(data);
@@ -123,5 +162,17 @@ export function startMonitor() {
   };
   window.addEventListener("backtest-request", () => schedule(100));
   document.addEventListener("visibilitychange", () => { if (!document.hidden) schedule(0); });
+  // POST autenticado. O serviço só recupera planos Python de proprietários comprovadamente encerrados.
+  function recover() {
+    if (restarting) return;
+    restarting = true;
+    api("/api/backtests/monitor", { method: "POST", body: { action: "recover" } })
+    .then(result => {
+      if (result.resumed) toast("Planos retomados por checkpoint · " + result.resumed);
+      if (result.blocked) toast("Confira os planos que não puderam ser retomados.", "warn");
+    }).catch(() => toast("Recuperação de backtests indisponível. Confira a conexão.", "warn"))
+    .finally(() => { restarting = false; schedule(0); });
+  }
+  recover();
   poll();
 }

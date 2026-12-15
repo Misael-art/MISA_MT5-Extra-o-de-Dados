@@ -115,6 +115,10 @@ def strategy_backtest(config, db, body) -> dict:
             raise StudyError("sem_dados", research.missing_message([symbol], source_tf), 404)
         spec = specs.load_spec(db, symbol)
         result = run_backtest(df, strategy, spec, research.backtest_config(config))
+        from mt5_extracao.backtest_progress import current
+        observer = current()
+        if observer:
+            observer.seal()
     except StudyError:
         raise
     except ValueError as error:
@@ -158,7 +162,7 @@ class BacktestBatches:
         self._lock = threading.Lock()
         self._jobs: dict = {}
 
-    def submit(self, ctx, body) -> dict:
+    def submit(self, ctx, body, *, recovery_id=None, controls=None) -> dict:
         from mt5_extracao.robots import catalog
         from mt5_extracao.robots.budget import Budget
         body = body if isinstance(body, dict) else {}
@@ -190,10 +194,11 @@ class BacktestBatches:
         with self._lock:
             if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
                 raise StudyError("lote_em_andamento", "Já há um lote de backtests em andamento; aguarde ou cancele-o.", 409)
-            budget = Budget(db, ctx.config)
+            budget = Budget(db, ctx.config, batch_id=recovery_id)
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "request": request,
                    "created": time.monotonic(), "budget": budget, "batch_id": budget.batch_id, "current": 0,
                    "total": total, "lines": [], "result": None, "error": None}
+            job["controls"] = controls
             self._jobs[job["job_id"]] = job
             finished = [k for k, v in sorted(self._jobs.items(), key=lambda kv: kv[1]["created"])
                         if v["state"] not in ("na_fila", "executando")]
@@ -212,7 +217,11 @@ class BacktestBatches:
 
         watch = ctx.backtest_monitor.add("Lote", [(r.key, s, t.name) for r in robots for t in tfs for s in symbols])
 
+        from .backtest_resume import Resume
+        watch.recovery = Resume(ctx.db, "batch", job["request"], job["controls"])
+
         def progress(item):
+            job["batch_id"] = budget.batch_id
             watch.finish((item["robot"], item["symbol"], item["timeframe"]), item["run"],
                          reused=item["skipped"], interrupted=item.get("status") == "interrupted")
             job["current"] += 1
@@ -227,7 +236,8 @@ class BacktestBatches:
 
         try:
             results = backtest.run_batch(ctx.db, ctx.config, robots, symbols, tfs, start, end, None,
-                                         resume=job["request"]["resume"], progress=progress, budget=budget, watch=watch)
+                                         resume=job["request"]["resume"], progress=progress, budget=budget, watch=watch,
+                                         batch_id=budget.batch_id if budget.explicit_id else None)
             failed = [r for r in results if r["run"] is None]
             skipped = sum(1 for r in results if r["skipped"])
             partial = bool(budget.reason) or len(results) < job["total"]

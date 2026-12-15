@@ -2837,3 +2837,28 @@ def test_ultra_portfolio_monitor_reconciles_same_campaign(chrome_plus, tmp_path)
     assert page.js("document.querySelectorAll('.ultra-books table').length") == 3
     assert page.js("document.querySelectorAll('.ultra-books table')[1].tBodies[0].rows.length") == 2
     assert page.js("document.querySelectorAll('.ultra-books table')[2].tBodies[0].rows[0].cells[5].innerText") == "3"
+
+
+def test_monitor_scoped_and_global_controls(chrome_plus):
+    page, ctx = chrome_plus
+    page.route("backtests")
+    keys = [("Teste", "EURUSD", "H1"), ("Teste", "GBPUSD", "M5")]
+    watch = ctx.backtest_monitor.add("Lote", keys)
+    page.click("Backtests ▾")
+    page.text("Teste · EURUSD · H1")
+    page.js("document.querySelector('.bt-scroll button[title^=Pausar]').click()")
+    page.text("Pausas 1")
+    assert ctx.backtest_monitor.snapshot()["rows"][0]["paused"]
+    assert not ctx.backtest_monitor.snapshot()["rows"][1]["paused"]
+    page.click("Pausar")
+    page.text("Pausas 2")
+    page.click("Retomar")
+    wait_for("retomada", lambda: ctx.backtest_monitor.snapshot()["paused"] == 0)
+    page.click("Parar")
+    page.click("Cancelar")
+    assert ctx.backtest_monitor.snapshot()["controllable"] == 2
+    page.click("Parar")
+    page.click("Confirmar")
+    wait_for("parada", lambda: ctx.backtest_monitor.snapshot()["controllable"] == 0)
+    watch.end()
+    page.text("Interrompidos 2")
