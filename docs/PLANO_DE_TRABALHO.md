@@ -1,11 +1,18 @@
 # Plano de trabalho detalhado
 
+<a id="retomada-individual"></a>
+**F9 · MP-PAR-04 · Retomada individual sobre #589.** Em Backtests, escolha uma estratégia ou use Rodar backtest nos detalhes de um robô Python. O Plus congela a série e o pedido de cada teste. A retomada fica disponível quando o plano está salvo. Uma queda de rede mantém o cálculo local e a tela volta a consultar o mesmo pedido. Se o serviço fechar durante o cálculo, abra o Plus com a mesma configuração e versão. A retomada automática verifica o encerramento do processo, a identidade do plano e a revisão dos dados. A parte interrompida é recalculada desde o início com a série original. Pausar exige Retomar. Parar encerra o pedido. O Tester nativo está fora desse fluxo.
+
+Em **Backtests → Resultados individuais**, abra o resultado gravado para consultar as métricas, a curva e a referência da série. Estratégias preservam o CSV de operações. Robôs apontam para o registro canônico. A tabela adicional começa com as novas execuções e não importa testes anteriores. Os resultados publicados dos lotes e das campanhas permanecem em seus repositórios. A interrupção antes de salvar o plano não oferece garantia de retomada. Se faltar confirmação, confira o monitor e o histórico antes de repetir.
+
+Validar `tests/test_mt5_plus_individual.py`, controles do monitor, contratos de estratégias e robôs e `test_individual_backtest_disconnect_and_reopen`. Em SQLite de ensaio, fechar a janela e o processo durante o cálculo, adicionar barras, reabrir e confrontar identificadores, conteúdo salvo e contagem de execuções. Repetir a abertura e verificar que não há duplicações.
+
 <a id="controles-backtests"></a>
 **F9 · MP-PAR-04 · Controle do monitor sobre #588.** Pausar e Retomar atuam nos pontos cooperativos de cálculo. Parar pede confirmação. Resultados publicados são mantidos. Um cálculo pausado fica em memória e pode ocupar o único trabalhador do lote sequencial. Pausas preservam os limites de recursos e de tempo. A estimativa fica suspensa enquanto houver pausa. A versão do comando protege a fila contra cliques antigos.
 
 A abertura do Plus e o retorno da API consultam por POST autenticado os checkpoints Python com executor local comprovadamente encerrado. A tabela adicional de retomada referencia o plano já congelado, sem armazenar credenciais, dados de preço ou resultados. O executor original precisa conferir o plano, a revisão, as configurações e o proprietário. Lote, Minha base e campanha retomam resultados publicados e recomeçam o teste interrompido no conjunto congelado. Falha de conexão com uma tela não cancela o executor local. A pausa deliberada continua registrada. Parada confirmada, limites recusados e dono desconhecido não autorizam retomada automática.
 
-Teste avulso sem plano aceita controles durante a sessão. Usar lote de uma combinação para retomada persistente. Agentes externos e o Tester nativo estão fora do monitor. Conferir test_mt5_plus_monitor, test_mt5_plus_api e test_mt5_plus_simulation_browser. Pendente qualificação após falha real de processo, indisponibilidade de banco, reconexão e reinício do sistema. Sem ativar negociação.
+Agentes externos e o Tester nativo estão fora do monitor. Conferir test_mt5_plus_monitor, test_mt5_plus_api e test_mt5_plus_simulation_browser. Pendente qualificação após falha real de processo, indisponibilidade de banco, reconexão e reinício do sistema. Sem ativar negociação.
 
 <a id="livros-ultra"></a>
 **F9 · LAB-MULTI · Capital compartilhado, sobre #587.** Em Laboratório → Ultra → Capital compartilhado, conferir as métricas de saldo fechado, o pico de posições, os bloqueios e as ocorrências da carteira e da experimental. As entradas usam apenas as chaves aceitas do livro do relatório. Cada par de execução e sequência deve ser único e o líquido deve conciliar ao centavo. Uma categoria de saída genérica não prova qual método a gerou. Uma grade sem registro continua sem prova.

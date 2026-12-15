@@ -1,3 +1,4 @@
+import { runIndividual } from "../individual.js";
 // Robôs (§8, §11.7): catálogo, detalhe como o painel do robô do Tk, backtest Python, reler e importar, pelos serviços de
 // mt5x robots. Iniciar, pausar, zerar e parar ficam para a F8 (executor e travas); nada aqui opera robôs ou envia ordem.
 import { deploymentMonitor } from "./simulation.js";
@@ -233,7 +234,7 @@ export function render(main, { store }) {
       const mine = openRequest;
       go.disabled = true; equityView?.dispose(); equityView = null;
       clear(box, h("p", { class: "hint muted" }, `Rodando ${r.name} em ${symbol.value} (${tf.value})…`));
-      try { const res = await api(`/api/robots/${encodeURIComponent(r.key)}/backtest`, { method: "POST", body: { symbol: symbol.value, timeframe: tf.value, period: period.value } }); if (mine === openRequest) { runView(res.run, box); load(false); } }
+      try { const res = await runIndividual(`/api/robots/${encodeURIComponent(r.key)}/backtest`, { symbol: symbol.value, timeframe: tf.value, period: period.value }); if (mine === openRequest) { runView(res.run, box); load(false); } }
       catch (error) { clear(box, h("p", { class: "notice bad" }, `Não foi possível rodar: ${error.message}. O resultado exibido não foi atualizado.`)); }
       finally { go.disabled = false; }
     } }, "Rodar backtest");

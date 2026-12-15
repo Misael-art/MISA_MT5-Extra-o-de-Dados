@@ -172,8 +172,10 @@ class _Watch:
         self.active = True
         self.registry = registry
         self.recovery = None
+        self.ident = self.restart = None
         for row in self.rows.values():
             row.now = self.now
+            row.watch = self
 
     def prepared(self, budget):
         with self.lock:
@@ -193,7 +195,8 @@ class _Watch:
             row.state, row.start = "executando", self.now()
         binding = _observer.set(row)
         try:
-            row.check()
+            if not self.ident:  # No teste individual, persistir o plano antes de aguardar a pausa.
+                row.check()
             yield
         finally:
             _observer.reset(binding)
@@ -281,10 +284,11 @@ class Registry:
             self.jobs.append(watch)
         return watch
 
-    def single(self, group, name, body, function, *args):
+    def single(self, group, name, body, function, *args, ident=None, restart=None):
         fields = body if isinstance(body, dict) else {}
         key = tuple(map(_label, (name or fields.get("strategy"), fields.get("symbol"), fields.get("timeframe"))))
         watch = self.add(group, [key])
+        watch.ident, watch.restart = ident, restart
         result = None
         try:
             with watch.track(key):

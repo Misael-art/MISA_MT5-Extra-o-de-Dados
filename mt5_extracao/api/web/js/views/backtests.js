@@ -1,3 +1,4 @@
+import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
 // backtest" do Tk, ação Backtest do painel e mt5x robots backtest em lote) e as estratégias (mt5x strategies).
 // Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração. Nada aqui envia ordem.
@@ -24,10 +25,15 @@ export function render(main) {
   let alive = true;
   let timer = null;
   const strategyBox = h("div");
+  const archive = h("div");
+  const opened = h("div");
+  let chart, refresh = 0, selection = 0, offset = 0;
   const batchBox = h("div");
   const infoBox = h("div");
   clear(main, viewHeader("Backtests", "Backtest de uma estratégia num ativo, lote de robôs Python em várias séries e o guia das estratégias, pelos mesmos serviços da CLI. Robôs MQL5 rodam no Strategy Tester do MT5 Extração."),
     h("section", { class: "card" }, h("h2", {}, "Backtest de estratégia"), h("p", { class: "hint" }, "O mesmo de mt5x backtest: uma estratégia num ativo e TF, com parâmetros e período opcionais."), strategyBox),
+    h("section", { class: "card section", id: "individual-history" }, h("h2", {}, "Resultados individuais"),
+      h("p", { class: "hint" }, "Estratégias e robôs Python. Ao reabrir o Plus, o teste interrompido recomeça com a série salva. Uma pausa manual aguarda Retomar."), archive, opened),
     h("section", { class: "card section" }, h("h2", {}, "Lote de backtests (robôs × ativos × TFs)"),
       h("p", { class: "hint" }, "O mesmo de mt5x robots backtest em lote e da ação Backtest do painel: cada robô em cada série, um teste por vez, com checkpoint. Os resultados ficam gravados e aparecem em Robôs, na matriz de resultados e no Dossiê."), batchBox),
     h("section", { class: "card section" }, h("h2", {}, "Estratégias"), h("p", { class: "hint" }, "O mesmo de mt5x strategies (no Tk, Ajuda › Sobre as estratégias)."), infoBox),
@@ -109,28 +115,85 @@ export function render(main) {
       clear(result);
       const params = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim().replace(",", ".")]));
       try {
-        const r = await api("/api/backtests/strategy", { method: "POST", body: { strategy: strategy.value, symbol: symbol.value, timeframe: tf.value, params, date_from: from.value || null, date_to: to.value || null } });
+        const r = await runIndividual("/api/backtests/strategy", { strategy: strategy.value, symbol: symbol.value, timeframe: tf.value, params, date_from: from.value || null, date_to: to.value || null });
         if (!alive) return;
         status.textContent = `${r.view.description} em ${r.symbol} ${r.timeframe}: ${fmt.int(r.bars)} barras (${r.data_start.slice(0, 10)} a ${r.data_end.slice(0, 10)}).`;
-        const exits = Object.entries(r.metrics.exit_reasons || {}).map(([k, n]) => `${k} ${n}`).join(", ");
-        equityView = equityChart(r.view.equity);
-        clear(result, chips(r.metrics), equityView?.element,
-          exits ? h("p", { class: "hint" }, `Saídas: ${exits}`) : null,
-          h("ul", { class: "hint muted" }, r.view.notes.map((n) => h("li", {}, n))),
-          h("div", { class: "toolbar" }, h("button", { onclick: () => saveText(`operacoes_${r.strategy}_${r.symbol}_${r.timeframe}.csv`, r.view.trades_csv) }, "Baixar operações (CSV)"),
-            h("span", { class: "hint" }, r.view.trades_total > r.view.trades.length ? `Últimas ${r.view.trades.length} de ${fmt.int(r.view.trades_total)} operações abaixo; o CSV tem todas.` : `${fmt.int(r.view.trades_total)} operação(ões).`)),
-          table([
-            { label: "Entrada", value: (t) => fmt.dateTime(t.entry_time) }, { label: "Saída", value: (t) => fmt.dateTime(t.exit_time) },
-            { label: "Lado", value: (t) => (t.direction > 0 ? "compra" : "venda") }, { label: "Volume", num: true, value: (t) => num(t.volume) },
-            { label: "Entrada (preço)", num: true, value: (t) => num(t.entry_price) }, { label: "Saída (preço)", num: true, value: (t) => num(t.exit_price) },
-            { label: "Resultado", num: true, value: (t) => num(t.pnl), cls: (t) => fmt.signClass(t.pnl) }, { label: "R", num: true, value: (t) => num(t.r_multiple) },
-            { label: "Barras", num: true, value: (t) => fmt.int(t.bars) }, { label: "Motivo", value: (t) => t.exit_reason }],
-            r.view.trades.slice().reverse(), { empty: "Nenhuma operação no período.", maxHeight: "420px" }));
-        equityView?.draw();
+        equityView = showStrategy(result, r);
       } catch (e) { status.textContent = ""; clear(result, errorBox(e)); }
       finally { go.disabled = false; }
     }
   }
+
+  function showStrategy(result, r) {
+    const exits = Object.entries(r.metrics.exit_reasons || {}).map(([k, n]) => `${k} ${n}`).join(", ");
+    const equityView = equityChart(r.view.equity);
+    clear(result, chips(r.metrics), equityView?.element,
+      exits ? h("p", { class: "hint" }, `Saídas: ${exits}`) : null,
+      h("ul", { class: "hint muted" }, r.view.notes.map((n) => h("li", {}, n))),
+      h("div", { class: "toolbar" }, h("button", { onclick: () => saveText(`operacoes_${r.strategy}_${r.symbol}_${r.timeframe}.csv`, r.view.trades_csv) }, "Baixar operações (CSV)"),
+        h("span", { class: "hint" }, r.view.trades_total > r.view.trades.length ? `Últimas ${r.view.trades.length} de ${fmt.int(r.view.trades_total)} operações abaixo; o CSV tem todas.` : `${fmt.int(r.view.trades_total)} operação(ões).`)),
+      table([
+        { label: "Entrada", value: (t) => fmt.dateTime(t.entry_time) }, { label: "Saída", value: (t) => fmt.dateTime(t.exit_time) },
+        { label: "Lado", value: (t) => (t.direction > 0 ? "compra" : "venda") }, { label: "Volume", num: true, value: (t) => num(t.volume) },
+        { label: "Entrada (preço)", num: true, value: (t) => num(t.entry_price) }, { label: "Saída (preço)", num: true, value: (t) => num(t.exit_price) },
+        { label: "Resultado", num: true, value: (t) => num(t.pnl), cls: (t) => fmt.signClass(t.pnl) }, { label: "R", num: true, value: (t) => num(t.r_multiple) },
+        { label: "Barras", num: true, value: (t) => fmt.int(t.bars) }, { label: "Motivo", value: (t) => t.exit_reason }],
+        r.view.trades.slice().reverse(), { empty: "Nenhuma operação no período.", maxHeight: "420px" }));
+    equityView?.draw();
+    return equityView;
+  }
+
+  async function showSaved(item) {
+    const ticket = ++selection;
+    try {
+      const response = await api("/api/backtests/individuals/" + item.id);
+      if (!alive || ticket !== selection) return;
+      chart?.dispose();
+      const data = response.run || response;
+      const result = h("div");
+      clear(opened, h("h3", { tabindex: -1 }, item.name + " · " + item.symbol + " " + item.timeframe),
+        h("p", { class: "hint" }, fmt.dateTime(item.created) + " UTC · " + (data.run_id || item.id)),
+        h("details", {}, h("summary", {}, "Parâmetros e referência da série"),
+          h("p", { class: "hint" }, item.manifest),
+          h("p", { class: "hint" }, JSON.stringify(data.params || {}))), result);
+      if (response.run) {
+        chart = equityChart(data.equity);
+        clear(result, chips(data.metrics), chart?.element, (data.notes || []).map(note => h("p", { class: "hint" }, note)));
+        chart?.draw();
+      } else chart = showStrategy(result, data);
+      opened.firstChild.focus();
+    } catch (error) {
+      if (alive && ticket === selection) { chart?.dispose(); clear(opened, errorBox(error)); }
+    }
+  }
+
+  async function loadHistory(next = offset) {
+    const ticket = ++refresh;
+    try {
+      const data = await api("/api/backtests/individuals?offset=" + next);
+      if (!alive || ticket !== refresh) return;
+      offset = next;
+      clear(archive, table([
+        { label: "Conclusão (UTC)", value: r => fmt.dateTime(r.created) },
+        { label: "Teste", value: r => (r.kind === "robot" ? "Robô · " : "Estratégia · ") + r.name.replace(/^python:/, "") },
+        { label: "Série", value: r => r.symbol + " " + r.timeframe },
+        { label: "Operações", num: true, value: r => fmt.int(r.metrics.trades) },
+        { label: "Acerto", num: true, value: r => fmt.pct(r.metrics.win_rate) },
+        { label: "PF", num: true, value: r => r.metrics.profit_factor_status === "no_losses" ? "Sem perdas" : fmt.num(r.metrics.profit_factor) },
+        { label: "DD máx.", num: true, value: r => fmt.pct(r.metrics.max_drawdown_pct, 2) },
+        { label: "Líquido", num: true, value: r => fmt.money(r.metrics.net_profit, r.metrics.currency), cls: r => fmt.signClass(r.metrics.net_profit) },
+        { label: "Detalhes", value: r => h("button", { onclick: () => showSaved(r) }, "Abrir resultado") }
+      ], data.items, { empty: "Ainda não há resultados individuais salvos.", maxHeight: "300px" }),
+      (offset > 0 || data.more) && h("div", { class: "toolbar" },
+        h("button", { disabled: !offset, onclick: () => loadHistory(offset - 20) }, "Anterior"),
+        h("button", { disabled: !data.more, onclick: () => loadHistory(offset + 20) }, "Próxima")));
+    } catch (error) {
+      if (alive && ticket === refresh && !archive.firstChild) clear(archive, errorBox(error));
+    }
+  }
+  const reload = () => loadHistory();
+  window.addEventListener("individual-update", reload);
+  reload();
 
   // --- lote robôs × ativos × TFs -------------------------------------------------------------------------------
   function drawBatchForm(options) {
@@ -216,5 +279,5 @@ export function render(main) {
     }
   }
 
-  return () => { alive = false; clearTimeout(timer); equityView?.dispose(); };
+  return () => { alive = false; window.removeEventListener("individual-update", reload); chart?.dispose(); clearTimeout(timer); equityView?.dispose(); };
 }
