@@ -172,6 +172,7 @@ class TerminalGateway:
         account = None
         if account_raw is not None:
             account = _fields(account_raw, ACCOUNT_FIELDS)
+            account["login_text"] = str(account["login"]) if account["login"] else None
             mode = _plain(getattr(account_raw, "trade_mode", None))
             margin = _plain(getattr(account_raw, "margin_mode", None))
             account["trade_mode"] = TRADE_MODES.get(mode, "desconhecido")

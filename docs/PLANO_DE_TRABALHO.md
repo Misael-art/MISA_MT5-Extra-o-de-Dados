@@ -1,5 +1,10 @@
 # Plano de trabalho detalhado
 
+**F1 · Escopo de posições e ordens atuais.** As duas leituras compartilham
+uma verificação de identidade antes e depois da consulta. Visão geral e
+Operar só exibem dados da conta atual. A comparação preserva o login
+inteiro e o servidor. A perda de conexão retira a leitura antiga.
+
 **F2 · Fila da Atividade ao vivo.** O tópico `jobs` usa o mesmo
 registro de trabalhos da consulta e do cancelamento. Cada reconexão
 começa com um snapshot novo. A fila informa a desconexão e mantém os

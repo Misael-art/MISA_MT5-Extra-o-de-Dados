@@ -1100,6 +1100,40 @@ def test_subscribed_unknown_instance_does_not_query_the_principal_terminal(make_
             assert message["data"]["available"] is False
 
 
+def test_account_change_during_exposure_discards_both_reads_and_carries_currency(make_client):
+    class ChangingAccount(LiveFake):
+        login, server, currency, switch = 2**53, "QA1", "BRL", True
+
+        def account_info(self):
+            return types.SimpleNamespace(**{
+                **vars(super().account_info()), "login": self.login, "server": self.server, "currency": self.currency,
+            })
+
+        def positions_get(self):
+            row, = super().positions_get()
+            if self.switch:
+                self.login, self.server, self.currency, self.switch = 2**53 + 1, "QA2", "USD", False
+                return row,
+            return types.SimpleNamespace(**{**vars(row), "ticket": 2, "symbol": "QA-USD"}),
+
+    fake = ChangingAccount()
+    client, guard = make_client(backend=fake)
+    url = f"ws://127.0.0.1:{PORT}/api/ws"
+    with client.websocket_connect(url, headers={session_mod.KEY_HEADER: guard.key}) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["positions:principal", "orders:principal"]})
+        first, second = socket.receive_json(), socket.receive_json()
+        assert {m["topic"] for m in (first, second)} == {"positions:principal", "orders:principal"}
+        for message in (first, second):
+            assert message["data"] == {"available": False, "items": [], "scope": None, "reason": "identidade_alterada"}
+        current, orders = socket.receive_json(), socket.receive_json()
+        assert current["topic"] == "positions:principal" and orders["topic"] == "orders:principal"
+        scope = current["data"]["scope"]
+        assert scope == orders["data"]["scope"]
+        assert (scope["login_text"], scope["server"], scope["currency"]) == (str(2**53 + 1), "QA2", "USD")
+        assert [item["ticket"] for item in current["data"]["items"]] == [2]
+        assert orders["data"]["available"] and orders["data"]["items"] == []
+
+
 def test_activity_replays_the_retained_tail_after_a_gap(make_client):
     from mt5_extracao.api.context import Events
 
