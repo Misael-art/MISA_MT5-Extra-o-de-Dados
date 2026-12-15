@@ -177,12 +177,20 @@ def chrome_plus(tmp_path, request):
             other.call("Page.navigate", url=guard.origins()[0] + "/")
             return other
 
-        def restart_api():
+        def restart_api(*, archived=False):
             server.should_exit = True
             thread.join(5)
             assert not thread.is_alive()
             page.text("Diário desconectado. Ações bloqueadas até a releitura.")
-            assert page.js("!!document.querySelector('#main [inert] form')")
+            assert page.js("""!!document.querySelector('#main .simulation-content[inert] select[aria-label="Carteira simulada"]')""")
+            if archived:
+                assert page.js("""(() => {
+                  const panel = document.querySelector("#main .simulation-content[inert]");
+                  return !panel.querySelector("form") && ![...panel.querySelectorAll("button")].some(
+                    b => b.innerText === "Reservar na simulação");
+                })()""")
+            else:
+                assert page.js("!!document.querySelector('#main [inert] form')")
             assert page.js("""[...document.querySelectorAll(".simulation-content button")].every(
                 b => Number(getComputedStyle(b).opacity) < 1)""")
             page.capture("desconectada")
@@ -1402,9 +1410,10 @@ def test_named_simulation_wallet_capital_magic_and_archived_receipts(chrome_plus
     page.text("O histórico e o magic 71 serão mantidos")
     page.click("Confirmar")
     page.text("TND · arquivada")
-    page.restart_api()
+    page.restart_api(archived=True)
     page.click("Boleta de simulação")
     page.text("TND · arquivada")
+    page.capture("carteira-arquivada")
     assert not page.js("""[...document.querySelectorAll('button')].some(b =>
         b.innerText === 'Reservar na simulação' && !b.disabled)""")
     page.click("Abrir dossiê desta revisão")
