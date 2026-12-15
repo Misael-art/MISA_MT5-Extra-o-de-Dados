@@ -1,5 +1,12 @@
 # Plano de trabalho detalhado
 
+**F0 · Recuperação de Experts em simulação.** [Diretrizes e critérios por fase](ROADMAP.md).
+O operador pode avaliar o roteiro, iniciar com reserva, solicitar pausas em lote, escolher como parar com saldo aberto
+e reproduzir a perda de posse. A conferência depende do inventário de cada implantação e da revisão dos parâmetros.
+Aguardar os recibos individuais. Testar interrupção após o aceite, concorrência pelo último limite, reabertura do Dossiê
+e bloqueio de entradas nas duas carteiras. Calendário fictício v3 em UTC. Preservar os controles de saída.
+Os resultados deste ensaio pertencem à conta sintética e não qualificam MP-ROB em terminal.
+
 **15/12 · Transição para o Plus.** [Parecer F0–F10 e arquivo da interface anterior](repasse/MT5_PLUS_PARECER_20261215.md).
 A interface Tkinter está congelada para evolução. A equipe do App preserva o retorno e os testes de compatibilidade.
 Em #575, conferir em janela visível os cartões e o Dossiê após uma saída acionada por outra aba. Essa jornada passou sem janela em Linux.

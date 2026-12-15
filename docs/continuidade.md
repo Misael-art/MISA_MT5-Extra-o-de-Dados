@@ -1,3 +1,12 @@
+## 15/12/2026 · Da reserva à conciliação de um Expert em SIM
+
+Base #576. A avaliação de um roteiro vale para a revisão observada. O pedido de início com reserva usa uma única
+transação. A confirmação do Expert, o aceite e a execução são eventos separados. Após reinício simulado, conferir
+a posse com a revisão, o identificador do pedido e o inventário. Na falta de margem para reativar, preservar a pausa.
+O bloqueio emergencial conserva as conferências em aberto. A saída por proteção continua disponível em SIM.
+No Dossiê, filtrar a intenção e conferir o vínculo dos recibos com a posição. Consulte o [plano](PLANO_DE_TRABALHO.md)
+e a [fila de testes](../CONTINUAR_AQUI.md). Não conectar o ensaio ao terminal.
+
 ## 15/12/2026 · Interface do MT5 Plus
 
 [Consultar o parecer e os objetos arquivados](repasse/MT5_PLUS_PARECER_20261215.md).

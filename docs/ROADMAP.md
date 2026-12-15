@@ -5,6 +5,20 @@ O [arquivo do Tkinter e o parecer por fase](repasse/MT5_PLUS_PARECER_20261215.md
 o congelamento do cliente legado. As referências anteriores a melhorias de tela no Tk são históricas.
 A retirada permanece condicionada a D9.
 
+## Diretrizes de avanço do MT5 Plus · 15/12/2026
+
+A unidade de entrega é uma jornada que o usuário consegue repetir no Plus. Para escolher o próximo lote, priorizar perda de dados, exposição indevida, resultado errado e impossibilidade de retomar uma tarefa. Usar a [especificação](propostas/MT5_PLUS_ESPECIFICACAO.md) para conferir as dependências. O [parecer de 15/12](repasse/MT5_PLUS_PARECER_20261215.md) é o marco de comparação.
+
+| Ordem de trabalho | Responsável e escopo | Prova que libera o avanço |
+|---|---|---|
+| 1 · F0–F2 | App e QA · jornada simulada e estabilidade da interface | Da confirmação ao Dossiê com a mesma identidade. Perder a resposta, reiniciar, recuperar sem duplicar e reproduzir o saldo. Testar em duas abas, duas carteiras, tela pequena e teclado. |
+| 2 · F3–F4 | Coleta e dados · fonte, conta e conciliação | Repetir a sincronização em cópia, corrigir um ticket antigo e reproduzir líquido, curva, ranking, calendário e exportação. Verificar PostgreSQL, migração, lacunas e retomada do coletor por 8 h em duas instâncias. |
+| 3 · F5 e F9 | Mesa e pesquisa · do gráfico ao preset | Reabrir um estudo após atualizar a base. Repetir campanha com revisão e custos congelados, rastrear o resultado à série e comparar com o legado. Registrar recusas e limites por mercado. |
+| 4 · F6–F8 | Execução, Safety e QA · por capacidade e modo de conta | Exigir F3–F5 e Safety qualificados antes da execução nativa. Comprovar limites concorrentes, posse, parada independente, recuperação e conciliação no simulador. Tester e DEMO isolada dependem de autorização própria e evidência separada. |
+| 5 · F10 | Integração e proprietário · distribuição e reversão | Confirmar CI no SHA, Linux/Wine, Windows físico, acessibilidade, P1–P11 e reversão. Conferir manifesto, versão aberta e restauração. Preservar Tk até D9. Manter REAL desligado. |
+
+Para cada entrega, reproduzir a falha ou registrar o comportamento de referência. Vincular ação, requisito MP, revisão, teste de serviço, teste de interface, fonte e plataforma. Conferir falha parcial, repetição, reinício, versão obsoleta e isolamento. Separar implementação, simulação, evidência nativa, integração e instalação. Manter o que estiver bloqueado na fila com causa, responsável e primeiro teste de retomada. O CI precisa ser lido no SHA de cada PR. Só ampliar a matriz de paridade com evidência da ação original e do equivalente exercitado.
+
 ## Drive — revisão sintética de 07/11/2026
 
 SQLite/uma conta: PR302 com entrada privada de recuperação, retry sem duplicata e restauração isolada. 99 testes integrados e 28 focados no ajuste final do cofre (sobrepostos), launcher Linux/Xvfb e doctor offline aprovados. Múltiplas contas, pacotes por ativo e reunião serão PRs próprias dependentes, ainda pendentes. Teste real do proprietário só depois da composição sintética completa. [Contrato e aceites](PLANO_DE_TRABALHO.md#t2030-host1-drive--estado-de-revisão-em-07112026).
