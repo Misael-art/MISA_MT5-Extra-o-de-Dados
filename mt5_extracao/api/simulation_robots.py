@@ -15,6 +15,7 @@ SIM_SLOTS = 10  # D15 no ensaio de uma instância, sem sessões portáteis.
 ACTIONS = {"robot." + name: {"deployment_id"} for name in ("start", "pause", "resume", "stop", "reserve")}
 ACTIONS["robot.stop_policy"] = {"deployment_id", "intent_id", "inputs_sha", "policy"}
 ACTIONS["robot.revision"] = {"deployment_id", "preset_revision"}
+ACTIONS["robot.start_reserved"] = {"deployment_id", "fingerprint", "inputs_sha", "intent_id"}
 ACTIONS["robot.decision"] = {"deployment_id"}
 ACTIONS["robot.register"] = {"deployment_id", "magic", "preset_revision"}
 for _name in ("ack", "heartbeat"):
@@ -164,6 +165,12 @@ def transition(data, events, now, items, halted, profiles):
             raise SimulationError("O Expert já está configurado com essa revisão.")
         others = {key: row for key, row in robots.items() if key != uid}
         return _register(dict(data, magic=robot["magic"]), now, others, profiles)
+    if action == "robot.start_reserved":
+        if robot["inputs_sha"] != data["inputs_sha"] or robot["fingerprint"] != data["fingerprint"]:
+            raise SimulationError("Confira a assinatura e os inputs antes de reservar.")
+        if not window_open(robot, now):
+            raise SimulationError("Fora da janela de entrada em UTC.")
+        action = "robot.start"
     if action in REQUESTS:
         allowed, following = REQUESTS[action]
         if state not in allowed or halted and action in ("robot.start", "robot.resume"):

@@ -558,12 +558,15 @@ function robotPanel(data, wallet, act, opened, timers) {
       function command(action, label, disabled = false, extra = {}) {
         const receipt = ["ack", "heartbeat"].includes(action);
         const button = h("button", { disabled: locked || disabled, onclick: async () => {
-          if (["start", "resume", "reserve", "revision"].includes(action)) {
+          if (["start", "start_reserved", "resume", "reserve", "revision"].includes(action)) {
             const text = `SIMULAÇÃO · QA · 11 · carteira ${wallet} · revisão ${data.seq}. ${label} · ${status.textContent}. ` +
-              `Volume 1 · reserva por entrada ${data.unit_risk} · comissão total ${2 * data.commission}. Apenas SIM.`;
+              `Volume 1 · reserva por entrada ${data.unit_risk} · comissão total ${2 * data.commission}. Apenas SIM.` +
+              (action === "start_reserved"
+                ? " A reserva é imediata. Confirme o recibo do Expert. Aceite em até 5 segundos do pedido. A execução é separada."
+                : action === "start" ? " Início sem reserva e sem entrada automática." : "");
             if (!await confirmDialog(text) || !button.isConnected) return;
           }
-          act("robot." + action, action === "reserve" ? crypto.randomUUID() : null,
+          act("robot." + action, ["reserve", "start_reserved"].includes(action) ? crypto.randomUUID() : null,
             { deployment_id, ...extra, ...(receipt ? { inputs_sha, fingerprint, control_id: r.control_id } : {}) });
         } }, label);
         actions.append(button);
@@ -595,6 +598,8 @@ function robotPanel(data, wallet, act, opened, timers) {
       }
       if (state === "PARADO") {
         command("start", "Iniciar roteiro", data.halted || missing || !slots?.available);
+        command("start_reserved", "Iniciar com reserva", data.halted || missing || held || Boolean(outside) || !slots?.available,
+          { fingerprint, inputs_sha });
         for (const option of preset.options) {
           const next = Number(option.value);
           if (next !== r.preset_revision) command("revision",
@@ -1190,6 +1195,7 @@ function decisionSummary(e) {
 }
 
 const controlLabel = {
+  "robot.start_reserved": "Início com reserva",
   "robot.stop_policy": "Política de parada",
   "robot.decision": "Avaliação",
   "robot.register": "Cadastro", "robot.start": "Pedido de início", "robot.pause": "Pedido de pausa",

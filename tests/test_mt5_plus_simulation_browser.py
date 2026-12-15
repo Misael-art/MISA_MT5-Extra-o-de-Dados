@@ -2040,3 +2040,30 @@ def test_pause_all_simulated_experts_requires_named_confirmation_and_individual_
     page.text("SIM Controle 102 · PAUSADO")
     state = simulation.run(ctx.config_path)
     assert state["seq"] == 11 and not state["intents"] and not state["deals"] and not page.errors
+
+
+def test_start_and_reserve_expert_is_one_confirmed_request_without_implicit_fill(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO")
+    page.click("Iniciar com reserva")
+    page.text("Aceite em até 5 segundos")
+    page.click("Cancelar")
+    assert simulation.run(ctx.config_path)["seq"] == 1
+    page.click("Iniciar com reserva")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.text("reservado 12 · exposição 0")
+    assert page.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Simular aceite').disabled")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("reservado 0 · exposição 12")
+    current = simulation.run(ctx.config_path)
+    assert current["seq"] == 5 and len(current["deals"]) == 1
+    assert current["deals"][0]["magic"] == 101
+    assert not page.errors

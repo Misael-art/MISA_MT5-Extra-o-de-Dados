@@ -2200,3 +2200,83 @@ def test_sim_pause_batch_freezes_both_wallets_and_waits_for_each_receipt(book, m
     assert sim.run(book.path, cut=(result["seq"], result["digest"], result["risk_day"])) == result
     with pytest.raises(sim.SimulationError):
         sim.run(book.path, dict(batch, request_id=str(uuid.uuid4())))
+
+
+def _reserved_start(robot, seq, intent):
+    return dict(request(seq, "robot.start_reserved", intent, deployment_id=robot["deployment_id"],
+                        inputs_sha=robot["inputs_sha"], fingerprint=robot["fingerprint"]), scope=robot["scope"])
+
+
+def test_start_with_budget_and_manual_compete_for_last_slot_across_wallets(book):
+    robot = _register_sim_robot(book, 821, scope=sim.PORTFOLIOS[1])
+    state = book.step("reserve", side="compra", volume=4)
+    seq = state["seq"]
+    start = _reserved_start(robot, seq, str(uuid.uuid4()))
+    manual = request(seq, "reserve", str(uuid.uuid4()), side="venda", volume=1)
+    barrier = threading.Barrier(2)
+
+    def send(command):
+        barrier.wait()
+        try:
+            return sim.run(book.path, command)
+        except sim.SimulationError as error:
+            assert "mudou" in str(error)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = list(pool.map(send, (start, manual)))
+    assert attempts.count(None) == 1
+    winner = sim.run(book.path)
+    assert winner["reserved"] == 60 and len(winner["intents"]) == 2
+    assert winner["seq"] == seq + 1 and not winner["deals"]
+    losing = (start, manual)[attempts.index(None)]
+    with pytest.raises(sim.SimulationError, match="limite"):
+        sim.run(book.path, dict(losing, expected_seq=winner["seq"]))
+    assert sim.run(book.path) == winner
+
+
+def test_start_with_budget_requires_receipt_and_explicit_acceptance_after_restart(book):
+    robot = _register_sim_robot(book, 822, revision=2)
+    before = sim.run(book.path)
+    start = _reserved_start(robot, before["seq"], book.uid)
+    for field in ("inputs_sha", "fingerprint", "scope"):
+        with pytest.raises(sim.SimulationError):
+            sim.run(book.path, {**start, field: sim.PORTFOLIOS[1]})
+        assert sim.run(book.path) == before
+    opened = sim.run(book.path, start)
+    assert opened == sim.run(book.path, start)
+    assert opened["reserved"] == 12 and opened["exposure"] == 0
+    assert opened["deployments"][0]["state"] == "INICIANDO"
+    assert opened["intents"][0]["side"] == "venda" and opened["intents"][0]["magic"] == 822
+    with pytest.raises(sim.SimulationError):
+        book.step("accept")
+    with pytest.raises(sim.SimulationError):
+        _observe_robot(book, robot, inputs_sha="0"*64)
+    assert sim.run(book.path) == opened
+    ready = _observe_robot(book, robot)
+    assert ready["reserved"] == 12 and not ready["deals"]
+    book.step("accept")
+    lost = book.step("lose_ack", volume=1)
+    assert not lost["reconciled"] and lost["reserved"] == 12
+    recovered = book.step("reconcile")
+    assert recovered["exposure"] == 12 and recovered["reserved"] == 0
+    result = book.step("mark", price=95)
+    assert result["realized"] == 3 and len(result["deals"]) == 2
+    assert sim.run(book.path, cut=(opened["seq"], opened["digest"], opened["risk_day"])) == opened
+
+
+def test_start_with_budget_denied_leaves_neither_request_nor_reservation(book):
+    robot = _register_sim_robot(book, 823)
+    state = book.step("reserve", side="venda", volume=5)
+    start = _reserved_start(robot, state["seq"], str(uuid.uuid4()))
+    with pytest.raises(sim.SimulationError, match="limite"):
+        sim.run(book.path, start)
+    assert sim.run(book.path) == state
+    empty = book.step("cancel")
+    sim.run(book.path, dict(start, expected_seq=empty["seq"]))
+    book.ms += 5000
+    _observe_robot(book, robot)
+    book.uid = start["intent_id"]
+    expired = book.step("accept")
+    assert expired["intents"][-1]["state"] == "EXPIRADA"
+    assert expired["reserved"] == 0 and not expired["deals"]

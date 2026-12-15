@@ -397,7 +397,7 @@ def _tightening(leg, sign, price):
         return dict(previous=leg["stop"], stop=ENTRY + best * sign, reason=reason)
 
 
-def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number, events):
+def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number, events, *, starting=None):
     action = data["action"]
     # O estado de bloqueio é reconhecido também pela versão anterior.
     if action in ("block_delivery", "halt"):
@@ -432,9 +432,10 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
     if action == "resume":
         return "LIBERADA", None, None
     owner = None
-    if action == "robot.reserve":
+    if action in ("robot.reserve", "robot.start_reserved"):
         from .simulation_robots import admit, snapshots
-        owner = admit(snapshots(events), data["deployment_id"], scope, now)
+        # A reserva inicial não é aceite. O aceite verifica a confirmação de atividade.
+        owner = starting or admit(snapshots(events), data["deployment_id"], scope, now)
         if any(i.get("deployment_id") == data["deployment_id"] and (i["open"] or i["pending"])
                for i in items.values()):
             raise SimulationError("O roteiro de SIM admite uma unidade por Expert. Confira a posição anterior.")
@@ -1000,6 +1001,10 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
                 command["action"] == "robot.ack" and deployment["state"] == "ATIVO"):
             _check_activation(deployment, items, deals, events, now)
         state, item, deal = deployment["state"], None, None
+        if command["action"] == "robot.start_reserved":
+            _, item, _ = _transition(db, command, items, deals, halted, seq, now, _last_mark(events),
+                                     _limits(events), _wallet_rules(events), _profiles(events), None,
+                                     events, starting=deployment)
     elif affected is None:
         state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
                                        _limits(events), _wallet_rules(events), _profiles(events), leg_number, events)
