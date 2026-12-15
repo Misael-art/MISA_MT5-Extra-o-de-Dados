@@ -291,6 +291,10 @@ class RobotDetail:
         gap = SPACING["sm"]
         columns = 4 if sum(widths) + 3 * gap <= event.width else (
             2 if max(widths[0], widths[2]) + max(widths[1], widths[3]) + gap <= event.width else 1)
+        # A própria grade pode mudar a altura do contêiner e gerar outro Configure.
+        if getattr(self, "_run_columns", None) == columns:
+            return
+        self._run_columns = columns
         for index, cell in enumerate(self.run_control_cells):
             self.run_controls.columnconfigure(index, weight=1 if index < columns else 0)
             cell.grid(row=index // columns, column=index % columns, sticky="nsew",
