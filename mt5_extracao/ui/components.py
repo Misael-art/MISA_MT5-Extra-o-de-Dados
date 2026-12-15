@@ -512,6 +512,13 @@ class BackgroundActivity(ttk.Frame):
                  else "Processamento finalizado. Confira o resultado na tela."),
                 style="Error.Status.TLabel" if self._failed else "Page.Muted.TLabel")
 
+    def destroy(self):
+        # O timer de animação pertence ao ttk. Quando chega o evento Destroy
+        # do frame, o widget de progresso já foi removido.
+        if self.progress.winfo_exists():
+            self.progress.stop()
+        super().destroy()
+
     def _destroyed(self, event):
         if event.widget is self:
             self._closed = True

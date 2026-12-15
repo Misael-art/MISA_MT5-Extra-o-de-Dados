@@ -1,5 +1,9 @@
 # Retomar MT5X em um host limpo
 
+## Extração · Encerramento da janela
+
+Após a revisão 817d9309dc4d, fechar a janela com trabalho em curso deve cancelar os temporizadores da fila e da barra de atividade, preservando os demais. A equipe do App deve conferir test_destroy_cancels_owned_ui_queue_and_preserves_other_timers e test_destroy_stops_busy_indicator_with_work_in_flight com display no Linux e Windows.
+
 ## Extração · Bateria de robôs
 
 Na revisão 65786c2e5d91, conferir a atualização de uma bateria curta por uma longa sem redimensionar o painel. O detalhe deve mostrar a barra de rolagem e o motivo final. App acompanha test_battery_replacement_without_resize e test_long_persisted_battery_reaches_final_reason_in_small_and_large_windows em Linux com tela, CI Windows e Windows físico. A prévia depende dos aceites próprios.
