@@ -230,11 +230,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def settings():
         return ctx.settings()
 
-    def simulation_result(command=None):
+    def simulation_result(command=None, *, cut=None):
         import sqlite3
         from . import simulation
         try:
-            return simulation.run(ctx.config_path, command)
+            return simulation.run(ctx.config_path, command, cut=cut)
         except simulation.SimulationError as error:
             return JSONResponse({"error": str(error)}, status_code=error.status)
         except (sqlite3.Error, OSError, ValueError, KeyError, TypeError):
@@ -244,6 +244,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/simulation")
     def simulation_snapshot():
         return simulation_result()
+
+    @app.get("/api/simulation/dossier")
+    def simulation_dossier(seq: int = Query(..., ge=1, le=2**63 - 1),
+                           digest: str = Query(..., pattern="^[0-9a-f]{64}$")):
+        return simulation_result(cut=(seq, digest))
 
     @app.post("/api/simulation")
     async def simulation_command(request: Request):

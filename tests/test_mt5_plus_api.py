@@ -1404,3 +1404,37 @@ def test_financial_identity_survives_browser_number_limits(make_client):
     assert current["summary"]["net"] == 6 and current["operations"][0]["deals_text"][-1] == str(base + 3)
     assert client.get("/api/calendar", params=scope).json()["account"]["login_text"] == scope["login"]
     assert account_facts.revision_summary(engine, base, "QA")["pending"] == 1
+
+
+def test_simulated_dossier_freezes_receipt_and_financial_result(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api.simulation import SCOPE
+
+    client, guard = make_client()
+    path = "/api/simulation/dossier"
+    assert client.get(path).status_code == 403
+    authed(client, guard)
+    uid = str(uuid4())
+
+    def step(seq, action, **kwargs):
+        result = client.post("/api/simulation", json=dict(action=action, intent_id=uid, scope=SCOPE,
+                             expected_seq=seq, request_id=str(uuid4()), **kwargs))
+        assert result.status_code == 200
+        return result.json()
+
+    step(0, "reserve", side="venda", volume=2)
+    step(1, "accept")
+    uncertain = step(2, "lose_ack", volume=2)
+    step(3, "reconcile")
+    partial = step(4, "exit", price=94, volume=1)
+    final = step(5, "exit", price=99, volume=1)
+    client = authed(*make_client())
+    for expected in (uncertain, partial, final):
+        response = client.get(path, params={"seq": expected["seq"], "digest": expected["digest"]})
+        assert response.status_code == 200 and response.json() == expected
+    assert uncertain["equity"] is None and not uncertain["deals"]
+    assert partial["intents"][0]["open"] == 1
+    assert final["calendar"]["days"][0]["net"] == 3 and final["balance"] == 10003
+    for seq in (0, 3, 7):
+        assert client.get(path, params={"seq": seq, "digest": final["digest"]}).status_code in (400, 409, 422)
+    assert client.get("/api/simulation").json() == final

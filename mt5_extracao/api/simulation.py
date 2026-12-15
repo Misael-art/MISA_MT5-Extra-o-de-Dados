@@ -6,6 +6,7 @@ a do executor fictício, passa pela mesma precondição dentro de BEGIN IMMEDIAT
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
@@ -229,21 +230,28 @@ def _result(events):
             or valuation["reconciled"] and curve[-1]["equity"] != valuation["equity"]):
         raise SimulationError("Fluxo de caixa divergente dos negócios confirmados.")
     previews = _previews(valuation["remaining"], valuation["reconciled"] and not halted)
-    return dict(environment="SIMULACAO", scope=SCOPE, seq=len(events), events=events,
+    result = dict(environment="SIMULACAO", scope=SCOPE, seq=len(events), events=events,
                 halted=halted, intents=list(items.values()), deals=deals, performance=perf, calendar=calendar,
                 reserved=reserved, exposure=exposure, risk_limit=LIMIT, unit_risk=UNIT_RISK,
                 **valuation, previews=previews, equity_curve=curve, capital=CAPITAL, entry=ENTRY, commission=COMMISSION,
                 min_price=MIN_PRICE, max_price=MAX_PRICE)
+    payload = json.dumps(result, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    result["digest"] = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return result
 
 
-def run(config_path, command=None):
+def run(config_path, command=None, *, cut=None):
     """O arquivo fica ao lado da configuração resolvida, independente da base habitual."""
     path = Path(config_path).resolve().with_suffix(".plus-simulation.sqlite3")
+    if cut is not None and (command is not None or not 1 <= cut[0] < 2**63):
+        raise SimulationError("Corte de simulação inválido.", 400)
     if command is not None:
         _validate(command)
     if path.is_symlink():
         raise SimulationError("O diário de simulação não pode ser um link.")
     if command is None and not path.exists():
+        if cut is not None:
+            raise SimulationError("Diário do dossiê indisponível.")
         return _result([])
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE" if command is not None else "BEGIN")
@@ -263,9 +271,16 @@ def run(config_path, command=None):
             db.execute("BEGIN IMMEDIATE")
         if db.execute("PRAGMA application_id").fetchone()[0] != 0x53494D31:
             raise SimulationError("O arquivo não contém o diário do simulador.")
-        events = [json.loads(row[0]) for row in db.execute("SELECT payload FROM journal ORDER BY seq")]
+        rows = db.execute("SELECT payload FROM journal WHERE seq <= ? ORDER BY seq",
+                          (cut[0] if cut else 2**63 - 1,))
+        events = [json.loads(row[0]) for row in rows]
         if any(e["seq"] != index or e["command"]["scope"] != SCOPE for index, e in enumerate(events, 1)):
             raise SimulationError("Sequência ou origem do diário divergente.")
+        if cut is not None:
+            snapshot = _result(events)
+            if (len(events), snapshot["digest"]) != cut:
+                raise SimulationError("A revisão ou o conteúdo do dossiê diverge do corte solicitado.")
+            return snapshot
         if command is not None:
             request_id = command["request_id"]
             previous = next((e for e in events if e["command"]["request_id"] == request_id), None)
