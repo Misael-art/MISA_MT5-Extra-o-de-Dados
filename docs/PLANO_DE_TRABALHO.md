@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F1 · Partida da API.** A criação da API e a leitura do diário de simulação deixam os módulos de análise para o primeiro uso nos serviços de estudo, extração e monitor de sinais. Conferir em processo novo e repetir o fluxo de reabertura, incluindo execução incerta e posição protegida. Os limites de espera do navegador permanecem iguais.
+
 **F4 · Calendário sem rótulos.** A projeção de operações da conta sem nomes definidos conserva os totais por entrada e saída. A verificação da resposta inteira também exige o mapa de rótulos vazio. Repetir o conflito entre duas abas e a comparação com Performance.
 
 **F1 · Primeira navegação no navegador.** A verificação espera o documento principal do endereço previsto e o evento de DOM carregado. A tela de entrada troca o documento depois de obter a sessão. Confirmar também as janelas secundárias e o novo processo da API.

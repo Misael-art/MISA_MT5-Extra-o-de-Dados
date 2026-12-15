@@ -21,8 +21,6 @@ import threading
 import time
 from typing import Optional
 
-from mt5_extracao.laboratory import angular, angular_outcomes
-
 from sqlalchemy import Column, Integer, MetaData, String, Table, Text, and_, func, inspect, insert, select
 from sqlalchemy.exc import IntegrityError
 
@@ -81,6 +79,7 @@ def ensure_schema(engine) -> None:
 
 def catalog() -> dict:
     """Indicadores que o Laboratório aceita, com fórmula, versão, unidade, aquecimento e parâmetros."""
+    from mt5_extracao.laboratory import angular
     from mt5_extracao.analytics import indicator_registry
     from mt5_extracao.laboratory import service
     items = [{"id": d["feature_id"], "name": d["name"], "family": d["family"], "unit": d["unit"],
@@ -117,6 +116,7 @@ def import_link_snapshot(db, text: str) -> dict:
 
 def crossings(db, study_id: str, revision: Optional[int] = None, cancel_check=None) -> dict:
     """"Calcular todos os pares da análise" (Tk) / `laboratory crossings --analysis`: lê o relatório gravado."""
+    from mt5_extracao.laboratory import angular
     from mt5_extracao.laboratory import service
     row = load(db.engine, study_id, revision)["row"]
     report = angular.load_report(row["report_json"])
@@ -129,6 +129,7 @@ def crossings(db, study_id: str, revision: Optional[int] = None, cancel_check=No
 
 def _frozen(db, study_id: str, revision: Optional[int]):
 
+    from mt5_extracao.laboratory import angular
     row = load(db.engine, study_id, revision)["row"]
     return row, angular.load_report(row["report_json"])
 
@@ -263,6 +264,7 @@ def stored_catalog(db) -> list:
 
 
 def validate_request(body) -> dict:
+    from mt5_extracao.laboratory import angular
     from mt5_extracao import timeframes
 
     from mt5_extracao.laboratory import service
@@ -420,6 +422,7 @@ def plan_window(db, request: dict) -> dict:
     Os demais timeframes do mesmo ativo usam a mesma janela; quem tem menos barras que o aquecimento aparece com o
     diagnóstico do próprio Laboratório (``WARMUP_EXCEEDS_WINDOW``), sem ser escondido.
     """
+    from mt5_extracao.laboratory import angular
     from mt5_extracao import timeframes
 
     from mt5_extracao.laboratory import derived, service
@@ -460,6 +463,7 @@ def plan_window(db, request: dict) -> dict:
 
 def compute(db, request: dict, *, cancel_check=None, stage=lambda name: None) -> dict:
     """Congela a janela e roda o Laboratório. Devolve ``{"request": ..., "window": ..., "report": ...}``."""
+    from mt5_extracao.laboratory import angular
     from mt5_extracao.analytics.indicator_materializer import Cancelled
     from mt5_extracao.laboratory import service
 
@@ -518,6 +522,8 @@ def screen_view(report: dict) -> dict:
 
     O relatório inteiro continua em ``GET /api/studies/{id}/report.json`` e é o que a conferência usa.
     """
+    from mt5_extracao.laboratory import angular
+    from mt5_extracao.laboratory import angular_outcomes
     view = {key: value for key, value in report.items() if key != "pairs"}
     view["channels"] = [{key: value for key, value in channel.items()
                          if key not in ("source_ends", "directions", "event_confirmation_ends")}
@@ -725,6 +731,7 @@ def load(engine, study_id: str, revision: Optional[int] = None) -> dict:
 
 def reopen(db, study_id: str, revision: Optional[int] = None) -> dict:
     """Reabre sem recalcular e diz, com estado explícito, se o relatório, o snapshot e a base ainda conferem."""
+    from mt5_extracao.laboratory import angular
     from mt5_extracao.analytics import datasets
 
     loaded = load(db.engine, study_id, revision)
@@ -766,6 +773,7 @@ def reopen(db, study_id: str, revision: Optional[int] = None) -> dict:
 
 def verify(db, study_id: str, revision: Optional[int] = None, *, cancel_check=None) -> dict:
     """Recalcula pelo serviço canônico com os mesmos snapshots, indicadores e corte e compara com o gravado."""
+    from mt5_extracao.laboratory import angular
     from mt5_extracao.analytics import datasets
     from mt5_extracao.laboratory import service
     loaded = load(db.engine, study_id, revision)
@@ -840,6 +848,7 @@ def load_annotations(engine, study_id: str, revision: int, report: dict) -> dict
 def save_annotations(engine, study_id: str, revision: int, payload) -> dict:
     """Valida pelo modelo do Tk (``Study.from_json``) contra a análise da revisão e grava; idempotente."""
 
+    from mt5_extracao.laboratory import angular
     from mt5_extracao.laboratory.annotations import MAX_ITEMS, Study
     row = load(engine, study_id, revision)["row"]
     report = angular.load_report(row["report_json"])
@@ -893,6 +902,7 @@ def import_report(engine, text: str, *, title: str = "", filename: str = "") -> 
     A identidade é conferida por ``service.load_report``; nada é recalculado. Se os snapshots não estiverem nesta
     base, a reabertura diz isso (``fonte_removida``) e mostra os valores congelados do arquivo.
     """
+    from mt5_extracao.laboratory import angular
     from mt5_extracao.laboratory import service
     if not isinstance(text, str) or not text.strip():
         raise StudyError("parametro_invalido", "Envie o conteúdo JSON da análise.")

@@ -12,11 +12,7 @@ import numpy as np
 import pandas as pd
 
 from mt5_extracao import profit_factor
-
-MIN_TRADES = 30               # [TRADE_ANALYTICS] min_trades_cell
-# Versão das fórmulas de `metrics` (MT5 Plus §18.1.7). Mudança de fórmula muda a versão; resultado antigo não é
-# reescrito. A versão 2 acrescenta a taxa sobre operações decididas (D16).
-METRIC_VERSION = 2
+from . import METRIC_VERSION, MIN_TRADES
 
 
 def metrics(pnl, initial_equity: float = 100_000.0, r=None) -> dict:

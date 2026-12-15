@@ -8,8 +8,6 @@ recibo é aprovação estatística, econômica ou reserva final qualificada; nad
 """
 import threading
 
-import pandas as pd
-
 from .studies import StudyError
 
 FAMILIES = ("reversal", "continuation_time", "gap", "breakout_failure")
@@ -54,6 +52,7 @@ def freeze(db, body) -> dict:
 
 def campaign_template(db, manifest_ids) -> dict:
     """Rascunho de campanha com o roster dos snapshots e janelas 60/20/20 em UTC (só lê; registrar é outro passo)."""
+    import pandas as pd
     from dataclasses import asdict
     from mt5_extracao import timeframes
     from mt5_extracao.analytics import datasets
