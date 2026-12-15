@@ -1,6 +1,9 @@
 # Plano de trabalho detalhado
 
-**Extração · Inventário a 144 dpi.** A coluna Seleção fica junto do
+**Extração · Inventário a 144 dpi.** Após as três falhas no Windows de
+306f7a0de16a, resumo e legenda passam à área rolável. O tamanho mínimo da
+barra nativa deixa de determinar a altura desse bloco. O teste mede a
+célula inteira e identifica a região de clique. A coluna Seleção fica junto do
 ativo. A altura da jornada considera o espaço ocupado pelos controles
 e reserva cabeçalho, rolagem e linhas da tabela. Os casos de janela
 compacta, seleção e atenção rodam no CI Windows. A promoção depende

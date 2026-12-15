@@ -547,10 +547,16 @@ def test_inventory_keeps_selection_visible_with_a_tall_journey(ui, geometry):
     ] * 24))
     _show_inventory(ui, geometry)
     item = next(iter(panel.rows))
+    panel.tree.see(item)
+    panel.tree.update_idletasks()
+    box = panel.tree.bbox(item, "Seleção")
+    assert box and box[2] > 0 and box[1] + box[3] <= panel.tree.winfo_height(), {
+        "cell": box, "tree": panel.tree.winfo_geometry(), "body": panel.tree_frame.master.winfo_geometry(),
+        "journey": panel.journey_view.winfo_geometry(), "blocks": [
+            block.winfo_geometry() for block, _ in panel._fixed_blocks if block.winfo_manager()]}
+    assert panel.tree.identify_region(box[0] + box[2] // 2, box[1] + box[3] // 2) == "cell"
     assert _click(panel.tree, panel._clicked, item, "Seleção") == "break"
     assert item in panel.checked
-    _, row_y, row_width, row_height = panel.tree.bbox(item)
-    assert row_width > 0 and row_y + row_height <= panel.tree.winfo_height()
     assert panel.journey_view.scrollbar.winfo_viewable()
     panel.journey_view.canvas.yview_moveto(1)
     assert panel.journey_view.canvas.yview()[0] > 0

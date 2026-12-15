@@ -2,6 +2,11 @@
 
 ## Extração · Diagnóstico Windows do PR #486
 
+O job 152138481976 de 306f7a0de16a ainda encontrou uma tabela de 9 px
+e duas seleções sem efeito. App deve conferir o novo recorte rolável em
+1280×800, 1028×729 e 980×630 com jornada longa, seleção e tema antes
+de promover o Extração. Conferir também cada teste pulado no Windows.
+
 A execução Windows de 2ccfbfc confirmou que os dois testes portados
 do PR #439 passaram. Em seguida, a suíte encontrou cinco falhas já
 observadas no PR #439. A conferência de modo estudo lê as fontes em

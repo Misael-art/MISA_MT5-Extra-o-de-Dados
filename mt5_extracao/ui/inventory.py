@@ -42,12 +42,15 @@ class InventoryPanel:
         body = card(self.frame, "Minha base de dados", "séries gravadas · confira qualidade e cobertura antes do estudo")
         body.master.pack(fill=tk.BOTH, expand=True)
         self.journey_view = ScrollableContent(body, ui.theme)
-        self.journey_view.canvas.configure(height=1)
+        # A altura mínima da barra nativa do Windows não pode ampliar o bloco
+        # depois que a tabela já reservou o espaço das linhas acessíveis.
+        self.journey_view.grid_propagate(False)
+        self.journey_view.configure(height=1)
         self.journey_view.pack(fill=tk.X, pady=(0, JOURNEY_PAD))
         self.journey = AssetJourney(self.journey_view.content, self)
         self.journey.frame.pack(fill=tk.X)
-        self.summary = ttk.Label(body, text="Lendo a base...", style="Muted.TLabel")
-        self.summary.pack(anchor="w", pady=(0, 8))
+        self.summary = ttk.Label(self.journey_view.content, text="Lendo a base...", style="Muted.TLabel")
+        self.summary.pack(anchor="w", pady=(0, 8), before=self.journey.frame)
         Tooltip(self.summary, "Ticks gravados: registros da extração de ticks. "
                               "Volume: média diária dos últimos 30 dias de dados da base (volume real quando a "
                               "corretora informa, senão o de ticks). Robô Lucrativo: maior retorno entre os robôs "
@@ -114,9 +117,9 @@ class InventoryPanel:
         self.progress_label.pack(anchor="w")
 
         self.result_legend = ttk.Label(
-            body, text="Retorno histórico: azul suave = positivo · discreto = negativo · 0,0% = zero · N/A = indisponível. Não indica aprovação.",
+            self.journey_view.content, text="Retorno histórico: azul suave = positivo · discreto = negativo · 0,0% = zero · N/A = indisponível. Não indica aprovação.",
             style="Muted.TLabel", wraplength=1000)
-        self.result_legend.pack(fill=tk.X, pady=(0, 8))
+        self.result_legend.pack(fill=tk.X, pady=(0, 8), before=self.journey.frame)
         self.result_legend.bind("<Configure>", lambda event: self.result_legend.configure(wraplength=max(180, event.width)))
         self.tree_frame, self.tree = scrolled_tree(body, BASE_COLUMNS, WIDTHS, ANCHORS, height=14, xscroll=True)
         self.tree.column(COL_FAVORITE, stretch=False)
@@ -131,8 +134,7 @@ class InventoryPanel:
         self.tree.bind("<Double-Button-1>", self._double_clicked)
         self.tree.bind("<space>", lambda e: self.toggle_checked(self.tree.selection()))
         self.tree.bind("<<TreeviewSelect>>", self._choose_series)
-        self._fixed_blocks = ((self.summary, 8), (quick, 8), (actions, 10), (self.result_legend, 8),
-                              (self.progress_frame, 10))
+        self._fixed_blocks = ((quick, 8), (actions, 10), (self.progress_frame, 10))
         body.bind("<Configure>", self._fit_journey, add="+")
         body.bind("<Map>", self._fit_journey, add="+")
         self.journey_view.content.bind("<Configure>", self._fit_journey, add="+")
@@ -143,17 +145,17 @@ class InventoryPanel:
     def _fit_journey(self, _event=None):
         view = self.journey_view
         available = view.master.winfo_height()
-        occupied = JOURNEY_PAD + 2 * int(view.canvas.cget("highlightthickness"))
+        occupied = JOURNEY_PAD
         occupied += sum(block.winfo_reqheight() + padding for block, padding in self._fixed_blocks
                         if block.winfo_manager())
-        row_height = int(ttk.Style(self.tree).lookup(self.tree.cget("style"), "rowheight")
+        row_height = int(ttk.Style(self.tree).lookup(self.tree.cget("style") or "Treeview", "rowheight")
                          or self.ui.theme.font.metrics("linespace"))
         headings = max(row_height, self.tree_frame.winfo_reqheight() - row_height * int(self.tree.cget("height")))
         # A tabela precisa de cabeçalho, rolagem horizontal e pelo menos duas linhas.
         limit = max(1, min(available // 3, available - occupied - headings - 2 * row_height))
-        height = min(view.content.winfo_reqheight(), limit)
-        if int(view.canvas.cget("height")) != height:
-            view.canvas.configure(height=height)
+        height = min(view.content.winfo_reqheight() + 2 * int(view.canvas.cget("highlightthickness")), limit)
+        if view.winfo_pixels(view.cget("height")) != height:
+            view.configure(height=height)
 
     # --- tabela -----------------------------------------------------------------------
 
