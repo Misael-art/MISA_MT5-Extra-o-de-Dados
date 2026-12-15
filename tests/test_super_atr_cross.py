@@ -109,3 +109,29 @@ def test_live_route_reads_only_the_connected_terminal_and_respects_session(env, 
     assert client.get(route.replace("M15", "H4")).status_code == 400
     client.headers.clear()
     assert client.get(route).status_code == 403
+
+
+@pytest.mark.parametrize("major,minor", list(PAIRS.items()), ids=[tf.name for tf in PAIRS])
+def test_each_super_atr_pair_uses_independent_closed_grids_and_next_m1(major, minor):
+    from mt5_extracao.strategies.super_atr_cross import levels
+    m1 = random_walk(4320, vol=.001, start_price=1.1, freq="1min", wick=.0001)
+    strategy = get_strategy("super_atr_cross", timeframe_maior=major.name)
+    cutoffs = m1.time + pd.Timedelta(minutes=1)
+    # Cada grade tem origem no M1. A incomensurabilidade de M10/M3 e M5/M2 é intencional.
+    for period in (major, minor):
+        span = f"{period.minutes}min"
+        grouped = m1.set_index("time").resample(span, label="right", closed="left")
+        bars = grouped.agg({"open": "first", "high": "max", "low": "min", "close": "last"})
+        expected = pd.Series(levels(bars), index=bars.index).reindex(pd.DatetimeIndex(cutoffs).floor(span))
+        np.testing.assert_allclose(closed_levels(m1, period, cutoffs), expected.to_numpy(), rtol=0, atol=0)
+    signals = strategy.gerar_sinais(m1)
+    edges = signals.index[signals.entry_long | signals.entry_short]
+    assert signals.entry_long.any() and signals.entry_short.any()
+    assert signals.exit_long.equals(signals.entry_short) and signals.exit_short.equals(signals.entry_long)
+    first = next(n for n in edges if n >= 180)
+    pd.testing.assert_frame_equal(signals.iloc[:first + 1], strategy.gerar_sinais(m1.iloc[:first + 1]))
+    spec = SymbolSpec(point=.00001, tick_value=1, volume_min=.01, volume_step=.01, spread_points=20)
+    result = run_backtest(m1, strategy, spec, BacktestConfig(commission_per_lot=3.5, slippage_points=1))
+    assert [t.entry_time for t in result.trades] == [m1.time.iloc[n + 1] for n in edges if n + 1 < len(m1)]
+    assert all(prev.exit_time == nxt.entry_time and prev.direction == -nxt.direction
+               for prev, nxt in zip(result.trades, result.trades[1:]))

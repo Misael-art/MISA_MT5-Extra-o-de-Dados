@@ -285,3 +285,51 @@ def test_manual_fields_use_manifest_limits_and_preserve_original(chrome_plus, tm
     assert page.js("""document.querySelector('[aria-label="Parâmetro fast"]').getAttribute('aria-invalid')""") == "true"
     page.capture("campo-manual")
     assert not page.errors
+
+
+def test_signal_identity_clears_while_typing_and_reconnects_as_history(chrome_plus, monkeypatch):
+    from mt5_extracao.strategies.super_atr_cross import SuperAtrCross
+    from tests.market_data import random_walk
+    from tests.test_super_atr_signals import Terminal
+    page, ctx = chrome_plus
+    bars = random_walk(900, vol=.001, start_price=1.1, freq="1min", wick=.0001)
+    expected = SuperAtrCross(timeframe_maior="M15").gerar_sinais(bars)
+    indexes = list(expected.index[(expected.entry_long | expected.entry_short) & (expected.index > 250)])
+    first, second = next((i, j) for i, j in zip(indexes, indexes[1:]) if expected.entry_long.iat[i])
+    terminal = Terminal(bars, first)
+    monkeypatch.setattr(ctx.gateway, "account_identity", terminal.identity)
+    monkeypatch.setattr(ctx.gateway, "rates", lambda symbol, tf, count: terminal.rates(symbol, count))
+    page.route("robos")
+    page.click("Super ATR")
+    page.text("histórico do terminal")
+    terminal.current = first + 1
+    page.text("observado ao vivo")
+    page.text("Saída da venda")
+    terminal.current = second
+    page.text("Última M1 fechada às " + bars.time.iat[second].strftime("%Y-%m-%d %H:%M"))
+    terminal.current = second + 1
+    page.text("Saída da compra")
+    page.text(bars.time.iat[second + 1].strftime("%Y-%m-%d %H:%M") + " · observado ao vivo")
+    page.text("Posição sinalizada · Venda")
+    assert page.js("""(() => {
+      const input = document.querySelector('[aria-label="Ativo dos sinais"]');
+      input.value = "GBPUSD";
+      input.dispatchEvent(new Event("input", {bubbles:true}));
+      const box = input.closest("section");
+      return !box.querySelector("table") && !box.innerText.includes("Posição sinalizada");
+    })()""")
+    page.js("""(() => {
+      const input = document.querySelector('[aria-label="Ativo dos sinais"]');
+      input.value = "EURUSD";
+      input.dispatchEvent(new Event("change", {bubbles:true}));
+    })()""")
+    page.text("Posição sinalizada · Venda")
+    terminal.account = None
+    page.text("Conecte o MetaTrader 5")
+    terminal.account = (2, "Demo")
+    page.text("histórico do terminal")
+    assert page.js("""[...document.querySelectorAll('[aria-label="Sinais em tempo real"] tbody tr')].every(
+        row => row.lastElementChild.innerText === 'Histórico')""")
+    page.js("""document.querySelector('[aria-label="Sinais em tempo real"]').scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("sinais-reconexao")
+    assert not page.errors
