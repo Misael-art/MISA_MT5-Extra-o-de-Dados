@@ -1487,3 +1487,87 @@ def test_saved_plan_revision_reopens_in_simulation_and_reconciles_after_restart(
     assert result["events"][5]["intent"]["protection"]["preset"]["revision"] == 1
     assert result["performance"]["summary"]["net"] == result["calendar"]["days"][0]["net"] == -6
     assert result["balance"] == 9994 and not result["exposure"] and not page.errors
+
+
+def test_synthetic_expert_stop_keeps_manual_risk_and_recovers_after_restart(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.text("Revisão 2 · Carteira 1 · Intenção aceita")
+    page.click("Experts simulados da carteira")
+    page.click("Registrar Expert fictício")
+    page.text("SIM Controle 101 · PARADO")
+    page.click("Iniciar roteiro")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · INICIANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO")
+    page.click("Reservar pelo Expert")
+    page.click("Confirmar")
+    page.text("reservado 24 · exposição 0")
+    page.click("Simular aceite")
+    page.text("Revisão 7 · Carteira 1 · Intenção aceita")
+    page.click("Pedir pausa")
+    page.text("Entrada do Expert bloqueada")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PAUSADO")
+    assert page.js("""(() => {
+      const sections = [...document.querySelectorAll("main section")].filter(s =>
+        s.querySelector(":scope > h3")?.textContent.includes("Intenção aceita"));
+      return sections.length === 2 && sections.every(s => {
+        const buttons = [...s.querySelectorAll("button")];
+        return buttons.find(b => b.innerText === "Simular execução")?.disabled ===
+          s.innerText.includes("Expert simulado · magic 101") &&
+          buttons.some(b => b.innerText === "Cancelar saldo pendente" && !b.disabled);
+      });
+    })()""")
+    page.click("Pedir retomada")
+    page.click("Confirmar")
+    page.text("SIM Controle 101 · RETOMANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · ATIVO")
+    assert page.js("""(() => {
+      const box = [...document.querySelectorAll("main section")].find(s =>
+        s.querySelector(":scope > p") && s.innerText.includes("Expert simulado · magic 101") &&
+        s.querySelector(":scope > h3")?.textContent.includes("Intenção aceita"));
+      const button = [...(box?.querySelectorAll("button") || [])].find(b => b.innerText === "Simular execução");
+      if (!button || button.disabled) return false;
+      button.click();
+      return true;
+    })()""")
+    page.text("reservado 12 · exposição 12")
+    page.click("Pedir pausa")
+    page.text("SIM Controle 101 · PAUSANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.restart_api()
+    page.click("Boleta de simulação")
+    page.click("Experts simulados da carteira")
+    page.text("SIM Controle 101 · PAUSADO")
+    page.text("Origens registradas por magic · manual 0 · Expert 101")
+    page.js("""document.querySelector('[aria-label="SIM Controle 101"]').scrollIntoView({block:"center"})""")
+    page.capture("expert-simulado")
+    assert page.js("""(() => {
+      const field = [...document.querySelectorAll("main label")].find(
+        e => e.innerText.trim() === "Cotação fictícia de SIM")?.querySelector("input");
+      if (!field) return false;
+      field.value = "105";
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+      return true;
+    })()""")
+    page.click("Marcar posições abertas")
+    page.text("reservado 12 · exposição 0")
+    page.click("Pedir parada")
+    page.text("SIM Controle 101 · PARANDO")
+    page.click("Simular recibo do Expert")
+    page.text("SIM Controle 101 · PARADO")
+    page.click("Abrir dossiê desta revisão")
+    page.click("Implantações no diário")
+    page.text("SIM Controle 101 · carteira 1 · v1 · último registro PARADO")
+    state = simulation.run(ctx.config_path)
+    assert state["balance"] == 10003 and state["reserved"] == 12
+    assert state["intents"][0]["state"] == "ACEITA"
+    assert [d["magic"] for d in state["deals"]] == [101, 101]
+    assert not page.errors

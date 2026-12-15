@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Experts simulados.** Em Operar, registrar um roteiro de uma unidade em SIM e simular o recibo do primeiro comando. A pausa impede entradas do roteiro e preserva a proteção das posições abertas. A parada exige zerar antes a exposição desse Expert. Ensaiar a concorrência entre carteiras e o manual, a expiração de 30 segundos e a recuperação do diário. Sem acesso ao terminal.
+
 **F1 · Primeira abertura concorrente.** A coluna spread_profile é adicionada dentro da mesma transação que inspeciona a base. Conferir duas sessões concorrentes durante o primeiro cadastro em arquivo de ensaio e a reabertura após falha na migração. Nenhum terminal é iniciado.
 
 **F1 · Partida da API.** A criação da API e a leitura do diário de simulação deixam os módulos de análise para o primeiro uso nos serviços de estudo, extração e monitor de sinais. Conferir em processo novo e repetir o fluxo de reabertura, incluindo execução incerta e posição protegida. Os limites de espera do navegador permanecem iguais.

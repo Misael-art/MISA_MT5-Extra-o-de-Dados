@@ -1670,3 +1670,174 @@ def test_amend_risk_omits_wallet_ratio_if_capital_unknown_and_distances_follow_t
     assert "wallet_risk_pct" not in option and "protection" not in option
     for levels in sim.protection_levels().values():
         assert all(row["distance"] == abs(row["price"] - 100) for row in levels)
+
+
+def _robot_step(book, action, uid, *, scope=sim.SCOPE, **kwargs):
+    state = sim.run(book.path)
+    data = request(state["seq"], "robot." + action, None if action != "reserve" else book.uid,
+                   deployment_id=uid, **kwargs)
+    return sim.run(book.path, {**data, "scope": scope})
+
+
+def _register_sim_robot(book, magic, *, scope=sim.SCOPE, revision=1):
+    uid = str(uuid.uuid4())
+    state = _robot_step(book, "register", uid, scope=scope, magic=magic, preset_revision=revision)
+    robot = state["deployments"][-1]
+    assert robot["state"] == "PARADO" and robot["deployment_id"] == uid
+    assert len(robot["inputs_sha"]) == len(robot["fingerprint"]) == 64
+    assert robot["scope"] == scope and robot["magic"] == magic
+    return robot
+
+
+def _observe_robot(book, robot, action="ack", **changes):
+    receipt = {k: robot[k] for k in ("inputs_sha", "fingerprint")}
+    receipt["control_id"] = next(r["control_id"] for r in sim.run(book.path)["deployments"]
+                                 if r["deployment_id"] == robot["deployment_id"])
+    return _robot_step(book, action, robot["deployment_id"], scope=robot["scope"], **{**receipt, **changes})
+
+
+def _start_sim_robot(book, robot):
+    start = _robot_step(book, "start", robot["deployment_id"], scope=robot["scope"])
+    assert next(r for r in start["deployments"] if r["magic"] == robot["magic"])["state"] == "INICIANDO"
+    return _observe_robot(book, robot)
+
+
+def test_sim_robot_heartbeat_controls_entry_and_keeps_existing_risk_after_restart(book):
+    robot = _register_sim_robot(book, 72)
+    uid = robot["deployment_id"]
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", uid)
+    active = _start_sim_robot(book, robot)
+    assert active["deployments"][0]["state"] == "ATIVO"
+    cut = (active["seq"], active["digest"], active["risk_day"])
+    reserved = _robot_step(book, "reserve", uid)
+    assert reserved["reserved"] == 12 and reserved["intents"][0]["magic"] == 72
+    book.step("accept")
+    book.ms += 30000
+    with pytest.raises(sim.SimulationError, match="sinal"):
+        book.step("fill", volume=1)
+    assert sim.run(book.path)["reserved"] == 12
+    assert sim.run(book.path, cut=cut) == active
+    _observe_robot(book, robot, "heartbeat")
+    book.step("lose_ack", volume=1)
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "pause", uid)
+    assert book.step("reconcile")["exposure"] == 12
+    assert _robot_step(book, "pause", uid)["deployments"][0]["state"] == "PAUSANDO"
+    assert _observe_robot(book, robot)["deployments"][0]["state"] == "PAUSADO"
+    book.uid = str(uuid.uuid4())
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", uid)
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "stop", uid)
+    closed = book.step("mark", price=105)
+    assert closed["exposure"] == 0 and closed["balance"] == 10003
+    assert closed["performance"]["ranking"][0]["magic"] == 72
+    assert closed["calendar"]["days"][0]["net"] == 3
+    assert _robot_step(book, "stop", uid)["deployments"][0]["state"] == "PARANDO"
+    stopped = _observe_robot(book, robot)
+    assert stopped["deployments"][0]["state"] == "PARADO"
+    assert sim.run(book.path) == stopped and sim.run(book.path, cut=cut) == active
+
+
+def test_sim_robot_receipt_never_starts_on_stale_mismatching_or_foreign_evidence(book):
+    robot = _register_sim_robot(book, 70)
+    uid = robot["deployment_id"]
+    start = _robot_step(book, "start", uid)
+    original = start["events"][-1]["command"]["request_id"]
+    for changes in (dict(fingerprint="a" * 64), dict(inputs_sha="b" * 64)):
+        with pytest.raises(sim.SimulationError):
+            _observe_robot(book, robot, **changes)
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "ack", uid, scope=sim.PORTFOLIOS[1], inputs_sha=robot["inputs_sha"],
+                    fingerprint=robot["fingerprint"], control_id=original)
+    book.ms += 30000
+    with pytest.raises(sim.SimulationError):
+        _observe_robot(book, robot)
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", uid)
+    _robot_step(book, "stop", uid)
+    _observe_robot(book, robot)
+    _start_sim_robot(book, robot)
+    assert book.step("halt")["deployments"][0]["state"] == "TRAVADO"
+    assert book.step("resume")["deployments"][0]["state"] == "TRAVADO"
+    with pytest.raises(sim.SimulationError):
+        _robot_step(book, "reserve", uid)
+    _robot_step(book, "pause", uid)
+    _observe_robot(book, robot)
+    pending = _robot_step(book, "resume", uid)
+    with pytest.raises(sim.SimulationError, match="outro pedido"):
+        _observe_robot(book, robot, control_id=original)
+    assert sim.run(book.path) == pending
+    assert _observe_robot(book, robot)["deployments"][0]["state"] == "ATIVO"
+
+
+def test_sim_robot_magic_is_unique_across_wallets_and_shares_last_slot(book):
+    sim.run(book.path, _wallet_profile(0))
+    with pytest.raises(sim.SimulationError, match="Tendência"):
+        _register_sim_robot(book, 71, scope=sim.PORTFOLIOS[1])
+    first = _register_sim_robot(book, 72)
+    with pytest.raises(sim.SimulationError):
+        _register_sim_robot(book, 72, scope=sim.PORTFOLIOS[1])
+    with pytest.raises(sim.SimulationError):
+        sim.run(book.path, _wallet_profile(2, sim.PORTFOLIOS[1], magic=72, code="B", name="B"))
+    other = _register_sim_robot(book, 73, scope=sim.PORTFOLIOS[1], revision=2)
+    _start_sim_robot(book, first)
+    _start_sim_robot(book, other)
+    book.step("reserve", volume=4, side="compra")
+    seq = sim.run(book.path)["seq"]
+
+    def reserve(robot):
+        command = request(seq, "robot.reserve", str(uuid.uuid4()), deployment_id=robot["deployment_id"])
+        try:
+            return sim.run(book.path, {**command, "scope": robot["scope"]})["reserved"]
+        except sim.SimulationError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert set(pool.map(reserve, [first, other])) == {60, None}
+    state = sim.run(book.path)
+    assert state["remaining"] == 0 and state["intents"][0]["magic"] == 71
+    assert state["intents"][1]["magic"] in (72, 73)
+    assert sum(w["reserved"] for w in state["portfolios"]) == 60
+    with pytest.raises(sim.SimulationError):
+        book.step("amend", volume=5)
+
+
+@pytest.mark.parametrize("count", [1, 5, 10])
+def test_sim_robot_receipts_are_isolated_for_one_five_ten_instances(book, count):
+    robots = []
+    for index in range(count):
+        scope = sim.PORTFOLIOS[index % 2]
+        row = _register_sim_robot(book, 800 + index, scope=scope, revision=1 + index % 2)
+        _start_sim_robot(book, row)
+        robots.append(row)
+    reopened = sim.run(book.path)
+    assert len({r["inputs_sha"] for r in reopened["deployments"]}) == count
+    assert {r["state"] for r in reopened["deployments"]} == {"ATIVO"}
+    assert not reopened["deals"] and not reopened["exposure"] and not reopened["reserved"]
+    for row in robots[::2]:
+        _robot_step(book, "pause", row["deployment_id"], scope=row["scope"])
+        _observe_robot(book, row)
+    after = sim.run(book.path)
+    for index, robot in enumerate(after["deployments"]):
+        assert robot["state"] == ("ATIVO" if index % 2 else "PAUSADO")
+        assert robot["magic"] == 800 + index
+        assert robot["inputs_sha"] == robots[index]["inputs_sha"]
+    assert sim.run(book.path, cut=(reopened["seq"], reopened["digest"], reopened["risk_day"])) == reopened
+
+
+def test_sim_robot_foreign_magic_refused_before_profile_and_position_never_reclassified(book):
+    robot = _register_sim_robot(book, 101, revision=2)
+    _start_sim_robot(book, robot)
+    with pytest.raises(sim.SimulationError, match="SIM Controle 101"):
+        sim.run(book.path, _wallet_profile(3, magic=101))
+    _robot_step(book, "reserve", robot["deployment_id"])
+    book.step("accept")
+    with pytest.raises(sim.SimulationError, match="Volume fixo"):
+        book.step("amend", volume=2)
+    book.step("fill", volume=1)
+    assert book.step("halt")["deployments"][0]["state"] == "TRAVADO"
+    final = book.step("mark", price=94)
+    assert final["balance"] == 10004 and final["performance"]["summary"]["net"] == 4
+    assert len(final["deals"]) == 2 and all(d["magic"] == 101 for d in final["deals"])

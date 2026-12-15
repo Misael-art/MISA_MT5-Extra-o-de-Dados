@@ -49,22 +49,23 @@ class SimulationError(ValueError):
 
 
 def _validate(data):
+    from .simulation_robots import ACTIONS
     if not isinstance(data, dict):
         raise SimulationError("Informe o comando da simulação.", 400)
     action = data.get("action")
-    if not isinstance(action, str) or action not in FIELDS:
+    if not isinstance(action, str) or action not in FIELDS and action not in ACTIONS:
         raise SimulationError("Ação de simulação desconhecida.", 400)
-    required = {"action", "request_id", "scope", "expected_seq"} | FIELDS[action]
+    required = {"action", "request_id", "scope", "expected_seq"} | (FIELDS[action] if action in FIELDS else ACTIONS[action])
     if action == "reserve" and ("stop" in data or "target" in data):
         required.update(("stop", "target"))
-    if action not in CONTROL:
+    if action not in CONTROL and (action not in ACTIONS or action == "robot.reserve"):
         required.add("intent_id")
     scopes = (SCOPE, ACCOUNT) if action in ACCOUNT_ACTIONS else PORTFOLIOS
     if set(data) != required or data["scope"] not in scopes or type(data["expected_seq"]) is not int:
         raise SimulationError("Escopo ou campos inválidos. Use apenas a carteira simulada.", 400)
     if action == "block_delivery" and data["blocked_id"] == data["request_id"]:
         raise SimulationError("Informe o identificador do pedido anterior.", 400)
-    for key in ("request_id", "intent_id", "blocked_id"):
+    for key in ("request_id", "intent_id", "blocked_id", "deployment_id"):
         if key in data:
             try:
                 value = uuid.UUID(str(data[key]))
@@ -408,6 +409,8 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
     if profile and profile.get("archived") and action not in ACCOUNT_ACTIONS:
         raise SimulationError("Carteira arquivada. Consulte os recibos preservados.")
     if action in ("wallet_create", "wallet_archive"):
+        from .simulation_robots import check_wallet
+        check_wallet(data, events)
         return _profile_action(data, profiles, items)
     if action == "wallet_rules":
         current = rules.get(scope, {})
@@ -427,6 +430,15 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         return "COTACAO", None, None
     if action == "resume":
         return "LIBERADA", None, None
+    owner = None
+    if action == "robot.reserve":
+        from .simulation_robots import admit, snapshots
+        owner = admit(snapshots(events), data["deployment_id"], scope, now)
+        if any(i.get("deployment_id") == data["deployment_id"] and (i["open"] or i["pending"])
+               for i in items.values()):
+            raise SimulationError("O roteiro de SIM admite uma unidade por Expert. Confira a posição anterior.")
+        data = {**data, **owner["inputs"]}
+        action = "reserve"
     if halted and action in ("reserve", "amend", "accept", "fill", "lose_ack"):
         raise SimulationError("Novas entradas estão bloqueadas na simulação.")
     spent = _daily_loss(deals, now // DAY_MS)
@@ -438,13 +450,20 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
     item = items.get(uid)
     if item and item.get("scope", SCOPE) != data["scope"]:
         raise SimulationError("Intenção de outra carteira simulada.")
+    if item and item.get("deployment_id") and action in ("accept", "fill", "lose_ack", "amend"):
+        from .simulation_robots import admit, snapshots
+        admit(snapshots(events), item["deployment_id"], scope, now)
+        if action == "amend":
+            raise SimulationError("Volume fixo na revisão do Expert simulado.")
     qty = data.get("volume")
     if action == "reserve":
         if item:
             raise SimulationError("A intenção já existe. Consulte o diário.")
         item = dict(intent_id=uid, side=data["side"], pending=qty, open=0, filled=0,
                     expires_at=now + 5000, state="GRAVADA", order=None, position_id=seq)
-        if profile:
+        if owner:
+            item.update(magic=owner["magic"], deployment_id=owner["deployment_id"], inputs_sha=owner["inputs_sha"])
+        elif profile:
             item["magic"] = profile["magic"]
         if data["scope"] != SCOPE:
             item["scope"] = data["scope"]
@@ -705,6 +724,9 @@ def _result(events, *, cut=None):
                 reserved=reserved, exposure=exposure, risk_limit=LIMIT, unit_risk=UNIT_RISK,
                 **valuation, equity_curve=curve, capital=CAPITAL, entry=ENTRY, commission=COMMISSION,
                 min_price=MIN_PRICE, max_price=MAX_PRICE)
+    if any("deployment" in event for event in events):
+        from .simulation_robots import snapshots
+        result["deployments"] = list(snapshots(events).values())
     # Preserva dossiês de antes do orçamento diário, sem aplicar suas prévias a comandos.
     if cut and len(cut) == 2:
         legacy = {**result, "previews": _previews(valuation["remaining"], enabled)}
@@ -933,13 +955,21 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
     seq = len(events) + 1
     if command["action"] in ("exit_leg", "manage_leg"):
         leg_number = command["leg_number"]
-    if affected is None:
+    deployment = None
+    if command["action"].startswith("robot.") and command["action"] != "robot.reserve":
+        from .simulation_robots import transition
+        items, _, halted = _snapshot(events)
+        deployment = transition(command, events, now, items, halted, _profiles(events))
+        state, item, deal = deployment["state"], None, None
+    elif affected is None:
         state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
                                        _limits(events), _wallet_rules(events), _profiles(events), leg_number, events)
     else:
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
+    if deployment:
+        event["deployment"] = deployment
     if parent:
         event["parent_request"] = parent
     if trigger:

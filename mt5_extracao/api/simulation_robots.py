@@ -1,0 +1,128 @@
+"""Anfitrião fictício SIM. Só reproduz um cenário de recibos e dois conjuntos fixos de inputs.
+
+Não lê binários, fontes ou contas do terminal. Não tem conexão com o executor nativo.
+As solicitações não valem como confirmação, inclusive depois de reabrir a interface.
+"""
+from __future__ import annotations
+
+from .simulation import PORTFOLIOS, SimulationError, _digest
+
+PULSE_MS = 30_000
+ACTIONS = {"robot." + name: {"deployment_id"} for name in ("start", "pause", "resume", "stop", "reserve")}
+ACTIONS["robot.register"] = {"deployment_id", "magic", "preset_revision"}
+for _name in ("ack", "heartbeat"):
+    ACTIONS["robot." + _name] = {"deployment_id", "fingerprint", "inputs_sha", "control_id"}
+REQUESTS = {
+    "robot.start": ({"PARADO"}, "INICIANDO"),
+    "robot.pause": ({"ATIVO", "DESCONHECIDO", "TRAVADO"}, "PAUSANDO"),
+    "robot.resume": ({"PAUSADO"}, "RETOMANDO"),
+    "robot.stop": ({"ATIVO", "PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"}, "PARANDO"),
+}
+CONFIRMED = {"INICIANDO": "ATIVO", "PAUSANDO": "PAUSADO", "RETOMANDO": "ATIVO", "PARANDO": "PARADO"}
+PRESETS = {
+    1: dict(side="compra", volume=1, stop=95, target=105),
+    2: dict(side="venda", volume=1, stop=105, target=95),
+}
+FINGERPRINT = _digest(["SIM Controle", "roteiro de entrada única", 1, PRESETS])
+
+
+def observed(robot, now):
+    state = robot["state"]
+    if now < robot["observed_at"]:
+        return "DESCONHECIDO"
+    if now >= robot["observed_at"] + PULSE_MS:
+        if state in CONFIRMED:
+            return "ERRO"
+        if state == "ATIVO":
+            return "DESCONHECIDO"
+    return state
+
+
+def snapshots(events):
+    robots = {}
+    for event in events:
+        row = event.get("deployment")
+        if row:
+            robots[row["deployment_id"]] = row
+        elif event["state"] == "BLOQUEADA":
+            for uid, robot in robots.items():
+                if robot["state"] != "PARADO":
+                    robots[uid] = dict(robot, state="TRAVADO", observed_at=event["time_msc"])
+    return robots
+
+
+def _collision(magic, robots, profiles):
+    for row in (*profiles.values(), *robots.values()):
+        if row["magic"] == magic:
+            raise SimulationError(f"Magic {magic} reservado em SIM por {row['name']}.")
+
+
+def _register(data, now, robots, profiles):
+    uid, magic, rev = data["deployment_id"], data["magic"], data["preset_revision"]
+    if type(magic) is not int or not 1 <= magic <= 2147483647 or type(rev) is not int or rev not in PRESETS:
+        raise SimulationError("Confira o magic e a revisão do roteiro de simulação.", 400)
+    if uid in robots:
+        raise SimulationError("Implantação já registrada. A revisão é imutável.")
+    _collision(magic, robots, profiles)
+    scope = data["scope"]
+    return dict(deployment_id=uid, scope=scope, name=f"SIM Controle {magic}", magic=magic,
+                preset_revision=rev, inputs=PRESETS[rev].copy(), fingerprint=FINGERPRINT,
+                inputs_sha=_digest([scope, uid, magic, rev, PRESETS[rev]]), state="PARADO",
+                observed_at=now, pulse_ms=PULSE_MS, heartbeat=None, control_id=None)
+
+
+def _get(robots, uid, scope):
+    robot = robots.get(uid)
+    if not robot or robot["scope"] != scope or scope not in PORTFOLIOS:
+        raise SimulationError("Implantação ausente nesta carteira de SIM.")
+    return robot
+
+
+def admit(robots, uid, scope, now):
+    robot = _get(robots, uid, scope)
+    if observed(robot, now) != "ATIVO":
+        raise SimulationError("Confirme o estado ativo e o sinal de vida do Expert simulado.")
+    return robot
+
+
+def check_wallet(data, events):
+    robots = snapshots(events)
+    if data["action"] == "wallet_create":
+        _collision(data["magic"], robots, {})
+    if data["action"] == "wallet_archive" and any(
+            r["scope"] == data["scope"] and r["state"] != "PARADO" for r in robots.values()):
+        raise SimulationError("Pare os Experts desta carteira antes de arquivar.")
+
+
+def transition(data, events, now, items, halted, profiles):
+    if any(item["state"] == "INCERTA" for item in items.values()):
+        raise SimulationError("Confira o recibo incerto antes de comandar o Expert.")
+    scope, uid, action = data["scope"], data["deployment_id"], data["action"]
+    if profiles.get(scope, {}).get("archived"):
+        raise SimulationError("Carteira arquivada.")
+    robots = snapshots(events)
+    if action == "robot.register":
+        return _register(data, now, robots, profiles)
+    robot = _get(robots, uid, scope)
+    state = observed(robot, now)
+    if action in REQUESTS:
+        allowed, following = REQUESTS[action]
+        if state not in allowed or halted and action in ("robot.start", "robot.resume"):
+            raise SimulationError("Transição incompatível com o estado do Expert simulado.")
+        if action == "robot.stop" and any(i.get("deployment_id") == uid and (i["pending"] or i["open"])
+                                          for i in items.values()):
+            raise SimulationError("Cancele o saldo pendente e encerre a posição deste Expert antes de parar.")
+        return dict(robot, state=following, observed_at=now, control_id=data["request_id"])
+    if not robot["control_id"] or data["control_id"] != robot["control_id"]:
+        raise SimulationError("Recibo de outro pedido de controle. Confira o diário.")
+    if data["inputs_sha"] != robot["inputs_sha"] or data["fingerprint"] != robot["fingerprint"]:
+        raise SimulationError("Assinatura ou recibo de inputs divergente no simulador.")
+    if action == "robot.ack" and state in CONFIRMED:
+        following = CONFIRMED[state]
+    elif action == "robot.heartbeat" and state in ("ATIVO", "DESCONHECIDO"):
+        following = "ATIVO"
+    else:
+        raise SimulationError("Recibo fora do prazo ou incompatível com o pedido.")
+    if halted and following == "ATIVO":
+        raise SimulationError("Entradas bloqueadas.")
+    return dict(robot, state=following, observed_at=now, heartbeat=now, receipt_id=data["request_id"])

@@ -40,20 +40,27 @@ function walletSetup(data, allocation, wallet, own, act, uncertain) {
   if (allocation.profile) {
     if (allocation.archived) return profileLabel(allocation);
     const committed = Boolean(allocation.exposure || allocation.reserved);
-    const archive = h("button", { disabled: committed || uncertain, onclick: async () => {
+    const running = data.deployments?.some(r => walletId(r) === wallet && r.state !== "PARADO");
+    const archive = h("button", { disabled: committed || uncertain || Boolean(running), onclick: async () => {
       const note = `SIMULAÇÃO · QA · conta 11 · revisão ${data.seq}. Arquivar carteira ${wallet} · ${allocation.profile.name}. ` +
         `O histórico e o magic ${allocation.profile.magic} serão mantidos. Esta carteira não poderá receber novas entradas.`;
       if (await confirmDialog(note) && archive.isConnected) act("wallet_archive", null);
     } }, "Arquivar carteira simulada");
     return h("section", {}, profileLabel(allocation), archive,
+      running && h("p", { class: "hint" }, "Confirme a parada dos Experts antes de arquivar."),
       committed && h("p", { class: "hint" }, "Para arquivar, encerre a posição e cancele as pendências desta carteira."));
   }
-  if (own.length) return h("p", { class: "hint" }, "Carteira de simulação com histórico de magic 0. O histórico mantém a identidade original.");
+  if (own.length) {
+    const origins = new Set(own.map(i => i.deployment_id ? "Expert " + i.magic : "manual " + (i.magic ?? 0)));
+    return h("p", { class: "hint" }, "Origens registradas por magic · " + [...origins].join(" · ") +
+      ". O histórico mantém a identidade original.");
+  }
   const name = h("input", { required: true, maxlength: 48, "aria-label": "Nome da carteira" });
   const code = h("input", { required: true, pattern: "[A-Z][A-Z0-9]{0,7}", maxlength: 8,
     "aria-label": "Sigla da carteira", style: "width:8em" });
   const color = h("input", { type: "color", value: wallet === 1 ? "#3388cc" : "#228866", "aria-label": "Cor da carteira" });
   const used = new Set((data.portfolios || []).map(p => p.profile?.magic));
+  for (const r of data.deployments ?? []) used.add(r.magic);
   let suggestion = 70 + wallet;
   while (used.has(suggestion)) suggestion++;
   const magic = number(suggestion, 1, 2147483647);
@@ -329,6 +336,7 @@ function trace(data, ids) {
       e.command.action === "wallet_create" ? `Identificação · ${e.command.code} · ${e.command.name} · magic ${e.command.magic}` :
       e.command.action === "save_exit_preset" ? `Salvar ${e.command.name} v${e.command.revision} · plano ${e.command.source_seq}` :
       e.command.action === "apply_exit_preset" ? `Aplicar ${e.command.name} v${e.command.revision} · plano ${e.intent.protection.preset.source_seq}` :
+      e.command.deployment_id ? `${e.deployment?.name ?? "Expert " + e.intent?.magic} · ${e.command.action}` :
       e.command.action === "wallet_archive" ? "Arquivamento da carteira" :
       e.command.action === "manage_leg" ? `Gestão ativada na saída ${e.leg_number}` :
       e.command.action === "tighten_stop" ? `Saída ${e.leg_number} · ${e.command.change.reason} · stop ${e.command.change.previous} → ${e.command.change.stop}` :
@@ -343,7 +351,7 @@ function trace(data, ids) {
       }
       return e.command.stop != null ? `${e.command.stop} / ${e.command.target}` : null;
     }),
-    col("Escopo", eventScope), col("Magic", e => e.deal?.magic ?? e.intent?.magic ?? e.command.magic),
+    col("Escopo", eventScope), col("Magic", e => e.deal?.magic ?? e.intent?.magic ?? e.deployment?.magic ?? e.command.magic),
     col("Intenção", e => e.command.intent_id), col("Ordem", e => e.deal?.order ?? e.intent?.order),
     col("Negócio", e => e.deal?.ticket), col("Posição", e => e.intent?.filled ? e.intent.position_id : null),
     col("Volume", e => e.deal?.volume ?? e.command.volume), col("Preço", e => e.deal?.price ?? e.command.price),
@@ -478,8 +486,80 @@ function report(data, chart, frozen = false) {
     }) : h("p", {}, "Nenhuma posição simulada encerrada."),
     !frozen && data.seq > 0 && h("a", { href: `#/dossie?sim_seq=${data.seq}&digest=${data.digest}&day=${data.risk_day}` },
       "Abrir dossiê desta revisão"),
-    allocations(data), h("h3", {}, "Diário da simulação"), frozen ? dossierLog(data) : trace(data),
+    allocations(data),
+    data.deployments && h("details", {}, h("summary", {}, "Implantações no diário"),
+      data.deployments.map(r => h("p", { style: "overflow-wrap:anywhere" },
+        `${r.name} · carteira ${walletId(r)} · v${r.preset_revision} · último registro ${r.state} em ${timestamp(r.observed_at)} UTC · inputs ${r.inputs_sha}`))),
+    h("h3", {}, "Diário da simulação"), frozen ? dossierLog(data) : trace(data),
   ];
+}
+
+function robotPanel(data, wallet, act, opened, timers) {
+  const robots = (data.deployments || []).filter(r => walletId(r) === wallet);
+  const locked = !data.reconciled;
+  const used = new Set((data.portfolios || []).map(p => p.profile?.magic));
+  for (const r of data.deployments ?? []) used.add(r.magic);
+  let suggestion = 101;
+  while (used.has(suggestion)) suggestion++;
+  const magic = number(suggestion, 1, 2147483647);
+  const preset = h("select", { "aria-label": "Roteiro do Expert simulado" },
+    h("option", { value: 1 }, "v1 · compra · stop 95 · alvo 105"),
+    h("option", { value: 2 }, "v2 · venda · stop 105 · alvo 95"));
+  const create = h("form", { class: "toolbar", onsubmit: e => {
+    e.preventDefault();
+    act("robot.register", null, { deployment_id: crypto.randomUUID(), magic: magic.valueAsNumber, preset_revision: Number(preset.value) });
+  } }, h("label", {}, "Magic do Expert ", magic), preset, h("button", { disabled: locked }, "Registrar Expert fictício"));
+  const panel = h("details", { open: opened.has(wallet), ontoggle: e => {
+    if (e.target.isConnected) e.target.open ? opened.add(wallet) : opened.delete(wallet);
+  } }, h("summary", {}, "Experts simulados da carteira"),
+    h("p", { class: "hint" }, "SIM Controle é um roteiro fictício. Cada entrada de uma unidade exige um comando. Você simula os recibos e o sinal de vida. Validade de 30 segundos. Sem acesso ao terminal."),
+    create);
+  robots.forEach(r => {
+    const { deployment_id, inputs_sha, fingerprint } = r;
+    const item = h("section", { "aria-label": r.name }), actions = h("div", { class: "toolbar" });
+    const status = h("p", { role: "status" });
+    const held = data.intents.some(i => i.deployment_id === deployment_id && (i.pending || i.open));
+    function paint(state) {
+      status.textContent = `${r.name} · ${state} · v${r.preset_revision} · ${r.inputs.side} · stop ${r.inputs.stop} · alvo ${r.inputs.target}`;
+      status.className = ["DESCONHECIDO", "ERRO", "TRAVADO"].includes(state) ? "notice bad" : "";
+      clear(actions);
+      function command(action, label, disabled = false) {
+        const receipt = ["ack", "heartbeat"].includes(action);
+        const button = h("button", { disabled: locked || disabled, onclick: async () => {
+          if (["start", "resume", "reserve"].includes(action)) {
+            const text = `SIMULAÇÃO · QA · 11 · carteira ${wallet} · revisão ${data.seq}. ${label} · ${status.textContent}. ` +
+              `Volume 1 · reserva por entrada ${data.unit_risk} · comissão total ${2 * data.commission}. Apenas SIM.`;
+            if (!await confirmDialog(text) || !button.isConnected) return;
+          }
+          act("robot." + action, action === "reserve" ? crypto.randomUUID() : null,
+            { deployment_id, ...(receipt ? { inputs_sha, fingerprint, control_id: r.control_id } : {}) });
+        } }, label);
+        actions.append(button);
+      }
+      if (state === "PARADO") command("start", "Iniciar roteiro", data.halted);
+      if (["INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) command("ack", "Simular recibo do Expert");
+      if (["ATIVO", "DESCONHECIDO"].includes(state)) command("heartbeat", "Simular sinal de vida", data.halted);
+      if (state === "ATIVO") command("reserve", "Reservar pelo Expert", data.halted || held);
+      if (["ATIVO", "DESCONHECIDO", "TRAVADO"].includes(state)) command("pause", "Pedir pausa");
+      if (state === "PAUSADO") command("resume", "Pedir retomada", data.halted);
+      if (["ATIVO", "PAUSADO", "TRAVADO", "DESCONHECIDO", "ERRO"].includes(state)) command("stop", "Pedir parada", held);
+    }
+    item.append(status, h("details", {}, h("summary", {}, "Conferir identidade do roteiro"),
+      h("p", { style: "overflow-wrap:anywhere" }, `Implantação ${deployment_id} · assinatura do roteiro ${fingerprint} · hash dos inputs ${inputs_sha} · pedido ${r.control_id || "ausente"} · último recibo ${r.receipt_id || "ausente"} · último sinal ${r.heartbeat ? timestamp(r.heartbeat) + " UTC" : "ausente"}`)),
+      actions);
+    if (held) item.append(h("p", { class: "hint" }, "Para parar, cancele as pendências e encerre a posição do Expert. A pausa preserva a proteção."));
+    const state = data.deployment_status[deployment_id];
+    const expires = r.observed_at + r.pulse_ms - Date.now();
+    if (["ATIVO", "INICIANDO", "PAUSANDO", "RETOMANDO", "PARANDO"].includes(state)) {
+      const stale = state === "ATIVO" ? "DESCONHECIDO" : "ERRO";
+      paint(expires > 0 ? state : stale);
+      if (expires > 0) timers.push(setTimeout(() => {
+        if (item.isConnected) paint(stale);
+      }, expires));
+    } else paint(state);
+    panel.append(item);
+  });
+  return panel;
 }
 
 export function simulationPanel(root, interactive = false) {
@@ -488,6 +568,8 @@ export function simulationPanel(root, interactive = false) {
   let connected = false;
   let disposed = false;
   const priceSelection = {};
+  const robotTimers = [], robotPanels = new Set();
+  function dropRobotTimers() { while (robotTimers.length) clearTimeout(robotTimers.pop()); }
   let selectedWallet = 1;
   let revision = -1;
   let generation = 0;
@@ -593,6 +675,7 @@ export function simulationPanel(root, interactive = false) {
   }
 
   function draw(data) {
+    dropRobotTimers();
     if (!interactive) {
       clear(content, h("a", { href: "#/operar" }, "Voltar a Operar"), report(data, chart));
       return;
@@ -804,18 +887,26 @@ export function simulationPanel(root, interactive = false) {
         act(action, i.intent_id, params);
       } }, label);
       const controls = [];
+      const entryControls = [];
+      const robot = i.deployment_id && data.deployments?.find(r => r.deployment_id === i.deployment_id);
+      const validUntil = robot && robot.observed_at + robot.pulse_ms;
+      const blocked = () => locked || (i.deployment_id &&
+        (!robot || data.deployment_status[i.deployment_id] !== "ATIVO" || validUntil <= Date.now()));
       if (i.state === "INCERTA") controls.push(button("reconcile", "Conferir recibo"));
       else if (!uncertain && i.pending) {
-        if (i.state === "GRAVADA") controls.push(h("span", {}, `Aceite até ${timestamp(i.expires_at)} UTC`),
-          button("accept", "Simular aceite", locked), button("reject", "Simular recusa"));
-        else {
-          const amend = i.state === "ACEITA" && button("amend", "Alterar volume");
+        if (i.state === "GRAVADA") {
+          const accept = button("accept", "Simular aceite", blocked());
+          entryControls.push(accept);
+          controls.push(h("span", {}, `Aceite até ${timestamp(i.expires_at)} UTC`), accept, button("reject", "Simular recusa"));
+        } else {
+          const amend = !i.deployment_id && i.state === "ACEITA" && button("amend", "Alterar volume");
           const fill = button("fill", "Simular execução");
           const lost = button("lose_ack", "Simular perda de confirmação");
+          entryControls.push(fill, lost);
           const note = h("span", { role: "status", class: "hint" });
           const previewChange = () => {
             const row = data.previews.find(value => value.volume === qty.valueAsNumber);
-            fill.disabled = lost.disabled = locked || !row || row.volume > i.pending;
+            fill.disabled = lost.disabled = blocked() || !row || row.volume > i.pending;
             if (amend) {
               const option = data.amendments?.[i.intent_id]?.find(value => value.volume === qty.valueAsNumber);
               amend.disabled = locked || !option?.allowed;
@@ -837,6 +928,16 @@ export function simulationPanel(root, interactive = false) {
           qty.addEventListener("input", previewChange);
           previewChange();
           controls.push(h("label", {}, "Quantidade ", qty), amend, fill, lost, note);
+        }
+        if (i.deployment_id) {
+          const warning = h("span", { role: "status", class: "hint" });
+          const guard = () => {
+            for (const control of entryControls) control.disabled = true;
+            warning.textContent = "Entrada do Expert bloqueada. Confira o estado e o sinal de vida.";
+          };
+          controls.push(warning);
+          if (blocked()) guard();
+          else robotTimers.push(setTimeout(guard, Math.max(0, validUntil - Date.now())));
         }
         controls.push(button("cancel", "Cancelar saldo pendente"));
       } else if (!uncertain && i.open) {
@@ -870,6 +971,7 @@ export function simulationPanel(root, interactive = false) {
       const state = i.state === "CANCELADA" && i.open ? "Saldo cancelado" : stateLabel[i.state] ?? i.state;
       return h("section", {}, h("h3", {}, `${i.side} · ${state} · pendente ${i.pending} · posição aberta ${i.open}`),
         h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"} · flutuante ${fmt.signed(i.floating)}`),
+        i.deployment_id && h("p", {}, `Expert simulado · magic ${i.magic} · implantação ${i.deployment_id}`),
         !i.open && i.protection && h("p", {}, `Stop ${i.protection.stop} · alvo ${i.protection.target} · aguardando execução`),
         i.open > 0 && h("p", {}, i.protection?.legs?.[0]?.stop != null
           ? `Stops individuais · volume protegido ${i.open}`
@@ -893,7 +995,7 @@ export function simulationPanel(root, interactive = false) {
       h("p", {}, `Limite de risco ${data.risk_limit} · Conta simulada · reservado ${data.reserved} · exposição ${data.exposure}`),
       h("p", { class: "hint" }, `Perdas realizadas no dia UTC ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}`),
       walletSetup(data, allocation, wallet, own, act, uncertain),
-      !allocation.archived && [budget, rulesPanel],
+      !allocation.archived && [budget, rulesPanel, robotPanel(data, wallet, act, robotPanels, robotTimers)],
       allocation.max_volume != null && h("p", { class: "hint" },
         `Volume comprometido ${allocation.volume_used} de ${currentMax} · stop ${mandatory ? "obrigatório" : "opcional"}`),
       uncertain && h("p", { class: "notice", role: "alert" }, exitPending
@@ -936,7 +1038,7 @@ export function simulationPanel(root, interactive = false) {
     }
   }
   let offEvents = ws.subscribe("intents:simulacao", onEvent);
-  return () => { disposed = true; chart?.dispose(); offEvents(); offStatus(); };
+  return () => { disposed = true; dropRobotTimers(); chart?.dispose(); offEvents(); offStatus(); };
 }
 
 export function simulationDetails(interactive = false) {
