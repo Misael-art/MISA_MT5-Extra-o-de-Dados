@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F9 · Compor.** A mudança de Expert ou série descarta a lista anterior, o detalhe, a comparação, o link do pacote e a consulta de resultados. A edição de um Manual durante a conferência invalida o pedido de gravação anterior. Confira novamente os valores antes de salvar. Testar ainda a troca do depósito durante uma consulta sem modificar o preset.
+
 **F0 · Regras por carteira na simulação.** Em Operar, Boleta de simulação, escolha a carteira e abra Regras de volume e proteção. O máximo soma posições e pendências sem compensar lados. Stop obrigatório exige proteção desde a primeira execução. Uma posição sem proteção impede habilitar essa regra enquanto estiver descoberta. A alteração não pode reduzir o limite abaixo do volume comprometido. A revisão e as condições anteriores permanecem no diário.
 
 **F0 · Gráfico de saídas no ambiente SIM.** Em Operar, confira cada preço, volume e estimativa líquida antes de confirmar. A referência vertical marca a entrada. Stop usa quadrado e traço interrompido, alvo usa círculo e linha contínua. A posição atual mostra o saldo restante. O Dossiê reabre o gráfico da revisão confirmada com seus volumes de origem. Nos planos anteriores sem estimativas individuais, só aparecem os valores existentes.

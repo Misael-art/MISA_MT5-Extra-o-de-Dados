@@ -77,3 +77,144 @@ def test_angular_study_reopens_past_bar_update(chrome_plus, tmp_path):
     page.js("releaseSaved()")
     page.text("revisão 1 reaberto sem recalcular")
     assert page.js(chart) == original
+
+
+def _preset_setup(page, ctx, tmp_path, monkeypatch):
+    from mt5_extracao.api import presets
+    from mt5_extracao.composition import native
+    from mt5_extracao.robots import catalog, mql
+    source = tmp_path / "HDK_S09_Referencia.mq5"
+    source.write_text("// fonte sintética do formulário\n")
+    robot = catalog.Robot(native.ROBOT_KEY, catalog.MQL5, "S09", version=native.ROBOT_VERSION, path=str(source),
+                          files=[str(source)], inputs=[mql.MqlInput(n, k, "0") for n, k in native.INPUT_TYPES.items()])
+    monkeypatch.setattr(native, "APPROVED_FINGERPRINT", catalog.fingerprint(robot))
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None, *, summary_runs=None: [robot])
+    monkeypatch.setattr(presets, "CATALOG_SECONDS", 0)
+    for symbol in ("EURUSD", "GBPUSD"):
+        assert ctx.db.save_ohlcv_data(symbol, "15 minutos", _bars(120, "15min"))
+    page.route("laboratorio")
+    page.text("Perfil nativo aprovado")
+    _select_series(page, "EURUSD")
+    return robot
+
+
+def _select_series(page, symbol):
+    wait_for(symbol, lambda: page.js(f"""(() => {{
+      const control = document.querySelector('[aria-label="Ativo / TF do preset"]');
+      if (!control?.options.length) return false;
+      control.value = '{symbol}|M15';
+      control.dispatchEvent(new Event('change'));
+      return !!control.value;
+    }})()"""))
+
+
+def _delay_preset(page, route):
+    page.js("""(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        if (String(args[0]) !== %s) return original(...args);
+        window.fetch = original;
+        const response = await original(...args);
+        const bytes = await response.text();
+        return new Promise(resolve => {
+          window.releasePreset = () => resolve(new Response(bytes, {status:response.status,
+            headers:{'Content-Type':'application/json'}}));
+        });
+      };
+    })()""" % json.dumps(route))
+
+
+def _release_preset(page):
+    page.call("Runtime.evaluate", expression="""(async () => {
+      window.releasePreset();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    })()""", awaitPromise=True)
+
+
+def _package(page):
+    return page.js("""document.querySelector('[aria-label="Compor"] a[download]:not([hidden])')?.getAttribute('href')""")
+
+
+def test_preset_context_rejects_delayed_open(chrome_plus, tmp_path, monkeypatch):
+    page, ctx = chrome_plus
+    _preset_setup(page, ctx, tmp_path, monkeypatch)
+    _delay_preset(page, "/api/presets/open")
+    page.click("Abrir presets")
+    wait_for("primeiro preset retido", lambda: page.js("typeof window.releasePreset === 'function'"))
+    _select_series(page, "GBPUSD")
+    page.click("Abrir presets")
+    page.text("preset(s) de S09 em GBPUSD M15")
+    package = wait_for("pacote GBPUSD", lambda: _package(page))
+    _release_preset(page)
+    assert page.js("document.querySelector('[aria-label=Compor]').innerText.includes('S09 em GBPUSD M15')")
+    assert _package(page) == package
+    _select_series(page, "EURUSD")
+    assert not _package(page)
+    assert page.js("document.querySelector('[aria-label=Compor]').innerText.includes('Abrir presets')")
+    assert not page.errors
+
+
+def test_preset_change_during_check_never_saves_previous_values(chrome_plus, tmp_path, monkeypatch):
+    from mt5_extracao.presets import manual
+    page, ctx = chrome_plus
+    robot = _preset_setup(page, ctx, tmp_path, monkeypatch)
+    page.click("Abrir presets")
+    wait_for("pacote EURUSD", lambda: _package(page))
+    page.js("""document.querySelector('[aria-label="Nome do Manual"]').value = 'Janela'""")
+    page.click("Salvar como Manual")
+    page.text("Editar este Manual")
+
+    def fast(value):
+        page.js(f"""(() => {{
+          const control = document.querySelector('[aria-label="Parâmetro fast"]');
+          control.value = '{value}';
+          control.dispatchEvent(new Event('input', {{bubbles:true}}));
+        }})()""")
+
+    _delay_preset(page, "/api/presets/check")
+    fast("12")
+    page.click("Salvar revisão")
+    wait_for("conferência pendente", lambda: page.js("typeof window.releasePreset === 'function'"))
+    fast("14")
+    _release_preset(page)
+    page.text("Valores alterados durante a conferência")
+    assert manual.list_manual(ctx.db, robot.key, "EURUSD", "M15")[0].identity.revision == 1
+    page.click("Salvar revisão")
+    page.text("Revisão v2 de Janela salva")
+    wait_for("revisão 2", lambda: "revision=2" in (_package(page) or ""))
+    assert page.js("""document.querySelector('[aria-label="Parâmetro fast"]').value""") == "14"
+    page.js("""document.querySelector('[aria-label="Parâmetro fast"]').scrollIntoView({block:'center',behavior:'instant'})""")
+    page.capture("manual-revisao")
+    assert not page.errors
+
+
+def test_preset_evidence_is_tied_to_dates_and_deposit(chrome_plus, tmp_path, monkeypatch):
+    page, ctx = chrome_plus
+    _preset_setup(page, ctx, tmp_path, monkeypatch)
+    page.click("Abrir presets")
+    wait_for("pacote inicial", lambda: _package(page))
+
+    def set_field(label, value):
+        page.js(f"""(() => {{
+          const control = document.querySelector('[aria-label="Compor"] input[aria-label="{label}"]');
+          control.value='{value}';
+          control.dispatchEvent(new Event('input', {{bubbles:true}}));
+        }})()""")
+
+    set_field("Início do teste", "2025-01-01")
+    set_field("Fim do teste", "2025-02-01")
+    set_field("Depósito simulado", 10000)
+    link = _package(page)
+    assert "deposit=10000" in link
+    _delay_preset(page, link.replace("/package.zip?", "/evidence?"))
+    page.click("Consultar resultados salvos")
+    wait_for("prova retida", lambda: page.js("typeof window.releasePreset === 'function'"))
+    set_field("Depósito simulado", 11000)
+    _release_preset(page)
+    assert "deposit=11000" in _package(page)
+    assert not page.js("document.querySelector('[aria-label=Compor]').innerText.includes('Sem evidência nativa salva')")
+    page.click("Consultar resultados salvos")
+    page.text("Sem evidência nativa salva para esta revisão/contexto.")
+    set_field("Fim do teste", "2025-02-02")
+    assert not page.js("document.querySelector('[aria-label=Compor]').innerText.includes('Sem evidência nativa salva')")
+    assert not page.errors
