@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F8 · Bloqueio da plataforma.** Robôs e Configurações distinguem uma resposta afirmativa, negativa e ausente da negociação algorítmica. A permissão informada pela conta é apresentada separadamente. A interface permanece sem acesso a comandos operacionais.
+
 **F9 · Contexto da bateria.** Selecionar o backtest no detalhe de Robôs e conferir o recibo com a referência da avaliação. Mudar a seleção retira o parecer anterior. A aprovação estatística não habilita o terminal.
 
 **F5 · Contexto do Super ATR.** Na aba Robôs, trocar o ativo e o par de tempos durante uma leitura. A leitura anterior deixa de valer ao editar o símbolo. A série do terminal e o ensaio sintético têm aceites separados.

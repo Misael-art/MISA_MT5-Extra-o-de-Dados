@@ -5,6 +5,18 @@ export function instanceRegistry(container) {
   const text = value => h("span", { style: "display:block;white-space:normal;overflow-wrap:anywhere;max-width:15rem" }, value);
   const short = value => h("span", {}, value);
   const rows = h("div"), found = h("div"), editor = h("div"), status = h("p", { role: "status" });
+  // O cadastro pode chegar depois da troca de conta. Só o canal atual identifica a principal.
+  const primary = { state: short("—"), account: text("—"), type: short("—"), mode: short("—") };
+  const stateLabel = state => ({ cadastrada: "Cadastrada", conectado: "Conectado",
+    backend_ausente: "Indisponível", terminal_desconectado: "Desconectado" })[state] || state || "Sem leitura";
+  function showPrincipal(terminal) {
+    const account = terminal?.state === "conectado" ? terminal.account : null;
+    const login = account?.login_text ?? account?.login;
+    clear(primary.state, stateLabel(terminal?.state));
+    clear(primary.account, login && account.server ? login + " · " + account.server : "—");
+    clear(primary.type, account?.trade_mode || "—");
+    clear(primary.mode, account?.margin_mode || "—");
+  }
   let revision = 0;
   const scan = h("button", { onclick: discover }, "Procurar instalações");
   const add = h("button", { onclick: () => edit({}) }, "Cadastrar instância");
@@ -55,7 +67,8 @@ export function instanceRegistry(container) {
       const unavailable = data.registry_available === false;
       add.disabled = scan.disabled = unavailable;
       for (const row of data.instances) {
-        if (row.wine_prefix && row.revision) row.cells = {
+        if (row.id === "principal" && !row.revision) row.cells = primary;
+        else if (row.wine_prefix && row.revision) row.cells = {
           state: short("Cadastrada"), account: text("—"), type: short("—"), mode: short("—"),
           bridge: text(row.bridge.port + " · inativa")
         };
@@ -63,8 +76,7 @@ export function instanceRegistry(container) {
       clear(rows, table([
         { label: "Instância", value: r => h("span", { style: "white-space:normal;overflow-wrap:anywhere" }, /^#[0-9a-f]{6}$/i.test(r.color)
           ? h("span", { style: `color:${r.color}`, "aria-hidden": "true" }, "● ") : null, r.name) },
-        { label: "Estado", value: r => r.cells?.state || short(({ cadastrada: "Cadastrada", conectado: "Conectado",
-          backend_ausente: "Indisponível", terminal_desconectado: "Desconectado" })[r.state] || r.state) },
+        { label: "Estado", value: r => r.cells?.state || short(stateLabel(r.state)) },
         { label: "Conta", value: r => r.cells?.account || (r.login_text ? text(`${r.login_text} · ${r.server}`) : "—") },
         { label: "Tipo", value: r => r.cells?.type || r.trade_mode || "—" }, { label: "Modo", value: r => r.cells?.mode || r.margin_mode || "—" },
         { label: "Ponte", value: r => r.cells?.bridge || (r.bridge.enabled ? String(r.bridge.port) : "não usada") },
@@ -130,5 +142,5 @@ export function instanceRegistry(container) {
     clear(editor, form);
     name.focus();
   }
-  return refresh;
+  return { refresh, showPrincipal };
 }

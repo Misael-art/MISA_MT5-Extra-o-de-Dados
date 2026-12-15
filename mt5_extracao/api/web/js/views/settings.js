@@ -1,7 +1,7 @@
 import { instanceRegistry } from "./instances.js";
 // Configurações (§11.12): aparência, conexão, instâncias, recursos (mt5x resources), configuração em leitura, diagnóstico
 // e sessão.
-import { api, card, clear, confirmedPost, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
+import { platformFlags, api, card, clear, confirmedPost, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
 import { applyTheme } from "../app.js";
 
 const TABS = [["aparencia", "Aparência"], ["conexao", "Conexão e instâncias"], ["recursos", "Recursos"], ["configuracao", "Configuração"], ["diagnostico", "Diagnóstico"], ["sobre", "Sobre e sessão"]];
@@ -10,14 +10,17 @@ export function render(main, { store }) {
   const panel = h("div");
   const tabs = h("div", { class: "tabs", role: "tablist" });
   let active = sessionStorage.getItem("mt5p.settingsTab") || "aparencia";
+  let cleanup;
   const show = (id) => {
+    cleanup?.();
     active = id; sessionStorage.setItem("mt5p.settingsTab", id);
     clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === active ? "true" : "false", onclick: () => show(key) }, label)));
     clear(panel);
-    ({ aparencia, conexao, recursos, configuracao, diagnostico, sobre })[id](panel, store);
+    cleanup = ({ aparencia, conexao, recursos, configuracao, diagnostico, sobre })[id](panel, store);
   };
   clear(main, viewHeader("Configurações", "Preferências desta janela e leitura da configuração do projeto. Alterar o config.ini, instâncias, custos, carteiras e atalhos chega nas próximas fases."), tabs, panel);
   show(active);
+  return () => cleanup?.();
 }
 
 function choice(label, key, options, fallback) {
@@ -42,7 +45,7 @@ function aparencia(panel) {
 function conexao(panel, store) {
   const status = h("div");
   const instances = h("div");
-  const updateInstances = instanceRegistry(instances);
+  const { refresh: updateInstances, showPrincipal } = instanceRegistry(instances);
   const connect = h("button", { class: "primary", onclick: async () => {
     connect.disabled = true;
     try {
@@ -52,13 +55,15 @@ function conexao(panel, store) {
     } catch (error) { toast(error.message, "bad"); }
     connect.disabled = false;
   } }, "Conectar ao terminal");
+  const paint = (t) => {
+    showPrincipal(t);
+    clear(status, platformFlags(t), t && h("dl", { class: "kv" },
+      h("dt", {}, "Estado"), h("dd", {}, t.state), h("dt", {}, "Mensagem"), h("dd", {}, t.message),
+      h("dt", {}, "Verificado em"), h("dd", {}, fmt.dateTime(t.checked_at) + " UTC"),
+      t.terminal && [h("dt", {}, "Terminal"), h("dd", {}, `${t.terminal.name || ""} · build ${t.terminal.build ?? "?"}`)]));
+  };
   const refresh = () => {
-    api("/api/terminal").then((t) => {
-      store.set({ terminal: t });
-      clear(status, h("dl", { class: "kv" }, h("dt", {}, "Estado"), h("dd", {}, t.state), h("dt", {}, "Mensagem"), h("dd", {}, t.message),
-        h("dt", {}, "Verificado em"), h("dd", {}, fmt.dateTime(t.checked_at) + " UTC"),
-        t.terminal ? [h("dt", {}, "Terminal"), h("dd", {}, `${t.terminal.name || ""} · build ${t.terminal.build ?? "?"} · negociação algorítmica ${t.terminal.trade_allowed ? "ligada" : "desligada"}`)] : null));
-    }).catch((e) => clear(status, errorBox(e)));
+    paint(store.terminal);
     updateInstances();
   };
   clear(panel,
@@ -66,8 +71,10 @@ function conexao(panel, store) {
       h("span", { class: "muted" }, "Conectar usa o conector do MT5 Extração; pode iniciar a ponte e abrir o terminal no Wine. Nenhuma ordem é enviada."))),
     h("div", { class: "section" }, card("Instâncias", instances)),
     h("div", { class: "grid two section" },
-      soonCard("Custos, carteiras e rótulos de magic", "Regras de custo por mercado, carteiras operacionais e rótulos (MP-CST, MP-CAR, MP-TAG).", "F4/F6")));
+      card("Rótulos de magic", h("p", {}, "Em Performance, abra Conta e escolha Editar rótulos por magic. O nome e a cor são exclusivos da conta e do servidor.")),
+      soonCard("Custos e carteiras operacionais", "Regras de custo por mercado e carteiras para operação (MP-CST, MP-CAR).", "F4/F6")));
   refresh();
+  return store.on((state, keys) => { if (keys.includes("terminal")) paint(state.terminal); });
 }
 
 // Recursos: mesmos serviços de mt5x resources. Ações pedem confirmação (HTTP 428), como o --yes da CLI.

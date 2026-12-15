@@ -127,3 +127,25 @@ export function downloadCsv(filename, columns, rows) {
 }
 
 export function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim(); }
+
+
+// Estado observado. Estes campos não autorizam o executor nem alteram a boleta SIM.
+export function platformFlags(t) {
+  if (t?.state !== "conectado" || !t.terminal) {
+    return h("p", { class: "warn" }, "Plataforma sem leitura confirmada · instância principal.");
+  }
+  const account = t.account;
+  const observed = t.terminal.trade_allowed;
+  const identity = account && (account.login_text || account.login) && account.server
+    ? `Instância principal · ${account.login_text || account.login} · ${account.server}`
+    : "Instância principal · conta não identificada";
+  return h("div", {},
+    h("strong", {}, identity),
+    h("p", { class: observed === true ? "hint" : "warn" },
+      observed === false ? "Plataforma bloqueada · negociação algorítmica desligada. Confira a configuração no MT5."
+        : observed === true ? "Negociação algorítmica ligada no terminal. O Plus continua em leitura."
+        : "Estado da negociação algorítmica indisponível. Confira a conexão no MT5."),
+    account?.trade_allowed === false
+      ? h("p", { class: "warn" }, "A conta informa bloqueio de negociação.")
+      : account?.trade_allowed !== true && h("p", { class: "warn" }, "Permissão da conta sem confirmação."));
+}

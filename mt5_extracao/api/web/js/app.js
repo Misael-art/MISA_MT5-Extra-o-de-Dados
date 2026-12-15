@@ -196,11 +196,13 @@ async function boot() {
   renderTopbar();
   try { store.tokens = await api("/api/tokens"); applyTheme(); } catch { /* tema padrão do CSS */ }
   ws.start();
-  let terminalFromSocket = false;
+  let initialTerminalValid = true;
   ws.onStatus((s) => {
     const disconnected = footerState.ws && !s.connected;
     footerState.ws = s.connected;
     if (disconnected) {
+      // Descartar também a consulta HTTP iniciada antes do primeiro retrato do canal.
+      initialTerminalValid = false;
       footerState.checked = null;
       footerState.collector = null;
       store.set({ terminal: null });
@@ -209,7 +211,7 @@ async function boot() {
   });
   ws.subscribe("terminal", (m) => {
     if (m.type !== "state") return;
-    terminalFromSocket = true;
+    initialTerminalValid = false;
     store.set({ terminal: m.data });
     footerState.checked = m.data.checked_at;
     renderFooter();
@@ -223,7 +225,7 @@ async function boot() {
   });
   store.on(renderTopbar);
   api("/api/terminal").then((t) => {
-    if (!terminalFromSocket) store.set({ terminal: t });
+    if (initialTerminalValid && footerState.ws) store.set({ terminal: t });
   }).catch(() => {});
   window.addEventListener("hashchange", route);
   document.addEventListener("keydown", (e) => {
