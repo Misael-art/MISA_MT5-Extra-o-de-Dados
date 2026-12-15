@@ -247,8 +247,9 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     @app.get("/api/simulation/dossier")
     def simulation_dossier(seq: int = Query(..., ge=1, le=2**63 - 1),
-                           digest: str = Query(..., pattern="^[0-9a-f]{64}$")):
-        return simulation_result(cut=(seq, digest))
+                           digest: str = Query(..., pattern="^[0-9a-f]{64}$"),
+                           day: Optional[int] = Query(None, ge=0)):
+        return simulation_result(cut=(seq, digest) if day is None else (seq, digest, day))
 
     @app.post("/api/simulation")
     async def simulation_command(request: Request):

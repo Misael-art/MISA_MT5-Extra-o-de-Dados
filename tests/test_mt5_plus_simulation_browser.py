@@ -279,6 +279,7 @@ def test_emergency_simulated_scope_and_read_only_observer(chrome_plus):
     page.capture("escopo")
     page.click("Confirmar na carteira simulada")
     page.text("reservado 0 · exposição 0")
+    page.text("Perdas realizadas no dia UTC 2,00 · disponível 58,00")
     page.text("Entradas bloqueadas")
     observer.call("Page.bringToFront")
     observer.text("POSICOES_ENCERRADAS")

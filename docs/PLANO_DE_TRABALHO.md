@@ -1,5 +1,13 @@
 # Plano de trabalho detalhado
 
+**F0 · Orçamento diário de SIM.** O ensaio sintético compartilha 60
+unidades fictícias entre reservas, exposição e perdas das saídas no dia
+UTC. Cada saída em prejuízo inclui as duas comissões do volume encerrado.
+Ganhos não ampliam o limite. A virada UTC não libera posição aberta ou
+reserva pendente. A conferência ocorre na transação de admissão, inclusive
+para aumento de quantidade. O Dossiê preserva o dia consultado. Essa
+convenção local não define o relógio nem a política de uma corretora.
+
 **F4 · CSV de operações.** A tabela exibe até 500 linhas recentes.
 O CSV de Performance inclui todo o filtro, em blocos no servidor.
 Conta, servidor, filtros e linhas participam da conferência do corte.
