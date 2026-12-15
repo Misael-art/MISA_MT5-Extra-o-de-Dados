@@ -693,9 +693,34 @@ class DatabaseManager:
         self._time_basis_checked = True
         return True
 
+    _CONTROL_ADDITIONS = {
+        "_extraction_log": (("quality_json", "TEXT"),),
+        "_symbol_specs": (("swap_long", "REAL"), ("swap_short", "REAL"), ("swap_mode", "INTEGER"),
+                          ("swap_rollover3days", "INTEGER"), ("spread_profile", "TEXT")),
+    }
+
+    def _control_ready(self, conn):
+        schema = inspect(conn)
+        if not all(schema.has_table(name) for name in ("_metadata", "_symbol_tables", *self._CONTROL_ADDITIONS)):
+            return False
+        for table, additions in self._CONTROL_ADDITIONS.items():
+            existing = {c["name"] for c in schema.get_columns(table)}
+            if any(name not in existing for name, _ in additions):
+                return False
+        return True
+
     def _ensure_control_tables(self):
-        """Cria as tabelas internas de controle, se não existirem."""
+        """Primeira abertura concorrente, inclusive por processos com engines independentes."""
         with self.engine.begin() as conn:
+            if conn.dialect.name == "sqlite":
+                # Uma abertura normal pode ler a base mesmo com um escritor em atividade.
+                if self._control_ready(conn):
+                    return
+                # No sqlite3 legado, begin() lógico não protege inspeção nem DDL.
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+            elif conn.dialect.name == "postgresql":
+                conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(current_schema()), "
+                                  "hashtext('mt5x_control_tables'))"))
             conn.execute(text(
                 "CREATE TABLE IF NOT EXISTS _extraction_log ("
                 " table_name  TEXT NOT NULL,"
@@ -718,15 +743,13 @@ class DatabaseManager:
                 " symbol TEXT PRIMARY KEY, point REAL, digits INTEGER, tick_size REAL, tick_value REAL,"
                 " volume_min REAL, volume_step REAL, volume_max REAL, contract_size REAL,"
                 " currency_profit TEXT, spread REAL, updated_at TEXT)"))
-            # Colunas adicionadas depois (bases antigas recebem via ALTER TABLE)
-            cols = {c["name"] for c in inspect(conn).get_columns("_extraction_log")}
-            if "quality_json" not in cols:
-                conn.execute(text("ALTER TABLE _extraction_log ADD COLUMN quality_json TEXT"))
-            cols = {c["name"] for c in inspect(conn).get_columns("_symbol_specs")}
-            for name, kind in (("swap_long", "REAL"), ("swap_short", "REAL"), ("swap_mode", "INTEGER"),
-                               ("swap_rollover3days", "INTEGER"), ("spread_profile", "TEXT")):
-                if name not in cols:
-                    conn.execute(text(f"ALTER TABLE _symbol_specs ADD COLUMN {name} {kind}"))
+            # Reinspecionar após adquirir a escrita. Outra sessão pode ter concluído a migração.
+            schema = inspect(conn)
+            for table, additions in self._CONTROL_ADDITIONS.items():
+                existing = {c["name"] for c in schema.get_columns(table)}
+                for name, kind in additions:
+                    if name not in existing:
+                        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
 
     def record_block(self, table_name, start, end, rows, status, source, quality=None):
         """Registra (ou atualiza) o resultado da extração de um bloco (quality: relatório de data_quality)."""
