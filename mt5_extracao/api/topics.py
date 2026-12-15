@@ -49,7 +49,7 @@ TOPICS = {topic.name: topic for topic in (
     Topic("alerts", DURABLE, "Alertas disparados", phase="F9"),
     Topic("ticks", MARKET_SEQUENCE, "Ticks do símbolo", ("instance", "symbol"), phase="F5"),
     Topic("bars", MARKET_SEQUENCE, "Barra em formação", ("instance", "symbol", "timeframe"), phase="F5"),
-    Topic("intents", DURABLE, "Intenções e eventos do executor", ("instance",), phase="F6"),
+    Topic("intents", DURABLE, "Somente intents:simulacao. Executor nativo pendente.", ("instance",), available=True, phase="F6"),
 )}
 
 

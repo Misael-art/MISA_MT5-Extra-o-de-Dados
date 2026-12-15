@@ -1,3 +1,4 @@
+import { simulationDetails } from "./simulation.js";
 // Operar (§11.4) em leitura: gráfico com indicadores do registro Python (INV-9), tipo de gráfico, captura PNG,
 // atalhos de TF (dígitos + Enter, §11.11), régua no botão do meio, posições e ordens ao vivo e o histórico do dia
 // (fatos gravados da conta). A boleta aparece como "em breve": ordens dependem do executor MQL5 sobre a Safety (F6).
@@ -55,7 +56,9 @@ export function render(main, { store }) {
   const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, h("div", {}, meta, angularReadout));
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
-  clear(main, viewHeader("Operar", "Gráfico em leitura com barras do terminal ou da base e indicadores calculados pelo registro Python. A boleta e a negociação pelo gráfico chegam com o executor MQL5 (F6/F7)."),
+  const simulation = simulationDetails(true);
+  clear(main, viewHeader("Operar", "Gráfico em leitura com barras do terminal ou da base e indicadores calculados pelo registro Python. A boleta do terminal e a negociação pelo gráfico chegam com o executor MQL5 (F6/F7)."),
+    simulation.element,
     h("div", { class: "chart-layout" },
       chartFrame,
       h("div", { class: "grid" },
@@ -64,7 +67,7 @@ export function render(main, { store }) {
           h("div", { class: "operate-indicator-controls" },
             h("label", {}, all, "Carregar todos"), h("label", {}, grouped, "Plotar agrupado")),
           pilot, selection, volumeNote, indicatorList, stateDetails),
-        soonCard("Boleta", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. Nenhum botão de ordem existe nesta prévia.", "F6"))),
+        soonCard("Boleta do terminal", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. Nenhum botão de ordem existe nesta prévia.", "F6"))),
     h("div", { class: "grid two section" }, card("Posições abertas", positionsBox), card("Ordens pendentes", ordersBox)),
     h("section", { class: "card section" }, h("h2", {}, "Histórico do dia"),
       h("p", { class: "hint" }, "Operações com entrada ou saída hoje (dia do servidor), dos fatos da conta já gravados. Para trazer os mais novos, sincronize em ",
@@ -444,6 +447,7 @@ export function render(main, { store }) {
   const offPositions = showAccountExposure(store, "positions", positionsBox, positionColumns, "Nenhuma posição aberta.");
   const offOrders = showAccountExposure(store, "orders", ordersBox, orderColumns, "Nenhuma ordem pendente.");
   return () => {
+    simulation.dispose();
     disposed = true;
     request++;
     inFlight?.abort();

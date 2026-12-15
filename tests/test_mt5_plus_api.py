@@ -188,7 +188,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
                       "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/check", "/api/presets/import", "/api/presets/open",
                       "/api/presets/{preset_id}/manual", "/api/presets/{preset_id}/rename", "/api/presets/{preset_id}/revision",
                       "/api/resources/archive", "/api/resources/automation", "/api/resources/backup", "/api/resources/cycle", "/api/resources/files", "/api/resources/limits", "/api/resources/orphans", "/api/resources/restore", "/api/resources/restore-backup", "/api/resources/trim", "/api/resources/vacuum",
-                      "/api/robots/import", "/api/robots/{key}/backtest", "/api/robots/{key}/battery", "/api/session", "/api/shutdown", "/api/studies", "/api/studies/import",
+                      "/api/robots/import", "/api/robots/{key}/backtest", "/api/robots/{key}/battery", "/api/session", "/api/shutdown", "/api/simulation", "/api/studies", "/api/studies/import",
                       "/api/studies/jobs", "/api/studies/jobs/{job_id}", "/api/studies/link-snapshot",
                       "/api/studies/{study_id}/annotations", "/api/studies/{study_id}/protocols",
                       "/api/studies/{study_id}/protocols/{protocol_id}/evaluate",
@@ -1278,3 +1278,97 @@ def test_quality_shows_source_duplicates_alongside_intraday_gaps(make_client, ca
     capsys.readouterr()
     assert cli.main(["--config", str(ctx.config_path), "quality", "--table", table, "--all", "--details"]) == 0
     assert capsys.readouterr().out.rstrip("\n") == "\n".join(quality["lines"])
+
+
+def test_simulation_isolated_roundtrip_and_recovery(make_client, tmp_path):
+    from uuid import uuid4
+
+    client, guard = make_client()
+    path = "/api/simulation"
+    assert client.get(path).status_code == 403
+    authed(client, guard)
+    state = client.get(path).json()
+    assert state["seq"] == 0 and state["environment"] == "SIMULACAO"
+    assert not (tmp_path / "base.db").exists()
+    uid = str(uuid4())
+
+    def command(action, **params):
+        return dict(request_id=str(uuid4()), scope=state["scope"], expected_seq=state["seq"],
+                    action=action, intent_id=uid, **params)
+
+    def step(action, **params):
+        nonlocal state
+        response = client.post(path, json=command(action, **params))
+        assert response.status_code == 200, response.text
+        state = response.json()
+
+    original = command("reserve", side="compra", volume=2)
+    for other in ({"server": "REAL"}, {"scope": "principal"}, {"volume": True}, {"volume": 1.2},
+                  {"action": "send"}, {"volume": 6}):
+        assert client.post(path, json={**original, **other}).status_code in (400, 409)
+    state = client.post(path, json=original).json()
+    assert state["reserved"] == 24 and not state["deals"]
+    assert client.post(path, json=original).json() == state
+    assert client.post(path, json={**original, "volume": 1}).status_code == 409
+    stale = command("cancel")
+    step("accept")
+    assert client.post(path, json=stale).status_code == 409
+    step("lose_ack", volume=2)
+    assert state["intents"][0]["state"] == "INCERTA" and not state["deals"]
+    client = authed(*make_client())
+    assert client.get(path).json() == state
+    assert client.post(path, json=command("cancel")).status_code == 409
+    assert client.post(path, json=command("reserve", side="venda", volume=1,
+                                         intent_id_other=str(uuid4()))).status_code == 400
+    assert client.post(path, json={**command("reserve", side="venda", volume=1),
+                                  "intent_id": str(uuid4())}).status_code == 409
+    step("reconcile")
+    assert state["performance"]["open"][0]["open_volume"] == 2
+    assert state["deals"][0]["intent_id"] == uid
+    assert state["reserved"] == 0 and state["exposure"] == 24
+    step("exit", volume=1, price=110)
+    assert state["performance"]["open"][0]["partial"]
+    assert state["performance"]["summary"]["n"] == 0
+    step("exit", volume=1, price=95)
+    assert state["reserved"] == state["exposure"] == 0
+    assert state["balance"] == 10001
+    assert state["performance"]["summary"]["net"] == state["calendar"]["days"][0]["net"] == 1
+    assert state["performance"]["operations"][0]["deals"] == [1, 2, 3]
+    assert state["performance"]["ranking"][0]["net"] == 1
+    assert client.post(path, json=original).json() == state
+    assert client.post(path, json=command("exit", volume=1, price=95)).status_code == 409
+    assert not (tmp_path / "base.db").exists()
+    assert client.get("/api/facts/accounts").json()["accounts"] == []
+
+
+def test_simulated_intents_replay_by_scope_independent_of_activity(make_client):
+    from uuid import uuid4
+    from mt5_extracao.api.simulation import SCOPE
+
+    url = f"ws://127.0.0.1:{PORT}/api/ws"
+    client, guard = make_client()
+    authed(client, guard)
+    name = "intents:simulacao"
+    uid = str(uuid4())
+    for seq, params in enumerate([dict(action="reserve", side="compra", volume=1), dict(action="cancel")]):
+        command = dict(intent_id=uid, scope=SCOPE, expected_seq=seq, request_id=str(uuid4()), **params)
+        assert client.post("/api/simulation", json=command).status_code == 200
+    client.app.app.state.ctx.events.add("sessão", "teste")
+    with client.websocket_connect(url) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["intents:principal", name, "activity"],
+                          "since": {name: 1, "activity": 0}})
+        assert socket.receive_json()["type"] == "unavailable"
+        event = socket.receive_json()
+        assert (event["topic"], event["seq"], event["data"]["state"]) == (name, 2, "CANCELADA")
+        assert event["data"]["command"]["intent_id"] == uid
+        activity = socket.receive_json()
+        assert (activity["topic"], activity["seq"]) == ("activity", 1)
+    reopened = authed(*make_client())
+    with reopened.websocket_connect(url) as socket:
+        socket.send_json({"op": "subscribe", "topics": [name], "since": {name: 99}})
+        first = socket.receive_json()
+        assert (first["seq"], first["gap"]) == (1, True)
+        assert socket.receive_json()["seq"] == 2
+        assert reopened.post("/api/simulation", json=dict(scope=SCOPE, request_id=str(uuid4()),
+                                                          expected_seq=2, action="halt")).status_code == 200
+        assert socket.receive_json()["data"]["state"] == "BLOQUEADA"
