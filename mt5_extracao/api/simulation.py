@@ -27,7 +27,7 @@ UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
     "block_delivery": {"blocked_id"},
     "wallet_limit": {"limit"}, "wallet_rules": {"max_volume", "require_stop"},
-    "plan_exits": {"stop", "targets"}, "plan_stops": {"targets"},
+    "plan_exits": {"stop", "targets"}, "plan_stops": {"targets"}, "exit_leg": {"leg_number"},
     "protect": {"stop", "target"}, "lose_exit_ack": {"volume", "price"},
     "cancel_scope": set(), "exit_scope": set(),
     "mark": {"price"}, "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
@@ -74,7 +74,7 @@ def _validate(data):
         raise SimulationError("Informe um volume máximo de 1 a 5 e a regra de stop da carteira.", 400)
     if "side" in data and data["side"] not in ("compra", "venda"):
         raise SimulationError("Lado inválido.", 400)
-    for key, low, high in (("limit", 0, LIMIT), ("volume", 1, 5), ("price", MIN_PRICE, MAX_PRICE),
+    for key, low, high in (("limit", 0, LIMIT), ("leg_number", 1, 5), ("volume", 1, 5), ("price", MIN_PRICE, MAX_PRICE),
                            ("stop", MIN_PRICE, MAX_PRICE), ("target", MIN_PRICE, MAX_PRICE)):
         if key in data and (type(data[key]) is not int or not low <= data[key] <= high):
             raise SimulationError(f"{key} deve ser inteiro entre {low} e {high}.", 400)
@@ -287,6 +287,13 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         price = (mark_event["deal"] or mark_event["command"])["price"]
         item["protection"] = _protection(data, item["side"], price)
         return "PROTEGIDA", item, None
+    elif action == "exit_leg":
+        legs = item.get("protection", {}).get("legs", [])
+        remaining = next((leg["remaining"] for leg in legs if leg["number"] == leg_number), 0)
+        if not remaining or not mark_event or item["pending"] or remaining > item["open"]:
+            raise SimulationError("Saída sem saldo disponível nesta posição. Confira o plano vigente.")
+        price = (mark_event["deal"] or mark_event["command"])["price"]
+        return _closed(item, _deal(item, remaining, now, seq, len(deals) + 1, price), leg_number)
     elif action in ("exit", "lose_exit_ack") and 0 < qty <= item["open"] and not item["pending"]:
         deal = _deal(item, qty, now, seq, len(deals) + 1, data["price"])
         if action == "exit":
@@ -699,6 +706,8 @@ def run(config_path, command=None, *, cut=None):
 
 def _append(db, events, command, now, *, parent=None, affected=None, trigger=None, leg_number=None):
     seq = len(events) + 1
+    if command["action"] == "exit_leg":
+        leg_number = command["leg_number"]
     if affected is None:
         state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
                                        _limits(events), _wallet_rules(events), leg_number)

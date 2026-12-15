@@ -135,7 +135,7 @@ function partialForm(data, item, wallet, act) {
   }
   return h("details", { class: "sim-plan-controls" }, h("summary", {}, "Planejar saídas parciais"),
     h("p", { class: "hint" }, "Use percentuais inteiros somando 100. O volume de cada alvo é arredondado para baixo. A última saída recebe o restante. " +
-      "Uma saída manual reduz primeiro o alvo mais próximo. Ao cruzar vários alvos, vale a cotação informada. O stop único encerra todo o saldo. Um stop individual só encerra o volume restante do seu alvo."),
+      "A saída por quantidade reduz primeiro o alvo mais próximo. Para escolher, use Encerrar saída na lista de alvos. Ao cruzar vários alvos, vale a cotação informada. O stop único encerra todo o saldo. Um stop individual só encerra o volume restante do seu alvo."),
     h("form", { onsubmit: preview, oninput: invalidate },
       h("div", { class: "toolbar" }, h("label", {}, individual, " Usar um stop por alvo"), single, h("label", {}, "Total de alvos ", count)),
       fields, submit, result, confirm));
@@ -145,6 +145,7 @@ function trace(data, ids) {
   return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
       e.trigger ? `Saída por ${e.trigger}` :
+      e.command.action === "exit_leg" ? `Encerramento manual da saída ${e.leg_number}` :
       e.command.action === "wallet_rules" ? `Volume máximo ${e.command.max_volume} · stop ${e.command.require_stop ? "obrigatório" : "opcional"}` :
       e.command.action === "wallet_limit" ? `Limite da carteira · ${fmt.num(e.command.limit)}` : actions[e.command.action]), col("Estado", e => e.state),
     col("Stop / alvo", e => {
@@ -430,6 +431,20 @@ export function simulationPanel(root, interactive = false) {
       load({ scope, expected_seq: data.seq, request_id: crypto.randomUUID(),
         action, ...(intent ? { intent_id: intent } : {}), ...params });
     }
+    function legControl(item, leg) {
+      if (uncertain || !leg.remaining) return null;
+      const close = h("button", { type: "button", onclick: async () => {
+        close.disabled = true;
+        const ok = await confirmDialog(`SIMULAÇÃO · conta 11 · QA · carteira ${wallet} · SIM · revisão ${data.seq}. ` +
+          `Encerrar ${item.side} · posição ${item.position_id} · saída ${leg.number} · volume ${leg.remaining} · preço ${data.mark}. ` +
+          `O stop ${leg.stop ?? item.protection.stop} e o alvo ${leg.price} deixam de valer para esse volume. ` +
+          `Intenção ${item.intent_id}.`);
+        if (!close.isConnected) return;
+        close.disabled = false;
+        if (ok) act("exit_leg", item.intent_id, { leg_number: leg.number });
+      } }, `Encerrar saída ${leg.number}`);
+      return close;
+    }
     function emergency(action, label, targets) {
       const disabled = uncertain || targets.length === 0 || (action === "exit_scope" && allocation.reserved > 0);
       return h("button", { disabled, onclick: () => {
@@ -659,7 +674,7 @@ export function simulationPanel(root, interactive = false) {
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
         !uncertain && i.open > 0 && i.protection?.legs && planChart(`Níveis da posição ${i.position_id}`, data, i, i.protection),
         i.open > 0 && i.protection?.legs && h("ul", {}, i.protection.legs.map(leg =>
-          h("li", {}, `${describeLeg(leg)} · restante ${leg.remaining}`))),
+          h("li", {}, `${describeLeg(leg)} · restante ${leg.remaining}`, " ", legControl(i, leg)))),
         h("div", { class: "toolbar" }, controls));
     });
     clear(content, h("div", { class: "toolbar" }, h("label", {}, "Carteira da boleta ", select),
