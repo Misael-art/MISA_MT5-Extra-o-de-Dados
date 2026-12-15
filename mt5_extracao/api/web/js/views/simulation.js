@@ -22,7 +22,7 @@ function trace(data, ids) {
     { empty: "Nenhum evento simulado.", maxHeight: "340px" });
 }
 
-function report(data, chart) {
+function report(data, chart, frozen = false) {
   const summary = data.performance.summary;
   return [
     h("div", { class: "grid two" },
@@ -44,6 +44,8 @@ function report(data, chart) {
       detail.ontoggle = () => { if (detail.open) clear(rows, trace(data, ids)); };
       return detail;
     }) : h("p", {}, "Nenhuma posição simulada encerrada."),
+    !frozen && data.seq > 0 && h("a", { href: `#/dossie?sim_seq=${data.seq}&digest=${data.digest}` },
+      "Abrir dossiê desta revisão"),
     h("h3", {}, "Diário da simulação"), trace(data),
   ];
 }
@@ -212,4 +214,27 @@ export function simulationDetails(interactive = false) {
     cleanup = details.open ? simulationPanel(panel, interactive) : null;
   };
   return { element: details, dispose() { details.ontoggle = null; cleanup?.(); } };
+}
+
+export function simulationDossier(root, query) {
+  const seq = query.get("sim_seq");
+  const digest = query.get("digest");
+  const body = h("div", {}, "Conferindo a revisão…");
+  const back = h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") },
+    "Voltar à simulação atual em Performance");
+  clear(root, h("h1", {}, "Dossiê da simulação"), back, body);
+  let disposed = false;
+  let chart;
+  const params = new URLSearchParams({ seq, digest });
+  api(`${endpoint}/dossier?${params}`).then(data => {
+    if (disposed) return;
+    chart = equityChart(data.equity_curve, "Patrimônio no corte simulado");
+    clear(body, h("p", {}, `Revisão congelada ${data.seq} · ${timestamp(data.events.at(-1).time_msc)} UTC · SIM · conta 11 · QA · carteira 1`),
+      h("p", { class: "hint", style: "overflow-wrap:anywhere" }, `Cenário sintético · SHA-256 ${data.digest}`),
+      !data.reconciled && h("p", { class: "notice" }, "Execução incerta nesta revisão. Somente os negócios confirmados estão no saldo."),
+      h("p", {}, `Reserva ${fmt.num(data.reserved)} · exposição ${fmt.num(data.exposure)} · entradas ${data.halted ? "bloqueadas" : "sujeitas à conferência do risco"}`),
+      report(data, chart, true));
+    chart?.draw();
+  }).catch(error => { if (!disposed) clear(body, errorBox(error)); });
+  return () => { disposed = true; chart?.dispose(); };
 }

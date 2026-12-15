@@ -1,5 +1,16 @@
 # Plano de trabalho detalhado
 
+**F0 · Dossiê da simulação.** Operar, Performance e Calendário permitem
+abrir o corte do diário pelo número da revisão e SHA-256. A releitura
+limita os eventos ao corte, recalcula as projeções e recusa conteúdo
+divergente. A revisão incerta continua incerta após a chegada do recibo.
+O resumo depende do diário local preservado e da mesma projeção. O hash
+verifica a correspondência do corte, sem autenticar a origem dos fatos.
+No teste de navegador, MT5_PLUS_TEST_BROWSER seleciona o executável
+quando há vários navegadores no host. MT5_PLUS_TEST_VISIBLE=1 abre uma
+janela de teste com perfil próprio e salva capturas no temporário privado
+do pytest. Os cenários usam contas e operações sintéticas.
+
 **F3 · Memória da conciliação.** O coletor passa a conferir e gravar os
 negócios por blocos de até 900 observações na mesma transação do recibo.
 Um ticket repetido no bloco seguinte continua vendo o original e a

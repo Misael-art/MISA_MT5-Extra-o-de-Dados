@@ -1,3 +1,4 @@
+import { simulationDossier } from "./simulation.js";
 // Dossiê (§11.8, plano DASH): a fotografia do Dashboard Contínuo de um ativo (mt5x dashboard --symbol --tf --as-of)
 // ou de um robô (mt5x dashboard --robot --as-of [--run]), com o mesmo documento HTML de --html, aberto numa aba ou
 // baixado. Nada aqui coleta dados, roda backtest ou envia ordem.
@@ -8,6 +9,8 @@ const offsetText = (minutes) => `${minutes >= 0 ? "+" : "-"}${pad(Math.trunc(min
 const STATE_CLS = { AVAILABLE: "good", NO_DATA: "warn", DEPENDENCY_PENDING: "muted", NOT_INTEGRATED: "muted" };
 
 export function render(main) {
+  const cut = new URLSearchParams(location.hash.split("?")[1] || "");
+  if (cut.has("sim_seq")) return simulationDossier(main, cut);
   const form = h("div");
   const result = h("div");
   clear(main, viewHeader("Dossiê", "Fotografia de um ativo ou robô num corte (surpresa, contexto, evidência, validação e validade), pelo Dashboard Contínuo (plano DASH) sem alterar o contrato. O documento é autossuficiente: abre sem rede e pode ser guardado."),

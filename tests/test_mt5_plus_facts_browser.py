@@ -70,6 +70,7 @@ def test_stale_confirmation_and_export_in_two_tabs(chrome_plus, tmp_path):
     page.text("total não conciliado")
     new = propose(page, "Lucro bruto: 16 → 10")
     assert "Líquido 12,00 → 6,00" in new and "Comissão: -1 → -3" not in new
+    page.capture("revisao")
     confirm(page, "B revista após C")
     page.text("aplicar → aplicada")
     before = page.js("performance.timeOrigin")
@@ -131,6 +132,7 @@ def test_historical_orders_retain_last_receipt_and_exact_tickets(chrome_plus):
     page.text("executada")
     page.text(f"Conta {fake.login} · QA|A")
     receipt = "document.querySelector('[data-confirmed-order-read]').dataset.confirmedOrderRead"
+    page.capture("ordens")
     confirmed = page.js(receipt)
     page.click("Carregar ordens mais antigas")
     page.text("Mostrando 260 de 260")
@@ -150,4 +152,5 @@ def test_historical_orders_retain_last_receipt_and_exact_tickets(chrome_plus):
     fake.order_result = saved
     page.click("Sincronizar histórico da conta")
     page.text("Leitura de ordens históricas recuperada.")
+    page.capture("recuperada")
     assert page.js(receipt) != confirmed

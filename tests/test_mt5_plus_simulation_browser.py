@@ -1,6 +1,8 @@
 """Chrome real em perfil temporário. Serve o Plus autenticado com terminal ausente."""
 from contextlib import ExitStack
+import base64
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -69,6 +71,12 @@ class Page:
           return true;
         }})()"""))
 
+    def capture(self, name):
+        if self.evidence is not None:
+            assert self.js("document.visibilityState") == "visible"
+            image = self.call("Page.captureScreenshot", format="png")
+            (self.evidence / f"{name}.png").write_bytes(base64.b64decode(image["data"]))
+
     def route(self, name):
         wait_for(name, lambda: self.js(f"""(() => {{
           const link = document.querySelector('#nav a[href="#/{name}"]');
@@ -80,7 +88,7 @@ class Page:
 
 @pytest.fixture
 def chrome_plus(tmp_path):
-    executable = next((path for name in ("google-chrome-stable", "google-chrome", "chromium", "brave")
+    executable = os.environ.get("MT5_PLUS_TEST_BROWSER") or next((path for name in ("google-chrome-stable", "google-chrome", "chromium", "brave")
                        if (path := shutil.which(name))), None)
     if not executable:
         pytest.skip("Chrome/Chromium indisponível para a jornada do Plus")
@@ -100,14 +108,21 @@ def chrome_plus(tmp_path):
         stack.callback(setattr, server, "should_exit", True)
         wait_for("API local", lambda: server.started)
         profile = tmp_path / "perfil"
+        diagnostics = stack.enter_context((tmp_path / "chrome.log").open("wb"))
+        visible = os.environ.get("MT5_PLUS_TEST_VISIBLE") == "1"
+        window = [] if visible else ["--headless=new", "--disable-gpu"]
         browser = stack.enter_context(subprocess.Popen(
-            [executable, "--headless=new", "--disable-gpu", "--disable-background-networking",
+            [executable, *window, "--disable-background-networking",
              "--no-first-run", "--no-default-browser-check", "--window-size=1280,800",
              f"--user-data-dir={profile}", "--remote-debugging-port=0", "about:blank"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            stdout=subprocess.DEVNULL, stderr=diagnostics))
         stack.callback(browser.terminate)
         port_file = profile / "DevToolsActivePort"
-        wait_for("Chrome", lambda: port_file.exists() and port_file.stat().st_size)
+        def ready():
+            if browser.poll() is not None:
+                pytest.fail(f"Chrome encerrou na inicialização (código {browser.returncode}). Confira chrome.log.")
+            return port_file.exists() and port_file.stat().st_size
+        wait_for("Chrome", ready)
         port = port_file.read_text().splitlines()[0]
 
         def tabs():
@@ -115,12 +130,14 @@ def chrome_plus(tmp_path):
                 return [tab for tab in json.load(response) if tab["type"] == "page"]
 
         page = Page(stack, wait_for("aba do Plus", tabs)[0])
+        page.evidence = tmp_path if visible else None
         page.call("Page.navigate", url=guard.entry_url())
         page.route("operar")
         def another_tab():
             target = page.call("Target.createTarget", url="about:blank")["targetId"]
             tab = wait_for("segunda aba", lambda: next((t for t in tabs() if t["id"] == target), None))
             other = Page(stack, tab)
+            other.evidence = page.evidence
             other.call("Page.navigate", url=guard.origins()[0] + "/")
             return other
 
@@ -137,13 +154,14 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page.click("Simular aceite")
     page.click("Simular perda de confirmação")
     page.text("Execução incerta")
+    page.capture("incerta")
     assert page.js("document.querySelector('#main form button').disabled")
     before = page.js("performance.timeOrigin")
     page.call("Page.reload", ignoreCache=True)
     wait_for("nova página", lambda: page.js("performance.timeOrigin") != before)
     page.click("Boleta de simulação")
     page.click("Conferir recibo")
-    page.text("posição aberta 1")
+    page.text("POSIÇÃO ABERTA 1")
     page.text("Realizado -1,00 · flutuante 0,00")
     wait_for("preço de saída", lambda: page.js("""(() => {
       const price = document.querySelector('input[min="90"]');
@@ -159,6 +177,7 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     wait_for("curva simulada", lambda: page.js(
         """!!document.querySelector('[aria-label="Curva de patrimônio da simulação"] canvas')"""))
     page.text("líquido 8,00")
+    page.capture("performance")
     page.route("calendario")
     page.click("Calendário da simulação")
     page.text("líquido 8,00")
@@ -169,3 +188,10 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     assert len(state["deals"]) == 2
     assert state["balance"] == 10008
     assert state["seq"] == 5
+    page.click("Abrir dossiê desta revisão")
+    page.text("Revisão congelada 5")
+    page.text("líquido 8,00")
+    assert state["digest"] in page.js("document.body.innerText")
+    page.capture("dossie")
+    page.click("Voltar à simulação atual em Performance")
+    page.text("Realizado +8,00 · flutuante 0,00")
