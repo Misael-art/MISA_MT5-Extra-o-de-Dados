@@ -27,6 +27,7 @@ UNIT_RISK = max(ENTRY - MIN_PRICE, MAX_PRICE - ENTRY) + 2 * COMMISSION
 FIELDS = {
     "block_delivery": {"blocked_id"},
     "wallet_limit": {"limit"},
+    "plan_exits": {"stop", "targets"}, "plan_stops": {"targets"},
     "protect": {"stop", "target"}, "lose_exit_ack": {"volume", "price"},
     "cancel_scope": set(), "exit_scope": set(),
     "mark": {"price"}, "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
@@ -99,6 +100,12 @@ def _deal(item, volume, now, seq, ticket, price=None):
                 commission=-COMMISSION * volume, fee=0, swap=0, source="simulacao")
 
 
+def _net_at_price(item, volume, price):
+    start = _deal(item, volume, 0, 1, 1)
+    end = _deal(item, volume, 0, 2, 2, price)
+    return end["profit"] + start["commission"] + end["commission"]
+
+
 def protection_levels():
     """Prévia estática do contrato SIM, com a mesma comissão e o mesmo negócio da execução."""
     levels = {}
@@ -111,9 +118,7 @@ def protection_levels():
             kind = "stop" if (price < ENTRY) == (side == "compra") else "target"
             amounts = []
             for volume in range(1, 6):
-                start = _deal(item, volume, 0, 1, 1)
-                end = _deal(item, volume, 0, 2, 2, price)
-                amounts.append(dict(volume=volume, net=end["profit"] + start["commission"] + end["commission"]))
+                amounts.append(dict(volume=volume, net=_net_at_price(item, volume, price)))
             rows.append(dict(price=price, kind=kind, results=amounts))
         levels[side] = rows
     return levels
@@ -125,6 +130,58 @@ def _protection(data, side, price):
                for p in (ENTRY, price)):
         raise SimulationError("Confira o lado. Entrada e cotação precisam ficar entre stop e alvo.")
     return dict(stop=data["stop"], target=data["target"])
+
+
+def _exit_plan(item, mark_event, stop, targets):
+    from .partials import allocation
+    if not item["open"] or item["pending"] or not mark_event:
+        raise SimulationError("Aguarde a execução ou cancele o saldo de entrada. Use apenas posição confirmada.")
+    individual = stop is None
+    keys = {"price", "percent", "stop"} if individual else {"price", "percent"}
+    if (not isinstance(targets, list) or not 1 <= len(targets) <= 5
+            or any(not isinstance(t, dict) or set(t) != keys or
+                   type(t["price"]) is not int or not MIN_PRICE <= t["price"] <= MAX_PRICE for t in targets)):
+        raise SimulationError("Informe de um a cinco alvos com preço inteiro no intervalo de SIM.", 400)
+    price = (mark_event["deal"] or mark_event["command"])["price"]
+    sign = 1 if item["side"] == "compra" else -1
+    previous = price
+    for row in targets:
+        if (row["price"] - previous) * sign <= 0:
+            raise SimulationError("Os alvos precisam avançar a favor da posição, além da cotação.")
+        limit = row["stop"] if individual else stop
+        if type(limit) is not int or not MIN_PRICE <= limit <= MAX_PRICE:
+            raise SimulationError("Cada stop deve ser um preço inteiro no intervalo de SIM.", 400)
+        _protection(dict(stop=limit, target=row["price"]), item["side"], price)
+        previous = row["price"]
+    try:
+        amounts = allocation(item["open"], [t["percent"] for t in targets], step=1, minimum=1, maximum=5)
+    except ValueError as exc:
+        raise SimulationError(str(exc), 400) from None
+    if individual:
+        # Envelope conservador para leitores anteriores. O simulador verifica cada perna.
+        stop = max((t["stop"] for t in targets), key=lambda value: sign * value)
+    legs = [dict(t, number=n, volume=int(q), remaining=int(q))
+            for n, (t, q) in enumerate(zip(targets, amounts), 1)]
+    # Estimativas da revisão armada, sem liberar a reserva conservadora diante de saltos.
+    return dict(stop=stop, target=previous, legs=legs,
+                estimate=dict(
+                    volume=item["open"], fees=item["open"] * 2 * COMMISSION,
+                    risk=item["open"] * UNIT_RISK,
+                    at_stops=sum(_net_at_price(item, t["volume"], t.get("stop", stop)) for t in legs),
+                    at_targets=sum(_net_at_price(item, t["volume"], t["price"]) for t in legs)))
+
+
+def preview_exits(config_path, command):
+    _validate(command)
+    if command["action"] not in ("plan_exits", "plan_stops"):
+        raise SimulationError("A prévia aceita somente um plano de saídas.", 400)
+    result = run(config_path)
+    if result["seq"] != command["expected_seq"] or not result["reconciled"]:
+        raise SimulationError("Atualize a posição antes de conferir os alvos.")
+    for item in result["intents"]:
+        if item["intent_id"] == command["intent_id"] and item.get("scope", SCOPE) == command["scope"]:
+            return _exit_plan(item, _last_mark(result["events"]), command.get("stop"), command["targets"])
+    raise SimulationError("Posição ausente nesta carteira.")
 
 
 def _last_mark(events):
@@ -142,7 +199,7 @@ def _wallet_balance(items, deals, day, scope, limit):
     return limit - spent - sum(_risk(own.values()))
 
 
-def _transition(db, data, items, deals, halted, seq, now, mark_event, limits):
+def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, leg_number=None):
     action = data["action"]
     # O estado de bloqueio é reconhecido também pela versão anterior.
     if action in ("block_delivery", "halt"):
@@ -185,7 +242,12 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits):
         items[uid] = item
     elif not item:
         raise SimulationError("Intenção desconhecida.")
+    elif action in ("plan_exits", "plan_stops"):
+        item["protection"] = _exit_plan(item, mark_event, data.get("stop"), data["targets"])
+        return "PROTEGIDA", item, None
     elif action == "protect":
+        if item.get("protection", {}).get("legs"):
+            raise SimulationError("Confira novamente o plano de saídas.")
         if not item["open"] or item["pending"] or not mark_event:
             raise SimulationError("Proteção exige posição aberta sem saldo pendente.")
         price = (mark_event["deal"] or mark_event["command"])["price"]
@@ -194,7 +256,7 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits):
     elif action in ("exit", "lose_exit_ack") and 0 < qty <= item["open"] and not item["pending"]:
         deal = _deal(item, qty, now, seq, len(deals) + 1, data["price"])
         if action == "exit":
-            return _closed(item, deal)
+            return _closed(item, deal, leg_number)
         item["exit_price"] = data["price"]
         return _unconfirmed(db, item, deal, seq)
     elif action == "reconcile" and item["state"] == "INCERTA":
@@ -248,10 +310,26 @@ def _unconfirmed(db, item, deal, seq):
     return item["state"], item, None
 
 
-def _closed(item, deal):
+def _closed(item, deal, leg_number=None):
+    if leg_number is not None:
+        levels = item.get("protection", {}).get("legs", [])
+        if not any(t["number"] == leg_number and t["remaining"] == deal["volume"] for t in levels):
+            raise SimulationError("Saldo do alvo incompatível com a saída.")
     item["open"] -= deal["volume"]
     if not item["open"]:
         item.pop("protection", None)
+    elif item.get("protection", {}).get("legs"):
+        # Também em uma saída manual ou recuperada, consumir primeiro os alvos mais próximos.
+        # Reconstruir a lista para preservar os cortes de eventos anteriores.
+        legs = []
+        debit = deal["volume"]
+        for leg in item["protection"]["legs"]:
+            amount = min(debit, leg["remaining"]) if leg_number in (None, leg["number"]) else 0
+            legs.append(dict(leg, remaining=leg["remaining"] - amount))
+            debit -= amount
+        if debit or sum(leg["remaining"] for leg in legs) != item["open"]:
+            raise SimulationError("Volume restante incompatível com a posição.")
+        item["protection"] = dict(item["protection"], legs=legs)
     item["state"] = "SAIDA_PARCIAL" if item["open"] else "ENCERRADA"
     return item["state"], item, deal
 
@@ -570,10 +648,10 @@ def run(config_path, command=None, *, cut=None):
         return _result(events)
 
 
-def _append(db, events, command, now, *, parent=None, affected=None, trigger=None):
+def _append(db, events, command, now, *, parent=None, affected=None, trigger=None, leg_number=None):
     seq = len(events) + 1
     if affected is None:
-        state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events), _limits(events))
+        state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events), _limits(events), leg_number)
     else:
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None
@@ -582,6 +660,8 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         event["parent_request"] = parent
     if trigger:
         event["trigger"] = trigger
+    if leg_number is not None:
+        event["leg_number"] = leg_number
     if affected is not None:
         event["affected"] = affected
     payload = json.dumps(event)
@@ -598,21 +678,33 @@ def _protect_positions(db, events, command, now, price):
         if not levels or not item["open"]:
             continue
         sign = 1 if item["side"] == "compra" else -1
-        if (price - levels["stop"]) * sign <= 0:
-            trigger = "stop"
-        elif (price - levels["target"]) * sign >= 0:
-            trigger = "alvo"
+        legs = levels.get("legs")
+        if legs and "stop" in legs[0]:
+            # Primeiro o stop mais próximo. Todos usam o preço efetivamente informado.
+            stops = sorted(legs, key=lambda leg: -sign * leg["stop"])
+            exits = [(f"stop {leg['number']}", leg["remaining"], leg["number"]) for leg in stops
+                     if leg["remaining"] and (price - leg["stop"]) * sign <= 0]
+        elif (price - levels["stop"]) * sign <= 0:
+            exits = [("stop", item["open"], None)]
         else:
+            exits = []
+        if not exits and legs:
+            exits = [(f"alvo {leg['number']}", leg["remaining"], leg["number"]) for leg in legs
+                     if leg["remaining"] and (price - leg["price"]) * sign >= 0]
+        if not legs and (price - levels["target"]) * sign >= 0:
+            exits = [("alvo", item["open"], None)]
+        if not exits:
             continue
         if item["pending"]:
             cancel = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=item.get("scope", SCOPE),
                           expected_seq=len(events), action="cancel")
             _validate(cancel)
-            _append(db, events, cancel, now, parent=command["request_id"], trigger=trigger)
-        child = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=item.get("scope", SCOPE), expected_seq=len(events),
-                     action="exit", price=price, volume=item["open"])
-        _validate(child)
-        _append(db, events, child, now, parent=command["request_id"], trigger=trigger)
+            _append(db, events, cancel, now, parent=command["request_id"], trigger=exits[0][0])
+        for trigger, volume, number in exits:
+            child = dict(request_id=str(uuid.uuid4()), intent_id=uid, scope=item.get("scope", SCOPE),
+                         expected_seq=len(events), action="exit", price=price, volume=volume)
+            _validate(child)
+            _append(db, events, child, now, parent=command["request_id"], trigger=trigger, leg_number=number)
 
 
 def _emergency(db, events, command, now):

@@ -268,10 +268,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def settings():
         return ctx.settings()
 
-    def simulation_result(command=None, *, cut=None):
+    def simulation_result(command=None, *, cut=None, preview=False):
         import sqlite3
         from . import simulation
         try:
+            if preview:
+                return simulation.preview_exits(ctx.config_path, command)
             return simulation.run(ctx.config_path, command, cut=cut)
         except simulation.SimulationError as error:
             return JSONResponse({"error": str(error)}, status_code=error.status)
@@ -293,6 +295,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                            digest: str = Query(..., pattern="^[0-9a-f]{64}$"),
                            day: Optional[int] = Query(None, ge=0)):
         return simulation_result(cut=(seq, digest) if day is None else (seq, digest, day))
+
+    @app.post("/api/simulation/partials/preview")
+    async def simulation_preview(request: Request):
+        return await run_in_threadpool(simulation_result, await _body(request), preview=True)
 
     @app.post("/api/simulation")
     async def simulation_command(request: Request):
