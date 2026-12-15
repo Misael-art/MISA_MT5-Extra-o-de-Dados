@@ -1,5 +1,9 @@
 # Plano de trabalho detalhado
 
+**15/12 · Transição para o Plus.** [Parecer F0–F10 e arquivo da interface anterior](repasse/MT5_PLUS_PARECER_20261215.md).
+A interface Tkinter está congelada para evolução. A equipe do App preserva o retorno e os testes de compatibilidade.
+Em #575, conferir em janela visível os cartões e o Dossiê após uma saída acionada por outra aba. Essa jornada passou sem janela em Linux.
+
 **F0 · Monitor de implantações simuladas.** Abrir em Robôs os cartões do diário de SIM e acompanhar a última confirmação. Conferir o histórico, o pedido e o recibo, a posição e o caixa por negócio em UTC. O resumo na Visão geral também é de leitura. A boleta de ensaio permanece em Operar.
 
 **F8 · Bloqueio da plataforma.** Robôs e Configurações distinguem uma resposta afirmativa, negativa e ausente da negociação algorítmica. A permissão informada pela conta é apresentada separadamente. A interface permanece sem acesso a comandos operacionais.

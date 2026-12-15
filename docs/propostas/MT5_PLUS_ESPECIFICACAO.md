@@ -1482,6 +1482,11 @@ os servidores antigos continuam funcionando.
 
 ### 17.4 Desativação do Tkinter
 
+Em 15/12/2026 o proprietário orientou congelar a evolução do cliente legado e arquivá-lo para descarte posterior.
+O [registro dos dois acervos](../repasse/MT5_PLUS_PARECER_20261215.md) identifica as versões preservadas.
+As novas telas pertencem ao Plus. O congelamento mantém os testes compartilhados e o funcionamento de transição.
+A retirada definitiva depende dos critérios abaixo.
+
 Só com: matriz 100% verde, uso do MT5 Plus como interface principal por período definido pelo
 proprietário, Windows real validado, as condições adicionais da seção 18.1.10 e decisão explícita (D9). Até lá, mudanças nos serviços
 continuam testadas pelos dois clientes.
