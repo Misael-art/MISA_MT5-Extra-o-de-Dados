@@ -72,6 +72,7 @@ def authed(client, guard):
 
 def test_requests_without_key_wrong_host_or_origin_are_refused(make_client):
     client, guard = make_client()
+    assert client.post("/api/equity/samples", json={}).status_code == 403
     assert client.get("/api/health").status_code == 403
     assert client.get("/api/health", headers={session_mod.KEY_HEADER: "errada"}).status_code == 403
     assert client.get("/api/health", headers={session_mod.KEY_HEADER: guard.key}).status_code == 200
@@ -182,7 +183,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     client, _ = make_client()
     routes = client.app.app.routes
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
-    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
+    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier", "/api/equity/samples", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
                       "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
                       "/api/patterns/campaigns/{protocol_id}/attempts", "/api/patterns/freeze", "/api/presets/check", "/api/presets/import", "/api/presets/open",
