@@ -327,7 +327,7 @@ def scan_library(folder) -> List[Robot]:
 
 # --- catálogo -------------------------------------------------------------------------
 
-def load_catalog(config=None, db=None) -> List[Robot]:
+def load_catalog(config=None, db=None, *, summary_runs=None) -> List[Robot]:
     """Python + pastas de [ROBOTS] library_dirs + robôs importados um a um (tabela _robots)."""
     robots = {r.key: r for r in python_robots(config)}
     for folder in library_dirs(config):
@@ -355,7 +355,7 @@ def load_catalog(config=None, db=None) -> List[Robot]:
     if db is not None and getattr(db, "engine", None) is not None:
         from mt5_extracao.strategies.validation import load_validations
         attach_validations(list(robots.values()), load_validations(db))
-        runs = store.load_runs(db)
+        runs = store.load_runs(db) if summary_runs is None else summary_runs
         attach_runs(list(robots.values()), runs)
         attach_checks(list(robots.values()), store.load_checks(db, runs=runs))
     return list(robots.values())

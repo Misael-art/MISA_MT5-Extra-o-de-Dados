@@ -1139,6 +1139,9 @@ export function renderStudy(container, inventoryRequest) {
     progress.textContent = "Reabrindo o estudo gravado…";
     try {
       const data = await api(`/api/studies/${encodeURIComponent(studyId)}?view=tela${revision ? `&revision=${revision}` : ""}`);
+      // O índice de salvos pode chegar antes do inventário. Aguarde os
+      // controles para restaurar a seleção sem perder um clique mais recente.
+      await formReady;
       if (mine !== seq) return;
       localStorage.setItem(OPEN, JSON.stringify({ study_id: data.study_id, revision: data.revision }));
       opened = { study_id: data.study_id, revision: data.revision, report: data.report };
@@ -1238,7 +1241,7 @@ export function renderStudy(container, inventoryRequest) {
     for (const key of [...storedKeys]) if (!storedCatalog.find((x) => JSON.stringify([x.feature_id, x.algorithm_version]) === key)) storedKeys.delete(key);
     if (data.available) renderStored(); else clear(storedList, h("p", { class: "muted" }, data.message || "Fatos gravados indisponíveis nesta base."));
   }).catch((error) => clear(storedList, h("p", { class: "muted" }, `Fatos gravados indisponíveis: ${error.message}`)));
-  Promise.all([inventoryRequest, api("/api/studies/catalog"),
+  const formReady = Promise.all([inventoryRequest, api("/api/studies/catalog"),
     api("/api/chart/catalog").catch(() => null)]).then(([inv, cat, plot]) => {
     if (disposed) return;
     for (const [i, ind] of (plot?.indicators || []).entries()) {
@@ -1265,6 +1268,7 @@ export function renderStudy(container, inventoryRequest) {
     for (const id of selected) if (!inStudyContext({ id })) selected.delete(id);
     renderFeatures();
     renderTfs();
+    if (seq !== 0) return;  // a escolha explícita tem prioridade sobre a prévia e a memória
     const remembered = (() => { try { return JSON.parse(localStorage.getItem(OPEN) || "null"); } catch { return null; } })();
     if (remembered && !fromData) reopen(remembered.study_id, remembered.revision);
     else drawPreview(current(), previewAuto.checked ? selected : previewApplied);

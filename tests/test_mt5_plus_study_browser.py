@@ -47,3 +47,33 @@ def test_angular_study_reopens_past_bar_update(chrome_plus, tmp_path):
     page.capture("ampliada")
     page.js("""document.querySelector('[data-loaded^="study|"]').scrollIntoView({block:"center"})""")
     page.capture("grafico")
+
+    # O índice pode chegar antes do catálogo. A prévia automática não deve
+    # sobrescrever a escolha feita enquanto carregava o formulário.
+    page.route("performance")
+    wait_for("saída do estudo", lambda: page.js(
+        """!document.querySelector('[aria-label="Estudos salvos"]')"""))
+    page.js("""(() => {
+        localStorage.removeItem("mt5p.study.open");
+        const saved = new Promise(resolve => { window.releaseSaved = resolve; });
+        const fetchReal = window.fetch;
+        const gate = new Promise(resolve => { window.releaseCatalog = resolve; });
+        window.fetch = async (...args) => {
+            const url = String(args[0]);
+            const reply = await fetchReal(...args);
+            if (url.includes('/api/studies/catalog')) await gate;
+            if (url.includes('?view=tela')) await saved;
+            return reply;
+        };
+    })()""")
+    page.route("laboratorio")
+    wait_for("índice de estudos", lambda: page.js(
+        """!!document.querySelector('[aria-label="Estudos salvos"] tbody button')"""))
+    page.js("""document.querySelector('[aria-label="Estudos salvos"] tbody button').click()""")
+    page.text("Reabrindo o estudo gravado")
+    page.js("releaseCatalog()")
+    wait_for("catálogo carregado", lambda: page.js(
+        """document.querySelector('select[aria-label="Série gravada"]')?.value === "EURUSD|M15" """))
+    page.js("releaseSaved()")
+    page.text("revisão 1 reaberto sem recalcular")
+    assert page.js(chart) == original

@@ -579,7 +579,7 @@ def test_compose_presets_open_detail_compare_and_package_like_the_tk(env, monkey
                           files=[str(source)], inputs=[mql.MqlInput(n, k, "0") for n, k in native.INPUT_TYPES.items()])
     monkeypatch.setattr(native, "APPROVED_FINGERPRINT", catalog.fingerprint(robot))
     from mt5_extracao.api import presets as presets_mod
-    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None: [robot])
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None, *, summary_runs=None: [robot])
     monkeypatch.setattr(presets_mod, "CATALOG_SECONDS", 0)       # o teste troca o catálogo entre chamadas
     listed = client.get("/api/presets/robots").json()["items"]
     assert listed == [{"key": robot.key, "name": "S09", "version": robot.version, "eligible": True, "reason": None,
@@ -613,7 +613,7 @@ def test_compose_presets_open_detail_compare_and_package_like_the_tk(env, monkey
     assert client.get(f"/api/presets/{made.identity.id}/package.zip", params=dict(params, deposit=-1)).status_code == 422
     assert client.get("/api/presets/nao-existe", params={"robot": robot.key}).status_code == 404
     assert client.get("/api/presets/robots").status_code == 200
-    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None: [])
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None, *, summary_runs=None: [])
     assert client.post("/api/presets/open", json={"robot": robot.key, "symbol": "X", "timeframe": "M5"}).status_code == 404
 
 
@@ -926,7 +926,7 @@ def test_compose_edit_revision_manual_rename_import_and_evidence_like_the_tk(env
     robot = catalog.Robot(native.ROBOT_KEY, catalog.MQL5, "S09", version=native.ROBOT_VERSION, path=str(source),
                           files=[str(source)], inputs=[mql.MqlInput(n, k, "0") for n, k in native.INPUT_TYPES.items()])
     monkeypatch.setattr(native, "APPROVED_FINGERPRINT", catalog.fingerprint(robot))
-    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None: [robot])
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None, *, summary_runs=None: [robot])
     monkeypatch.setattr(presets_mod, "CATALOG_SECONDS", 0)
     opened = client.post("/api/presets/open", json={"robot": robot.key, "symbol": "X", "timeframe": "M5"}).json()
     default = opened["items"][0]
@@ -1287,11 +1287,14 @@ def test_compose_catalog_rereads_with_zero_ttl_even_with_a_coarse_clock(monkeypa
     from mt5_extracao.api import presets as presets_mod
     from mt5_extracao.robots import catalog
     calls = []
-    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None: calls.append(1) or [])
+    monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None, *, summary_runs=None: calls.append(1) or [])
     monkeypatch.setattr(presets_mod, "CATALOG_SECONDS", 0)
     monkeypatch.setattr(presets_mod, "_CATALOG", {"key": None, "at": 0.0, "robots": []})
     monkeypatch.setattr(time, "monotonic", lambda: 100.0)              # relógio parado no mesmo passo
-    db = object()
+    class Database:
+        pass
+
+    db = Database()
     presets_mod._catalog(None, db)
     presets_mod._catalog(None, db)
     assert len(calls) == 2
@@ -2112,3 +2115,45 @@ def test_lab_queries_and_study_matrices_match_the_cli(env, tmp_path, capsys):
     assert client.get(f"/api/studies/{saved['study_id']}/target", params={"horizon": 3}).json() == \
         cli("target", "--analysis", str(analysis), "--horizon", "3")
     assert client.get(f"/api/studies/{saved['study_id']}/matrix", params={"lag": 2}).status_code == 400
+
+
+def test_parallel_preset_catalog_respects_db_and_config_without_retaining_connection(monkeypatch):
+    import configparser
+    import gc
+    import threading
+    import weakref
+    from concurrent.futures import ThreadPoolExecutor
+    from mt5_extracao.api import presets
+    from mt5_extracao.robots import catalog
+
+    class Local:
+        pass
+
+    calls = []
+
+    def lookup(config, db, *, summary_runs):
+        calls.append(config.getfloat("STRATEGY", "risk_per_trade"))
+        return [len(calls)]
+
+    monkeypatch.setattr(catalog, "load_catalog", lookup)
+    monkeypatch.setattr(presets, "_CATALOG", {"key": None, "robots": [], "at": 0})
+    db = Local()
+    reference = weakref.ref(db)
+    config = configparser.ConfigParser()
+    config.read_dict({"STRATEGY": {"risk_per_trade": "0.01"}})
+    barrier = threading.Barrier(2)
+
+    def load():
+        barrier.wait()
+        return presets._catalog(config, db)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(load) for _ in range(2)]
+        assert [j.result() for j in jobs] == [[1], [1]]
+    config["STRATEGY"]["risk_per_trade"] = "0.02"
+    assert presets._catalog(config, db) == [2]
+    del db
+    gc.collect()
+    assert reference() is None
+    assert presets._catalog(config, Local()) == [3]
+    assert calls == [0.01, 0.02, 0.02]

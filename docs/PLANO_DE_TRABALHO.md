@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**F0 · Leitura de resultados do Laboratório.** O status, a matriz e o catálogo de composição dispensam curvas de execuções anteriores. O fator de lucro continua conferido com o livro. Campanhas e Compor compartilham a mesma leitura por base e configuração. O estudo escolhido durante a inicialização prevalece sobre a prévia automática.
+
 **F0 · Alteração e saldo em SIM.** O serviço calcula o saldo disponível após substituir apenas a reserva selecionada. Na boleta, confira a prévia antes de alterar o volume. Cancelar a pendência depois de uma execução parcial deixa a posição aberta e mostra o saldo cancelado.
 
 **F2 · Paleta de comandos.** Use Ctrl+K ou o botão da barra global. Filtre telas e períodos, escolha com as setas e confirme com Enter. Esc fecha sem alterar a seleção. A paleta omite comandos operacionais e respeita os diálogos de confirmação já abertos.

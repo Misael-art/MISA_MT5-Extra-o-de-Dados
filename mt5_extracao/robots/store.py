@@ -176,6 +176,42 @@ def run_index(db,*,limit=50,offset=0,robot_key=None):
         return [dict(r) for r in conn.execute(text('SELECT run_id,robot_key,symbol,timeframe,source,data_start,data_end,created_at FROM _robot_runs'+where+' ORDER BY created_at DESC,run_id DESC LIMIT :n OFFSET :o'),params).mappings()]
 
 
+def _read_metrics(row, trades):
+    """Mantém a mesma precedência do livro na visão resumida e no detalhe."""
+    from mt5_extracao import profit_factor
+    metrics = json.loads(row.pop("metrics_json") or "{}")
+    try:
+        pnl = [t[1] for t in trades]
+    except (TypeError, IndexError):
+        pnl = None
+    metrics.update(profit_factor.read_fields(metrics, pnl, metrics.get("trades")))
+    return metrics
+
+
+def load_run_summaries(db) -> list:
+    """Leitura para catálogo, status e matriz. Não serve como recibo de execução.
+
+    Processa o livro linha a linha para conferir PF, sem carregar curvas, saldos
+    ou pacotes nativos. A abertura de um resultado continua usando load_runs.
+    """
+    from sqlalchemy import inspect, text
+    if db is None or getattr(db, "engine", None) is None or not inspect(db.engine).has_table("_robot_runs"):
+        return []
+    items = []
+    with db.engine.connect() as conn:
+        columns = [name for name in _RUN_COLUMNS if name != "equity_json"]
+        if _has_trades_column(conn):
+            columns.append("trades_json")
+        sql = f"SELECT {', '.join(columns)} FROM _robot_runs ORDER BY created_at DESC, run_id DESC"
+        rows = conn.execution_options(yield_per=32).execute(text(sql))
+        for record in rows.mappings():
+            row = dict(record)
+            row["metrics"] = _read_metrics(row, json.loads(row.pop("trades_json", None) or "[]"))
+            row["params"] = json.loads(row.pop("params_json") or "{}")
+            items.append(row)
+    return items
+
+
 def load_runs(db, robot_key: str = None, *, run_id: str = None) -> list:
     """Execuções gravadas, a mais recente primeiro (lista vazia se a tabela ainda não existir)."""
     from sqlalchemy import inspect, text
@@ -208,15 +244,9 @@ def load_runs(db, robot_key: str = None, *, run_id: str = None) -> list:
     for row in rows:
         row["trades"] = json.loads(row.pop("trades_json", None) or "[]")      # [[horário, resultado, volume], ...]
         row["params"] = json.loads(row.pop("params_json") or "{}")
-        row["metrics"] = json.loads(row.pop("metrics_json") or "{}")
+        row["metrics"] = _read_metrics(row, row["trades"])
         row["data_manifest_id"] = row["metrics"].get("data_manifest_id")
         row["data_provenance_status"] = "frozen_reference" if row["data_manifest_id"] else "legacy_current_data"
-        from mt5_extracao import profit_factor
-        try:
-            pnl = [t[1] for t in row["trades"]]
-        except (TypeError, IndexError):
-            pnl = None
-        row["metrics"].update(profit_factor.read_fields(row["metrics"], pnl, row["metrics"].get("trades")))
         row["equity"] = json.loads(row.pop("equity_json") or "[]")
         row["account_balance"] = json.loads(row.pop("account_balance_json", None) or "null")
         row["floating_equity"] = json.loads(row.pop("floating_equity_json", None) or "null")
