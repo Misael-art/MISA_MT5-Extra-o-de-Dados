@@ -7,7 +7,7 @@ sessão do instrumento não é usada (``projection.CLOCK``). Nada aqui envia, al
 """
 import re
 
-from .performance_view import _ints, _label_magics, _texts
+from .performance_view import _ints, _label_magics, _texts, observation_window, revision as scope_revision
 from .studies import StudyError
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -29,15 +29,38 @@ def _filters(magic, symbol, origin, grouping):
             "grouping": grouping}
 
 
-def calendar(facts: dict, magic: str = "", symbol: str = "", origin: str = "", grouping: str = "saída") -> dict:
+def _scope(config, facts, selected, filters, period, now):
+    from mt5_extracao.collector import projection
+    window = observation_window(config, facts["deals"], period=period, now=now)
+    rows = projection.select(selected, start=window["start"], end=window["end"])
+    # Uma alteração em uma data de referência também exige reler a grade antes de detalhá-la.
+    digest = scope_revision(facts["account"], window, filters["magic"], filters["symbol"],
+                            [filters["origin"], filters["grouping"], [r["position_id"] for r in rows]], selected)
+    return rows, window, digest
+
+
+def calendar(facts: dict, magic: str = "", symbol: str = "", origin: str = "", grouping: str = "saída",
+             *, config=None, period="", now=None) -> dict:
     from mt5_extracao.collector import projection
     ops, selected = _selected(facts, magic, symbol, origin)
+    filters = _filters(magic, symbol, origin, grouping)
     try:
         data = projection.calendar(selected, grouping)
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error), 400)
+    if period:
+        rows, window, digest = _scope(config, facts, selected, filters, period, now)
+        summary = projection.performance(rows)
+        days = summary["daily"] if grouping == "saída" else projection.calendar(rows, grouping)["days"]
+        key = scope_revision(facts["account"], window, filters["magic"], filters["symbol"], origin, summary["operations"])
+        data.update(window=window, deals=len(facts["deals"]), revision=digest, operations_digest=key,
+                    selection={"n": summary["summary"]["n"], "net": summary["summary"].get("net"),
+                               "costs": summary["summary"]["costs"] if summary["summary"]["n"] else None,
+                               "days": days, "open": len(summary["open"]), "incomplete": summary["incomplete_count"]})
+        for bucket in data["months"] + data["years"]:
+            bucket["zero_days"] = bucket["days"] - bucket["positive_days"] - bucket["negative_days"]
     _label_magics(facts, data, "by_magic", "key")
-    data.update({"account": facts["account"], "filters": _filters(magic, symbol, origin, grouping),
+    data.update({"account": facts["account"], "filters": filters,
                  "magics": sorted({m for o in ops for m in o["magics"]}), "symbols": sorted({o["symbol"] for o in ops if o["symbol"]})})
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]
@@ -46,17 +69,26 @@ def calendar(facts: dict, magic: str = "", symbol: str = "", origin: str = "", g
     return data
 
 
-def day(facts: dict, date: str, magic: str = "", symbol: str = "", origin: str = "", grouping: str = "saída") -> dict:
+def day(facts: dict, date: str, magic: str = "", symbol: str = "", origin: str = "", grouping: str = "saída",
+        *, config=None, period="", now=None, revision="", reference=False) -> dict:
     from mt5_extracao.collector import projection
     if not DATE.match(date or ""):
         raise StudyError("parametro_invalido", "date deve ser AAAA-MM-DD.", 400)
     _, selected = _selected(facts, magic, symbol, origin)
+    if period:
+        rows, window, digest = _scope(config, facts, selected, _filters(magic, symbol, origin, grouping), period, now)
+        if revision and revision != digest:
+            raise StudyError("resultado_desatualizado", "A base mudou. Atualize a grade antes de abrir o dia.", 409)
+        if not reference:
+            selected = rows
     try:
         data = projection.calendar_day(selected, date, grouping)
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error), 400)
     _label_magics(facts, data, "by_magic", "key")
     data.update({"account": facts["account"], "filters": _filters(magic, symbol, origin, grouping)})
+    if period:
+        data.update(window=window, revision=digest, reference=reference)
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]
     if facts.get("revisions") is not None:

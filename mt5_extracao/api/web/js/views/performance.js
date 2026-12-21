@@ -19,13 +19,24 @@ const TABS = [["conta", "Conta"], ["patrimonio", "Patrimônio"], ["ordens", "Ord
 const ORDER_STATES = { 0: "iniciada", 1: "colocada", 2: "cancelada", 3: "parcial", 4: "executada", 5: "rejeitada", 6: "expirada",
   7: "pedido de inclusão", 8: "pedido de alteração", 9: "pedido de cancelamento" };
 
-export function accountPicker(onChange) {
-  const select = h("select", { "aria-label": "Conta", onchange: () => onChange(select.value) });
-  api("/api/facts/accounts").then((data) => {
-    const items = data.accounts || [];
-    clear(select, h("option", { value: "" }, "Conta conectada ou única conta gravada"),
-      items.map((a) => h("option", { value: JSON.stringify([a.login_text ?? a.login, a.server]) }, `${a.login_text ?? a.login} · ${a.server} (${a.deals} deals gravados)`)));
-  }).catch(() => {});
+export function accountPicker(onChange, initial = "") {
+  const select = h("select", { "aria-label": "Conta", onchange: () => { initial = select.value; onChange(initial); } });
+  select.pin = value => {
+    initial = value;
+    if (value && !Array.from(select.options).some(option => option.value === value)) {
+      const [login, server] = JSON.parse(value);
+      select.append(h("option", { value }, `${login} · ${server}`));
+    }
+    select.value = value;
+  };
+  const automatic = h("option", { value: "" }, "Conta conectada ou única conta gravada");
+  select.append(automatic);
+  select.pin(initial);
+  api("/api/facts/accounts").then(data => {
+    clear(select, automatic, (data.accounts || []).map(a =>
+      h("option", { value: JSON.stringify([a.login_text ?? a.login, a.server]) }, `${a.login_text ?? a.login} · ${a.server} (${a.deals} negócios gravados)`)));
+    select.pin(initial);
+  }).catch(() => { select.title = "Não foi possível reler a lista de contas."; });
   return select;
 }
 
@@ -242,9 +253,9 @@ function magicEditor(data, reload) {
 }
 
 // Multisseleção num menu: marcar, "Todos" (= sem filtro) e "Limpar".
-export function multiPicker(label, onChange) {
+export function multiPicker(label, onChange, initial = []) {
   let items = [];
-  const chosen = new Set();
+  const chosen = new Set(initial);
   const summary = h("summary", { class: "btn" });
   const list = h("div", { class: "multi-list" });
   const search = h("input", { type: "search", placeholder: "Buscar…", "aria-label": `Buscar em ${label}`, oninput: paint });
@@ -260,7 +271,13 @@ export function multiPicker(label, onChange) {
       /^#[0-9a-f]{6}$/i.test(color || "") && h("span", { "aria-hidden": true, style: `background:${color};width:1em;height:1em;display:inline-block;border:1px solid currentColor` }), text)) : h("p", { class: "hint" }, "Sem correspondência."));
   }
   paint();
-  return { el: box, values: () => [...chosen], set(next) { items = next; if (!next.length) search.value = ""; for (const v of [...chosen]) if (!items.some(([x]) => x === v)) chosen.delete(v); paint(); } };
+  return { el: box, values: () => [...chosen],
+    reset() { items = []; chosen.clear(); search.value = ""; paint(); },
+    set(next) {
+      items = next;
+      for (const v of chosen) if (!items.some(([x]) => x === v)) items.push([v, `${v} · fora da base`]);
+      paint();
+    } };
 }
 
 export function render(main, ctx) {
@@ -344,25 +361,99 @@ function orderHistoryTab(root) {
 }
 
 // ---------------------------------------------------------------------------------------------------- Conta
+// O recorte acompanha a conta no histórico e no Calendário desta aba. Sem filtros implícitos na carteira SIM.
+const CONTEXT_KEY = "mt5p.history";
+function savedContext() {
+  try {
+    const state = JSON.parse(sessionStorage.getItem(CONTEXT_KEY));
+    const identity = JSON.parse(state.account);
+    if (identity.length === 2 && /^\d+$/.test(identity[0]) && typeof identity[1] === "string" && identity[1]
+        && ["", "manual", "automático"].includes(state.origin)
+        && Array.isArray(state.magic) && state.magic.every(m => typeof m === "string" && /^-?\d+$/.test(m))
+        && Array.isArray(state.symbol) && state.symbol.every(s => typeof s === "string" && s)) return state;
+  } catch { /* sem conta selecionada nesta sessão */ }
+  return { account: "", origin: "", magic: [], symbol: [] };
+}
+
+export function factFilters(store, reload, reset) {
+  const state = savedContext();
+  const save = () => sessionStorage.setItem(CONTEXT_KEY, JSON.stringify(state));
+  const update = () => {
+    state.magic = magics.values();
+    state.symbol = symbols.values();
+    state.origin = origin.value;
+    save();
+    reload();
+  };
+  const picker = accountPicker(value => {
+    state.account = value;
+    magics.reset();
+    symbols.reset();
+    origin.value = "";
+    reset?.();
+    update();
+  }, state.account);
+  const origin = h("select", { "aria-label": "Origem", onchange: update },
+    h("option", { value: "" }, "Manual e automático"),
+    h("option", { value: "manual" }, "Só manual (magic 0)"), h("option", { value: "automático" }, "Só automático"));
+  origin.value = state.origin;
+  const magics = multiPicker("Robôs/magics", update, state.magic);
+  const symbols = multiPicker("Ativos", update, state.symbol);
+  return {
+    elements: [picker, origin, magics.el, symbols.el],
+    sync: syncButton(reload, () => state.account),
+    params() {
+      const params = new URLSearchParams({ period: store.period });
+      if (state.account) {
+        const [login, server] = JSON.parse(state.account);
+        params.set("login", login);
+        params.set("server", server);
+      }
+      if (state.origin) params.set("origin", state.origin);
+      if (state.magic.length) params.set("magic", state.magic.join(","));
+      if (state.symbol.length) params.set("symbol", state.symbol.join(","));
+      return params;
+    },
+    apply(data) {
+      // Fixar a identidade resolvida pelo serviço impede trocar a conta silenciosamente na navegação.
+      state.account = JSON.stringify([data.account.login_text ?? data.account.login, data.account.server]);
+      picker.pin(state.account);
+      magics.set((data.magics_text ?? data.magics).map(m => [String(m), magicLabel(m, data.magic_tags), data.magic_tags?.[m]?.color]));
+      symbols.set(data.symbols.map(s => [s, s]));
+      save();
+    },
+  };
+}
+
+export function scopeHeader(data, summary) {
+  const w = data.window, f = data.filters;
+  const filters = [f.origin ? `origem ${f.origin}` : "", f.magic.length ? `magics ${(f.magic_text ?? f.magic).join(", ")}` : "",
+    f.symbol.length ? `ativos ${f.symbol.join(", ")}` : ""].filter(Boolean);
+  const minutes = Math.round(Math.abs(w.offset || 0) * 60);
+  const zone = String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+  const clock = w.offset == null ? "UTC provisório · fuso do servidor não declarado"
+    : `servidor UTC${w.offset >= 0 ? "+" : "−"}${zone}`;
+  const interval = w.start == null && w.first == null ? "sem datas gravadas" :
+    `${fmt.serverTime(w.start ?? w.first, true)} a ${fmt.serverTime(w.end ?? w.last, true)}`;
+  const identity = `Conta ${data.account.login_text ?? data.account.login} · ${data.account.server}`;
+  return h("section", { class: "scope-header section", "aria-label": "Recorte da conta" },
+    h("div", { class: "scope-info" },
+      h("strong", {}, identity),
+      h("span", {}, `${data.last_sync?.instance || "Base local"} · ${fmt.int(data.deals)} negócios gravados · ${clock}`),
+      h("span", {}, `${w.label} · ${interval} · por saída`),
+      h("span", { class: "hint" }, `${filters.join(" · ") || "Todas as origens e ativos"} · revisão ${(data.operations_digest || data.revision).slice(0, 10)}`)),
+    h("div", { class: "scope-result", role: "status" },
+      h("span", {}, "Líquido do recorte"), h("strong", { class: fmt.signClass(summary.net) }, fmt.signed(summary.net)),
+      h("span", {}, summary.n ? `${fmt.int(summary.n)} ${summary.n === 1 ? "operação fechada" : "operações fechadas"}` : "Sem amostra elegível")));
+}
+
+
 function accountTab(root, { store }) {
-  let account = "";
-  let origin = "";
   let curveMode = "consolidada";
   let primaryChart = "acumulado";
   const body = h("div");
-  const picker = accountPicker((value) => {
-    account = value;
-    magics.set([]);
-    symbols.set([]);
-    dropCharts();
-    clear(body);
-    load();
-  });
-  const originSelect = h("select", { "aria-label": "Origem", onchange: () => { origin = originSelect.value; load(); } },
-    h("option", { value: "" }, "Manual e automático"), h("option", { value: "manual" }, "Só manual (magic 0)"), h("option", { value: "automático" }, "Só automático"));
-  const magics = multiPicker("Robôs/magics", () => load());
-  const symbols = multiPicker("Ativos", () => load());
-  clear(root, h("div", { class: "toolbar" }, picker, originSelect, magics.el, symbols.el, syncButton(() => load(), () => account), h("span", { class: "muted" }, "Período: barra global")), body);
+  const filters = factFilters(store, () => load());
+  clear(root, h("div", { class: "toolbar history-controls" }, filters.elements, filters.sync), body);
 
   const charts = [];
   const dropCharts = () => { while (charts.length) charts.pop()(); };
@@ -371,11 +462,10 @@ function accountTab(root, { store }) {
 
   async function load() {
     const mine = ++seq;
-    const params = new URLSearchParams({ days: store.period, chart_points: 4000 });
-    if (account) { const [login, server] = JSON.parse(account); params.set("login", login); params.set("server", server); }
-    if (origin) params.set("origin", origin);
-    if (magics.values().length) params.set("magic", magics.values().join(","));
-    if (symbols.values().length) params.set("symbol", symbols.values().join(","));
+    const params = filters.params();
+    params.set("chart_points", 4000);
+    dropCharts();
+    clear(body, h("p", { role: "status" }, "Consultando o recorte…"));
     let data;
     try { data = await api(`/api/performance?${params}`); } catch (error) { if (mine === seq) { dropCharts(); clear(body, errorBox(error)); } return; }
     if (mine !== seq) return;
@@ -384,8 +474,7 @@ function accountTab(root, { store }) {
       clear(body, h("div", { class: "notice" }, data.error, " ", store.terminal && store.terminal.state === "conectado" ? "Use “Sincronizar histórico da conta”." : ""));
       return;
     }
-    magics.set((data.magics_text ?? data.magics).map((m) => [String(m), magicLabel(m, data.magic_tags), data.magic_tags?.[m]?.color]));
-    symbols.set(data.symbols.map((s) => [s, s]));
+    filters.apply(data);
     draw(data);
   }
 
@@ -394,11 +483,8 @@ function accountTab(root, { store }) {
     const s = data.summary;
     const c = data.cards;
     const pfStatus = PF_STATUS[s.profit_factor_status] ?? s.profit_factor_status;
-    const filters = [data.filters.origin ? `origem ${data.filters.origin}` : null, data.filters.magic.length ? `magics ${(data.filters.magic_text ?? data.filters.magic).join(", ")}` : null,
-      data.filters.symbol.length ? `ativos ${data.filters.symbol.join(", ")}` : null, data.filters.days ? `últimos ${data.filters.days} dias` : "todo o histórico"].filter(Boolean).join(" · ");
     const seal = h("div", { class: "seal" },
-      h("span", {}, `Conta ${data.account.login_text ?? data.account.login} · ${data.account.server}`), h("span", {}, `${data.deals} deals`), h("span", {}, `${s.n} operações fechadas`),
-      h("span", {}, `recorte: ${filters}`), h("span", {}, "custos incluídos (comissão, taxa, swap)"), h("span", {}, `métricas v${s.metric_version ?? "?"}`),
+      h("span", {}, "Custos incluídos (comissão, taxa e swap)"), h("span", {}, `métricas v${s.metric_version ?? "?"}`),
       s.small_sample ? h("span", { class: "warn" }, `amostra insuficiente (< ${s.min_trades})`) : null,
       data.reversals ? h("span", { class: "warn" }, `${data.reversals} reversão(ões) completa(s) em netting: uma operação com duas pernas`) : null,
       data.incomplete_count ? h("span", { class: "bad" }, `${data.incomplete_count} operação(ões) incompleta(s) fora dos totais, do ranking, das sequências e do Calendário`) : null,
@@ -444,7 +530,7 @@ function accountTab(root, { store }) {
     markPrimary(primaryChart);
 
     clear(body,
-      seal,
+      scopeHeader(data, s), seal,
       magicEditor(data, () => load()),
       syncEvidence(data.last_sync),
       revisionNotice(data.fact_revisions),
@@ -463,8 +549,8 @@ function accountTab(root, { store }) {
           s.win_rate_decided == null ? "Sem operações decididas" : "Ganhadoras ÷ (ganhadoras + perdedoras)"),
         metric("Fator de lucro", s.profit_factor === null || s.profit_factor === undefined ? (pfStatus || "—") : fmt.num(s.profit_factor), pfStatus ? `status: ${pfStatus}` : ""),
         metric("Payoff · expectativa", `${fmt.num(s.payoff)} · ${fmt.signed(s.expectancy)}`, "por operação"),
-        metric("Drawdown máximo", fmt.num(s.drawdown_trade_money ?? 0), "em moeda, curva de operações fechadas", s.drawdown_trade_money ? "bad" : ""),
-        metric("Drawdown atual", fmt.num(c.drawdown_current_money ?? 0), "do pico da curva até a última operação fechada", c.drawdown_current_money ? "bad" : ""),
+        metric("Drawdown máximo", fmt.num(s.drawdown_trade_money), s.n ? "em moeda, curva de operações fechadas" : "Sem amostra", s.drawdown_trade_money ? "bad" : ""),
+        metric("Drawdown atual", fmt.num(c.drawdown_current_money), s.n ? "do pico da curva até a última operação fechada" : "Sem amostra", c.drawdown_current_money ? "bad" : ""),
         metric("Maiores sequências", `${s.streaks ? s.streaks.wins : 0} ganhos · ${s.streaks ? s.streaks.losses : 0} perdas`, "ordem: saída, depois ticket"),
         metric("Abertas", fmt.int(c.open), "saldo restante; saídas parciais fora dos totais"),
         metric("Incompletas", fmt.int(data.incomplete_count), reasonCounts || "sem casos", data.incomplete_count ? "bad" : "")),
@@ -596,7 +682,7 @@ function accountTab(root, { store }) {
       if (snapshot !== seq) return;
       const f = data.filters;
       const params = new URLSearchParams({ login: data.account.login_text ?? data.account.login,
-        server: data.account.server, days: f.days, origin: f.origin || "", digest: data.operations_digest,
+        server: data.account.server, period: data.window.period, origin: f.origin || "", digest: data.operations_digest,
         magic: (f.magic_text ?? f.magic).join(","), symbol: f.symbol.join(",") });
       download.disabled = true;
       clear(notice, "Conferindo o resultado…");

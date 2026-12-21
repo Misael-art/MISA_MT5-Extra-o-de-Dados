@@ -15,7 +15,7 @@ def test_palette_search_keyboard_escape_and_period(chrome_plus):
     page.click("Paleta de comandos")
     page.text("Buscar tela ou período")
     assert page.js('document.activeElement.getAttribute("role")') == "combobox"
-    assert page.js('document.querySelectorAll("[role=listbox] [role=option]").length') == 16
+    assert page.js('document.querySelectorAll("[role=listbox] [role=option]").length') == 18
     page.call("Input.insertText", text="vender")
     page.text("Nenhum comando encontrado")
     key(page, "Enter", 13)

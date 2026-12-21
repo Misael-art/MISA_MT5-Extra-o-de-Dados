@@ -488,6 +488,24 @@ function cashDays(data) {
     data.cash_days, { maxHeight: "280px" }), receipts);
 }
 
+function dailyReport(data, frozen) {
+  return [
+    cashDays(data),
+    h("h3", {}, "Calendário simulado · dia da saída em UTC"),
+    data.calendar.days.length ? data.calendar.days.map(day => {
+      const ids = data.performance.operations.filter(o => o.status === "fechada" &&
+        new Date(o.exit_time * 1000).toISOString().startsWith(day.date)).map(o => o.position_id);
+      const rows = h("div");
+      const detail = h("details", {}, h("summary", {},
+        `${day.date} · ${day.n} ${day.n === 1 ? "operação" : "operações"} · líquido ${fmt.num(day.net)} · ver negócios e decisões`), rows);
+      detail.ontoggle = () => { if (detail.open) clear(rows, trace(data, ids)); };
+      return detail;
+    }) : h("p", {}, "Nenhuma posição simulada encerrada."),
+    !frozen && data.seq > 0 && h("a", { href: `#/dossie?sim_seq=${data.seq}&digest=${data.digest}&day=${data.risk_day}` },
+      "Abrir dossiê desta revisão"),
+  ];
+}
+
 function report(data, chart, frozen = false) {
   const summary = data.performance.summary;
   return [
@@ -502,19 +520,7 @@ function report(data, chart, frozen = false) {
       metric("Líquido fechado", fmt.num(summary.net), `${summary.n} ${summary.n === 1 ? "operação" : "operações"} · bruto ${fmt.num(summary.gross)} · custos ${fmt.num(summary.costs)}`)),
     chart && [h("h3", {}, "Patrimônio confirmado · SIM"), chart.element,
       h("p", { class: "hint" }, "Capital inicial e cada execução ou cotação confirmada, na ordem do diário. Períodos de incerteza não produzem pontos.")],
-    cashDays(data),
-    h("h3", {}, "Calendário simulado · dia da saída em UTC"),
-    data.calendar.days.length ? data.calendar.days.map(day => {
-      const ids = data.performance.operations.filter(o => o.status === "fechada" &&
-        new Date(o.exit_time * 1000).toISOString().startsWith(day.date)).map(o => o.position_id);
-      const rows = h("div");
-      const detail = h("details", {}, h("summary", {},
-        `${day.date} · ${day.n} ${day.n === 1 ? "operação" : "operações"} · líquido ${fmt.num(day.net)} · ver negócios e decisões`), rows);
-      detail.ontoggle = () => { if (detail.open) clear(rows, trace(data, ids)); };
-      return detail;
-    }) : h("p", {}, "Nenhuma posição simulada encerrada."),
-    !frozen && data.seq > 0 && h("a", { href: `#/dossie?sim_seq=${data.seq}&digest=${data.digest}&day=${data.risk_day}` },
-      "Abrir dossiê desta revisão"),
+    dailyReport(data, frozen),
     allocations(data),
     data.deployments && h("details", {}, h("summary", {}, "Implantações no diário"),
       data.deployments.map(r => h("p", { style: "overflow-wrap:anywhere" },
@@ -712,7 +718,7 @@ export function openSimulationEmergency(event) {
   };
 }
 
-export function simulationPanel(root, interactive = false, monitor = null, emergencyOnly = false) {
+export function simulationPanel(root, interactive = false, monitor = null, emergencyOnly = false, closeCalendar = null) {
   let chart;
   let busy = false;
   let connected = false;
@@ -796,7 +802,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
         return;
       }
       if (announced > revision) return;
-      if (!monitor && !emergencyOnly) chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
+      if (!monitor && !emergencyOnly && !closeCalendar) chart = simulationCharts(data, "Curva de patrimônio da simulação", priceSelection);
       draw(data);
       chart?.draw();
       const last = data.events.at(-1);
@@ -838,6 +844,17 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
     dropRobotTimers();
     if (monitor) {
       drawMonitor(content, data, monitor, robotTimers);
+      return;
+    }
+    if (closeCalendar) {
+      clear(content,
+        h("div", { class: "toolbar" }, h("strong", {}, "Diário SIM · conta 11 · QA · UTC · todas as revisões até a atual"),
+          h("button", { onclick: closeCalendar }, "Voltar ao histórico da conta")),
+        dailyReport(data, false),
+        h("p", {}, `${data.reconciled ? "Saldo SIM" : "Último saldo confirmado"} ${fmt.num(data.balance)} · `,
+          h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") },
+            "Conferir saldo e curvas em Performance")),
+        trace(data));
       return;
     }
     if (!interactive) {
@@ -1249,11 +1266,15 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
 export function simulationDetails(interactive = false) {
   const panel = h("div");
   const details = h("details", { class: "card section" },
-    h("summary", {}, interactive ? "Boleta de simulação · ambiente isolado · Negociar no gráfico SIM" : "Calendário da simulação · ambiente isolado"), panel);
+    h("summary", {}, interactive ? "Boleta de simulação · ambiente isolado · Negociar no gráfico SIM" : "Calendário da simulação · UTC · diário independente do período da conta"), panel);
   let cleanup;
   details.ontoggle = () => {
     cleanup?.();
-    cleanup = details.open ? simulationPanel(panel, interactive) : null;
+    const back = () => {
+      details.open = false;
+      details.querySelector("summary").focus();
+    };
+    cleanup = details.open ? simulationPanel(panel, interactive, null, false, interactive ? null : back) : null;
   };
   return { element: details, dispose() { details.ontoggle = null; cleanup?.(); } };
 }
