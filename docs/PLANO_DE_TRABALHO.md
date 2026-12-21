@@ -1,5 +1,32 @@
 # Plano de trabalho detalhado
 
+<a id="mt5-plus-ux"></a>
+## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026
+
+A [ordem, responsáveis e critérios](ROADMAP.md#mt5-plus-ux) e o [prompt com os 54 casos](repasse/PROMPT_MT5_PLUS_UX.md)
+partem de `29c0583b1c49`. Registro de planejamento. A execução fica a cargo do agente que o proprietário designar.
+Nenhum aceite de produto decorre desta anotação. O primeiro teste reproduz a troca entre Performance e Calendário com “7 dias”.
+
+| Frente | Situação | Evidência da execução | Pendência para aceitar |
+|---|---|---|---|
+| [UX-01 · Contexto](repasse/PROMPT_MT5_PLUS_UX.md#ux-01) | Planejada | — | Verificar 10, 12, 54 e regressões relacionadas |
+| [UX-02 · Escopo das ações](repasse/PROMPT_MT5_PLUS_UX.md#ux-02) | Planejada | — | Verificar 15, 16, 17 e regressões relacionadas |
+| [UX-03 · Significado dos números](repasse/PROMPT_MT5_PLUS_UX.md#ux-03) | Planejada | — | Verificar 05, 07, 08, 11, 51 e regressões relacionadas |
+| [UX-04 · Legibilidade](repasse/PROMPT_MT5_PLUS_UX.md#ux-04) | Planejada | — | Verificar 03, 13, 14, 40 e regressões relacionadas |
+| [UX-05 · Recuperação](repasse/PROMPT_MT5_PLUS_UX.md#ux-05) | Planejada | — | Verificar 01, 02, 04, 22, 41, 42 e regressões relacionadas |
+| [UX-06 · Modos de operação](repasse/PROMPT_MT5_PLUS_UX.md#ux-06) | Planejada | — | Verificar 19, 20, 21, 23, 45 e regressões relacionadas |
+| [UX-07 · Versão do resultado](repasse/PROMPT_MT5_PLUS_UX.md#ux-07) | Planejada | — | Verificar 33, 34, 35, 36, 52, 53 e regressões relacionadas |
+| [UX-08 · Estado da simulação](repasse/PROMPT_MT5_PLUS_UX.md#ux-08) | Planejada | — | Verificar 44, 46, 47, 48, 49 e regressões relacionadas |
+| [UX-09 · Acesso por teclado](repasse/PROMPT_MT5_PLUS_UX.md#ux-09) | Planejada | — | Verificar 31, 38, 39 e regressões relacionadas |
+| [UX-10 · Continuidade do estudo](repasse/PROMPT_MT5_PLUS_UX.md#ux-10) | Planejada | — | Verificar 24, 25, 26, 27 e regressões relacionadas |
+| [UX-11 · Preparação e cobertura](repasse/PROMPT_MT5_PLUS_UX.md#ux-11) | Planejada | — | Verificar 18, 28, 29, 32 e regressões relacionadas |
+| [UX-12 · Exploração](repasse/PROMPT_MT5_PLUS_UX.md#ux-12) | Planejada | — | Verificar 06, 09, 30, 50 e regressões relacionadas |
+| [UX-13 · Retomada](repasse/PROMPT_MT5_PLUS_UX.md#ux-13) | Planejada | — | Verificar 37, 43 e regressões relacionadas |
+
+Atualizar a linha de cada frente ao avançar. Registrar revisão, PR, ambiente, testes executados e referência privada aos pares antes/depois.
+Usar “em execução”, “parcial”, “bloqueada” ou “validada” conforme as evidências. Registrar causa, responsável e próximo teste para
+cada parte bloqueada. Conferir o fluxo completo após as alterações compartilhadas. Distinguir a prévia testada da versão integrada.
+
 <a id="retomada-individual"></a>
 **F9 · MP-PAR-04 · Retomada individual sobre #589.** Em Backtests, escolha uma estratégia ou use Rodar backtest nos detalhes de um robô Python. O Plus congela a série e o pedido de cada teste. A retomada fica disponível quando o plano está salvo. Uma queda de rede mantém o cálculo local e a tela volta a consultar o mesmo pedido. Se o serviço fechar durante o cálculo, abra o Plus com a mesma configuração e versão. A retomada automática verifica o encerramento do processo, a identidade do plano e a revisão dos dados. A parte interrompida é recalculada desde o início com a série original. Pausar exige Retomar. Parar encerra o pedido. O Tester nativo está fora desse fluxo.
 

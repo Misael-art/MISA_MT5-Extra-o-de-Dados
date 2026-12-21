@@ -5,6 +5,44 @@ O [arquivo do Tkinter e o parecer por fase](repasse/MT5_PLUS_PARECER_20261215.md
 o congelamento do cliente legado. As referências anteriores a melhorias de tela no Tk são históricas.
 A retirada permanece condicionada a D9.
 
+<a id="mt5-plus-ux"></a>
+## MT5 Plus · experiência e interpretação dos resultados · 20/12/2026
+
+**Planejado para o agente designado pelo proprietário.** A avaliação da prévia `29c0583b1c49` cobriu 11 áreas e 54 estados.
+A primeira entrega é a correção do recorte entre Performance e Calendário. A auditoria encontrou totais coerentes
+em janelas diferentes, com o mesmo período selecionado na barra. Os valores abaixo pertencem ao ensaio sintético.
+
+Seguir a ordem de 01 a 13 do [prompt de execução](repasse/PROMPT_MT5_PLUS_UX.md).
+Os números da última coluna são as capturas principais do ensaio. O prompt também identifica as regressões entre telas.
+Manter a [situação de cada entrega](PLANO_DE_TRABALHO.md#mt5-plus-ux) e respeitar as dependências da
+[especificação do Plus](propostas/MT5_PLUS_ESPECIFICACAO.md). A ordem organiza as melhorias de interface dentro das fases vigentes.
+
+| Ordem e frente | Responsável e referência | Resultado a demonstrar | Capturas |
+|---|---|---|---|
+| [UX-01 · Contexto](repasse/PROMPT_MT5_PLUS_UX.md#ux-01) | Interface e serviços · F2/F4 · MP-CAL-01, MP-PERF-03 | Unificar o recorte e identificar exceções, relógio e sessão. Mostrar −6 em 6 saídas nos 7 dias e +53 em 15 no mês, inclusive ao voltar. | 10, 12, 54 |
+| [UX-02 · Escopo das ações](repasse/PROMPT_MT5_PLUS_UX.md#ux-02) | Dados e Backtests · F9 · MP-PAR-01, MP-PAR-04 | Revisar séries visíveis e ocultas antes do lote. Só processar as chaves confirmadas. Invalidar a revisão se a seleção mudar. | 15, 16, 17 |
+| [UX-03 · Significado dos números](repasse/PROMPT_MT5_PLUS_UX.md#ux-03) | Performance e Calendário · F4 · MP-PERF-02, MP-PERF-09 | Distinguir atividade manual, robôs, negócios, operações e dias. Conciliar bruto, custos e líquido. Diferenciar ausência, zero e revisão pendente. | 05, 07, 08, 11, 51 |
+| [UX-04 · Legibilidade](repasse/PROMPT_MT5_PLUS_UX.md#ux-04) | Design e interface · F2/F4 · MP-CAL-02, §11.13 | Ampliar tipografia e gráficos de fato. Medir contraste nos dois temas e abrir o detalhe com título e Fechar visíveis. | 03, 13, 14, 40 |
+| [UX-05 · Recuperação](repasse/PROMPT_MT5_PLUS_UX.md#ux-05) | Navegação e conexão · F1–F3 · MP-INS-03, MP-DAT-02 | Diferenciar serviço, terminal, coletor e base. Levar à subseção correta e dar saídas locais. Explicar o bloqueio de preço sem contorná-lo. | 01, 02, 04, 22, 41, 42 |
+| [UX-06 · Modos de operação](repasse/PROMPT_MT5_PLUS_UX.md#ux-06) | Operar e simulação · F2/F5 · MP-INS-06, MP-CHT-08 | Distinguir gráfico, replay, cenário e fonte da cotação. Identificar carteira e efeito antes de agir. Manter o alcance local de Emergência SIM. | 19, 20, 21, 23, 45 |
+| [UX-07 · Versão do resultado](repasse/PROMPT_MT5_PLUS_UX.md#ux-07) | Dossiê e navegação · F2/F9 · MP-PAR-08 | Vincular abrir, baixar e voltar ao objeto, ao corte e à revisão corretos. Trocar parâmetros sem manter conteúdo de outra rota. | 33, 34, 35, 36, 52, 53 |
+| [UX-08 · Estado da simulação](repasse/PROMPT_MT5_PLUS_UX.md#ux-08) | Interface e serviço SIM · F2 · SIM · MP-PLN-05, MP-RSK-01 | Separar prazo, reserva, execução e proteção. Conciliar expiração e ciclo de +3 pelos recibos. Impedir aceite vencido e reenvio indevido. | 44, 46, 47, 48, 49 |
+| [UX-09 · Acesso por teclado](repasse/PROMPT_MT5_PLUS_UX.md#ux-09) | Design e interface · F2 · MP-CMD-01, §13.5 | Garantir nomes dos 11 destinos, teclado, foco e retorno no menu, paleta e catálogo. Validar em torno de 900 px. | 31, 38, 39 |
+| [UX-10 · Continuidade do estudo](repasse/PROMPT_MT5_PLUS_UX.md#ux-10) | Laboratório e Dados · F9 · MP-PAR-03, MP-PAR-09 | Separar tarefas do Laboratório. Manter o estudo, a série e a janela ou motivar a troca de M5, M15 e D1. Eliminar o corte lateral. | 24, 25, 26, 27 |
+| [UX-11 · Preparação e cobertura](repasse/PROMPT_MT5_PLUS_UX.md#ux-11) | Pesquisa e Backtests · F3/F9 · MP-DAT-02, MP-PAR-04 | Distinguir barras e laudo. Antecipar cobertura, aquecimento, motor, parâmetros e custos. Retirar taxas sem fonte ou justificar a referência. | 18, 28, 29, 32 |
+| [UX-12 · Exploração](repasse/PROMPT_MT5_PLUS_UX.md#ux-12) | Resultados e catálogo · F4/F5/F9 · MP-PERF-05, MP-PAR-05 | Ligar curva, dia, linha e recibo. Fixar contexto nas tabelas, oferecer busca, ordenação e colunas úteis. Conferir a saída 6 e as duas linhas de 18/12. | 06, 09, 30, 50 |
+| [UX-13 · Retomada](repasse/PROMPT_MT5_PLUS_UX.md#ux-13) | Atividade e Performance · F2/F9 · MP-PAR-07, MP-PAR-04 | Abrir o resultado pelo evento. Remover caminhos impossíveis no livro vazio. Repetir interrupção, pausa e retorno sem duplicar o trabalho. | 37, 43 |
+
+**Critério de conclusão.** Para cada alteração, apresentar o par de capturas reais com estado comparável, o comportamento
+anterior e o observado após a mudança, a revisão, o teste e seu resultado. Conferir efeitos na fonte, na exportação e no
+retorno quando aplicáveis. Se a interface já tiver mudado, comprovar a situação na revisão atual. Manter como pendente
+qualquer parte sem prova. Guardar o painel visual e dados de ensaio em armazenamento privado.
+
+**Integrações previstas.** A [última etapa do prompt](repasse/PROMPT_MT5_PLUS_UX.md#dependencias) vincula patrimônio,
+proteções, extratos, MFE/MAE, motores, carteiras, fontes de dados, layouts e implantação aos respectivos requisitos.
+Avançar apenas quando as dependências forem atendidas. As restrições para negociação, os contratos de cálculo, a
+qualificação de Safety e o congelamento do Tkinter permanecem em vigor.
+
 ## Diretrizes de avanço do MT5 Plus · 15/12/2026
 
 A unidade de entrega é uma jornada que o usuário consegue repetir no Plus. Para escolher o próximo lote, priorizar perda de dados, exposição indevida, resultado errado e impossibilidade de retomar uma tarefa. Usar a [especificação](propostas/MT5_PLUS_ESPECIFICACAO.md) para conferir as dependências. O [parecer de 15/12](repasse/MT5_PLUS_PARECER_20261215.md) é o marco de comparação.
