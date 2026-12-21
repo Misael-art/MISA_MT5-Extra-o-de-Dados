@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-03 · Resultados, origens e recibos
+
+[PR da UX-03](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-03-numeros) sobre #593 · `tarefa/mt5-plus-ux-02-escopo`. Performance e Calendário · F4 · MP-PERF-02, MP-PERF-09. Validada em Linux.
+
+A curva ficava abaixo da primeira tela e interpolava fechamentos. A atividade manual entrava na classificação de robôs. Um valor financeiro parecia contar ciclos. A leitura diária escondia o zero e a incerteza da cobertura.
+
+O resumo reúne bruto, custos, líquido, amostra e qualidade. Há degraus e consulta sincronizada por origem, barra diária com acesso às saídas, tabela e recibos por negócio. A conferência discrimina conta, ativo e origem, com a coluna nativa pendente.
+
+A curva passou de y=1.107 para y=518 px em 1280 × 800. As três origens somam +53. Em sete dias, +6 de bruto e −12 de custos dão −6. Um ciclo SIM teve dois negócios e +3 líquidos. 75 testes passaram, incluindo sete de navegador. A reprodução no Brave confirmou as consultas, as séries ocultas e os recibos SIM. Painel privado `implementacao/relatorio-antes-depois.html` · casos 05, 07, 08, 11, 51. Revisão testada `4db99471b4b3`.
+
+Use o histórico integral e alterne as origens. Abra 03/12 e 18/12 pela tabela e pelo gráfico. Consulte uma posição sem M1, os totais por ativo e a atividade manual em sete dias. Feche uma posição sintética e confira os dois recibos. F3/F4 e E14 dependem de relatório nativo comparável, sessões históricas do instrumento, Ask e validação dos relógios em ambiente nativo. QA de plataforma deve repetir os testes no Windows físico.
+
+Arquivos da implementação em `mt5_extracao/api/calendar_view.py` · `mt5_extracao/api/performance_view.py` · `mt5_extracao/api/server.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/observations.js` · `mt5_extracao/api/web/js/result_charts.js` · `mt5_extracao/api/web/js/views/calendar.js` · `mt5_extracao/api/web/js/views/performance.js` · `mt5_extracao/api/web/js/views/simulation.js` · `mt5_extracao/collector/account_facts.py` · `mt5_extracao/collector/projection.py` · `mt5_extracao/database_manager.py` · `tests/test_mt5_plus_account_facts.py` · `tests/test_mt5_plus_api.py` · `tests/test_mt5_plus_facts_browser.py` · `tests/test_mt5_plus_periods.py` · `tests/test_mt5_plus_simulation_browser.py`.
+
 ### UX-02 · Seleção visível, revisão e confirmação de lotes
 
-[PR da UX-02](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-02-escopo) sobre #592 · `tarefa/mt5-plus-ux-01-contexto`. Dados e Backtests · F9 · MP-PAR-01, MP-PAR-04. Validada em Linux.
+[#593](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/593) sobre #592 · `tarefa/mt5-plus-ux-01-contexto`. Dados e Backtests · F9 · MP-PAR-01, MP-PAR-04. Validada em Linux.
 
 O formulário de Dados guardava a seleção anterior. O filtro ocultava as linhas sem nomear o conjunto e a ação mudava de posição. Em Backtests a contagem incluía combinações sem série.
 
