@@ -1,7 +1,7 @@
 import { cssVar, fmt, h } from "./core.js";
 import { chartOptions, primaryChartButton, promoteChartPane, resultChartFrame, themeChart } from "./chart_frame.js";
 
-export function comparisonChart(box, curves, controls = [], { priceFormat, reference } = {}) {
+export function comparisonChart(box, curves, controls = [], { priceFormat, reference, cursor } = {}) {
   const L = window.LightweightCharts;
   const group = h("input", { type: "checkbox", checked: true });
   const status = h("span", { class: "hint muted", role: "status" });
@@ -38,6 +38,7 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
     group.checked ||= group.disabled;
     status.textContent = visible.length > 12 ? "Selecione até 12 curvas para separar em painéis." :
       !visible.length ? "Selecione uma curva para exibir." : "";
+    cursor?.update(null, visible);
     const layout = group.checked ? "grouped" : visible.join(",");
     if (layout === previousLayout && chart) {
       entries.forEach(({ series, index }) => series.applyOptions({ visible: checks[index].input.checked }));
@@ -49,12 +50,15 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
     previousLayout = layout;
     box.style.setProperty("--result-chart-height", `${Math.max(300, 290 + (visible.length - 1) * 135 * Number(!group.checked))}px`);
     chart = L.createChart(box, { autoSize: true, ...chartOptions() });
+    if (cursor) chart.subscribeCrosshairMove(({ time }) => { if (time != null) cursor.update(time); });
     const indices = group.checked ? curves.map((_, index) => index) : visible;
     entries = indices.map((index, pane) => {
       const { label, color, points } = curves[index];
       const series = chart.addSeries(L.LineSeries, { color: cssVar(color), title: label, lineWidth: 2,
         lineStyle: [L.LineStyle.Solid, L.LineStyle.Dashed, L.LineStyle.Dotted][index % 3],
-        ...(priceFormat ? { priceFormat } : {}), priceLineVisible: false,
+        ...(priceFormat ? { priceFormat } : {}),
+        ...(cursor ? { lineType: L.LineType.WithSteps, pointMarkersVisible: true, pointMarkersRadius: 3 } : {}),
+        priceLineVisible: false,
         lastValueVisible: !group.checked || curves.length <= 4, visible: checks[index].input.checked }, group.checked ? 0 : pane);
       series.setData(points);
       if (reference !== undefined && (!group.checked || pane === 0)) series.createPriceLine({
@@ -73,6 +77,7 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
     cleanup = themeChart(chart, () => entries.forEach(({ series, index }) => series.applyOptions({ color: cssVar(curves[index].color) })));
   }
 
+  if (cursor) frame.element.append(cursor.element);
   selection.addEventListener("change", draw);
   group.addEventListener("change", draw);
   return { element: frame.element, draw, dispose() { cancelAnimationFrame(controlFrame); frame.dispose(); cleanup?.(); } };

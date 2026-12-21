@@ -469,22 +469,69 @@ function simulationCharts(data, title, selection) {
   };
 }
 
+function receiptIds(event) {
+  const ids = [
+    ["Intenção", event.command.intent_id ?? event.intent?.intent_id], ["Ordem", event.deal.order],
+    ["Negócio", event.deal.ticket], ["Posição", event.deal.position_id], ["Pedido", event.command.request_id],
+    ["Pedido de origem", event.parent_request ?? event.command.blocked_id],
+  ].filter(([, value]) => value != null);
+  const text = ids.map(([name, value]) => `${name} · ${value}`).join("\n");
+  const status = h("span", { role: "status" });
+  const content = h("div", { class: "receipt-keys" }, ids.map(([key, value]) =>
+    h("span", {}, key, " ", h("code", {}, value))));
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      status.textContent = "Identificadores copiados.";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(content);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      status.textContent = "Texto selecionado. Use Ctrl+C para copiar.";
+    }
+  };
+  return h("div", { class: "receipt-id" }, content,
+    h("button", { class: "link", "aria-label": `Copiar identificadores do negócio ${event.deal.ticket}`, onclick: copy }, "Copiar identificadores"), status);
+}
+
 function cashDays(data) {
   if (!data.cash_days?.length) return null;
-  const receipts = h("div", { role: "region", "aria-label": "Recibos do dia" });
-  const show = day => {
+  const receipts = h("div", { role: "region", "aria-label": "Recibos do dia", tabindex: "-1" });
+  const closed = new Map(data.calendar.days.map(day => [day.date, day.n]));
+  const balances = new Map(data.equity_curve.map(point => [point.seq, point.balance]));
+  const show = (day, source) => {
     const tickets = new Set(day.tickets);
     const events = data.events.filter(e => e.deal && tickets.has(e.deal.ticket));
-    clear(receipts, h("h4", {}, "Negócios confirmados em " + day.date), trace({ events }));
+    const count = closed.get(day.date) ?? 0;
+    const number = (label, value) => ({ label, value, num: true });
+    clear(receipts,
+      h("div", { class: "toolbar" }, h("h4", {}, "Negócios confirmados em " + day.date),
+        h("button", { class: "link", onclick: () => { clear(receipts); source.focus(); } }, "Fechar recibos")),
+      h("p", {}, `${events.length} negócio(s) · ${count} ${count === 1 ? "ciclo encerrado" : "ciclos encerrados"} · Líquido dos ciclos fechados `,
+        h("strong", { class: fmt.signClass(day.closed) }, fmt.signed(day.closed)), " em unidades SIM"),
+      table([
+        col("Hora UTC", e => timestamp(e.deal.time_msc).slice(11)),
+        col("Movimento", e => `${e.deal.entry === 0 ? "Entrada" : "Saída"}${e.command.action === "reconcile" ? " · Recibo verificado" : ""}`),
+        number("Preço", e => fmt.num(e.deal.price)), number("Quantidade", e => fmt.int(e.deal.volume)),
+        number("Bruto", e => fmt.signed(e.deal.profit)), number("Comissão", e => fmt.signed(e.deal.commission)),
+        number("Saldo confirmado", e => fmt.num(balances.get(e.seq))),
+        number("Negócio", e => e.deal.ticket),
+      ], events),
+      h("div", { class: "receipt-stream" }, events.map(receiptIds)),
+      h("details", {}, h("summary", {}, "Conferir escopo, decisão e proteção de cada negócio"), trace({ events })));
+    receipts.focus({ preventScroll: true });
+    receipts.scrollIntoView({ block: "center" });
   };
   const amount = (label, key) => ({ label, num: true, value: row => fmt.num(row[key]) });
   return h("section", { "aria-label": "Movimentos confirmados em SIM" },
     h("h3", {}, "Movimentos por data do negócio · UTC"),
     h("p", { class: "hint" }, "O saldo muda a cada negócio confirmado, incluindo a comissão de entrada e saídas parciais. A posição inteira entra no calendário no dia do encerramento. A perda diária inclui as duas comissões da quantidade encerrada, sem compensar ganhos."),
     table([col("Dia", row => row.date), amount("Bruto", "gross"), amount("Comissões", "commissions"),
-      amount("Variação do saldo", "cash"), amount("Ciclos fechados", "closed"), amount("Perda no limite", "loss"),
-      amount("Saldo final", "balance"),
-      col("Recibos", day => h("button", { class: "link", onclick: () => show(day) }, "Ver negócios do dia " + day.date))],
+      amount("Variação do saldo", "cash"), amount("Líquido dos ciclos fechados", "closed"), amount("Perda no limite", "loss"),
+      amount("Saldo final", "balance"), { label: "Ciclos", value: day => fmt.int(closed.get(day.date) ?? 0), num: true },
+      col("Recibos", day => h("button", { class: "link", onclick: event => show(day, event.currentTarget) }, "Ver negócios do dia " + day.date))],
     data.cash_days, { maxHeight: "280px" }), receipts);
 }
 

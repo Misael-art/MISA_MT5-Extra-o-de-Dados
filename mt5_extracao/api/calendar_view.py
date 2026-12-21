@@ -7,7 +7,8 @@ sessão do instrumento não é usada (``projection.CLOCK``). Nada aqui envia, al
 """
 import re
 
-from .performance_view import _ints, _label_magics, _texts, observation_window, revision as scope_revision
+from .performance_view import (_ints, _label_magics, _texts, daily_observations, observation_window,
+                               revision as scope_revision)
 from .studies import StudyError
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -53,7 +54,10 @@ def calendar(facts: dict, magic: str = "", symbol: str = "", origin: str = "", g
         summary = projection.performance(rows)
         days = summary["daily"] if grouping == "saída" else projection.calendar(rows, grouping)["days"]
         key = scope_revision(facts["account"], window, filters["magic"], filters["symbol"], origin, summary["operations"])
+        if grouping == "saída":
+            data["observations"] = daily_observations(window, facts, days, summary["incomplete_count"])
         data.update(window=window, deals=len(facts["deals"]), revision=digest, operations_digest=key,
+                    account_currency=facts.get("account_currency"),
                     selection={"n": summary["summary"]["n"], "net": summary["summary"].get("net"),
                                "costs": summary["summary"]["costs"] if summary["summary"]["n"] else None,
                                "days": days, "open": len(summary["open"]), "incomplete": summary["incomplete_count"]})
@@ -88,7 +92,9 @@ def day(facts: dict, date: str, magic: str = "", symbol: str = "", origin: str =
     _label_magics(facts, data, "by_magic", "key")
     data.update({"account": facts["account"], "filters": _filters(magic, symbol, origin, grouping)})
     if period:
-        data.update(window=window, revision=digest, reference=reference)
+        operations = sorted(rows, key=lambda op: op["exit_time"] or op["entry_time"], reverse=True)
+        key = scope_revision(facts["account"], window, _ints(magic), _texts(symbol), origin, operations)
+        data.update(window=window, revision=digest, reference=reference, operations_digest=key)
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]
     if facts.get("revisions") is not None:

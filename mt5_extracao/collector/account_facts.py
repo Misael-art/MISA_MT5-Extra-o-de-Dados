@@ -794,12 +794,24 @@ def _revision_summary(connection, login, server, *, limit=50):
     return summary
 
 
+def _receipt_currency(connection, login, server):
+    """Moeda do último recibo confirmado de ordens desta conta, inclusive quando ele não a informa."""
+    inspector = inspect(connection)
+    if not inspector.has_table(ORDER_SYNC_TABLE) or not inspector.has_table(order_contexts.name):
+        return None
+    latest = (select(order_syncs.c.id).where(order_syncs.c.login == login, order_syncs.c.server == server,
+                                            _confirmed_orders()).order_by(order_syncs.c.id.desc()).limit(1))
+    return connection.execute(select(order_contexts.c.account_currency).where(
+        order_contexts.c.receipt_id == latest.scalar_subquery())).scalar_one_or_none()
+
+
 def account_snapshot(engine, login, server) -> dict:
     """Uma única leitura consistente dos fatos, do recibo e das pendências exibidos juntos."""
     login, server = int(login), str(server)
     with _read_transaction(engine) as connection:
         rows = _load_deals(connection, login, server) if inspect(connection).has_table(DEALS_TABLE) else []
         return {"account": {"login": login, "server": server}, "deals": rows,
+                "account_currency": _receipt_currency(connection, login, server),
                 "magic_tags": _magic_tags(connection, login, server),
                 "last_sync": _latest_sync(connection, login, server),
                 "revisions": _revision_summary(connection, login, server)}

@@ -2046,3 +2046,47 @@ def test_backtest_control_requires_session_and_current_scope(make_client):
     payload = dict(action="resume", revision=client.get(path).json()["revision"], target=None)
     assert client.post(path, json=payload).json()["paused"] == 0
     watch.end()
+
+
+@pytest.mark.parametrize("basis", ["broker", "utc"])
+def test_position_detail_checks_scope_receipts_and_price_units(make_client, tmp_path, basis):
+    import pandas as pd
+
+    from mt5_extracao.collector import account_facts
+    from tests.test_mt5_plus_account_facts import _qa_pair
+
+    with (tmp_path / "config.ini").open("a") as stream:
+        stream.write(f"\n[APP]\nbroker_utc_offset = -3\ntime_basis = {basis}\n")
+    client, guard = make_client()
+    url = "/api/performance/position"
+    assert client.get(url).status_code == 403
+    authed(client, guard)
+    db = client.app.app.state.ctx.db
+    assert db.time_basis == basis
+    first = 2**53 + 1
+    rows = [dict(r, position_id=first) for r in _qa_pair(reason=0, price=21, time=180)]
+    params = {"login": 42, "server": "QA", "period": "0", "magic": "7"}
+    account_facts.ingest(db.engine, 42, "QA", rows, source="QA")
+    perf = client.get("/api/performance", params=params).json()
+    assert [(r["label"], r["n"], r["net"]) for r in perf["by_symbol"]] == [("QA", 1, 8)]
+    req = dict(params, position_id=first, digest=perf["operations_digest"])
+    assert client.get(url, params=dict(req, magic="8")).status_code == 409
+    assert client.get(url, params=dict(req, position_id=22)).status_code == 404
+    data = client.get(url, params=req).json()
+    assert data["position_id_text"] == str(first) and data["exit_reason"] == 0
+    assert data["mfe_observed"] is data["mae_observed"] is None
+    bar = pd.DataFrame({"time": pd.to_datetime([60, 120, 180], unit="s"), "open": [20., 19., 22.],
+                        "low": [18., 16., 1.], "high": [21., 23., 90.], "close": [19., 22., 88.],
+                        "spread": 2, "tick_volume": 5, "real_volume": 0})
+    assert db.save_ohlcv_data("QA", "1 minuto", bar, source={"provider": "mt5", "server": "QA"})
+    data = client.get(url, params=req).json()
+    assert data["status"] == "observed", data
+    assert data["complete_bars"] == 2 and data["coverage_state"] == "observed_only"
+    assert data["unit"] == "price" and data["mfe_observed"] == 3 and data["mae_observed"] == 4
+    assert data["mfe_time"]["start_utc"].startswith("1970-01-01T03:02")
+    assert db.save_ohlcv_data("QA", "1 minuto", bar.iloc[:1].assign(high=22.),
+                              source={"provider": "extra", "derivation": "fallback_m1"})
+    data = client.get(url, params=req).json()
+    assert data["status"] == "unavailable" and "recibos" in data["message"]
+    account_facts.ingest(db.engine, 42, "QA", [dict(rows[1], commission=-3)], source="QA")
+    assert client.get(url, params=req).status_code == 409

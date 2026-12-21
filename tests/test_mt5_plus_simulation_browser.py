@@ -972,6 +972,13 @@ def test_simulated_settlements_explain_two_dates_and_follow_ticket_to_receipt(ch
     assert state["events"][-1]["command"]["request_id"] in selected
     assert state["events"][2]["command"]["request_id"] not in selected
     assert "Recibo verificado" in selected
+    assert "1 ciclo encerrado" in selected and "Líquido dos ciclos fechados" in selected
+    assert "Saldo confirmado" in selected and "Quantidade" in selected and "Comissão" in selected
+    assert page.js("""document.querySelector('[aria-label="Recibos do dia"] .receipt-id code').innerText""")
+    assert page.js("""(() => {
+      const wrap = document.querySelector('[aria-label="Recibos do dia"] .table-wrap');
+      return wrap.scrollWidth <= wrap.clientWidth;
+    })()""")
     page.js("""document.querySelector('%s').scrollIntoView({block:'center',behavior:'instant'})""" % region)
     page.capture("movimentos")
 

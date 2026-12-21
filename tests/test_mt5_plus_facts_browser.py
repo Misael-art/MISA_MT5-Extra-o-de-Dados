@@ -755,3 +755,45 @@ def test_history_period_returns_with_exact_account_filters_and_rejects_late_resp
     page.text("Sem amostra elegível")
     choose("Período global", "7")
     result("-6,00")
+
+
+def test_finance_summary_uses_exact_daily_selection_and_retains_manual(chrome_plus):
+    from tests.test_mt5_plus_periods import account
+
+    page, ctx = chrome_plus
+    rows = account(("2026-12-01T12:00", -10), ("2026-12-03T13:00", 0),
+                   ("2026-12-04T11:00", 12), ("2026-12-04T12:00", -7))["deals"]
+    account_facts.ingest_deals(ctx.db.engine, 42, "QA|A", rows)
+    select_account(page, "performance", 42)
+    page.text("Os custos superaram o ganho bruto")
+    page.text("Menor resultado por origem")
+    page.text("Sem recibo de sincronização")
+    page.text("Moeda não informada")
+    page.text("3 dias com operações · 4 operações fechadas")
+    page.js("""document.querySelector('[aria-label="Ver trajetória da posição 4"]').click()""")
+    page.text("MFE e MAE indisponíveis")
+    assert page.js("document.activeElement.innerText") == "Fechar trajetória"
+    page.click("Fechar trajetória")
+    page.click("Conferir por conta, ativo e origem")
+    page.text("Sem confronto")
+    assert "Pior robô" not in page.js("document.body.innerText")
+    assert page.js("document.querySelector('.scope-result strong').innerText") == "-5,00"
+    page.click("Por origem")
+    page.text("Manual (magic 0) -17,00")
+    page.js("document.querySelector('.result-curve-list input').click()")
+    page.text("oculta")
+    assert page.js("document.querySelector('.scope-result strong').innerText") == "-5,00"
+    page.click("Consultar resultados por dia em tabela")
+    page.text("Zerado · Cobertura desconhecida")
+    page.text("Sem dados · Cobertura desconhecida")
+    page.click("04/12/2026")
+    page.text("Saídas de 04/12/2026 · 2")
+    values = page.js("""[...document.querySelectorAll(".day-inspection tbody tr")].map(r => r.cells[5].innerText)""")
+    assert sorted(values) == ["+12,00", "-7,00"]
+    page.click("Fechar saídas")
+    assert page.js("document.activeElement.innerText") == "04/12/2026"
+    account_facts.ingest_deals(ctx.db.engine, 42, "QA|A", [
+        {**d, "ticket": d["ticket"] + 100, "position_id": 88} for d in rows[-2:]])
+    page.click("04/12/2026")
+    page.text("O recorte mudou")
+    assert not page.errors

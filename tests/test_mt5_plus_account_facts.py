@@ -717,12 +717,16 @@ def test_order_pagination_preserves_legacy_rows_and_exact_ticket(tmp_path):
     first = account_facts.order_history(engine, 11, "QA", limit=1)
     assert first["items"][0]["ticket_text"] == str(high_ticket)
     assert first["last_sync"]["account_currency"] is None
+    assert account_facts.account_snapshot(engine, 11, "QA")["account_currency"] is None
     account_facts.ingest(engine, 11, "QA", [], order_rows=[_order(3, 150)],
                          order_receipt={**_order_receipt(1), "account_currency": "USD"})
     second = account_facts.order_history(engine, 11, "QA", limit=1, cursor=tuple(map(int, first["next"].split(":"))))
     assert [row["ticket"] for row in second["items"]] == [1] and second["next"] is None
     assert second["last_sync"]["account_currency"] is None
     assert account_facts.order_history(engine, 11, "QA")["last_sync"]["account_currency"] == "USD"
+    assert account_facts.account_snapshot(engine, 11, "QA")["account_currency"] == "USD"
+    assert account_facts.account_snapshot(engine, 11, "Outra")["account_currency"] is None
+    assert account_facts.account_snapshot(engine, 12, "QA")["account_currency"] is None
 
 
 def test_contradictory_unseen_order_has_no_arbitrary_original(tmp_path):

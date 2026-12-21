@@ -5,6 +5,7 @@
 - [ ] Repetir a seleção da prévia e os percursos da [auditoria de experiência](PLANO_DE_TRABALHO.md#mt5-plus-ux) com navegador em português, zoom e escala do sistema. Conferir teclado, foco e leitor de tela. Usar perfil e configuração de ensaio. Separar os resultados de CI das provas físicas.
 - [ ] **UX-01** · Na conta do ensaio, escolha sete dias, navegue entre Performance e Calendário e recarregue a aba. Confira os dias, o filtro manual, o CSV integral e os dois negócios do dia em SIM.
 - [ ] **UX-02** · Filtre EUR, marque as visíveis, troque para GBP e confira as duas séries fora do filtro. Altere a seleção com revisão aberta. Repita com as datas do lote em Backtests e confira a origem de GBPUSD M15.
+- [ ] **UX-03** · Use o histórico integral e alterne as origens. Abra 03/12 e 18/12 pela tabela e pelo gráfico. Consulte uma posição sem M1, os totais por ativo e a atividade manual em sete dias. Feche uma posição sintética e confira os dois recibos.
 <!-- ux-windows -->
 
 Pendência Dashboard DASH-01 (31/10/2026): conferir `run.bat --cli dashboard`,
