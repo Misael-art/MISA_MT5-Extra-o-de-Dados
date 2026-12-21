@@ -77,6 +77,52 @@ def revision(account, window, magics, symbols, origin, operations):
     return digest.hexdigest()
 
 
+def daily_observations(window, facts, daily, incomplete):
+    """Distingue o sinal observado da evidência de cobertura, sem preencher o líquido dos dias ausentes."""
+    receipt = facts.get("last_sync") or {}
+    verified = None
+    if receipt and window["offset"] is not None:
+        try:
+            def server_second(value):
+                stamp = dt.datetime.fromisoformat(value)
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=dt.timezone.utc)
+                return int(stamp.timestamp() + window["offset"] * 3600)
+            # A janela de coleta inclui margem futura. A observação real limita o que podemos afirmar.
+            verified = (server_second(receipt["window"]["from"]),
+                        min(server_second(receipt["window"]["to"]), server_second(receipt["observed_at_utc"])))
+        except (KeyError, ValueError, OverflowError, TypeError):
+            pass
+    partial = receipt.get("state") not in ("ok", "vazio") or incomplete or (facts.get("revisions") or {}).get("pending")
+    values = {d["date"]: d for d in daily}
+    start = window["start"] if window["start"] is not None else window["first"]
+    end = window["end"] if window["end"] is not None else window["last"]
+    dates = set(values)
+    if start is not None and end is not None:
+        # Limita a expansão dos dias vazios em bases de muitas décadas, mantendo todos os fechamentos.
+        for midnight in range(max(start // 86400, end // 86400 - 3659) * 86400, end + 1, 86400):
+            dates.add(dt.datetime.fromtimestamp(midnight, dt.timezone.utc).date().isoformat())
+    out = []
+    for date in sorted(dates):
+        day = values.get(date)
+        midnight = int(dt.datetime.fromisoformat(date).replace(tzinfo=dt.timezone.utc).timestamp())
+        covered = verified and verified[0] <= midnight and verified[1] >= midnight + 86399
+        overlap = verified and verified[0] < midnight + 86400 and verified[1] >= midnight
+        cut = window["start"] is not None and (window["start"] > midnight or window["end"] < midnight + 86399)
+        if covered and not partial and not cut:
+            coverage = "consultado"
+        elif overlap or receipt.get("state") == "parcial" or incomplete or (facts.get("revisions") or {}).get("pending"):
+            coverage = "parcial"
+        else:
+            coverage = "desconhecida"
+        if day:
+            state = "positivo" if day["net"] > 0 else "negativo" if day["net"] < 0 else "zerado"
+        else:
+            state = {"consultado": "sem_operacao", "parcial": "incompleto", "desconhecida": "sem_dados"}[coverage]
+        out.append({"date": date, "state": state, "coverage": coverage})
+    return out
+
+
 def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str = "", origin: str = "",
                 now=None, *, export=False, period="") -> dict:
     from mt5_extracao.collector import projection
@@ -89,6 +135,15 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error), 400)
     data["window"] = window
+    data["account_currency"] = facts.get("account_currency")
+    if not export:
+        data["observations"] = daily_observations(window, facts, data["daily"], data["incomplete_count"])
+    summary = data["summary"]
+    data["costs_reversed_gain"] = bool(summary["n"] and summary["gross"] > 0 > summary["net"])
+    data["decided"] = summary.get("wins", 0) + summary.get("losses", 0)
+    data["distribution"] = [{"key": key, "count": summary.get(key, 0),
+                             "share": summary.get(key, 0) / summary["n"] if summary["n"] else None}
+                            for key in ("wins", "losses", "zeros")]
     if not data["summary"]["n"]:
         data["summary"].update(drawdown_current_money=None, drawdown_trade_money=None)
     today = projection.server_date(window["today"])
@@ -115,6 +170,81 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
     if facts.get("revisions") is not None:
         data["fact_revisions"] = facts["revisions"]
     return data
+
+
+# ENUM_DEAL_REASON do último negócio da posição. Independente do magic de atribuição.
+# https://www.mql5.com/en/docs/constants/tradingconstants/dealproperties
+EXIT_REASONS = {
+    0: "Terminal de computador", 1: "Aplicativo móvel", 2: "Plataforma web", 3: "Expert ou script",
+    4: "Stop Loss", 5: "Take Profit", 6: "Stop Out", 7: "Rollover", 8: "Margem de variação",
+    9: "Desdobramento", 10: "Evento corporativo",
+}
+
+
+def position_detail(db, facts, data, position_id):
+    """Consulta pontual sobre operações já filtradas. A ausência de trajetória nunca vira excursão zero."""
+    from mt5_extracao.collector.projection import CLOSED
+    op = next((item for item in data["operations"] if item["position_id"] == position_id), None)
+    if op is None:
+        raise StudyError("fora_do_recorte", "Posição ausente neste recorte da conta.", 404)
+    reason = None
+    if op["status"] == CLOSED:
+        last = next(item for item in facts["deals"] if item["ticket"] == op["deals"][-1])
+        reason = last.get("reason")
+    result = {"position_id": position_id, "exit_reason": reason,
+              "reason_label": EXIT_REASONS.get(reason, "Código não reconhecido" if reason is not None else "Sem registro"),
+              "status": "unavailable", "mfe_observed": None, "mae_observed": None}
+    if op["status"] != CLOSED:
+        result["message"] = ("Posição aberta. A observação está em andamento." if op["status"] == "aberta"
+                             else "Posição incompleta. Confira os negócios e as revisões.")
+    elif op["reversal"] or len(op["deals"]) != 2:
+        result["message"] = "A posição exige uma trajetória por perna ou por volume executado."
+    elif op["side"] != "compra":
+        result["message"] = "Vendas exigem Ask observado. As barras Bid disponíveis não permitem reconstruir o Ask."
+    elif op["entry_price"] is None or op["exit_price"] is None:
+        result["message"] = "Falta o preço de execução da entrada ou da saída."
+    else:
+        result.update(_account_path(db, data, op))
+    return result
+
+
+def _account_path(db, data, op):
+    from sqlalchemy import inspect
+    from sqlalchemy.exc import SQLAlchemyError
+    from mt5_extracao.analytics import datasets
+    from mt5_extracao.trade_analytics.trajectories.clocks import Clock
+    from mt5_extracao.trade_analytics.trajectories.paths import reconstruct
+    server, offset = data["account"]["server"], data["window"]["offset"]
+    clock_info = db.time_context()
+    if offset is None or clock_info["broker_utc_offset"] != offset:
+        return {"message": "Confira o deslocamento UTC fixo da base e da conta antes de comparar os horários."}
+    try:
+        entry, exit_at = (dt.datetime.fromtimestamp(op[key], dt.timezone.utc).replace(tzinfo=None)
+                          for key in ("entry_time", "exit_time"))
+        with db.engine.connect() as conn:
+            origin = (datasets.identity(db, connection=conn)
+                      if inspect(conn).has_table("_dataset_origin") else {})
+            if origin.get("provider") != "mt5" or origin.get("server") != server:
+                return {"message": "Faltam barras M1 com origem MT5 declarada para o mesmo servidor."}
+            bars = db.load_ohlcv(op["symbol"], "1 minuto", start=entry, end=exit_at, connection=conn, limit=10001)
+            if len(bars) > 10000:
+                return {"message": "Esta trajetória excede o limite de 10.000 barras por consulta."}
+            if bars.empty:
+                return {"message": "Sem barras M1 do ativo no intervalo da posição."}
+            name = db.find_table_for_symbol(op["symbol"], "1 minuto", connection=conn)
+            if not db.matches_bar_receipts(conn, name, bars, provider="mt5", server=server):
+                return {"message": "As barras M1 não têm recibos inequívocos do MT5 deste servidor."}
+        trade = {"run_id": data["operations_digest"], "source": "mt5", "seq": op["position_id"],
+                 "symbol": op["symbol"], "timeframe": "M1", "entry_price": op["entry_price"], "direction": 1,
+                 "entry_time": entry, "exit_time": exit_at, "exit_price": op["exit_price"]}
+        path = reconstruct(trade, clock=Clock("broker", offset), bars=bars)
+    except (KeyError, ValueError, OverflowError, SQLAlchemyError):
+        return {"message": "Não foi possível validar a origem, os horários e os preços das barras M1."}
+    if (path["status"] != "observed" or path["coverage_state"] != "observed_only"
+            or not path["complete_bars"] or "invalid_or_missing_bar" in path["limitations"]):
+        return {"message": "Sem barras M1 completas e válidas dentro da operação."}
+    return {key: path[key] for key in ("status", "unit", "coverage_state", "complete_bars", "mfe_observed",
+                                       "mae_observed", "mfe_time", "mae_time", "limitations", "schema_version")}
 
 
 def _chart_curve(points, limit):

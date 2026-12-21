@@ -432,6 +432,34 @@ class DatabaseManager:
         tied = sorted({digest for digest, received in receipts if received == latest})
         return tied[0], latest, len(tied) > 1
 
+    def matches_bar_receipts(self, conn, table_name, bars, *, provider, server):
+        """Confere conteúdo e origem da última recepção de cada barra em horário da corretora, sem DDL."""
+        if bars.empty or not inspect(conn).has_table(self.RECEIPTS_TABLE):
+            return False
+        times = self._to_storage(pd.to_datetime(bars.time)).dt.strftime(self._TIME_FMT)
+        if times.duplicated().any():
+            return False
+        expected = f"write:{provider}@{server}"
+        query = text(f"SELECT time, content_sha256, origin, received_at_utc FROM {self.RECEIPTS_TABLE} "
+                     "WHERE table_name = :name AND time IN :times ORDER BY time, received_at_utc DESC"
+                     ).bindparams(bindparam("times", expanding=True))
+        for i in range(0, len(bars), 500):
+            chunk = times.iloc[i:i + 500].tolist()
+            latest = {}
+            for stamp, digest, source, received in conn.execute(query, {"name": table_name, "times": chunk}):
+                if stamp in latest:
+                    if latest[stamp][0] == received:  # empate entre conteúdos diferentes
+                        return False
+                    continue
+                if not received or source != expected:
+                    return False
+                latest[stamp] = (received, digest)
+            rows = bars.iloc[i:i + 500].to_dict(orient="records")
+            for stamp, row in zip(chunk, rows, strict=True):
+                if stamp not in latest or latest[stamp][1] != self._market_payload(row)[1]:
+                    return False
+        return True
+
     def _receive(self, conn, table_name, records, received_at, origin="write:unknown"):
         """Registra os recebimentos e devolve só os registros cujo conteúdo prevalece.
 

@@ -1,3 +1,4 @@
+import { observationText } from "../observations.js";
 import { simulationDetails } from "./simulation.js";
 import { chartOptions, resultChartFrame, themeChart } from "../chart_frame.js";
 // Calendário de resultados (§11.6, MP-CAL-01/02, §18.1.7): grade mensal e visão anual dia a dia, com valor e cor por dia
@@ -13,7 +14,7 @@ const pad = (n) => String(n).padStart(2, "0");
 
 export function render(main, { store }) {
   let reference = false;
-  let selectedDays = new Map();
+  let selectedDays = new Map(), observations = new Map();
   let grouping = sessionStorage.getItem("mt5p.calendarGrouping") || "saída";
   let mode = sessionStorage.getItem("mt5p.calendarMode") || "mes";
   let year = null;
@@ -55,6 +56,7 @@ export function render(main, { store }) {
     if (data.error) { dropDay(); clear(body, h("div", { class: "notice" }, data.error)); clear(detail); return; }
     filters.apply(data);
     selectedDays = new Map(data.selection.days.map(d => [d.date, d]));
+    observations = new Map((data.observations || []).map(o => [o.date, o]));
     const last = data.selection.days.at(-1)?.date ?? data.days.at(-1)?.date ?? new Date(data.window.today * 1000).toISOString().slice(0, 10);
     year = year ?? Number(last.slice(0, 4));
     month = month ?? Number(last.slice(5, 7)) - 1;
@@ -126,16 +128,19 @@ export function render(main, { store }) {
     const cell = !reference && cut ? cut : full;
     const scope = !reference && cut ? "recorte" : "dia inteiro de referência";
     const [, mm, dd] = date.split("-").map(Number);
-    const label = cell ? `${dd} de ${MONTHS[mm - 1]}: ${fmt.signed(cell.net)}, ${cell.n} operação(ões), melhor ${fmt.signed(cell.best)}, pior ${fmt.signed(cell.worst)}` : `${dd} de ${MONTHS[mm - 1]}: sem operações`;
+    const observation = observations.get(date);
+    const empty = observationText(observation);
+    const label = cell ? `${dd} de ${MONTHS[mm - 1]}: ${fmt.signed(cell.net)}, ${cell.n} operação(ões), melhor ${fmt.signed(cell.best)}, pior ${fmt.signed(cell.worst)}` : `${dd} de ${MONTHS[mm - 1]} · ${empty}`;
     const open = (date === openDate ? " open" : "") + (inRange && (cut || !full) ? " in-range" : "");
-    const description = `${label} · ${scope}`;
+    const description = `${label} · ${scope}` + (cell && observation && !reference ? ` · ${observationText(observation)}` : "");
     if (compact) {
       return h(cell ? "button" : "div", { class: `cal-mini${cell ? " has" : ""}${open}`, style: cell ? tone(cell.net, top) : null, title: description, "aria-label": description, dataset: { date }, onclick: cell ? () => showDay(date) : null },
         cell ? fmt.signed(cell.net, 0) : String(dd));
     }
     return h(cell ? "button" : "div", { class: `cal-day${cell ? " has" : ""}${open}`, style: cell ? tone(cell.net, top) : null, "aria-label": description, dataset: { date }, onclick: cell ? () => showDay(date) : null },
       h("span", { class: "d" }, String(dd)),
-      cell ? h("span", { class: `v ${fmt.signClass(cell.net)}` }, fmt.signed(cell.net)) : null,
+      cell ? h("span", { class: `v ${fmt.signClass(cell.net)}` }, fmt.signed(cell.net))
+        : h("span", { class: "n" }, observation?.state === "sem_operacao" ? "Sem operação" : observation?.coverage === "parcial" ? "Incompleto" : "Sem dados"),
       cell ? h("span", { class: "n" }, `${cell.n} op · ${cell.wins}G/${cell.losses}P${cell.zeros ? `/${cell.zeros}Z` : ""}`) : null,
       cell && cell.n > 1 ? h("span", { class: "n" }, `${fmt.signed(cell.worst)} a ${fmt.signed(cell.best)}`) : null);
   }
@@ -202,7 +207,7 @@ export function render(main, { store }) {
         metric("Execuções", `${d.by_magic.length} robô(s) · ${d.by_symbol.length} ativo(s)`, d.excluded.aberta || d.excluded.incompleta ? `fora: ${d.excluded.aberta} aberta(s), ${d.excluded.incompleta} incompleta(s)` : "nenhuma aberta ou incompleta no dia")),
       h("div", { class: "grid two section" },
         card("Curva do dia (por operação fechada)", frame.element, h("p", { class: "hint" }, "Acumulado na ordem de saída. A curva de 1 s depende do coletor (F3).")),
-        h("div", {}, card("Por robô / magic", table(groupColumns("Robô / magic"), d.by_magic)), h("div", { class: "section" }, card("Por ativo", table(groupColumns("Ativo"), d.by_symbol))))),
+        h("div", {}, card("Por origem", table(groupColumns("Origem / magic"), d.by_magic)), h("div", { class: "section" }, card("Por ativo", table(groupColumns("Ativo"), d.by_symbol))))),
       h("div", { class: "section" }, card("Operações do dia", table([
         { label: "Posição", value: (o) => String(o.position_id_text ?? o.position_id) }, { label: "Ativo", value: (o) => o.symbol }, { label: "Lado", value: (o) => o.side },
         { label: "Magic", num: true, value: (o) => String(o.magic_text ?? o.magic) }, { label: "Entrada (servidor)", value: (o) => fmt.serverTime(o.entry_time, true) },

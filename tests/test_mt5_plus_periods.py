@@ -101,3 +101,51 @@ def test_unknown_clock_disclosed_and_unknown_result_distinct_from_zero(offset):
         performance_view.performance(config(offset), facts, days=7, **args)
     with pytest.raises(StudyError):
         calendar_view.calendar(facts, period="invalid")
+
+
+def test_daily_evidence_never_assigns_zero_to_an_unobserved_day():
+    facts = account(("2026-12-01T13:00", 0), ("2026-12-03T16:00", -2), ("2026-12-05T09:00", 9))
+    args = {"period": "0", "now": epoch("2026-12-06T10:00")}
+
+    def snapshot():
+        data = performance_view.performance(config(-3), facts, **args)
+        grid = calendar_view.calendar(facts, config=config(-3), **args)
+        assert grid["observations"] == data["observations"]
+        assert grid["operations_digest"] == data["operations_digest"]
+        assert [r["net"] for r in data["daily"]] == [0, -2, 9]
+        return data["observations"]
+
+    assert [o["state"] for o in snapshot()] == ["zerado", "sem_dados", "negativo", "sem_dados", "positivo"]
+    facts["last_sync"] = {"state": "ok", "observed_at_utc": "2026-12-04T17:00:00+00:00",
+                          "window": {"from": "2026-12-01T03:00:00", "to": "2026-12-05T17:00:00"}}
+    rows = snapshot()
+    assert rows[1]["state"] == "sem_operacao"
+    assert rows[3]["state"] == "incompleto" and rows[3]["coverage"] == "parcial"
+    assert rows[4]["coverage"] == "desconhecida"
+    facts["last_sync"]["state"] = "parcial"
+    assert snapshot()[1]["state"] == "incompleto"
+    facts["last_sync"]["state"] = "ok"
+    facts["revisions"] = {"pending": 1}
+    assert snapshot()[1]["state"] == "incompleto"
+
+
+def test_financial_breakdown_is_labeled_by_origin_even_when_manual_is_lowest():
+    facts = account(("2026-12-01T13:00", -5), ("2026-12-02T16:00", 2), ("2026-12-02T18:00", 1))
+    args = {"period": "0", "now": epoch("2026-12-04T12:00")}
+    data = performance_view.performance(config(0), facts, **args)
+    assert data["costs_reversed_gain"] and data["summary"]["net"] == -2
+    assert data["summary"]["gross"] == 4 and data["summary"]["costs"] == -6
+    assert data["cards"]["worst"]["origin"] == "manual"
+    assert data["decided"] == 3 and sum(row["count"] for row in data["distribution"]) == 3
+    automatic = performance_view.performance(config(0), facts, origin="automático", **args)
+    assert automatic["cards"]["worst"]["net"] == 1
+    for key in ("0", "7"):
+        one = performance_view.performance(config(0), facts, magic=key, **args)
+        assert one["cards"]["worst"] is None
+        assert one["cards"]["best"]["magic"] == int(key)
+    assert data["account_currency"] is None
+    day = calendar_view.day(facts, "2026-12-02", config=config(0), **args)
+    assert day["operations_digest"] == data["operations_digest"]
+    assert day["summary"]["n"] == 2 and day["summary"]["net"] == 3
+    filtered = calendar_view.day(facts, "2026-12-02", config=config(0), magic="7", **args)
+    assert filtered["operations_digest"] != data["operations_digest"]

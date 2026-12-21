@@ -290,7 +290,7 @@ def performance(ops, start: int | None = None, end: int | None = None, magics=No
     # daily: o resultado por dia do Calendário (data da saída no relógio do MT5) sobre o mesmo recorte.
     return {"scope": SCOPE, "summary": _metrics(closed), "ranking": ranking, "curve": curve,
             "curves_by_magic": [{"magic": magic, "points": points} for magic, points in by_curve.items()],
-            "daily": calendar(closed)["days"],
+            "daily": calendar(closed)["days"], "by_symbol": _groups(closed, "symbol", str),
             "open": [o for o in selected if o["status"] == OPEN],
             "incomplete": [{"position_id": o["position_id"], "symbol": o["symbol"], "magics": o["magics"],
                             "reasons": o["reasons"], "deals": o["deals"]} for o in incomplete],

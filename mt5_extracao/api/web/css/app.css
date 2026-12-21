@@ -163,7 +163,7 @@ tbody tr:hover { background: var(--select); }
 .performance-charts > [data-primary] { scroll-margin-top: 62px; }
 .performance-charts > [data-primary="true"] { order: -1; }
 .performance-charts > [data-primary="true"] .result-chart-frame:not(:fullscreen) .chart-box {
-  height: max(var(--result-chart-height, 300px), clamp(380px, 55dvh, 560px));
+  height: max(var(--result-chart-height, 210px), clamp(215px, 29dvh, 380px));
 }
 .result-pane-label { position: absolute; z-index: 3; top: 4px; left: 6px; display: flex; align-items: center; gap: 4px; font-size: 11px; pointer-events: none; }
 button.chart-primary, button.chart-primary[aria-pressed="true"] {
@@ -550,3 +550,38 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .selection-note + div:not(:empty) { margin-block: var(--gap); color: var(--warn); }
 .batch-review { margin-block: var(--gap); padding: var(--gap); background: var(--page); border-radius: var(--radius-sm); }
 .batch-review:empty { display: none; }
+
+/* Performance · mesma amostra para as métricas e a leitura conjunta das saídas */
+.scope-header > .result-bridge {
+  flex: 1.3 1 30rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
+  padding: 0;
+}
+.result-bridge > div { display: grid; gap: .15rem; align-content: center; padding: var(--gap); }
+.result-bridge strong { font-size: var(--fs-value); line-height: 1.25; }
+.result-bridge > div:last-child { background: var(--field); border-radius: var(--radius-sm); }
+.result-bridge > div:last-child strong { font-size: var(--fs-title); }
+.result-quality, .result-highlights, .curve-readout, .daily-info, .receipt-keys {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem 1rem;
+}
+.result-quality, .result-highlights, .daily-info, .event-cursor, .receipt-id {
+  color: var(--ink2); font-size: var(--fs-small); font-variant-numeric: tabular-nums; margin-block: var(--gap-sm);
+}
+.result-quality { padding: .4rem .65rem; background: var(--surface); border-radius: var(--radius-sm); }
+.result-quality .bad { flex-basis: 100%; }
+.result-highlights { justify-content: space-between; }
+.result-highlights strong:not(.bad), .daily-info strong, .event-cursor strong:not(.good,.bad) { color: var(--ink); }
+.event-cursor { display: flex; flex-wrap: wrap; gap: .25rem .8rem; align-items: center; }
+.event-cursor input[type="range"] { flex: 1 1 9rem; max-width: min(18rem, 100%); }
+.curve-readout { overflow-wrap: anywhere; }
+.day-inspection:not(:empty) { margin-block: var(--gap); }
+.performance-charts[hidden] { display: none; }
+.performance-charts .toolbar .toolbar, .receipt-stream + details, [aria-label="Recibos do dia"] h4 { margin: 0; }
+.receipt-id { padding: .5rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.receipt-id code { color: var(--ink); overflow-wrap: anywhere; user-select: all; }
+.receipt-keys { gap: .3rem .8rem; margin-bottom: .3rem; }
+.receipt-keys > span { min-width: 0; }
+.receipt-id [role="status"] { margin-inline-start: .75rem; }
+[aria-label="Recibos do dia"]:not(:empty) { padding-block: .7rem; }
+[aria-label="Movimentos confirmados em SIM"] > .table-wrap th { white-space: normal; }
+.day-inspection h3 { text-transform: none; letter-spacing: normal; font-size: var(--fs-body); margin: 0; }

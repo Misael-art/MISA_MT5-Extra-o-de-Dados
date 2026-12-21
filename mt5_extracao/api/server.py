@@ -642,6 +642,27 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except studies_mod.StudyError as error:
             return _study_error(error)
 
+    @app.get("/api/performance/position")
+    def performance_position(login: int, position_id: int = Query(..., gt=0, le=2**63 - 1),
+                             server: str = Query(..., min_length=1, max_length=128),
+                             digest: str = Query(..., pattern="^[0-9a-f]{64}$"),
+                             period: str = Query("", max_length=16), days: int = Query(0, ge=0, le=36500),
+                             magic: str = Query("", max_length=400),
+                             symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20)):
+        from . import performance_view
+        facts = _facts_for(ctx, login, server)
+        if "error" in facts:
+            return JSONResponse({"error": facts["error"]}, status_code=409)
+        try:
+            data = performance_view.performance(ctx.config, facts, days, magic, symbol, origin, export=True,
+                                                period=period)
+            if data["operations_digest"] != digest:
+                raise studies_mod.StudyError("recorte_alterado", "O recorte mudou. Atualize Performance.", 409)
+            details = performance_view.position_detail(ctx.db, facts, data, position_id)
+            return JSONResponse(_browser_ids(details), headers={"Cache-Control": "no-store"})
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
     @app.get("/api/performance/operations.csv")
     def performance_csv(login: int, server: str = Query(..., min_length=1, max_length=128),
                         digest: str = Query(..., pattern="^[0-9a-f]{64}$"),
