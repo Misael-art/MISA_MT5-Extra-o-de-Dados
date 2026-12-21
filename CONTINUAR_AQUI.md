@@ -9,7 +9,7 @@ o [prompt de implementação e validação](docs/repasse/PROMPT_MT5_PLUS_UX.md)
 e o [quadro de acompanhamento](docs/PLANO_DE_TRABALHO.md#mt5-plus-ux). A referência da auditoria é a prévia do PR #590,
 `29c0583b1c49`. A execução parte de `cf22addb4252` (#591), com o mesmo código da prévia. Consultar a situação dos 54 casos no painel privado e a trilha de cada incremento no [repasse](docs/continuidade.md#experiencia-plus). Preservar a base histórica e as pendências por ambiente.
 
-**Última frente UX** · UX-01 · [PR da UX-01](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-01-contexto) · `b3693a72a727`. Em sete dias, −6,00 em seis fechadas. Em dezembro, +53,00 em 15 fechadas e 14 dias com movimento, um deles zerado. Seguir para UX-02.
+**Última frente UX** · UX-02 · [PR da UX-02](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-02-escopo) · `5c0a41d3c09f`. Em 1280 × 800, a ação antes mudava 906 px na horizontal e 40 px na vertical. Agora permanece fixa. Com o filtro GBP, EURUSD M5 e M15 ficam identificadas e GBPUSD segue desmarcada. A bateria exibiu a perda do M5 e a recusa de 135 barras em M15 diante do mínimo de 250. Seguir para UX-03.
 
 ### Trabalhos em revisão
 
