@@ -2004,6 +2004,14 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return JSONResponse({"error": "Resultado individual ausente."}, status_code=404)
         return result
 
+    @app.post("/api/backtests/review")
+    async def backtest_batch_review(request: Request):
+        body = await _body(request)
+        try:
+            return await run_in_threadpool(backtest_batches.review, ctx, body)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+
     @app.post("/api/backtests/batches")
     async def backtest_batch_submit(request: Request):
         body = await _body(request)

@@ -772,6 +772,17 @@ class DatabaseManager:
                 "WHERE table_name = :t AND quality_json IS NOT NULL ORDER BY block_start"), {"t": table_name}).fetchall()
         return [(self._as_datetime(a).strftime(self._TIME_FMT), json.loads(q)) for a, q in rows]
 
+    def iter_saved_quality(self):
+        """Relatórios gravados por tabela em uma leitura, sem materializar o histórico de todos os ativos."""
+        with self.engine.connect() as conn:
+            for table, payload in conn.execution_options(stream_results=True).execute(text(
+                    "SELECT table_name, quality_json FROM _extraction_log WHERE quality_json IS NOT NULL")):
+                try:
+                    yield table, json.loads(payload)
+                except ValueError:
+                    # Um relatório legado ilegível não impede consultar as demais séries.
+                    yield table, None
+
     def completed_blocks(self, table_name):
         """Blocos (inicio, fim) já concluídos (status 'ok' ou 'empty') para a tabela."""
         with self.engine.connect() as conn:

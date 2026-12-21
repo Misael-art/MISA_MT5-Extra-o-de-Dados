@@ -535,3 +535,18 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .calendar-reference span:nth-of-type(n+2) { grid-column: 1 / -1; }
 .calendar-key { color: var(--ink2); margin-block: var(--gap); }
 .cal-day.in-range, .cal-mini.in-range { border-color: var(--accent); box-shadow: inset 0 -3px var(--accent); }
+
+/* Dados · seleção e escopo das ações */
+.inventory .toolbar h2 { margin: 0; }
+.inventory .row-actions { display: flex; gap: .25rem .8rem; min-width: 12rem; max-width: 24rem; }
+.inventory tr.marked { background: color-mix(in srgb, var(--select) 55%, var(--surface)); }
+.inventory .table-wrap { max-height: 58vh; }
+.inventory-summary, .selection-note { display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: baseline; }
+.inventory-summary { justify-content: space-between; margin: var(--gap) 0; font-size: var(--fs-small); color: var(--ink2); }
+.inventory-summary summary { cursor: pointer; color: var(--accent); }
+.selection-note { background: var(--page); border-radius: var(--radius-sm); padding: .6rem .8rem; color: var(--ink2); }
+.selection-note strong { color: var(--ink); }
+.selection-note .outside { flex-basis: 100%; color: var(--warn); overflow-wrap: anywhere; }
+.selection-note + div:not(:empty) { margin-block: var(--gap); color: var(--warn); }
+.batch-review { margin-block: var(--gap); padding: var(--gap); background: var(--page); border-radius: var(--radius-sm); }
+.batch-review:empty { display: none; }

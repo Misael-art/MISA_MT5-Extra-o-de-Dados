@@ -2157,3 +2157,30 @@ def test_parallel_preset_catalog_respects_db_and_config_without_retaining_connec
     assert reference() is None
     assert presets._catalog(config, Local()) == [3]
     assert calls == [0.01, 0.02, 0.02]
+
+
+def test_review_scope_uses_saved_quality_and_refuses_changed_inventory(env):
+    from mt5_extracao import data_quality
+    client, ctx = env()
+    body = {"robots": ["python:ema_atr"], "symbols": ["X", "Y"], "timeframes": ["M5", "M15"]}
+    response = client.post("/api/backtests/review", json=body)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    missing = [item for item in data["matrix"] if not item["coverage"]]
+    assert len(data["matrix"]) == 4 and len(missing) == 1
+    assert (missing[0]["symbol"], missing[0]["target"]) == ("Y", "M15")
+    assert data["request"]["symbols"] == ["X", "Y"]
+    first = data["matrix"][0]["coverage"]
+    assert first["rows"] == 800 and data["quality"][first["key"]] is None
+    bars = _bars(80).drop(index=5)
+    report = data_quality.check_quality(bars, bar_minutes=5, session_start="00:00", session_end="23:59")
+    ctx.db.record_block(first["key"], bars.time.min(), bars.time.max(), len(bars), "ok", "qa", quality=report)
+    row = next(r for r in client.get("/api/data/base?fresh=true").json()["rows"] if r["key"] == first["key"])
+    assert row["quality"] == {"blocks": 1, "problems": 1, "gaps": 1, "unreadable": 0}
+    assert client.post("/api/backtests/review", json={**body, "date_from": "2026-02-01",
+                                                     "date_to": "2026-01-01"}).status_code == 400
+    ctx.db.save_ohlcv_data("X", "5 minutos", _bars(801))
+    assert client.post("/api/backtests/batches", json={**body, "matrix": data["matrix"]}).status_code == 409
+    assert client.post("/api/data/battery", json={"series": [first["key"]], "robots": body["robots"],
+                                                  "coverage": [first]}).status_code == 409
+    assert client.post("/api/backtests/review", json=body).json()["matrix"][0]["coverage"]["rows"] == 801
