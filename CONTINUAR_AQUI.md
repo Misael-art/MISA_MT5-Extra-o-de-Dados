@@ -2,6 +2,17 @@
 
 ## MT5 Plus · Fila de retomada
 
+### Experiência do Plus · registro de 20/12/2026
+
+O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),
+o [prompt de implementação e validação](docs/repasse/PROMPT_MT5_PLUS_UX.md)
+e o [quadro de acompanhamento](docs/PLANO_DE_TRABALHO.md#mt5-plus-ux). A referência da auditoria é a prévia do PR #590,
+`29c0583b1c49`. Confirmar o ponto de partida atual do Plus antes de editar. Começar pela UX-01, reproduzindo o recorte
+de sete dias em Performance e Calendário. Para cada alteração, comparar os mesmos estados, validar a interação e anexar
+as evidências ao painel privado. A fila está registrada e aguarda execução. Preservar as entregas anteriores e as respectivas pendências.
+
+### Trabalhos em revisão
+
 **F9 · MP-PAR-04 · App e QA sobre #589.** [Retomada individual](docs/PLANO_DE_TRABALHO.md#retomada-individual). Conferir o histórico de Backtests após fechar o Plus durante uma estratégia ou um robô Python. Validar o mesmo identificador, a revisão congelada, a pausa explícita e a reconexão sem duplicação. Manter os aceites por ambiente e conferir CI e prévia do SHA.
 
 **F9 · MP-PAR-04 · App e QA sobre #588.** [Controles e recuperação](docs/PLANO_DE_TRABALHO.md#controles-backtests). Repetir os testes de controle e falha do proprietário do plano em ambiente privado. Conferir em janela real a pausa do H1 sem pausar o M5 e a retomada sem duplicar resultados. Verificar CI, migração aditiva e a instalação antes de usar.
