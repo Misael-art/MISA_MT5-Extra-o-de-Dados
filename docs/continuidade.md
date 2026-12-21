@@ -1,3 +1,24 @@
+<a id="experiencia-plus"></a>
+## 21/12/2026 · Experiência do MT5 Plus
+
+Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
+
+<!-- ux-registros -->
+### UX-01 · Período da conta e referências do Calendário
+
+[PR da UX-01](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-01-contexto) sobre #591 · `tarefa/mt5-plus-auditoria-ux`. Interface e serviços · F2/F4 · MP-CAL-01, MP-PERF-03. Validada em Linux.
+
+O seletor de Hoje subtraía 24 horas. O Calendário descartava o período e recriava os filtros ao entrar na tela. A simulação repetia a curva inteira antes de mostrar o dia.
+
+Performance e Calendário usam os mesmos limites do servidor e preservam conta, servidor, origem, magic e ativo na aba. A grade identifica o recorte e deixa o mês e o ano completos disponíveis. A área SIM começa pelos movimentos em UTC.
+
+Em sete dias, −6,00 em seis fechadas. Em dezembro, +53,00 em 15 fechadas e 14 dias com movimento, um deles zerado. 13 verificações de serviço e API e 31 de períodos e navegador passaram em lotes com sobreposição. A linha de base tinha 165 testes aprovados. Painel privado `implementacao/relatorio-antes-depois.html` · casos 10, 12, 54. Revisão testada `b3693a72a727`.
+
+Na conta do ensaio, escolha sete dias, navegue entre Performance e Calendário e recarregue a aba. Confira os dias, o filtro manual, o CSV integral e os dois negócios do dia em SIM. QA de plataforma deve conferir fuso e sessão com o terminal nativo e repetir em Windows físico. O ensaio local não comprova a sessão do instrumento.
+
+Arquivos da implementação em `mt5_extracao/api/calendar_view.py` · `mt5_extracao/api/operate_view.py` · `mt5_extracao/api/performance_view.py` · `mt5_extracao/api/server.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/app.js` · `mt5_extracao/api/web/js/views/calendar.js` · `mt5_extracao/api/web/js/views/performance.js` · `mt5_extracao/api/web/js/views/simulation.js` · `tests/test_mt5_plus_facts_browser.py` · `tests/test_mt5_plus_palette_browser.py` · `tests/test_mt5_plus_periods.py`.
+
+
 ## 15/12/2026 · Da reserva à conciliação de um Expert em SIM
 
 Base #576. A avaliação de um roteiro vale para a revisão observada. O pedido de início com reserva usa uma única

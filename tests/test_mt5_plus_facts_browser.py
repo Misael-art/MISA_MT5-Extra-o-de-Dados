@@ -681,3 +681,77 @@ def test_platform_identity_in_settings_follows_socket_without_clearing_form(chro
     assert not page.js("document.body.innerText.includes('QA_NOVA')")
     assert page.js("document.querySelector('main form input').value") == "Rascunho"
     assert not page.errors
+
+
+def test_history_period_returns_with_exact_account_filters_and_rejects_late_response(chrome_plus, monkeypatch):
+    import datetime as dt
+    import threading
+    from types import SimpleNamespace
+
+    from mt5_extracao.api import calendar_view, performance_view
+
+    page, ctx = chrome_plus
+    login = 2**53 + 113
+    now = int(dt.datetime(2026, 12, 20, 12, tzinfo=dt.timezone.utc).timestamp())
+    monkeypatch.setattr(performance_view, "time", SimpleNamespace(time=lambda: now))
+    pairs = []
+    for i, (days, magic, net) in enumerate([(1, 0, -6), (2, 7, 4), (12, 0, 59)]):
+        pairs.extend({**row, "ticket": 2*i + j + 1, "position_id": i+1, "magic": magic,
+                      "time": now-days*86400 + j*60} for j, row in enumerate(_qa_pair(profit=net+2)))
+    for server in ("QA|A", "QA|B"):
+        account_facts.ingest(ctx.db.engine, login, server, pairs, source="QA")
+
+    def choose(name, value):
+        assert page.js(f"""(() => {{
+            const box = document.querySelector('select[aria-label="{name}"]');
+            if (!box) return false;
+            box.value = "{value}";
+            box.dispatchEvent(new Event("change"));
+            return box.value === "{value}";
+        }})()""")
+
+    def result(amount):
+        wait_for(amount, lambda: page.js(
+            f"""document.querySelector(".scope-result strong")?.innerText === "{amount}" """))
+
+    select_account(page, "performance", login)
+    choose("Origem", "manual")
+    result("+53,00")
+    choose("Período global", "7")
+    result("-6,00")
+    page.route("calendario")
+    page.text("mês inteiro")
+    result("-6,00")
+    assert "+53,00" in page.js('document.querySelector(".calendar-reference").innerText')
+    page.call("Page.reload", ignoreCache=True)
+    result("-6,00")
+    assert json.loads(page.js("""document.querySelector('select[aria-label="Conta"]').value""")) == [str(login), "QA|A"]
+    assert page.js("""document.querySelector('select[aria-label="Origem"]').value""") == "manual"
+    page.click("Ver dias completos")
+    page.text("Voltar ao recorte")
+    page.click("Voltar ao recorte")
+    page.text("Ver dias completos")
+
+    called, release, done = threading.Event(), threading.Event(), threading.Event()
+    original = calendar_view.calendar
+
+    def delayed(*args, **kwargs):
+        if kwargs.get("period") == "30":
+            called.set()
+            assert release.wait(10)
+            done.set()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(calendar_view, "calendar", delayed)
+    try:
+        choose("Período global", "30")
+        assert called.wait(5)
+        choose("Período global", "today")
+        page.text("Sem amostra elegível")
+    finally:
+        release.set()
+    assert done.wait(5)
+    page.route("performance")
+    page.text("Sem amostra elegível")
+    choose("Período global", "7")
+    result("-6,00")

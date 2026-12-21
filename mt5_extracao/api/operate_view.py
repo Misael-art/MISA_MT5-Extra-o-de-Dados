@@ -16,6 +16,8 @@ def server_day_start(config, now=None):
         offset = float(raw) if raw else None
     except ValueError:
         offset = None
+    if offset is not None and not -14 <= offset <= 14:
+        offset = None
     server_now = (time.time() if now is None else now) + (offset or 0.0) * 3600
     return int(server_now // 86400 * 86400), offset
 

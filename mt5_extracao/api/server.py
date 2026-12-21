@@ -626,7 +626,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     @app.get("/api/performance")
     def performance(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
-                    days: int = Query(0, ge=0, le=36500), magic: str = Query("", max_length=400),
+                    period: str = Query("", max_length=16), days: int = Query(0, ge=0, le=36500),
+                    magic: str = Query("", max_length=400),
                     symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20),
                     chart_points: Optional[int] = Query(None, ge=64, le=10000)):
         facts = _facts_for(ctx, login, server)
@@ -634,7 +635,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return facts
         from . import performance_view
         try:
-            data = performance_view.performance(ctx.config, facts, days, magic, symbol, origin)
+            data = performance_view.performance(ctx.config, facts, days, magic, symbol, origin, period=period)
             if chart_points is not None:
                 data = performance_view.chart_view(data, chart_points)
             return JSONResponse(_browser_ids(data))
@@ -644,14 +645,16 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/performance/operations.csv")
     def performance_csv(login: int, server: str = Query(..., min_length=1, max_length=128),
                         digest: str = Query(..., pattern="^[0-9a-f]{64}$"),
-                        days: int = Query(0, ge=0, le=36500), magic: str = Query("", max_length=400),
+                        period: str = Query("", max_length=16), days: int = Query(0, ge=0, le=36500),
+                        magic: str = Query("", max_length=400),
                         symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20)):
         from . import performance_view
         facts = _facts_for(ctx, login, server)
         if "error" in facts:
             return JSONResponse({"error": facts["error"]}, status_code=409)
         try:
-            data = performance_view.performance(ctx.config, facts, days, magic, symbol, origin, export=True)
+            data = performance_view.performance(ctx.config, facts, days, magic, symbol, origin, export=True,
+                                                period=period)
         except studies_mod.StudyError as error:
             return _study_error(error)
         if data["operations_digest"] != digest:
@@ -671,6 +674,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     @app.get("/api/calendar")
     def calendar(login: Optional[int] = None, server: Optional[str] = Query(None, max_length=128),
+                 period: str = Query("", max_length=16),
                  magic: str = Query("", max_length=400), symbol: str = Query("", max_length=800),
                  origin: str = Query("", max_length=20), grouping: str = Query("saída", max_length=20)):
         facts = _facts_for(ctx, login, server)
@@ -678,12 +682,15 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return facts
         from . import calendar_view
         try:
-            return _browser_ids(calendar_view.calendar(facts, magic, symbol, origin, grouping))
+            return _browser_ids(calendar_view.calendar(facts, magic, symbol, origin, grouping,
+                                                       config=ctx.config, period=period))
         except studies_mod.StudyError as error:
             return _study_error(error)
 
     @app.get("/api/calendar/day")
     def calendar_day(date: str = Query(..., max_length=10), login: Optional[int] = None,
+                     period: str = Query("", max_length=16), reference: bool = False,
+                     revision: str = Query("", max_length=64),
                      server: Optional[str] = Query(None, max_length=128), magic: str = Query("", max_length=400),
                      symbol: str = Query("", max_length=800), origin: str = Query("", max_length=20),
                      grouping: str = Query("saída", max_length=20)):
@@ -692,7 +699,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return facts
         from . import calendar_view
         try:
-            return _browser_ids(calendar_view.day(facts, date, magic, symbol, origin, grouping))
+            return _browser_ids(calendar_view.day(facts, date, magic, symbol, origin, grouping, config=ctx.config,
+                                                  period=period, revision=revision, reference=reference))
         except studies_mod.StudyError as error:
             return _study_error(error)
 

@@ -30,11 +30,14 @@ export const NAV = [
   { id: "configuracoes", label: "Configurações", icon: "⚑", view: settings },
 ];
 
-const PERIODS = [["1", "Hoje"], ["7", "7 dias"], ["30", "30 dias"], ["365", "Ano"], ["0", "Tudo"]];
+const PERIODS = [["today", "Hoje"], ["7", "Últimos 7 dias"], ["30", "Últimos 30 dias"], ["24h", "Últimas 24 horas"],
+  ["year", "Ano até hoje"], ["365", "Últimos 365 dias"], ["0", "Todo o histórico"]];
+const previousPeriod = localStorage.getItem("mt5p.period");
+const initialPeriod = previousPeriod === "1" ? "today" : PERIODS.some(([v]) => v === previousPeriod) ? previousPeriod : "0";
 
 // Estado compartilhado da janela (contexto global: instância, período).
 export const store = {
-  terminal: null, period: localStorage.getItem("mt5p.period") || "0", tokens: null, listeners: new Set(),
+  terminal: null, period: initialPeriod, tokens: null, listeners: new Set(),
   set(patch) { Object.assign(this, patch); const keys = Object.keys(patch); for (const fn of this.listeners) fn(this, keys); },
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
 };
@@ -142,7 +145,7 @@ function renderTopbar() {
       h("strong", {}, "Instância principal"), stateText, modeBadge),
     account ? h("span", { class: "chip", title: "Conta lida do terminal" },
       h("strong", {}, `${account.login_text ?? account.login}`), `${account.server || ""} · ${account.currency || ""} · ${account.margin_mode || ""}`) : null,
-    h("label", { class: "chip" }, "Período", period),
+    h("label", { class: "chip history-period", title: "Período de Performance › Conta e Calendário. SIM usa o diário inteiro." }, "Histórico", period),
     h("button", { id: "open-commands", class: "chip", "aria-haspopup": "dialog",
       "aria-keyshortcuts": "Control+K", onclick: openCommands }, "Paleta de comandos", h("kbd", {}, "Ctrl+K")),
     h("span", { class: "spacer" }),

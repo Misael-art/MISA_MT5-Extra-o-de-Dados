@@ -40,29 +40,63 @@ def _texts(raw: str) -> set:
     return {v.strip() for v in raw.split(",") if v.strip()}
 
 
-def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str = "", origin: str = "",
-                now=None, *, export=False) -> dict:
-    from mt5_extracao.collector import projection
+PERIODS = {"today": "Hoje", "24h": "Últimas 24 horas", "7": "Últimos 7 dias", "30": "Últimos 30 dias",
+           "year": "Ano até hoje", "365": "Últimos 365 dias", "0": "Todo o histórico"}
+
+
+def observation_window(config, deals, *, period="", days=0, now=None):
+    """Limites inclusivos no mesmo relógio dos deals. A base completa preserva inclusive datas futuras de replay."""
     from .operate_view import server_day_start
+    if period and (period not in PERIODS or days):
+        raise StudyError("parametro_invalido", "Escolha um período válido ou uma quantidade de dias.", 400)
+    instant = time.time() if now is None else now
+    midnight, offset = server_day_start(config, instant)
+    current = int(instant + (offset or 0) * 3600)
+    key = period or ("24h" if days == 1 else str(days))
+    if key == "today":
+        start = midnight
+    elif key == "year":
+        day = dt.datetime.fromtimestamp(midnight, dt.timezone.utc)
+        start = int(day.replace(month=1, day=1).timestamp())
+    elif key == "0":
+        start = None
+    else:
+        start = current - (1 if key == "24h" else int(key)) * 86400
+    observed = [row["time"] for row in deals if row.get("time") is not None]
+    return {"period": key, "label": PERIODS.get(key, f"Últimos {days} dias"), "offset": offset,
+            "today": midnight, "start": start, "end": current if start is not None else None,
+            "first": min(observed, default=None), "last": max(observed, default=None)}
+
+
+def revision(account, window, magics, symbols, origin, operations):
+    """Vincula os filtros e todas as linhas antes da redução visual. O relógio móvel sozinho não invalida o CSV."""
+    digest = hashlib.sha256(json.dumps([account, window["period"], window["offset"], sorted(magics or ()),
+                                       sorted(symbols or ()), origin], sort_keys=True).encode())
+    for row in operations:
+        digest.update(json.dumps(row, sort_keys=True, separators=(",", ":")).encode())
+    return digest.hexdigest()
+
+
+def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str = "", origin: str = "",
+                now=None, *, export=False, period="") -> dict:
+    from mt5_extracao.collector import projection
     ops = projection.operations(facts["deals"])
-    start = int(time.time() if now is None else now) - days * 86400 if days else None
+    window = observation_window(config, facts["deals"], period=period, days=days, now=now)
     magics, symbols = _ints(magic) or None, _texts(symbol) or None
     try:
-        data = projection.performance(ops, start=start, magics=magics, symbols=symbols, origin=origin or None)
+        data = projection.performance(ops, start=window["start"], end=window["end"], magics=magics,
+                                      symbols=symbols, origin=origin or None)
     except ValueError as error:
         raise StudyError("parametro_invalido", str(error), 400)
-    day_start, offset = server_day_start(config, now)
-    today = projection.server_date(day_start)
+    data["window"] = window
+    if not data["summary"]["n"]:
+        data["summary"].update(drawdown_current_money=None, drawdown_trade_money=None)
+    today = projection.server_date(window["today"])
     day = next((d for d in data["daily"] if d["date"] == today), None)
     _label_magics(facts, data, "ranking", "magic")
     ranking = data["ranking"]
     data["operations_total"] = len(data["operations"])
-    # O corte inclui a conta e as linhas anteriores à redução visual, inclusive pendências.
-    digest = hashlib.sha256(json.dumps([facts["account"], days, sorted(magics or ()),
-                                       sorted(symbols or ()), origin], sort_keys=True).encode())
-    for row in data["operations"]:
-        digest.update(json.dumps(row, sort_keys=True, separators=(",", ":")).encode())
-    data["operations_digest"] = digest.hexdigest()
+    data["operations_digest"] = revision(facts["account"], window, magics, symbols, origin, data["operations"])
     if not export:
         data["operations"] = data["operations"][:MAX_OPERATIONS]
     data.update({
@@ -72,10 +106,10 @@ def performance(config, facts: dict, days: int = 0, magic: str = "", symbol: str
                     "origin": origin or None},
         "magics": sorted({m for o in ops for m in o["magics"]}), "symbols": sorted({o["symbol"] for o in ops if o["symbol"]}),
         "cards": {"best": ranking[0] if ranking else None, "worst": ranking[-1] if len(ranking) > 1 else None,
-                  "open": len(data["open"]), "today": {"date": today, "net": day["net"] if day else 0.0,
+                  "open": len(data["open"]), "today": {"date": today, "net": day["net"] if day else None,
                                                        "n": day["n"] if day else 0},
                   "drawdown_current_money": data["summary"].get("drawdown_current_money", 0.0),
-                  "broker_utc_offset": offset}})
+                  "broker_utc_offset": window["offset"]}})
     if facts.get("last_sync") is not None:
         data["last_sync"] = facts["last_sync"]
     if facts.get("revisions") is not None:
