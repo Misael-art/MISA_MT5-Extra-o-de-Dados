@@ -1713,6 +1713,13 @@ Quatro percursos do Laboratório entram no aceite, com casos de ponta a ponta:
 
 ### 18.2 Registro de implementação
 
+#### Experiência do Plus · revisão da auditoria de 20/12/2026
+
+Os recortes abaixo têm [histórico e evidência por revisão](../continuidade.md#experiencia-plus). A paridade de produto conserva os próprios gates.
+
+- **UX-01** · [PR da UX-01](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-01-contexto) · Interface e serviços · F2/F4 · MP-CAL-01, MP-PERF-03. O serviço interpreta Hoje e Ano até hoje no relógio do servidor e identifica a ausência do fuso. As demais janelas são móveis. A seleção usa a saída das fechadas ou a entrada das abertas. O agrupamento redistribui a seleção. A referência integral conserva o histórico. O recibo de revisão protege o detalhe e o CSV. QA de plataforma deve conferir fuso e sessão com o terminal nativo e repetir em Windows físico. O ensaio local não comprova a sessão do instrumento.
+<!-- ux-contratos -->
+
 #### 18.2.1 Primeira entrega utilizável (07/12/2026), somente leitura
 
 Avanço de F0–F5 sem gate do proprietário, em leitura. Nada envia, altera ou cancela ordens; robôs não são

@@ -8,7 +8,7 @@ A retirada permanece condicionada a D9.
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · experiência e interpretação dos resultados · 20/12/2026
 
-**Planejado para o agente designado pelo proprietário.** A avaliação da prévia `29c0583b1c49` cobriu 11 áreas e 54 estados.
+**Fila em revisão.** A avaliação da prévia `29c0583b1c49` cobriu 11 áreas e 54 estados.
 A primeira entrega é a correção do recorte entre Performance e Calendário. A auditoria encontrou totais coerentes
 em janelas diferentes, com o mesmo período selecionado na barra. Os valores abaixo pertencem ao ensaio sintético.
 
@@ -19,7 +19,7 @@ Manter a [situação de cada entrega](PLANO_DE_TRABALHO.md#mt5-plus-ux) e respei
 
 | Ordem e frente | Responsável e referência | Resultado a demonstrar | Capturas |
 |---|---|---|---|
-| [UX-01 · Contexto](repasse/PROMPT_MT5_PLUS_UX.md#ux-01) | Interface e serviços · F2/F4 · MP-CAL-01, MP-PERF-03 | Unificar o recorte e identificar exceções, relógio e sessão. Mostrar −6 em 6 saídas nos 7 dias e +53 em 15 no mês, inclusive ao voltar. | 10, 12, 54 |
+| [UX-01 · Contexto](repasse/PROMPT_MT5_PLUS_UX.md#ux-01) | Interface e serviços · F2/F4 · MP-CAL-01, MP-PERF-03 | Unificar o recorte e identificar exceções, relógio e sessão. Mostrar −6 em 6 saídas nos 7 dias e +53 em 15 no mês, inclusive ao voltar. | 10, 12, 54 · [PR da UX-01](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-01-contexto) · Validada em Linux |
 | [UX-02 · Escopo das ações](repasse/PROMPT_MT5_PLUS_UX.md#ux-02) | Dados e Backtests · F9 · MP-PAR-01, MP-PAR-04 | Revisar séries visíveis e ocultas antes do lote. Só processar as chaves confirmadas. Invalidar a revisão se a seleção mudar. | 15, 16, 17 |
 | [UX-03 · Significado dos números](repasse/PROMPT_MT5_PLUS_UX.md#ux-03) | Performance e Calendário · F4 · MP-PERF-02, MP-PERF-09 | Distinguir atividade manual, robôs, negócios, operações e dias. Conciliar bruto, custos e líquido. Diferenciar ausência, zero e revisão pendente. | 05, 07, 08, 11, 51 |
 | [UX-04 · Legibilidade](repasse/PROMPT_MT5_PLUS_UX.md#ux-04) | Design e interface · F2/F4 · MP-CAL-02, §11.13 | Ampliar tipografia e gráficos de fato. Medir contraste nos dois temas e abrir o detalhe com título e Fechar visíveis. | 03, 13, 14, 40 |

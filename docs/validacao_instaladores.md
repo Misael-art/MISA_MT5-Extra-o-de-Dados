@@ -1,5 +1,11 @@
 # Validação dos instaladores com o MT5 real (T0.3 e T2.6)
 
+### MT5 Plus · experiência do cliente no Windows físico
+
+- [ ] Repetir a seleção da prévia e os percursos da [auditoria de experiência](PLANO_DE_TRABALHO.md#mt5-plus-ux) com navegador em português, zoom e escala do sistema. Conferir teclado, foco e leitor de tela. Usar perfil e configuração de ensaio. Separar os resultados de CI das provas físicas.
+- [ ] **UX-01** · Na conta do ensaio, escolha sete dias, navegue entre Performance e Calendário e recarregue a aba. Confira os dias, o filtro manual, o CSV integral e os dois negócios do dia em SIM.
+<!-- ux-windows -->
+
 Pendência Dashboard DASH-01 (31/10/2026): conferir `run.bat --cli dashboard`,
 abertura pelo navegador padrão e Edge/Chrome/Firefox configurados, caminho com
 espaços/Unicode, porta ocupada e Ctrl+C no Windows físico. Servidor/opener têm

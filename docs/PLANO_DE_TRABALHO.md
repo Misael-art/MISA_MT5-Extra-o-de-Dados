@@ -4,12 +4,12 @@
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026
 
 A [ordem, responsáveis e critérios](ROADMAP.md#mt5-plus-ux) e o [prompt com os 54 casos](repasse/PROMPT_MT5_PLUS_UX.md)
-partem de `29c0583b1c49`. Registro de planejamento. A execução fica a cargo do agente que o proprietário designar.
+partem de `29c0583b1c49`. Execução na pilha de revisão de #591. A avaliação local usa SQLite sintético e navegador real Linux.
 Nenhum aceite de produto decorre desta anotação. O primeiro teste reproduz a troca entre Performance e Calendário com “7 dias”.
 
 | Frente | Situação | Evidência da execução | Pendência para aceitar |
 |---|---|---|---|
-| [UX-01 · Contexto](repasse/PROMPT_MT5_PLUS_UX.md#ux-01) | Planejada | — | Verificar 10, 12, 54 e regressões relacionadas |
+| [UX-01 · Contexto](repasse/PROMPT_MT5_PLUS_UX.md#ux-01) | Validada em Linux | [PR da UX-01](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-01-contexto) · `b3693a72a727` · 10, 12, 54. Em sete dias, −6,00 em seis fechadas. Em dezembro, +53,00 em 15 fechadas e 14 dias com movimento, um deles zerado. 13 verificações de serviço e API e 31 de períodos e navegador passaram em lotes com sobreposição. A linha de base tinha 165 testes aprovados. | QA de plataforma deve conferir fuso e sessão com o terminal nativo e repetir em Windows físico. O ensaio local não comprova a sessão do instrumento. |
 | [UX-02 · Escopo das ações](repasse/PROMPT_MT5_PLUS_UX.md#ux-02) | Planejada | — | Verificar 15, 16, 17 e regressões relacionadas |
 | [UX-03 · Significado dos números](repasse/PROMPT_MT5_PLUS_UX.md#ux-03) | Planejada | — | Verificar 05, 07, 08, 11, 51 e regressões relacionadas |
 | [UX-04 · Legibilidade](repasse/PROMPT_MT5_PLUS_UX.md#ux-04) | Planejada | — | Verificar 03, 13, 14, 40 e regressões relacionadas |

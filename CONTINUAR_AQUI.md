@@ -7,9 +7,9 @@
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),
 o [prompt de implementação e validação](docs/repasse/PROMPT_MT5_PLUS_UX.md)
 e o [quadro de acompanhamento](docs/PLANO_DE_TRABALHO.md#mt5-plus-ux). A referência da auditoria é a prévia do PR #590,
-`29c0583b1c49`. Confirmar o ponto de partida atual do Plus antes de editar. Começar pela UX-01, reproduzindo o recorte
-de sete dias em Performance e Calendário. Para cada alteração, comparar os mesmos estados, validar a interação e anexar
-as evidências ao painel privado. A fila está registrada e aguarda execução. Preservar as entregas anteriores e as respectivas pendências.
+`29c0583b1c49`. A execução parte de `cf22addb4252` (#591), com o mesmo código da prévia. Consultar a situação dos 54 casos no painel privado e a trilha de cada incremento no [repasse](docs/continuidade.md#experiencia-plus). Preservar a base histórica e as pendências por ambiente.
+
+**Última frente UX** · UX-01 · [PR da UX-01](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-01-contexto) · `b3693a72a727`. Em sete dias, −6,00 em seis fechadas. Em dezembro, +53,00 em 15 fechadas e 14 dias com movimento, um deles zerado. Seguir para UX-02.
 
 ### Trabalhos em revisão
 
