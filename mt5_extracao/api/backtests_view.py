@@ -173,9 +173,9 @@ class BacktestBatches:
         self._lock = threading.Lock()
         self._jobs: dict = {}
 
-    def submit(self, ctx, body, *, recovery_id=None, controls=None) -> dict:
+    @staticmethod
+    def _selection(ctx, body):
         from mt5_extracao.robots import catalog
-        from mt5_extracao.robots.budget import Budget
         body = body if isinstance(body, dict) else {}
         db = ctx.db
         if db is None:
@@ -202,6 +202,40 @@ class BacktestBatches:
         request = {"robots": [r.key for r in robots], "symbols": symbols, "timeframes": [t.name for t in tfs],
                    "date_from": body.get("date_from") or None, "date_to": body.get("date_to") or None,
                    "resume": bool(body.get("resume"))}
+        if start and end and start > end:
+            raise StudyError("periodo_invalido", "O fim do lote deve ser igual ou posterior ao início.", 400)
+        return robots, symbols, tfs, start, end, request
+
+    @staticmethod
+    def _matrix(db, robots, symbols, tfs):
+        from .base_view import coverage
+        inventory = {(item["symbol"], item["timeframe"]): item for item in db.data_inventory()}
+        matrix = []
+        for robot in robots:
+            for symbol in symbols:
+                for tf in tfs:
+                    source = _tf(robot.backtest_source_timeframe) if robot.backtest_source_timeframe else tf
+                    row = inventory.get((symbol, source.label))
+                    matrix.append({"robot": robot.key, "name": robot.name, "symbol": symbol, "target": tf.name,
+                                   "source": source.name, "coverage": coverage(row) if row else None})
+        return _jsonable(matrix)
+
+    def review(self, ctx, body):
+        """Mesmo conjunto da execução, antes de criar o orçamento, o checkpoint ou a tarefa."""
+        from .base_view import quality_summary
+        robots, symbols, tfs, start, end, request = self._selection(ctx, body)
+        matrix = self._matrix(ctx.db, robots, symbols, tfs)
+        quality = quality_summary(ctx.db)
+        return {"request": request, "matrix": matrix, "time_basis": getattr(ctx.db, "time_basis", "broker"),
+                "quality": {r["coverage"]["key"]: quality.get(r["coverage"]["key"]) for r in matrix if r["coverage"]}}
+
+    def submit(self, ctx, body, *, recovery_id=None, controls=None) -> dict:
+        from mt5_extracao.robots.budget import Budget
+        robots, symbols, tfs, start, end, request = self._selection(ctx, body)
+        db = ctx.db
+        total = len(robots) * len(symbols) * len(tfs)
+        if "matrix" in body and body["matrix"] != self._matrix(db, robots, symbols, tfs):
+            raise StudyError("cobertura_alterada", "A base ou o robô mudou. Revise o lote novamente.", 409)
         with self._lock:
             if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
                 raise StudyError("lote_em_andamento", "Já há um lote de backtests em andamento; aguarde ou cancele-o.", 409)

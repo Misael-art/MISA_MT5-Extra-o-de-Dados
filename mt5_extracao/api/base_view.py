@@ -48,12 +48,41 @@ def prefs(db) -> dict:
     return {"favorites": [str(s) for s in favorites if isinstance(s, str)], "benchmarks": {}, "source": "arquivo"}
 
 
+def quality_summary(db) -> dict:
+    """Agrega os mesmos relatórios da CLI. Ausência de análise não equivale a zero ocorrências."""
+    from mt5_extracao import data_quality
+    result = {}
+    for key, report in db.iter_saved_quality():
+        counts = result.setdefault(key, {"blocks": 0, "problems": 0, "gaps": None, "unreadable": 0})
+        if not isinstance(report, dict) or not report:
+            counts["unreadable"] += 1
+            continue
+        try:
+            problems = data_quality.has_problems(report)
+            gaps = report.get("gaps", {}).get("count")
+        except (AttributeError, TypeError):
+            counts["unreadable"] += 1
+            continue
+        counts["blocks"] += 1
+        counts["problems"] += int(problems)
+        if isinstance(gaps, int):
+            counts["gaps"] = (counts["gaps"] or 0) + gaps
+    return result
+
+
+def coverage(item):
+    """Identidade e limites da série lida. Uma alteração de extremos ou contagem exige nova revisão."""
+    return {"key": item["table"], "symbol": item["symbol"], "timeframe": item["timeframe"],
+            "rows": int(item["rows"] or 0), "start": item.get("start"), "end": item.get("end")}
+
+
 def extras(db) -> dict:
     """As colunas que pedem leitura da base: volume médio diário e o resultado dos robôs por série."""
-    from mt5_extracao import asset_table
+    from mt5_extracao import asset_table, resample
     from mt5_extracao.robots import store
     inventory = db.data_inventory()
-    return {"inventory": inventory, "volumes": asset_table.volumes(db, inventory),
+    return {"inventory": inventory, "quality": quality_summary(db), "built": resample.origins(db),
+            "volumes": asset_table.volumes(db, inventory),
             "cells": asset_table.profit_cells(store.load_runs(db))}
 
 
@@ -72,9 +101,10 @@ def rows(db, extra: dict, sort: Optional[str] = None, reverse: bool = False, sel
     out = []
     for row in frame.itertuples():
         item = by_table[row.key]
-        out.append({"key": row.key, "symbol": row.symbol, "timeframe": item["timeframe"],
-                    "timeframe_name": names.get(item["timeframe"]), "rows": int(item["rows"] or 0),
-                    "start": item.get("start"), "end": item.get("end"), "favorite": bool(row.favorite),
+        name = names.get(item["timeframe"])
+        out.append({**coverage(item), "timeframe_name": name, "quality": extra["quality"].get(row.key),
+                    "built_from": extra["built"].get((item["symbol"], name)),
+                    "favorite": bool(row.favorite),
                     "volume": row.volume, "profit": row.profit, "fresh": row.fresh, "benchmark": row.benchmark,
                     "details": row.details, "selected": bool(row.selected), "texts": list(asset_table.display(row))})
     symbols = {item["symbol"] for item in inventory}
@@ -128,6 +158,8 @@ class Batteries:
         if missing:
             raise StudyError("serie_ausente", f"Série(s) fora da base: {', '.join(missing[:5])}.", 404)
         series = [inventory[k] for k in dict.fromkeys(keys)]
+        if "coverage" in body and body["coverage"] != _jsonable([coverage(item) for item in series]):
+            raise StudyError("cobertura_alterada", "A base mudou. Atualize a lista e revise as séries novamente.", 409)
         items = catalog.load_catalog(ctx.config, db)
         try:
             robots = [catalog.get_robot(items, str(key)) for key in dict.fromkeys(body.get("robots") or [])]

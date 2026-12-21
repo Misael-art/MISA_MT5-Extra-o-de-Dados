@@ -185,7 +185,7 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     client, _ = make_client()
     routes = client.app.app.routes
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
-    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/monitor", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier",
+    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{job_id}", "/api/backtests/monitor", "/api/backtests/review", "/api/backtests/strategy", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier",
                       "/api/equity/collector", "/api/equity/collector/stop", "/api/equity/samples", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
                       "/api/facts/magics", "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/instances/registry", "/api/laboratory/ultra-audit", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",

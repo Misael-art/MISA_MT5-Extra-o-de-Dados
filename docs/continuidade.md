@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-02 · Seleção visível, revisão e confirmação de lotes
+
+[PR da UX-02](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-02-escopo) sobre #592 · `tarefa/mt5-plus-ux-01-contexto`. Dados e Backtests · F9 · MP-PAR-01, MP-PAR-04. Validada em Linux.
+
+O formulário de Dados guardava a seleção anterior. O filtro ocultava as linhas sem nomear o conjunto e a ação mudava de posição. Em Backtests a contagem incluía combinações sem série.
+
+O inventário local vem antes da coleta. A seleção informa ativos, séries, barras, atualidade e relatórios disponíveis. A confirmação fica separada da revisão. Mudanças de seleção ou uma nova lista invalidam a revisão, inclusive com resposta atrasada.
+
+Em 1280 × 800, a ação antes mudava 906 px na horizontal e 40 px na vertical. Agora permanece fixa. Com o filtro GBP, EURUSD M5 e M15 ficam identificadas e GBPUSD segue desmarcada. A bateria exibiu a perda do M5 e a recusa de 135 barras em M15 diante do mínimo de 250. 111 testes passaram na primeira rodada. O contrato de rotas foi atualizado e passou junto dos dois novos testes de revisão. A coleta com terminal falso também passou. Painel privado `implementacao/relatorio-antes-depois.html` · casos 15, 16, 17. Revisão testada `5c0a41d3c09f`.
+
+Filtre EUR, marque as visíveis, troque para GBP e confira as duas séries fora do filtro. Altere a seleção com revisão aberta. Repita com as datas do lote em Backtests e confira a origem de GBPUSD M15. QA de plataforma deve repetir o percurso com terminal nativo e Windows físico. Em UX-11, conferir aquecimento e qualidade de séries sem relatório.
+
+Arquivos da implementação em `mt5_extracao/api/backtests_view.py` · `mt5_extracao/api/base_view.py` · `mt5_extracao/api/server.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/series.js` · `mt5_extracao/api/web/js/views/backtests.js` · `mt5_extracao/api/web/js/views/data.js` · `mt5_extracao/database_manager.py` · `tests/test_mt5_plus_api.py` · `tests/test_mt5_plus_data_browser.py` · `tests/test_mt5_plus_studies.py`.
+
 ### UX-01 · Período da conta e referências do Calendário
 
-[PR da UX-01](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-01-contexto) sobre #591 · `tarefa/mt5-plus-auditoria-ux`. Interface e serviços · F2/F4 · MP-CAL-01, MP-PERF-03. Validada em Linux.
+[#592](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/592) sobre #591 · `tarefa/mt5-plus-auditoria-ux`. Interface e serviços · F2/F4 · MP-CAL-01, MP-PERF-03. Validada em Linux.
 
 O seletor de Hoje subtraía 24 horas. O Calendário descartava o período e recriava os filtros ao entrar na tela. A simulação repetia a curva inteira antes de mostrar o dia.
 

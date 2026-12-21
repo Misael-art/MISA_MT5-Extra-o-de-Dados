@@ -177,3 +177,64 @@ def test_browser_shutdown_reports_only_the_request_after_confirmation(owner_wind
     assert page.js("""[...document.querySelectorAll("button")].some(b =>
         b.innerText === "Encerrar o MT5 Plus" && b.disabled)""")
     assert not page.js("document.body.innerText.includes('MT5 Plus encerrado')")
+
+
+def test_hidden_series_are_named_and_changing_selection_revokes_confirmation(chrome_plus):
+    page, ctx = chrome_plus
+    for symbol, tf in (("EURUSD", 5), ("EURUSD", 15), ("GBPUSD", 5)):
+        ctx.db.save_ohlcv_data(symbol, f"{tf} minutos", _bars(400, f"{tf}min"))
+    page.route("dados")
+    page.text("GBPUSD M5")
+
+    def filter_by(value):
+        page.js("""(() => {
+          const field = document.querySelector('[aria-label="Filtrar ativo"]');
+          field.value = %s; field.dispatchEvent(new Event('input'));
+        })()""" % json.dumps(value))
+
+    def anchor():
+        return page.js("""[...document.querySelectorAll('button')].find(e=>e.innerText === 'Revisar lote')
+                        .getBoundingClientRect().toJSON()""")
+
+    original = anchor()
+    filter_by("EUR")
+    page.click("Marcar visíveis")
+    assert anchor() == original
+    filter_by("GBP")
+    page.text("2 séries selecionadas fora do filtro")
+    assert anchor() == original
+    assert page.js("""[...document.querySelectorAll('.inventory tbody input:checked')].length""") == 0
+    page.click("Ver seleção")
+    page.text("Série selecionada")
+    assert sorted(page.js("""[...document.querySelectorAll(".inventory table:first-child")][0]
+        ? [...document.querySelector(".inventory table").tBodies[0].rows].map(r=>r.cells[0].innerText)
+        : []""")) == ["EURUSD M15", "EURUSD M5"]
+    page.click("Revisar lote")
+    page.text("Revisão do lote")
+    page.click("Marcar visíveis")
+    page.text("Revise o lote novamente")
+    assert not page.js("""document.querySelector('section[aria-label="Bateria de backtests"]') !== null""")
+    page.click("Desmarcar visíveis")
+    page.text("2 séries selecionadas fora do filtro")
+    # Resposta tardia da abertura não pode restaurar a confirmação invalidada.
+    page.js("""(() => {
+      const send = window.fetch;
+      window.fetch = async (...args) => {
+        if (!String(args[0]).includes('/api/backtests/options')) return send(...args);
+        window.fetch = send;
+        const reply = await send(...args);
+        return new Promise(resolve => { window.supplyOptions = () => resolve(reply); });
+      };
+    })()""")
+    page.click("Revisar lote")
+    wait_for("catálogo retido", lambda: page.js("typeof window.supplyOptions === 'function'"))
+    page.click("Limpar tudo")
+    page.call("Runtime.evaluate", expression="""(async () => {
+        window.supplyOptions(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    })()""", awaitPromise=True)
+    page.text("0 ativos · 0 séries")
+    assert not page.js("""document.body.innerText.includes("Confirmar execução")""")
+    page.click("Preparar coleta")
+    assert page.js("""document.querySelector('[aria-label="Símbolo para extração"]').value""") == "GBPUSD"
+    assert page.js("""document.querySelector('[aria-label="Timeframe para extração"]').value""") == "M5"
+    assert not page.errors

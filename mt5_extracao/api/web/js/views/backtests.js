@@ -1,3 +1,4 @@
+import { coverageText, qualityText, revealReview } from "../series.js";
 import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
 // backtest" do Tk, ação Backtest do painel e mt5x robots backtest em lote) e as estratégias (mt5x strategies).
@@ -210,17 +211,22 @@ export function render(main) {
     const from = h("input", { type: "date", "aria-label": "Data inicial do lote" });
     const to = h("input", { type: "date", "aria-label": "Data final do lote" });
     const resume = h("input", { type: "checkbox", "aria-label": "Pular combinações já testadas" });
-    const go = h("button", { class: "primary", onclick: () => start() }, "Executar backtests");
+    const go = h("button", { class: "primary", onclick: review }, "Revisar lote");
+    const reviewed = h("section", { class: "batch-review", "aria-label": "Revisão do lote", tabindex: "-1" });
+    let receipt = 0, sending = false;
     const stop = h("button", { disabled: true, onclick: () => cancel() }, "Cancelar lote");
-    const note = h("p", { class: "hint" });
+    const note = h("p", { class: "hint", role: "status" });
     const progress = h("div");
     const chosen = (boxes) => boxes.filter((b) => b.el.checked && !b.el.disabled);
     const update = () => {
       const n = chosen(robotBoxes).length * chosen(symbolBoxes).length * chosen(tfBoxes).length;
-      go.textContent = n ? `Executar ${n} backtest(s)` : "Executar backtests";
-      go.disabled = !n || Boolean(job && ["na_fila", "executando"].includes(job.state));
-      note.textContent = `${chosen(symbolBoxes).length} ativo(s) × ${chosen(tfBoxes).length} TF(s) × ${chosen(robotBoxes).length} robô(s). Séries ausentes ficam como “não testado”. O cruzamento Super ATR usa a série M1 para montar os dois tempos.`;
+      const invalidate = !sending && reviewed.childElementCount > 0;
+      if (invalidate) { ++receipt; clear(reviewed); }
+      go.disabled = sending || !n || Boolean(job && ["na_fila", "executando"].includes(job.state));
+      note.textContent = `${chosen(symbolBoxes).length} ativo(s) × ${chosen(tfBoxes).length} tempo(s) × ${chosen(robotBoxes).length} robô(s) · ${n} combinações.`
+        + (invalidate ? " Seleção alterada. Revise o lote novamente." : " A revisão mostra fontes e séries ausentes.");
     };
+    for (const field of [from, to, resume]) field.addEventListener("input", update);
     const setAll = (value) => { for (const b of robotBoxes) if (!b.el.disabled) b.el.checked = value; update(); };
     for (const b of [...robotBoxes, ...symbolBoxes, ...tfBoxes]) b.el.addEventListener("change", update);
     const checks = (boxes, label) => h("div", { class: "toolbar" }, boxes.map((b) => h("label", { class: "chip" }, b.el, " ", label(b))));
@@ -232,18 +238,58 @@ export function render(main) {
       h("h3", {}, "Timeframes"), checks(tfBoxes, (b) => b.value),
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to),
         h("label", { class: "chip" }, resume, " Pular o que já foi testado (--resume)"), go, stop),
-      note, progress);
+      note, reviewed, progress);
     let job = null;
     update();
 
-    async function start() {
+    async function review() {
+      const ticket = ++receipt;
       go.disabled = true;
+      clear(reviewed, h("p", { role: "status" }, "Verificando a cobertura na base local…"));
       try {
-        job = await api("/api/backtests/batches", { method: "POST", body: {
-          robots: chosen(robotBoxes).map((b) => b.robot.key), symbols: chosen(symbolBoxes).map((b) => b.value), timeframes: chosen(tfBoxes).map((b) => b.value),
-          date_from: from.value || null, date_to: to.value || null, resume: resume.checked } });
-        poll();
-      } catch (e) { clear(progress, errorBox(e)); update(); }
+        const data = await api("/api/backtests/review", { method: "POST", body: {
+          robots: chosen(robotBoxes).map(b => b.robot.key), symbols: chosen(symbolBoxes).map(b => b.value),
+          timeframes: chosen(tfBoxes).map(b => b.value), date_from: from.value || null, date_to: to.value || null,
+          resume: resume.checked } });
+        if (!alive || ticket !== receipt) return;
+        const { request, matrix, quality, time_basis } = data;
+        const missing = matrix.filter(r => !r.coverage?.rows).length;
+        const confirm = h("button", { class: "primary", onclick: () => start(ticket, { ...request, matrix }, confirm) }, "Confirmar execução");
+        clear(reviewed, h("h3", {}, "Revisão do lote · Backtests locais"),
+          h("p", {}, `${request.date_from ? fmt.isoDate(request.date_from) : "Início da base"} a ${request.date_to ? fmt.isoDate(request.date_to) : "fim da base"} · ${request.resume ? "Pular já testadas" : "Testar todas"}`),
+          table([
+            { label: "Robô", value: r => r.name },
+            { label: "Série solicitada", value: r => `${r.symbol} ${r.target}` },
+            { label: "Fonte", value: r => r.source },
+            { label: time_basis === "utc" ? "Cobertura UTC" : "Cobertura no servidor",
+              value: r => r.coverage?.rows ? h("div", {}, `${fmt.int(r.coverage.rows)} barras`, h("div", {}, coverageText(r.coverage))) : "Série ausente",
+              cls: r => r.coverage?.rows ? "" : "warn" },
+            { label: "Qualidade", value: r => r.coverage?.rows ? qualityText({ quality: quality[r.coverage.key] }) : "Não testável" },
+          ], matrix, { maxHeight: "17rem" }),
+          h("p", { class: missing ? "warn" : "" }, `${matrix.length} combinações · ${missing} sem série de origem. As ausentes serão registradas como não testadas.`),
+          h("div", { class: "toolbar" }, confirm, h("button", { onclick: () => { ++receipt; clear(reviewed); go.focus(); } }, "Voltar à seleção")));
+        revealReview(reviewed);
+      } catch (e) {
+        if (alive && ticket === receipt) clear(reviewed, errorBox(e));
+      } finally {
+        if (ticket === receipt) go.disabled = false;
+      }
+    }
+    async function start(ticket, body, confirm) {
+      if (sending || ticket !== receipt || !alive) return;
+      sending = confirm.disabled = go.disabled = true;
+      clear(reviewed, h("p", { role: "status" }, "Enviando o lote confirmado…"));
+      try {
+        job = await api("/api/backtests/batches", { method: "POST", body });
+        if (alive) poll();
+      } catch (e) {
+        clear(progress, errorBox(e));
+      } finally {
+        ++receipt;
+        sending = false;
+        clear(reviewed);
+        update();
+      }
     }
     async function cancel() {
       if (!job) return;
