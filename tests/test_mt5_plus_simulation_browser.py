@@ -660,6 +660,23 @@ def test_frozen_simulation_filters_by_intent_and_exports_exact_dossier(chrome_pl
     assert receipt["seq"] == 10 and receipt["digest"] == snapshot["digest"]
     digest = receipt.pop("digest")
     assert digest == simulation._digest(receipt)
+    frozen_url = page.js("location.hash")
+    page.text("O período global de Histórico não altera esta fotografia")
+    assert page.js("document.querySelector('[aria-label=\"Período global\"]').disabled")
+    assert page.js("document.querySelector('[aria-label=\"SHA-256 da revisão\"]').value") == snapshot["digest"]
+    page.click("Novo dossiê")
+    page.text("Gerar dossiê")
+    assert page.js("location.hash") == "#/dossie"
+    page.js("history.back()")
+    page.text("Revisão congelada 10")
+    assert page.js("location.hash") == frozen_url
+    page.js("history.forward()")
+    page.text("Gerar dossiê")
+    page.js("location.hash=" + json.dumps(frozen_url))
+    page.text("Revisão congelada 10")
+    page.call("Page.reload", ignoreCache=True)
+    page.text("Revisão congelada 10")
+    assert page.js("location.hash") == frozen_url
     assert not other.errors
 
 
@@ -2751,7 +2768,7 @@ def test_terminal_chart_all_periods_by_name_and_keyboard(chrome_plus):
             page.text("janela SIM parcial")
             assert feed.last_count == 180
             page.click("Solicitar 1000 barras")
-            page.text(f"QA · {tf.name} · 1000 barras")
+            page.text(f"QA · {tf.name} · Terminal · 1.000 de 1.000 barras")
             assert feed.last_count == 1000
         assert page.js(f"""!!document.querySelector('[data-loaded="QA|{tf.name}"] canvas')""")
     assert not page.errors

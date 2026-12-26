@@ -1538,7 +1538,10 @@ def test_dossier_matches_the_dashboard_cli_in_asset_and_robot_modes(env, tmp_pat
         probe.bind(("127.0.0.1", 0))
         port = str(probe.getsockname()[1])
     drop = lambda s: {k: v for k, v in s.items() if k not in ("generated_at_utc",)}
-    assert {"symbol": "X", "timeframe": "M5"} in client.get("/api/dossier/options").json()["series"]
+    options = client.get("/api/dossier/options").json()
+    assert {"symbol": "X", "timeframe": "M5"} in options["series"]
+    coverage = next(row for row in options["coverage"] if row["symbol"] == "X" and row["timeframe"] == "M5")
+    assert coverage["rows"] == 800 and coverage["start"] and coverage["end"]
     as_of = "2025-01-08T12:00:00+00:00"
     shown = client.post("/api/dossier", json={"mode": "asset", "symbol": "X", "timeframe": "M5", "as_of": as_of})
     assert shown.status_code == 200, shown.text
@@ -1547,6 +1550,9 @@ def test_dossier_matches_the_dashboard_cli_in_asset_and_robot_modes(env, tmp_pat
     page = client.get(f"/api/dossier/{shown['snapshot_id']}.html")
     html, csp = page.text, page.headers["content-security-policy"]
     served = _dossier_snapshot(html)
+    assert shown["selection"] == served["selection"]
+    assert shown["fact_count"] == len(served["facts"])
+    assert shown["latest_valid_observation_utc"] == max((row["observation_time"] for row in served["facts"] if row["display_state"] == "AVAILABLE"), default=None)
     assert csp.startswith("default-src 'none'") and csp.endswith("frame-ancestors 'none'") and "'self'" not in csp
     assert client.get("/api/health").headers["content-security-policy"].startswith("default-src 'self'")
     out = tmp_path / "exports" / "dossie.html"
@@ -1575,6 +1581,10 @@ def test_dossier_matches_the_dashboard_cli_in_asset_and_robot_modes(env, tmp_pat
     later = "2099-01-01T00:00:00+00:00"
     robot = client.post("/api/dossier", json={"mode": "robot", "robot": "python:ema_atr", "as_of": later}).json()
     assert robot["subject"]["run_id"] == run["run_id"] and robot["subject"]["mode"] == "robot"
+    listed = client.get("/api/dossier/runs", params={"robot":"python:ema_atr", "as_of":later})
+    assert listed.status_code == 200 and run["run_id"] in [r["run_id"] for r in listed.json()["runs"]]
+    assert client.get("/api/dossier/runs", params={"robot":"python:ema_atr", "as_of":"2000-01-01T00:00:00+00:00"}).json()["runs"] == []
+    assert client.get("/api/dossier/runs", params={"robot":"python:ema_atr", "as_of":"2000-01-01T00:00:00"}).status_code == 400
     robot_html = client.get(f"/api/dossier/{robot['snapshot_id']}.html").text
     out_robot = tmp_path / "exports" / "robo.html"
     _cli_json(capsys, *config, "dashboard", "--robot", "python:ema_atr", "--as-of", later, "--html", str(out_robot),
