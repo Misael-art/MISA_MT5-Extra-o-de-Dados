@@ -9,8 +9,15 @@ const fmtPct = (v) => (v === null || v === undefined ? "—" : `${(Number(v) * 1
 
 export function renderValidate(container) {
   const tfSel = h("select", { "aria-label": "Timeframe da triagem" });
-  const symbolsInput = h("input", { type: "text", list: "validar-simbolos", placeholder: "vazio = todos com dados", "aria-label": "Símbolos (separados por vírgula)", style: "min-width:240px" });
+  const symbolsInput = h("input", { type: "text", list: "validar-simbolos", placeholder: "vazio = todos com dados", "aria-label": "Símbolos (separados por vírgula)", style: "max-width:100%;min-width:0" });
   const symbolList = h("datalist", { id: "validar-simbolos" });
+  let context=null;
+  const transfer=h("p",{class:"hint",role:"status"});
+  const useContext=h("button",{disabled:true,onclick:()=>{
+    if(!context||!Array.from(tfSel.options).some(o=>o.value===context.timeframe))return;
+    if(job&&["na_fila","executando"].includes(job.state))return;
+    tfSel.value=context.timeframe;symbolsInput.value=context.symbol;loadTimeframe();renderContext();
+  }},"Usar contexto do estudo");
   const strategyBox = h("div", { class: "toolbar", role: "group", "aria-label": "Estratégias a validar" });
   const screenButton = h("button", { class: "primary", onclick: () => runScreen() }, "Triagem (Filtros A e B)");
   const validateButton = h("button", { onclick: () => runValidation() }, "Validar (Filtro C)");
@@ -27,31 +34,44 @@ export function renderValidate(container) {
     h("p", { class: "hint muted" }, "Filtro A: o ativo é operável (histórico, liquidez, custo, especificação). Filtro B: regime agora, estratégia sugerida e score de oportunidade. Filtro C: walk-forward fora da amostra, robustez dos parâmetros (±20%) e drawdown de Monte Carlo; grava o veredito na base, como mt5x validate, e a triagem passa a citá-lo. Pesquisa com dados gravados: não é recomendação nem envia ordem."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Timeframe", tfSel), h("label", { class: "chip" }, "Símbolos", symbolsInput), symbolList,
       screenButton, validateButton, stopButton, progress, reportLink),
+    h("div",{class:"toolbar"},transfer,useContext),
     h("details", {}, h("summary", {}, "Estratégias do Filtro C"), strategyBox),
     status, screenBox, screenDetail,
     h("h3", { class: "section" }, "Vereditos do Filtro C gravados"), matrixBox, verdictBox));
 
-  let strategies = [], symbolsWithData = [], job = null, alive = true, timer = null;
+  let strategies = [], symbolsWithData = [], job = null, alive = true, timer = null, timeframeRequest=0, verdictRequest=0;
 
   const symbolsParam = () => symbolsInput.value.split(",").map((s) => s.trim()).filter(Boolean).join(",");
   const params = () => { const p = { timeframe: tfSel.value }; const s = symbolsParam(); if (s) p.symbols = s; return new URLSearchParams(p); };
   const chosenStrategies = () => [...strategyBox.querySelectorAll("input:checked")].map((el) => el.value);
   const nameOf = (key) => (strategies.find((s) => s.key === key) || { name: key }).name;
 
+  function renderContext(){
+    const possible=context&&Array.from(tfSel.options).some(o=>o.value===context.timeframe);
+    const matching=possible&&tfSel.value===context.timeframe&&symbolsParam()===context.symbol;
+    clear(transfer,context?`Estudo: ${context.symbol} ${context.timeframe} · ${context.state}. Triagem: ${symbolsParam()||"todos os ativos"} ${tfSel.value||"—"}. `+
+      (!possible?"A triagem não oferece esse TF; escolha um dos intervalos disponíveis, sem alterar o estudo.":matching?"Símbolo e TF correspondem.":"Seleções diferentes: use o contexto se quiser igualar.")+
+      " A triagem lê o histórico próprio do serviço; não reutiliza automaticamente a janela congelada nem inicia validação.":
+      "Selecione uma série em Analisar para comparar contextos.");
+    useContext.disabled=!possible||matching||Boolean(job&&["na_fila","executando"].includes(job.state));
+  }
+
   function updateReportLink() { reportLink.href = `/api/validation/report.html?${params()}`; }
 
   async function loadTimeframe() {
     updateReportLink();
+    const mine=++timeframeRequest, timeframe=tfSel.value;
+    ++verdictRequest;
     try {
-      const o = await api(`/api/validation/options?${new URLSearchParams({ timeframe: tfSel.value })}`);
-      if (!alive) return;
+      const o=await api(`/api/validation/options?${new URLSearchParams({timeframe})}`);
+      if(!alive||mine!==timeframeRequest||tfSel.value!==timeframe)return;
       symbolsWithData = o.symbols;
       clear(symbolList, o.symbols.map((s) => h("option", { value: s })));
       symbolsInput.placeholder = o.symbols.length ? `vazio = todos com dados (${o.symbols.length})` : `nenhum símbolo com dados em ${tfSel.value}`;
       status.textContent = o.symbols.length ? `${o.symbols.length} símbolo(s) com dados em ${tfSel.value}.` : `Nenhum símbolo com dados em ${tfSel.value}. Extraia dados primeiro.`;
       clear(screenBox); clear(screenDetail); clear(verdictBox);
       loadVerdicts();
-    } catch (error) { status.textContent = `Triagem indisponível: ${error.message}`; }
+    } catch (error) { if(alive&&mine===timeframeRequest)status.textContent = `Triagem indisponível: ${error.message}`; }
   }
 
   async function runScreen() {
@@ -97,7 +117,7 @@ export function renderValidate(container) {
     const symbols = symbolsParam() ? symbolsParam().split(",") : [];
     try {
       job = await api("/api/validation/jobs", { method: "POST", body: { timeframe: tfSel.value, symbols, strategies: keys } });
-      validateButton.disabled = true; stopButton.hidden = false; progress.hidden = false;
+      validateButton.disabled = true; stopButton.hidden = false; progress.hidden = false; renderContext();
       status.textContent = `Filtro C: ${job.request.symbols.length} ativo(s) × ${keys.length} estratégia(s) = ${job.total} combinação(ões). Pode levar minutos.`;
       poll();
     } catch (error) { status.textContent = `Validação recusada: ${error.message}`; }
@@ -121,13 +141,14 @@ export function renderValidate(container) {
     loadVerdicts();
   }
 
-  function finish() { validateButton.disabled = false; stopButton.hidden = true; progress.hidden = true; clearTimeout(timer); }
+  function finish() { validateButton.disabled = false; stopButton.hidden = true; progress.hidden = true; clearTimeout(timer); renderContext(); }
   async function stopValidation() { if (job) { try { await api(`/api/validation/jobs/${job.job_id}`, { method: "DELETE" }); } catch (_) { /* o próximo poll mostra o estado */ } } }
 
   async function loadVerdicts() {
+    const mine=++verdictRequest, query=String(params());
     try {
-      const data = await api(`/api/validation/verdicts?${params()}`);
-      if (!alive) return;
+      const data=await api(`/api/validation/verdicts?${query}`);
+      if(!alive||mine!==verdictRequest||query!==String(params()))return;
       const symbols = [...new Set(data.items.map((v) => v.symbol))].sort();
       const keys = [...new Set(data.items.map((v) => v.strategy))];
       const cell = (symbol, key) => data.items.find((v) => v.symbol === symbol && v.strategy === key);
@@ -138,7 +159,7 @@ export function renderValidate(container) {
           return v ? h("button", { class: "link", title: v.status, onclick: () => showVerdict(v) }, `${v.approved ? "✅" : "❌"} PF ${fmtNum(v.profit_factor_oos)}`) : "—";
         } })),
       ], symbols, { empty: `Nenhum veredito gravado em ${tfSel.value}. Rode Validar (Filtro C).` }));
-    } catch (error) { clear(matrixBox, h("p", { class: "muted" }, `Vereditos indisponíveis: ${error.message}`)); }
+    } catch (error) { if(alive&&mine===verdictRequest)clear(matrixBox,h("p",{class:"muted"},`Vereditos indisponíveis: ${error.message}`)); }
   }
 
   async function showVerdict(v) {
@@ -162,15 +183,17 @@ export function renderValidate(container) {
     } catch (error) { clear(verdictBox, h("p", { class: "muted" }, `Veredito indisponível: ${error.message}`)); }
   }
 
-  tfSel.addEventListener("change", loadTimeframe);
-  symbolsInput.addEventListener("change", () => { updateReportLink(); loadVerdicts(); });
+  tfSel.addEventListener("change",()=>{loadTimeframe();renderContext();});
+  symbolsInput.addEventListener("change", () => { updateReportLink(); loadVerdicts(); renderContext(); });
   api("/api/validation/options").then((o) => {
     if (!alive) return;
     strategies = o.strategies;
     clear(tfSel, o.timeframes.map((t) => h("option", { value: t, selected: t === "D1" }, t)));
     clear(strategyBox, strategies.map((s) => h("label", { class: "chip", title: `${s.regime} · ${s.summary}` },
       h("input", { type: "checkbox", value: s.key, checked: true }), ` ${s.name}`)));
-    loadTimeframe();
+    loadTimeframe();renderContext();
   }).catch((error) => { status.textContent = `Triagem indisponível: ${error.message}`; });
-  return () => { alive = false; clearTimeout(timer); };
+  const cleanup=()=>{alive=false;clearTimeout(timer);};
+  cleanup.context=value=>{context=value;renderContext();};
+  return cleanup;
 }

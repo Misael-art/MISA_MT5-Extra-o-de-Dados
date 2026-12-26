@@ -23,6 +23,7 @@ export function render(main) {
   let restoreOffset = restoreList?.offset;
   const detail = h("div");
   let inspect = params().get("abrir") === "qualidade" ? params() : null;
+  const requestedSeries=inspect?{symbol:inspect.get("symbol"),tf:inspect.get("tf")}:null;
   let qualityRequest = 0;
   const resampleBox = h("div");
   const multiBox = h("div");
@@ -367,7 +368,9 @@ export function render(main) {
       if (!viewOpen || read !== extractionRead) return;
       if (!extractionTimeframe.options.length) {
         clear(extractionTimeframe, timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
-        if (job?.request) {
+        if(requestedSeries?.symbol&&timeframes.some(t=>t.name===requestedSeries.tf)&&job?.state!=="executando"){
+          extractionSymbol.value=requestedSeries.symbol;extractionTimeframe.value=requestedSeries.tf;
+        } else if (job?.request) {
           const [first, ...rest] = job.request.symbols ?? [job.request.symbol];
           extractionSymbol.value = first;
           clear(extraSymbols);
@@ -595,6 +598,10 @@ export function render(main) {
       for (const key of [...checked]) if (!items.some((r) => r.key === key)) checked.delete(key);
       if (inspect) {
         const row = items.find(r => r.symbol === inspect.get("symbol") && r.timeframe_name === inspect.get("tf"));
+        if(!row&&requestedSeries?.symbol){
+          filter.value=requestedSeries.symbol;
+          clear(detail,h("section",{class:"notice"},`Série ${requestedSeries.symbol} ${requestedSeries.tf} não encontrada na base. Confira a preparação em Atualização incremental; nenhuma coleta foi iniciada.`));
+        }
         inspect = null;
         if (row) { filter.value = row.symbol; showQuality(row, true); }
         else clear(resetNote, "Série ausente na base atual. Confira o símbolo e o período.");

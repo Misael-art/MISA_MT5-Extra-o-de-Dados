@@ -102,7 +102,16 @@ export function render(main) {
     };
     symbol.addEventListener("change", fillTf);
     strategy.addEventListener("change", () => { fillParams(); fillTf(); });
-    fillTf(); fillParams();
+    const query=new URLSearchParams(location.hash.split("?")[1]||"");
+    if(info.items.some(x=>x.key===query.get("strategy")))strategy.value=query.get("strategy");
+    if(Object.hasOwn(bySymbol,query.get("symbol")))symbol.value=query.get("symbol");
+    fillTf();fillParams();
+    if(query.has("symbol")&&query.has("tf")){
+      const requested=query.get("symbol")+" "+query.get("tf");
+      if(symbol.value===query.get("symbol")&&[...tf.options].some(o=>o.value===query.get("tf"))){
+        tf.value=query.get("tf");status.textContent="Preparação de "+requested+" · nenhum teste foi iniciado.";
+      }else{go.disabled=true;status.textContent="A série ou o intervalo "+requested+" não atende à estratégia. Confira os requisitos e escolha explicitamente um contexto disponível.";}
+    }
     if (!options.series.length) { clear(strategyBox, h("p", { class: "notice" }, "A base não tem séries; extraia ou importe dados em Dados.")); return; }
     clear(strategyBox,
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Estratégia", strategy), h("label", { class: "chip" }, "Ativo", symbol),

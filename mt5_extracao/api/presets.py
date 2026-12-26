@@ -103,6 +103,28 @@ def open_presets(config, db, robot_key: str, symbol: str, timeframe: str) -> dic
             "items": [_summary(item, robot) for item in items]}
 
 
+def list_context(config, db, robot_key: str, symbol: str, timeframe: str) -> dict:
+    """Lê Default efetivo e Manuais existentes sem qualquer gravação."""
+    from mt5_extracao import timeframes
+    from mt5_extracao.presets import defaults, manual, store
+    robot = _robot(config, db, robot_key)
+    tf = timeframes.parse(timeframe) if isinstance(timeframe, str) else None
+    if not isinstance(symbol, str) or not symbol.strip() or tf is None:
+        raise StudyError("parametro_invalido", "Escolha ativo e timeframe antes de consultar os presets.")
+    try:
+        default = defaults.lookup_default(db, robot, symbol=symbol, timeframe=tf.name)
+        items = ([default] if default else []) + manual.list_manual(db, robot.key, symbol, tf.name)
+        chosen = store.selected_preset(db, robot.key, symbol, tf.name)
+    except ValueError as error:
+        raise StudyError("perfil_recusado", str(error))
+    if chosen and all(item.identity.id != chosen.identity.id for item in items):
+        items.append(chosen)
+    selected = (chosen or default or (items[0] if items else None))
+    return {"robot":robot.key,"symbol":symbol,"timeframe":tf.name,
+            "selected":selected.identity.id if selected else None,"default_missing":default is None,
+            "items":[_summary(item,robot) for item in items]}
+
+
 def _flatten(value, prefix=""):
     if isinstance(value, dict):
         out = {}
