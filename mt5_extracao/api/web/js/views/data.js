@@ -14,6 +14,13 @@ const MULTI = [["xlsx", "Excel (uma aba por tabela)"], ["csv", "CSV em .zip (com
 export function render(main) {
   const body = h("div");
   const filter = h("input", { type: "search", placeholder: "Filtrar ativo…", "aria-label": "Filtrar ativo" });
+  let restoreList = history.state?.mt5pDataList ?? null;
+  if (params().get("retorno") === "grafico") {
+    try { restoreList = JSON.parse(sessionStorage.getItem("mt5p.dataReturn") || "null"); } catch { restoreList = null; }
+    history.replaceState(history.state, "", "#/dados");
+  }
+  if (restoreList) filter.value = restoreList.filter || "";
+  let restoreOffset = restoreList?.offset;
   const detail = h("div");
   let inspect = params().get("abrir") === "qualidade" ? params() : null;
   let qualityRequest = 0;
@@ -74,8 +81,9 @@ export function render(main) {
       soonCard("Backup e restauro", "Backup cifrado, restauro e mesclagem da base local (MP-DAT-03).", "F9")));
   let items = [];
   let base = null;
-  let sort = { column: null, reverse: false };
-  const checked = new Set();
+  let sort = restoreList?.sort || { column: null, reverse: false };
+  const checked = new Set(Array.isArray(restoreList?.checked) ? restoreList.checked : []);
+  extraColumns.checked = !!restoreList?.extra;
   let expanded = false, reviewing = false, reviewTicket = 0, submitting = false, running = false;
   const selected = () => items.filter(r => checked.has(r.key));
   function showConnection() {
@@ -468,7 +476,10 @@ export function render(main) {
   }
   // Leva a série ao gráfico de Operar (barras da base), mantendo os estudos já escolhidos lá.
   function openChart(r) {
-    location.hash = "#/operar?" + new URLSearchParams({ symbol: r.symbol, tf: r.timeframe_name, source: "base" });
+    const state = { filter: filter.value, sort, checked: [...checked], extra: extraColumns.checked, offset: window.scrollY };
+    sessionStorage.setItem("mt5p.dataReturn", JSON.stringify(state));
+    history.replaceState({ ...history.state, mt5pDataList: state }, "", location.href);
+    location.hash = "#/operar?" + new URLSearchParams({ symbol: r.symbol, tf: r.timeframe_name, source: "base", retorno: "dados" });
   }
   async function showQuality(r, linked = false) {
     const ticket = ++qualityRequest;
@@ -589,6 +600,10 @@ export function render(main) {
         else clear(resetNote, "Série ausente na base atual. Confira o símbolo e o período.");
       }
       draw(); if (tools) renderResample(); renderMulti();
+      if (Number.isFinite(restoreOffset)) {
+        const offset = restoreOffset; restoreOffset = null;
+        requestAnimationFrame(() => { if (viewOpen) window.scrollTo({ top: Math.max(0, offset), behavior: "instant" }); });
+      }
     }).catch(e => {
       if (!viewOpen || mine !== inventoryRevision) return;
       base = null;

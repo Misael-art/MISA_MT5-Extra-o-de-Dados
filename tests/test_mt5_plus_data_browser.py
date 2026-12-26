@@ -58,6 +58,12 @@ def test_inventory_opens_exact_new_series_even_with_old_chart_catalog(chrome_plu
     assert ctx.db.save_ohlcv_data("EURUSD", "1 minuto", _bars(180, "min"))
     page.click("Atualizar lista")
     page.text("EURUSD M1")
+    page.js("""(() => { const f=document.querySelector('[aria-label="Filtrar ativo"]'); f.value='eur'; f.dispatchEvent(new Event('input')); })()""")
+    wait_for("marcar M1", lambda: page.js("""(() => {
+      const box = document.querySelector('[aria-label="Marcar EURUSD M1"]');
+      if (!box) return false;
+      box.click(); return true;
+    })()"""))
     wait_for("abrir M1", lambda: page.js("""(() => {
       const link = document.querySelector('[aria-label="Gráfico de EURUSD M1"]');
       if (!link) return false;
@@ -66,6 +72,12 @@ def test_inventory_opens_exact_new_series_even_with_old_chart_catalog(chrome_plu
     })()"""))
     wait_for("série exata", lambda: page.js("""!!document.querySelector('[data-loaded="EURUSD|M1"]')"""))
     assert page.js("""document.querySelector('[aria-label="Origem das barras"]').value === "base" """)
+    page.text("180 de 1.000 barras")
+    page.text("última barra:")
+    assert page.js("""document.querySelector('.operate-chart-frame').getBoundingClientRect().top >= document.querySelector('#topbar').getBoundingClientRect().bottom - 1""")
+    page.click("Voltar à lista de Dados")
+    page.text("EURUSD M1")
+    assert page.js("""document.querySelector('[aria-label="Filtrar ativo"]').value === 'eur' && document.querySelector('[aria-label="Marcar EURUSD M1"]').checked""")
     page.js("location.hash='#/operar?symbol=EURUSD&tf=H4&source=base'")
     page.text("Sem barras de EURUSD")
     page.text("Confira a cobertura em Dados")

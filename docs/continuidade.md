@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-06 · Gráfico, leitura de indicadores e escopo da simulação
+
+[PR da UX-06](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-06-modos) sobre #596 · `tarefa/mt5-plus-ux-05-recuperacao`. Operar e simulação · F2/F5 · MP-INS-06, MP-CHT-08. Validada em Linux.
+
+A consulta ao gráfico vinha depois dos cenários; o controle de promoção se parecia com seleção e a boleta misturava configuração, risco e ação. O retorno ao inventário e a identificação do ambiente eram insuficientes.
+
+A consulta de Operar vem primeiro e identifica origem, quantidade solicitada/observada e última barra. A lista de Dados recupera filtro, seleção e posição no retorno. Os cenários aparecem depois, o RSI expõe leitura e limites e a promoção preserva o gráfico e sua janela lógica. A revisão de reserva fica antes da ação, separada da configuração da carteira; Emergência SIM explicita o alcance e a preservação das posições/proteções.
+
+Na mesma resolução 1280×800, o gráfico subiu de y=390 para y=333 e ocupou 464 px, mantendo preço e RSI no primeiro recorte; em 1680×1050 subiu de y=350 para y=293. A boleta apresenta comissão 2, reserva 12, disponibilidade 60 → 48 na conta compartilhada e mantém o botão visível abaixo da revisão. Dois testes de geometria/gramática e três testes de navegador sobre retorno do inventário, ciclo SIM até Calendário e escopo da emergência; captura sintética em Brave e verificação da promoção/retorno sem nova consulta. Lotes anteriores ficam nos registros, sem somar repetições. Painel privado `implementacao/relatorio-antes-depois.html` · casos 19, 20, 21, 23, 45. Revisão testada `8dc821a77dd4`.
+
+Dados → Gráfico de EURUSD M5 → RSI 14 → destacar Momentum → restaurar Preço → voltar a Dados. Conferir série e seleção; abrir Emergência SIM e fechar por Esc. Abrir boleta de ensaio manual e verificar revisão, reserva 12 e limite após reserva 48; somente no cenário sintético. Integração de cotação real, MT5/Wine nativo, Windows físico e verificação de acessibilidade integral continuam pendentes. Não qualifica negociação. Testar mais resoluções e fullscreen no percurso integrado; a preservação de janela lógica foi coberta em teste de componente, não em ensaio físico.
+
+Arquivos da implementação em `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/chart_frame.js` · `mt5_extracao/api/web/js/views/data.js` · `mt5_extracao/api/web/js/views/indicator_chart.js` · `mt5_extracao/api/web/js/views/operate.js` · `mt5_extracao/api/web/js/views/simulation.js` · `tests/test_mt5_plus_data_browser.py` · `tests/test_mt5_plus_operate_visual.py` · `tests/test_mt5_plus_simulation_browser.py`.
+
 ### UX-05 · Recuperação local, identidade e diagnóstico do replay
 
-[PR da UX-05](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-05-recuperacao) sobre #595 · `tarefa/mt5-plus-ux-04-legibilidade`. Navegação e conexão · F1–F3 · MP-INS-03, MP-DAT-02. Validada em Linux.
+[#596](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/596) sobre #595 · `tarefa/mt5-plus-ux-04-legibilidade`. Navegação e conexão · F1–F3 · MP-INS-03, MP-DAT-02. Validada em Linux.
 
 O alerta do terminal se repetia e o atalho abria a última preferência. A consulta sem recibo escondia a identidade resolvida. O replay recusava uma série incompatível sem localizar o preço.
 

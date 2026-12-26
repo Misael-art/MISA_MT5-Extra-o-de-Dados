@@ -228,7 +228,10 @@ const { promoteChartPane } = await import(data(source('chart_frame.js')
   .replace('./core.js', data(source('core.js')))
   .replace('./views/operate_visual.js', data(source('views/operate_visual.js')))));
 const panes = [];
-const chart = { panes: () => panes.slice() };
+const logicalRange = {from: 8, to: 31};
+const restored = [];
+const scale = {getVisibleLogicalRange: () => ({...logicalRange}), setVisibleLogicalRange: range => restored.push(range)};
+const chart = { panes: () => panes.slice(), timeScale: () => scale };
 const makePane = (name, factor) => ({
   name,
   getStretchFactor: () => factor,
@@ -248,6 +251,7 @@ assert.deepEqual(panes.map((pane) => pane.getStretchFactor()), [2.7, 1, 1]);
 promoteChartPane(chart, price);
 assert.deepEqual(panes, [price, momentum, volume]);
 assert.deepEqual(panes.map((pane) => pane.getStretchFactor()), [3, 1, 1]);
+assert.deepEqual(restored, [logicalRange, logicalRange, logicalRange]);
 """
     subprocess.run([node, "--input-type=module", "-e", script, str(modules)], check=True, timeout=10)
 
