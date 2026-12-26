@@ -69,6 +69,23 @@ def quality(db, table: str, *, show_all=False, details=False) -> dict:
     return _jsonable({"table": table, "blocks": blocks, "problems": problems, "lines": lines})
 
 
+def local_quality(db, table: str) -> dict:
+    """Inspeção limitada e somente leitura. Não substitui um laudo de aquisição/sessão."""
+    from mt5_extracao import data_quality
+    table = _table(db, table)
+    row = next((item for item in db.data_inventory() if item["table"] == table), None)
+    if row is None:
+        raise StudyError("serie_incompativel", "A tabela não possui uma série OHLC.", 400)
+    bars = db.load_ohlcv(row["symbol"], row["timeframe"], limit=2000)
+    # Sem calendário validado, não aplicar a sessão padrão a FX, futuros ou outros mercados.
+    report = data_quality.check_quality(bars, bar_minutes=1440)
+    return _jsonable({"table":table,"rows":row["rows"],"checked":len(bars),
+                      "start":bars.time.iloc[0] if len(bars) else None,"end":bars.time.iloc[-1] if len(bars) else None,
+                      "structural_ok":bool(len(bars)) and not data_quality.blocks_price_analysis(report),
+                      "report":report,"session_coverage_verified":False,
+                      "sample_complete":len(bars)==row["rows"],"clock":"broker"})
+
+
 def resample(db, body) -> dict:
     """``mt5x resample`` offline: monta TFs maiores a partir do menor já extraído (spread = o menor do período)."""
     from mt5_extracao import resample as service, timeframes

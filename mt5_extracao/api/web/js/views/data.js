@@ -490,7 +490,43 @@ export function render(main) {
     try {
       const q = await api(`/api/data/quality?${new URLSearchParams({ table: r.table, all: "true", details: "true" })}`);
       if (ticket !== qualityRequest || !viewOpen) return;
+      const verification=h("div",{role:"status"});
+      const verify=h("button",{onclick:async()=>{
+        verify.disabled=true;
+        clear(verification,"Lendo até 2.000 barras locais, sem gravar…");
+        try{
+          const info=await api("/api/data/local-quality?"+new URLSearchParams({table:r.table}));
+          if(ticket!==qualityRequest||!viewOpen)return;
+          clear(verification,h("strong",{},info.structural_ok?"Estrutura OHLC e horários verificados na amostra":"Estrutura incompatível ou sem barras"),
+            h("p",{},`${fmt.int(info.checked)} de ${fmt.int(info.rows)} barras · ${fmt.dateTime(info.start)} → ${fmt.dateTime(info.end)} · ${info.sample_complete?"toda a série atual":"amostra parcial das barras mais recentes"}`),
+            h("p",{class:"hint"},"Leitura local sem gravação. Não verifica calendário de sessão, autenticidade da origem nem lacunas de pregão."),
+            h("ul",{},Object.entries(info.report||{}).filter(([k,v])=>v?.count>0).map(([k,v])=>h("li",{},`${k}: ${v.count}`))));
+        }catch(e){if(ticket===qualityRequest&&viewOpen)clear(verification,errorBox(e));}
+        finally{verify.disabled=false;}
+      }},"Verificar série local");
+      const coverageStatus=!r.rows?"Série existente sem barras":!q.blocks.length?`${fmt.int(r.rows)} barras locais · Cobertura ainda não verificada`
+        :`${fmt.int(r.rows)} barras locais · ${q.blocks.length} bloco(s) com relatório · ${q.problems} com alertas`;
+      const incompatible=q.blocks.some(b=>["invalid_ohlc","nonfinite_ohlc","invalid_time","unordered_time","duplicate_time"].some(k=>b.report?.[k]?.count));
+      const gapReports=q.blocks.filter(b=>Number.isInteger(b.report?.gaps?.count));
+      const gaps=gapReports.reduce((n,b)=>n+b.report.gaps.count,0);
+      const blockQuality=q.blocks.length?
+        (incompatible?"Há bloco incompatível com análise de preços. ":"")+
+        (gapReports.length?`${gaps} lacuna(s) registradas em ${gapReports.length} bloco(s). `:"Lacunas não verificadas nos laudos disponíveis. ")+
+        "A cobertura total da série não está demonstrada apenas por esses blocos.":null;
+      const times=[Date.parse(r.start),Date.parse(r.end)];
+      const markers=q.blocks.slice(0,120).flatMap(b=>{
+        const at=Date.parse(b.block_start);
+        if(!Number.isFinite(at)||!times.every(Number.isFinite)||times[1]<=times[0])return [];
+        const position=Math.min(100,Math.max(0,(at-times[0])/(times[1]-times[0])*100));
+        return h("span",{class:"quality-mark "+(b.problems?"warn":""),style:`left:${position}%`,title:`${b.block_start.slice(0,10)} · ${b.problems?"alerta":"relatório sem alerta"}`});
+      });
       clear(detail, h("section", { class: "card section", "aria-label": "Qualidade" }, h("h2", {}, `Qualidade · ${seriesName(r)}`, h("span", { class: "right" }, "mt5x quality")),
+        h("div",{class:"notice"},h("strong",{},coverageStatus),h("p",{},coverageText(r)),
+          h("p",{class:"hint"},r.fresh===false?"Série desatualizada segundo a referência de frequência; isso não prova ausência de dados.":"Atualidade e validade do laudo são avaliações distintas."),
+          blockQuality&&h("p",{class:"hint"},blockQuality),
+          h("div",{class:"quality-strip",role:"img","aria-label":"Intervalo da série local e início dos blocos com laudo"},markers),
+          h("p",{class:"hint"},q.blocks.length?"Marcadores: início dos blocos com relatório. A faixa não certifica todos os intervalos entre eles.":"Nenhum bloco de aquisição atestado. A ausência de laudo não implica ausência de barras.")),
+        h("div",{class:"toolbar"},verify,h("button",{onclick:()=>prepareExtraction(r)},"Preparar atualização se necessária")),verification,
         linked && h("p", { class: "hint" }, "Confira os preços na exportação e o passo informado pela fonte. O relatório de blocos não valida a precisão para SIM."),
         linked && h("div", { class: "toolbar" },
           h("button", { onclick: () => prepareExtraction(r) }, "Preparar atualização"),
@@ -502,7 +538,7 @@ export function render(main) {
           { label: "Exemplos", wrap: true, value: (b) => Object.entries(b.examples)
             .map(([k, v]) => `${({ duplicate_bar_times: "horários duplicados na origem", gaps: "lacunas" })[k] || k}: ${v.slice(0, 3).join(", ")}`).join(" · ") || "—" },
         ], q.blocks, { maxHeight: "360px" }) : null,
-        h("p", { class: "hint muted" }, q.lines[q.lines.length - 1].trim()),
+        q.blocks.length?h("p",{class:"hint muted"},q.lines[q.lines.length-1].trim()):h("p",{class:"hint"},"Use Verificar série local para inspecionar a estrutura sem coletar. Nova extração só é necessária se faltar período, atualização ou evidência de origem."),
         q.blocks.length ? h("p", { class: "hint muted" },
           "As lacunas são medidas dentro de cada bloco, na janela de sessão usada na coleta. A cobertura total depende do calendário e da origem.") : null));
     } catch (error) {

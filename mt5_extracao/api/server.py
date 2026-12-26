@@ -1643,6 +1643,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def data_quality_report(table: str = Query(..., max_length=200), all: bool = False, details: bool = False):
         return _with_db(lambda db: data_mod.quality(db, table, show_all=all, details=details))
 
+    @app.get("/api/data/local-quality")
+    def data_local_quality(table: str = Query(..., max_length=200)):
+        return _with_db(data_mod.local_quality, table)
+
     @app.post("/api/data/resample")
     async def data_resample(request: Request):
         body = await _body(request)
@@ -2024,6 +2028,17 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/backtests/options")
     def backtest_options():
         return _preset_call(backtests_mod.options)
+
+    @app.get("/api/backtests/strategy-review")
+    def strategy_review(symbol: str = Query(..., max_length=128), timeframe: str = Query(..., max_length=32),
+                        strategy: str = Query(..., max_length=128), params_json: str = Query("{}", max_length=4000),
+                        date_from: str = Query("", max_length=10), date_to: str = Query("", max_length=10)):
+        try:
+            params = json.loads(params_json)
+        except (ValueError, TypeError):
+            return JSONResponse({"message":"Parâmetros JSON inválidos."},status_code=400)
+        return _preset_call(backtests_mod.strategy_review, dict(symbol=symbol,timeframe=timeframe,strategy=strategy,
+                              params=params,date_from=date_from,date_to=date_to))
 
     @app.post("/api/backtests/strategy")
     async def backtest_strategy(request: Request, background: bool = False):

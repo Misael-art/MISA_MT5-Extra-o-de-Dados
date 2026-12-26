@@ -154,10 +154,10 @@ export function render(main, { store }) {
       clear(detail, h("section", { class: "card section", "aria-label": "Detalhe do robô" },
         heading,h("div",{class:"toolbar"},h("button",{onclick:returnCatalog},"Voltar ao catálogo")),h("p",{class:"hint"},facts),
         h("p", {}, r.description || "Sem descrição."), r.notes.length ? h("ul", { class: "notice" }, r.notes.map((n) => h("li", {}, `⚠ ${n}`))) : null,
-        h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Valores", source), h("strong", {}, `Risco: ${r.risk.level}`)),
-        h("p", { class: "hint muted" }, `${r.risk.summary} A classe vem dos parâmetros; não é garantia.`),
+        h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Valores", source), h("strong", {}, `Risco configurado: ${r.risk.level}`)),
+        h("p", { class: "hint muted" }, `${r.risk.summary} A classe vem dos parâmetros; risco medido exige resultados e validação. Não é garantia.`),
         table([{ label: "Grupo", value: (i) => i.group || "—" }, { label: "Parâmetro", value: (i) => i.name }, { label: "Valor", value: (i) => i.value + (i.changed ? " *" : "") },
-          { label: "Comentário", wrap: true, value: (i) => i.comment || "" }], r.inputs, { empty: "Sem parâmetros legíveis (robô sem código-fonte).", maxHeight: "300px" }),
+          ...(r.inputs.some(i=>i.comment)?[{ label:"Comentário",wrap:true,value:i=>i.comment||"" }]:[])], r.inputs, { empty: "Sem parâmetros legíveis (robô sem código-fonte).", maxHeight: "300px" }),
         r.path ? h("p", { class: "hint muted mono" }, `${r.path}${r.files > 1 ? ` · ${r.files} arquivo(s): fonte, includes e presets` : ""}`) : null,
         liveView?.panel,
         h("h3", { class: "section" }, "Testes"),
@@ -265,13 +265,20 @@ export function render(main, { store }) {
     const symbol = h("select", { "aria-label": "Ativo do backtest" }, symbols.map((s) => h("option", { value: s }, s)));
     const tf = h("select", { "aria-label": "Timeframe do backtest" });
     const period = h("select", { "aria-label": "Período do backtest" }, r.periods.map((p) => h("option", { value: p, selected: p === "Tudo" }, p)));
+    const comparison=h("p",{class:"hint",role:"status"});
+    const describe=()=>{
+      const available=inventory.filter(x=>x.symbol===symbol.value&&x.timeframe_name).map(x=>x.timeframe_name);
+      const chosen=tf.value;
+      comparison.textContent=`Referência do método: ${r.timeframes.join(", ")||"não informada"} · disponível na base para ${symbol.value||"—"}: ${available.join(", ")||"nenhuma"} · escolhido ${chosen||"—"}`+
+        (sourceTf?` (fonte efetiva ${sourceTf}).`:r.timeframes.includes(chosen)?" · corresponde a uma referência.":" · seleção fora das referências: teste exploratório, não valida adequação.");
+    };
     const fill = () => {
       const available = inventory.filter((x) => x.symbol === symbol.value && x.timeframe_name).map((x) => x.timeframe_name);
       const choices = sourceTf ? (available.includes(sourceTf) ? r.timeframes : []) : available;
       clear(tf, choices.map((t) => h("option", { value: t }, t)));
       if (sourceTf && choices.includes("M15")) tf.value = "M15";
     };
-    symbol.addEventListener("change", fill); fill();
+    symbol.addEventListener("change",()=>{fill();describe();});tf.addEventListener("change",describe);fill();describe();
     const go = h("button", { class: "primary", disabled: !symbols.length, onclick: async () => {
       const mine = openRequest;
       go.disabled = true; equityView?.dispose(); equityView = null;
@@ -282,7 +289,7 @@ export function render(main, { store }) {
     } }, "Rodar backtest");
     return h("div", {}, h("p", { class: "hint muted" }, sourceTf ? `Simulação com lote fixo. Usa a série ${sourceTf} da base para montar os dois tempos selecionados.`
         : "Backtest com as barras da sua base, custos e lote pelo risco. Não garante resultado futuro."),
-      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Ativo", symbol), h("label", { class: "chip" }, "TF", tf), h("label", { class: "chip" }, "Período", period), go));
+      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Ativo", symbol), h("label", { class: "chip" }, "TF", tf), h("label", { class: "chip" }, "Período", period), go),comparison);
   }
 
   api("/api/data/inventory").then((inv) => { inventory = inv.items || []; }).catch(() => {}).finally(() => load(false));

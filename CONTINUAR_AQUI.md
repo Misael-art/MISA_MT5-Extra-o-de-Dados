@@ -9,7 +9,7 @@ o [prompt de implementação e validação](docs/repasse/PROMPT_MT5_PLUS_UX.md)
 e o [quadro de acompanhamento](docs/PLANO_DE_TRABALHO.md#mt5-plus-ux). A referência da auditoria é a prévia do PR #590,
 `29c0583b1c49`. A execução parte de `cf22addb4252` (#591), com o mesmo código da prévia. Consultar a situação dos 54 casos no painel privado e a trilha de cada incremento no [repasse](docs/continuidade.md#experiencia-plus). Preservar a base histórica e as pendências por ambiente.
 
-**Última frente UX** · UX-10 · [PR da UX-10](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-10-etapas) · `53184eb6ef8d`. Em 1280×800, altura da área Analisar cai de 9145 para 5981 px (−34,6%), Compor 1766 e Validar 2004. Excesso horizontal anterior 116 px reduzido a zero. A 130%, maior rótulo S09 completo, campos nomeados e sem excesso. EURUSD M5 permanece no estudo; Compor identifica M15 e iguala por ação; Triagem iguala M5 sem rodar. Matriz 4 possíveis, 3 sem teste e 1 sem base. Seguir para UX-11.
+**Última frente UX** · UX-11 · [PR da UX-11](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-11-cobertura) · `7283ce1dd292`. Qualidade EURUSD M5: 400 barras, cobertura ainda não verificada e estrutura local conferida. EURUSD M15: 135 barras, EMA200 sem aquecimento, min_bars 250 de referência; teste sintético sem operações, cobertura alterada recusada. Lote: 4 possíveis, 3 com barras e GBPUSD M15 ausente, 0 histórico/incompatível. Robô EMA+ATR recomenda H1/H4/D1, seleção M15 exploratória. Seguir para UX-12.
 
 ### Trabalhos em revisão
 

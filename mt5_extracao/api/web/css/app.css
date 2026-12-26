@@ -723,3 +723,12 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .lab-strategy-fields input,.lab-strategy-fields select { display:block;width:100%;min-width:0; }
 #lab-panel-analisar select,#lab-panel-compor select,#lab-panel-validar select { max-width:100%; }
 #lab-panel-analisar label,#lab-panel-compor label,#lab-panel-validar label { min-width:0;overflow-wrap:anywhere; }
+
+.quality-strip { position:relative;height:1rem;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);margin:.4rem 0; }
+.quality-mark { position:absolute;top:0;bottom:0;width:3px;max-width:100%;background:var(--accent);transform:translateX(-1px); }
+.quality-mark.warn { background:var(--warn); }
+.strategy-premises { border:1px solid var(--border);border-radius:var(--radius);padding:.7rem; }
+.strategy-premises .kv { grid-template-columns:minmax(7rem,auto) 1fr; }
+
+.batch-review th,.batch-review td {white-space:normal;overflow-wrap:anywhere;}
+.batch-review th:nth-child(3),.batch-review td:nth-child(3) {white-space:nowrap;}
