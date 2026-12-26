@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-11 · Cobertura, premissas e compatibilidade antes de testar
+
+[PR da UX-11](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-11-cobertura) sobre #601 · `tarefa/mt5-plus-ux-10-etapas`. Pesquisa e Backtests · F3/F9 · MP-DAT-02, MP-PAR-04. Validada em Linux.
+
+Sem laudo era interpretado como sem dados; premissas do método, custos, cobertura e aquecimento não estavam reunidas antes do teste; o guia apresentava acertos típicos sem população verificável.
+
+Qualidade distingue barras existentes, laudos, alertas e atualidade, com faixa temporal e leitura estrutural local limitada sem gravar. Revisão de estratégia consulta cobertura e contrato/custos reais e marca amostra/limites; execução compara a janela congelada com a revisão. Guia omite taxas editoriais não sustentadas. Lote mostra combinações, disponibilidade no recorte, ausências/incompatibilidades e histórico; robô diferencia TF de referência, disponível e selecionado e risco configurado.
+
+Qualidade EURUSD M5: 400 barras, cobertura ainda não verificada e estrutura local conferida. EURUSD M15: 135 barras, EMA200 sem aquecimento, min_bars 250 de referência; teste sintético sem operações, cobertura alterada recusada. Lote: 4 possíveis, 3 com barras e GBPUSD M15 ausente, 0 histórico/incompatível. Robô EMA+ATR recomenda H1/H4/D1, seleção M15 exploratória. 4 testes de serviço passaram (prévia/qualidade read-only e janela 135, recusa por cobertura alterada, paridade CLI e lote). 3 testes de revisão e navegador passaram no lote de captura; 1 navegador repetido após revisão visual. Capturas 18/28/29/32 e extras 18-local/29-matriz/32-periodo, revisão de lote de quatro linhas final. Painel privado `implementacao/relatorio-antes-depois.html` · casos 18, 28, 29, 32. Revisão testada `7283ce1dd292`.
+
+Dados EURUSD M5 → Qualidade → Verificar série local, sem coletar. Backtests EMA+ATR EURUSD M15: verificar revisão e limitações antes do botão. Revisar lote dois ativos/M5+M15 sem confirmar. Robôs → EMA+ATR, conferir TF e risco configurado, sem executar. Revisão individual sintética compara cobertura com snapshot e rejeita mudança. Amostra até 2000 barras: acima disso não demonstra elegibilidade da janela inteira; lacunas de sessão dependem de calendário/origem. Especificação disponível atualmente não prova vigência histórica; spread da barra e dinheiro podem ser aproximados. A revisão compara contagem/extremos e o motor congela a identidade na execução, sem afirmar equivalência por transação. Windows físico, MT5 nativo e jornadas finais continuam pendentes.
+
+Arquivos da implementação em `mt5_extracao/api/backtests_view.py` · `mt5_extracao/api/data_tools.py` · `mt5_extracao/api/server.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/views/backtests.js` · `mt5_extracao/api/web/js/views/data.js` · `mt5_extracao/api/web/js/views/robots.js` · `tests/test_mt5_plus_data_browser.py` · `tests/test_mt5_plus_studies.py`.
+
 ### UX-10 · Laboratório por tarefas, contexto e revisão explícita
 
-[PR da UX-10](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-10-etapas) sobre #600 · `tarefa/mt5-plus-ux-09-teclado`. Laboratório e Dados · F9 · MP-PAR-03, MP-PAR-09. Validada em Linux.
+[#601](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/601) sobre #600 · `tarefa/mt5-plus-ux-09-teclado`. Laboratório e Dados · F9 · MP-PAR-03, MP-PAR-09. Validada em Linux.
 
 Analisar, Compor, Validar e outras funções compartilhavam uma página longa com excesso horizontal. A série mudava de EURUSD M5 para outras seleções sem comparação explícita e abrir presets podia criar Default.
 

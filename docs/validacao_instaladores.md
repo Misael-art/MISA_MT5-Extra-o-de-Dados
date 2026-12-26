@@ -13,6 +13,7 @@
 - [ ] **UX-08** · Abrir Performance › Simulação. Em Operar › Boleta, reservar uma unidade, acompanhar prazo e aguardar confirmação sem clicar aceite. Verificar recibo (revisão 2), preparar outra intenção, aceitar, executar, conferir sem proteção, aplicar stop 95/alvo 105, verificar recibo da revisão e simular saída a 105. Conferir Performance, curva, negócios, Calendário, Dossiê e conta original.
 - [ ] **UX-09** · Em Robôs, buscar Tendência EMA+ATR, abrir por teclado e mouse, conferir título/foco, Voltar e abrir última linha. Ctrl+K, buscar conexão/estudos salvos/histórico/matriz; abrir destino sem iniciar ação. Em 880/900/901/1280 px, navegar pelo menu e alternar compacto/expandido.
 - [ ] **UX-10** · Dados EURUSD M5 → Laboratório Analisar, alterar barras → Compor, conferir M5 vs M15, usar contexto → Validar, usar contexto, conferir diferença da janela → Analisar, campos mantidos. Abrir presets sem criar, confirmar Default separado quando Expert válido. Conferir matriz, nomes e largura a 130%.
+- [ ] **UX-11** · Dados EURUSD M5 → Qualidade → Verificar série local, sem coletar. Backtests EMA+ATR EURUSD M15: verificar revisão e limitações antes do botão. Revisar lote dois ativos/M5+M15 sem confirmar. Robôs → EMA+ATR, conferir TF e risco configurado, sem executar. Revisão individual sintética compara cobertura com snapshot e rejeita mudança.
 <!-- ux-windows -->
 
 Pendência Dashboard DASH-01 (31/10/2026): conferir `run.bat --cli dashboard`,
