@@ -117,6 +117,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     layoutKey = "";
     readAngular(false);
     while (chart.panes().length > 1) chart.removePane(chart.panes().length - 1);
+    chartBox.dataset.paneCount = "1";
   }
 
   function clearData() {
@@ -169,6 +170,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     const dense = plan.length > 6;
     const paneHeight = individual ? 136 : dense ? 110 : 128;
     const fullPaneHeight = individual ? 124 : dense ? 96 : 110;
+    chartBox.dataset.paneCount = String(plan.length);
     chartBox.style.setProperty("--operate-chart-height", `${guided ? 565 : Math.max(560, 370 + (plan.length - 1) * paneHeight)}px`);
     chartBox.style.setProperty("--operate-full-height", `${guided ? 455 : Math.max(520, 270 + (plan.length - 1) * fullPaneHeight)}px`);
     const indices = new Map(bars.map(({ time }, index) => [time, index]));
@@ -277,6 +279,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     const paneTitle = name === (items[0]?.ind.key ?? items[0]?.ind.id) || name === items[0]?.ind.id
       ? items[0].ind.label : name;
     scene.caption = caption ? [caption.title, caption.reference].filter(Boolean).join(" · ") : paneTitle;
+    const displayedPaneTitle = name === PRICE && items.length ? "Preço · indicadores sobrepostos" : paneTitle;
     const dual = axes.has("left") && axes.has("right");
     const primary = paneArt.length > 1 ? primaryChartButton(scene.caption, () => {
       if (scene.name !== primaryKey && selectable(scene)) markPrimary(scene, true);
@@ -287,7 +290,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     scene.angularReference = items.some(({ ind }) => ind.angular_output === "angle")
       ? h("span", { class: "angular-reference", hidden: true }) : null;
     const legend = h("div", { class: solo ? "operate-pane-legend operate-pane-legend-individual" : "operate-pane-legend", dataset: { pane: name } },
-      primary, !solo && (items.length || primary) ? h("span", { class: "operate-pane-title" }, paneTitle) : null,
+      primary, !solo && (items.length || primary) ? h("span", { class: "operate-pane-title" }, displayedPaneTitle) : null,
       items.map((item) => {
         const { ind, instance, axis, style, study } = item;
         const title = (caption && !ind.key ? caption.title : null) || `${ind.label}${dual ? (axis === "left" ? " (esq.)" : " (dir.)") : ""}`;
@@ -295,7 +298,8 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
         const label = h("button", { type: "button", class: "operate-legend-item", hidden: hidden.has(instance), dataset: { indicator: ind.id, channel: instance, axis, geometry: style.kind } },
           sample, h("span", { class: "operate-legend-name" }, title),
           caption?.reference ? h("span", { class: "operate-legend-reference" }, caption.reference) : null,
-          caption?.unit ? h("span", { class: "operate-legend-unit" }, caption.unit) : null);
+          caption?.unit ? h("span", { class: "operate-legend-unit" }, caption.unit) : null,
+          ind.id === "momentum.rsi_14" ? h("span", { class: "operate-legend-value" }, "") : null);
         study.label = label;
         setLegendValue(label, item);
         const focus = () => setSceneFocus(scene, instance);
@@ -312,7 +316,9 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
 
   function setLegendValue(label, { ind, lastValue }) {
     const note = ind.note ?? indicatorVisualNote(ind.id);
-    label.title = `${legendText(label)} · ${lastValue}${note ? `. ${note}` : ""}`;
+    const rsi = label.querySelector(".operate-legend-value");
+    if (rsi) rsi.textContent = `${lastValue} · ref. 30 / 70`;
+    label.title = `${legendText(label)}${rsi ? "" : ` · ${lastValue}`}${note ? `. ${note}` : ""}`;
     label.setAttribute("aria-label", label.title);
   }
 

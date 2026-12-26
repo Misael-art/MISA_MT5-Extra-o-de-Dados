@@ -71,9 +71,12 @@ export function primaryChartButton(title, onSelect) {
 }
 
 export function promoteChartPane(chart, pane, stretch = 3) {
+  const scale = chart.timeScale?.();
+  const range = scale?.getVisibleLogicalRange();
   pane.moveTo(0);
   for (const other of chart.panes()) {
     const factor = other === pane ? stretch : 1;
     if (other.getStretchFactor() !== factor) other.setStretchFactor(factor);
   }
+  if (range) scale.setVisibleLogicalRange(range);
 }

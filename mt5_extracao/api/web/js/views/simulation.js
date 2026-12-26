@@ -752,8 +752,8 @@ export function openSimulationEmergency(event) {
   const dialog = h("dialog", { class: "emergency-sim", "aria-labelledby": "emergency-sim-title" },
     h("div", { class: "toolbar" }, h("h2", { id: "emergency-sim-title" }, "Somente simulação"),
       h("button", { autofocus: true, onclick: () => dialog.close() }, "Fechar emergência")),
-    h("p", { class: "notice" }, "A parada do terminal não está disponível no Plus. " +
-      "Para o terminal, use PARAR TUDO em Robôs no MT5 Extração ou o arquivo HDK_KILL.txt."),
+    h("p", { class: "notice" }, "Alcance: somente o diário local SIM, conta de ensaio 11 · QA. Nenhuma ação aqui alcança o terminal MT5, DEMO ou REAL. " +
+      "A parada do terminal não está disponível no Plus."),
     panel);
   document.body.append(dialog);
   dialog.showModal();
@@ -951,13 +951,13 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
     }
     function emergency(action, label, targets) {
       const disabled = uncertain || targets.length === 0 || (action === "exit_scope" && allocation.reserved > 0);
-      return h("button", { disabled, onclick: () => {
+      const trigger = h("button", { disabled, onclick: () => {
         const cancel = h("button", { autofocus: true, onclick: () => prompt.close() }, "Voltar");
-        const prompt = h("dialog", { "aria-label": label, onclose: () => prompt.remove() },
+        const prompt = h("dialog", { "aria-label": label, onclose: () => { prompt.remove(); if (trigger.isConnected) trigger.focus(); } },
           h("h2", {}, label),
           h("p", {}, `SIMULAÇÃO · conta 11 · QA · carteira ${wallet} · SIM · revisão ${data.seq}`),
           h("p", {}, action === "exit_scope" ? `Preço simulado de saída ${fmt.num(data.mark)}. As entradas continuarão bloqueadas.`
-            : "Cancelar apenas o volume pendente. As posições abertas serão mantidas."),
+            : "Cancelar apenas o volume pendente. As posições abertas e suas proteções serão mantidas."),
           h("ul", {}, targets.map(i => h("li", {},
             `${i.side} · ${action === "exit_scope" ? "posição " + i.position_id + " · volume " + i.open : "pendente " + i.pending} · intenção ${i.intent_id}`))),
           h("div", { class: "toolbar" }, cancel, h("button", { onclick: () => {
@@ -967,6 +967,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
         content.append(prompt);
         prompt.showModal();
       } }, label);
+      return trigger;
     }
     if (emergencyOnly) {
       const totals = [1, 2].map(id => {
@@ -979,8 +980,9 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       clear(content,
         h("p", { role: "status", class: "notice" }, data.halted
           ? `Bloqueio confirmado nas duas carteiras · revisão ${lastBlock.seq} · pedido ${lastBlock.command.request_id}`
-          : "Sem bloqueio de emergência. Bloquear impede novas entradas e preserva as pendências e posições."),
-        !data.halted && h("button", { onclick: () => act("halt") }, "Bloquear as duas carteiras de SIM"),
+          : "Sem bloqueio de emergência. Bloquear impede novas entradas e preserva pendências, posições abertas e proteções existentes."),
+        h("p", { class: "hint" }, `Diário local SIM · conta 11 · QA · revisão ${data.seq} · 2 carteiras · não atua no MT5`),
+        !data.halted && h("button", { onclick: () => act("halt") }, "Bloquear novas entradas nas duas carteiras de SIM"),
         h("p", {}, `Conta · reservado ${fmt.num(data.reserved)} · exposição ${fmt.num(data.exposure)}`),
         totals.map(line => h("p", {}, line)),
         uncertain && h("p", { class: "notice", role: "alert" },
@@ -1052,6 +1054,9 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
     const side = h("select", {}, h("option", { value: "compra" }, "Compra"), h("option", { value: "venda" }, "Venda"));
     const quantity = number(1, 1, 5);
     const preview = h("p", { class: "hint", role: "status" });
+    const previewContext = h("p", { class: "hint" });
+    const riskPreview = h("section", { class: "sim-reservation-review", "aria-label": "Revisão antes da reserva" },
+      h("h3", {}, "Revisão antes da reserva"), previewContext, preview);
     const reserve = h("button", { type: "submit", class: "primary" }, "Reservar na simulação");
     const planned = h("input", { type: "checkbox" });
     const initialStop = number(95, data.min_price, data.max_price);
@@ -1104,10 +1109,12 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       showLevels();
       const row = (allocation.previews ?? data.previews).find(value => value.volume === quantity.valueAsNumber);
       reserve.disabled = locked || !row?.allowed || (planned.checked && !validLevels) || (mandatory && !planned.checked);
+      previewContext.textContent = `SIM · conta 11 QA · carteira ${wallet} · revisão ${data.seq} · ${side.value} · ${quantity.valueAsNumber || "—"} unidade(s) · entrada fictícia ${fmt.num(data.entry)} · disponibilidade da conta compartilhada agora ${fmt.num(data.remaining)} · prazo de aceite 5 s. A reserva não é execução.`;
       preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
         : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial da conta) · `
           + (row.wallet_risk_pct == null ? "" : `${fmt.num(row.wallet_risk_pct)}% do capital da carteira · `)
-          + (row.reason ?? (row.remaining < 0 ? "volume acima do limite disponível" : `limite após esta reserva ${fmt.num(row.remaining)}`))
+          + (row.reason ?? (row.remaining < 0 ? "volume acima do limite disponível" : `limite após esta reserva ${fmt.num(row.remaining)} (efetivo para a carteira)`))
+          + (row.allowed ? ` · conta compartilhada após a reserva ${fmt.num(data.remaining - row.reservation)}` : "")
           + (mandatory && !planned.checked ? " · Stop obrigatório. Marque Proteger desde a primeira execução." : "");
     };
     quantity.addEventListener("input", showPreview);
@@ -1118,7 +1125,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       if (!reserve.disabled) act("reserve", crypto.randomUUID(), { side: side.value, volume: quantity.valueAsNumber,
         ...(planned.checked ? { stop: initialStop.valueAsNumber, target: initialTarget.valueAsNumber } : {}) });
     } }, h("label", {}, "Lado ", side), h("label", {}, "Volume ", quantity),
-      h("label", {}, planned, " Proteger desde a primeira execução"), protectionPanel, reserve);
+      h("label", {}, planned, " Proteger desde a primeira execução"), protectionPanel, riskPreview, reserve);
     const mark = number(data.mark ?? data.entry, data.min_price, data.max_price);
     mark.setAttribute("aria-label", "Cotação fictícia de SIM");
     const changeMark = h("form", { class: "toolbar", onsubmit: event => {
@@ -1259,8 +1266,6 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       waiting.length > 0 && h("p", { class: "notice", role: "alert" },
         "Entradas suspensas na conta. Confira o recibo de posse em Experts simulados da carteira. " +
         waiting.map(r => `Carteira ${walletId(r)} · ${r.name}`).join(" / ")),
-      walletSetup(data, allocation, wallet, own, act, uncertain),
-      !allocation.archived && [budget, rulesPanel, robotPanel(data, wallet, act, robotPanels, robotTimers)],
       allocation.max_volume != null && h("p", { class: "hint" },
         `Volume comprometido ${allocation.volume_used} de ${currentMax} · stop ${mandatory ? "obrigatório" : "opcional"}`),
       uncertain && h("p", { class: "notice", role: "alert" }, exitPending
@@ -1272,7 +1277,11 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       data.halted && h("div", { class: "toolbar" },
         emergency("cancel_scope", "Cancelar pendências da carteira", own.filter(i => i.pending)),
         emergency("exit_scope", "Encerrar posições da carteira", own.filter(i => i.open))),
-      !allocation.archived && preview, active, data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
+      active,
+      h("h3", {}, "Configuração da carteira · independente da intenção"),
+      walletSetup(data, allocation, wallet, own, act, uncertain),
+      !allocation.archived && [budget, rulesPanel, robotPanel(data, wallet, act, robotPanels, robotTimers)],
+      data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
   }
   function suspend(message) {
     if (monitor || emergencyOnly) { dropRobotTimers(); clear(content); }

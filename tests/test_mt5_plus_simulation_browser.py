@@ -371,6 +371,8 @@ def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page, ctx = chrome_plus
     page.click("Boleta de simulação")
     page.text("Comissão de ida e volta 2,00 · reserva 12,00")
+    page.text("A reserva não é execução")
+    assert page.js("""(() => { const r=document.querySelector('[aria-label="Revisão antes da reserva"]');const b=[...document.querySelectorAll('button')].find(x=>x.textContent==='Reservar na simulação');return r && b && !!(r.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); })()""")
     page.click("Reservar na simulação")
     page.click("Simular aceite")
     page.click("Simular perda de confirmação")
@@ -2221,9 +2223,10 @@ def test_sim_emergency_from_another_view_preserves_other_wallet_until_confirmed(
     page.route("configuracoes")
     page.click("Emergência SIM")
     page.text("Somente simulação")
+    page.text("Nenhuma ação aqui alcança o terminal MT5, DEMO ou REAL")
     page.text("Carteira 2 · pendente 1 · posição 0")
     assert not simulation.run(ctx.config_path)["halted"]
-    page.click("Bloquear as duas carteiras de SIM")
+    page.click("Bloquear novas entradas nas duas carteiras de SIM")
     page.text("Bloqueio confirmado nas duas carteiras")
     assert page.js("""[...document.querySelectorAll('dialog button')].some(b =>
         b.innerText === 'Encerrar posições da carteira' && b.disabled)""")
@@ -2264,7 +2267,7 @@ def test_sim_emergency_keeps_uncertain_receipt_blocked_across_tabs(chrome_plus):
     page.text("Execução incerta")
     peer = page.another_tab()
     peer.click("Emergência SIM")
-    peer.click("Bloquear as duas carteiras de SIM")
+    peer.click("Bloquear novas entradas nas duas carteiras de SIM")
     peer.text("Bloqueio confirmado nas duas carteiras")
     peer.text("Resultado incerto")
     assert peer.js("""[...document.querySelectorAll("dialog[open] button")].filter(b =>

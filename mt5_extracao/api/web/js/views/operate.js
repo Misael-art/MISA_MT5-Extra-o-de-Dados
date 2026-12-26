@@ -21,6 +21,8 @@ const CHART_TYPES = [["velas", "Velas"], ["barras", "Barras"], ["linha", "Linha"
 export function render(main, { store }) {
   const incoming = routeParams();
   const exactBase = incoming.get("source") === "base";
+  const returnToData = exactBase && incoming.get("retorno") === "dados";
+  let revealIncoming = exactBase;
   const chartBox = h("div", { class: "chart-box", role: "region", "aria-label": "Gráfico de preço e indicadores" });
   const meta = h("p", { class: "chart-meta", role: "status" });
   const symbol = h("select", { "aria-label": "Ativo" });
@@ -60,7 +62,12 @@ export function render(main, { store }) {
     symbol, timeframe, count, source, chartType, capture, fullscreen.element, jumpControl), angularView.element);
   chartBox.title = "No gráfico: digite o TF + Enter (5, 15, 60, D…). Botão do meio mede. Esc sai.";
   const chartScroll = h("div", { class: "operate-chart-scroll", tabindex: 0, "aria-label": "Área rolável dos painéis do gráfico" }, chartBox);
-  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar" }, chartHeader, chartScroll, h("div", {}, meta, fullHistory, angularReadout));
+  const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar", tabindex: -1 },
+    h("div", { class: "operate-chart-top" },
+      h("div", { class: "toolbar" }, h("h2", {}, "Gráfico de consulta"),
+        returnToData && h("button", { type: "button", onclick: () => { location.hash = "#/dados?retorno=grafico"; } }, "Voltar à lista de Dados")),
+      chartHeader, h("div", { class: "operate-chart-context" }, meta, fullHistory)),
+    chartScroll, angularReadout);
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
   const simulation = simulationDetails(true);
@@ -86,10 +93,7 @@ export function render(main, { store }) {
     meta.textContent = `${data.quote.symbol} · ${data.quote.timeframe} · ${replay ? "Reprodução da base" : "Mercado observado"} · SIM · indicadores suspensos durante o ensaio`;
   }, () => draw());
 
-  clear(main, viewHeader("Operar", "Simule diretamente no gráfico com preços observados do terminal ou em reprodução da base. Nenhuma ordem é enviada ao MT5."),
-    simulation.element,
-    ultraReplay(),
-    harmonicReplay(),
+  clear(main, viewHeader("Operar", "Consulte o gráfico da base ou do terminal. O replay e os cenários SIM são separados; nenhuma ordem é enviada ao MT5."),
     h("div", { class: "chart-layout" },
       chartFrame,
       h("div", { class: "grid" },
@@ -99,7 +103,11 @@ export function render(main, { store }) {
           h("div", { class: "operate-indicator-controls" },
             h("label", {}, all, "Carregar todos"), h("label", {}, grouped, "Plotar agrupado")),
           pilot, selection, volumeNote, indicatorList, stateDetails),
-        soonCard("Boleta do terminal", "Comprar, vender, zerar e pendentes viram intenções executadas pelo executor MQL5 sobre a Safety, com auditoria. A simulação no gráfico mantém a execução nativa bloqueada.", "F6"))),
+        soonCard("Boleta do terminal", "Comprar, vender, zerar e pendentes dependem do executor MQL5 sobre a Safety. Execução nativa bloqueada nesta prévia.", "F6"))),
+    h("section", { class: "operate-scenarios", "aria-label": "Cenários isolados e reprodução" },
+      h("h2", {}, "Cenários e reprodução"),
+      h("p", { class: "hint" }, "Escolha um cenário isolado ou uma reprodução específica. Os respectivos históricos permanecem independentes."),
+      simulation.element, ultraReplay(), harmonicReplay()),
     h("div", { class: "grid two section" }, card("Posições abertas", positionsBox), card("Ordens pendentes", ordersBox)),
     h("section", { class: "card section" }, h("h2", {}, "Histórico do dia"),
       h("p", { class: "hint" }, "Operações com entrada ou saída hoje (dia do servidor), dos fatos da conta já gravados. Para trazer os mais novos, sincronize em ",
@@ -217,7 +225,7 @@ export function render(main, { store }) {
     if (exactBase) {
       localStorage.setItem("mt5p.source", source.value);
       const url = source.value === "base" ?
-        "#/operar?" + new URLSearchParams({ symbol: symbol.value, tf: timeframe.value, source: "base" }) : "#/operar";
+        "#/operar?" + new URLSearchParams({ symbol: symbol.value, tf: timeframe.value, source: "base", ...(returnToData ? { retorno: "dados" } : {}) }) : "#/operar";
       history.replaceState(history.state, "", url);
     }
     const mine = ++request;
@@ -257,7 +265,15 @@ export function render(main, { store }) {
       });
       clear(indicatorStates, notes.map((note) => h("li", {}, note)));
       stateDetails.hidden = notes.length === 0;
-      meta.textContent = priceMeta = `${data.symbol} · ${data.timeframe} · ${data.bars.length} barras · origem: ${data.source} · relógio do eixo: ${data.clock}`;
+      const originLabel = data.source === "base" ? "Base local" : data.source === "terminal" ? "Terminal" : data.source;
+      const actualRequested = Number(quick ? 180 : count.value);
+      meta.textContent = priceMeta = `${data.symbol} · ${data.timeframe} · ${originLabel} · ${fmt.int(data.bars.length)} de ${fmt.int(actualRequested)} barras · relógio do eixo: ${data.clock} · última barra: ${fmt.serverTime(data.bars.at(-1)?.time, true)}`;
+      if (revealIncoming) {
+        revealIncoming = false;
+        chartFrame.focus({ preventScroll: true });
+        chartFrame.scrollIntoView({ block: "nearest", behavior: "instant" });
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
       if (quick) {
         meta.textContent = priceMeta += " · janela SIM parcial";
         fullHistory.textContent = "Solicitar " + count.value + " barras ao MT5 · pode sincronizar histórico";
