@@ -337,8 +337,8 @@ function management(data, item, leg, wallet, act) {
   return h("details", {}, h("summary", {}, `Gerir stop da saída ${leg.number}`), form);
 }
 
-function trace(data, ids) {
-  return table([col("Seq.", e => e.seq), col("UTC", e => timestamp(e.time_msc)),
+function trace(data, ids, chart = null) {
+  return table([col("Seq.",e=>chart?h("button",{class:"link",onclick:()=>chart.select(e.seq),"aria-label":`Selecionar evento ${e.seq}`},String(e.seq)):e.seq), col("UTC", e => timestamp(e.time_msc)),
     col("Comando", e => e.trigger && e.command.action === "cancel" ? "Cancelamento do saldo por proteção" :
       e.command.action === "chart.place" ? `Gráfico · ${e.command.kind} · ${e.command.account_mode} · ${e.command.method} · ${e.command.level}` :
       e.command.action === "chart.resize" ? `Novo volume · ${e.command.volume}` :
@@ -375,10 +375,10 @@ function trace(data, ids) {
     col("Bruto", e => e.deal?.profit), col("Comissão", e => e.deal?.commission),
     col("Pedido", e => e.command.request_id), col("Pedido de origem", e => e.parent_request ?? e.command.blocked_id)],
     data.events.filter(e => !ids || ids.includes(e.intent?.position_id)).reverse(),
-    { empty: "Nenhum evento simulado.", maxHeight: "340px" });
+    { empty: "Nenhum evento simulado.", maxHeight: "340px",rowAttrs:e=>({dataset:{simEvent:e.seq}}) });
 }
 
-function dossierLog(data) {
+function dossierLog(data,chart=null) {
   const select = h("select", { "aria-label": "Filtrar diário por intenção" },
     h("option", { value: "" }, "Todas as intenções"),
     data.intents.map(i => h("option", { value: i.intent_id },
@@ -419,10 +419,16 @@ function dossierLog(data) {
             box.append(planChart(`Preços confirmados na revisão ${e.seq}`, data, e.intent, e.intent.protection));
           }
         } }, h("summary", {}, `Ver níveis confirmados na revisão ${e.seq}`))))) : null,
-      trace({ events: rows }));
+      trace({ events: rows },undefined,chart));
+    chart?.refreshHighlights();
     clear(count, `${rows.length} de ${data.events.length} eventos. O filtro inclui a avaliação vinculada e os comandos coletivos de origem e mantém os totais da revisão inteira.`);
   };
   select.addEventListener("change", draw);
+  chart?.subscribe((event,explicit)=>{
+    if(!explicit||!event||!select.value)return;
+    const intent=event.intent?.intent_id??event.command.intent_id;
+    if(intent&&Array.from(select.options).some(o=>o.value===intent)&&select.value!==intent){select.value=intent;draw();}
+  });
   draw();
   return [h("label", {}, "Filtrar diário por intenção ", select), count, events];
 }
@@ -457,15 +463,46 @@ function dossierDownload(data, params) {
   return h("div", { class: "toolbar" }, button, status);
 }
 
-function simulationCharts(data, title, selection) {
-  const equity = equityChart(data.equity_curve, title);
-  const price = simulationPrice(data.events, selection);
-  if (!price) return equity;
-  return {
-    element: [equity?.element, h("h3", {}, "Preço de SIM · negócios e cotações"), price.element,
-      h("p", { class: "hint" }, "Eixo horizontal por evento do diário; vertical em preços fictícios SIM. Setas para cima indicam compras e para baixo, vendas. Selecione um ponto ou escolha o evento na lista. Apenas preços fictícios confirmados.")],
-    draw() { equity?.draw(); price.draw(); },
-    dispose() { equity?.dispose(); price.dispose(); },
+function simulationCharts(data,title,selection={}){
+  const events=new Map(data.events.map(e=>[e.seq,e]));
+  const priced=data.events.filter(e=>e.deal||e.state==="COTACAO");
+  const listeners=[];
+  let selected=0,equity,price;
+  const summary=h("section",{class:"notice","aria-label":"Evento correlacionado de SIM"});
+  function refreshHighlights(){
+    const root=summary.closest(".simulation-content")||summary.closest("#main");
+    if(root)for(const item of root.querySelectorAll("[data-sim-event]")){
+      const active=Number(item.dataset.simEvent)===selected;
+      item.classList.toggle("sim-event-selected",active);
+      if(active)item.setAttribute("aria-current","true");else item.removeAttribute("aria-current");
+    }
+  }
+  function sync(seq,following=false,explicit=true){
+    selected=seq;
+    const event=events.get(seq);
+    if(explicit){selection.initial=seq===0;selection.request=following?null:event?.command.request_id||null;}
+    price?.setSelected(seq,following);
+    equity?.setSelected(seq);
+    if(event?.deal){
+      const deal=event.deal;
+      const op=data.performance.operations.find(o=>o.position_id===deal.position_id);
+      clear(summary,h("strong",{},`Evento #${seq} · ${deal.entry?"Saída":"Entrada"} · ${deal.type?"venda ↓":"compra ↑"} · negócio ${deal.ticket} · posição ${deal.position_id}`),
+        h("p",{class:"hint"},`Preço ${fmt.num(deal.price)} · quantidade ${deal.volume} · ${new Date(deal.time_msc).toISOString()} · ${op?.status??"operação não localizada"}`),
+        op?.net!=null&&h("p",{},`Resultado líquido da operação: ${fmt.signed(op.net)} unidades SIM (independente da direção da ordem).`));
+    }else clear(summary,h("strong",{},seq===0?"Capital inicial · sem negócio":`Evento #${seq} · ${event?.state==="COTACAO"?"Cotação":"Sem preço confirmado"}`),
+      h("p",{class:"hint"},"O patrimônio e o preço usam a sequência real do diário. Este ponto não identifica um negócio de entrada ou saída."));
+    for(const fn of listeners)fn(event,explicit);
+    refreshHighlights();
+  }
+  equity=equityChart(data.equity_curve,title,{choose:seq=>sync(seq,false,true)});
+  price=simulationPrice(data.events,selection,(seq,following)=>sync(seq,following,true));
+  if(!price&&!equity)return null;
+  const initial=selection.initial?0:(data.events.find(e=>e.command.request_id===selection.request)?.seq??priced.at(-1)?.seq??0);
+  return {element:[equity?.element,price&&h("h3",{},"Preço de SIM · negócios e cotações"),price?.element,
+      h("p",{class:"hint"},"Eixo horizontal: sequência do diário, não índice de posição; vertical: unidades fictícias. Setas para cima = compras, para baixo = vendas. O resultado financeiro é uma dimensão distinta."),summary],
+    draw(){equity?.draw();price?.draw();sync(initial,!selection.request&&!selection.initial,false);},
+    select:seq=>sync(seq,false,true),subscribe:fn=>listeners.push(fn),refreshHighlights,
+    dispose(){equity?.dispose();price?.dispose();}
   };
 }
 
@@ -492,23 +529,23 @@ function receiptIds(event) {
       status.textContent = "Texto selecionado. Use Ctrl+C para copiar.";
     }
   };
-  return h("div", { class: "receipt-id" }, content,
+  return h("div", { class: "receipt-id",dataset:{simEvent:event.seq} }, content,
     h("button", { class: "link", "aria-label": `Copiar identificadores do negócio ${event.deal.ticket}`, onclick: copy }, "Copiar identificadores"), status);
 }
 
-function cashDays(data) {
+function cashDays(data,chart=null) {
   if (!data.cash_days?.length) return null;
   const receipts = h("div", { role: "region", "aria-label": "Recibos do dia", tabindex: "-1" });
   const closed = new Map(data.calendar.days.map(day => [day.date, day.n]));
   const balances = new Map(data.equity_curve.map(point => [point.seq, point.balance]));
-  const show = (day, source) => {
+  const show = (day, source, focus=true) => {
     const tickets = new Set(day.tickets);
     const events = data.events.filter(e => e.deal && tickets.has(e.deal.ticket));
     const count = closed.get(day.date) ?? 0;
     const number = (label, value) => ({ label, value, num: true });
     clear(receipts,
       h("div", { class: "toolbar" }, h("h4", {}, "Negócios confirmados em " + day.date),
-        h("button", { class: "link", onclick: () => { clear(receipts); source.focus(); } }, "Fechar recibos")),
+        h("button", { class: "link", onclick: () => { clear(receipts); source?.focus(); } }, "Fechar recibos")),
       h("p", {}, `${events.length} negócio(s) · ${count} ${count === 1 ? "ciclo encerrado" : "ciclos encerrados"} · Líquido dos ciclos fechados `,
         h("strong", { class: fmt.signClass(day.closed) }, fmt.signed(day.closed)), " em unidades SIM"),
       table([
@@ -517,15 +554,15 @@ function cashDays(data) {
         number("Preço", e => fmt.num(e.deal.price)), number("Quantidade", e => fmt.int(e.deal.volume)),
         number("Bruto", e => fmt.signed(e.deal.profit)), number("Comissão", e => fmt.signed(e.deal.commission)),
         number("Saldo confirmado", e => fmt.num(balances.get(e.seq))),
-        number("Negócio", e => e.deal.ticket),
-      ], events),
+        col("Negócio", e => chart?h("button",{class:"link",onclick:()=>chart.select(e.seq),"aria-label":`Selecionar recibo do evento ${e.seq}`},String(e.deal.ticket)):e.deal.ticket),
+      ], events,{rowAttrs:e=>({dataset:{simEvent:e.seq}})}),
       h("div", { class: "receipt-stream" }, events.map(receiptIds)),
-      h("details", {}, h("summary", {}, "Conferir escopo, decisão e proteção de cada negócio"), trace({ events })));
-    receipts.focus({ preventScroll: true });
-    receipts.scrollIntoView({ block: "center" });
+      h("details", {}, h("summary", {}, "Conferir escopo, decisão e proteção de cada negócio"), trace({events},undefined,chart)));
+    chart?.refreshHighlights();
+    if(focus){receipts.focus({preventScroll:true});receipts.scrollIntoView({block:"center"});}
   };
   const amount = (label, key) => ({ label, num: true, value: row => fmt.num(row[key]) });
-  return h("section", { "aria-label": "Movimentos confirmados em SIM" },
+  const section=h("section", { "aria-label": "Movimentos confirmados em SIM" },
     h("h3", {}, "Movimentos por data do negócio · UTC"),
     h("p", { class: "hint" }, "O saldo muda a cada negócio confirmado, incluindo a comissão de entrada e saídas parciais. A posição inteira entra no calendário no dia do encerramento. A perda diária inclui as duas comissões da quantidade encerrada, sem compensar ganhos."),
     table([col("Dia", row => row.date), amount("Bruto", "gross"), amount("Comissões", "commissions"),
@@ -533,11 +570,20 @@ function cashDays(data) {
       amount("Saldo final", "balance"), { label: "Ciclos", value: day => fmt.int(closed.get(day.date) ?? 0), num: true },
       col("Recibos", day => h("button", { class: "link", onclick: event => show(day, event.currentTarget) }, "Ver negócios do dia " + day.date))],
     data.cash_days, { maxHeight: "280px" }), receipts);
+  chart?.subscribe((event,explicit)=>{
+    if(!explicit||!event?.deal)return;
+    const day=data.cash_days.find(row=>row.tickets.includes(event.deal.ticket));
+    if(day&&!receipts.querySelector('[data-sim-event="'+event.seq+'"]')){
+      const source=Array.from(section.querySelectorAll("button")).find(b=>b.textContent==="Ver negócios do dia "+day.date);
+      show(day,source,false);
+    }
+  });
+  return section;
 }
 
-function dailyReport(data, frozen) {
+function dailyReport(data, frozen,chart=null) {
   return [
-    cashDays(data),
+    cashDays(data,chart),
     h("h3", {}, "Calendário simulado · dia da saída em UTC"),
     data.calendar.days.length ? data.calendar.days.map(day => {
       const ids = data.performance.operations.filter(o => o.status === "fechada" &&
@@ -553,7 +599,7 @@ function dailyReport(data, frozen) {
   ];
 }
 
-function intentGroups(data) {
+function intentGroups(data,chart=null) {
   const grouped = new Map();
   for (const event of data.events) {
     const id = event.intent?.intent_id ?? event.command.intent_id;
@@ -570,7 +616,7 @@ function intentGroups(data) {
       box.ontoggle = () => {
         if (box.open && !detail.firstChild) clear(detail,
           h("p", {class:"hint", style:"overflow-wrap:anywhere"}, `Intenção ${i.intent_id} · origem ${i.deployment_id ? "Expert simulado" : "manual SIM"} · posição ${i.open} · pendente ${i.pending}`),
-          trace({events: rows}));
+          trace({events: rows},undefined,chart));
       };
       return box;
     }) : h("p", {class:"hint"}, "Nenhuma intenção simulada."));
@@ -578,7 +624,7 @@ function intentGroups(data) {
 
 function report(data, chart, frozen = false) {
   const summary = data.performance.summary;
-  const daily = dailyReport(data, frozen);
+  const daily = dailyReport(data, frozen,chart);
   const lastExit = data.events.findLast(e => e.deal?.entry === 1);
   const lastDay = lastExit && data.cash_days?.find(day => day.tickets.includes(lastExit.deal.ticket));
   return [
@@ -606,7 +652,7 @@ function report(data, chart, frozen = false) {
     data.deployments && h("details", {}, h("summary", {}, "Implantações no diário"),
       data.deployments.map(r => h("p", { style: "overflow-wrap:anywhere" },
         `${r.name} · carteira ${walletId(r)} · v${r.preset_revision} · último registro ${r.state} em ${timestamp(r.observed_at)} UTC · inputs ${r.inputs_sha}`))),
-    !frozen && intentGroups(data), h("h3", {}, "Diário da simulação"), frozen ? dossierLog(data) : trace(data),
+    !frozen && intentGroups(data,chart), h("h3", {}, "Diário da simulação"), frozen ? dossierLog(data,chart) : trace(data,undefined,chart),
   ];
 }
 

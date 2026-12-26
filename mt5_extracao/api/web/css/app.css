@@ -732,3 +732,16 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 
 .batch-review th,.batch-review td {white-space:normal;overflow-wrap:anywhere;}
 .batch-review th:nth-child(3),.batch-review td:nth-child(3) {white-space:nowrap;}
+
+/* UX-12: preserve access to navigation during vertical scrolling; fixed identity and result in wide tables. */
+.nav {position:sticky;top:var(--topbar-height);align-self:start;max-height:calc(100vh - var(--topbar-height));}
+.table-sort {font:inherit;padding:.15rem .25rem;min-height:0;border:0;border-radius:.2rem;background:transparent;color:inherit;}
+.ranking .table-fixed-id,.operations-table .table-fixed-id {position:sticky;left:0;min-width:11rem;width:11rem;max-width:11rem;white-space:normal;overflow-wrap:anywhere;background:var(--surface);z-index:2;box-shadow:1px 0 var(--border);}
+.ranking .table-fixed-net,.operations-table .table-fixed-net {position:sticky;left:11rem;min-width:6rem;background:var(--surface);z-index:2;box-shadow:1px 0 var(--border);}
+.ranking th.table-fixed-id,.ranking th.table-fixed-net,.operations-table th.table-fixed-id,.operations-table th.table-fixed-net {z-index:4;}
+.ranking tr:hover td,.operations-table tr:hover td {background:var(--select);}
+[data-sim-event].sim-event-selected {background:var(--select);outline:1px solid var(--accent);outline-offset:-1px;}
+
+.robot-catalog .table-fixed-id {position:sticky;left:0;min-width:11rem;max-width:14rem;white-space:normal;background:var(--surface);z-index:2;overflow-wrap:anywhere;}
+.robot-catalog th.table-fixed-id {z-index:3;}
+.robot-catalog td.wrap {min-width:10rem;max-width:20rem;}

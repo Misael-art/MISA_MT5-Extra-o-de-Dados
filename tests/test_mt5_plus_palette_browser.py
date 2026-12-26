@@ -152,3 +152,18 @@ def test_robot_detail_focus_and_return_preserve_catalog(chrome_plus):
     choose()
     assert page.js("document.querySelector('[aria-label=\"Buscar robôs\"]').value")=="Tendencia EMA+ATR"
     assert not page.errors
+
+def test_catalog_filters_show_requirements_without_activation(chrome_plus):
+    page,ctx=chrome_plus
+    page.route("robos")
+    wait_for("catálogo",lambda:page.js("document.querySelectorAll('[data-robot-key]').length>1"))
+    assert "Implantar e executar no terminal não estão disponíveis" in page.js("document.body.innerText")
+    page.js("""(()=>{const s=document.querySelector('[aria-label="Compatibilidade do teste"]');s.value='missing';s.dispatchEvent(new Event('change'))})()""")
+    wait_for("sem série",lambda:page.js("document.querySelector('.robot-catalog').innerText.includes('Sem série local')"))
+    page.js("""(()=>{const s=document.querySelector('[aria-label="Compatibilidade do teste"]');s.value='';s.dispatchEvent(new Event('change'));const q=document.querySelector('[aria-label="Buscar robôs"]');q.value='Tendencia EMA+ATR';q.dispatchEvent(new Event('input'))})()""")
+    assert page.js("document.querySelectorAll('[data-robot-key]').length")==1
+    page.click("Tendência EMA+ATR")
+    page.text("Estratégia de pesquisa")
+    page.click("Voltar ao catálogo")
+    assert page.js("document.querySelector('[aria-label=\"Buscar robôs\"]').value")=="Tendencia EMA+ATR"
+    assert not page.errors

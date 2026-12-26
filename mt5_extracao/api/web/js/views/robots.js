@@ -45,15 +45,25 @@ export function render(main, { store }) {
   const body = h("div", {class:"robot-catalog"});
   const detail = h("div");
   const search = h("input", {type:"search", "aria-label":"Buscar robôs", placeholder:"Nome, chave ou tipo", value:sessionStorage.getItem("mt5p.robotFilter") || ""});
+  const type=h("select",{"aria-label":"Tipo de robô"},h("option",{value:""},"Todos os tipos"));
+  const stage=h("select",{"aria-label":"Estágio do robô"},h("option",{value:""},"Todos os estágios"));
+  const compatible=h("select",{"aria-label":"Compatibilidade do teste"},
+    h("option",{value:""},"Todos os contextos"),h("option",{value:"local"},"Teste Python com base"),
+    h("option",{value:"missing"},"Sem série local"),h("option",{value:"native"},"Tester nativo"),h("option",{value:"no-source"},"Sem código-fonte"));
+  compatible.value=sessionStorage.getItem("mt5p.robotCompatibility")||"";
+  for(const [key,select] of [["Type",type],["Stage",stage],["Compatibility",compatible]])select.addEventListener("change",()=>{
+    sessionStorage.setItem("mt5p.robot"+key,select.value);drawCatalog();
+  });
   let catalog = null, selected = null, returnView = null, catalogGeneration = 0;
   const normal = value=>String(value ?? "").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
   search.addEventListener("input",()=>{sessionStorage.setItem("mt5p.robotFilter",search.value);drawCatalog();});
   const importPath = h("input", { type: "text", placeholder: "caminho de um .mq5/.ex5 ou de uma pasta de robôs neste computador", "aria-label": "Caminho para importar", style: "width:min(100%, 420px);min-width:0" });
   const status = h("p", { class: "hint muted", role: "status" });
   clear(main, viewHeader("Robôs", "Catálogo dos robôs do projeto, o detalhe de cada um e o backtest das estratégias Python com a sua base. Nada nesta tela inicia, pausa ou para robôs."),
-    h("div", { class: "toolbar" }, h("button", { onclick: () => load(true) }, "Reler o catálogo"), importPath, h("button", { onclick: () => importNow() }, "Importar")), status,
+    h("div", { class: "toolbar" }, h("button", { onclick: () => load(true) }, "Reler o catálogo"), importPath, h("button", { onclick: () => importNow() }, "Importar fonte (cadastro)")), status,
+    h("p",{class:"hint"},"Importar registra a fonte; Analisar abre o detalhe; Testar simula com histórico. Qualificar depende de validação. Implantar e executar no terminal não estão disponíveis nesta prévia."),
     launchPolicy(), platform, monitor.element, h("div", { class: "section" },
-      h("div", {class:"toolbar"}, h("label", {}, "Buscar no catálogo ", search)), body), detail,
+      h("div", {class:"toolbar"}, h("label", {}, "Buscar no catálogo ", search), h("label",{},"Tipo ",type),h("label",{},"Estágio ",stage),h("label",{},"Compatibilidade ",compatible)), body), detail,
     h("div", { class: "grid two section" },
       soonCard("Robôs em operação no terminal", "Cartões por implantação com estado, sinal de vida, posição, resultado do dia e só as ações válidas para o estado (MP-ROB-13).", "F8"),
       soonCard("Strategy Tester, bateria completa, presets e PLAY DEMO", "Backtest, replay e bateria completa (--deep) no Tester, criar preset e PLAY com as mesmas travas do MT5 Extração (MP-PAR-05). A bateria de segurança sobre o backtest gravado já está no detalhe do robô.", "F8/F9")));
@@ -70,28 +80,47 @@ export function render(main, { store }) {
     } catch (error) { status.textContent = `Importação recusada: ${error.message}`; }
   }
 
+  function testContext(r){
+    if(!r.has_source)return {key:"no-source",label:"Sem código-fonte · verificar requisitos"};
+    if(!r.key.startsWith("python:"))return {key:"native",label:"Tester nativo · não disponível no Plus"};
+    if(!inventory.some(x=>x.rows>0&&(!r.backtest_source_timeframe||x.timeframe_name===r.backtest_source_timeframe)))
+      return {key:"missing",label:`Sem série local${r.backtest_source_timeframe?" "+r.backtest_source_timeframe:""}`};
+    return {key:"local",label:"Python · base local disponível; teste exploratório"};
+  }
   function drawCatalog() {
     if (!catalog) return;
     const q=normal(search.value.trim());
-    const matching=catalog.items.filter(r=>!q || normal([r.name,r.key,r.kind,r.stage].join(" ")).includes(q));
-    clear(body, h("p", { class: "muted" }, `${matching.length} de ${catalog.items.length} robô(s). ${catalog.live}`), table([
-      { label: "Robô", value: (r) => h("button", { class: "link", dataset:{robotKey:r.key},
-        "aria-pressed":String(selected===r.key), onclick: () => open(r.key,"",true) }, r.name) },
-      { label: "Chave", value: (r) => r.key }, { label: "Tipo", value: (r) => r.kind },
-      { label: "Etapa", value: (r) => r.stage }, { label: "Versão", value: (r) => r.version || "—" },
-      { label: "Timeframes", value: (r) => r.timeframes.join(", ") || "—" }, { label: "Mercados", value: (r) => r.markets || "—" },
-      { label: "Risco", value: (r) => r.risk }, { label: "Presets", num: true, value: (r) => fmt.int(r.presets) },
-      { label: "Backtests", num: true, value: (r) => fmt.int(r.runs) }, { label: "Baterias", num: true, value: (r) => fmt.int(r.checks) },
-      { label: "Avisos", wrap: true, value: (r) => r.notes.join(" · ") || "—" },
-    ], matching, { maxHeight: "520px", empty:"Nenhum robô corresponde à busca." }));
+    const matching=catalog.items.filter(r=>(!q||normal([r.name,r.key,r.kind,r.stage].join(" ")).includes(q))&&
+      (!type.value||r.kind===type.value)&&(!stage.value||r.stage===stage.value)&&(!compatible.value||testContext(r).key===compatible.value));
+    clear(body,h("p",{class:"muted"},`${matching.length} de ${catalog.items.length} robô(s). ${catalog.live}`),table([
+      {label:"Robô",sticky:"table-fixed-id",value:r=>h("button",{class:"link",dataset:{robotKey:r.key},
+        "aria-pressed":String(selected===r.key),onclick:()=>open(r.key,"",true)},r.name)},
+      {label:"Tipo",value:r=>r.kind},{label:"Etapa",value:r=>r.stage},
+      {label:"Compatibilidade para teste",wrap:true,value:r=>testContext(r).label},
+      {label:"Risco configurado",value:r=>r.risk},
+      {label:"Backtests",num:true,value:r=>fmt.int(r.runs)},{label:"Baterias",num:true,value:r=>fmt.int(r.checks)},
+      {label:"Requisitos e detalhes",value:r=>h("details",{},h("summary",{},"Consultar"),
+        h("div",{style:"white-space:normal;overflow-wrap:anywhere;max-width:22rem"},
+          h("p",{},`Chave ${r.key} · versão ${r.version||"—"}`),h("p",{},`TFs de referência ${r.timeframes.join(", ")||"—"} · mercados ${r.markets||"—"}`),
+          h("p",{},`Presets ${r.presets} · ${r.notes.join(" · ")||"sem avisos registrados"}`),
+          h("button",{onclick:()=>open(r.key,"",true)},"Analisar parâmetros")))}
+    ],matching,{maxHeight:"520px",empty:"Nenhum robô corresponde aos filtros."}));
   }
+
   function load(fresh) {
     const mine=++catalogGeneration;
     clear(body, h("p", {class:"muted"}, "Carregando catálogo…"));
     api(`/api/robots${fresh ? "?fresh=true" : ""}`).then(data=>{
       if (mine!==catalogGeneration || !body.isConnected) return;
       if (!data.available) { catalog=null; clear(body,h("div",{class:"notice"},`Catálogo indisponível: ${data.message}`));return; }
-      catalog=data;drawCatalog();
+      catalog=data;
+      for(const [key,select,values,label] of [["Type",type,[...new Set(data.items.map(r=>r.kind))],"Todos os tipos"],
+        ["Stage",stage,[...new Set(data.items.map(r=>r.stage))],"Todos os estágios"]]){
+        const current=sessionStorage.getItem("mt5p.robot"+key)||"";
+        clear(select,h("option",{value:""},label),values.sort().map(v=>h("option",{value:v},v)));
+        select.value=values.includes(current)?current:"";
+      }
+      drawCatalog();
     }).catch(e=>{if(mine===catalogGeneration)clear(body,errorBox(e));});
   }
   function returnCatalog() {

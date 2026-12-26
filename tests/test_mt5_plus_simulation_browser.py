@@ -768,6 +768,8 @@ def test_sim_price_uses_confirmed_receipts_and_follows_live_revision(chrome_plus
         select.scrollIntoView({{block:'center'}});
     }})()""")
     observer.text("Cotação · 107,00 · evento 6")
+    assert observer.js("document.querySelector('[aria-label=\"Evento na curva de patrimônio\"]').value")=="6"
+    assert observer.js("!!document.querySelector('[data-sim-event=\"6\"].sim-event-selected')")
     observer.js(f"""window.previousSimSelect = document.querySelector('{selector} select'); true""")
     observer.click("Reler diário")
     wait_for("novo recibo após a releitura", lambda: observer.js(f"""
@@ -778,6 +780,11 @@ def test_sim_price_uses_confirmed_receipts_and_follows_live_revision(chrome_plus
     observer.capture("marcacao")
     observer.click("Seguir último evento")
     assert observer.js(f"""document.querySelector('{selector} select').value""") == "7"
+    assert observer.js("document.querySelector('[aria-label=\"Evento na curva de patrimônio\"]').value")=="7"
+    assert observer.js("!!document.querySelector('.receipt-id[data-sim-event=\"7\"].sim-event-selected')")
+    observer.js("""(()=>{const sel=document.querySelector('[aria-label="Evento na curva de patrimônio"]');sel.value='6';sel.dispatchEvent(new Event('change'))})()""")
+    assert observer.js(f"""document.querySelector('{selector} select').value""") == "6"
+    observer.click("Seguir último evento")
     observer.click("Abrir dossiê desta revisão")
     observer.text("Revisão congelada 7")
     observer.text("Saída · venda · negócio 2 · posição 1 · 1 a 107,00")
