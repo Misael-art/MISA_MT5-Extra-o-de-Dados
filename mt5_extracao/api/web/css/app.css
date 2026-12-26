@@ -692,3 +692,7 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 
 /* Em janelas baixas, preço e um indicador mantêm ambos os painéis em vista; estudos extensos preservam a área rolável. */
 .operate-chart-frame:not(:fullscreen) .chart-box:is([data-pane-count="1"], [data-pane-count="2"]) { height: min(var(--operate-chart-height, 560px), max(420px, 58dvh)); }
+
+/* UX-08: ensaios de falha separados das ações usuais do diário local. */
+.sim-failure-lab { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; border: 1px dashed var(--border); padding: .4rem .6rem; min-width: 0; }
+.sim-failure-lab legend { color: var(--muted); font-size: var(--fs-small); }

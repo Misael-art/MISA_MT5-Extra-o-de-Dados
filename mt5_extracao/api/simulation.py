@@ -37,7 +37,7 @@ FIELDS = {
     "protect": {"stop", "target"}, "lose_exit_ack": {"volume", "price"},
     "cancel_scope": set(), "exit_scope": set(),
     "mark": {"price"}, "reserve": {"volume", "side"}, "amend": {"volume"}, "accept": set(),
-    "reject": set(), "cancel": set(), "fill": {"volume"}, "lose_ack": {"volume"},
+    "reject": set(), "expire": set(), "cancel": set(), "fill": {"volume"}, "lose_ack": {"volume"},
     "reconcile": set(), "exit": {"volume", "price"}, "halt": set(), "resume": set(),
 }
 # Conferir a conta inteira dentro da mesma transação que alteraria o risco.
@@ -569,6 +569,12 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         raise SimulationError("Ação incompatível com a situação da intenção.")
     elif action == "cancel":
         item.update(state="CANCELADA", pending=0)
+    elif action == "expire":
+        # O temporizador do cliente não decide a situação financeira. O serviço
+        # confirma o prazo com seu próprio relógio e nunca executa uma entrada.
+        if item["state"] != "GRAVADA" or item.get("chart") or now < item["expires_at"]:
+            raise SimulationError("Prazo ainda não confirmado como encerrado. Releia o diário.")
+        item.update(state="EXPIRADA", pending=0)
     elif item["state"] == "GRAVADA" and action in ("accept", "reject"):
         if now >= item["expires_at"]:
             item.update(state="EXPIRADA", pending=0)
@@ -955,6 +961,11 @@ def _read_journal(db, *, after=0, through=2**63 - 1, limit=-1, migrate=False):
     return events
 
 
+def service_clock():
+    """Relógio do diário, fora do conteúdo e do hash de fotografias."""
+    return time.time_ns() // 1_000_000
+
+
 def run(config_path, command=None, *, cut=None):
     """O arquivo fica ao lado da configuração resolvida, independente da base habitual."""
     path = Path(config_path).resolve().with_suffix(".plus-simulation.sqlite3")
@@ -1010,7 +1021,7 @@ def run(config_path, command=None, *, cut=None):
                     raise SimulationError("Pedido já registrado. Releia o diário.")
             if command["expected_seq"] != len(events):
                 raise SimulationError("A simulação mudou. Releia o diário antes de confirmar.")
-            now = time.time_ns() // 1_000_000
+            now = service_clock()
             if events and now < events[-1]["time_msc"]:
                 raise SimulationError("Relógio anterior ao último evento. Confira a hora do sistema.")
             if command["action"] in ENTRY_ACTIONS or (command["action"] == "chart.move" and
@@ -1079,12 +1090,17 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
                                      _limits(events), _wallet_rules(events), _profiles(events), None,
                                      events, starting=deployment)
     elif affected is None:
-        state, item, deal = _transition(db, command, *_snapshot(events), seq, now, _last_mark(events),
+        items, deals, halted = _snapshot(events)
+        expired = items.get(command.get("intent_id")) if command["action"] == "expire" else None
+        released = _risk([expired])[0] if expired is not None else None
+        state, item, deal = _transition(db, command, items, deals, halted, seq, now, _last_mark(events),
                                        _limits(events), _wallet_rules(events), _profiles(events), leg_number, events)
     else:
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
+    if command["action"] == "expire":
+        event["released_reservation"] = released
     if exit_preset:
         item["exit_preset"] = exit_preset
     if grid:

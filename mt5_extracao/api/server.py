@@ -337,6 +337,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def simulation_snapshot():
         return simulation_result()
 
+    @app.get("/api/simulation/clock")
+    def simulation_clock():
+        from .simulation import service_clock
+        return JSONResponse({"now_msc": service_clock()}, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/simulation/levels")
     def simulation_levels(chart: bool = False):
         if chart:

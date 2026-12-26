@@ -103,7 +103,7 @@ function allocations(data) {
 const timestamp = ms => new Date(ms).toISOString().slice(0, 23).replace("T", " ");
 const actions = { "chart.place": "Ordem no gráfico", "chart.move": "Alteração no gráfico", "chart.quote": "Cotação de SIM",
   "chart.close": "Saída pelo gráfico", "chart.resize": "Volume da pendente", plan_stops: "Saídas com stops individuais", plan_exits: "Plano de saídas", block_delivery: "Bloqueio da entrega", wallet_limit: "Limite da carteira", protect: "Proteção", cancel_scope: "Cancelamento da carteira", exit_scope: "Saída da carteira",
-  mark: "Marcação", reserve: "Reserva", accept: "Aceite", amend: "Alteração", cancel: "Cancelamento",
+  mark: "Marcação", reserve: "Reserva", accept: "Aceite", expire: "Vencimento confirmado", amend: "Alteração", cancel: "Cancelamento",
   reject: "Recusa", lose_exit_ack: "Saída sem confirmação", lose_ack: "Confirmação perdida", reconcile: "Recibo verificado",
   fill: "Execução", exit: "Saída", halt: "Bloqueio", resume: "Retomada" };
 const col = (label, value) => ({ label, value });
@@ -463,7 +463,7 @@ function simulationCharts(data, title, selection) {
   if (!price) return equity;
   return {
     element: [equity?.element, h("h3", {}, "Preço de SIM · negócios e cotações"), price.element,
-      h("p", { class: "hint" }, "Eixo horizontal por evento do diário. Setas para cima indicam compras e para baixo, vendas. Selecione um ponto ou escolha o evento na lista. Apenas preços fictícios confirmados.")],
+      h("p", { class: "hint" }, "Eixo horizontal por evento do diário; vertical em preços fictícios SIM. Setas para cima indicam compras e para baixo, vendas. Selecione um ponto ou escolha o evento na lista. Apenas preços fictícios confirmados.")],
     draw() { equity?.draw(); price.draw(); },
     dispose() { equity?.dispose(); price.dispose(); },
   };
@@ -553,26 +553,60 @@ function dailyReport(data, frozen) {
   ];
 }
 
+function intentGroups(data) {
+  const grouped = new Map();
+  for (const event of data.events) {
+    const id = event.intent?.intent_id ?? event.command.intent_id;
+    if (!id) continue;
+    if (!grouped.has(id)) grouped.set(id, []);
+    grouped.get(id).push(event);
+  }
+  return h("section", {"aria-label":"Intenções e estados de SIM"},
+    h("h3", {}, "Intenções e evolução do estado"),
+    data.intents.length ? data.intents.map(i => {
+      const detail = h("div");
+      const rows = grouped.get(i.intent_id) ?? [];
+      const box = h("details", {}, h("summary", {}, `Carteira ${walletId(i)} · ${i.side} · ${stateLabel[i.state] ?? i.state} · ${rows.length} eventos`), detail);
+      box.ontoggle = () => {
+        if (box.open && !detail.firstChild) clear(detail,
+          h("p", {class:"hint", style:"overflow-wrap:anywhere"}, `Intenção ${i.intent_id} · origem ${i.deployment_id ? "Expert simulado" : "manual SIM"} · posição ${i.open} · pendente ${i.pending}`),
+          trace({events: rows}));
+      };
+      return box;
+    }) : h("p", {class:"hint"}, "Nenhuma intenção simulada."));
+}
+
 function report(data, chart, frozen = false) {
   const summary = data.performance.summary;
+  const daily = dailyReport(data, frozen);
+  const lastExit = data.events.findLast(e => e.deal?.entry === 1);
+  const lastDay = lastExit && data.cash_days?.find(day => day.tickets.includes(lastExit.deal.ticket));
   return [
     data.risk_day != null && h("p", { class: "hint" },
       `Perdas em ${timestamp(data.risk_day * 86400000).slice(0, 10)} UTC: ${fmt.num(data.daily_loss)} · disponível ${fmt.num(data.remaining)}. As saídas com prejuízo consomem o limite do dia, incluindo as duas comissões. Ganhos não repõem o limite.`),
-    h("div", { class: "grid two" },
+    h("div", { class: "grid cards", "aria-label": "Valores confirmados da conta simulada" },
+      metric("Capital inicial SIM", fmt.num(data.capital), "Referência inicial, não é resultado"),
+      metric("Limite disponível", fmt.num(data.remaining), `Limite diário SIM ${fmt.num(data.risk_limit)}`),
+      metric("Reserva vigente", fmt.num(data.reserved), "Só intenções confirmadas no diário"),
+      metric("Exposição vigente", fmt.num(data.exposure), "Posições de SIM"),
+      metric("Perda consumida", fmt.num(data.daily_loss), "Dia UTC · sem compensar ganhos"),
+      metric("Resultado realizado", fmt.signed(data.realized), "Negócios confirmados e comissões", fmt.signClass(data.realized)),
       metric(data.reconciled ? "Saldo simulado" : "Último saldo confirmado", fmt.num(data.balance), `Capital inicial ${fmt.num(data.capital)} · inclui parciais e comissões`),
       metric("Patrimônio simulado", fmt.num(data.equity), data.reconciled
         ? `Realizado ${fmt.signed(data.realized)} · flutuante ${fmt.signed(data.floating)}`
         : "Pendente de conferência. A execução incerta não entrou nos totais."),
       metric("Último preço de SIM", fmt.num(data.mark), data.marked_at ? timestamp(data.marked_at) + " UTC" : "Sem execução"),
-      metric("Líquido fechado", fmt.num(summary.net), `${summary.n} ${summary.n === 1 ? "operação" : "operações"} · bruto ${fmt.num(summary.gross)} · custos ${fmt.num(summary.costs)}`)),
+      metric("Líquido fechado", fmt.signed(summary.net), `${summary.n} ${summary.n === 1 ? "operação" : "operações"} · bruto ${fmt.num(summary.gross)} · custos ${fmt.num(summary.costs)}`)),
+    lastDay && daily[0] && h("div", {class:"toolbar"}, h("span", {class:"hint"}, `Última saída · revisão ${lastExit.seq} · ${eventScope(lastExit)} · negócio ${lastExit.deal.ticket}`),
+      h("button", {class:"link", onclick: () => [...daily[0].querySelectorAll("button")].find(b=>b.textContent==="Ver negócios do dia "+lastDay.date)?.click()}, "Conferir recibo da última saída")),
     chart && [h("h3", {}, "Patrimônio confirmado · SIM"), chart.element,
-      h("p", { class: "hint" }, "Capital inicial e cada execução ou cotação confirmada, na ordem do diário. Períodos de incerteza não produzem pontos.")],
-    dailyReport(data, frozen),
+      h("p", { class: "hint" }, "Eixo vertical: patrimônio em unidades fictícias SIM. Capital inicial e cada execução ou cotação confirmada, na ordem do diário. Períodos de incerteza não produzem pontos.")],
+    daily,
     allocations(data),
     data.deployments && h("details", {}, h("summary", {}, "Implantações no diário"),
       data.deployments.map(r => h("p", { style: "overflow-wrap:anywhere" },
         `${r.name} · carteira ${walletId(r)} · v${r.preset_revision} · último registro ${r.state} em ${timestamp(r.observed_at)} UTC · inputs ${r.inputs_sha}`))),
-    h("h3", {}, "Diário da simulação"), frozen ? dossierLog(data) : trace(data),
+    !frozen && intentGroups(data), h("h3", {}, "Diário da simulação"), frozen ? dossierLog(data) : trace(data),
   ];
 }
 
@@ -771,8 +805,9 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
   let connected = false;
   let disposed = false;
   const priceSelection = {}, chartState = {};
-  const robotTimers = [], robotPanels = new Set();
-  function dropRobotTimers() { while (robotTimers.length) clearTimeout(robotTimers.pop()); }
+  const robotTimers = [], robotPanels = new Set(), expirationAttempts = new Map();
+  let deadlineEpoch = 0, focusAfterExpire = null;
+  function dropRobotTimers() { ++deadlineEpoch; while (robotTimers.length) clearTimeout(robotTimers.pop()); }
   let selectedWallet = 1;
   let revision = -1;
   let generation = 0;
@@ -784,6 +819,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
   const content = h("div", { class: "simulation-content" });
   const status = h("p", { role: "status" });
   const reload = h("button", { onclick: () => {
+    expirationAttempts.clear();
     if (failed && !disposed) {
       offEvents();
       failed = false;
@@ -832,7 +868,9 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
     busy = true;
     reload.disabled = true;
     content.inert = true;
-    clear(status, "Consultando diário…");
+    clear(status, command?.action === "expire" ? "Prazo encerrado na contagem · confirmação pendente pelo serviço."
+      : ["protect", "plan_exits", "plan_stops", "apply_exit_preset"].includes(command?.action)
+        ? "Proteção proposta · confirmação pendente pelo serviço." : "Consultando diário…");
     try {
       if (command && command.action !== "block_delivery") {
         if (sessionStorage.getItem(pendingKey)) throw new Error("Confira a entrega anterior.");
@@ -865,6 +903,12 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
           // Recusa explícita do serviço para este comando. Não houve aceite.
           if (command.action.startsWith("chart.")) {
             clear(proof, errorBox(error), "Ordem recusada. Confira novamente os níveis do gráfico.");
+            pending = true;
+          } else if (command.action === "expire") {
+            clear(proof, errorBox(error), "Vencimento ainda sem confirmação; conferindo o diário.");
+            pending = true;
+          } else if (["protect", "plan_exits", "plan_stops", "apply_exit_preset"].includes(command.action)) {
+            clear(proof, errorBox(error), "Proteção recusada. Consulte a última situação confirmada; os níveis propostos não foram aplicados.");
             pending = true;
           }
           if (sessionStorage.getItem(pendingKey) === command.request_id) sessionStorage.removeItem(pendingKey);
@@ -1063,7 +1107,8 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
     const initialTarget = number(105, data.min_price, data.max_price);
     const estimate = h("span", { role: "status", class: "hint" });
     const protectionPanel = h("fieldset", { hidden: true, disabled: true },
-      h("legend", {}, "Proteção de SIM"),
+      h("legend", {}, "Proteção proposta de SIM"),
+      h("p", {class:"hint"}, "Os níveis só se tornam vigentes para o volume efetivamente executado e confirmado."),
       h("div", { class: "toolbar" }, h("label", {}, "Stop inicial ", initialStop),
         h("label", {}, "Alvo inicial ", initialTarget), estimate),
       h("p", { class: "hint" }, "O primeiro nível atingido cancela o saldo de entrada e encerra o volume aberto ao preço informado. A saída pode ultrapassar o nível. A reserva considera o pior preço de SIM."));
@@ -1109,9 +1154,9 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       showLevels();
       const row = (allocation.previews ?? data.previews).find(value => value.volume === quantity.valueAsNumber);
       reserve.disabled = locked || !row?.allowed || (planned.checked && !validLevels) || (mandatory && !planned.checked);
-      previewContext.textContent = `SIM · conta 11 QA · carteira ${wallet} · revisão ${data.seq} · ${side.value} · ${quantity.valueAsNumber || "—"} unidade(s) · entrada fictícia ${fmt.num(data.entry)} · disponibilidade da conta compartilhada agora ${fmt.num(data.remaining)} · prazo de aceite 5 s. A reserva não é execução.`;
+      previewContext.textContent = `SIM · conta 11 QA · carteira ${wallet} · revisão ${data.seq} · ${side.value} · ${quantity.valueAsNumber || "—"} unidade(s) · entrada fictícia ${fmt.num(data.entry)} · disponibilidade da conta compartilhada agora ${fmt.num(data.remaining)} · reserva vigente da conta ${fmt.num(data.reserved)} · prazo de aceite 5 s. A reserva não é execução.`;
       preview.textContent = !row ? "Informe uma quantidade inteira entre 1 e 5."
-        : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial da conta) · `
+        : `Comissão de ida e volta ${fmt.num(row.fees)} · reserva ${fmt.num(row.reservation)} (${fmt.num(row.risk_pct)}% do capital inicial da conta) · apenas projetada · `
           + (row.wallet_risk_pct == null ? "" : `${fmt.num(row.wallet_risk_pct)}% do capital da carteira · `)
           + (row.reason ?? (row.remaining < 0 ? "volume acima do limite disponível" : `limite após esta reserva ${fmt.num(row.remaining)} (efetivo para a carteira)`))
           + (row.allowed ? ` · conta compartilhada após a reserva ${fmt.num(data.remaining - row.reservation)}` : "")
@@ -1133,6 +1178,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       act("mark", null, { price: mark.valueAsNumber });
     } }, h("label", {}, "Cotação fictícia de SIM ", mark),
       h("button", { type: "submit" }, "Marcar posições abertas"));
+    const deadlineViews = new Map();
     const active = own.filter(i => i.pending || i.open).reverse().map(i => {
       const qty = number(i.pending || i.open, 1, 5);
       const price = number(i.entry_price ?? data.entry, data.min_price, data.max_price);
@@ -1162,9 +1208,12 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
             (i.chart.limit_price == null ? "" : ` · limite ${i.chart.limit_price}`) +
             (i.expires_at == null ? " · até cancelar" : ` · vence ${timestamp(i.expires_at)} UTC`)));
         } else if (i.state === "GRAVADA") {
-          const accept = button("accept", "Simular aceite", blocked());
+          const accept = button("accept", "Simular aceite", true);
+          const reject = button("reject", "Simular recusa", true);
+          const countdown = h("span", {class:"notice", "aria-label":"Prazo de aceite", tabindex:"0"}, "Conferindo o relógio do serviço…");
           entryControls.push(accept);
-          controls.push(h("span", {}, `Aceite até ${timestamp(i.expires_at)} UTC`), accept, button("reject", "Simular recusa"));
+          deadlineViews.set(i.intent_id, {countdown, accept, reject, blocked});
+          controls.push(h("span", {}, `Aceite até ${timestamp(i.expires_at)} UTC`), countdown, accept, reject);
         } else {
           const amend = !i.deployment_id && i.state === "ACEITA" && button("amend", "Alterar volume");
           const fill = button("fill", "Simular execução");
@@ -1194,7 +1243,8 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
           };
           qty.addEventListener("input", previewChange);
           previewChange();
-          controls.push(h("label", {}, "Quantidade ", qty), amend, fill, lost, note);
+          controls.push(h("label", {}, "Quantidade ", qty), amend, fill, note,
+            h("fieldset", {class:"sim-failure-lab"}, h("legend", {}, "Ensaios de falha (SIM)"), lost));
         }
         if (i.deployment_id) {
           const warning = h("span", { role: "status", class: "hint" });
@@ -1212,7 +1262,7 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
         qty.max = i.open;
         controls.push(h("label", {}, "Quantidade ", qty),
           h("label", {}, "Preço de saída ", price), button("exit", "Simular saída"),
-          button("lose_exit_ack", "Simular perda de confirmação da saída"));
+          h("fieldset", {class:"sim-failure-lab"}, h("legend", {}, "Ensaios de falha (SIM)"), button("lose_exit_ack", "Simular perda de confirmação da saída")));
         const buy = i.side === "compra";
         const low = Math.min(i.entry_price ?? data.entry, data.mark) - 1;
         const high = Math.max(i.entry_price ?? data.entry, data.mark) + 1;
@@ -1231,18 +1281,35 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
             controls.push(h("form", { class: "toolbar", onsubmit: event => {
               event.preventDefault();
               act("protect", i.intent_id, { stop: stop.valueAsNumber, target: target.valueAsNumber });
-            } }, h("label", {}, "Stop ", stop), h("label", {}, "Alvo ", target),
+            } }, h("strong", {}, "Níveis propostos (não aplicados até a confirmação)"),
+            h("label", {}, "Stop ", stop), h("label", {}, "Alvo ", target),
             h("button", { type: "submit" }, i.protection ? "Alterar proteção" : "Aplicar proteção")));
           }
         } else controls.push(h("span", {}, "Cotação no limite de SIM. Sem espaço para stop e alvo."));
       }
       const state = i.state === "CANCELADA" && i.open ? "Saldo cancelado" : stateLabel[i.state] ?? i.state;
-      return h("section", {}, h("h3", {}, `${i.side} · ${state} · pendente ${i.pending} · posição aberta ${i.open}`),
+      const covered = i.protection?.legs
+        ? i.protection.legs.reduce((n, leg) => n + (leg.stop != null || i.protection.stop != null ? leg.remaining : 0), 0)
+        : i.protection?.stop != null ? i.open : 0;
+      const protectionReceipt = data.events.findLast(e => e.intent?.intent_id === i.intent_id &&
+        e.intent.protection && e.intent.open > 0 && (e.state === "PROTEGIDA" || e.deal || e.command.action === "tighten_stop"));
+      const protectionState = i.state === "INCERTA" ? "Proteção desconhecida · confirmação pendente"
+        : !i.protection ? "Sem proteção vigente"
+        : !i.open ? "Proteção proposta · aguarda execução confirmada"
+        : covered < i.open || i.pending > 0 ? "Proteção parcialmente aplicada"
+        : "Proteção vigente";
+      const protectionNotice = h("section", {class:"notice", "aria-label":"Estado confirmado da proteção"},
+        h("strong", {}, protectionState),
+        h("p", {class:"hint"}, i.state === "INCERTA" ? "O último estado confirmado não comprova a execução incerta."
+          : `Volume com stop confirmado ${covered} de ${i.open} aberto(s) · pendente ${i.pending} (não executado).`),
+        protectionReceipt && h("p", {class:"hint", style:"overflow-wrap:anywhere"}, `Recibo da revisão ${protectionReceipt.seq} · ${timestamp(protectionReceipt.time_msc)} UTC · pedido ${protectionReceipt.command.request_id}`));
+      return h("section", {dataset:{simIntent:i.intent_id}}, h("h3", {}, `${i.side} · ${state} · pendente ${i.pending} · posição aberta ${i.open}`),
         h("p", { class: "hint" }, `Intenção ${i.intent_id} · ordem ${i.order ?? "aguardando"} · flutuante ${fmt.signed(i.floating)}`),
         i.deployment_id && h("p", {}, `Expert simulado · magic ${i.magic} · implantação ${i.deployment_id}`),
+        protectionNotice,
         !i.open && i.protection && h("p", {}, `Stop ${i.protection.stop ?? "—"} · alvo ${i.protection.target ?? "—"} · aguardando execução`),
-        i.open > 0 && h("p", {}, i.protection?.legs?.[0]?.stop != null
-          ? `Stops individuais · volume protegido ${i.open}`
+        i.open > 0 && i.state !== "INCERTA" && h("p", {}, i.protection?.legs?.[0]?.stop != null
+          ? `Stops individuais · volume protegido ${covered}`
           : i.protection
             ? `Stop ${i.protection.stop ?? "—"} · alvo ${i.protection.target ?? "—"} · ${i.protection.stop == null ? "volume sem stop" : "volume protegido"} ${i.open}`
           : i.pending ? "Cancele ou execute o saldo pendente para proteger a posição." : "Posição sem proteção."),
@@ -1253,6 +1320,12 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
             !uncertain && management(data, i, leg, wallet, act)))),
         h("div", { class: "toolbar" }, controls));
     });
+    const expiration = data.events.findLast(e => e.state === "EXPIRADA" && walletId(e.command) === wallet);
+    const expiryReceipt = expiration && h("section", {class:"notice", tabindex:"-1", "aria-label":"Recibo de vencimento", dataset:{expiredIntent:expiration.intent?.intent_id}},
+      h("strong", {}, "Prazo encerrado · Sem execução" + (expiration.released_reservation != null ? ` · ${fmt.num(expiration.released_reservation)} unidades liberadas` : " · reserva liberada")),
+      h("p", {}, `Confirmado pelo serviço · revisão ${expiration.seq} · ${timestamp(expiration.time_msc)} UTC · reserva vigente da conta ${fmt.num(data.reserved)} · disponibilidade atual ${fmt.num(data.remaining)}`),
+      h("p", {class:"hint",style:"overflow-wrap:anywhere"}, `Intenção ${expiration.intent.intent_id} · pedido ${expiration.command.request_id} · nenhuma posição criada por este vencimento.`),
+      h("button", {onclick:()=>{reserve.focus({preventScroll:true});reserve.scrollIntoView({block:"center"});}}, "Preparar outra intenção"));
     clear(content, h("div", { class: "toolbar" }, h("label", {}, "Carteira da boleta ", select),
       h("strong", {}, `Carteira ${wallet} · reservado ${allocation.reserved} · exposição ${allocation.exposure}`)),
       h("p", { class: "hint" }, "As duas carteiras compartilham capital, limite diário, cotação, bloqueio de entradas e conciliação da conta. A boleta e as ações coletivas usam apenas a carteira selecionada. Abaixo, o relatório reúne a conta inteira."),
@@ -1277,11 +1350,70 @@ export function simulationPanel(root, interactive = false, monitor = null, emerg
       data.halted && h("div", { class: "toolbar" },
         emergency("cancel_scope", "Cancelar pendências da carteira", own.filter(i => i.pending)),
         emergency("exit_scope", "Encerrar posições da carteira", own.filter(i => i.open))),
-      active,
+      expiryReceipt, active,
       h("h3", {}, "Configuração da carteira · independente da intenção"),
       walletSetup(data, allocation, wallet, own, act, uncertain),
       !allocation.archived && [budget, rulesPanel, robotPanel(data, wallet, act, robotPanels, robotTimers)],
       data.exposure > 0 && !uncertain && changeMark, h("p", {}, h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") }, "Abrir simulação em Performance")), report(data, chart));
+    if (focusAfterExpire && expiration?.intent.intent_id === focusAfterExpire) {
+      expiryReceipt?.focus({preventScroll:true});
+      focusAfterExpire = null;
+    }
+    if (!uncertain) followDeadlines(data, deadlineViews);
+  }
+  function followDeadlines(data, views) {
+    const deadlines = data.intents.filter(i=>i.state==="GRAVADA" && !i.chart);
+    if (!deadlines.length) return;
+    const epoch = deadlineEpoch;
+    let observed = null, at = 0;
+    const valid = () => !disposed && connected && epoch === deadlineEpoch && data.seq === revision && content.isConnected;
+    const schedule = (fn, delay) => robotTimers.push(setTimeout(fn,delay));
+    const paint = (now, unknown = false) => {
+      for (const i of deadlines) {
+        const view = views.get(i.intent_id);
+        if (!view) continue;
+        const left = unknown ? 0 : Math.max(0, i.expires_at-now);
+        view.countdown.textContent = unknown ? "Confirmação do relógio pendente · releia o diário."
+          : left ? `Restam aproximadamente ${Math.ceil(left/1000)} s · reserva vigente`
+          : "Prazo encerrado na contagem · confirmação do serviço pendente.";
+        view.accept.disabled = unknown || !left || view.blocked();
+        view.reject.disabled = unknown || !left;
+      }
+    };
+    function tick() {
+      if (!valid()) return;
+      const eligible = deadlines.filter(i => expirationAttempts.get(i.intent_id) !== data.seq);
+      const now = observed + performance.now() - at;
+      paint(now);
+      const due = eligible.find(i => observed >= i.expires_at);
+      if (due && !busy && !sessionStorage.getItem(pendingKey)) {
+        // Só uma observação do relógio do serviço pode solicitar o vencimento.
+        // O próprio POST verifica o prazo, escopo, revisão e idempotência.
+        expirationAttempts.set(due.intent_id,data.seq);
+        if (document.activeElement === document.body || document.activeElement?.closest("[data-sim-intent]")?.dataset.simIntent === due.intent_id)
+          focusAfterExpire = due.intent_id;
+        load({action:"expire", scope:due.scope ?? walletScope(walletId(due)), intent_id:due.intent_id,
+          expected_seq:data.seq, request_id:crypto.randomUUID()});
+        return;
+      }
+      if (!eligible.length) return;
+      if (eligible.some(i => now >= i.expires_at)) schedule(readClock, 160);
+      else schedule(tick, 200);
+    }
+    async function readClock() {
+      if (!valid()) return;
+      try {
+        const clock = await api(endpoint + "/clock");
+        if (!valid()) return;
+        if (!Number.isFinite(clock.now_msc)) throw new Error("Relógio indisponível");
+        observed = clock.now_msc;
+        at = performance.now();
+        tick();
+      } catch {
+        if (valid()) paint(0,true);
+      }
+    }
+    readClock();
   }
   function suspend(message) {
     if (monitor || emergencyOnly) { dropRobotTimers(); clear(content); }
@@ -1351,6 +1483,21 @@ export function simulationDossier(root, query) {
   api(`${endpoint}/dossier?${params}`).then(data => {
     if (disposed) return;
     chart = simulationCharts(data, "Patrimônio no corte simulado");
+    const signature = h("code", {"aria-label":"SHA-256 da revisão",style:"overflow-wrap:anywhere;user-select:all"}, data.digest);
+    const copyStatus = h("span", {role:"status",class:"hint"});
+    const copyDigest = h("button", {class:"link",onclick:async ()=>{
+      try {
+        await navigator.clipboard.writeText(data.digest);
+        copyStatus.textContent="Identificador copiado.";
+      } catch {
+        const range=document.createRange();
+        range.selectNodeContents(signature);
+        const selection=window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        copyStatus.textContent="Identificador selecionado. Use Ctrl+C.";
+      }
+    }}, "Copiar SHA-256");
     clear(body, h("p", {}, `Revisão congelada ${data.seq} · ${timestamp(data.events.at(-1).time_msc)} UTC · SIM · conta 11 · QA · ${data.scope !== walletScope(1) ? "carteiras 1 e 2" : "carteira 1"}`),
       h("div", { class: "grid two" }, card("Resultado líquido no corte", h("strong", {class: fmt.signClass(data.performance?.summary?.net)}, fmt.signed(data.performance?.summary?.net))),
         card("Patrimônio no corte", h("strong", {}, fmt.num(data.equity)), h("p", {class:"hint"}, "Saldo confirmado " + fmt.num(data.balance)))),
@@ -1358,8 +1505,8 @@ export function simulationDossier(root, query) {
       h("p", {}, `Reserva ${fmt.num(data.reserved)} · exposição ${fmt.num(data.exposure)} · entradas ${data.halted ? "bloqueadas" : "sujeitas à conferência do risco"}`),
       h("details", { open: true, class: "card" }, h("summary", {}, "Comprovação técnica da revisão"),
         h("p", { class: "hint" }, `Cenário sintético · ${data.events.length} eventos · diário local UTC`),
-        h("label", {class:"toolbar"}, "SHA-256", h("input", {type:"text", value:data.digest, readonly:true, "aria-label":"SHA-256 da revisão", style:"width:min(100%, 640px)", onfocus:e=>e.target.select()})),
-        h("p", {class:"hint"}, "Selecione o identificador para copiar (Ctrl+C)."), dossierDownload(data, params)),
+        h("p", {class:"hint"}, "SHA-256 · ", signature),
+        h("div", {class:"toolbar"}, copyDigest, copyStatus), dossierDownload(data, params)),
       report(data, chart, true));
     chart?.draw();
   }).catch(error => { if (!disposed) clear(body, errorBox(error)); });

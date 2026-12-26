@@ -367,6 +367,55 @@ def test_simulated_damaged_reservation_blocks_browser_until_recovery(chrome_plus
     page.text("reservado 0 · exposição 0")
 
 
+def test_simulated_deadline_is_confirmed_and_protection_not_inferred(chrome_plus):
+    from mt5_extracao.api import simulation
+    page, ctx = chrome_plus
+    page.click("Boleta de simulação")
+    # Atraso controlado antes da resposta do serviço; a UI não pode aceitar
+    # nem mostrar risco liberado enquanto a confirmação ainda não chegou.
+    page.js("""(() => {
+      const original=window.fetch;
+      window.fetch=async (path, options) => {
+        if (String(path).endsWith('/api/simulation') && options?.method==='POST' &&
+            JSON.parse(options.body).action==='expire') {
+          window.__expirePending=true;
+          await new Promise(resolve=>setTimeout(resolve,700));
+        }
+        return original(path,options);
+      };
+    })()""")
+    page.click("Reservar na simulação")
+    page.text("Restam aproximadamente")
+    assert simulation.run(ctx.config_path)["reserved"] == 12
+    page.capture("prazo-e-reserva")
+    wait_for("vencimento a conferir",lambda: page.js("window.__expirePending===true"))
+    assert page.js("""[...document.querySelectorAll('button')].filter(b=>b.textContent==='Simular aceite').every(b=>b.disabled || b.closest('[inert]'))""")
+    assert simulation.run(ctx.config_path)["reserved"] == 12
+    page.text("Prazo encerrado · Sem execução · 12,00 unidades liberadas")
+    receipt = simulation.run(ctx.config_path)
+    assert receipt["seq"] == 2 and receipt["remaining"] == 60 and receipt["reserved"] == receipt["exposure"] == 0
+    assert receipt["events"][-1]["command"]["action"] == "expire" and not receipt["deals"]
+    page.capture("expiracao-confirmada")
+    page.click("Preparar outra intenção")
+    assert page.js("document.activeElement.textContent") == "Reservar na simulação"
+    assert simulation.run(ctx.config_path)["seq"] == 2
+    page.click("Reservar na simulação")
+    page.click("Simular aceite")
+    page.click("Simular execução")
+    page.text("Sem proteção vigente")
+    page.text("Níveis propostos (não aplicados até a confirmação)")
+    assert not simulation.run(ctx.config_path)["intents"][-1].get("protection")
+    page.capture("sem-protecao-apesar-dos-campos")
+    page.click("Aplicar proteção")
+    page.text("Proteção vigente")
+    page.text("Volume com stop confirmado 1 de 1")
+    applied = simulation.run(ctx.config_path)
+    assert applied["events"][-1]["state"] == "PROTEGIDA" and applied["intents"][-1]["protection"]["stop"] == 95
+    assert str(applied["events"][-1]["command"]["request_id"]) in page.js("document.querySelector('[aria-label=\"Estado confirmado da proteção\"]').innerText")
+    page.capture("protecao-vigente")
+    assert not page.errors
+
+
 def test_simulation_from_ticket_to_calendar_in_chrome(chrome_plus):
     page, ctx = chrome_plus
     page.click("Boleta de simulação")
@@ -663,7 +712,7 @@ def test_frozen_simulation_filters_by_intent_and_exports_exact_dossier(chrome_pl
     frozen_url = page.js("location.hash")
     page.text("O período global de Histórico não altera esta fotografia")
     assert page.js("document.querySelector('[aria-label=\"Período global\"]').disabled")
-    assert page.js("document.querySelector('[aria-label=\"SHA-256 da revisão\"]').value") == snapshot["digest"]
+    assert page.js("document.querySelector('[aria-label=\"SHA-256 da revisão\"]').textContent") == snapshot["digest"]
     page.click("Novo dossiê")
     page.text("Gerar dossiê")
     assert page.js("location.hash") == "#/dossie"
