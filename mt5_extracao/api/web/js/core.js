@@ -91,14 +91,14 @@ export const fmt = {
   dateTime(text) { return text ? text.replace("T", " ").slice(0, 19) : "—"; },
 };
 
-export function table(columns, rows, { empty = "Sem dados.", maxHeight } = {}) {
-  const head = h("thead", {}, h("tr", {}, columns.map((c) => h("th", { class: c.num ? "num" : "", scope: "col" }, c.label))));
+export function table(columns, rows, { empty = "Sem dados.", maxHeight, rowAttrs } = {}) {
+  const head = h("thead", {}, h("tr", {}, columns.map((c) => h("th", { class: [c.num?"num":"",c.sticky||""].join(" ").trim(), scope: "col","aria-sort":c.ariaSort }, c.header??c.label))));
   const body = h("tbody");
   if (!rows.length) body.append(h("tr", {}, h("td", { class: "empty", colspan: columns.length }, empty)));
   for (const row of rows) {
-    body.append(h("tr", {}, columns.map((c) => {
+    body.append(h("tr", rowAttrs?.(row) || {}, columns.map((c) => {
       const value = c.value(row);
-      const cell = h("td", { class: [c.num ? "num" : "", c.wrap ? "wrap" : "", c.cls ? c.cls(row) : ""].join(" ").trim() });
+      const cell = h("td", { class: [c.num ? "num" : "", c.wrap ? "wrap" : "", c.cls ? c.cls(row) : "",c.sticky||""].join(" ").trim() });
       cell.append(value instanceof Node ? value : document.createTextNode(value ?? "—"));
       return cell;
     })));

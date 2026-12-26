@@ -85,28 +85,39 @@ export function comparisonChart(box, curves, controls = [], { priceFormat, refer
 
 // A curva existente já representa a sequência gravada de patrimônio. O eixo
 // ordinal conserva inclusive execuções sem timestamp e pontos no mesmo instante.
-export function equityChart(points, title = "Curva de patrimônio do backtest") {
-  const L = window.LightweightCharts;
-  const data = (points || []).flatMap((point, index) => {
-    const value = typeof point === "number" ? point : point?.equity ?? point?.[1];
-    return Number.isFinite(value) ? [{ time: index + 1, value }] : [];
+export function equityChart(points,title="Curva de patrimônio do backtest",link=null){
+  const L=window.LightweightCharts;
+  const data=(points||[]).flatMap((point,index)=>{
+    const value=typeof point==="number"?point:point?.equity??point?.[1];
+    const time=link?point?.seq:index+1;
+    return Number.isFinite(value)&&Number.isFinite(time)?[{time,value}]:[];
   });
-  if (!L || data.length < 2) return null;
-  const box = h("div", { class: "chart-box small", role: "region", "aria-label": title });
-  const frame = resultChartFrame(box, [h("span", { class: "hint muted" }, "Eixo horizontal: posição na curva gravada")]);
-  let cleanup;
-  return {
-    element: frame.element,
-    draw() {
-      const label = (position) => fmt.int(position);
-      const chart = L.createChart(box, { autoSize: true, ...chartOptions(), localization: { timeFormatter: label },
-        timeScale: { ...chartOptions().timeScale, tickMarkFormatter: label } });
-      const format = () => ({ lineColor: cssVar("series0"), topColor: cssVar("series0") + "38", bottomColor: "transparent" });
-      const series = chart.addSeries(L.AreaSeries, { ...format(), priceLineVisible: false });
+  if(!L||data.length<2)return null;
+  const box=h("div",{class:"chart-box small",role:"region","aria-label":title});
+  const select=link?h("select",{"aria-label":"Evento na curva de patrimônio"},data.map(p=>h("option",{value:p.time},`#${p.time} · ${p.time===0?"Capital inicial":"Evento"} · ${fmt.num(p.value)}`))):null;
+  if(select)select.addEventListener("change",()=>link.choose(Number(select.value)));
+  const frame=resultChartFrame(box,[select,h("span",{class:"hint muted"},link?"Eixo horizontal: sequência do diário · vertical: patrimônio SIM":"Eixo horizontal: posição na curva gravada")]);
+  let cleanup,markers,chosen=null;
+  function setSelected(seq){
+    chosen=seq;
+    if(select)select.value=data.some(p=>p.time===seq)?String(seq):"";
+    if(markers)markers.setMarkers(data.some(p=>p.time===seq)?[{time:seq,position:"inBar",color:cssVar("accent"),shape:"circle",text:"#"+seq,size:1.1}]:[]);
+  }
+  return {element:frame.element,setSelected,
+    draw(){
+      const label=position=>link?`#${fmt.int(position)}`:fmt.int(position);
+      const chart=L.createChart(box,{autoSize:true,...chartOptions(),localization:{timeFormatter:label},timeScale:{...chartOptions().timeScale,tickMarkFormatter:label}});
+      const format=()=>({lineColor:cssVar("series0"),topColor:cssVar("series0")+"38",bottomColor:"transparent"});
+      const series=chart.addSeries(L.AreaSeries,{...format(),priceLineVisible:false,priceFormat:{type:"custom",minMove:.01,formatter:v=>fmt.num(v)}});
       series.setData(data);
       chart.timeScale().fitContent();
-      cleanup = themeChart(chart, () => series.applyOptions(format()));
+      if(link){
+        markers=L.createSeriesMarkers(series);
+        chart.subscribeClick(({time})=>{if(data.some(p=>p.time===time))link.choose(time);});
+        setSelected(chosen);
+      }
+      cleanup=themeChart(chart,()=>{series.applyOptions(format());if(link)setSelected(chosen);});
     },
-    dispose() { frame.dispose(); cleanup?.(); },
+    dispose(){frame.dispose();cleanup?.();markers=null;}
   };
 }

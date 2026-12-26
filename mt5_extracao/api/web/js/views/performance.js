@@ -275,6 +275,7 @@ export function multiPicker(label, onChange, initial = []) {
   }
   paint();
   return { el: box, values: () => [...chosen],
+    select(values){chosen.clear();for(const value of values)chosen.add(String(value));paint();},
     reset() { items = []; chosen.clear(); search.value = ""; paint(); },
     set(next) {
       items = next;
@@ -462,6 +463,7 @@ export function factFilters(store, reload, reset) {
   return {
     elements: [picker, origin, magics.el, symbols.el],
     sync: syncButton(reload, () => state.account),
+    switchMagics(values){const prior=magics.values();magics.select(values);update();return prior;},
     params() {
       const params = new URLSearchParams({ period: store.period });
       if (state.account) {
@@ -512,12 +514,18 @@ function accountTab(root, { store }, show) {
   let curveMode = sessionStorage.getItem("mt5p.curveMode") === "origem" ? "origem" : "consolidada";
   let primaryChart = sessionStorage.getItem("mt5p.primaryResult") === "diario" ? "diario" : "acumulado";
   const body = h("div");
-  const filters = factFilters(store, () => load());
+  let rankReturn=null;
+  const filters = factFilters(store, () => load(),()=>{rankReturn=null;});
   clear(root, h("div", { class: "toolbar history-controls" }, filters.elements, filters.sync), body);
 
   const charts = [];
   const dropCharts = () => { while (charts.length) charts.pop()(); };
-  const hidden = new Set(JSON.parse(localStorage.getItem("mt5p.rankingHidden") || "[]"));
+  const summaryKeys=new Set(["label","n","net","costs","dd","win","pf","sample"]);
+  const allRankKeys=["label","origin","symbols","net","gross","costs","dd","n","win","winDecided","pf","payoff","exp","last","sample"];
+  let rankSaved;try{rankSaved=JSON.parse(localStorage.getItem("mt5p.rankingHidden")||"null");}catch{}
+  const hidden=new Set(Array.isArray(rankSaved)?rankSaved:allRankKeys.filter(k=>!summaryKeys.has(k)));
+  let rankSort={key:"net",direction:-1};
+  let operationGroup="resumo";try{operationGroup=localStorage.getItem("mt5p.operationColumns")||"resumo";}catch{}
   let seq = 0;
 
   async function load() {
@@ -600,7 +608,7 @@ function accountTab(root, { store }, show) {
     if (!byMagic) curveFrame.element.append(cursor.element);
     const dailyFrame = resultChartFrame(dailyBox, [primaryDaily]);
     charts.push(curveFrame.dispose, dailyFrame.dispose);
-    const curveCard = card("Resultado acumulado por operação fechada", curveFrame.element,
+    const curveCard = card("Resultado acumulado por operação fechada", h("p",{class:"hint"},"Eixo horizontal: saída no relógio do servidor. Eixo vertical: "+unit+" acumulada. ↑ Promover gráfico · ◆ gráfico principal."),curveFrame.element,
       data.chart_reduced && h("p", { class: "hint" }, `Gráfico reduzido a até ${fmt.int(data.chart_points)} pontos por curva. Último valor por segundo e extremos por intervalo. Métricas e CSV usam o recorte integral.`),
       h("p", { class: "hint" }, byMagic ? "Um degrau por fechamento em cada origem. Ocultar uma curva preserva os totais." : "Cada ponto marca a última saída do segundo. Os degraus mantêm o acumulado até a próxima saída."));
     const dailyCard = card("Resultado diário", dailyTools.description, dailyFrame.element, dailyTools.toolbar,
@@ -618,7 +626,7 @@ function accountTab(root, { store }, show) {
     markPrimary(primaryChart);
 
     clear(body,
-      scopeHeader(data, s, totals), assurance,
+      scopeHeader(data, s, totals), rankReturn&&h("button",{onclick:()=>{const prior=rankReturn;rankReturn=null;filters.switchMagics(prior);}},"Voltar ao recorte anterior"), assurance,
       revisionNotice(data.fact_revisions),
       s.n ? h("div", { class: "result-highlights" },
         h("span", {}, "Drawdown máximo ", h("strong", { class: s.drawdown_trade_money ? "bad" : "" }, fmt.num(s.drawdown_trade_money))),
@@ -723,39 +731,60 @@ function accountTab(root, { store }, show) {
   }
 
   function rankingSection(ranking) {
-    const columns = [
-      { key: "label", label: "Origem / magic", value: (r) => r.label, fixed: true },
-      { key: "origin", label: "Tipo", value: (r) => r.origin },
-      { key: "symbols", label: "Ativos", value: (r) => r.symbols.join(", ") },
-      { key: "net", label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net), csv: (r) => r.net },
-      { key: "gross", label: "Bruto", num: true, value: (r) => fmt.signed(r.gross), csv: (r) => r.gross },
-      { key: "costs", label: "Custos", num: true, value: (r) => fmt.num(r.costs), csv: (r) => r.costs },
-      { key: "dd", label: "DD por operação", num: true, value: (r) => fmt.num(r.drawdown_trade_money), csv: (r) => r.drawdown_trade_money },
-      { key: "n", label: "Nº", num: true, value: (r) => fmt.int(r.n), csv: (r) => r.n },
-      { key: "win", label: "Acerto (sobre o total)", num: true, value: (r) => fmt.pct(r.win_rate), csv: (r) => r.win_rate },
-      { key: "winDecided", label: "Acerto (sobre decididas)", num: true, value: (r) => fmt.pct(r.win_rate_decided), csv: (r) => r.win_rate_decided },
-      { key: "pf", label: "Fator de lucro", num: true, value: pfText, csv: (r) => r.profit_factor ?? r.profit_factor_status },
-      { key: "payoff", label: "Payoff", num: true, value: (r) => fmt.num(r.payoff), csv: (r) => r.payoff },
-      { key: "exp", label: "Expectativa", num: true, value: (r) => fmt.signed(r.expectancy), csv: (r) => r.expectancy },
-      { key: "last", label: "Última saída (servidor)", value: (r) => fmt.serverTime(r.last_exit), csv: (r) => fmt.serverTime(r.last_exit) },
-      { key: "sample", label: "Amostra", value: (r) => (r.small_sample ? "insuficiente" : "ok"), cls: (r) => (r.small_sample ? "warn" : "") },
+    const detail=h("div",{tabindex:"-1","aria-label":"Detalhe da origem"});
+    const showRank=r=>{
+      clear(detail,h("div",{class:"toolbar"},h("strong",{},r.label),h("span",{},`${fmt.int(r.n)} operações · ${fmt.signed(r.net)} líquido · ${fmt.signed(r.costs)} custos`),
+        h("button",{onclick:()=>{if(!rankReturn)rankReturn=filters.switchMagics([String(r.magic_text??r.magic)]);else filters.switchMagics([String(r.magic_text??r.magic)]);}},"Ver operações desta origem"),
+        h("button",{onclick:()=>{clear(detail);holder.querySelector('[data-rank-id="'+CSS.escape(String(r.magic_text??r.magic))+'"]')?.focus();}},"Fechar detalhe")));
+      detail.focus({preventScroll:true});detail.scrollIntoView({block:"nearest"});
+    };
+    const columns=[
+      {key:"label",label:"Origem / magic",value:r=>h("button",{class:"link",dataset:{rankId:String(r.magic_text??r.magic)},onclick:()=>showRank(r)},r.label),csv:r=>r.label,sticky:"table-fixed-id",fixed:true,sort:r=>r.label},
+      {key:"n",label:"Nº",num:true,value:r=>fmt.int(r.n),csv:r=>r.n,sort:r=>r.n},
+      {key:"net",label:"Líquido",num:true,value:r=>fmt.signed(r.net),cls:r=>fmt.signClass(r.net),csv:r=>r.net,sticky:"table-fixed-net",fixed:true,sort:r=>r.net},
+      {key:"costs",label:"Custos",num:true,value:r=>fmt.num(r.costs),csv:r=>r.costs,sort:r=>r.costs},
+      {key:"dd",label:"DD por operação",num:true,value:r=>fmt.num(r.drawdown_trade_money),csv:r=>r.drawdown_trade_money,sort:r=>r.drawdown_trade_money},
+      {key:"win",label:"Acerto (sobre o total)",num:true,value:r=>fmt.pct(r.win_rate),csv:r=>r.win_rate,sort:r=>r.win_rate},
+      {key:"pf",label:"Fator de lucro",num:true,value:pfText,csv:r=>r.profit_factor??r.profit_factor_status,sort:r=>r.profit_factor},
+      {key:"sample",label:"Amostra",value:r=>r.small_sample?"insuficiente":"ok",cls:r=>r.small_sample?"warn":"",sort:r=>r.small_sample?0:1},
+      {key:"origin",label:"Tipo",value:r=>r.origin,sort:r=>r.origin},
+      {key:"symbols",label:"Ativos",value:r=>r.symbols.join(", "),sort:r=>r.symbols.join(", ")},
+      {key:"gross",label:"Bruto",num:true,value:r=>fmt.signed(r.gross),csv:r=>r.gross,sort:r=>r.gross},
+      {key:"winDecided",label:"Acerto (sobre decididas)",num:true,value:r=>fmt.pct(r.win_rate_decided),csv:r=>r.win_rate_decided,sort:r=>r.win_rate_decided},
+      {key:"payoff",label:"Payoff",num:true,value:r=>fmt.num(r.payoff),csv:r=>r.payoff,sort:r=>r.payoff},
+      {key:"exp",label:"Expectativa",num:true,value:r=>fmt.signed(r.expectancy),csv:r=>r.expectancy,sort:r=>r.expectancy},
+      {key:"last",label:"Última saída (servidor)",value:r=>fmt.serverTime(r.last_exit),csv:r=>fmt.serverTime(r.last_exit),sort:r=>r.last_exit}
     ];
-    const holder = h("div");
-    const section = h("section", { class: "card section ranking" });
-    const visible = () => columns.filter((c) => c.fixed || !hidden.has(c.key));
-    const chooser = h("details", { class: "multi" }, h("summary", { class: "btn" }, "Colunas"), h("div", { class: "multi-panel" },
-      h("div", { class: "multi-list" }, columns.filter((c) => !c.fixed).map((c) => h("label", { class: "check" },
-        h("input", { type: "checkbox", checked: !hidden.has(c.key), onchange: (e) => {
-          if (e.target.checked) hidden.delete(c.key); else hidden.add(c.key);
-          localStorage.setItem("mt5p.rankingHidden", JSON.stringify([...hidden]));
-          paint(); } }), c.label)))));
-    const paint = () => clear(holder, table(visible(), ranking));
-    clear(section, h("h2", {}, "Ranking por origem", h("span", { class: "right" }, chooser,
-      h("button", { onclick: () => (document.fullscreenElement ? document.exitFullscreen() : section.requestFullscreen()).catch(() => {}) }, "Tela cheia"),
-      h("button", { onclick: () => downloadCsv("mt5plus-ranking.csv", visible(), ranking) }, "Exportar CSV"))), holder,
-      h("p", { class: "hint" }, "Valores na moeda da conta; acerto em fração no CSV e em % na tela. O CSV leva as colunas visíveis."));
-    paint();
-    return section;
+    const groups={"Resumo":[...summaryKeys],"Resultado":["label","n","net","gross","win","pf","payoff","exp"],"Custos":["label","n","net","gross","costs"],"Risco":["label","n","net","dd","pf","sample"],"Auditoria":["label","n","net","origin","symbols","last","sample"],"Todas":columns.map(c=>c.key)};
+    const holder=h("div"),note=h("p",{class:"hint",role:"status"});
+    const section=h("section",{class:"card section ranking"});
+    const visible=()=>columns.filter(c=>c.fixed||!hidden.has(c.key));
+    const ordered=()=>{
+      const column=columns.find(c=>c.key===rankSort.key)||columns[2];
+      return [...ranking].sort((a,b)=>{
+        const x=column.sort(a),y=column.sort(b);
+        if(x==null)return y==null?0:1;if(y==null)return -1;
+        return (typeof x==="number"&&typeof y==="number"?x-y:String(x).localeCompare(String(y),"pt-BR"))*rankSort.direction;
+      });
+    };
+    const choiceBox=h("div",{class:"multi-list"});
+    const save=()=>localStorage.setItem("mt5p.rankingHidden",JSON.stringify([...hidden]));
+    function drawChooser(){clear(choiceBox,columns.filter(c=>!c.fixed).map(c=>h("label",{class:"check"},
+      h("input",{type:"checkbox",checked:!hidden.has(c.key),onchange:e=>{e.target.checked?hidden.delete(c.key):hidden.add(c.key);save();paint();}}),c.label)));}
+    const chooser=h("details",{class:"multi"},h("summary",{class:"btn"},"Colunas"),h("div",{class:"multi-panel"},choiceBox));
+    function paint(){
+      const cols=visible();
+      clear(holder,table(cols.map(c=>({...c,ariaSort:c.key===rankSort.key?(rankSort.direction===1?"ascending":"descending"):"none",
+        header:h("button",{class:"table-sort",onclick:()=>{rankSort={key:c.key,direction:rankSort.key===c.key?-rankSort.direction:(c.num?-1:1)};paint();
+          holder.querySelector('[aria-label="'+CSS.escape("Ordenar "+c.label)+'"]')?.focus({preventScroll:true});},"aria-label":"Ordenar "+c.label},c.label,c.key===rankSort.key?(rankSort.direction===1?" ↑":" ↓"):"")})),ordered()));
+      note.textContent=`${cols.length} de ${columns.length} colunas · identificação e líquido fixos ao rolar horizontalmente · ${ranking.length} origens neste recorte.`;
+    }
+    clear(section,h("h2",{},"Ranking por origem",h("span",{class:"right"},chooser,
+      h("button",{onclick:()=> (document.fullscreenElement?document.exitFullscreen():section.requestFullscreen()).catch(()=>{})},"Tela cheia"),
+      h("button",{onclick:()=>downloadCsv("mt5plus-ranking.csv",visible(),ordered())},"Exportar CSV"))),
+      h("div",{class:"toolbar","aria-label":"Grupos de colunas do ranking"},Object.entries(groups).map(([label,keys])=>h("button",{onclick:()=>{hidden.clear();for(const c of columns)if(!c.fixed&&!keys.includes(c.key))hidden.add(c.key);save();drawChooser();paint();}},label))),
+      note,holder,detail,h("p",{class:"hint"},"Valores na moeda da conta; acerto em fração no CSV e em % na tela. Queda por operação fechada: maior distância entre um pico do resultado acumulado e um valor posterior, não perda da pior operação isolada. O CSV leva as colunas visíveis e o mesmo recorte, na ordem exibida."));
+    drawChooser();paint();return section;
   }
 
   function comparisonSection({ account, summary: s, by_symbol, account_currency }) {
@@ -817,7 +846,7 @@ function accountTab(root, { store }, show) {
       }
     }
     const columns = [
-      { label: "Posição", value: r => h("button", { onclick: () => inspect(r),
+      { label: "Posição", sticky:"table-fixed-id", value: r => h("button", { onclick: () => inspect(r),
         "aria-label": `Ver trajetória da posição ${idOf(r)}` }, idOf(r), " ↗") },
       { label: "Ativo", value: (r) => r.symbol }, { label: "Lado", value: (r) => r.side },
       { label: "Magic", num: true, value: (r) => (r.magics_text ?? r.magics).join(", ") },
@@ -827,7 +856,7 @@ function accountTab(root, { store }, show) {
       { label: "Duração", value: (r) => duration(r.duration_s), csv: (r) => r.duration_s ?? "" },
       { label: "Bruto", num: true, value: (r) => fmt.signed(r.gross), csv: (r) => r.gross },
       { label: "Custos", num: true, value: (r) => fmt.num(r.costs), csv: (r) => r.costs },
-      { label: "Líquido", num: true, value: (r) => fmt.signed(r.net), cls: (r) => fmt.signClass(r.net), csv: (r) => r.net ?? "" },
+      { label:"Líquido",sticky:"table-fixed-net",num:true,value:(r)=>fmt.signed(r.net),cls:r=>fmt.signClass(r.net),csv:r=>r.net??"" },
       { label: "Deals", value: (r) => (r.deals_text ?? r.deals).join(", ") },
       { label: "Estado", value: (r) => r.status + (r.partial ? " (saída parcial)" : ""), cls: (r) => (r.status === "incompleta" ? "bad" : r.status === "aberta" ? "warn" : "") },
       { label: "Obs.", wrap: true, value: (r) => [r.reversal ? `reversão (${r.legs} pernas)` : "", ...r.reasons.map((x) => x.message)].filter(Boolean).join("; ") },
@@ -857,9 +886,21 @@ function accountTab(root, { store }, show) {
         if (snapshot === seq) clear(notice, errorBox(error));
       } finally { download.disabled = false; }
     } }, "Exportar CSV");
-    return h("section", { class: "card section" }, h("h2", {}, "Operações", h("span", { class: "right" }, h("span", { class: "muted" }, shown),
+    const groups={resumo:["Posição","Ativo","Lado","Magic","Entrada (servidor)","Saída (servidor)","Custos","Líquido","Estado"],resultado:["Posição","Ativo","Volume","Bruto","Custos","Líquido"],auditoria:["Posição","Ativo","Magic","Duração","Líquido","Deals","Estado","Obs."],todas:columns.map(c=>c.label)};
+    const operations=h("div"),opsNote=h("p",{class:"hint"});
+    let opsSort=null;
+    const valueFor=(r,label)=>({"Posição":String(idOf(r)),"Ativo":r.symbol,"Lado":r.side,"Volume":r.volume,"Duração":r.duration_s,"Entrada (servidor)":r.entry_time,"Saída (servidor)":r.exit_time,"Bruto":r.gross,"Custos":r.costs,"Líquido":r.net,"Estado":r.status,"Magic":(r.magics_text??r.magics).join(", "),"Deals":(r.deals_text??r.deals).join(", ")}[label]??"");
+    function paint(){
+      const cols=columns.filter(c=>(groups[operationGroup]||groups.resumo).includes(c.label));
+      const rows=opsSort?[...data.operations].sort((a,b)=>{const x=valueFor(a,opsSort.label),y=valueFor(b,opsSort.label);return (typeof x==="number"&&typeof y==="number"?x-y:String(x).localeCompare(String(y),"pt-BR"))*opsSort.dir;}):data.operations;
+      clear(operations,table(cols.map(c=>({...c,ariaSort:opsSort?.label===c.label?(opsSort.dir===1?"ascending":"descending"):"none",
+        header:h("button",{class:"table-sort","aria-label":"Ordenar operação por "+c.label,onclick:()=>{opsSort={label:c.label,dir:opsSort?.label===c.label?-opsSort.dir:(c.num?-1:1)};paint();}},c.label)})),rows,{maxHeight:"520px"}));
+      opsNote.textContent=`${cols.length} de ${columns.length} colunas · ordenação somente das ${data.operations.length} linhas visíveis · CSV integral do filtro, não da tabela resumida.`;
+    }
+    paint();
+    return h("section", { class: "card section operations-table" }, h("h2", {}, "Operações", h("span", { class: "right" }, h("span", { class: "muted" }, shown),
       download)), notice,
-      table(columns, data.operations, { maxHeight: "520px" }),
+      h("div",{class:"toolbar","aria-label":"Grupos de colunas das operações"},Object.entries({resumo:"Resumo",resultado:"Resultado e custos",auditoria:"Auditoria",todas:"Todas"}).map(([k,label])=>h("button",{onclick:()=>{operationGroup=k;localStorage.setItem("mt5p.operationColumns",k);paint();}},label))),opsNote,operations,
       h("p", { class: "hint" }, "Abra uma posição para consultar o motivo de saída e a trajetória observada. O CSV inclui todas as operações do filtro e a duração em segundos."));
   }
 

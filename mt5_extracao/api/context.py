@@ -323,7 +323,8 @@ class ApiContext:
             return [{"key": r.key, "name": r.name, "kind": r.kind_label, "stage": r.stage_label,
                      "version": r.version, "timeframes": list(r.timeframes), "markets": r.markets,
                      "regime": r.regime, "risk": getattr(r.risk, "level", str(r.risk)),
-                     "presets": len(r.presets), "notes": list(r.notes)[:5], "has_source": r.has_source,
+                      "presets": len(r.presets), "notes": list(r.notes)[:5], "has_source": r.has_source,
+                     "backtest_source_timeframe":r.backtest_source_timeframe,
                      "runs": len(r.runs), "checks": len(r.checks)} for r in robots]
         try:
             return {"available": True, "items": self.cached("robots", 60, load),

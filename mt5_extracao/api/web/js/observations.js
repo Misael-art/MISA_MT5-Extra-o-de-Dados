@@ -28,9 +28,11 @@ export function eventCursor(curves, unit, reduced) {
     "aria-label": "Instante de fechamento", disabled: times.length < 2 });
   const stamp = h("strong");
   const readout = h("div", { class: "curve-readout" });
-  const element = h("div", { class: "event-cursor" }, range, stamp, readout,
+  const difference=h("div",{class:"hint",role:"status"});
+  const pin=h("button",{disabled:times.length<2,onclick:()=>{reference=reference==null?times[current]:null;pin.textContent=reference==null?"Fixar ponto de comparação":"Limpar ponto de comparação";current=null;update();}},"Fixar ponto de comparação");
+  const element = h("div", { class: "event-cursor" }, range, stamp, readout,pin,difference,
     reduced && h("span", { class: "warn" }, "Leitura dos pontos preservados na redução visual."));
-  let hidden = new Set(), current;
+  let hidden = new Set(), current, reference=null;
   function update(time, active) {
     if (active) hidden = new Set(curves.map((_, i) => i).filter(i => !active.includes(i)));
     const index = time == null ? Number(range.value) : times.indexOf(time);
@@ -49,6 +51,11 @@ export function eventCursor(curves, unit, reduced) {
       return h("span", {}, curve.label, " ", h("strong", { class: fmt.signClass(p?.value) }, text),
         note, visible ? "" : " · oculta");
     }));
+    if(reference!=null)clear(difference,`Comparação desde ${fmt.serverTime(reference,true)} · diferença dos valores acumulados exibidos: `,curves.map((c,i)=>{
+      const first=asOf(c.points,reference),last=asOf(c.points,t);
+      return h("span",{},`${c.label}: ${first&&last?fmt.signed(last.value-first.value):"sem dois pontos"}${hidden.has(i)?" (oculta)":""} · `);
+    }));
+    else clear(difference);
     range.setAttribute("aria-valuetext", [stamp.textContent, ...labels].join(" · "));
   }
   range.addEventListener("input", () => update());

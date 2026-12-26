@@ -898,3 +898,28 @@ def test_calendar_detail_focus_scale_and_composed_contrast(chrome_plus):
             document.activeElement.getAttribute("aria-expanded") === "false" &&
             document.activeElement.getBoundingClientRect().top >= document.getElementById("topbar").offsetHeight""")
     assert not page.errors
+
+def test_account_comparison_points_ranking_and_return(chrome_plus):
+    from tests.test_mt5_plus_periods import account
+    page,ctx=chrome_plus
+    rows=account((("2026-12-11T12:00",30)),(("2026-12-14T12:00",-20)),(("2026-12-18T12:00",5)))["deals"]
+    account_facts.ingest_deals(ctx.db.engine,42,"QA|A",rows)
+    select_account(page,"performance",42)
+    page.text("Resultado acumulado por operação fechada")
+    page.js("""(()=>{const r=document.querySelector('[aria-label="Instante de fechamento"]');r.value=0;r.dispatchEvent(new Event('input'))})()""")
+    page.click("Fixar ponto de comparação")
+    page.js("""(()=>{const r=document.querySelector('[aria-label="Instante de fechamento"]');r.value=1;r.dispatchEvent(new Event('input'))})()""")
+    page.text("Comparação desde")
+    page.text("Acumulado: -20,00")
+    page.click("Limpar ponto de comparação")
+    headers=page.js("[...document.querySelectorAll('.ranking thead th')].map(e=>e.textContent)")
+    assert len(headers)<15 and any("Líquido" in x for x in headers) and any("DD por operação" in x for x in headers)
+    page.js("""document.querySelector('.ranking [aria-label="Ordenar Líquido"]').click()""")
+    assert page.js("document.querySelector('.ranking th[aria-sort=ascending]')?.textContent.includes('Líquido')")
+    total=page.js("document.querySelector('.scope-result strong').innerText")
+    page.js("document.querySelector('.ranking [data-rank-id]').click()")
+    page.click("Ver operações desta origem")
+    page.text("Voltar ao recorte anterior")
+    page.click("Voltar ao recorte anterior")
+    wait_for("recorte restaurado",lambda:page.js("document.querySelector('.scope-result strong')?.innerText") == total)
+    assert not page.errors

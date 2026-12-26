@@ -3,7 +3,7 @@ import { clear, cssVar, fmt, h } from "../core.js";
 
 // Eixo ordinal do diário de SIM. O recibo tem hora própria, mesmo quando
 // a execução só foi confirmada após o reinício e a troca de dia UTC.
-export function simulationPrice(events, selection = {}) {
+export function simulationPrice(events, selection = {}, onSelect = null) {
   const L = window.LightweightCharts;
   const rows = events.filter(e => e.deal || e.state === "COTACAO");
   if (!L || !rows.length) return null;
@@ -28,8 +28,9 @@ export function simulationPrice(events, selection = {}) {
   }
 
   function selectPoint() {
-    const current = bySeq.get(Number(select.value));
-    describe(current);
+    const current = select.value===""?null:bySeq.get(Number(select.value));
+    if(current)describe(current);
+    else clear(detail,"Ponto de patrimônio selecionado sem cotação ou negócio correspondente.");
     markers?.setMarkers(rows.flatMap(e => {
       if (!e.deal && current !== e) return [];
       const sell = Boolean(e.deal?.type);
@@ -41,15 +42,16 @@ export function simulationPrice(events, selection = {}) {
 
   function choose() {
     const row = bySeq.get(Number(select.value));
-    selection.request = row.command.request_id;
+    if(!row)return;
+    selection.request = row.command.request_id;selection.initial=false;
     follow.disabled = false;
-    selectPoint();
+    selectPoint();onSelect?.(row.seq,false);
   }
   follow.onclick = () => {
-    selection.request = null;
+    selection.request = null;selection.initial=false;
     follow.disabled = true;
     select.value = String(rows.at(-1).seq);
-    selectPoint();
+    selectPoint();onSelect?.(rows.at(-1).seq,true);
   };
   // O número pode voltar a ser usado após uma restauração. O pedido
   // distingue o evento escolhido de outro que tenha a mesma sequência.
@@ -61,6 +63,10 @@ export function simulationPrice(events, selection = {}) {
   selectPoint();
   return {
     element: frame.element,
+    setSelected(seq,following=false){
+      select.value=bySeq.has(seq)?String(seq):"";
+      follow.disabled=following;selectPoint();
+    },
     draw() {
       const options = chartOptions();
       const chart = L.createChart(box, { autoSize: true, ...options, localization: { timeFormatter: label },
