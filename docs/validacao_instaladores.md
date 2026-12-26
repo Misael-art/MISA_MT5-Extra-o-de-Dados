@@ -10,6 +10,7 @@
 - [ ] **UX-05** · Abra o atalho depois de escolher outra aba. Confira as séries e a trava sem rolar. Em Performance, compare a conta gravada e o coletor. Em Operar, confira a precisão e inspecione a série. Reabra uma série válida em replay.
 - [ ] **UX-06** · Dados → Gráfico de EURUSD M5 → RSI 14 → destacar Momentum → restaurar Preço → voltar a Dados. Conferir série e seleção; abrir Emergência SIM e fechar por Esc. Abrir boleta de ensaio manual e verificar revisão, reserva 12 e limite após reserva 48; somente no cenário sintético.
 - [ ] **UX-07** · Abrir Dossiê por Robôs, informar corte e consultar execuções gravadas. Gerar, mudar para ativo EURUSD M15, verificar título e link anterior, gerar novamente e abrir os dois HTML. Abrir uma revisão SIM, conferir corte, líquido, patrimônio e SHA; ir para Novo dossiê, Voltar/Avançar e recarregar.
+- [ ] **UX-08** · Abrir Performance › Simulação. Em Operar › Boleta, reservar uma unidade, acompanhar prazo e aguardar confirmação sem clicar aceite. Verificar recibo (revisão 2), preparar outra intenção, aceitar, executar, conferir sem proteção, aplicar stop 95/alvo 105, verificar recibo da revisão e simular saída a 105. Conferir Performance, curva, negócios, Calendário, Dossiê e conta original.
 <!-- ux-windows -->
 
 Pendência Dashboard DASH-01 (31/10/2026): conferir `run.bat --cli dashboard`,
