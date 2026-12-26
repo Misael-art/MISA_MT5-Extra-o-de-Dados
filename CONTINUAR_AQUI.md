@@ -9,7 +9,7 @@ o [prompt de implementação e validação](docs/repasse/PROMPT_MT5_PLUS_UX.md)
 e o [quadro de acompanhamento](docs/PLANO_DE_TRABALHO.md#mt5-plus-ux). A referência da auditoria é a prévia do PR #590,
 `29c0583b1c49`. A execução parte de `cf22addb4252` (#591), com o mesmo código da prévia. Consultar a situação dos 54 casos no painel privado e a trilha de cada incremento no [repasse](docs/continuidade.md#experiencia-plus). Preservar a base histórica e as pendências por ambiente.
 
-**Última frente UX** · UX-06 · [PR da UX-06](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-06-modos) · `8dc821a77dd4`. Na mesma resolução 1280×800, o gráfico subiu de y=390 para y=333 e ocupou 464 px, mantendo preço e RSI no primeiro recorte; em 1680×1050 subiu de y=350 para y=293. A boleta apresenta comissão 2, reserva 12, disponibilidade 60 → 48 na conta compartilhada e mantém o botão visível abaixo da revisão. Seguir para UX-07.
+**Última frente UX** · UX-07 · [PR da UX-07](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-07-versao) · `dccd59992565`. Formulário de robô identifica execuções até o corte; EURUSD M15 apresenta 135 barras na base atual separadas de zero fatos elegíveis na fotografia. A revisão SIM 6 reproduz líquido 3, saldo/patrimônio 10.003 e exposição zero. A rota Dossiê abre a geração sem recarregar. Seguir para UX-08.
 
 ### Trabalhos em revisão
 

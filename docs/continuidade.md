@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-07 · Dossiê, corte, cobertura e identidade da fotografia
+
+[PR da UX-07](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-07-versao) sobre #597 · `tarefa/mt5-plus-ux-06-modos`. Dossiê e navegação · F2/F9 · MP-PAR-08. Validada em Linux.
+
+A edição do objeto e corte não invalidava visualmente os links da fotografia anterior; a última barra e o último estudo persistido ficavam misturados. A rota geral podia mostrar a fotografia SIM até recarregar.
+
+Campos e orientação por modo; escolha de execução já gravada pelo mesmo critério temporal do serviço. A geração registra o contexto solicitado e os links identificam a fotografia anterior enquanto houver edição. A rota guarda os parâmetros do formulário; cobertura da série atual e fatos elegíveis da fotografia são descritos separadamente. Na revisão SIM, resultado líquido, patrimônio, origem, escopo e corte aparecem antes da comprovação técnica; o período global fica desativado.
+
+Formulário de robô identifica execuções até o corte; EURUSD M15 apresenta 135 barras na base atual separadas de zero fatos elegíveis na fotografia. A revisão SIM 6 reproduz líquido 3, saldo/patrimônio 10.003 e exposição zero. A rota Dossiê abre a geração sem recarregar. Seis testes selecionados passaram em 33,80 s, incluindo equivalência CLI/HTML, escolhas de robô no corte, fotografia anterior e recarga, exportação SIM e navegação, além das três asserções de UI divergentes vistas nos PRs 596/597. Capturas reais Brave a 1280×800, com dois HTML e diário sintético; 33 registra consulta ao corte em andamento e 34 confirma ausência de execução. Painel privado `implementacao/relatorio-antes-depois.html` · casos 33, 34, 35, 36, 52, 53. Revisão testada `dccd59992565`.
+
+Abrir Dossiê por Robôs, informar corte e consultar execuções gravadas. Gerar, mudar para ativo EURUSD M15, verificar título e link anterior, gerar novamente e abrir os dois HTML. Abrir uma revisão SIM, conferir corte, líquido, patrimônio e SHA; ir para Novo dossiê, Voltar/Avançar e recarregar. Conferências físicas em Windows e integração com terminal real ficam pendentes. O painel usa a base sintética sem fatos elegíveis para as capturas de ativo; execução conhecida e documento portátil foram testados separadamente pelo serviço. Não qualifica negociação. As três falhas de texto/disclosure nos checks Ubuntu dos PRs 596/597 passaram localmente com asserções alinhadas à interface, porém CI acumulado precisa confirmar. Nem todos os campos foram editados separadamente no navegador, nem leitor de tela físico testado.
+
+Arquivos da implementação em `mt5_extracao/api/dossier_view.py` · `mt5_extracao/api/server.py` · `mt5_extracao/api/web/js/app.js` · `mt5_extracao/api/web/js/views/dossier.js` · `mt5_extracao/api/web/js/views/simulation.js` · `tests/test_mt5_plus_data_browser.py` · `tests/test_mt5_plus_facts_browser.py` · `tests/test_mt5_plus_simulation_browser.py` · `tests/test_mt5_plus_studies.py`.
+
 ### UX-06 · Gráfico, leitura de indicadores e escopo da simulação
 
-[PR da UX-06](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-06-modos) sobre #596 · `tarefa/mt5-plus-ux-05-recuperacao`. Operar e simulação · F2/F5 · MP-INS-06, MP-CHT-08. Validada em Linux.
+[#597](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/597) sobre #596 · `tarefa/mt5-plus-ux-05-recuperacao`. Operar e simulação · F2/F5 · MP-INS-06, MP-CHT-08. Validada em Linux.
 
 A consulta ao gráfico vinha depois dos cenários; o controle de promoção se parecia com seleção e a boleta misturava configuração, risco e ação. O retorno ao inventário e a identificação do ambiente eram insuficientes.
 
