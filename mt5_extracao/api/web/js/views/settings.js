@@ -1,8 +1,10 @@
+import { selectTab, tabChoice } from "../destination.js";
 import { readingLayouts } from "../reading_layout.js";
 import { instanceRegistry } from "./instances.js";
 // Configurações (§11.12): aparência, conexão, instâncias, recursos (mt5x resources), configuração em leitura, diagnóstico
 // e sessão.
 import { platformFlags, api, card, clear, confirmedPost, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
+import * as ws from "../ws.js";
 import { applyTheme } from "../app.js";
 
 const TABS = [["aparencia", "Aparência"], ["conexao", "Conexão e instâncias"], ["recursos", "Recursos"], ["configuracao", "Configuração"], ["diagnostico", "Diagnóstico"], ["sobre", "Sobre e sessão"]];
@@ -10,17 +12,17 @@ const TABS = [["aparencia", "Aparência"], ["conexao", "Conexão e instâncias"]
 export function render(main, { store }) {
   const panel = h("div");
   const tabs = h("div", { class: "tabs", role: "tablist" });
-  let active = sessionStorage.getItem("mt5p.settingsTab") || "aparencia";
+  const choice = tabChoice(TABS, "mt5p.settingsTab");
   let cleanup;
-  const show = (id) => {
+  const show = (id, focus = true) => {
     cleanup?.();
-    active = id; sessionStorage.setItem("mt5p.settingsTab", id);
-    clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === active ? "true" : "false", onclick: () => show(key) }, label)));
+    clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === id ? "true" : "false", onclick: () => show(key) }, label)));
+    selectTab(tabs, "mt5p.settingsTab", id, focus);
     clear(panel);
     cleanup = ({ aparencia, conexao, recursos, configuracao, diagnostico, sobre })[id](panel, store);
   };
   clear(main, viewHeader("Configurações", "Personalize a leitura, confira a conexão e consulte os recursos desta sessão."), tabs, panel);
-  show(active);
+  show(choice.id, choice.explicit);
   return () => cleanup?.();
 }
 
@@ -50,6 +52,15 @@ function aparencia(panel, store) {
 
 function conexao(panel, store) {
   const status = h("div");
+  const service = h("span");
+  const observed = h("span", { class: "muted" });
+  const details = h("details", {}, h("summary", {}, "Detalhes técnicos da conexão"));
+  const raw = h("div");
+  details.append(raw);
+  const offService = ws.onStatus(({ connected }) => {
+    service.className = connected ? "good" : "warn";
+    clear(service, connected ? "Serviço local conectado." : "Serviço local sem confirmação. Reconectando…");
+  });
   const instances = h("div");
   const { refresh: updateInstances, showPrincipal } = instanceRegistry(instances);
   const hidden = h("input", { type: "checkbox", checked: true });
@@ -74,16 +85,26 @@ function conexao(panel, store) {
     connect.disabled = true;
     try {
       const result = await confirmedPost("/api/terminal/connect", { action: hidden.checked ? "background" : "connect" });
-      if (result) toast(result.connected ? "Terminal conectado (somente leitura)." : `Não conectou: ${result.error || result.mode || "veja Atividade"}`, result.connected ? "" : "bad");
+      if (result) clear(message, result.connected ? "Terminal conectado para leitura." :
+        ["O terminal não respondeu. Confira a instalação principal e sua sessão. ",
+          h("a", { href: "#/dados" }, "Consultar a base local"), " ou ", h("a", { href: "#/atividade" }, "ver o registro"),
+          h("p", { class: "hint" }, result.error || "")]);
       refresh();
     } catch (error) { toast(error.message, "bad"); }
     connect.disabled = false;
   } }, "Conectar ao terminal");
   const paint = (t) => {
     showPrincipal(t);
-    clear(status, platformFlags(t), t && h("dl", { class: "kv" },
-      h("dt", {}, "Estado"), h("dd", {}, t.state), h("dt", {}, "Mensagem"), h("dd", {}, t.message),
-      h("dt", {}, "Verificado em"), h("dd", {}, fmt.dateTime(t.checked_at) + " UTC"),
+    const ok = t?.state === "conectado";
+    clear(observed, t ? "Verificação em " + fmt.dateTime(t.checked_at) + " UTC" : "Aguardando verificação.");
+    clear(status, h("strong", { class: ok ? "good" : "warn" },
+      ok ? "Terminal conectado." : t ? "Terminal indisponível." : "Consultando o terminal…"),
+      ok ? platformFlags(t) : h("p", {}, t?.state === "terminal_desconectado" ?
+        "A ponte respondeu. Confira se o terminal principal está aberto e a conta foi conectada." :
+        "Verifique se o MT5 está instalado e se a ponte local está ativa. A conta ao vivo ainda não foi identificada."),
+      h("a", { href: "#/dados" }, "Explorar base local"));
+    clear(raw, t && h("dl", { class: "kv" },
+      h("dt", {}, "Estado interno"), h("dd", {}, t.state), h("dt", {}, "Mensagem"), h("dd", {}, t.message),
       t.terminal && [h("dt", {}, "Terminal"), h("dd", {}, `${t.terminal.name || ""} · build ${t.terminal.build ?? "?"}`)]));
   };
   const refresh = () => {
@@ -91,17 +112,19 @@ function conexao(panel, store) {
     updateInstances();
   };
   clear(panel,
-    card("Terminal", status, h("div", { class: "toolbar section" }, h("label", {}, hidden, " Segundo plano"), connect,
+    card("Terminal · instância principal", h("div", { class: "toolbar" }, service, observed), status, h("div", { class: "toolbar section" }, h("label", {}, hidden, " Segundo plano"), connect,
       operation("Ver MT5", "show"), operation("Ocultar MT5", "hide")),
-      h("p", { class: "hint" }, "Linux · tela virtual com visualização local. Windows · janela da sessão iniciada pelo Plus. Uma sessão já em uso é preservada. Ocultar não encerra o terminal."),
-      h("div", { class: "toolbar" }, offset, operation("Declarar fuso para SIM", "clock")),
-      h("p", { class: "hint" }, "Declare apenas o desvio confirmado do servidor em relação a UTC, em horas. A declaração vale para a conta conectada enquanto a API estiver aberta."), message),
+      h("p", { class: "hint" }, "Conectar inicia ou reutiliza a sessão principal para leitura. Ver mostra a janela local. Ocultar mantém a conexão. O Plus preserva as sessões em uso."), details,
+      h("details", { class: "section" }, h("summary", {}, "Fuso do servidor para SIM"),
+      h("div", { class: "toolbar section" }, offset, operation("Declarar fuso para SIM", "clock")),
+      h("p", { class: "hint" }, "Declare apenas o desvio confirmado do servidor em relação a UTC, em horas. A declaração vale para a conta conectada enquanto a API estiver aberta.")), message),
     h("div", { class: "section" }, card("Instâncias", instances)),
     h("div", { class: "grid two section" },
       card("Rótulos de magic", h("p", {}, "Em Performance, abra Conta e escolha Editar rótulos por magic. O nome e a cor são exclusivos da conta e do servidor.")),
       soonCard("Custos e carteiras operacionais", "Regras de custo por mercado e carteiras para operação (MP-CST, MP-CAR).", "F4/F6")));
   refresh();
-  return store.on((state, keys) => { if (keys.includes("terminal")) paint(state.terminal); });
+  const offStore = store.on((state, keys) => { if (keys.includes("terminal")) paint(state.terminal); });
+  return () => { offStore(); offService(); };
 }
 
 // Recursos: mesmos serviços de mt5x resources. Ações pedem confirmação (HTTP 428), como o --yes da CLI.

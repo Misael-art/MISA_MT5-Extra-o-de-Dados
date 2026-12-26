@@ -1,3 +1,4 @@
+import { params, reveal } from "../destination.js";
 import { collectorLabel } from "./equity.js";
 // Atividade (§11.9): trabalhos desta sessão com progresso e cancelamento, eventos ao vivo, logs filtráveis,
 // retrato do projeto (mt5x status), auditoria (mt5x audit) e catálogo de comandos (mt5x commands).
@@ -170,12 +171,18 @@ export function render(main) {
   module.addEventListener("input", drawLog);
 
   // --- retrato do projeto (mt5x status) ------------------------------------------------------------------------
+  let needContracts = params().get("abrir") === "contratos";
   async function loadStatus() {
     try {
       const s = await api("/api/activity/status");
       const r = s.robots;
       const v = s.validations;
-      clear(statusBox,
+      const specs = s.next_actions.find(row => row.id === "especificacoes");
+      const contracts = needContracts ? h("div", { class: "notice" }, h("strong", {}, "Especificações de contrato"),
+        h("p", {}, specs ? s.specs_missing.join(" · ") : "A verificação não apontou contratos ausentes."),
+        specs && [h("p", {}, "Requer o terminal conectado. Confira os ativos antes de obter as especificações com o comando sugerido."),
+          code(specs.command), h("p", {}, h("a", { href: "#/configuracoes?aba=conexao" }, "Conferir conexão"))]) : null;
+      clear(statusBox, contracts,
         h("ul", {},
           h("li", {}, `Base: ${fmt.int(s.base.symbols)} ativo(s), ${fmt.int(s.base.series)} série(s), ${fmt.int(s.base.bars)} barras; ${fmt.int(s.base.stale.length)} série(s) desatualizada(s).`),
           h("li", {}, `Robôs: ${fmt.int(r.total)} (${fmt.int(r.mql5)} MQL5, ${fmt.int(r.python)} Python); por estágio: ${Object.entries(r.by_stage).map(([k, n]) => `${k} ${n}`).join(", ") || "—"}.`),
@@ -186,6 +193,7 @@ export function render(main) {
           { label: "Por quê e comando", wrap: true, value: (a) => h("div", {}, h("div", {}, a.why), code(a.command)) },
           { label: "Requer", value: (a) => [a.needs_mt5 ? "MT5" : "", a.requires_human ? "decisão humana" : ""].filter(Boolean).join(", ") || "—" }],
           s.next_actions, { empty: "Nenhuma ação sugerida.", maxHeight: "320px" }));
+      if (needContracts) { reveal(contracts, "start"); needContracts = false; }
     }
     catch (e) { clear(statusBox, errorBox(e)); }
   }
@@ -236,6 +244,7 @@ export function render(main) {
   }
   commandQuery.addEventListener("input", drawCommands);
 
+  if (params().get("abrir") === "auditoria") reveal(auditBtn.closest("section").querySelector("h2"), "start");
   loadLog(); loadStatus(); loadCommands();
   return () => { offHealth(); offMonitor(); offJobs(); offJobStatus(); off(); };
 }

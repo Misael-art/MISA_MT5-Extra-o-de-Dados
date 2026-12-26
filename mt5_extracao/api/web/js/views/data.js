@@ -1,3 +1,4 @@
+import { connectionPath, params, reveal } from "../destination.js";
 // Dados (§11.7, MP-PAR-01/03): a "Minha base" do MT5 Extração (volume, robô lucrativo, situação, benchmark, favoritos,
 // ordenação e a bateria de backtests das séries marcadas), qualidade por bloco, resample offline e exportação, pelos
 // serviços de asset_table, robots.runner e mt5x tables/quality/resample/export. A atualização usa
@@ -14,6 +15,8 @@ export function render(main) {
   const body = h("div");
   const filter = h("input", { type: "search", placeholder: "Filtrar ativo…", "aria-label": "Filtrar ativo" });
   const detail = h("div");
+  let inspect = params().get("abrir") === "qualidade" ? params() : null;
+  let qualityRequest = 0;
   const resampleBox = h("div");
   const multiBox = h("div");
   const batteryBox = h("div");
@@ -56,7 +59,7 @@ export function render(main) {
     h("section", { class: "card section", "aria-label": "Atualização incremental do MT5" },
       h("h2", {}, "Histórico de barras do MT5"), connection,
       h("p", { class: "hint muted" }, "Use o símbolo exato do MT5. A primeira carga usa uma janela conforme o timeframe. Atualizações acrescentam barras fechadas e retomam blocos pendentes. ",
-        h("a", { href: "#/configuracoes" }, "Configurações do terminal")),
+        h("a", { href: connectionPath }, "Configurações do terminal")),
       h("form", { class: "toolbar", onsubmit: startIncremental },
         h("label", {}, "Símbolo ", extractionSymbol), seriesNames, extraSymbols,
         h("button", { type: "button", onclick: () => addExtractionSymbol().focus() }, "Adicionar ativo"),
@@ -80,9 +83,11 @@ export function render(main) {
     connection.classList.toggle("warn", !connected);
     incrementalButton.classList.toggle("primary", connected);
     incrementalButton.title = connected ? "Atualizar barras locais pelo terminal" : "Exige terminal conectado e leitura autorizada";
-    connection.textContent = connected
+    if (connection.dataset.connected === String(connected)) return;
+    connection.dataset.connected = String(connected);
+    clear(connection, connected
       ? "Terminal conectado. Verifique o símbolo e o período antes de gravar na base local."
-      : "A coleta exige terminal configurado, conectado e autorizado para leitura. A base local continua disponível.";
+      : "A coleta exige terminal configurado, conectado e autorizado para leitura. A base local continua disponível.");
   }
   showConnection();
   const unsubscribe = store.on((_, keys) => { if (keys.includes("terminal")) showConnection(); });
@@ -113,17 +118,17 @@ export function render(main) {
   }
   function actions(r) {
     return h("span", { class: "row-actions" },
-      r.timeframe_name ? h("button", { class: "link", "aria-label": `Abrir ${r.symbol} ${r.timeframe} no gráfico`, onclick: () => openChart(r) }, "Gráfico") : null,
-      r.timeframe_name ? h("button", { class: "link", "aria-label": `Estudar ${r.symbol} ${r.timeframe} no Laboratório`, onclick: () => openStudy(r) }, "Estudar") : null,
+      r.timeframe_name ? h("button", { class: "link", "aria-label": `Gráfico de ${seriesName(r)}`, onclick: () => openChart(r) }, "Gráfico") : null,
+      r.timeframe_name ? h("button", { class: "link", "aria-label": `Estudar ${seriesName(r)} no Laboratório`, onclick: () => openStudy(r) }, "Estudar") : null,
       h("button", { class: "link", "aria-label": `Qualidade de ${r.table}`, onclick: () => showQuality(r) }, "Qualidade"),
       h("button", { class: "link", "aria-label": `Exportar ${r.table}`, onclick: () => showExport(r) }, "Exportar"),
       r.timeframe_name ? h("button", { class: "link", "aria-label": `Preparar coleta de ${seriesName(r)}`, onclick: () => prepareExtraction(r) }, "Preparar coleta") : null,
-      r.timeframe_name ? h("button", { class: "link", "aria-label": `Dossiê de ${r.symbol} ${r.timeframe}`, onclick: () => { location.hash = `#/dossie?${new URLSearchParams({ symbol: r.symbol, tf: r.timeframe_name })}`; } }, "Dossiê") : null);
+      r.timeframe_name ? h("button", { class: "link", "aria-label": `Dossiê de ${seriesName(r)}`, onclick: () => { location.hash = `#/dossie?${new URLSearchParams({ symbol: r.symbol, tf: r.timeframe_name })}`; } }, "Dossiê") : null);
   }
   function rowOf(r) {
     const [star, , volume, profit, status] = r.texts;
     return h("tr", { class: checked.has(r.key) ? "marked" : "" },
-      h("td", {}, h("input", { type: "checkbox", checked: checked.has(r.key), "aria-label": `Marcar ${r.symbol} ${r.timeframe}`,
+      h("td", {}, h("input", { type: "checkbox", checked: checked.has(r.key), "aria-label": `Marcar ${seriesName(r)}`,
         onchange: (e) => {
           if (e.target.checked) checked.add(r.key); else checked.delete(r.key);
           e.target.closest("tr").classList.toggle("marked", e.target.checked);
@@ -463,16 +468,20 @@ export function render(main) {
   }
   // Leva a série ao gráfico de Operar (barras da base), mantendo os estudos já escolhidos lá.
   function openChart(r) {
-    localStorage.setItem("mt5p.symbol", r.symbol);
-    localStorage.setItem("mt5p.tf", r.timeframe_name);
-    localStorage.setItem("mt5p.source", "base");
-    location.hash = "#/operar";
+    location.hash = "#/operar?" + new URLSearchParams({ symbol: r.symbol, tf: r.timeframe_name, source: "base" });
   }
-  async function showQuality(r) {
+  async function showQuality(r, linked = false) {
+    const ticket = ++qualityRequest;
     clear(detail, h("p", { class: "muted" }, "Lendo relatórios de qualidade…"));
     try {
       const q = await api(`/api/data/quality?${new URLSearchParams({ table: r.table, all: "true", details: "true" })}`);
-      clear(detail, h("section", { class: "card section", "aria-label": "Qualidade" }, h("h2", {}, `Qualidade · ${r.symbol} ${r.timeframe}`, h("span", { class: "right" }, "mt5x quality")),
+      if (ticket !== qualityRequest || !viewOpen) return;
+      clear(detail, h("section", { class: "card section", "aria-label": "Qualidade" }, h("h2", {}, `Qualidade · ${seriesName(r)}`, h("span", { class: "right" }, "mt5x quality")),
+        linked && h("p", { class: "hint" }, "Confira os preços na exportação e o passo informado pela fonte. O relatório de blocos não valida a precisão para SIM."),
+        linked && h("div", { class: "toolbar" },
+          h("button", { onclick: () => prepareExtraction(r) }, "Preparar atualização"),
+          h("button", { onclick: () => showExport(r) }, "Examinar exportação"),
+          h("button", { onclick: () => openChart(r) }, "Voltar ao gráfico")),
         q.blocks.length ? table([
           { label: "Bloco", value: (b) => b.block_start.slice(0, 10) }, { label: "", value: (b) => (b.problems ? "!" : "✅"), cls: (b) => (b.problems ? "bad" : "") },
           { label: "Resumo", wrap: true, value: (b) => b.summary },
@@ -482,15 +491,21 @@ export function render(main) {
         h("p", { class: "hint muted" }, q.lines[q.lines.length - 1].trim()),
         q.blocks.length ? h("p", { class: "hint muted" },
           "As lacunas são medidas dentro de cada bloco, na janela de sessão usada na coleta. A cobertura total depende do calendário e da origem.") : null));
-    } catch (error) { clear(detail, errorBox(error)); }
+    } catch (error) {
+      if (ticket !== qualityRequest || !viewOpen) return;
+      clear(detail, errorBox(error), h("button", { onclick: () => showQuality(r, true) }, "Reler qualidade"),
+        h("button", { onclick: () => openChart(r) }, "Voltar ao gráfico"));
+    }
+    if (linked) reveal(detail.firstElementChild, "start");
   }
   function showExport(r) {
+    qualityRequest++;
     const format = h("select", { "aria-label": "Formato" }, FORMATS.map(([v, l]) => h("option", { value: v }, l)));
     const start = h("input", { type: "date", "aria-label": "De" }), end = h("input", { type: "date", "aria-label": "Até" });
     const link = h("a", { class: "btn primary", download: "" }, "Baixar");
     const update = () => { const p = { table: r.table, format: format.value }; if (start.value) p.start = start.value; if (end.value) p.end = end.value; link.href = `/api/data/export?${new URLSearchParams(p)}`; };
     [format, start, end].forEach((el) => el.addEventListener("change", update)); update();
-    clear(detail, h("section", { class: "card section", "aria-label": "Exportar série" }, h("h2", {}, `Exportar · ${r.symbol} ${r.timeframe}`, h("span", { class: "right" }, "mt5x export")),
+    clear(detail, h("section", { class: "card section", "aria-label": "Exportar série" }, h("h2", {}, `Exportar · ${seriesName(r)}`, h("span", { class: "right" }, "mt5x export")),
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Formato", format), h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), link),
       h("p", { class: "hint muted" }, "Sem datas, a tabela inteira. O intervalo vale no relógio da base, dias completos. Parquet e DuckDB usam os pacotes opcionais já instalados.")));
   }
@@ -567,6 +582,12 @@ export function render(main) {
       clear(seriesNames, [...new Set(items.map((r) => r.symbol))].map((name) => h("option", { value: name })));
       syncSeriesActions();
       for (const key of [...checked]) if (!items.some((r) => r.key === key)) checked.delete(key);
+      if (inspect) {
+        const row = items.find(r => r.symbol === inspect.get("symbol") && r.timeframe_name === inspect.get("tf"));
+        inspect = null;
+        if (row) { filter.value = row.symbol; showQuality(row, true); }
+        else clear(resetNote, "Série ausente na base atual. Confira o símbolo e o período.");
+      }
       draw(); if (tools) renderResample(); renderMulti();
     }).catch(e => {
       if (!viewOpen || mine !== inventoryRevision) return;

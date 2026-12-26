@@ -45,10 +45,18 @@ def portfolio(config, db, gateway) -> dict:
             data = core.snapshot(_Bridge(gateway), catalog.load_catalog(config, db), limit, groups)
         except (RuntimeError, ValueError) as error:
             return {"available": False, "source": "bridge", "portfolio": None, "message": str(error)}
-        return {"available": True, "source": "bridge", "portfolio": _jsonable(data), "message": None}
+        # A API não recalcula o risco. Usa a mesma fração e o mesmo limite da leitura oficial.
+        totals = data["totals"]
+        pct = totals["risk_pct"] if totals["risk_complete"] and totals["balance"] > 0 else None
+        return {"available": True, "source": "bridge", "portfolio": _jsonable(data), "message": None,
+                "login_text": str(data["login"]), "limit_pct": limit or None, "risk_pct": pct,
+                "risk_money": totals["risk_open"] + totals["risk_pending"] if totals["risk_complete"] else None}
     data = core.read_guardian(config)
     if data is not None:
+        components = [data.get(k) for k in ("risk_open", "risk_pending")]
+        complete = data.get("risk_complete") is True and all(type(n) in (float, int) for n in components)
         return {"available": True, "source": "guardian", "portfolio": _jsonable(data),
+                "login_text": str(data.get("login") or ""), "risk_money": sum(components) if complete else None,
                 "message": f"Terminal indisponível; retrato do HDK_AccountGuardian gravado em {data.get('updated')} "
                            "(horário do servidor)."}
     return {"available": False, "source": None, "portfolio": None,
@@ -71,4 +79,6 @@ def kill_switch(config) -> dict:
 def cockpit(config, db, gateway) -> dict:
     if config is None:
         raise StudyError("config_indisponivel", "Configuração indisponível.", 503)
-    return {"portfolio": portfolio(config, db, gateway), "kill_switch": kill_switch(config)}
+    from datetime import datetime, timezone
+    return {"portfolio": portfolio(config, db, gateway), "kill_switch": kill_switch(config),
+            "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}

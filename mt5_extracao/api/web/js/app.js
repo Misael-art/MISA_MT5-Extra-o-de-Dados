@@ -170,7 +170,7 @@ let current = null;
 function route() {
   const id = (location.hash.replace(/^#\//, "") || "visao-geral").split("?")[0];
   const item = NAV.find((n) => n.id === id) || NAV[0];
-  if (current === item.id && cleanup) return;
+  if (current === item.id && cleanup && !location.hash.includes("?")) return;
   if (typeof cleanup === "function") cleanup();
   current = item.id;
   renderNav(item.id);
@@ -179,7 +179,7 @@ function route() {
   document.title = `${item.label} · MT5 Plus`;
   try { cleanup = item.view.render(main, { store }) || null; }
   catch (error) { main.append(h("div", { class: "notice bad" }, `Falha ao abrir a tela: ${error.message}`)); cleanup = null; }
-  main.focus({ preventScroll: true });
+  if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });
 }
 
 // --- rodapé ---------------------------------------------------------------------------------------------
@@ -187,7 +187,7 @@ const footerState = { ws: false, rss: null, checked: null, appSha: null };
 function renderFooter() {
   const now = new Date();
   clear(document.getElementById("footer"),
-    h("span", {}, h("span", { class: `dot ${footerState.ws ? "ok" : "warn"}`, style: "display:inline-block;margin-right:6px" }), footerState.ws ? "Tempo real conectado" : "Tempo real reconectando…"),
+    h("span", {}, h("span", { class: `dot ${footerState.ws ? "ok" : "warn"}`, style: "display:inline-block;margin-right:6px" }), footerState.ws ? "Serviço local conectado" : "Serviço local · reconectando…"),
     h("span", {}, `Terminal verificado: ${footerState.checked ? footerState.checked.slice(11, 19) + " UTC" : "—"}`),
     h("span", {}, `Relógio local: ${now.toLocaleTimeString("pt-BR")}`),
     h("span", {}, `API: ${footerState.rss ? fmt.num(footerState.rss, 0) + " MiB" : "—"}`),
@@ -243,7 +243,21 @@ async function boot() {
     footerState.appSha = m.data.app_sha;
     renderFooter();
   });
-  store.on(renderTopbar);
+  // A verificação periódica não deve destruir o controle que está em uso.
+  let identity = "";
+  store.on((state, keys) => {
+    const t = state.terminal, a = t?.account;
+    const next = JSON.stringify([t?.state, t?.message, a?.login_text, a?.server, a?.currency, a?.trade_mode, a?.margin_mode]);
+    if (identity !== next) {
+      identity = next;
+      const focused = document.querySelector("#topbar :focus");
+      const index = [...document.querySelectorAll("#topbar select, #topbar button")].indexOf(focused);
+      renderTopbar();
+      if (index >= 0) document.querySelectorAll("#topbar select, #topbar button")[index]?.focus({ preventScroll: true });
+    } else if (keys.includes("period")) {
+      document.querySelector(".history-period select").value = state.period;
+    }
+  });
   api("/api/terminal").then((t) => {
     if (initialTerminalValid && footerState.ws) store.set({ terminal: t });
   }).catch(() => {});

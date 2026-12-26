@@ -36,6 +36,37 @@ def test_equity_read_does_not_write_and_requires_confirmed_live_identity(make_cl
         assert packet["data"]["scope"] == empty["scope"]
 
 
+def test_intraday_preserves_instance_clock_gaps_and_identity(make_client, monkeypatch):
+    from types import SimpleNamespace
+    from mt5_extracao.api import equity as service
+    from mt5_extracao.collector import equity
+
+    backend = LiveFake()
+    client = authed(*make_client(backend))
+    engine = client.app.app.state.ctx.db.engine
+    end = 1720000000
+    monkeypatch.setattr(service, "time", SimpleNamespace(time_ns=lambda: end * 10**9))
+    assert client.get("/api/equity?hour=24").status_code == 422
+    assert client.get(f"/api/equity?hour=0&asof={end+1}").json()["available"] is False
+    assert client.get("/api/equity?hour=23").json()["missing_seconds"] == 3600
+    assert not inspect(engine).has_table("_mt5p_equity_samples")
+    raw = vars(backend.account_info())
+    scope = equity.identity(raw)
+    for offset in [3600, 3599, 3596, 4]:
+        assert equity.record(engine, scope, raw, (end-offset)*1000)
+    assert equity.record(engine, dict(scope, instance="outro"), raw, (end-3598)*1000)
+    current = client.get("/api/equity?hour=0").json()
+    assert current["asof"] == end and current["start"] == end-3599
+    assert current["missing_seconds"] == 3597 and len(current["items"]) == 3
+    assert current["items"][1]["gap_before"] == 2
+    assert client.get("/api/equity").json()["age_ms"] == 4000
+    previous = client.get(f"/api/equity?hour=1&asof={end}").json()
+    assert previous["latest"]["slot"] == end-3600
+    replies = iter((SimpleNamespace(**raw), SimpleNamespace(**dict(raw, currency="USD"))))
+    backend.account_info = lambda: next(replies)
+    assert client.get("/api/equity?hour=0").json()["available"] is False
+
+
 def test_equity_observation_is_single_writer_per_account_second_and_keeps_gaps(tmp_path):
     from mt5_extracao.collector import equity
     db = tmp_path / "fixture.sqlite"

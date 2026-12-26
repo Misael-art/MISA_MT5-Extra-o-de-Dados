@@ -259,10 +259,11 @@ class ApiContext:
             raise LookupError("Terminal indisponível. Conecte o MT5 ou escolha a origem Base.")
         db = self.db
         if db is None:
-            raise LookupError(self.db_error or "Base indisponível e terminal desconectado.")
+            raise LookupError(self.db_error or "Base indisponível. Consulte o diagnóstico em Configurações.")
         frame = db.load_ohlcv(symbol, tf.label, limit=count)
         if frame.empty:
-            raise LookupError(f"Sem barras de {symbol} em {tf.label} na base e terminal indisponível.")
+            raise LookupError(f"Sem barras de {symbol} em {tf.label} na base local. "
+                              "Confira a cobertura em Dados ou escolha outra série.")
         return frame, {"source": "base", "clock": "servidor", "timeframe": tf.name}
 
     def chart(self, symbol: str, timeframe: str, count: int, indicator_ids=(), source: str = "auto") -> dict:

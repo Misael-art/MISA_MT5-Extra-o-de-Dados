@@ -49,6 +49,31 @@ def test_data_preserves_filter_and_fresh_rows_after_delayed_first_reply(chrome_p
     assert not page.errors
 
 
+def test_inventory_opens_exact_new_series_even_with_old_chart_catalog(chrome_plus):
+    page, ctx = chrome_plus
+    page.route("dados")
+    assert ctx.db.save_ohlcv_data("EURUSD", "15 minutos", _bars(130, "15min"))
+    stale = ctx.inventory(fresh=True)
+    assert [i["timeframe_name"] for i in stale["items"]] == ["M15"]
+    assert ctx.db.save_ohlcv_data("EURUSD", "1 minuto", _bars(180, "min"))
+    page.click("Atualizar lista")
+    page.text("EURUSD M1")
+    wait_for("abrir M1", lambda: page.js("""(() => {
+      const link = document.querySelector('[aria-label="Gráfico de EURUSD M1"]');
+      if (!link) return false;
+      link.click();
+      return true;
+    })()"""))
+    wait_for("série exata", lambda: page.js("""!!document.querySelector('[data-loaded="EURUSD|M1"]')"""))
+    assert page.js("""document.querySelector('[aria-label="Origem das barras"]').value === "base" """)
+    page.js("location.hash='#/operar?symbol=EURUSD&tf=H4&source=base'")
+    page.text("Sem barras de EURUSD")
+    page.text("Confira a cobertura em Dados")
+    assert page.js("""document.querySelector('[aria-label="Timeframe"]').value === 'H4'""")
+    assert not page.js("""!!document.querySelector('[data-loaded]')""")
+    assert not page.errors
+
+
 class SeriesTerminal(FakeMT5):
     advance = False
 

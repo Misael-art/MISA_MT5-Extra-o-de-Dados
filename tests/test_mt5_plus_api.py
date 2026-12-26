@@ -1872,6 +1872,29 @@ def test_chart_preview_rechecks_scope_and_preserves_receipt(make_client):
     assert client.get(path + "/dossier", params=params).json() == state
 
 
+def test_market_chart_precision_diagnoses_only_observed_prefix(make_client, monkeypatch):
+    import pandas as pd
+    client = authed(*make_client())
+    ctx = client.app.app.state.ctx
+    bars = pd.DataFrame({"time": pd.date_range("2026-01-01", periods=64, freq="5min"),
+                         "open": 1.1, "close": 1.2, "high": 1.3, "low": 1.0})
+    bars.loc[7, "high"] = 1.312345678901
+    monkeypatch.setattr(ctx, "bars", lambda *_: (bars, {}))
+    query = dict(symbol="EURUSD", timeframe="M5", source="base", op="sync")
+    response = client.post("/api/simulation/market", json=query)
+    assert response.status_code == 409
+    issue = response.json()["diagnostic"]
+    assert issue == dict(symbol="EURUSD", timeframe="M5", code="precision", source="base",
+                         field="high", observed="1.312345678901", at=1767227700, last_compatible=1767227400)
+    assert not client.get("/api/simulation").json()["events"]
+    bars.loc[7, "high"] = 1.3
+    # A barra do futuro não participa da decisão nem do diagnóstico.
+    bars.loc[55, "high"] = 1.312345678901
+    snapshot = client.post("/api/simulation/market", json=query).json()
+    assert len(snapshot["history"]) == 34 and not snapshot["deals"]
+    assert snapshot["quote"]["step"] == pytest.approx(.1)
+
+
 def test_market_chart_authoritative_bid_ask_and_stale_identity(make_client):
     from uuid import uuid4
     from mt5_extracao.api import simulation as sim

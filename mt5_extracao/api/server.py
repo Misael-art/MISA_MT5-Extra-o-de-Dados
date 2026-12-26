@@ -402,11 +402,13 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.post("/api/simulation/market")
     async def simulate_market(request: Request):
         import sqlite3
-        from .market_simulation import market_session
+        from .market_simulation import PrecisionUnavailable, market_session
         from .simulation import SimulationError
         body = await _body(request)
         try:
             return await run_in_threadpool(market_session, ctx, body)
+        except PrecisionUnavailable as error:
+            return JSONResponse({"error": str(error), "diagnostic": error.diagnostic}, status_code=error.status)
         except SimulationError as error:
             return JSONResponse({"error": str(error)}, status_code=error.status)
         except (LookupError, ArithmeticError, ValueError, TypeError, AttributeError, OSError, sqlite3.Error):
@@ -431,9 +433,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     # --- fatos da conta, performance e calendário -------------------------------------------------------
 
     @app.get("/api/equity")
-    def equity_history():
+    def equity_history(hour: Optional[int] = Query(None, ge=0, le=23),
+                       asof: Optional[int] = Query(None, ge=86400, lt=2**43)):
         from .equity import read
-        return read(ctx)
+        return read(ctx, hour=hour, asof=asof)
 
     @app.get("/api/equity/collector")
     def collector_status():
@@ -539,10 +542,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             if cursor:
                 return JSONResponse({"state": "cursor_indisponivel", "message": "Recarregue a primeira página "
                                      "de ordens desta conta."}, status_code=409)
-            return {"available": False, "state": "historico_ausente", "account": {"login": login, "server": server},
-                    "error": "Esta conta ainda não tem uma leitura confirmada de ordens históricas. Sincronize com "
-                             "o terminal da conta conectado."}
-        return _browser_ids({"available": True, "account": {"login": login, "server": server}, **history})
+            return _browser_ids({"available": False, "state": "historico_ausente",
+                                 "account": {"login": login, "server": server},
+                                 "error": "Esta conta ainda não tem uma leitura confirmada de ordens históricas."})
+        from datetime import datetime, timezone
+        return _browser_ids({"available": True, "account": {"login": login, "server": server},
+                             "checked_at": datetime.now(timezone.utc).isoformat(), **history})
 
     @app.post("/api/facts/magics")
     async def set_magic_tag(request: Request):

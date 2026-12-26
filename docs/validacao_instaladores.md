@@ -7,6 +7,7 @@
 - [ ] **UX-02** · Filtre EUR, marque as visíveis, troque para GBP e confira as duas séries fora do filtro. Altere a seleção com revisão aberta. Repita com as datas do lote em Backtests e confira a origem de GBPUSD M15.
 - [ ] **UX-03** · Use o histórico integral e alterne as origens. Abra 03/12 e 18/12 pela tabela e pelo gráfico. Consulte uma posição sem M1, os totais por ativo e a atividade manual em sete dias. Feche uma posição sintética e confira os dois recibos.
 - [ ] **UX-04** · Mude a escala em Aparência e reabra a tela. Use Enter na célula de 18/12 e Escape no detalhe. Repita em 901 px e com cores forçadas. Destaque a curva em Performance, feche e recupere o layout salvo.
+- [ ] **UX-05** · Abra o atalho depois de escolher outra aba. Confira as séries e a trava sem rolar. Em Performance, compare a conta gravada e o coletor. Em Operar, confira a precisão e inspecione a série. Reabra uma série válida em replay.
 <!-- ux-windows -->
 
 Pendência Dashboard DASH-01 (31/10/2026): conferir `run.bat --cli dashboard`,
