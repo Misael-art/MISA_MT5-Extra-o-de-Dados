@@ -285,16 +285,17 @@ export function multiPicker(label, onChange, initial = []) {
 
 export function render(main, ctx) {
   const tabs = h("div", { class: "tabs", role: "tablist" });
-  const panel = h("div");
+  const panel = h("div"), subtitle = h("p", {class:"view-sub"});
   let cleanup = null;
   const show = (id, focus = true) => {
+    subtitle.textContent = id === "simulacao" ? "Diário local de SIM · conta fictícia 11 QA · duas carteiras separadas, capital compartilhado. O período de Histórico da conta não filtra o cenário." : "Histórico da conta selecionada; independente da simulação local.";
     clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === id ? "true" : "false", onclick: () => show(key) }, label)));
     selectTab(tabs, "mt5p.performanceTab", id, focus);
     if (cleanup) cleanup();
     clear(panel);
     cleanup = ({ patrimonio: equityTab, simulacao: root => simulationPanel(root), livro: ledgerTab, ordens: orderHistoryTab }[id] || accountTab)(panel, ctx, show);
   };
-  clear(main, viewHeader("Performance"), tabs, panel);
+  clear(main, viewHeader("Performance"), subtitle, tabs, panel);
   const choice = tabChoice(TABS, "mt5p.performanceTab");
   show(choice.id, choice.explicit);
   return () => { if (cleanup) cleanup(); };

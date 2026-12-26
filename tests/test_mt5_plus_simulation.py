@@ -63,6 +63,33 @@ def test_expiry_rejection_partial_cancel_and_independent_halt(book):
     assert not step("resume")["halted"]
 
 
+def test_confirm_expiration_with_service_clock_and_preserve_receipt(book):
+    reserved = book.step("reserve", side="compra", volume=1)
+    assert reserved["reserved"] == 12 and reserved["remaining"] == 48
+    assert sim.service_clock() == book.ms
+    early = request(1, "expire", book.uid)
+    book.ms += 4999
+    with pytest.raises(sim.SimulationError, match="Prazo ainda não confirmado"):
+        sim.run(book.path, early)
+    assert sim.run(book.path)["digest"] == reserved["digest"]
+    book.ms += 1
+    # Outra carteira não pode liberar o risco de uma intenção que não lhe pertence.
+    with pytest.raises(sim.SimulationError, match="outra carteira"):
+        sim.run(book.path, {**early, "scope": sim.PORTFOLIOS[1]})
+    confirmed = sim.run(book.path, early)
+    assert confirmed["seq"] == 2 and confirmed["reserved"] == 0 and confirmed["remaining"] == 60
+    assert confirmed["exposure"] == 0 and confirmed["deals"] == []
+    receipt = confirmed["events"][-1]
+    assert receipt["state"] == "EXPIRADA" and receipt["released_reservation"] == 12
+    assert receipt["intent"]["open"] == 0 and receipt["intent"]["filled"] == 0
+    assert sim.run(book.path, early)["digest"] == confirmed["digest"]
+    assert sim.run(book.path, cut=(1, reserved["digest"], reserved["risk_day"])) == reserved
+    with pytest.raises(sim.SimulationError):
+        book.step("accept")
+    with pytest.raises(sim.SimulationError):
+        book.step("expire")
+
+
 @pytest.mark.parametrize("duplicate", [True, False])
 def test_two_connections_disputing_last_reservation(book, duplicate):
     barrier = threading.Barrier(2)

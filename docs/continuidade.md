@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-08 · Estados, prazo confirmado, reservas e proteção de SIM
+
+[PR da UX-08](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-08-sim) sobre #598 · `tarefa/mt5-plus-ux-07-versao`. Interface e serviço SIM · F2 · SIM · MP-PLN-05, MP-RSK-01. Validada em Linux.
+
+Prazo só era reconhecido quando o usuário tentava um aceite/recusa tardia; o recibo ficava longe da boleta. Capital, resultado, risco e níveis propostos não tinham separação visual suficiente.
+
+Contagem aproxima o relógio do serviço e desativa o aceite no vencimento. Uma ação expire, distinta do aceite, verifica prazo, revisão e escopo no serviço, registra a liberação, nunca cria negócios. Boleta diferencia reserva vigente e projetada, confirma a expiração próxima da ação, foca o recibo e prepara nova intenção sem reenviar. Proteção expõe níveis propostos, ausência, vigência, cobertura parcial ou desconhecida, recibo e ensaios de falha separados. Performance SIM reúne métricas de capital e risco e acesso ao recibo da saída, mantendo histórico original independente.
+
+Revisão 1: reserva 12, limite disponível 48, exposição 0; revisão 2: 12 liberadas pelo serviço, reserva 0, disponível 60 e nenhum negócio. Após nova intenção e execução, proteção só é vigente quando o recibo confirma stop 95 e alvo 105, cobertura 1 de 1. Revisão 7: líquido +3, patrimônio/saldo 10.003, a conta histórica conserva +53. Seis testes alvo aprovados (37,74 s), quatro regressões adicionais aprovadas (28,27 s) em Brave: expiração com atraso, idempotência e corte, proteção e reinício, duas carteiras, primeira parcial protegida, saída incerta e emergência somente SIM. Corrige também a exibição/cópia do SHA que um teste da UX07 esperava no texto. Capturas finais 44/46–49 e regressões 50–54; 48 extra com recepção da proteção. Painel privado `implementacao/relatorio-antes-depois.html` · casos 44, 46, 47, 48, 49. Revisão testada `f7cec4d70a19`.
+
+Abrir Performance › Simulação. Em Operar › Boleta, reservar uma unidade, acompanhar prazo e aguardar confirmação sem clicar aceite. Verificar recibo (revisão 2), preparar outra intenção, aceitar, executar, conferir sem proteção, aplicar stop 95/alvo 105, verificar recibo da revisão e simular saída a 105. Conferir Performance, curva, negócios, Calendário, Dossiê e conta original. Ambiente sintético Linux/Brave, sem terminal real. Não qualifica negociação, Windows físico ou acessibilidade integral. O cliente usa aproximação de tempo; sem relógio/recebimento confirmado, não libera risco. A expiração não é uma rotina que escreve no diário quando a boleta está fechada. A edição de stop/saídas de cada perna, outras resoluções e jornada integrada completa precisam da qualificação final.
+
+Arquivos da implementação em `mt5_extracao/api/server.py` · `mt5_extracao/api/simulation.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/views/performance.js` · `mt5_extracao/api/web/js/views/simulation.js` · `tests/test_mt5_plus_simulation.py` · `tests/test_mt5_plus_simulation_browser.py`.
+
 ### UX-07 · Dossiê, corte, cobertura e identidade da fotografia
 
-[PR da UX-07](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-07-versao) sobre #597 · `tarefa/mt5-plus-ux-06-modos`. Dossiê e navegação · F2/F9 · MP-PAR-08. Validada em Linux.
+[#598](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/598) sobre #597 · `tarefa/mt5-plus-ux-06-modos`. Dossiê e navegação · F2/F9 · MP-PAR-08. Validada em Linux.
 
 A edição do objeto e corte não invalidava visualmente os links da fotografia anterior; a última barra e o último estudo persistido ficavam misturados. A rota geral podia mostrar a fotografia SIM até recarregar.
 
