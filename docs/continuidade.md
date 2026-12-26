@@ -1,12 +1,26 @@
 <a id="experiencia-plus"></a>
-## 21/12/2026 · Experiência do MT5 Plus
+## Experiência do MT5 Plus · desde 21/12/2026
 
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-05 · Recuperação local, identidade e diagnóstico do replay
+
+[PR da UX-05](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-05-recuperacao) sobre #595 · `tarefa/mt5-plus-ux-04-legibilidade`. Navegação e conexão · F1–F3 · MP-INS-03, MP-DAT-02. Validada em Linux.
+
+O alerta do terminal se repetia e o atalho abria a última preferência. A consulta sem recibo escondia a identidade resolvida. O replay recusava uma série incompatível sem localizar o preço.
+
+A Visão geral concentra o estado da principal e os acessos à base, às proteções e à conexão. A conta é identificada mesmo sem recibo. O Patrimônio separa a origem e os segundos sem leitura. Um erro de precisão aponta o primeiro preço incompatível e abre a qualidade da série.
+
+Sem terminal, a referência à indisponibilidade caiu de seis ocorrências para uma. O título das séries passou de y=1.113 para y=318 em 1280 × 800. A leitura de ordens diferencia ausência de recibo, janela vazia, registros, falha, cobertura parcial e idade. 31 testes de serviço, API e navegador passaram. As provas de conta usam o adaptador de ensaio e uma base SQLite privada. Painel privado `implementacao/relatorio-antes-depois.html` · casos 01, 02, 04, 22, 41, 42. Revisão testada `0d6505bc162e`.
+
+Abra o atalho depois de escolher outra aba. Confira as séries e a trava sem rolar. Em Performance, compare a conta gravada e o coletor. Em Operar, confira a precisão e inspecione a série. Reabra uma série válida em replay. Integração com terminal e Wine reais, múltiplas instalações físicas, limite diário da Safety e travas externas exigem validação dos responsáveis pela plataforma. O cadastro de outra instância não muda a fonte da sessão. A proteção SIM permanece local.
+
+Arquivos da implementação em `mt5_extracao/api/cockpit_view.py` · `mt5_extracao/api/context.py` · `mt5_extracao/api/equity.py` · `mt5_extracao/api/market_simulation.py` · `mt5_extracao/api/server.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/app.js` · `mt5_extracao/api/web/js/destination.js` · `mt5_extracao/api/web/js/views/activity.js` · `mt5_extracao/api/web/js/views/data.js` · `mt5_extracao/api/web/js/views/equity.js` · `mt5_extracao/api/web/js/views/instances.js` · `mt5_extracao/api/web/js/views/market_desk.js` · `mt5_extracao/api/web/js/views/operate.js` · `mt5_extracao/api/web/js/views/overview.js` · `mt5_extracao/api/web/js/views/performance.js` · `mt5_extracao/api/web/js/views/settings.js` · `mt5_extracao/collector/equity.py` · `tests/test_mt5_plus_api.py` · `tests/test_mt5_plus_data_browser.py` · `tests/test_mt5_plus_equity.py` · `tests/test_mt5_plus_facts_browser.py` · `tests/test_mt5_plus_studies.py`.
+
 ### UX-04 · Escala, contraste e foco do Calendário
 
-[PR da UX-04](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-04-legibilidade) sobre #594 · `tarefa/mt5-plus-ux-03-numeros`. Design e interface · F2/F4 · MP-CAL-02, §11.13. Validada em Linux.
+[#595](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/595) sobre #594 · `tarefa/mt5-plus-ux-03-numeros`. Design e interface · F2/F4 · MP-CAL-02, §11.13. Validada em Linux.
 
 A raiz mudava de tamanho, mas as fontes estavam fixas em pixels. O preenchimento das células concorria com o valor e a rolagem ignorava o cabeçalho fixo. A célula de origem era recriada ao abrir o detalhe.
 

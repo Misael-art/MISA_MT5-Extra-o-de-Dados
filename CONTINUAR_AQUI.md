@@ -9,7 +9,7 @@ o [prompt de implementação e validação](docs/repasse/PROMPT_MT5_PLUS_UX.md)
 e o [quadro de acompanhamento](docs/PLANO_DE_TRABALHO.md#mt5-plus-ux). A referência da auditoria é a prévia do PR #590,
 `29c0583b1c49`. A execução parte de `cf22addb4252` (#591), com o mesmo código da prévia. Consultar a situação dos 54 casos no painel privado e a trilha de cada incremento no [repasse](docs/continuidade.md#experiencia-plus). Preservar a base histórica e as pendências por ambiente.
 
-**Última frente UX** · UX-04 · [PR da UX-04](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-04-legibilidade) · `6b77b442c54c`. A 130%, o corpo mede 18,2 px e o seletor 16,25 px. No Calendário, a data de 18/12 passou de y=13, sob o cabeçalho, para y=83, à vista. As 36 combinações de leitura mantiveram os textos das células acima de 4,5 para 1. Seguir para UX-05.
+**Última frente UX** · UX-05 · [PR da UX-05](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-05-recuperacao) · `0d6505bc162e`. Sem terminal, a referência à indisponibilidade caiu de seis ocorrências para uma. O título das séries passou de y=1.113 para y=318 em 1280 × 800. A leitura de ordens diferencia ausência de recibo, janela vazia, registros, falha, cobertura parcial e idade. Seguir para UX-06.
 
 ### Trabalhos em revisão
 
