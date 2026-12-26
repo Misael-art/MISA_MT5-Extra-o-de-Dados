@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-13 · Atividade, recuperação e pré-requisitos do livro
+
+[PR da UX-13](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-13-retomada) sobre #603 · `tarefa/mt5-plus-ux-12-explorar`. Atividade e Performance · F2/F9 · MP-PAR-07, MP-PAR-04. Validada em Linux.
+
+A mensagem dos eventos disputava uma coluna estreita; a identidade completa e o resultado do evento não tinham retorno seguro. O livro vazio oferecia seletores e ações impossíveis, e execuções parciais podiam ser apresentadas como aptas à comparação.
+
+Trilha de largura integral com filtro por evento, mensagem, horário/corte e identificador; detalhes expansíveis, hora local com fuso e corte UTC, links de fotografia/estudo revisado/resultado individual sem recomputação. Trabalhos pesquisáveis por título/ID/estado, retomada individual no monitor, ações sugeridas como atalhos de revisão. Livro sem operações esconde análises e oferece importar ou abrir Backtests. Importação mantém estado e motivo de falha, com nova tentativa. Pré-revisão do run lê completude, TF, série/snapshot e modos compatíveis com robô e preset; comparação é desabilitada quando faltam requisitos.
+
+Eventos: espaço anterior 478 px, tabela 604 px; depois 1000/1000 px no mesmo viewport e sem rolagem horizontal. Duas fotografias geradas e primeira identificada pelo SHA integral, documento HTML conciliado pelo digest, sem regenerar. Livro vazio sem Relatório ou Comparar modos habilitados. Importação legada de uma operação parcial +5,00 mantém relatório de saída, bloqueia comparação; execução sem série é recusada e run Python completo habilita somente modos compatíveis. Lote inicial com 15 aprovações e um teste de interface reprovado por procura sensível à caixa; diagnóstico comprovou relatório parcial +5,00. Repetição ampliada confirmou importação real, run sem série, origem mql5_tester, modos e recuperação. Provas 37,43 e ações adicionais; duas verificações de navegador reexecutadas após ajuste visual. Painel privado `implementacao/relatorio-antes-depois.html` · casos 37, 43. Revisão testada `b186b61430dc`.
+
+Atividade → filtrar ID completo de fotografia → expandir registro → abrir mesmo HTML → conferir digest e corte UTC. Livro → estado vazio → abrir Backtests sem executar; importar resultado legado; relatório parcial, recusa sem série, run Python completo e filtro de modos. Serviços de cancelamento de fila, pausa/recuperação de execução individual e testes de ausência de duplicação. Eventos anteriores à versão não contêm referência exata. O cache da fotografia pode expirar, o histórico de estudos e individuais depende da base salva. Sem teste físico Windows/MT5 nativo ou leitor de tela real; validação integrada da pilha e atualização qualificada do atalho continuam separadas. A pré-revisão não garante execução futura se dados/recursos mudarem.
+
+Arquivos da implementação em `mt5_extracao/api/activity_view.py` · `mt5_extracao/api/context.py` · `mt5_extracao/api/server.py` · `mt5_extracao/api/trades_view.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/views/activity.js` · `mt5_extracao/api/web/js/views/backtests.js` · `mt5_extracao/api/web/js/views/performance.js` · `mt5_extracao/api/web/js/views/study.js` · `tests/test_mt5_plus_data_browser.py`.
+
 ### UX-12 · Exploração de resultados, ranking e rastreabilidade
 
-[PR da UX-12](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-12-explorar) sobre #602 · `tarefa/mt5-plus-ux-11-cobertura`. Resultados e catálogo · F4/F5/F9 · MP-PERF-05, MP-PAR-05. Validada em Linux.
+[#603](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/603) sobre #602 · `tarefa/mt5-plus-ux-11-cobertura`. Resultados e catálogo · F4/F5/F9 · MP-PERF-05, MP-PAR-05. Validada em Linux.
 
 Curvas não permitiam conferir a diferença entre pontos; ranking e operações não tinham ordenação e retorno contextual; catálogo e trilha SIM exigiam busca manual.
 

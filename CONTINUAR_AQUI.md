@@ -9,7 +9,7 @@ o [prompt de implementação e validação](docs/repasse/PROMPT_MT5_PLUS_UX.md)
 e o [quadro de acompanhamento](docs/PLANO_DE_TRABALHO.md#mt5-plus-ux). A referência da auditoria é a prévia do PR #590,
 `29c0583b1c49`. A execução parte de `cf22addb4252` (#591), com o mesmo código da prévia. Consultar a situação dos 54 casos no painel privado e a trilha de cada incremento no [repasse](docs/continuidade.md#experiencia-plus). Preservar a base histórica e as pendências por ambiente.
 
-**Última frente UX** · UX-12 · [PR da UX-12](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-12-explorar) · `e35fc7e3ce9c`. Fechamentos 11 e 14/12 variaram -20 unidades; ranking ordenado e detalhe navegável sem perder filtro; catálogo filtrado sem backtest; evento SIM 6 localizado nas curvas e recibo correspondente. Seguir para UX-13.
+**Última frente UX** · UX-13 · [PR da UX-13](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-13-retomada) · `b186b61430dc`. Eventos: espaço anterior 478 px, tabela 604 px; depois 1000/1000 px no mesmo viewport e sem rolagem horizontal. Duas fotografias geradas e primeira identificada pelo SHA integral, documento HTML conciliado pelo digest, sem regenerar. Livro vazio sem Relatório ou Comparar modos habilitados. Importação legada de uma operação parcial +5,00 mantém relatório de saída, bloqueia comparação; execução sem série é recusada e run Python completo habilita somente modos compatíveis. Conferir a pilha de revisão, os gates e a prévia elegível.
 
 ### Trabalhos em revisão
 
