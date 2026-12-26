@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-12 · Exploração de resultados, ranking e rastreabilidade
+
+[PR da UX-12](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-12-explorar) sobre #602 · `tarefa/mt5-plus-ux-11-cobertura`. Resultados e catálogo · F4/F5/F9 · MP-PERF-05, MP-PAR-05. Validada em Linux.
+
+Curvas não permitiam conferir a diferença entre pontos; ranking e operações não tinham ordenação e retorno contextual; catálogo e trilha SIM exigiam busca manual.
+
+Ranking ordenável com agrupamento, detalhe e retorno ao recorte, colunas essenciais fixas e CSV integral. Comparação explícita de dois fechamentos. Catálogo filtra nome, tipo, etapa e compatibilidade sem executar teste. Curvas de preço e patrimônio SIM compartilham seleção do evento, com direção/resultados distintos e destaque do diário e recibo pertinente.
+
+Fechamentos 11 e 14/12 variaram -20 unidades; ranking ordenado e detalhe navegável sem perder filtro; catálogo filtrado sem backtest; evento SIM 6 localizado nas curvas e recibo correspondente. 6 testes passaram em 32,27 s: curva/delta, detalhe e retorno, operações financeiras, catálogo, seleção SIM e dossiê congelado. Capturas 06/09/30/50 e seis ações adicionais. Painel privado `implementacao/relatorio-antes-depois.html` · casos 06, 09, 30, 50. Revisão testada `e35fc7e3ce9c`.
+
+Performance › curva e ranking › selecionar dois fechamentos e ordenar; Robôs › filtrar catálogo; SIM › Resultado › escolher evento 6 na curva e conferir preço/recibo. Windows físico, MT5 nativo, leitor de tela e validação cumulativa seguem pendentes. Quantias do ambiente sintético não são resultados reais. Comparação usa apenas pontos observados.
+
+Arquivos da implementação em `mt5_extracao/api/context.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/core.js` · `mt5_extracao/api/web/js/observations.js` · `mt5_extracao/api/web/js/result_charts.js` · `mt5_extracao/api/web/js/views/performance.js` · `mt5_extracao/api/web/js/views/robots.js` · `mt5_extracao/api/web/js/views/simulation.js` · `mt5_extracao/api/web/js/views/simulation_price.js` · `tests/test_mt5_plus_facts_browser.py` · `tests/test_mt5_plus_palette_browser.py` · `tests/test_mt5_plus_simulation_browser.py`.
+
 ### UX-11 · Cobertura, premissas e compatibilidade antes de testar
 
-[PR da UX-11](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-11-cobertura) sobre #601 · `tarefa/mt5-plus-ux-10-etapas`. Pesquisa e Backtests · F3/F9 · MP-DAT-02, MP-PAR-04. Validada em Linux.
+[#602](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/602) sobre #601 · `tarefa/mt5-plus-ux-10-etapas`. Pesquisa e Backtests · F3/F9 · MP-DAT-02, MP-PAR-04. Validada em Linux.
 
 Sem laudo era interpretado como sem dados; premissas do método, custos, cobertura e aquecimento não estavam reunidas antes do teste; o guia apresentava acertos típicos sem população verificável.
 
