@@ -797,3 +797,68 @@ def test_finance_summary_uses_exact_daily_selection_and_retains_manual(chrome_pl
     page.click("04/12/2026")
     page.text("O recorte mudou")
     assert not page.errors
+
+
+def test_calendar_detail_focus_scale_and_composed_contrast(chrome_plus):
+    from tests.test_mt5_plus_palette_browser import key
+    from tests.test_mt5_plus_periods import account
+
+    page, ctx = chrome_plus
+    account_facts.ingest_deals(ctx.db.engine, 42, "QA|A", account(
+        ("2026-12-03T13:00", 0), ("2026-12-04T11:00", 35), ("2026-12-14T12:00", -20),
+        ("2026-12-18T13:00", 12), ("2026-12-18T14:00", -7))["deals"])
+    # Cores calculadas também podem vir em color(srgb ...). Ler o pixel composto pelo próprio navegador.
+    ratios = """(() => {
+        const c = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
+        const luma = () => c.getImageData(0,0,1,1).data.slice(0,3).reduce((total, value, i) => {
+            const x = value / 255;
+            return total + [0.2126,0.7152,0.0722][i] * (x <= 0.04045 ? x / 12.92 : ((x+.055)/1.055)**2.4);
+        },0);
+        return [...document.querySelectorAll(".cal-day.has > *")].map(el => {
+            c.fillStyle = getComputedStyle(el.parentElement).backgroundColor;
+            c.fillRect(0,0,1,1);
+            const bg = luma();
+            c.fillStyle = getComputedStyle(el).color;
+            c.fillRect(0,0,1,1);
+            const fg = luma();
+            return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+        });
+    })()"""
+    for theme, scale, width in [("escuro", "1", 1280), ("claro", "1.15", 880), ("escuro", "1.3", 901)]:
+        page.call("Emulation.setDeviceMetricsOverride", width=width, height=800, deviceScaleFactor=1, mobile=False)
+        page.route("configuracoes")
+        page.click("Aparência")
+        for label, value in [("Tema", theme), ("Escala", scale), ("Animações", "off")]:
+            page.js(f"""(() => {{
+              const el = document.querySelector('[aria-label="{label}"]');
+              el.value = "{value}";
+              el.dispatchEvent(new Event("change"));
+            }})()""")
+        for selector, base in [("body", 14), ("main h1", 22), ("main h2", 16), ("#topbar select", 12.5),
+                               ("#nav a", 14), ("main button", 14)]:
+            size = page.js(f"parseFloat(getComputedStyle(document.querySelector('{selector}')).fontSize)")
+            assert size == pytest.approx(base * float(scale), abs=0.01)
+        select_account(page, "calendario", 42)
+        assert min(page.js(ratios)) >= 4.5
+        assert page.js("""[...document.querySelectorAll('.cal-day .v')].every(e=>
+            e.scrollWidth <= e.clientWidth && e.offsetHeight <= parseFloat(getComputedStyle(e).lineHeight)+1)""")
+        page.js("""document.querySelector(".cal-day[data-date='2026-12-18']").focus()""")
+        # Um botão nativo também exige o evento de caractere, além de rawKeyDown.
+        page.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", text="\r",
+                  windowsVirtualKeyCode=13)
+        page.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+        page.text("Dia 18/12/2026")
+        assert page.js("""(() => {
+            const target = document.activeElement;
+            const bottom = document.getElementById("topbar").getBoundingClientRect().bottom;
+            const shown = [...target.querySelectorAll("h2, button[aria-label='Fechar o dia'], .value")];
+            return target.id === "calendar-detail" && shown[2].textContent === "+5,00" && shown.slice(0,3).every(e => {
+              const b = e.getBoundingClientRect();
+              return b.top >= bottom && b.bottom <= innerHeight && b.right <= innerWidth;
+            });
+        })()""")
+        key(page, "Escape", 27)
+        assert page.js("""document.activeElement.dataset.date === "2026-12-18" &&
+            document.activeElement.getAttribute("aria-expanded") === "false" &&
+            document.activeElement.getBoundingClientRect().top >= document.getElementById("topbar").offsetHeight""")
+    assert not page.errors

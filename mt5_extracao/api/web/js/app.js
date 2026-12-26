@@ -51,9 +51,13 @@ export function applyTheme() {
   root.dataset.theme = dark ? "dark" : "light";
   root.dataset.density = localStorage.getItem("mt5p.density") || "confortavel";
   root.dataset.motion = localStorage.getItem("mt5p.motion") || "on";
-  root.style.setProperty("--scale", localStorage.getItem("mt5p.scale") || "1");
+  const scale = localStorage.getItem("mt5p.scale");
+  root.style.setProperty("--scale", ["1", "1.15", "1.3"].includes(scale) ? scale : "1");
   if (!tokens) return;
-  const palette = dark ? tokens.dark : tokens.light;
+  // Reforço de contraste do Plus sobre cartões, preenchimentos mistos e linhas selecionadas.
+  const palette = dark ? { ...tokens.dark, muted: "#B2C1D1", axis: "#8398AE" } :
+    { ...tokens.light, muted: "#47596C", axis: "#748599", good: "#0C623B", bad: "#A41D16",
+      accent: "#164F92", warn: "#774900", series: ["#175CA2", "#A2410E", "#09694F"] };
   for (const [name, value] of Object.entries(palette)) {
     if (Array.isArray(value)) value.forEach((v, i) => root.style.setProperty(`--${name}${i}`, v));
     else root.style.setProperty(`--${name}`, value);
@@ -198,6 +202,17 @@ function renderFooter() {
 async function boot() {
   applyTheme();
   renderTopbar();
+  const bar = document.querySelector(".global-header");
+  function sizeHeader() {
+    const height = Math.ceil(bar.getBoundingClientRect().height);
+    // Em zoom alto, liberar a rolagem em vez de prender controles sobre a área de trabalho.
+    const release = height > innerHeight * .34;
+    bar.toggleAttribute("data-static", release);
+    document.documentElement.style.setProperty("--topbar-height", `${release ? 0 : height}px`);
+  }
+  new ResizeObserver(sizeHeader).observe(bar);
+  window.addEventListener("resize", sizeHeader);
+  sizeHeader();
   try { store.tokens = await api("/api/tokens"); applyTheme(); } catch { /* tema padrão do CSS */ }
   ws.start();
   startMonitor();

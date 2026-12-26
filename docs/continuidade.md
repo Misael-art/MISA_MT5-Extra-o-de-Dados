@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-04 · Escala, contraste e foco do Calendário
+
+[PR da UX-04](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-04-legibilidade) sobre #594 · `tarefa/mt5-plus-ux-03-numeros`. Design e interface · F2/F4 · MP-CAL-02, §11.13. Validada em Linux.
+
+A raiz mudava de tamanho, mas as fontes estavam fixas em pixels. O preenchimento das células concorria com o valor e a rolagem ignorava o cabeçalho fixo. A célula de origem era recriada ao abrir o detalhe.
+
+Os componentes usam a escala da raiz, inclusive os eixos. O Calendário mostra a magnitude em uma faixa e indica recorte, seleção e foco separadamente. A altura da barra é medida na janela atual. A abertura revela o detalhe e o fechamento devolve o foco à data.
+
+A 130%, o corpo mede 18,2 px e o seletor 16,25 px. No Calendário, a data de 18/12 passou de y=13, sob o cabeçalho, para y=83, à vista. As 36 combinações de leitura mantiveram os textos das células acima de 4,5 para 1. 27 testes de navegador aprovados. Outro lote com nove testes passou com o ajuste de largura, incluindo estudo, recuperação SIM e teclado. A matriz examinou 36 combinações, cores forçadas e movimento reduzido. Zoom real do navegador em 125%, com escala de 130%. Painel privado `implementacao/relatorio-antes-depois.html` · casos 03, 13, 14, 40. Revisão testada `6b77b442c54c`.
+
+Mude a escala em Aparência e reabra a tela. Use Enter na célula de 18/12 e Escape no detalhe. Repita em 901 px e com cores forçadas. Destaque a curva em Performance, feche e recupere o layout salvo. MP-LAY-01 permanece parcial para outros painéis e persistência entre endereços. A retirada de um monitor foi simulada por coordenadas indisponíveis. QA de plataforma deve testar monitores e DPI físicos no Windows. Atalhos configuráveis entram em UX-09.
+
+Arquivos da implementação em `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/app.js` · `mt5_extracao/api/web/js/chart_frame.js` · `mt5_extracao/api/web/js/reading_layout.js` · `mt5_extracao/api/web/js/views/calendar.js` · `mt5_extracao/api/web/js/views/harmonic.js` · `mt5_extracao/api/web/js/views/operate.js` · `mt5_extracao/api/web/js/views/performance.js` · `mt5_extracao/api/web/js/views/settings.js` · `tests/test_mt5_plus_facts_browser.py` · `tests/test_mt5_plus_palette_browser.py`.
+
 ### UX-03 · Resultados, origens e recibos
 
-[PR da UX-03](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-03-numeros) sobre #593 · `tarefa/mt5-plus-ux-02-escopo`. Performance e Calendário · F4 · MP-PERF-02, MP-PERF-09. Validada em Linux.
+[#594](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/594) sobre #593 · `tarefa/mt5-plus-ux-02-escopo`. Performance e Calendário · F4 · MP-PERF-02, MP-PERF-09. Validada em Linux.
 
 A curva ficava abaixo da primeira tela e interpolava fechamentos. A atividade manual entrava na classificação de robôs. Um valor financeiro parecia contar ciclos. A leitura diária escondia o zero e a incerteza da cobertura.
 

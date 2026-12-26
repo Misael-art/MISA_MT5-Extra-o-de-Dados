@@ -1,4 +1,4 @@
-import { observationText } from "../observations.js";
+import { observationText, resultFormat } from "../observations.js";
 import { simulationDetails } from "./simulation.js";
 import { chartOptions, resultChartFrame, themeChart } from "../chart_frame.js";
 // Calendário de resultados (§11.6, MP-CAL-01/02, §18.1.7): grade mensal e visão anual dia a dia, com valor e cor por dia
@@ -25,7 +25,38 @@ export function render(main, { store }) {
   let dayRequest = 0;
   const dropDay = () => { cleanupDay?.(); cleanupDay = null; };
   const body = h("div");
-  const detail = h("div");
+  const detail = h("div", { id: "calendar-detail", class: "calendar-detail", role: "region", tabindex: "-1",
+    "aria-label": "Detalhe do dia", hidden: true, onkeydown: e => {
+      if (e.key === "Escape" && !e.defaultPrevented && !document.fullscreenElement) {
+        e.preventDefault();
+        closeDay();
+      }
+    } });
+  function markDay() {
+    for (const button of body.querySelectorAll("button[data-date]")) {
+      const open = button.dataset.date === openDate;
+      button.classList.toggle("open", open);
+      button.setAttribute("aria-expanded", String(open));
+    }
+  }
+  function closeDay(restore = true) {
+    const origin = body.querySelector(`button[data-date="${openDate}"]`);
+    openDate = null;
+    dayRequest++;
+    dropDay();
+    clear(detail);
+    detail.hidden = true;
+    markDay();
+    if (restore && origin) {
+      origin.focus({ preventScroll: true });
+      origin.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+  }
+  function showDetail() {
+    detail.focus({ preventScroll: true });
+    detail.scrollIntoView({ block: "start", behavior: "instant" });
+  }
+  const closeButton = () => h("button", { "aria-label": "Fechar o dia", onclick: () => closeDay() }, "Fechar");
   const filters = factFilters(store, () => load(), () => {
     openDate = year = month = null;
     reference = false;
@@ -47,6 +78,7 @@ export function render(main, { store }) {
     const mine = ++seq;
     dayRequest++;
     dropDay();
+    detail.hidden = true;
     clear(detail);
     clear(body, h("p", { role: "status" }, "Consultando o recorte…"));
     let next;
@@ -67,15 +99,16 @@ export function render(main, { store }) {
 
   // Escala divergente: intensidade pelo |líquido| relativo ao maior |líquido| diário do ano mostrado; o valor vai escrito.
   const tone = (net, top) => {
-    if (net === null || net === undefined || !top) return "";
-    const share = Math.round(10 + 45 * Math.min(Math.abs(net) / top, 1));
-    return net === 0 ? "" : `background: color-mix(in srgb, var(--${net > 0 ? "good" : "bad"}) ${share}%, var(--surface))`;
+    if (!net || !top) return "--tone:var(--ink2);--share:0%";
+    const share = Math.round(100 * Math.min(Math.abs(net) / top, 1));
+    return `--tone:var(--${net > 0 ? "good" : "bad"});--share:${share}%`;
   };
 
   function draw() {
+    if (openDate && !openDate.startsWith(mode === "mes" ? `${year}-${pad(month + 1)}-` : `${year}-`)) closeDay(false);
     const byDate = new Map(data.days.map((d) => [d.date, d]));
     const yearDays = data.days.filter((d) => d.date.startsWith(String(year)));
-    const top = Math.max(0, ...yearDays.map((d) => Math.abs(d.net)));
+    const top = Math.max(0, ...yearDays.map(d => Math.abs((!reference && selectedDays.get(d.date) || d).net)));
     const yearCell = data.years.find((y) => y.year === String(year));
     const bounded = data.window.start != null;
     const cut = data.selection;
@@ -102,12 +135,12 @@ export function render(main, { store }) {
         referenceTotals(String(year), yearCell)),
       h("div", { class: "toolbar calendar-key" },
         bounded && h("button", { "aria-pressed": String(reference), onclick: () => {
-          reference = !reference; dayRequest++; openDate = null; dropDay(); clear(detail); draw();
+          reference = !reference; closeDay(false); draw();
         } }, reference ? "Voltar ao recorte" : "Ver dias completos"),
         h("span", { class: "hint" }, bounded ? (reference ? "Grade de referência · dias completos, independente do período." :
-          "Contorno azul marca o recorte. Dias sem contorno mostram a referência completa.") : "Dias completos do histórico."),
-        h("span", { class: "hint" }, `+ ganho · − perda · 0 zerado · sem valor, sem operação. Intensidade pelo maior valor absoluto de ${year} (${top ? fmt.num(top) : "—"}).`)),
-      mode === "mes" ? monthGrid(byDate, top) : yearGrid(byDate, top));
+          "Datas sublinhadas pertencem ao recorte. As demais exibem a referência completa.") : "Dias completos do histórico."),
+        h("span", { class: "hint" }, `+ ganho · − perda · 0 zerado. A faixa compara o valor absoluto com o maior exibido em ${year} (${yearDays.length ? fmt.num(top) : "—"}).`)),
+      h("div", { class: "calendar-board" }, mode === "mes" ? monthGrid(byDate, top) : yearGrid(byDate, top)));
   }
 
   function referenceTotals(name, totals) {
@@ -133,16 +166,19 @@ export function render(main, { store }) {
     const label = cell ? `${dd} de ${MONTHS[mm - 1]}: ${fmt.signed(cell.net)}, ${cell.n} operação(ões), melhor ${fmt.signed(cell.best)}, pior ${fmt.signed(cell.worst)}` : `${dd} de ${MONTHS[mm - 1]} · ${empty}`;
     const open = (date === openDate ? " open" : "") + (inRange && (cut || !full) ? " in-range" : "");
     const description = `${label} · ${scope}` + (cell && observation && !reference ? ` · ${observationText(observation)}` : "");
+    const active = cell ? { "aria-expanded": String(date === openDate), "aria-controls": detail.id, onclick: () => showDay(date) } : {};
     if (compact) {
-      return h(cell ? "button" : "div", { class: `cal-mini${cell ? " has" : ""}${open}`, style: cell ? tone(cell.net, top) : null, title: description, "aria-label": description, dataset: { date }, onclick: cell ? () => showDay(date) : null },
-        cell ? fmt.signed(cell.net, 0) : String(dd));
+      return h(cell ? "button" : "div", { class: `cal-mini${cell ? " has" : ""}${open}`, style: cell ? tone(cell.net, top) : null,
+        title: description, "aria-label": description, dataset: { date }, ...active },
+        String(dd), cell ? h("span", { class: fmt.signClass(cell.net) }, cell.net > 0 ? "+" : cell.net < 0 ? "−" : "0") : null);
     }
-    return h(cell ? "button" : "div", { class: `cal-day${cell ? " has" : ""}${open}`, style: cell ? tone(cell.net, top) : null, "aria-label": description, dataset: { date }, onclick: cell ? () => showDay(date) : null },
-      h("span", { class: "d" }, String(dd)),
+    const weekday = DOW[(new Date(date + "T00:00Z").getUTCDay() + 6) % 7];
+    return h(cell ? "button" : "div", { class: `cal-day${cell ? " has" : ""}${open}`, style: cell ? tone(cell.net, top) : null, "aria-label": description, dataset: { date }, ...active },
+      h("span", { class: "d" }, String(dd), h("span", { class: "weekday" }, " " + weekday)),
       cell ? h("span", { class: `v ${fmt.signClass(cell.net)}` }, fmt.signed(cell.net))
         : h("span", { class: "n" }, observation?.state === "sem_operacao" ? "Sem operação" : observation?.coverage === "parcial" ? "Incompleto" : "Sem dados"),
       cell ? h("span", { class: "n" }, `${cell.n} op · ${cell.wins}G/${cell.losses}P${cell.zeros ? `/${cell.zeros}Z` : ""}`) : null,
-      cell && cell.n > 1 ? h("span", { class: "n" }, `${fmt.signed(cell.worst)} a ${fmt.signed(cell.best)}`) : null);
+      cell && cell.n > 1 ? h("span", { class: "n bounds" }, `${fmt.signed(cell.worst)} a ${fmt.signed(cell.best)}`) : null);
   }
 
   function cellsOf(y, m, byDate, top, compact) {
@@ -158,7 +194,7 @@ export function render(main, { store }) {
   }
 
   function monthGrid(byDate, top) {
-    return h("div", { class: "cal-grid section", role: "grid", "aria-label": `Calendário de ${MONTHS[month]} de ${year}` }, DOW.map((d) => h("div", { class: "dow" }, d)), cellsOf(year, month, byDate, top, false));
+    return h("div", { class: "cal-grid section", role: "group", "aria-label": `Calendário de ${MONTHS[month]} de ${year}` }, DOW.map((d) => h("div", { class: "dow" }, d)), cellsOf(year, month, byDate, top, false));
   }
 
   function yearGrid(byDate, top) {
@@ -167,28 +203,41 @@ export function render(main, { store }) {
       return h("section", { class: "card cal-month" },
         h("h3", {}, h("button", { class: "link", onclick: () => { month = i; mode = "mes"; sessionStorage.setItem("mt5p.calendarMode", mode); draw(); } }, name),
           h("span", { class: `right ${m ? fmt.signClass(m.net) : "muted"}` }, m ? `${fmt.signed(m.net)} · ${m.n} op` : "—")),
-        h("div", { class: "cal-mini-grid", role: "grid", "aria-label": `${name} de ${year}` }, DOW.map((d) => h("div", { class: "dow" }, d[0])), cellsOf(year, i, byDate, top, true)));
+        h("div", { class: "cal-mini-grid", role: "group", "aria-label": `${name} de ${year}` }, DOW.map((d) => h("div", { class: "dow" }, d[0])), cellsOf(year, i, byDate, top, true)));
     }));
   }
 
   async function showDay(date) {
     const mine = ++dayRequest;
     openDate = date;
-    if (data) draw();
+    markDay();
+    const origin = body.querySelector(`button[data-date="${date}"]`);
+    const intendedFocus = document.activeElement;
+    const reveal = () => {
+      if (document.activeElement === intendedFocus || document.activeElement === origin) showDetail();
+    };
     const p = params();
     p.set("date", date);
     p.set("revision", data.revision);
     p.set("reference", String(reference || !selectedDays.has(date)));
     dropDay();
-    clear(detail, h("p", { role: "status" }, "Consultando o dia…"));
+    detail.hidden = false;
+    detail.setAttribute("aria-label", `Dia ${fmt.isoDate(date)}`);
+    clear(detail, h("p", { role: "status" }, "Consultando o dia…"), closeButton());
     let d;
     try { d = await api(`/api/calendar/day?${p}`); }
-    catch (error) { if (mine === dayRequest) { dropDay(); clear(detail, errorBox(error), h("button", { onclick: load }, "Atualizar grade")); } return; }
+    catch (error) {
+      if (mine === dayRequest) {
+        clear(detail, errorBox(error), h("button", { onclick: load }, "Atualizar grade"), closeButton());
+        reveal();
+      }
+      return;
+    }
     if (mine !== dayRequest) return;
     dropDay();
-    if (d.error) { clear(detail, h("div", { class: "notice" }, d.error)); return; }
+    if (d.error) { clear(detail, errorBox(d.error), closeButton()); reveal(); return; }
     const s = d.summary;
-    if (!s.n) { clear(detail, card(`Dia ${fmt.isoDate(date)}`, h("p", { class: "muted" }, "Sem operações fechadas neste dia no recorte atual."))); return; }
+    if (!s.n) { clear(detail, card(`Dia ${fmt.isoDate(date)}`, h("p", { class: "muted" }, "Sem operações fechadas neste dia no recorte atual."), closeButton())); reveal(); return; }
     const groupColumns = (label) => [{ label, value: (g) => g.label }, { label: "Nº", num: true, value: (g) => fmt.int(g.n) },
       { label: "Líquido", num: true, value: (g) => fmt.signed(g.net), cls: (g) => fmt.signClass(g.net) },
       { label: "Bruto", num: true, value: (g) => fmt.signed(g.gross) }, { label: "Custos", num: true, value: (g) => fmt.num(g.costs) },
@@ -196,15 +245,15 @@ export function render(main, { store }) {
     const curveBox = h("div", { class: "chart-box small", role: "img", "aria-label": `Resultado acumulado do dia ${fmt.isoDate(date)}` });
     const frame = resultChartFrame(curveBox);
     clear(detail, h("section", { class: "card" }, h("h2", {}, `Dia ${fmt.isoDate(date)}`, h("span", { class: "right" }, `dia da ${d.grouping} · ${d.reference ? "referência completa" : d.window.label}`,
-      h("button", { "aria-label": "Fechar o dia", onclick: () => { openDate = null; dayRequest++; dropDay(); clear(detail); draw(); } }, "Fechar"))),
+      closeButton())),
       h("div", { class: "grid cards" },
-        metric("Resultado líquido", fmt.signed(s.net), `${s.n} operação(ões) fechada(s)`, fmt.signClass(s.net)),
-        metric("Bruto · custos", `${fmt.signed(s.gross)} · ${fmt.num(s.costs)}`, `comissão ${fmt.num(s.commission)} · taxa ${fmt.num(s.fee)} · swap ${fmt.num(s.swap)}`),
+        metric("Resultado líquido", fmt.signed(s.net), `${s.n} ${s.n === 1 ? "operação fechada" : "operações fechadas"}`, fmt.signClass(s.net)),
+        metric("Bruto · custos", `${fmt.signed(s.gross)} · ${fmt.num(s.costs)}`, `comissão ${fmt.num(s.commission)} · taxa ${fmt.num(s.fee)} · swap ${fmt.num(s.swap)}`),
         metric("Ganhos · perdas · zeradas", `${s.wins} · ${s.losses} · ${s.zeros}`, `Métricas v${s.metric_version}`),
         metric("Taxa de acerto (sobre o total)", fmt.pct(s.win_rate)),
         metric("Taxa de acerto (sobre decididas)", fmt.pct(s.win_rate_decided),
           s.win_rate_decided == null ? "Sem operações decididas" : "Ganhadoras ÷ (ganhadoras + perdedoras)"),
-        metric("Execuções", `${d.by_magic.length} robô(s) · ${d.by_symbol.length} ativo(s)`, d.excluded.aberta || d.excluded.incompleta ? `fora: ${d.excluded.aberta} aberta(s), ${d.excluded.incompleta} incompleta(s)` : "nenhuma aberta ou incompleta no dia")),
+        metric("Execuções", `${d.by_magic.length} ${d.by_magic.length === 1 ? "origem" : "origens"} · ${d.by_symbol.length} ${d.by_symbol.length === 1 ? "ativo" : "ativos"}`, d.excluded.aberta || d.excluded.incompleta ? `fora: ${d.excluded.aberta} aberta(s), ${d.excluded.incompleta} incompleta(s)` : "nenhuma aberta ou incompleta no dia")),
       h("div", { class: "grid two section" },
         card("Curva do dia (por operação fechada)", frame.element, h("p", { class: "hint" }, "Acumulado na ordem de saída. A curva de 1 s depende do coletor (F3).")),
         h("div", {}, card("Por origem", table(groupColumns("Origem / magic"), d.by_magic)), h("div", { class: "section" }, card("Por ativo", table(groupColumns("Ativo"), d.by_symbol))))),
@@ -220,13 +269,13 @@ export function render(main, { store }) {
     const points = [];
     for (const p2 of d.curve) { if (points.length && points[points.length - 1].time === p2.time) points.pop(); points.push({ time: p2.time, value: p2.value }); }
     const colors = () => ({ topLineColor: cssVar("good"), bottomLineColor: cssVar("bad") });
-    const series = chart.addSeries(L.BaselineSeries, { baseValue: { type: "price", price: 0 }, ...colors(),
+    const series = chart.addSeries(L.BaselineSeries, { lineType: L.LineType.WithSteps, priceFormat: resultFormat, baseValue: { type: "price", price: 0 }, ...colors(),
       topFillColor1: "transparent", topFillColor2: "transparent", bottomFillColor1: "transparent", bottomFillColor2: "transparent", pointMarkersVisible: true });
     series.setData(points);
     const cleanupChart = themeChart(chart, () => { chart.timeScale().applyOptions({ secondsVisible: true }); series.applyOptions(colors()); });
     cleanupDay = () => { frame.dispose(); cleanupChart(); };
     chart.timeScale().fitContent();
-    detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    reveal();
   }
 
   load();

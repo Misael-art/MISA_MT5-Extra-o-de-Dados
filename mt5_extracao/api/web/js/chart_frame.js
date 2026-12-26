@@ -15,9 +15,11 @@ export function chartPriceDecimals(bars) {
 
 export function chartOptions(c = chartColors()) {
   const palette = visualPalette();
+  const fontSize = Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize) * .78125);
   return {
-    layout: { background: { color: c.bg }, textColor: c.ink, fontFamily: getComputedStyle(document.body).fontFamily,
+    layout: { background: { color: c.bg }, textColor: c.ink, fontSize, fontFamily: getComputedStyle(document.body).fontFamily,
       attributionLogo: true, panes: { separatorColor: palette.slate + "9e", separatorHoverColor: c.grid } },
+    localization: { locale: "pt-BR" },
     grid: { vertLines: { color: palette.neutral + "0d" }, horzLines: { color: palette.neutral + "0d" } },
     leftPriceScale: { borderColor: c.border }, rightPriceScale: { borderColor: c.border },
     timeScale: { borderColor: c.border, timeVisible: true, secondsVisible: false, lockVisibleTimeRangeOnResize: true },

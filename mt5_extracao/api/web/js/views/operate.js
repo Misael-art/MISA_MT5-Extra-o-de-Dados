@@ -319,7 +319,6 @@ export function render(main, { store }) {
     ctx.save();
     ctx.scale(image.width / chartBox.clientWidth, image.height / chartBox.clientHeight);
     indicatorChart.captureLinks(ctx);
-    ctx.font = `11px ${getComputedStyle(chartBox).fontFamily}`;
     ctx.textBaseline = "middle";
     for (const label of chartBox.querySelectorAll(".operate-pane-legend-individual, .operate-pane-title, .operate-legend-item")) {
       const { left, top, width, height } = label.getBoundingClientRect();
@@ -328,6 +327,8 @@ export function render(main, { store }) {
       ctx.fillStyle = header ? getComputedStyle(label).backgroundColor : surface;
       ctx.fillRect(x, y, width, height);
       if (header) continue;
+      const style = getComputedStyle(label);
+      ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
       ctx.fillStyle = ink;
       if (label.classList.contains("operate-pane-title")) {
         ctx.fillText(label.textContent, x + 4, y + height / 2);
