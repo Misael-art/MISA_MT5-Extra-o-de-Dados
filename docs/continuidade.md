@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-10 · Laboratório por tarefas, contexto e revisão explícita
+
+[PR da UX-10](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-10-etapas) sobre #600 · `tarefa/mt5-plus-ux-09-teclado`. Laboratório e Dados · F9 · MP-PAR-03, MP-PAR-09. Validada em Linux.
+
+Analisar, Compor, Validar e outras funções compartilhavam uma página longa com excesso horizontal. A série mudava de EURUSD M5 para outras seleções sem comparação explícita e abrir presets podia criar Default.
+
+Quatro tarefas com abas e acessos diretos, contexto da preparação ou estudo salvo e campos mantidos ao alternar. Compor e Validar mostram diferenças e só copiam ativo/TF por ação explícita; triagem mantém janela própria. Abrir presets consulta GET sem gravar, Criar Default exige confirmação. Estratégia/fontes usam largura disponível; parâmetros nomeados com JSON avançado. Matriz mostra denominadores e leva à preparação exata sem executar.
+
+Em 1280×800, altura da área Analisar cai de 9145 para 5981 px (−34,6%), Compor 1766 e Validar 2004. Excesso horizontal anterior 116 px reduzido a zero. A 130%, maior rótulo S09 completo, campos nomeados e sem excesso. EURUSD M5 permanece no estudo; Compor identifica M15 e iguala por ação; Triagem iguala M5 sem rodar. Matriz 4 possíveis, 3 sem teste e 1 sem base. 8 testes passaram (33,19 s), incluindo GET de presets sem schema, criação/edição explícitas, resposta atrasada, evidência e contexto, limites de parâmetros, manifesto e atalhos. 2 regressões (20,74 s) de estudo congelado e campanha passaram. Teste final de percurso e escala passou (6,93 s). Capturas 24–27 e extras 25-130/26-contexto/26-validar. Painel privado `implementacao/relatorio-antes-depois.html` · casos 24, 25, 26, 27. Revisão testada `53184eb6ef8d`.
+
+Dados EURUSD M5 → Laboratório Analisar, alterar barras → Compor, conferir M5 vs M15, usar contexto → Validar, usar contexto, conferir diferença da janela → Analisar, campos mantidos. Abrir presets sem criar, confirmar Default separado quando Expert válido. Conferir matriz, nomes e largura a 130%. Dados e Expert sintéticos; no cenário visual não há biblioteca nativa, e a indisponibilidade é explícita. Qualificar permanece F9 sem implantação autorizada. Ainda não foi conferida paridade nativa, Windows físico, estação real ou todos os métodos/fluxos em execução integrada. Os parâmetros tipados têm validação de tipo local; o serviço valida limites específicos. Não houve tentativa de transferir a janela de triagem como se fosse a fotografia.
+
+Arquivos da implementação em `mt5_extracao/api/presets.py` · `mt5_extracao/api/server.py` · `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/views/backtests.js` · `mt5_extracao/api/web/js/views/compose.js` · `mt5_extracao/api/web/js/views/data.js` · `mt5_extracao/api/web/js/views/laboratory.js` · `mt5_extracao/api/web/js/views/results_matrix.js` · `mt5_extracao/api/web/js/views/study.js` · `mt5_extracao/api/web/js/views/validate.js` · `mt5_extracao/presets/defaults.py` · `tests/test_mt5_plus_campaign_browser.py` · `tests/test_mt5_plus_simulation_browser.py` · `tests/test_mt5_plus_studies.py` · `tests/test_mt5_plus_study_browser.py`.
+
 ### UX-09 · Teclado, foco, paleta e menu compacto
 
-[PR da UX-09](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-09-teclado) sobre #599 · `tarefa/mt5-plus-ux-08-sim`. Design e interface · F2 · MP-CMD-01, §13.5. Validada em Linux.
+[#600](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/600) sobre #599 · `tarefa/mt5-plus-ux-08-sim`. Design e interface · F2 · MP-CMD-01, §13.5. Validada em Linux.
 
 O detalhe selecionado ficava depois do catálogo sem trazer o título à área visível. A paleta só abria telas/períodos; em 880 px os 11 links do menu perdiam nomes na árvore de acessibilidade.
 
