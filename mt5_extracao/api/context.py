@@ -45,13 +45,16 @@ class Events:
         self._seq = 0
         self._lock = threading.Lock()
 
-    def add(self, kind: str, message: str, level: str = "INFO") -> dict:
+    def add(self, kind: str, message: str, level: str = "INFO", *, reference=None) -> dict:
         logging.getLogger("mt5_extracao.api.events").log(getattr(logging, level, logging.INFO),
                                                          "%s: %s", kind, message)
         with self._lock:
             self._seq += 1
-            item = {"seq": self._seq, "time": _dt.datetime.now().isoformat(timespec="seconds"), "kind": kind,
+            local = _dt.datetime.now().astimezone()
+            item = {"seq": self._seq, "time": local.isoformat(timespec="seconds"), "kind": kind,
                     "level": level, "message": message}
+            if reference is not None:
+                item["reference"] = dict(reference)
             self._items.append(item)
             return item
 

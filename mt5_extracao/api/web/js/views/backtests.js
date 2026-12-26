@@ -1,3 +1,4 @@
+import { params, reveal } from "../destination.js";
 import { coverageText, qualityText, revealReview } from "../series.js";
 import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
@@ -199,22 +200,23 @@ export function render(main) {
   async function showSaved(item) {
     const ticket = ++selection;
     try {
-      const response = await api("/api/backtests/individuals/" + item.id);
+      const response = await api("/api/backtests/individuals/" + encodeURIComponent(item.id));
       if (!alive || ticket !== selection) return;
       chart?.dispose();
       const data = response.run || response;
       const result = h("div");
-      clear(opened, h("h3", { tabindex: -1 }, item.name + " · " + item.symbol + " " + item.timeframe),
-        h("p", { class: "hint" }, fmt.dateTime(item.created) + " UTC · " + (data.run_id || item.id)),
+      if (!data.metrics) throw new Error(response.error || "Resultado ainda indisponível. Confira o monitor e tente novamente.");
+      clear(opened, h("h3", { tabindex: -1 }, (item.name || data.strategy || data.robot_key || "Resultado salvo") + " · " + (item.symbol || data.symbol) + " " + (item.timeframe || data.timeframe)),
+        h("p", { class: "hint" }, (item.created ? fmt.dateTime(item.created) + " UTC · " : "") + "ID " + item.id + (data.run_id ? " · run " + data.run_id : "")),
         h("details", {}, h("summary", {}, "Parâmetros e referência da série"),
-          h("p", { class: "hint" }, item.manifest),
+          h("p", { class: "hint" }, item.manifest || data.data_manifest_id || "Referência da série no resultado salvo."),
           h("p", { class: "hint" }, JSON.stringify(data.params || {}))), result);
       if (response.run) {
         chart = equityChart(data.equity);
         clear(result, chips(data.metrics), chart?.element, (data.notes || []).map(note => h("p", { class: "hint" }, note)));
         chart?.draw();
       } else chart = showStrategy(result, data);
-      opened.firstChild.focus();
+      reveal(opened.firstChild, "start");
     } catch (error) {
       if (alive && ticket === selection) { chart?.dispose(); clear(opened, errorBox(error)); }
     }
@@ -247,6 +249,9 @@ export function render(main) {
   const reload = () => loadHistory();
   window.addEventListener("individual-update", reload);
   reload();
+  const directId = params().get("individual");
+  if (directId) showSaved({id: directId});
+  else if (params().get("destino") === "historico-testes") reveal(main.querySelector("#individual-history h2"), "start");
 
   // --- lote robôs × ativos × TFs -------------------------------------------------------------------------------
   function drawBatchForm(options) {
