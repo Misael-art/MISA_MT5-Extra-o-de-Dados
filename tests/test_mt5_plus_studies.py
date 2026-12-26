@@ -2178,6 +2178,37 @@ def test_parallel_preset_catalog_respects_db_and_config_without_retaining_connec
     assert calls == [0.01, 0.02, 0.02]
 
 
+def test_review_individual_short_series_and_local_quality_are_read_only(env):
+    from sqlalchemy import inspect
+    client,ctx=env()
+    assert ctx.db.save_ohlcv_data("QA135","15 minutos",_bars(135,"15min"))
+    tables_before=set(inspect(ctx.db.engine).get_table_names())
+    params={"symbol":"QA135","timeframe":"M15","strategy":"ema_atr","params_json":"{}"}
+    review=client.get("/api/backtests/strategy-review",params=params)
+    assert review.status_code==200,review.text
+    data=review.json()
+    assert data["coverage"]["rows"]==135
+    assert data["warmup"]["indicator_minimum"]==200 and data["quality"]["eligible_rows"]==135
+    assert any("200" in line for line in data["limitations"])
+    table=data["coverage"]["table"]
+    local=client.get("/api/data/local-quality",params={"table":table})
+    assert local.status_code==200,local.text
+    assert local.json()["sample_complete"] and local.json()["checked"]==135 and local.json()["structural_ok"]
+    assert not local.json()["session_coverage_verified"]
+    assert not ctx.db.quality_reports(table)
+    assert set(inspect(ctx.db.engine).get_table_names())==tables_before
+    proof={k:data["coverage"][k] for k in ("rows","start","end")}
+    body={"strategy":"ema_atr","symbol":"QA135","timeframe":"M15","coverage_review":proof}
+    actual=client.post("/api/backtests/strategy",json=body)
+    assert actual.status_code==200,actual.text
+    r=actual.json()
+    assert r["bars"]==135 and r["metrics"]["trades"]==0
+    assert any("135 barras" in line and "200" in line for line in r["view"]["notes"])
+    assert ctx.db.save_ohlcv_data("QA135","15 minutos",_bars(136,"15min"))
+    stale=client.post("/api/backtests/strategy",json=body)
+    assert stale.status_code==400 and "diverge da cobertura revisada" in stale.json()["message"]
+
+
 def test_review_scope_uses_saved_quality_and_refuses_changed_inventory(env):
     from mt5_extracao import data_quality
     client, ctx = env()

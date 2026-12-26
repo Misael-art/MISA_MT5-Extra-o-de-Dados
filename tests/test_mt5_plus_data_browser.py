@@ -307,3 +307,23 @@ def test_dossier_edit_keeps_previous_document_identified_and_opens_correct_snaps
     wait_for('formulário do robô reaberto', lambda: page.js("""(() => {const m=document.querySelector('[aria-label="Modo do dossiê"]');return m && m.value==='robot' && document.querySelector('[aria-label="Robô"]').value===%s;})()""" % json.dumps(selected)))
     assert page.js("location.hash") == route
     assert not page.errors
+
+def test_local_quality_and_strategy_premises_show_short_series(chrome_plus):
+    page,ctx=chrome_plus
+    assert ctx.db.save_ohlcv_data("QA135","15 minutos",_bars(135,"15min"))
+    page.route("dados")
+    page.js("""(()=>{const f=document.querySelector('[aria-label="Filtrar ativo"]');f.value='QA135';f.dispatchEvent(new Event('input'))})()""")
+    wait_for("qualidade QA135",lambda:page.js("""(()=>{const a=[...document.querySelectorAll('button,a')].find(e=>e.getAttribute('aria-label')?.includes('Qualidade de QA135 M15')||e.closest('tr')?.innerText.includes('QA135')&&e.textContent==='Qualidade');if(!a)return false;a.click();return true})()"""))
+    page.text("135 barras locais · Cobertura ainda não verificada")
+    page.click("Verificar série local")
+    page.text("Estrutura OHLC e horários verificados na amostra")
+    page.text("135 de 135 barras")
+    page.capture("qualidade-local")
+    page.route("backtests")
+    wait_for("controles de estratégia",lambda:page.js("""(()=>{const e=document.querySelector('[aria-label="Ativo"]');if(!e||![...e.options].some(o=>o.value==='QA135'))return false;e.value='QA135';e.dispatchEvent(new Event('change'));const s=document.querySelector('[aria-label="Estratégia"]');s.value='ema_atr';s.dispatchEvent(new Event('change'));return true})()"""))
+    wait_for("revisão antes de executar",lambda:page.js("document.querySelector('[aria-label=\"Premissas do backtest\"] h3')?.textContent==='Revisão antes de executar'"))
+    page.text("135 barras")
+    page.text("indicadores exigem até 200")
+    page.text("não há aquecimento suficiente")
+    page.capture("premissas")
+    assert not page.errors

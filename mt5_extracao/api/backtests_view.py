@@ -92,6 +92,81 @@ def _tf(text):
         raise _refuse(error)
 
 
+def _window_coverage(db, symbol, tf, start=None, end=None):
+    """Contagem e extremos da mesma janela de load_ohlcv, sem congelar nem criar trabalho."""
+    from sqlalchemy import text
+    import pandas as pd
+    with db.consistent_read() as conn:
+        table = db.find_table_for_symbol(symbol, tf.label, connection=conn)
+        if not table:
+            return {"rows":0,"start":None,"end":None,"table":None}
+        where, params = [], {}
+        if start is not None:
+            where.append("time >= :start")
+            params["start"] = db._to_storage(pd.Timestamp(start)).strftime(db._TIME_FMT)
+        if end is not None:
+            where.append("time <= :end")
+            params["end"] = db._to_storage(pd.Timestamp(end)).strftime(db._TIME_FMT)
+        quoted = conn.dialect.identifier_preparer.quote(table)
+        sql=f"SELECT COUNT(*), MIN(time), MAX(time) FROM {quoted}"
+        if where: sql += " WHERE " + " AND ".join(where)
+        n, first, last = conn.execute(text(sql),params).one()
+        return _jsonable({"rows":int(n or 0),"start":db._from_storage(pd.Timestamp(first)) if first is not None else None,
+                          "end":db._from_storage(pd.Timestamp(last)) if last is not None else None,"table":table})
+
+
+def strategy_review(config, db, body):
+    """Premissas reais do motor e cobertura observada; não roda backtest nem grava snapshot."""
+    from dataclasses import asdict
+    from mt5_extracao.strategies import get_strategy, research
+    from mt5_extracao.strategies.super_atr_cross import resolve_backtest
+    from mt5_extracao import data_quality
+    symbol=str(body.get("symbol") or "").strip()
+    if not symbol:
+        raise StudyError("parametro_invalido","Escolha o ativo.",400)
+    tf=_tf(body.get("timeframe"))
+    start,end=_dates(body)
+    if start and end and start>end:
+        raise StudyError("periodo_invalido","O fim deve ser igual ou posterior ao início.",400)
+    try:
+        strategy,source=resolve_backtest(get_strategy(str(body.get("strategy") or ""),**_params(body.get("params"))),tf)
+    except ValueError as error:
+        raise _refuse(error)
+    window=_window_coverage(db,symbol,source,start,end)
+    sample=db.load_ohlcv(symbol,source.label,start,end,limit=2000) if window["rows"] else None
+    checked=len(sample) if sample is not None else 0
+    quality=data_quality.check_quality(sample,bar_minutes=1440) if checked else {}
+    structural_ok=bool(checked) and not data_quality.blocks_price_analysis(quality)
+    minimum=int(strategy.min_bars)
+    # EMA usa min_periods igual ao período; a EMA longa não existe antes dele.
+    indicator_warmup=max(int(strategy.params[k]) for k in ("fast","slow","trend")) if strategy.key=="ema_atr" else None
+    limits=[]
+    if window["rows"]<minimum:
+        limits.append(f"Janela inferior à referência de {minimum} barras do método; teste exploratório não é validação.")
+    if indicator_warmup is not None and window["rows"]<indicator_warmup:
+        limits.append(f"EMA longa/curtas exigem até {indicator_warmup} barras. Nesta janela não há aquecimento suficiente para os sinais.")
+    if tf.name not in strategy.info.timeframes and source is tf:
+        limits.append(f"{tf.name} fora dos intervalos de referência: teste exploratório permitido, sem evidência de adequação.")
+    if checked != window["rows"]:
+        limits.append("Estrutura verificada apenas na amostra final de até 2.000 barras; a captura de execução confere o conjunto.")
+    if not structural_ok and checked:
+        limits.append("Preços ou cronologia incompatíveis à leitura OHLC na amostra; confira a qualidade.")
+    spec=db.get_symbol_spec(symbol)
+    limits.append("Especificação atual encontrada; vigência histórica será conferida na fotografia." if spec else
+                  "Especificação ausente; valores em dinheiro e lotes podem ser aproximados.")
+    config_used=research.backtest_config(config)
+    return _jsonable({"symbol":symbol,"timeframe":tf.name,"source":source.name,"strategy":strategy.key,
+        "requested":{"start":body.get("date_from") or None,"end":body.get("date_to") or None},
+        "coverage":window,"quality":{"checked":checked,"structural_ok":structural_ok,"complete":checked==window["rows"],
+                                     "eligible_rows":checked if structural_ok else None,"session_verified":False},
+        "warmup":{"method_reference":minimum,"indicator_minimum":indicator_warmup},
+        "reference_timeframes":list(strategy.info.timeframes),"params":strategy.params,
+        "modified":{k:v for k,v in strategy.params.items() if strategy.default_params.get(k)!=v},
+        "motor":"Python · signals/backtester · barras fechadas e próximo open",
+        "costs":asdict(config_used),"spread_profile_present":bool(spec and spec.get("spread_profile")),
+        "spec_present":bool(spec),"limitations":limits,"clock":"broker"})
+
+
 def strategy_backtest(config, db, body) -> dict:
     """``mt5x --json backtest`` (data), mais curva, operações e o CSV de ``--trades-out``."""
     from mt5_extracao.strategies import get_strategy, research
@@ -120,12 +195,17 @@ def strategy_backtest(config, db, body) -> dict:
             df, spec = snapshot.bars, snapshot.spec
             if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != source_tf.name:
                 raise ValueError("Série congelada incompatível.")
+            reviewed=body.get("coverage_review")
+            if reviewed is not None:
+                actual=_jsonable({"rows":len(df),"start":df["time"].iloc[0],"end":df["time"].iloc[-1]})
+                if not isinstance(reviewed,dict) or any(reviewed.get(k)!=actual[k] for k in actual):
+                    raise ValueError("A janela congelada diverge da cobertura revisada. Confira novamente antes de testar.")
             result = run_backtest(df, strategy, spec, research.backtest_config(config), check=guard.check)
             return _strategy_result(result, df, spec, strategy, symbol, tf, source_tf)
 
         robot = SimpleNamespace(key="python:" + strategy.key, kind=catalog.PYTHON,
                                 backtest_source_timeframe=source_tf.name, timeframes=[tf.name])
-        request = {k: body[k] for k in ("strategy", "symbol", "timeframe", "params", "date_from", "date_to") if k in body}
+        request = {k: body[k] for k in ("strategy", "symbol", "timeframe", "params", "date_from", "date_to", "coverage_review") if k in body}
         return execute(config, db, "strategy", robot, symbol, tf, start, end, request, calculate)
     except StudyError:
         raise
@@ -150,6 +230,10 @@ def _strategy_result(result, df, spec, strategy, symbol, tf, source_tf):
                      f"'mt5x ticks --symbols {symbol}' e 'mt5x specs --symbols {symbol} --calibrate'.")
     if result.skipped_min_lot:
         notes.append(f"{result.skipped_min_lot} sinal(is) ignorado(s): lote para o risco configurado abaixo do mínimo.")
+    if not m.get("trades") and strategy.key=="ema_atr":
+        need=max(int(strategy.params[k]) for k in ("fast","slow","trend"))
+        if len(df)<need:
+            notes.append(f"Sem operações: {len(df)} barras não atingem as {need} necessárias à EMA de maior período.")
     if m.get("position_sizing") == "fixed_lots":
         notes.append("Simulação com lote fixo e saída por sinal oposto. Se houver posição no fim da janela, a avaliação final é marcada como fim dos dados.")
     else:
@@ -226,8 +310,29 @@ class BacktestBatches:
         robots, symbols, tfs, start, end, request = self._selection(ctx, body)
         matrix = self._matrix(ctx.db, robots, symbols, tfs)
         quality = quality_summary(ctx.db)
+        from sqlalchemy import inspect,text
+        from mt5_extracao.strategies import get_strategy
+        from mt5_extracao.strategies.super_atr_cross import resolve_backtest
+        known=set()
+        if inspect(ctx.db.engine).has_table("_robot_runs"):
+            with ctx.db.engine.connect() as conn:
+                known={tuple(row) for row in conn.execute(text("SELECT DISTINCT robot_key,symbol,timeframe FROM _robot_runs"))}
+        windows, details = {}, []
+        for r in matrix:
+            key=r["symbol"],r["source"]
+            if key not in windows:
+                windows[key]=_window_coverage(ctx.db,r["symbol"],_tf(r["source"]),start,end)
+            window=windows[key]
+            reason=None
+            try:
+                resolve_backtest(get_strategy(r["robot"].split(":",1)[-1]),_tf(r["target"]))
+            except ValueError as error:reason=str(error)
+            details.append({"robot":r["robot"],"symbol":r["symbol"],"target":r["target"],"window":window,
+                            "tested_before":(r["robot"],r["symbol"],r["target"]) in known,
+                            "incompatible":reason,"missing":not bool(window["rows"])})
         return {"request": request, "matrix": matrix, "time_basis": getattr(ctx.db, "time_basis", "broker"),
-                "quality": {r["coverage"]["key"]: quality.get(r["coverage"]["key"]) for r in matrix if r["coverage"]}}
+                "quality": {r["coverage"]["key"]: quality.get(r["coverage"]["key"]) for r in matrix if r["coverage"]},
+                "details":details}
 
     def submit(self, ctx, body, *, recovery_id=None, controls=None) -> dict:
         from mt5_extracao.robots.budget import Budget

@@ -54,13 +54,13 @@ export function render(main) {
     clear(infoBox,
       table([
         { label: "Estratégia", value: (s) => h("div", {}, h("strong", {}, s.name), h("div", { class: "hint" }, s.key)) },
-        { label: "Regime", value: (s) => s.regime }, { label: "Acerto típico", value: (s) => s.win_rate },
+        { label: "Regime", value: (s) => s.regime },
         { label: "Complexidade", value: (s) => s.complexity }, { label: "Timeframes", value: (s) => s.timeframes.join(", ") },
-        { label: "Quando usar, risco:retorno e mercados", wrap: true, value: (s) => h("div", {}, s.summary,
-          h("div", { class: "hint" }, `Risco:retorno ${s.reward_risk} · ${s.markets}`)) }], info.items, { maxHeight: "520px" }),
+        { label: "Método e mercados (referência editorial)", wrap: true, value: (s) => h("div", {}, s.summary,
+          h("div", { class: "hint" }, s.markets)) }], info.items, { maxHeight: "520px" }),
       h("h3", {}, "Evite no início"),
       h("ul", {}, info.avoid.map((a) => h("li", {}, h("strong", {}, a.name), `: ${a.why}`))),
-      h("p", { class: "notice" }, info.warning));
+      h("p", { class: "notice" }, "Referências editoriais de método, não estatísticas observadas. Taxas típicas sem população, janela e método demonstrados foram omitidas. Confira o acerto do resultado executado. " + info.warning));
   }
 
   // --- backtest de estratégia (mt5x backtest) ------------------------------------------------------------------
@@ -77,6 +77,8 @@ export function render(main) {
     const go = h("button", { class: "primary", onclick: () => run() }, "Rodar backtest");
     const status = h("p", { class: "hint muted", role: "status" });
     const result = h("div");
+    const premises=h("section",{class:"strategy-premises","aria-label":"Premissas do backtest"});
+    let reviewGeneration=0,timerReview=null,verified=null,running=false,explicitChoice=true;
     const currentStrategy = () => info.items.find((x) => x.key === strategy.value);
     const fillTf = () => {
       const selected = currentStrategy(), before = tf.value;
@@ -97,11 +99,14 @@ export function render(main) {
       inputs = {};
       clear(paramsBox, Object.entries(s.params).map(([k, v]) => {
         inputs[k] = h("input", { type: "text", inputmode: "decimal", value: String(v), size: 6, "aria-label": `Parâmetro ${k}` });
+        inputs[k].addEventListener("input",queueReview);
         return h("label", { class: "chip" }, k, inputs[k]);
-      }), h("button", { onclick: () => fillParams() }, "Valores padrão"));
+      }), h("button", { onclick: () => {fillParams();queueReview();} }, "Valores padrão"));
     };
-    symbol.addEventListener("change", fillTf);
-    strategy.addEventListener("change", () => { fillParams(); fillTf(); });
+    symbol.addEventListener("change",()=>{explicitChoice=true;fillTf();queueReview();});
+    strategy.addEventListener("change",()=>{explicitChoice=true;fillParams();fillTf();queueReview();});
+    tf.addEventListener("change",()=>{explicitChoice=true;queueReview();});
+    for(const field of [from,to])field.addEventListener("change",queueReview);
     const query=new URLSearchParams(location.hash.split("?")[1]||"");
     if(info.items.some(x=>x.key===query.get("strategy")))strategy.value=query.get("strategy");
     if(Object.hasOwn(bySymbol,query.get("symbol")))symbol.value=query.get("symbol");
@@ -110,27 +115,65 @@ export function render(main) {
       const requested=query.get("symbol")+" "+query.get("tf");
       if(symbol.value===query.get("symbol")&&[...tf.options].some(o=>o.value===query.get("tf"))){
         tf.value=query.get("tf");status.textContent="Preparação de "+requested+" · nenhum teste foi iniciado.";
-      }else{go.disabled=true;status.textContent="A série ou o intervalo "+requested+" não atende à estratégia. Confira os requisitos e escolha explicitamente um contexto disponível.";}
+      }else{explicitChoice=false;go.disabled=true;status.textContent="A série ou o intervalo "+requested+" não atende à estratégia. Confira os requisitos e escolha explicitamente um contexto disponível.";}
     }
     if (!options.series.length) { clear(strategyBox, h("p", { class: "notice" }, "A base não tem séries; extraia ou importe dados em Dados.")); return; }
     clear(strategyBox,
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Estratégia", strategy), h("label", { class: "chip" }, "Ativo", symbol),
-        h("label", { class: "chip" }, "TF", tf), h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to), go),
-      h("p", { class: "hint" }, "Parâmetros (os valores padrão da estratégia; mude só o que quiser testar):"), paramsBox, status, result);
+        h("label", { class: "chip" }, "TF", tf), h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to)),
+      h("p", { class: "hint" }, "Parâmetros (os valores padrão da estratégia; mude só o que quiser testar):"), paramsBox,
+      premises,h("div",{class:"toolbar"},go),status,result);
+    queueReview();
+    function requestBody(){
+      return {strategy:strategy.value,symbol:symbol.value,timeframe:tf.value,params:Object.fromEntries(Object.entries(inputs).map(([k,el])=>[k,el.value.trim().replace(",",".")])),date_from:from.value||null,date_to:to.value||null};
+    }
+    function queueReview(){
+      const mine=++reviewGeneration;clearTimeout(timerReview);verified=null;go.disabled=true;
+      const body=requestBody();
+      if(!explicitChoice){clear(premises,"A série solicitada não pode ser usada. Escolha o contexto explicitamente antes de revisar.");return;}
+      if(!body.symbol||!body.timeframe||!body.strategy){clear(premises,"Escolha uma combinação com fonte disponível.");return;}
+      clear(premises,h("p",{role:"status"},"Conferindo premissas na base local, sem iniciar um teste…"));
+      timerReview=setTimeout(async()=>{
+        if(!alive||mine!==reviewGeneration)return;
+        try{
+          const q=await api("/api/backtests/strategy-review?"+new URLSearchParams({symbol:body.symbol,timeframe:body.timeframe,strategy:body.strategy,
+            params_json:JSON.stringify(body.params),date_from:body.date_from||"",date_to:body.date_to||""}));
+          if(!alive||mine!==reviewGeneration)return;
+          const c=q.coverage,m=q.costs,w=q.warmup,qual=q.quality;
+          const modified=Object.entries(q.modified).map(([k,v])=>`${k}=${v}`).join(" · ")||"nenhuma alteração";
+          clear(premises,h("h3",{},"Revisão antes de executar"),
+            h("dl",{class:"kv"},
+              h("dt",{},"Objeto e fonte"),h("dd",{},`${q.symbol} ${q.timeframe} · fonte ${q.source} · base local`),
+              h("dt",{},"Período pedido"),h("dd",{},`${q.requested.start||"Início da base"} → ${q.requested.end||"Fim da base"}`),
+              h("dt",{},"Janela observada"),h("dd",{},`${fmt.dateTime(c.start)} → ${fmt.dateTime(c.end)} · relógio da corretora · ${fmt.int(c.rows)} barras`),
+              h("dt",{},"Elegibilidade OHLC"),h("dd",{},`${qual.eligible_rows==null?"Não demonstrada":fmt.int(qual.eligible_rows)} de ${fmt.int(qual.checked)} verificadas · ${qual.complete?"janela inteira":"amostra"} · sessão não verificada`),
+              h("dt",{},"Aquecimento"),h("dd",{},`${w.method_reference} barras de referência do método`+(w.indicator_minimum!=null?` · indicadores exigem até ${w.indicator_minimum}`:"")),
+              h("dt",{},"Método e motor"),h("dd",{},`${q.strategy} · ${q.motor} · referência ${q.reference_timeframes.join(", ")}`),
+              h("dt",{},"Parâmetros alterados"),h("dd",{},modified),
+              h("dt",{},"Capital e risco"),h("dd",{},`${fmt.num(m.initial_equity)} · ${fmt.num(m.risk_per_trade*100)}% por operação · ${m.compound?"composto":"fixo"}`),
+              h("dt",{},"Custos"),h("dd",{},`Spread ${q.spread_profile_present?"perfil atual disponível (vigência a conferir)":"perfil real não demonstrado; spread de barras/estimativa"} · comissão ${fmt.num(m.commission_per_lot)} por lote/lado · slippage ${fmt.num(m.slippage_points)} pontos · swap ${m.swap?"habilitado conforme contrato":"desativado"}`)),
+            h("ul",{class:"hint"},q.limitations.map(t=>h("li",{},t))));
+          verified={key:JSON.stringify(body),coverage:{rows:c.rows,start:c.start,end:c.end}};
+          go.disabled=running||!c.rows||!qual.structural_ok;
+        }catch(e){if(alive&&mine===reviewGeneration)clear(premises,errorBox(e));}
+      },220);
+    }
 
     async function run() {
-      go.disabled = true;
+      const body=requestBody();
+      if(!verified||verified.key!==JSON.stringify(body)||go.disabled)return;
+      const reviewed=verified.coverage;
+      running=true;go.disabled=true;
       status.textContent = "Rodando o backtest…";
       equityView?.dispose(); equityView = null;
       clear(result);
-      const params = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim().replace(",", ".")]));
       try {
-        const r = await runIndividual("/api/backtests/strategy", { strategy: strategy.value, symbol: symbol.value, timeframe: tf.value, params, date_from: from.value || null, date_to: to.value || null });
+        const r=await runIndividual("/api/backtests/strategy",{...body,coverage_review:reviewed});
         if (!alive) return;
         status.textContent = `${r.view.description} em ${r.symbol} ${r.timeframe}: ${fmt.int(r.bars)} barras (${r.data_start.slice(0, 10)} a ${r.data_end.slice(0, 10)}).`;
         equityView = showStrategy(result, r);
       } catch (e) { status.textContent = ""; clear(result, errorBox(e)); }
-      finally { go.disabled = false; }
+      finally { running=false;if(alive)queueReview(); }
     }
   }
 
@@ -261,8 +304,10 @@ export function render(main) {
           timeframes: chosen(tfBoxes).map(b => b.value), date_from: from.value || null, date_to: to.value || null,
           resume: resume.checked } });
         if (!alive || ticket !== receipt) return;
-        const { request, matrix, quality, time_basis } = data;
+        const { request, matrix, quality, time_basis, details=[] } = data;
         const missing = matrix.filter(r => !r.coverage?.rows).length;
+        const detailOf=r=>details.find(d=>d.robot===r.robot&&d.symbol===r.symbol&&d.target===r.target);
+        const absent=details.filter(d=>d.missing).length, incompatible=details.filter(d=>d.incompatible).length, previously=details.filter(d=>d.tested_before).length;
         const confirm = h("button", { class: "primary", onclick: () => start(ticket, { ...request, matrix }, confirm) }, "Confirmar execução");
         clear(reviewed, h("h3", {}, "Revisão do lote · Backtests locais"),
           h("p", {}, `${request.date_from ? fmt.isoDate(request.date_from) : "Início da base"} a ${request.date_to ? fmt.isoDate(request.date_to) : "fim da base"} · ${request.resume ? "Pular já testadas" : "Testar todas"}`),
@@ -274,8 +319,11 @@ export function render(main) {
               value: r => r.coverage?.rows ? h("div", {}, `${fmt.int(r.coverage.rows)} barras`, h("div", {}, coverageText(r.coverage))) : "Série ausente",
               cls: r => r.coverage?.rows ? "" : "warn" },
             { label: "Qualidade", value: r => r.coverage?.rows ? qualityText({ quality: quality[r.coverage.key] }) : "Não testável" },
-          ], matrix, { maxHeight: "17rem" }),
+            { label: "Janela pedida", value: r => {const d=detailOf(r);return d?.window.rows?`${fmt.int(d.window.rows)} barras · ${coverageText(d.window,true)}`:"Sem barras no recorte";} },
+            { label: "Situação",value:r=>{const d=detailOf(r);return d?.incompatible?`Incompatível: ${d.incompatible}`:d?.missing?"Ausente no recorte":d?.tested_before?"Já testado em algum recorte":"Disponível, sem teste anterior";} },
+          ], matrix, { maxHeight: matrix.length<=6?"none":"24rem" }),
           h("p", { class: missing ? "warn" : "" }, `${matrix.length} combinações · ${missing} sem série de origem. As ausentes serão registradas como não testadas.`),
+          h("p",{class:"hint"},`${matrix.length-absent} com barras na janela · ${absent} ausente(s) · ${incompatible} incompatível(is) · ${previously} com teste histórico (não comprova mesmo recorte). Até ${matrix.length} combinações; exclusões conforme serviço e checkpoint.`),
           h("div", { class: "toolbar" }, confirm, h("button", { onclick: () => { ++receipt; clear(reviewed); go.focus(); } }, "Voltar à seleção")));
         revealReview(reviewed);
       } catch (e) {
