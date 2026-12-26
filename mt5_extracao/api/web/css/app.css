@@ -659,3 +659,25 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .curve-window .result-chart-controls > button, .curve-window .result-chart-controls > .toolbar,
 .result-chart-frame:fullscreen .detach-curve { display: none; }
 .curve-return { padding: var(--gap); background: var(--page); border-radius: var(--radius); }
+
+/* Estado da sessão e recuperação */
+.recovery { border-inline-start: 4px solid var(--warn); }
+.recovery.online { border-inline-start-color: var(--good); }
+.recovery h2 { margin: .6rem 0 .25rem; font-size: var(--fs-value); }
+.recovery p { margin: .25rem 0 .65rem; }
+.recovery .toolbar { margin: .75rem 0 .12rem; }
+.recovery .btn { text-decoration: none; font-weight: 600; }
+.recovery .btn.primary { background: var(--accent); color: var(--on_accent); border-color: var(--accent); }
+.channel-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem 1rem; font-size: var(--fs-small); }
+.channel-status > :first-child { font-weight: 650; }
+.channel-status > :last-child { margin-left: auto; }
+.home-stream { margin-top: var(--gap); }
+.home-live { margin-top: var(--gap); }
+.home-live[hidden] { display: none; }
+.series-index { list-style: none; padding: 0; margin: .4rem 0; font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
+.series-index li { display: flex; flex-wrap: wrap; gap: .3rem .85rem; justify-content: space-between;
+  border-bottom: 1px solid var(--grid); padding: .32rem 0; overflow-wrap: anywhere; }
+.series-index a { font-weight: 650; }
+.series-index li > :last-child { color: var(--muted); }
+.precision-issue { overflow-wrap: anywhere; }
+.precision-issue p { margin-block: .45rem; }

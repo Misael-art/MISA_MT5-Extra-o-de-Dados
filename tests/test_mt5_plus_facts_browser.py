@@ -106,6 +106,34 @@ def test_stale_confirmation_and_export_in_two_tabs(chrome_plus, tmp_path):
     assert not other.errors
 
 
+def test_offline_paths_select_saved_account_without_confirming_live_identity(chrome_plus):
+    page, ctx = chrome_plus
+    login = 2**53 + 101
+    account_facts.ingest(ctx.db.engine, login, "QA|A", _qa_pair(), source="QA")
+    page.route("visao-geral")
+    page.text("Serviço local conectado.")
+    page.js("sessionStorage.setItem('mt5p.settingsTab','diagnostico')")
+    page.click("Conectar ao MT5")
+    wait_for("foco na conexão", lambda: page.js("document.activeElement.innerText === 'Conexão e instâncias'"))
+    assert not page.js("document.querySelector('dialog[open]') !== null")
+    page.route("performance")
+    page.click("Patrimônio")
+    page.text("Sem identidade de conta")
+    assert page.js("""['Gravar amostra','Iniciar coleta'].every(t =>
+      [...document.querySelectorAll('main button')].some(el => el.innerText === t && el.disabled))""")
+    page.click("Ordens históricas")
+    page.text("Sem sincronização registrada")
+    page.text(f"Conta {login} · QA|A")
+    page.click("Ordens pendentes da instância principal")
+    wait_for("foco em pendentes", lambda: page.js("document.activeElement.innerText === 'Ordens pendentes'"))
+    page.click("Ordens finalizadas")
+    page.text("Sem sincronização registrada")
+    page.click("Negócios executados nesta conta")
+    page.text(f"Conta {login} · QA|A")
+    assert page.js("document.querySelector('main [aria-selected=true]').innerText === 'Conta'")
+    assert not page.errors
+
+
 def test_historical_orders_retain_last_receipt_and_exact_tickets(chrome_plus):
     from types import SimpleNamespace
     from mt5_extracao.api.terminal import TerminalGateway
@@ -121,6 +149,7 @@ def test_historical_orders_retain_last_receipt_and_exact_tickets(chrome_plus):
     page.text("ainda não tem uma leitura confirmada de ordens")
     page.click("Sincronizar histórico da conta")
     page.text("A última consulta confirmada não trouxe ordens")
+    page.text("Janela sincronizada sem ordens")
     first = 2**53 + 1
     fake.order_result = tuple(SimpleNamespace(ticket=first + i, time_done=1719400000 + i // 2,
                                               type=0, state=4, symbol="QA", magic=7,
@@ -128,6 +157,7 @@ def test_historical_orders_retain_last_receipt_and_exact_tickets(chrome_plus):
                               for i in range(260))
     page.click("Sincronizar histórico da conta")
     page.text("Mostrando 250 de 260")
+    page.text("Sincronizada com ordens")
     page.text("Volume inicial")
     page.text("Moeda da conta no recibo BRL")
     page.text("1,125")
@@ -230,6 +260,9 @@ def test_equity_sample_chart_keeps_gap_and_never_writes_changed_identity(chrome_
     page.click("Confirmar")
     page.text("2 amostra(s) · 2 segundo(s) sem amostra")
     page.text("2 trecho(s)")
+    page.click("Investigar as últimas 24 horas")
+    page.text("3.598 segundos sem observação")
+    page.click("Investigar as últimas 24 horas")
     wait_for("curva patrimonial", lambda: page.js(
         """!!document.querySelector('[aria-label="Patrimônio observado em UTC"] canvas')"""))
     assert page.js("""document.getElementById('topbar').innerText.includes('Fake-Demo')""")

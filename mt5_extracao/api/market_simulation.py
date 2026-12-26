@@ -20,6 +20,24 @@ ALLOWED = {"chart.place", "chart.move", "chart.resize", "chart.close", "cancel"}
 MAX_AGE_MS = 10_000
 
 
+class PrecisionUnavailable(sim.SimulationError):
+    """Apenas o prefixo examinado. O diagnóstico não pode revelar o futuro do replay."""
+
+    def __init__(self, symbol, tf, values, times):
+        super().__init__("Precisão dos preços indisponível.")
+        possible = set(range(11))
+        for index, price in enumerate(values):
+            price = float(price)
+            possible = {n for n in possible if math.isfinite(price)
+                        and abs(price - round(price, n)) <= 2 * math.ulp(price)}
+            if not possible:
+                bar, field = divmod(index, 4)
+                self.diagnostic = dict(code="precision", source="base", symbol=symbol, timeframe=tf.name,
+                                       field=("open", "high", "low", "close")[field],
+                                       observed=repr(price), at=times[bar], last_compatible=times[bar-1] if bar else None)
+                break
+
+
 def _ticks(value, step):
     n = Decimal(str(value)) / Decimal(str(step))
     check(n.is_finite() and 0 < n <= 10**12 and abs(n - round(n)) < Decimal("0.00001"),
@@ -90,7 +108,8 @@ def _source(ctx, symbol, tf, source):
         past = frame.iloc[:max(16, len(frame) - 30)][["open", "high", "low", "close"]].to_numpy().ravel()
         decimals = next((n for n in range(11) if all(
             abs(float(p) - round(float(p), n)) <= 2 * math.ulp(float(p)) for p in past)), None)
-        check(decimals is not None, "Precisão dos preços indisponível.")
+        if decimals is None:
+            raise PrecisionUnavailable(symbol, tf, past, times)
         step = 10.0 ** -decimals
         bid = ask = stamp = revision = None
     check(len(times) >= 18 and all(b > a for a, b in zip(times, times[1:])), "Histórico insuficiente ou fora de ordem.")

@@ -1,3 +1,4 @@
+import { connectionPath, params as routeParams } from "../destination.js";
 import { ultraReplay } from "./ultra_replay.js";
 import { harmonicReplay } from "./harmonic.js";
 import { marketDesk } from "./market_desk.js";
@@ -18,6 +19,8 @@ const TF_KEYS = { D: "D1", W: "W1", M: "MN1", MN: "MN1" };
 const CHART_TYPES = [["velas", "Velas"], ["barras", "Barras"], ["linha", "Linha"]];
 
 export function render(main, { store }) {
+  const incoming = routeParams();
+  const exactBase = incoming.get("source") === "base";
   const chartBox = h("div", { class: "chart-box", role: "region", "aria-label": "Gráfico de preço e indicadores" });
   const meta = h("p", { class: "chart-meta", role: "status" });
   const symbol = h("select", { "aria-label": "Ativo" });
@@ -166,8 +169,14 @@ export function render(main, { store }) {
   }
 
   function showMessage(text) {
-    chartMsg.textContent = text;
     chartMsg.hidden = !text;
+    clear(chartMsg);
+    if (!text) return;
+    const review = h("a", { href: "#/dados" }, "Conferir séries em Dados");
+    chartMsg.append(h("div", { class: "grid" },
+      h("p", { role: "status" }, text), review,
+      source.value !== "base" && h("a", { href: connectionPath }, "Conferir terminal"),
+      symbol.value && h("button", { onclick: () => draw() }, "Tentar carregar outra vez")));
   }
 
   function selectionStatus() {
@@ -205,6 +214,12 @@ export function render(main, { store }) {
     selectionStatus();
     localStorage.setItem("mt5p.symbol", symbol.value); localStorage.setItem("mt5p.tf", timeframe.value); localStorage.setItem("mt5p.count", count.value);
     localStorage.setItem("mt5p.indicators", JSON.stringify([...applied]));
+    if (exactBase) {
+      localStorage.setItem("mt5p.source", source.value);
+      const url = source.value === "base" ?
+        "#/operar?" + new URLSearchParams({ symbol: symbol.value, tf: timeframe.value, source: "base" }) : "#/operar";
+      history.replaceState(history.state, "", url);
+    }
     const mine = ++request;
     if (inFlight) inFlight.abort();
     inFlight = new AbortController();
@@ -261,7 +276,7 @@ export function render(main, { store }) {
       selectionStatus();
       delete chartBox.dataset.loaded;
       meta.textContent = priceMeta = "";
-      showMessage(error.message);
+      showMessage(`${symbol.value} · ${timeframe.value} · ${source.value === "base" ? "Base local" : source.value === "terminal" ? "Terminal" : "Origem automática"}. ${error.message}`);
     } finally {
       if (mine === request) inFlight = null;
     }
@@ -348,6 +363,7 @@ export function render(main, { store }) {
   const point = () => 1 / 10 ** decimals;
   function endRuler() { measuring = null; ruler.hidden = true; clear(rulerLine); }
   chartBox.addEventListener("keydown", (e) => {
+    if (e.target.closest("a, button, input, select, textarea")) return;
     if (e.ctrlKey || e.altKey || e.metaKey || e.target.closest(".operate-legend-item, .chart-primary")) return;
     if (e.key === "Escape") { typed = ""; keyHint.hidden = true; endRuler(); return; }
     if (e.key === "Enter" && typed) {
@@ -446,12 +462,22 @@ export function render(main, { store }) {
     const availableIds = new Set(plottable.map(({ id }) => id));
     for (const id of selected) if (!availableIds.has(id)) selected.delete(id);
     const names = new Set([...data.symbols.map((s) => s.name), ...data.base_series.map((s) => s.symbol)]);
+    // O inventário do gráfico pode ficar em cache por 30 s. Uma série solicitada explicitamente
+    // precisa ser consultada por inteiro, sem trocar para o primeiro período do catálogo anterior.
+    if (exactBase) {
+      const target = incoming.get("symbol");
+      if (!target?.trim() || target.length > 64 || !data.timeframes.some(tf => tf.name === incoming.get("tf"))) {
+        showMessage("Série inválida. Abra Dados e confira o ativo e o período da base local.");
+        return;
+      }
+      names.add(target);
+    }
     clear(symbol, names.size ? [...names].map((name) => h("option", { value: name }, name)) : h("option", { value: "" }, "Sem ativos na base nem no terminal"));
     clear(timeframe, data.timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
-    const savedSymbol = localStorage.getItem("mt5p.symbol");
+    const savedSymbol = exactBase ? incoming.get("symbol") : localStorage.getItem("mt5p.symbol");
     if (names.has(savedSymbol)) symbol.value = savedSymbol;
-    timeframe.value = localStorage.getItem("mt5p.tf") || "M5";
-    const savedSource = localStorage.getItem("mt5p.source");
+    timeframe.value = exactBase ? incoming.get("tf") : localStorage.getItem("mt5p.tf") || "M5";
+    const savedSource = exactBase ? "base" : localStorage.getItem("mt5p.source");
     if (["auto", "terminal", "base"].includes(savedSource)) source.value = savedSource;
     source.addEventListener("change", () => { localStorage.setItem("mt5p.source", source.value); draw(); });
     // Sem terminal, só existem as séries da base: escolhe um timeframe gravado para o ativo.
@@ -471,7 +497,7 @@ export function render(main, { store }) {
     };
     symbol.addEventListener("change", () => { fitBase(); updateIndicatorContext(); draw(); });
     timeframe.addEventListener("change", () => { updateIndicatorContext(); draw(); });
-    fitBase();
+    if (!exactBase) fitBase();
     symbol.title = `Lista vinda de: ${data.symbols_source}`;
     updateIndicatorContext();
     auto.disabled = !symbol.value || !plottable.length;

@@ -1,3 +1,4 @@
+import { connectionPath } from "../destination.js";
 // Patrimônio observado pelo adaptador oficial. O gráfico não interpola lacunas.
 import { api, clear, confirmDialog, cssVar, fmt, h, table } from "../core.js";
 import { chartOptions, resultChartFrame, themeChart } from "../chart_frame.js";
@@ -7,17 +8,19 @@ const stamp = ms => new Date(ms).toISOString().replace("T", " ").slice(0, 23);
 const identity = s => s ? JSON.stringify([s.login, s.server, s.currency, s.instance]) : "";
 const description = s => `Instância ${s.instance} · conta ${s.login} · ${s.server} · ${s.currency}`;
 
-function equityPlot(root, items) {
+export function equityPlot(root, items) {
   const L = window.LightweightCharts;
   if (!L || items.length < 2) return null;
   const groups = [];
+  let previous = null;
   for (const row of items.slice(-120)) {
-    if (!groups.length || row.gap_before) groups.push([]);
+    if (!groups.length || row.gap_before || previous !== row.instance || groups.at(-1).at(-1).time + 1 !== row.slot) groups.push([]);
+    previous = row.instance;
     groups.at(-1).push({ time: row.slot, value: row.equity });
   }
   const box = h("div", { class: "chart-box small", role: "region", "aria-label": "Patrimônio observado em UTC" });
   const frame = resultChartFrame(box, [h("span", { class: "hint" },
-    `Até 120 amostras recentes · ${groups.length} trecho(s) · cada ponto representa um segundo observado em UTC. Intervalos sem dados não têm linha.`)]);
+    `Até 120 amostras · ${groups.length} trecho(s) · cada ponto representa um segundo observado em UTC. Intervalos sem dados não têm linha.`)]);
   root.append(frame.element);
   const chart = L.createChart(box, { autoSize: true, ...chartOptions(),
     timeScale: { ...chartOptions().timeScale, timeVisible: true, secondsVisible: true } });
@@ -52,6 +55,61 @@ export function equityTab(root, { store }) {
   let disposed = false, revision = 0, current = null, online = null;
   let writing = false, disposePlot = null;
   const body = h("div");
+  const archive = h("details", { class: "section", hidden: true },
+    h("summary", {}, "Investigar as últimas 24 horas da instância principal"));
+  const hour = h("select", { "aria-label": "Hora da janela", onchange: () => openHour(false) },
+    Array.from({ length: 24 }, (_, i) => h("option", { value: i }, i ? `De ${i+1} a ${i} h atrás` : "Última hora")));
+  const timeline = h("div");
+  const rangeNote = h("div", { class: "hint", role: "status" });
+  const slot = h("select", { "aria-label": "Trecho da curva", hidden: true });
+  let anchor = null, lookup = 0, account = "", closeChart = null;
+  archive.append(h("div", { class: "toolbar section" }, hour, slot,
+    h("button", { onclick: () => openHour(true) }, "Atualizar janela")), rangeNote, timeline);
+  archive.ontoggle = () => archive.open ? openHour(true) : clearArchive();
+  function clearArchive() {
+    lookup++; anchor = null;
+    closeChart?.(); closeChart = null;
+    slot.hidden = true;
+    clear(timeline); clear(rangeNote);
+    slot.onchange = null;
+  }
+  async function openHour(fresh) {
+    if (!current || !online || disposed || !archive.open) return;
+    const key = identity(current.scope), mine = ++lookup;
+    closeChart?.(); closeChart = null;
+    slot.hidden = true;
+    clear(timeline); clear(rangeNote, "Conferindo as amostras da instância…");
+    const q = new URLSearchParams({ hour: hour.value });
+    if (!fresh && anchor != null) q.set("asof", anchor);
+    try {
+      const d = await api("/api/equity?" + q);
+      if (disposed || lookup !== mine || key !== accountKey()) return;
+      if (!d.available || key !== identity(d.scope)) throw new Error(d.reason || "Identidade mudou.");
+      anchor = d.asof;
+      clear(rangeNote, `${description(d.scope)} · ${stamp(d.start * 1000)} a ${stamp(d.end * 1000)} UTC`,
+        h("p", {}, `${fmt.int(d.items.length)} amostras · ${fmt.int(d.missing_seconds)} segundos sem observação, inclusive nas bordas. A janela fica fixa até atualizar.`));
+      if (!d.items.length) {
+        clear(timeline, "Sem amostras nesta hora. Confira outro intervalo ou o estado da coleta.");
+        return;
+      }
+      const parts = [];
+      for (let i = 0; i < d.items.length; i += 120) parts.push(d.items.slice(i, i + 120));
+      clear(slot, parts.map((rows, i) => h("option", { value: i, selected: i === parts.length - 1 },
+        stamp(rows[0].received_ms).slice(11, 19) + " – " + stamp(rows.at(-1).received_ms).slice(11, 19) + " UTC")));
+      slot.hidden = parts.length < 2;
+      slot.onchange = () => {
+        closeChart?.();
+        const rows = parts[Number(slot.value)];
+        clear(timeline, table([{ label: "Observado em UTC", value: r => stamp(r.received_ms) },
+          { label: "Patrimônio", num: true, value: r => fmt.money(r.equity, d.scope.currency) },
+          { label: "Segundos sem leitura antes", num: true, value: r => fmt.int(r.gap_before) }], rows, { maxHeight: "12rem" }));
+        closeChart = equityPlot(timeline, rows);
+      };
+      slot.onchange();
+    } catch (e) {
+      if (!disposed && lookup === mine) clear(rangeNote, e.message, " Confira a conta e use Atualizar janela.");
+    }
+  }
   const status = h("p", { role: "status", class: "hint" });
   const refresh = h("button", { onclick: () => load() }, "Reler patrimônio");
   const save = h("button", { class: "primary", disabled: true, onclick: async () => {
@@ -123,12 +181,20 @@ export function equityTab(root, { store }) {
     }
   }
 
-  clear(root, h("div", { class: "toolbar" }, save, refresh,
+  const guide = h("div", { class: "notice info" },
+    h("strong", {}, "Patrimônio da instância principal"),
+    h("p", {}, "A aba Conta consulta os negócios gravados. Para medir o patrimônio dessa conta, conecte o mesmo login e servidor e confirme a moeda no terminal. Só Gravar amostra ou Iniciar coleta registram novas leituras."),
+    h("div", { class: "toolbar" }, h("a", { href: connectionPath }, "Conferir conexão e instância"),
+      h("a", { href: "#/performance?aba=conta" }, "Consultar negócios gravados")));
+  clear(root, guide, h("div", { class: "toolbar" }, save, refresh,
       h("label", {}, "Intervalo (s) ", seconds), control), status, progress, notice,
-    h("p", { class: "hint" }, "Uma amostra por conta, servidor e segundo de recepção. Hora do servidor indisponível em account_info. A leitura da aba não grava dados."),
-    body);
+    h("p", { class: "hint" }, "Horário de recepção em UTC. O terminal não informa a hora do servidor para esta leitura. Os segundos sem amostra incluem o intervalo escolhido para a coleta."),
+    archive, body);
 
-  function reset() {
+  function reset(preserve = false) {
+    if (!preserve) {
+      clearArchive(); archive.open = false; archive.hidden = true; account = "";
+    }
     current = null;
     controls();
     disposePlot?.();
@@ -137,13 +203,16 @@ export function equityTab(root, { store }) {
   }
 
   function display(data) {
-    reset();
+    const key = identity(data.scope);
+    reset(data.available && !!key && key === accountKey() && key === account);
     if (!data.available) { clear(status, data.reason || "Conta indisponível."); return; }
     if (identity(data.scope) !== accountKey()) {
       clear(status, "Aguardando a confirmação da conta na barra superior.");
       return;
     }
     current = data;
+    account = key;
+    archive.hidden = false;
     controls();
     clear(status, description(data.scope), data.inserted == null ? "" :
       data.inserted ? " · Amostra gravada." : " · Amostra já registrada.");
@@ -152,6 +221,10 @@ export function equityTab(root, { store }) {
     const chart = h("div");
     const amount = (label, key) => ({ label, num: true, value: p => fmt.num(p[key]) });
     clear(body, h("h3", {}, "Patrimônio observado"),
+      h("p", { class: "hint" }, "Amostras gravadas da conta. A curva separa mudanças de instância e segundos sem leitura."),
+      h("p", { class: data.age_ms < 0 || data.age_ms > 1000 * (collector?.interval || 1) ? "warn" : "hint" },
+        data.age_ms < 0 ? "O registro está no futuro. Confira o relógio local." :
+        `Na consulta, a última amostra tinha ${fmt.num(data.age_ms / 1000, 1)} s.${data.age_ms > 1000 * (collector?.interval || 1) ? " Leitura anterior ao intervalo selecionado." : ""}`),
       h("p", {}, `Último registro ${stamp(latest.received_ms)} UTC · patrimônio ${fmt.num(latest.equity)} · saldo ${fmt.num(latest.balance)} · ${data.scope.currency}`),
       h("p", { class: data.missing_seconds ? "notice" : "hint" },
         `${items.length} amostra(s) · ${data.missing_seconds} segundo(s) sem amostra entre os registros exibidos.` +
@@ -232,5 +305,5 @@ export function equityTab(root, { store }) {
       load();
     } else if (latest?.received_ms !== current?.latest?.received_ms) load();
   });
-  return () => { disposed = true; offStore(); off(); offStatus(); disposePlot?.(); };
+  return () => { disposed = true; offStore(); off(); offStatus(); clearArchive(); disposePlot?.(); };
 }

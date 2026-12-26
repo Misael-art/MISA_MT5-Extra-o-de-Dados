@@ -1,3 +1,4 @@
+import { connectionPath, selectTab, tabChoice } from "../destination.js";
 import { detachableCurve } from "../reading_layout.js";
 import { dailyExplorer, eventCursor, resultFormat } from "../observations.js";
 import { equityTab } from "./equity.js";
@@ -286,28 +287,50 @@ export function render(main, ctx) {
   const tabs = h("div", { class: "tabs", role: "tablist" });
   const panel = h("div");
   let cleanup = null;
-  const show = (id) => {
-    sessionStorage.setItem("mt5p.performanceTab", id);
+  const show = (id, focus = true) => {
     clear(tabs, TABS.map(([key, label]) => h("button", { role: "tab", "aria-selected": key === id ? "true" : "false", onclick: () => show(key) }, label)));
+    selectTab(tabs, "mt5p.performanceTab", id, focus);
     if (cleanup) cleanup();
     clear(panel);
     cleanup = ({ patrimonio: equityTab, simulacao: root => simulationPanel(root), livro: ledgerTab, ordens: orderHistoryTab }[id] || accountTab)(panel, ctx, show);
   };
   clear(main, viewHeader("Performance"), tabs, panel);
-  show(sessionStorage.getItem("mt5p.performanceTab") || "conta");
+  const choice = tabChoice(TABS, "mt5p.performanceTab");
+  show(choice.id, choice.explicit);
   return () => { if (cleanup) cleanup(); };
 }
 
 // ---------------------------------------------------------------------------------------------------- Ordens históricas
-function orderHistoryTab(root) {
-  let account = "";
+function orderHistoryTab(root, { store }, show) {
+  let account = savedContext().account;
   let seq = 0;
   let items = [];
   const body = h("div");
-  const picker = accountPicker((value) => { account = value; load(); });
-  clear(root, h("div", { class: "toolbar" }, picker, syncButton(() => load(), () => account)),
-    h("p", { class: "hint" }, "Ordens já finalizadas no MT5 (history_orders_get): executadas, canceladas, rejeitadas ou expiradas. "
-      + "Não são as ordens pendentes atuais (Visão geral e Operar), nem os negócios executados (deals, aba Conta), nem intenções do operador. Leitura apenas."),
+  const summary = h("div", { role: "status", class: "notice info" });
+  const picker = accountPicker((value) => { account = value; load(); }, account);
+  const actions = syncButton(() => load(), () => account);
+  const related = h("div", { class: "toolbar" });
+  const reload = h("button", { onclick: () => load() }, "Reler base local");
+  let resolved = false;
+  function targets() {
+    const live = store.terminal?.account;
+    const [login, server] = account ? JSON.parse(account) : [];
+    const same = !!login && String(login) === live?.login_text && server === live?.server;
+    clear(related,
+      h("a", { href: "#/visao-geral?abrir=pendentes" },
+        same ? "Ordens pendentes desta conta" : "Ordens pendentes da instância principal"),
+      resolved && h("button", { class: "link", onclick: () => {
+        const state = savedContext();
+        if (state.account !== account) sessionStorage.setItem(CONTEXT_KEY,
+          JSON.stringify({ account, origin: "", magic: [], symbol: [] }));
+        show("conta");
+      } }, "Negócios executados nesta conta"),
+      !same && h("a", { href: connectionPath }, "Conferir conexão"));
+  }
+  const off = store.on((_, keys) => { if (keys.includes("terminal")) targets(); });
+  clear(root, h("p", { class: "hint" }, "Ordens finalizadas no MT5 · executadas, canceladas, rejeitadas ou expiradas."),
+    h("div", { class: "toolbar" }, picker, reload, actions), summary, related,
+    h("p", { class: "hint" }, "Reler consulta só a base local. Sincronizar usa a conta conectada e consulta os últimos sete dias quando há recibo integral recente. A reconciliação relê até 3.650 dias para conferir ajustes antigos. Ambas consultam negócios e ordens."),
     body);
 
   async function load(cursor = "") {
@@ -315,14 +338,48 @@ function orderHistoryTab(root) {
     const params = new URLSearchParams({ limit: 250 });
     if (account) { const [login, server] = JSON.parse(account); params.set("login", login); params.set("server", server); }
     if (cursor) params.set("cursor", cursor);
-    if (!cursor) { items = []; clear(body, h("p", { class: "muted" }, "Carregando…")); }
+    if (!cursor) {
+      items = []; resolved = false; clear(body); clear(summary, "Conferindo conta e recibo…"); targets();
+      actions.inert = true;
+    }
     let data;
-    try { data = await api(`/api/facts/orders?${params}`); } catch (error) { if (mine === seq) clear(body, errorBox(error)); return; }
+    try { data = await api(`/api/facts/orders?${params}`); }
+    catch (error) {
+      if (mine === seq) {
+        clear(summary, "Falha na leitura da base. ",
+          error instanceof TypeError ? "O serviço local não respondeu." : error.message,
+          " Use Reler base local para consultar a primeira página.");
+        actions.inert = false;
+      }
+      return;
+    }
     if (mine !== seq) return;
-    if (data.error) { clear(body, h("div", { class: "notice" }, data.error)); return; }
+    actions.inert = false;
+    const a = data.account;
+    const name = a ? `Conta ${a.login_text ?? a.login} · ${a.server}` : "Conta sem confirmação";
+    if (a) {
+      account = JSON.stringify([a.login_text ?? a.login, a.server]);
+      picker.pin(account);
+      resolved = true;
+    }
+    targets();
+    if (data.error) {
+      clear(summary, h("strong", {}, name), h("p", {}, data.state === "historico_ausente" ?
+        "Sem sincronização registrada. Esta conta ainda não tem uma leitura confirmada de ordens históricas." : data.error),
+        a ? "Confira o login e o servidor antes de sincronizar. A quantidade de ordens é desconhecida." : "Confira a seleção da conta e releia a base.");
+      return;
+    }
     items = items.concat(data.items);
     const sync = data.last_sync;
     const attempt = data.last_attempt;
+    const elapsed = sync ? Date.parse(data.checked_at) - Date.parse(sync.observed_at_utc) : NaN;
+    const state = { parcial: "Sincronização incompleta", divergente: "Dados divergentes",
+      indisponivel: "Terminal sem resposta", falha: "Falha de leitura", vazio: "Janela sincronizada sem ordens",
+      ok: "Sincronizada com ordens" }[data.state] || "Cobertura sem confirmação";
+    clear(summary, h("strong", {}, name), h("p", {}, state),
+      elapsed >= 86400000 ? h("span", { class: "warn" }, "Dados antigos · o recibo tem pelo menos 24 h. Confira o período e sincronize a conta.") :
+      elapsed < 0 ? h("span", { class: "warn" }, "O recibo está no futuro. Confira os relógios da coleta e da sessão.") :
+      !["ok", "vazio"].includes(data.state) ? "Confira a conexão antes de repetir a leitura. O histórico gravado continua disponível." : null);
     const notices = {
       parcial: "Leitura parcial de ordens históricas. A cobertura anterior foi preservada.",
       indisponivel: "Leitura de ordens históricas indisponível. A cobertura anterior foi preservada.",
@@ -331,7 +388,7 @@ function orderHistoryTab(root) {
     };
     const formatInitial = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 12 });
     clear(body,
-      h("p", { class: "hint" }, `Conta ${data.account.login_text ?? data.account.login} · ${data.account.server}. Mostrando ${fmt.int(items.length)} de ${fmt.int(data.total)} gravada(s).`),
+      h("p", { class: "hint" }, `Mostrando ${fmt.int(items.length)} de ${fmt.int(data.total)} gravada(s).`),
       notices[data.state] ? h("p", { class: "notice warn", role: "status" },
         `${notices[data.state]} Tentativa de ${fmt.dateTime(attempt.observed_at_utc)} UTC.`) : null,
       data.recovered ? h("p", { class: "notice", role: "status" }, "Leitura de ordens históricas recuperada.") : null,
@@ -359,7 +416,7 @@ function orderHistoryTab(root) {
   }
 
   load();
-  return () => { seq++; };
+  return () => { seq++; off(); };
 }
 
 // ---------------------------------------------------------------------------------------------------- Conta

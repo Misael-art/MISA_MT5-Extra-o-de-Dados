@@ -1471,6 +1471,7 @@ def test_cockpit_portfolio_and_kill_switch_follow_the_cli(env, tmp_path, capsys,
     guardian = _cli_json(capsys, *config, "portfolio", "--guardian")["data"]
     assert shown["portfolio"]["source"] == guardian["source"] == "guardian"
     assert shown["portfolio"]["portfolio"] == guardian["portfolio"]
+    assert shown["portfolio"]["risk_money"] is None and shown["checked_at"]
     assert shown["kill_switch"] == {"known": True, "active": False, "message": "Trava PARAR TUDO desligada."}
     (folder / mt5_tools.KILL_FILE).write_text("parar", encoding="utf-8")
     assert client.get("/api/cockpit").json()["kill_switch"]["active"] is True
@@ -1513,6 +1514,8 @@ def test_cockpit_portfolio_and_kill_switch_follow_the_cli(env, tmp_path, capsys,
     monkeypatch.setattr(mt5_connector, "mt5", fake)
     bridge = _cli_json(capsys, *config, "portfolio")["data"]
     assert live["source"] == bridge["source"] == "bridge" and live["portfolio"] == bridge["portfolio"]
+    assert live["login_text"] == "42" and live["limit_pct"] == 1
+    assert live["risk_money"] == pytest.approx(300) and live["risk_pct"] == pytest.approx(.3)
     assert live["portfolio"]["totals"]["risk_open"] == pytest.approx(200.0)
     assert live["portfolio"]["totals"]["risk_pending"] == pytest.approx(100.0)
     assert fake.sent == []

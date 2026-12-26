@@ -1,3 +1,4 @@
+import { connectionPath } from "../destination.js";
 // Controles sobre a série de preço de Operar. Só há um destino, o diário local de SIM.
 import { api, clear, confirmDialog, errorBox, h } from "../core.js";
 
@@ -559,8 +560,25 @@ export function marketDesk(box, series, at, showBars, restore) {
         }
       } catch (error) {
         if (valid() && reading === cycle) {
-          block("Simulação suspensa. Confira a origem e releia o diário.");
-          clear(warning, errorBox(error));
+          block(`Simulação suspensa · ${context.symbol} ${context.timeframe} · ${live ? "terminal" : "base local"}`);
+          const d = error.data?.diagnostic;
+          const inspect = h("a", { href: "#/dados?" + new URLSearchParams({
+            symbol: context.symbol, tf: context.timeframe, abrir: "qualidade"
+          }) }, "Inspecionar série");
+          const stamp = sec => new Date(sec * 1000).toISOString().slice(0, 19).replace("T", " ");
+          if (d?.code === "precision" && !live && d.symbol === context.symbol && d.timeframe === context.timeframe) {
+            const label = { open: "Abertura", high: "Máxima", low: "Mínima", close: "Fechamento" }[d.field];
+            clear(warning, h("div", { class: "notice bad precision-issue" },
+              h("strong", {}, error.message),
+              h("p", {}, `${label} · ${stamp(d.at)} · ${d.observed}`),
+              "Não há precisão comum de 0 a 10 casas nos preços observados.",
+              h("p", {}, d.last_compatible == null ? "Sem barra anterior confirmada no trecho." :
+                `Última barra compatível em ${stamp(d.last_compatible)}. Horário da série.`),
+              inspect, h("p", {}, "Confira a origem, as casas decimais e o passo do contrato. Após corrigir a fonte, use Reler mercado SIM.")));
+          } else {
+            clear(warning, errorBox(error), live ? h("a", { href: connectionPath }, "Conferir conexão e fuso") : inspect,
+              h("p", { class: "hint" }, "Confira a fonte e use Reler mercado SIM antes de agir. O gráfico continua disponível."));
+          }
         }
       } finally {
         if (!automatic) setBusy(false);

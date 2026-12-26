@@ -152,3 +152,27 @@ def history(engine, scope, limit=3600):
     missing = sum(row["gap_before"] for row in rows[1:])
     return dict(scope=scope, items=rows, missing_seconds=missing, more=more,
                 source="account_info", clock="recepcao_utc", latest=rows[-1] if rows else None)
+
+
+def intraday(engine, scope, asof, hour):
+    """Fatia fixa por instância. Até 3.600 pontos reais por leitura, inclusive os segundos ausentes."""
+    if type(asof) is not int or not 86400 <= asof < 2**43 or type(hour) is not int or not 0 <= hour < 24:
+        raise ValueError("Confira a janela de patrimônio nas últimas 24 horas.")
+    end = asof - hour * 3600
+    start = end - 3599
+    rows = []
+    if inspect(engine).has_table(samples.name):
+        with _read_transaction(engine) as conn:
+            query = (select(samples).where(_account(scope), samples.c.instance == scope["instance"],
+                                           samples.c.slot.between(start, end)).order_by(samples.c.slot))
+            rows = [dict(row) for row in conn.execute(query).mappings()]
+    previous = start - 1
+    for row in rows:
+        if row.pop("currency") != scope["currency"]:
+            raise ValueError("A moeda da conta mudou. Confira a origem das amostras.")
+        row.pop("login")
+        row.pop("server")
+        row["gap_before"] = row["slot"] - previous - 1
+        previous = row["slot"]
+    return dict(scope=scope, items=rows, start=start, end=end, hour=hour, asof=asof,
+                clock="recepcao_utc", missing_seconds=3600 - len(rows), latest=rows[-1] if rows else None)

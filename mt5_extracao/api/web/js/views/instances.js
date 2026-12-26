@@ -22,7 +22,10 @@ export function instanceRegistry(container) {
   const add = h("button", { onclick: () => edit({}) }, "Cadastrar instância");
   const reload = h("button", { onclick: () => refresh(true) }, "Reler instâncias");
   const toolbar = h("div", { class: "toolbar" }, scan, add, reload);
-  clear(container, toolbar, status, rows, found, editor);
+  clear(container,
+    h("p", {}, h("strong", {}, "A principal alimenta as telas ao vivo. "),
+      "Usar instalação preenche o formulário. Salvar ou editar altera só o cadastro local. Verificar faz uma leitura pontual sem trocar a origem."),
+    toolbar, status, rows, found, editor);
 
   function verify(row) {
     const fields = row.cells;
@@ -87,8 +90,9 @@ export function instanceRegistry(container) {
             r.wine_prefix ? verify(r) : text("Verificação nativa pendente")) : text("Configuração da sessão") }], data.instances),
         unavailable ? h("p", { role: "alert", class: "notice bad" },
           "Cadastro indisponível. Só a instância principal está visível. Confira a base e use Reler instâncias.")
-          : h("p", { class: "hint" }, data.instances[0].registry));
-    } catch (e) { if (revision === mine) clear(rows, e.message); }
+          : h("details", {}, h("summary", {}, "Como a conexão é verificada"), h("p", { class: "hint" }, data.instances[0]?.registry)));
+    } catch (e) { if (revision === mine) clear(rows, h("p", { class: "notice", role: "alert" },
+      "Falha ao abrir o cadastro local. A origem da sessão foi preservada. Confira a base e use Reler instâncias. ", e.message)); }
   }
 
   async function discover() {
