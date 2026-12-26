@@ -4,9 +4,23 @@
 Base de código `29c0583b1c49`, registrada por #591 em `cf22addb4252`. Consultar o [plano](PLANO_DE_TRABALHO.md#mt5-plus-ux), o [roadmap](ROADMAP.md#mt5-plus-ux) e o painel privado da auditoria de 20/12. O código de cada incremento está no PR indicado. Conferir os checks do SHA publicado e a versão do atalho antes de testar. As provas usam dados sintéticos, sem acesso a conta real.
 
 <!-- ux-registros -->
+### UX-09 · Teclado, foco, paleta e menu compacto
+
+[PR da UX-09](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-09-teclado) sobre #599 · `tarefa/mt5-plus-ux-08-sim`. Design e interface · F2 · MP-CMD-01, §13.5. Validada em Linux.
+
+O detalhe selecionado ficava depois do catálogo sem trazer o título à área visível. A paleta só abria telas/períodos; em 880 px os 11 links do menu perdiam nomes na árvore de acessibilidade.
+
+Busca e seleção identificada no catálogo, detalhe revelado com foco no título, retorno à linha/filtro/posição. Paleta oferece 16 destinos adicionais de consulta ou preparação, com foco na subtela e sem confirmar operações. Menu compacto possui nomes programáticos, dica visível ao focar, botão expandir/recolher e indicador ativo.
+
+No caso 31, foco mudou do botão no catálogo para o título do detalhe com rolagem automática 1091 px (antes 0); Voltar restaura linha. Paleta de 18 para 34 opções. A árvore AX em 880/900/901/1280 px conserva os 11 nomes e a página não ganha rolagem horizontal. 4 testes em Brave aprovados (15,88 s): busca/setas/Enter/Esc/período e foco, 11 links na árvore AX e menu nas quatro larguras, rotas diretas, primeiro/último robô e retorno com filtro, bateria sem autorização de execução. Capturas 31/38/39 e extras. O teste CDP ativa emulação de foco para verificar o estado CSS como no navegador em primeiro plano. Painel privado `implementacao/relatorio-antes-depois.html` · casos 31, 38, 39. Revisão testada `780bc8bdf56a`.
+
+Em Robôs, buscar Tendência EMA+ATR, abrir por teclado e mouse, conferir título/foco, Voltar e abrir última linha. Ctrl+K, buscar conexão/estudos salvos/histórico/matriz; abrir destino sem iniciar ação. Em 880/900/901/1280 px, navegar pelo menu e alternar compacto/expandido. Leitor de tela físico, Windows e navegação integral por teclado em todos os diálogos não foram verificados. O menu ainda acompanha a rolagem geral em telas longas; o título do detalhe está visível e Voltar acessível. A qualificação acumulada e jornadas finais continuam necessárias.
+
+Arquivos da implementação em `mt5_extracao/api/web/css/app.css` · `mt5_extracao/api/web/js/app.js` · `mt5_extracao/api/web/js/views/backtests.js` · `mt5_extracao/api/web/js/views/laboratory.js` · `mt5_extracao/api/web/js/views/robots.js` · `tests/test_mt5_plus_palette_browser.py`.
+
 ### UX-08 · Estados, prazo confirmado, reservas e proteção de SIM
 
-[PR da UX-08](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-08-sim) sobre #598 · `tarefa/mt5-plus-ux-07-versao`. Interface e serviço SIM · F2 · SIM · MP-PLN-05, MP-RSK-01. Validada em Linux.
+[#599](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/599) sobre #598 · `tarefa/mt5-plus-ux-07-versao`. Interface e serviço SIM · F2 · SIM · MP-PLN-05, MP-RSK-01. Validada em Linux.
 
 Prazo só era reconhecido quando o usuário tentava um aceite/recusa tardia; o recibo ficava longe da boleta. Capital, resultado, risco e níveis propostos não tinham separação visual suficiente.
 

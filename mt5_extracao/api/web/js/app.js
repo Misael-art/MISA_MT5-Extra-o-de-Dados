@@ -1,4 +1,5 @@
 import { startMonitor } from "./backtest_monitor.js";
+import { reveal } from "./destination.js";
 import { openSimulationEmergency } from "./views/simulation.js";
 import { collectorLabel } from "./views/equity.js";
 // Casca do MT5 Plus: tema, barra global, navegação (§11.1–11.2), rodapé e roteamento por hash.
@@ -24,10 +25,10 @@ export const NAV = [
   { id: "dados", label: "Dados", icon: "⛁", view: data },
   { id: "laboratorio", label: "Laboratório", icon: "⚗", view: laboratory },
   { id: "backtests", label: "Backtests", icon: "↻", view: backtests },
-  { id: "robos", label: "Robôs", icon: "⚙", view: robots },
+  { id: "robos", label: "Robôs", icon: "🤖", view: robots },
   { id: "dossie", label: "Dossiê", icon: "▣", view: dossier },
   { id: "atividade", label: "Atividade", icon: "☰", view: activity },
-  { id: "configuracoes", label: "Configurações", icon: "⚑", view: settings },
+  { id: "configuracoes", label: "Configurações", icon: "⚙", view: settings },
 ];
 
 const PERIODS = [["today", "Hoje"], ["7", "Últimos 7 dias"], ["30", "Últimos 30 dias"], ["24h", "Últimas 24 horas"],
@@ -73,12 +74,43 @@ function changePeriod(value) {
   store.set({ period: value });
 }
 
+// Destinos declarativos: abrem preparação ou leitura, jamais confirmam operação.
+const DIRECT = [
+  ["Conexão e instâncias", "#/configuracoes?aba=conexao", "Configurações"],
+  ["Recursos e recuperação", "#/configuracoes?aba=recursos", "Configurações"],
+  ["Diagnóstico", "#/configuracoes?aba=diagnostico", "Configurações"],
+  ["Aparência", "#/configuracoes?aba=aparencia", "Configurações"],
+  ["Estudos salvos", "#/laboratorio?destino=estudos-salvos", "Laboratório"],
+  ["Compor estratégias", "#/laboratorio?destino=compor", "Laboratório"],
+  ["Validar e comparar", "#/laboratorio?destino=validar", "Laboratório"],
+  ["Matriz de resultados", "#/laboratorio?destino=matriz", "Laboratório"],
+  ["Relações salvas", "#/laboratorio?destino=relacoes", "Laboratório"],
+  ["Histórico de testes", "#/backtests?destino=historico-testes", "Backtests"],
+  ["Preparar backtest", "#/backtests?destino=preparar-backtest", "Backtests"],
+  ["Minha base local", "#/dados?destino=base", "Dados"],
+  ["Patrimônio da conta", "#/performance?aba=patrimonio", "Performance"],
+  ["Ordens históricas", "#/performance?aba=ordens", "Performance"],
+  ["Livro dos robôs", "#/performance?aba=livro", "Performance"],
+  ["Resultado simulado", "#/performance?aba=simulacao", "Performance"],
+];
+const destinationSelector = {
+  "laboratorio:estudos-salvos": '[aria-label="Estudos salvos"] h2',
+  "laboratorio:compor": "#lab-compose h2",
+  "laboratorio:validar": "#lab-validate h2",
+  "laboratorio:matriz": "#lab-matrix h2",
+  "laboratorio:relacoes": "#lab-relations h2",
+  "backtests:historico-testes": "#individual-history h2",
+  "backtests:preparar-backtest": "#individual-prepare h2",
+  "dados:base": '[aria-label="Minha base local"] h2',
+};
+
 function openCommands() {
   if (document.querySelector("dialog[open]")) return;
   const previous = document.activeElement;
   const entries = [
     ...NAV.map(({ id, label }) => ({ label, group: "Tela", run: () => { location.hash = "#/" + id; } })),
-    ...PERIODS.map(([value, label]) => ({ label, group: "Período", run: () => changePeriod(value) })),
+    ...DIRECT.map(([label, target, group]) => ({label, group, run:()=>{location.hash=target;}})),
+    ...(!frozenDossier() ? PERIODS.map(([value, label]) => ({ label, group: "Período", run: () => changePeriod(value) })) : []),
   ];
   const normalize = text => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
   const input = h("input", { id: "command-query", role: "combobox", autocomplete: "off",
@@ -86,7 +118,7 @@ function openCommands() {
   const list = h("div", { id: "command-results", role: "listbox", "aria-label": "Comandos" });
   const feedback = h("span", { class: "hint", role: "status" });
   const dialog = h("dialog", { class: "commands", "aria-label": "Paleta de comandos" },
-    h("div", { class: "toolbar" }, h("label", { for: input.id }, "Buscar tela ou período"),
+    h("div", { class: "toolbar" }, h("label", { for: input.id }, "Buscar tela ou período (inclui subtelas)"),
       h("button", { onclick: () => dialog.close() }, "Fechar")), input, list, feedback);
   let results, active;
   function choose(index) {
@@ -162,7 +194,18 @@ function renderTopbar() {
 // --- navegação ------------------------------------------------------------------------------------------
 function renderNav(active) {
   const nav = document.getElementById("nav");
-  clear(nav, NAV.map((item, i) => h("a", { href: `#/${item.id}`, "aria-current": item.id === active ? "page" : false },
+  const shell = nav.closest(".shell");
+  const toggle = h("button", {class:"nav-toggle", "aria-expanded":String(shell?.hasAttribute("data-nav-expanded") ?? false),
+    onclick:()=>{
+      const expanded=shell.toggleAttribute("data-nav-expanded");
+      toggle.setAttribute("aria-expanded",String(expanded));
+      toggle.setAttribute("aria-label",expanded?"Recolher menu":"Expandir menu");
+      toggle.title=toggle.getAttribute("aria-label");
+    }}, h("span", {"aria-hidden":"true"}, "☰"), h("span", {class:"label"}, "Menu"));
+  toggle.setAttribute("aria-label",shell?.hasAttribute("data-nav-expanded")?"Recolher menu":"Expandir menu");
+  toggle.title=toggle.getAttribute("aria-label");
+  clear(nav, toggle, NAV.map((item, i) => h("a", { href: `#/${item.id}`, "aria-label":item.label, title:item.label,
+    "aria-current": item.id === active ? "page" : false },
     h("span", { class: "ico", "aria-hidden": "true" }, item.icon), h("span", { class: "label" }, item.label),
     i < 9 ? h("span", { class: "key", "aria-hidden": "true" }, `Ctrl+${i + 1}`) : null)));
 }
@@ -171,6 +214,7 @@ let cleanup = null;
 function route() {
   const id = (location.hash.replace(/^#\//, "") || "visao-geral").split("?")[0];
   const item = NAV.find((n) => n.id === id) || NAV[0];
+  const destination = new URLSearchParams(location.hash.split("?")[1] || "").get("destino");
   if (typeof cleanup === "function") cleanup();
   const period = document.querySelector(".history-period select");
   if (period) period.disabled = frozenDossier();
@@ -180,7 +224,9 @@ function route() {
   document.title = `${item.label} · MT5 Plus`;
   try { cleanup = item.view.render(main, { store }) || null; }
   catch (error) { main.append(h("div", { class: "notice bad" }, `Falha ao abrir a tela: ${error.message}`)); cleanup = null; }
-  if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });
+  const target = destinationSelector[item.id + ":" + destination];
+  if (target && main.querySelector(target)) reveal(main.querySelector(target), "start");
+  else if (!main.contains(document.activeElement)) main.focus({ preventScroll: true });
 }
 
 // --- rodapé ---------------------------------------------------------------------------------------------

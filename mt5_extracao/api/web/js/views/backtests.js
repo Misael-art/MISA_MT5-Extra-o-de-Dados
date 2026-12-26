@@ -32,7 +32,7 @@ export function render(main) {
   const batchBox = h("div");
   const infoBox = h("div");
   clear(main, viewHeader("Backtests", "Backtest de uma estratégia num ativo, lote de robôs Python em várias séries e o guia das estratégias, pelos mesmos serviços da CLI. Robôs MQL5 rodam no Strategy Tester do MT5 Extração."),
-    h("section", { class: "card" }, h("h2", {}, "Backtest de estratégia"), h("p", { class: "hint" }, "O mesmo de mt5x backtest: uma estratégia num ativo e TF, com parâmetros e período opcionais."), strategyBox),
+    h("section", { class: "card", id:"individual-prepare" }, h("h2", {}, "Backtest de estratégia"), h("p", { class: "hint" }, "O mesmo de mt5x backtest: uma estratégia num ativo e TF, com parâmetros e período opcionais."), strategyBox),
     h("section", { class: "card section", id: "individual-history" }, h("h2", {}, "Resultados individuais"),
       h("p", { class: "hint" }, "Estratégias e robôs Python. Ao reabrir o Plus, o teste interrompido recomeça com a série salva. Uma pausa manual aguarda Retomar."), archive, opened),
     h("section", { class: "card section" }, h("h2", {}, "Lote de backtests (robôs × ativos × TFs)"),

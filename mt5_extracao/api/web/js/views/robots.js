@@ -1,4 +1,5 @@
 import { runIndividual } from "../individual.js";
+import { reveal } from "../destination.js";
 // Robôs (§8, §11.7): catálogo, detalhe como o painel do robô do Tk, backtest Python, reler e importar, pelos serviços de
 // mt5x robots. Iniciar, pausar, zerar e parar ficam para a F8 (executor e travas); nada aqui opera robôs ou envia ordem.
 import { deploymentMonitor } from "./simulation.js";
@@ -41,13 +42,18 @@ export function render(main, { store }) {
     if (keys.includes("terminal")) clear(platform, platformFlags(state.terminal));
   });
   const monitor = deploymentMonitor();
-  const body = h("div");
+  const body = h("div", {class:"robot-catalog"});
   const detail = h("div");
-  const importPath = h("input", { type: "text", placeholder: "caminho de um .mq5/.ex5 ou de uma pasta de robôs neste computador", "aria-label": "Caminho para importar", style: "min-width:420px" });
+  const search = h("input", {type:"search", "aria-label":"Buscar robôs", placeholder:"Nome, chave ou tipo", value:sessionStorage.getItem("mt5p.robotFilter") || ""});
+  let catalog = null, selected = null, returnView = null, catalogGeneration = 0;
+  const normal = value=>String(value ?? "").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
+  search.addEventListener("input",()=>{sessionStorage.setItem("mt5p.robotFilter",search.value);drawCatalog();});
+  const importPath = h("input", { type: "text", placeholder: "caminho de um .mq5/.ex5 ou de uma pasta de robôs neste computador", "aria-label": "Caminho para importar", style: "width:min(100%, 420px);min-width:0" });
   const status = h("p", { class: "hint muted", role: "status" });
   clear(main, viewHeader("Robôs", "Catálogo dos robôs do projeto, o detalhe de cada um e o backtest das estratégias Python com a sua base. Nada nesta tela inicia, pausa ou para robôs."),
     h("div", { class: "toolbar" }, h("button", { onclick: () => load(true) }, "Reler o catálogo"), importPath, h("button", { onclick: () => importNow() }, "Importar")), status,
-    launchPolicy(), platform, monitor.element, h("div", { class: "section" }, body), detail,
+    launchPolicy(), platform, monitor.element, h("div", { class: "section" },
+      h("div", {class:"toolbar"}, h("label", {}, "Buscar no catálogo ", search)), body), detail,
     h("div", { class: "grid two section" },
       soonCard("Robôs em operação no terminal", "Cartões por implantação com estado, sinal de vida, posição, resultado do dia e só as ações válidas para o estado (MP-ROB-13).", "F8"),
       soonCard("Strategy Tester, bateria completa, presets e PLAY DEMO", "Backtest, replay e bateria completa (--deep) no Tester, criar preset e PLAY com as mesmas travas do MT5 Extração (MP-PAR-05). A bateria de segurança sobre o backtest gravado já está no detalhe do robô.", "F8/F9")));
@@ -64,19 +70,41 @@ export function render(main, { store }) {
     } catch (error) { status.textContent = `Importação recusada: ${error.message}`; }
   }
 
+  function drawCatalog() {
+    if (!catalog) return;
+    const q=normal(search.value.trim());
+    const matching=catalog.items.filter(r=>!q || normal([r.name,r.key,r.kind,r.stage].join(" ")).includes(q));
+    clear(body, h("p", { class: "muted" }, `${matching.length} de ${catalog.items.length} robô(s). ${catalog.live}`), table([
+      { label: "Robô", value: (r) => h("button", { class: "link", dataset:{robotKey:r.key},
+        "aria-pressed":String(selected===r.key), onclick: () => open(r.key,"",true) }, r.name) },
+      { label: "Chave", value: (r) => r.key }, { label: "Tipo", value: (r) => r.kind },
+      { label: "Etapa", value: (r) => r.stage }, { label: "Versão", value: (r) => r.version || "—" },
+      { label: "Timeframes", value: (r) => r.timeframes.join(", ") || "—" }, { label: "Mercados", value: (r) => r.markets || "—" },
+      { label: "Risco", value: (r) => r.risk }, { label: "Presets", num: true, value: (r) => fmt.int(r.presets) },
+      { label: "Backtests", num: true, value: (r) => fmt.int(r.runs) }, { label: "Baterias", num: true, value: (r) => fmt.int(r.checks) },
+      { label: "Avisos", wrap: true, value: (r) => r.notes.join(" · ") || "—" },
+    ], matching, { maxHeight: "520px", empty:"Nenhum robô corresponde à busca." }));
+  }
   function load(fresh) {
-    clear(body, h("p", { class: "muted" }, "Carregando catálogo…"));
-    api(`/api/robots${fresh ? "?fresh=true" : ""}`).then((data) => {
-      if (!data.available) { clear(body, h("div", { class: "notice" }, `Catálogo indisponível: ${data.message}`)); return; }
-      clear(body, h("p", { class: "muted" }, `${data.items.length} robô(s). ${data.live}`), table([
-        { label: "Robô", value: (r) => h("button", { class: "link", onclick: () => open(r.key) }, r.name) }, { label: "Chave", value: (r) => r.key }, { label: "Tipo", value: (r) => r.kind },
-        { label: "Etapa", value: (r) => r.stage }, { label: "Versão", value: (r) => r.version || "—" },
-        { label: "Timeframes", value: (r) => r.timeframes.join(", ") || "—" }, { label: "Mercados", value: (r) => r.markets || "—" },
-        { label: "Risco", value: (r) => r.risk }, { label: "Presets", num: true, value: (r) => fmt.int(r.presets) },
-        { label: "Backtests", num: true, value: (r) => fmt.int(r.runs) }, { label: "Baterias", num: true, value: (r) => fmt.int(r.checks) },
-        { label: "Avisos", wrap: true, value: (r) => r.notes.join(" · ") || "—" },
-      ], data.items, { maxHeight: "520px" }));
-    }).catch((e) => clear(body, errorBox(e)));
+    const mine=++catalogGeneration;
+    clear(body, h("p", {class:"muted"}, "Carregando catálogo…"));
+    api(`/api/robots${fresh ? "?fresh=true" : ""}`).then(data=>{
+      if (mine!==catalogGeneration || !body.isConnected) return;
+      if (!data.available) { catalog=null; clear(body,h("div",{class:"notice"},`Catálogo indisponível: ${data.message}`));return; }
+      catalog=data;drawCatalog();
+    }).catch(e=>{if(mine===catalogGeneration)clear(body,errorBox(e));});
+  }
+  function returnCatalog() {
+    ++openRequest;
+    liveView?.dispose();liveView=null;equityView?.dispose();equityView=null;
+    clear(detail);
+    const view=returnView;
+    if (!view) {search.focus();return;}
+    const wrap=body.querySelector(".table-wrap");
+    if (wrap) {wrap.scrollTop=view.tableTop;wrap.scrollLeft=view.tableLeft;}
+    main.scrollTop=view.mainTop;window.scrollTo(0,view.windowTop);
+    const button=[...body.querySelectorAll("[data-robot-key]")].find(b=>b.dataset.robotKey===selected);
+    if (button) button.focus({preventScroll:true});else search.focus({preventScroll:true});
   }
 
   function runView(run, box) {
@@ -103,7 +131,13 @@ export function render(main, { store }) {
     } catch (error) { clear(box, errorBox(error)); }
   }
 
-  async function open(key, preset = "") {
+  async function open(key, preset = "", fromCatalog = false) {
+    if (fromCatalog) {
+      const wrap=body.querySelector(".table-wrap");
+      returnView={tableTop:wrap?.scrollTop ?? 0,tableLeft:wrap?.scrollLeft ?? 0,mainTop:main.scrollTop,windowTop:window.scrollY};
+      selected=key;
+      for (const button of body.querySelectorAll("[data-robot-key]")) button.setAttribute("aria-pressed",String(button.dataset.robotKey===key));
+    }
     const mine = ++openRequest;
     liveView?.dispose(); liveView = null;
     equityView?.dispose(); equityView = null;
@@ -116,8 +150,9 @@ export function render(main, { store }) {
       const runBox = h("div");
       if (r.key === "python:super_atr_cross") liveView = superAtrSignals(inventory);
       const facts = [r.kind_label, r.version ? `versão ${r.version}` : "", r.regime, r.timeframes.join(", "), r.markets, `estágio: ${r.stage}`].filter(Boolean).join(" · ");
+      const heading=h("h2",{class:"robot-detail-title",tabindex:"-1"},r.name,h("span",{class:"right"},r.key));
       clear(detail, h("section", { class: "card section", "aria-label": "Detalhe do robô" },
-        h("h2", {}, r.name, h("span", { class: "right" }, r.key)), h("p", { class: "hint" }, facts),
+        heading,h("div",{class:"toolbar"},h("button",{onclick:returnCatalog},"Voltar ao catálogo")),h("p",{class:"hint"},facts),
         h("p", {}, r.description || "Sem descrição."), r.notes.length ? h("ul", { class: "notice" }, r.notes.map((n) => h("li", {}, `⚠ ${n}`))) : null,
         h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Valores", source), h("strong", {}, `Risco: ${r.risk.level}`)),
         h("p", { class: "hint muted" }, `${r.risk.summary} A classe vem dos parâmetros; não é garantia.`),
@@ -141,7 +176,14 @@ export function render(main, { store }) {
           { label: "Resultado", num: true, value: (x) => pct(x.metrics.return_pct) }, { label: "", value: (x) => h("button", { class: "link", onclick: () => runView(x, runBox) }, "Ver") }], r.runs)) : null,
         null));
       runView(r.runs[0] || null, runBox);
-    } catch (error) { if (mine === openRequest) clear(detail, errorBox(error)); }
+      if (fromCatalog) reveal(heading,"start");
+      else source.focus({preventScroll:true});
+    } catch (error) {
+      if (mine===openRequest) {
+        const message=h("section",{class:"card",tabindex:"-1"},errorBox(error),h("button",{onclick:returnCatalog},"Voltar ao catálogo"));
+        clear(detail,message);reveal(message,"start");
+      }
+    }
   }
 
   // Bateria de segurança (mt5x robots battery, sem --deep): itens estáticos e estatísticos sobre o backtest gravado.
@@ -244,5 +286,5 @@ export function render(main, { store }) {
   }
 
   api("/api/data/inventory").then((inv) => { inventory = inv.items || []; }).catch(() => {}).finally(() => load(false));
-  return () => { monitor.dispose(); offPlatform(); openRequest++; equityView?.dispose(); liveView?.dispose(); };
+  return () => { monitor.dispose(); offPlatform(); openRequest++; catalogGeneration++; equityView?.dispose(); liveView?.dispose(); };
 }

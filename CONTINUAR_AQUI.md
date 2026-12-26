@@ -9,7 +9,7 @@ o [prompt de implementação e validação](docs/repasse/PROMPT_MT5_PLUS_UX.md)
 e o [quadro de acompanhamento](docs/PLANO_DE_TRABALHO.md#mt5-plus-ux). A referência da auditoria é a prévia do PR #590,
 `29c0583b1c49`. A execução parte de `cf22addb4252` (#591), com o mesmo código da prévia. Consultar a situação dos 54 casos no painel privado e a trilha de cada incremento no [repasse](docs/continuidade.md#experiencia-plus). Preservar a base histórica e as pendências por ambiente.
 
-**Última frente UX** · UX-08 · [PR da UX-08](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-08-sim) · `f7cec4d70a19`. Revisão 1: reserva 12, limite disponível 48, exposição 0; revisão 2: 12 liberadas pelo serviço, reserva 0, disponível 60 e nenhum negócio. Após nova intenção e execução, proteção só é vigente quando o recibo confirma stop 95 e alvo 105, cobertura 1 de 1. Revisão 7: líquido +3, patrimônio/saldo 10.003, a conta histórica conserva +53. Seguir para UX-09.
+**Última frente UX** · UX-09 · [PR da UX-09](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pulls?q=is%3Apr+head%3Atarefa%2Fmt5-plus-ux-09-teclado) · `780bc8bdf56a`. No caso 31, foco mudou do botão no catálogo para o título do detalhe com rolagem automática 1091 px (antes 0); Voltar restaura linha. Paleta de 18 para 34 opções. A árvore AX em 880/900/901/1280 px conserva os 11 nomes e a página não ganha rolagem horizontal. Seguir para UX-10.
 
 ### Trabalhos em revisão
 
