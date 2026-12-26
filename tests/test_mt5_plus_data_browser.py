@@ -275,3 +275,35 @@ def test_hidden_series_are_named_and_changing_selection_revokes_confirmation(chr
     assert page.js("""document.querySelector('[aria-label="Símbolo para extração"]').value""") == "GBPUSD"
     assert page.js("""document.querySelector('[aria-label="Timeframe para extração"]').value""") == "M5"
     assert not page.errors
+
+
+def test_dossier_edit_keeps_previous_document_identified_and_opens_correct_snapshot(chrome_plus):
+    page, ctx = chrome_plus
+    assert ctx.db.save_ohlcv_data("EURUSD", "5 minutos", _bars(135, "5min"))
+    page.js("location.hash='#/dossie?symbol=EURUSD&tf=M5'")
+    page.text("135 barras")
+    page.click("Gerar dossiê")
+    page.text("fotografia gerada")
+    first = page.js("""document.querySelector('a[download]').getAttribute('href')""")
+    assert first.startswith('/api/dossier/')
+    page.js("""(() => { const m=document.querySelector('[aria-label="Modo do dossiê"]');m.value='robot';m.dispatchEvent(new Event('change')); })()""")
+    page.text("Configuração alterada")
+    page.text("Abrir fotografia anterior")
+    assert page.js("""document.querySelector('a[download]').getAttribute('href')""") == first
+    assert page.js("""document.querySelector('[aria-label="Início da janela"]').getClientRects().length === 0""")
+    page.click("Gerar dossiê")
+    wait_for('nova fotografia de robô', lambda: page.js("""(() => {const a=document.querySelector('a[download]');return a && a.textContent==='Baixar HTML' && a.getAttribute('href')!==%s;})()""" % json.dumps(first)))
+    second = page.js("""document.querySelector('a[download]').getAttribute('href')""")
+    assert second.startswith('/api/dossier/') and second != first
+    pair = page.call('Runtime.evaluate', expression="""(async()=>{
+      const texts=await Promise.all([%s,%s].map(url=>fetch(url).then(x=>x.text())));
+      return texts.map(t=>{const doc=new DOMParser().parseFromString(t,'text/html');const obj=JSON.parse(doc.getElementById('dashboard-data').textContent);return [JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(obj.content),c=>c.charCodeAt(0)))).subject.mode,obj.integrity.digest];});})()""" % (json.dumps(first),json.dumps(second)), awaitPromise=True,returnByValue=True)
+    assert pair['result']['value'] == [['asset',first.split('/')[-1].split('.')[0]], ['robot',second.split('/')[-1].split('.')[0]]]
+    route = page.js("location.hash")
+    assert "mode=robot" in route and "robot=" in route
+    selected = page.js("document.querySelector('[aria-label=Robô]').value")
+    page.call("Page.reload", ignoreCache=True)
+    page.text("Gerar dossiê")
+    wait_for('formulário do robô reaberto', lambda: page.js("""(() => {const m=document.querySelector('[aria-label="Modo do dossiê"]');return m && m.value==='robot' && document.querySelector('[aria-label="Robô"]').value===%s;})()""" % json.dumps(selected)))
+    assert page.js("location.hash") == route
+    assert not page.errors

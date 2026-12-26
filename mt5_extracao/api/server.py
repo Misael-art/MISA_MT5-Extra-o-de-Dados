@@ -1939,6 +1939,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def dossier_options():
         return _preset_call(dossier_mod.options)
 
+    @app.get("/api/dossier/runs")
+    def dossier_runs(robot: str = Query(..., min_length=1, max_length=256),
+                     as_of: str = Query(..., min_length=1, max_length=50)):
+        return _with_db(dossier_mod.robot_runs, robot, as_of)
+
     @app.post("/api/dossier")
     async def dossier_generate(request: Request):
         body = await _body(request)

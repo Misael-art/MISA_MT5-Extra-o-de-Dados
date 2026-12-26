@@ -132,6 +132,8 @@ function openCommands() {
   filter();
 }
 
+function frozenDossier() { return location.hash.startsWith("#/dossie?") && new URLSearchParams(location.hash.split("?")[1]).has("sim_seq"); }
+
 function renderTopbar() {
   const bar = document.getElementById("topbar");
   const t = store.terminal;
@@ -141,7 +143,7 @@ function renderTopbar() {
   const stateText = { conectado: "conectado", terminal_desconectado: "terminal indisponível", backend_ausente: "terminal indisponível", carregando: "verificando…" }[state] || state;
   const mode = account && account.trade_mode;
   const modeBadge = mode ? h("span", { class: `badge ${mode === "REAL" ? "real" : "demo"}` }, mode) : null;
-  const period = h("select", { "aria-label": "Período global", onchange: e => changePeriod(e.target.value) },
+  const period = h("select", { "aria-label": "Período global", disabled: frozenDossier(), onchange: e => changePeriod(e.target.value) },
     PERIODS.map(([value, label]) => h("option", { value, selected: value === store.period }, label)));
   clear(bar,
     h("span", { class: "brand" }, "MT5 Plus", h("small", {}, "prévia · sem negociação")),
@@ -166,13 +168,12 @@ function renderNav(active) {
 }
 
 let cleanup = null;
-let current = null;
 function route() {
   const id = (location.hash.replace(/^#\//, "") || "visao-geral").split("?")[0];
   const item = NAV.find((n) => n.id === id) || NAV[0];
-  if (current === item.id && cleanup && !location.hash.includes("?")) return;
   if (typeof cleanup === "function") cleanup();
-  current = item.id;
+  const period = document.querySelector(".history-period select");
+  if (period) period.disabled = frozenDossier();
   renderNav(item.id);
   const main = document.getElementById("main");
   clear(main);

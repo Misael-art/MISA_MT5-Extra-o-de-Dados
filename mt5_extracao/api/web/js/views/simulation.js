@@ -4,7 +4,7 @@ import { planChart } from "./plan_chart.js";
 import { simulationPrice } from "./simulation_price.js";
 import { equityChart } from "../result_charts.js";
 import * as ws from "../ws.js";
-import { api, clear, confirmDialog, errorBox, fmt, h, metric, table } from "../core.js";
+import { api, card, clear, confirmDialog, errorBox, fmt, h, metric, table } from "../core.js";
 
 const endpoint = "/api/simulation";
 const pendingKey = "mt5p.sim.pending.v1";
@@ -1341,7 +1341,9 @@ export function simulationDossier(root, query) {
   const body = h("div", {}, "Conferindo a revisão…");
   const back = h("a", { href: "#/performance", onclick: () => sessionStorage.setItem("mt5p.performanceTab", "simulacao") },
     "Voltar à simulação atual em Performance");
-  clear(root, h("h1", {}, "Dossiê da simulação"), back, body);
+  clear(root, h("h1", {}, "Dossiê da simulação"), h("div", { class: "toolbar" }, back,
+    h("a", { href: "#/dossie" }, "Novo dossiê")),
+    h("p", { class: "hint" }, "Revisão congelada do diário local. O período global de Histórico não altera esta fotografia."), body);
   let disposed = false;
   let chart;
   const params = new URLSearchParams({ seq, digest });
@@ -1350,10 +1352,15 @@ export function simulationDossier(root, query) {
     if (disposed) return;
     chart = simulationCharts(data, "Patrimônio no corte simulado");
     clear(body, h("p", {}, `Revisão congelada ${data.seq} · ${timestamp(data.events.at(-1).time_msc)} UTC · SIM · conta 11 · QA · ${data.scope !== walletScope(1) ? "carteiras 1 e 2" : "carteira 1"}`),
-      h("p", { class: "hint", style: "overflow-wrap:anywhere" }, `Cenário sintético · SHA-256 ${data.digest}`),
+      h("div", { class: "grid two" }, card("Resultado líquido no corte", h("strong", {class: fmt.signClass(data.performance?.summary?.net)}, fmt.signed(data.performance?.summary?.net))),
+        card("Patrimônio no corte", h("strong", {}, fmt.num(data.equity)), h("p", {class:"hint"}, "Saldo confirmado " + fmt.num(data.balance)))),
       !data.reconciled && h("p", { class: "notice" }, "Execução incerta nesta revisão. Somente os negócios confirmados estão no saldo."),
       h("p", {}, `Reserva ${fmt.num(data.reserved)} · exposição ${fmt.num(data.exposure)} · entradas ${data.halted ? "bloqueadas" : "sujeitas à conferência do risco"}`),
-      dossierDownload(data, params), report(data, chart, true));
+      h("details", { open: true, class: "card" }, h("summary", {}, "Comprovação técnica da revisão"),
+        h("p", { class: "hint" }, `Cenário sintético · ${data.events.length} eventos · diário local UTC`),
+        h("label", {class:"toolbar"}, "SHA-256", h("input", {type:"text", value:data.digest, readonly:true, "aria-label":"SHA-256 da revisão", style:"width:min(100%, 640px)", onfocus:e=>e.target.select()})),
+        h("p", {class:"hint"}, "Selecione o identificador para copiar (Ctrl+C)."), dossierDownload(data, params)),
+      report(data, chart, true));
     chart?.draw();
   }).catch(error => { if (!disposed) clear(body, errorBox(error)); });
   return () => { disposed = true; chart?.dispose(); };

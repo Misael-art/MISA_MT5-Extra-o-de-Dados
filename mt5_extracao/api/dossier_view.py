@@ -22,9 +22,34 @@ def options(config, db) -> dict:
     from mt5_extracao import timeframes
     from mt5_extracao.robots import catalog
     names = {tf.label: tf.name for tf in timeframes.Timeframe}
-    series = [{"symbol": s["symbol"], "timeframe": names.get(s["timeframe"], s["timeframe"])} for s in db.data_inventory()]
+    inventory = db.data_inventory()
+    series = [{"symbol": s["symbol"], "timeframe": names.get(s["timeframe"], s["timeframe"])} for s in inventory]
+    coverage = [{**series[i], "rows": int(s["rows"] or 0), "start": s.get("start"), "end": s.get("end")}
+                for i, s in enumerate(inventory)]
     robots = [{"key": r.key, "name": r.name, "kind": r.kind} for r in catalog.load_catalog(config, db)]
-    return {"series": series, "robots": robots}
+    return {"series": series, "robots": robots, "coverage": coverage, "time_basis": getattr(db, "time_basis", "broker")}
+
+
+def robot_runs(db, robot_key, as_of):
+    """Somente escolhas já persistidas e elegíveis pela mesma regra do gerador."""
+    from .studies import StudyError
+    from mt5_extracao.dashboard.generator import _stamp, MAX_ROBOT_RUNS
+    from mt5_extracao.dashboard.sections import _within_cut
+    from mt5_extracao.robots import store
+    try:
+        cut = _stamp(as_of, "as_of")
+        eligible, offset = [], 0
+        while True:
+            page = store.run_index(db, limit=100, offset=offset, robot_key=robot_key)
+            eligible.extend(r for r in page if _within_cut(r.get("created_at"), cut))
+            if len(page) < 100:
+                break
+            offset += 100
+            if offset >= MAX_ROBOT_RUNS:
+                raise ValueError("ROBOT_RUNS_LIMIT: limite de execuções do dossiê.")
+        return {"runs": eligible}
+    except ValueError as error:
+        raise StudyError("recusado_pelo_dossie", str(error), 400)
 
 
 def _text(body, key):
@@ -69,10 +94,14 @@ def generate(db, body) -> dict:
 
 def summary(snapshot) -> dict:
     """O que a tela mostra antes de abrir o documento: assunto, corte, capacidades, seções e erros."""
+    facts = snapshot.get("facts", [])
+    valid = [f["observation_time"] for f in facts if f.get("display_state") == "AVAILABLE" and f.get("observation_time")]
     return {"snapshot_id": snapshot["snapshot_id"], "subject": snapshot["subject"], "as_of_utc": snapshot["as_of_utc"],
             "generated_at_utc": snapshot["generated_at_utc"], "data_cutoff_utc": snapshot.get("data_cutoff_utc"),
+            "selection": snapshot.get("selection", {}), "fact_count": len(facts),
+            "latest_valid_observation_utc": max(valid, default=None),
             "errors": snapshot.get("errors", []),
-            "capabilities": {k: {"state": v.get("state"), "reason": v.get("reason")}
+            "capabilities": {k: {"state": v.get("state"), "reason": v.get("reason"), "reason_code": v.get("reason_code")}
                              for k, v in snapshot.get("capabilities", {}).items()},
             "sections": [{"id": s.get("id"), "kind": s.get("kind"), "title": s.get("title"), "state": s.get("display_state"),
                           "visible": s.get("default_visible"), "hidden_reason": s.get("hidden_reason_short")}

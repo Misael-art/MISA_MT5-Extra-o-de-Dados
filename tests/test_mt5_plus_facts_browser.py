@@ -562,6 +562,7 @@ def test_registry_unavailable_is_not_an_empty_installation_list(chrome_plus, mon
             b.innerText === "Cadastrar instância" && b.disabled)""")
         page.capture("cadastro-indisponivel")
     page.click("Reler instâncias")
+    page.click("Como a conexão é verificada")
     page.text("Verificar conexão consulta uma ponte Wine")
     assert not page.js("document.body.innerText.includes('Cadastro indisponível')")
     page.click("Cadastrar instância")
@@ -710,7 +711,9 @@ def test_platform_identity_in_settings_follows_socket_without_clearing_form(chro
     assert not page.js("document.body.innerText.includes('QA_ANTIGA')")
     assert page.js("document.querySelector('main tbody').innerText.includes('QA_NOVA')")
     sample.update(state="terminal_desconectado", account=None, terminal=None)
-    page.text("Plataforma sem leitura confirmada")
+    page.text("Terminal indisponível.")
+    page.text("A ponte respondeu. Confira se o terminal principal está aberto")
+    assert page.js("document.querySelector('main tbody').innerText.includes('Desconectado')")
     assert not page.js("document.body.innerText.includes('QA_NOVA')")
     assert page.js("document.querySelector('main form input').value") == "Rascunho"
     assert not page.errors
