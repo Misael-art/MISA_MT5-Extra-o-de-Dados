@@ -93,6 +93,7 @@ def _preset_setup(page, ctx, tmp_path, monkeypatch):
     for symbol in ("EURUSD", "GBPUSD"):
         assert ctx.db.save_ohlcv_data(symbol, "15 minutos", _bars(120, "15min"))
     page.route("laboratorio")
+    page.click("Compor")
     page.text("Perfil nativo aprovado")
     _select_series(page, "EURUSD")
     return robot
@@ -112,7 +113,7 @@ def _delay_preset(page, route):
     page.js("""(() => {
       const original = window.fetch;
       window.fetch = async (...args) => {
-        if (String(args[0]) !== %s) return original(...args);
+        if (!String(args[0]).startsWith(%s)) return original(...args);
         window.fetch = original;
         const response = await original(...args);
         const bytes = await response.text();
@@ -131,6 +132,16 @@ def _release_preset(page):
     })()""", awaitPromise=True)
 
 
+def _create_default(page):
+    page.click("Criar Default")
+    page.click("Confirmar")
+
+
+def _open_or_create(page):
+    page.click("Abrir presets")
+    _create_default(page)
+
+
 def _package(page):
     return page.js("""document.querySelector('[aria-label="Compor"] a[download]:not([hidden])')?.getAttribute('href')""")
 
@@ -138,11 +149,12 @@ def _package(page):
 def test_preset_context_rejects_delayed_open(chrome_plus, tmp_path, monkeypatch):
     page, ctx = chrome_plus
     _preset_setup(page, ctx, tmp_path, monkeypatch)
-    _delay_preset(page, "/api/presets/open")
+    _delay_preset(page, "/api/presets/list?")
     page.click("Abrir presets")
     wait_for("primeiro preset retido", lambda: page.js("typeof window.releasePreset === 'function'"))
     _select_series(page, "GBPUSD")
     page.click("Abrir presets")
+    _create_default(page)
     page.text("preset(s) de S09 em GBPUSD M15")
     package = wait_for("pacote GBPUSD", lambda: _package(page))
     _release_preset(page)
@@ -158,7 +170,7 @@ def test_preset_change_during_check_never_saves_previous_values(chrome_plus, tmp
     from mt5_extracao.presets import manual
     page, ctx = chrome_plus
     robot = _preset_setup(page, ctx, tmp_path, monkeypatch)
-    page.click("Abrir presets")
+    _open_or_create(page)
     wait_for("pacote EURUSD", lambda: _package(page))
     page.js("""document.querySelector('[aria-label="Nome do Manual"]').value = 'Janela'""")
     page.click("Salvar como Manual")
@@ -191,7 +203,7 @@ def test_preset_change_during_check_never_saves_previous_values(chrome_plus, tmp
 def test_preset_evidence_is_tied_to_dates_and_deposit(chrome_plus, tmp_path, monkeypatch):
     page, ctx = chrome_plus
     _preset_setup(page, ctx, tmp_path, monkeypatch)
-    page.click("Abrir presets")
+    _open_or_create(page)
     wait_for("pacote inicial", lambda: _package(page))
 
     def set_field(label, value):
@@ -225,6 +237,7 @@ def test_manifest_renders_each_method_and_preserves_stage(chrome_plus):
     page, _ = chrome_plus
     data = manifest.build()["entries"]
     page.route("laboratorio")
+    page.click("Compor")
     page.text(f"{len(data)} de {len(data)} entradas")
     rendered = page.js("""[...document.querySelectorAll('button[data-method]')].map(button => {
       button.click();
@@ -264,7 +277,7 @@ def test_manual_fields_use_manifest_limits_and_preserve_original(chrome_plus, tm
     from mt5_extracao.presets import manual
     page, ctx = chrome_plus
     robot = _preset_setup(page, ctx, tmp_path, monkeypatch)
-    page.click("Abrir presets")
+    _open_or_create(page)
     wait_for("pacote EURUSD", lambda: _package(page))
     page.js("""document.querySelector('[aria-label="Nome do Manual"]').value = 'Limites'""")
     page.click("Salvar como Manual")
@@ -332,4 +345,36 @@ def test_signal_identity_clears_while_typing_and_reconnects_as_history(chrome_pl
         row => row.lastElementChild.innerText === 'Histórico')""")
     page.js("""document.querySelector('[aria-label="Sinais em tempo real"]').scrollIntoView({block:'center',behavior:'instant'})""")
     page.capture("sinais-reconexao")
+    assert not page.errors
+
+def test_lab_stages_preserve_selection_and_use_context_without_implicit_write(chrome_plus):
+    from sqlalchemy import inspect
+    page,ctx=chrome_plus
+    for symbol,tf in (("EURUSD","5 minutos"),("EURUSD","15 minutos"),("GBPUSD","5 minutos")):
+        assert ctx.db.save_ohlcv_data(symbol,tf,_bars(135,"5min" if tf=="5 minutos" else "15min"))
+    page.route("laboratorio")
+    wait_for("opções de estudo",lambda:page.js("document.querySelector('[aria-label=\"Série gravada\"]').options.length>=3"))
+    page.js("""(()=>{const e=document.querySelector('[aria-label="Série gravada"]');e.value='EURUSD|M5';e.dispatchEvent(new Event('change'));const b=document.querySelector('[aria-label="Barras da janela"]');b.value=100;b.dispatchEvent(new Event('change'))})()""")
+    page.text("EURUSD · M5 · Preparação")
+    page.click("Compor")
+    page.text("Estudo: EURUSD M5")
+    wait_for("opções de composição",lambda:page.js("document.querySelector('[aria-label=\"Ativo / TF do preset\"]').options.length>=3"))
+    page.js("""(()=>{const e=document.querySelector('[aria-label="Ativo / TF do preset"]');e.value='EURUSD|M15';e.dispatchEvent(new Event('change'))})()""")
+    page.text("Preset: EURUSD M15")
+    page.click("Usar contexto do estudo")
+    assert page.js("document.querySelector('[aria-label=\"Ativo / TF do preset\"]').value")=="EURUSD|M5"
+    assert not inspect(ctx.db.engine).has_table("_preset_revisions")
+    page.click("Validar e comparar")
+    page.text("A triagem lê o histórico próprio do serviço")
+    page.click("Usar contexto do estudo")
+    assert page.js("document.querySelector('[aria-label=\"Timeframe da triagem\"]').value")=="M5"
+    assert page.js("document.querySelector('[aria-label=\"Símbolos (separados por vírgula)\"]').value")=="EURUSD"
+    page.click("Analisar")
+    assert page.js("document.querySelector('[aria-label=\"Série gravada\"]').value")=="EURUSD|M5"
+    assert page.js("document.querySelector('[aria-label=\"Barras da janela\"]').value")=="100"
+    page.js("""(()=>{const e=document.querySelector('[aria-label="Estratégia (intenções do gerador)"]');e.value=[...e.options].filter(o=>o.value).sort((a,b)=>b.text.length-a.text.length)[0].value;e.dispatchEvent(new Event('change'))})()""")
+    assert page.js("document.querySelectorAll('.lab-strategy-fields input,.lab-strategy-fields select').length>0")
+    page.call("Emulation.setDeviceMetricsOverride",width=1280,height=800,deviceScaleFactor=1,mobile=False)
+    page.js("document.documentElement.style.setProperty('--scale','1.3')")
+    assert page.js("document.documentElement.scrollWidth===document.documentElement.clientWidth && document.querySelector('#main').scrollWidth===document.querySelector('#main').clientWidth")
     assert not page.errors

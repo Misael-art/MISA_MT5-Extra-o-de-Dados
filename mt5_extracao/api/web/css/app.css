@@ -712,3 +712,14 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 /* UX-08: ensaios de falha separados das ações usuais do diário local. */
 .sim-failure-lab { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; border: 1px dashed var(--border); padding: .4rem .6rem; min-width: 0; }
 .sim-failure-lab legend { color: var(--muted); font-size: var(--fs-small); }
+
+/* UX-10: tarefas preservadas ao trocar de região; campos de pesquisa cabem em escala ampliada. */
+.lab-context { margin:.5rem 0 var(--gap); }
+.lab-context h2 { margin-bottom:.35rem; }
+.lab-context p { margin:.35rem 0; overflow-wrap:anywhere; }
+.lab-context .toolbar { flex-wrap:wrap; }
+.lab-strategy-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap:.5rem; margin:.5rem 0; }
+.lab-strategy-fields label { min-width:0; overflow-wrap:anywhere; }
+.lab-strategy-fields input,.lab-strategy-fields select { display:block;width:100%;min-width:0; }
+#lab-panel-analisar select,#lab-panel-compor select,#lab-panel-validar select { max-width:100%; }
+#lab-panel-analisar label,#lab-panel-compor label,#lab-panel-validar label { min-width:0;overflow-wrap:anywhere; }

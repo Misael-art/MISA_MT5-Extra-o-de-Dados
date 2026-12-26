@@ -14,6 +14,7 @@ def test_campaign_keeps_comparison_and_confirmation_on_the_reviewed_plan(chrome_
     for symbol, drift in (("EURUSD", 0), ("GBPUSD", 5)):
         ctx.db.save_ohlcv_data(symbol, "15 minutos", _bars(840, "15min", drift=drift))
     page.route("laboratorio")
+    page.click("Validar e comparar")
     page.text("Preparar plano")
     panel = 'section[aria-label="Campanhas"]'
 

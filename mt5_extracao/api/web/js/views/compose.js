@@ -3,16 +3,32 @@
 // nativo, como a prévia do Tk), Salvar revisão, Salvar como Manual, Renomear e Importar Manual. Nada aqui executa o MT5,
 // aplica preset em conta ou envia ordem; Backtest e Replay nativos seguem no MT5 Extração.
 import { parameter } from "./method_fields.js";
-import { api, clear, h, table } from "../core.js";
+import { api, clear, confirmDialog, h, table } from "../core.js";
 
 const GROUPS = [["orientation", "Orientação"], ["protection", "Proteção"], ["profit_exit", "Saída de lucro"], ["partial_exit_plan", "Parciais"],
   ["conditional_policy", "Política condicional (temporal)"], ["filters", "Filtros (sessão, cooldown)"]];
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
 export function renderCompose(container, inventoryRequest, manifestRequest) {
-  const robotSel = h("select", { "aria-label": "Expert", style: "min-width:260px" }, h("option", { value: "" }, "Carregando catálogo…"));
-  const seriesSel = h("select", { "aria-label": "Ativo / TF do preset", style: "min-width:220px" }, h("option", { value: "" }, "Carregando inventário…"));
-  const openButton = h("button", { class: "primary", onclick: () => openPresets() }, "Abrir presets");
+  const robotSel = h("select", { "aria-label": "Expert", style: "max-width:100%;min-width:0" }, h("option", { value: "" }, "Carregando catálogo…"));
+  const seriesSel = h("select", { "aria-label": "Ativo / TF do preset", style: "max-width:100%;min-width:0" }, h("option", { value: "" }, "Carregando inventário…"));
+  const openButton = h("button", { class: "primary", onclick: () => openPresets(false) }, "Abrir presets");
+  const createButton=h("button",{hidden:true,onclick:async()=>{
+    const ticket=selection, key=robotSel.value, value=seriesSel.value;
+    createButton.disabled=true;
+    const ok=await confirmDialog(`Criar somente o Default local de ${key} · ${value.replace("|"," ")}? Nenhum teste, conta ou ordem será alterado.`);
+    if(!alive||ticket!==selection||robotSel.value!==key||seriesSel.value!==value)return;
+    createButton.disabled=false;
+    if(ok)openPresets(true);
+  }},"Criar Default");
+  const transfer=h("div",{class:"notice",role:"status"});
+  const useContext=h("button",{disabled:true,onclick:()=>{
+    const key=context?.symbol+"|"+context?.timeframe;
+    if(!key||![...seriesSel.options].some(o=>o.value===key))return;
+    if(seriesSel.value!==key){seriesSel.value=key;invalidate();}
+    renderContext();
+  }},"Usar contexto do estudo");
+  let context=null;
   const status = h("p", { class: "hint muted", role: "status" });
   const eligibility = h("div");
   const listBox = h("div");
@@ -28,9 +44,9 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
   const evidenceBox = h("div");
   clear(container, h("section", { class: "card", "aria-label": "Compor" },
     h("h2", {}, "Compor · presets Default e Manual", h("span", { class: "right" }, "presets.defaults/manual · mesmos serviços do MT5 Extração")),
-    h("p", { class: "hint muted" }, "Default é o padrão do código para o perfil aprovado do Expert, imutável; Manual é uma cópia nomeada com revisões. Abrir cria o Default deste contexto quando ainda não existe. Compare antes de aplicar; o pacote é o mesmo de Exportar pacote do MT5 Extração. Backtest e replay nativos seguem no MT5 Extração (exigem o terminal)."),
+    h("p", { class: "hint muted" }, "Default é o padrão do código para o perfil aprovado do Expert, imutável; Manual é uma cópia nomeada com revisões. Abrir consulta somente os presets já gravados. Se faltar o Default efetivo, Criar Default exige uma confirmação separada. Compare antes de aplicar; o pacote é o mesmo de Exportar pacote do MT5 Extração. Backtest e replay nativos seguem no MT5 Extração (exigem o terminal)."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Expert", robotSel), h("label", { class: "chip" }, "Ativo / TF", seriesSel), openButton, importButton, importInput),
-    eligibility, status, listBox, compareBox, detailBox,
+    h("div",{class:"toolbar"},transfer,useContext),eligibility, status, createButton, listBox, compareBox, detailBox,
     h("div", { class: "toolbar section" }, h("strong", {}, "Pacote do preset em detalhe:"), h("label", { class: "chip" }, "Início", start),
       h("label", { class: "chip" }, "Fim", end), h("label", { class: "chip" }, "Depósito", deposit), packageLink, evidenceButton),
     h("p", { class: "hint muted" }, "Sem datas e depósito, o pacote sai como rascunho de teste (Default mantém a janela gravada, se houver). Datas ISO e depósito positivo vão para o contexto de teste do manifesto; não alteram conta. Consultar resultados salvos lê a prova nativa já gravada desta revisão e contexto, sem executar."),
@@ -52,7 +68,7 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
     ++comparison;
     opened = compareA = compareB = null;
     items = [];
-    importButton.disabled = true;
+    importButton.disabled = true;createButton.hidden=true;createButton.disabled=false;
     clear(listBox);
     clear(compareBox);
     clearDetail();
@@ -65,25 +81,40 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
     clear(eligibility, !r ? null : h("p", { class: r.eligible ? "hint muted" : "notice" }, r.eligible
       ? `Perfil nativo aprovado · versão ${r.version} · nível ${r.profile_level} · revisão HADOUKEN ${r.hadouken_revision ? r.hadouken_revision.slice(0, 12) : "não publicada"}`
       : `Expert fora do perfil aprovado: ${r.reason}`));
+    if(!r)clear(eligibility,h("p",{class:"notice"},"Nenhum Expert MQL5 disponível. Confira a biblioteca [ROBOTS] library_dirs; estudo e triagem continuam acessíveis sem Expert."));
     openButton.disabled = !r || !r.eligible;
   }
+  function renderContext(){
+    const key=context?`${context.symbol}|${context.timeframe}`:null;
+    const available=!!key&&[...seriesSel.options].some(o=>o.value===key);
+    clear(transfer,context?`Estudo: ${context.symbol} ${context.timeframe} · ${context.state}. Preset: ${seriesSel.value.replace("|"," ")||"sem série"}. `+
+      (available?(seriesSel.value===key?"Série correspondente.":"A seleção difere; escolha Usar contexto para igualar."):"Série do estudo indisponível para este preset.")+
+      " A janela de teste e depósito do pacote são escolhas próprias, não herdadas automaticamente.":
+      "Selecione uma série em Analisar para comparar com a composição.");
+    useContext.disabled=!available||seriesSel.value===key;
+  }
 
-  async function openPresets() {
+  async function openPresets(create = false) {
     const r = robotRow();
     const [symbol, timeframe] = (seriesSel.value || "|").split("|");
     if (!r || !symbol) { status.textContent = "Escolha Expert e Ativo / TF."; return; }
     invalidate();
     const ticket = selection;
-    status.textContent = "Abrindo presets (cria o Default deste contexto se ainda não existir)…";
+    status.textContent = create?"Criando o Default confirmado…":"Consultando presets já gravados…";
     try {
-      const data = await api("/api/presets/open", { method: "POST", body: { robot: r.key, symbol, timeframe } });
+      const data = create ? await api("/api/presets/open", { method: "POST", body: { robot: r.key, symbol, timeframe } })
+        : await api("/api/presets/list?"+new URLSearchParams({robot:r.key,symbol,timeframe}));
       if (!alive || ticket !== selection) return;
       if (data.robot !== r.key || data.symbol !== symbol || data.timeframe !== timeframe)
         throw new Error("A resposta não corresponde à seleção. Confira a série e o Expert.");
       opened = data; items = data.items; compareA = compareB = null; clear(compareBox); importButton.disabled = false;
+      createButton.hidden=!data.default_missing;
       renderList();
-      status.textContent = `${items.length} preset(s) de ${r.name} em ${symbol} ${timeframe}. Selecionado no MT5 Extração: ${(items.find((i) => i.preset_id === data.selected) || items[0]).label}.`;
-      showDetail(items.find((i) => i.preset_id === data.selected) || items[0]);
+      const selected=items.find(i=>i.preset_id===data.selected)||items[0];
+      status.textContent = `${items.length} preset(s) de ${r.name} em ${symbol} ${timeframe}.`+
+        (data.default_missing?" Default ainda não criado neste contexto; nenhuma gravação efetuada.":"")+
+        (selected?` Selecionado: ${selected.label}.`:"");
+      if(selected)showDetail(selected);
     } catch (error) { if (alive && ticket === selection) status.textContent = `Presets indisponíveis: ${error.message}`; }
   }
 
@@ -313,7 +344,7 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
     packageLink.href = `/api/presets/${encodeURIComponent(shown.preset_id)}/package.zip?${new URLSearchParams(params)}`;
   }
   [start, end, deposit].forEach(el => el.addEventListener("input", updatePackageLink));
-  [robotSel, seriesSel].forEach(el => el.addEventListener("change", invalidate));
+  [robotSel, seriesSel].forEach(el => el.addEventListener("change",()=>{invalidate();renderContext();}));
   robotSel.addEventListener("change", renderEligibility);
 
   Promise.all([api("/api/presets/robots"), inventoryRequest]).then(([cat, inv]) => {
@@ -323,7 +354,9 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
       : h("option", { value: "" }, "Nenhum Expert MQL5 na biblioteca ([ROBOTS] library_dirs)"));
     const rows = (inv.items || []).filter((r) => r.timeframe_name);
     clear(seriesSel, rows.length ? rows.map((r) => h("option", { value: `${r.symbol}|${r.timeframe_name}` }, `${r.symbol} · ${r.timeframe_name}`)) : h("option", { value: "" }, "Nenhuma série gravada"));
-    renderEligibility();
+    renderEligibility();renderContext();
   }).catch((error) => { status.textContent = `Catálogo indisponível: ${error.message}`; });
-  return () => { alive = false; };
+  const cleanup=()=>{alive=false;};
+  cleanup.context=value=>{context=value;renderContext();};
+  return cleanup;
 }

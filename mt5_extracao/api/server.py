@@ -774,6 +774,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def preset_robots():
         return _preset_call(lambda config, db: {"items": presets_mod.robots(config, db)})
 
+    @app.get("/api/presets/list")
+    def preset_list(robot: str = Query(..., min_length=1, max_length=256),
+                    symbol: str = Query(..., min_length=1, max_length=128),
+                    timeframe: str = Query(..., min_length=1, max_length=32)):
+        return _preset_call(presets_mod.list_context, robot, symbol, timeframe)
+
     @app.post("/api/presets/open")
     async def preset_open(request: Request):
         try:

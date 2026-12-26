@@ -44,7 +44,7 @@ export function renderStudy(container, inventoryRequest) {
   }
   const context = { ...pref, ...(fromData || {}) };
 
-  const series = h("select", { "aria-label": "Série gravada", style: "min-width:260px" }, h("option", { value: "" }, "Carregando inventário…"));
+  const series = h("select", { "aria-label": "Série gravada", style: "max-width:100%;min-width:0" }, h("option", { value: "" }, "Carregando inventário…"));
   const bars = h("input", { type: "number", min: "50", max: "20000", step: "50", value: String(context.bars || 500), "aria-label": "Barras da janela", style: "width:90px" });
   const title = h("input", { type: "text", placeholder: "Título do estudo (opcional)", "aria-label": "Título do estudo", style: "min-width:240px" });
   const runButton = h("button", { class: "primary", onclick: () => compute() }, "Calcular estudo");
@@ -73,6 +73,7 @@ export function renderStudy(container, inventoryRequest) {
   const storedList = h("div", { class: "ind-list", "aria-label": "Fatos gravados na base" });
   const tfList = h("div", { class: "ind-list", "aria-label": "Timeframes adicionais" });
   const strategySel = h("select", { "aria-label": "Estratégia (intenções do gerador)" }, h("option", { value: "" }, "Sem estratégia"));
+  const namedParams = h("div",{class:"lab-strategy-fields"});
   const paramsInput = h("input", { type: "text", value: "{}", "aria-label": "Parâmetros da estratégia (JSON)", title: "Objeto JSON; vazio = padrão do registro. O Laboratório valida pelo schema da estratégia.", style: "width:100%" });
   const compareList = h("div", { class: "ind-list", "aria-label": "Comparar outras estratégias" });
   const linkQuery = h("input", { type: "search", placeholder: "Buscar fonte armazenada (id, nome, objeto, TF)", "aria-label": "Buscar fonte armazenada", style: "width:100%" });
@@ -166,7 +167,7 @@ export function renderStudy(container, inventoryRequest) {
       openAngularCandle(event.index ?? chartData?.bars.findIndex(({ time }) => time === event.time));
     },
   });
-  const banner = h("div");
+  const banner = h("div",{id:"lab-study-status"});
   const identity = h("div");
   const channelsBox = h("div");
   const savedBox = h("div");
@@ -191,9 +192,11 @@ export function renderStudy(container, inventoryRequest) {
             pilot, indicatorStatus, volumeStatus, featureList,
             h("h3", { class: "section" }, "Fatos gravados na base"),
             h("p", { class: "hint muted" }, "Versões já materializadas (laboratory analyze --stored-feature): congeladas no snapshot com a disponibilidade declarada de cada decisão; nada é recalculado. Até 8."),
-            storedList),
+            storedList))),
+      h("div",{class:"grid two section"},
           card("Timeframes e estratégia", h("p", { class: "hint muted" }, "Outros TFs gravados do mesmo ativo, na mesma janela; a grade é o menor TF. A estratégia gera intenções (compra/neutro/venda), não trades."), tfList,
-            h("label", { class: "chip section" }, "Estratégia", strategySel), paramsInput,
+            h("label", { class: "chip section" }, "Estratégia", strategySel), namedParams,
+            h("details",{},h("summary",{},"Parâmetros avançados (JSON)"),paramsInput),
             h("p", { class: "hint muted section" }, "Comparar outras estratégias no mesmo ativo, janela e corte (laboratory analyze --compare). Cada marcada usa os parâmetros padrão; a de cima usa os editados."),
             compareList),
           card("Fontes vinculadas", h("p", { class: "hint muted" }, "Vínculo explícito de séries armazenadas (outro objeto, tema ou fonte) ao ativo, como em Fontes, candle e relatório… do MT5 Extração e laboratory analyze --links. Buscar não coleta nada; Calcular congela as fontes. Nenhuma relação econômica é inferida pelo nome."),
@@ -201,7 +204,7 @@ export function renderStudy(container, inventoryRequest) {
             h("label", { class: "chip section" }, "Descrição", linkRelation), h("label", { class: "chip section" }, "Perspectiva", linkBasis),
             h("div", { class: "toolbar section" }, h("button", { onclick: () => addLinks() }, "Vincular selecionadas ao ativo"),
               h("button", { onclick: () => snapshotInput.click(), title: "Snapshot exportado (pacote íntegro) de outra base; entra no store e é vinculado congelado" }, "Importar e vincular snapshot…"), snapshotInput),
-            linkStatus, linkChosen))),
+            linkStatus, linkChosen)),
       banner,
       h("div", { class: "toolbar section" }, title, saveButton, reviseButton, verifyButton, exportLink, importButton, fileInput),
       verifyBox, identity, angularEvents, angularOutcomes, comparisonBox, pairsBox, matricesBox, protocolBox, candleBox, channelsBox, notes.element, revisionsBox),
@@ -286,18 +289,47 @@ export function renderStudy(container, inventoryRequest) {
   });
   const strategyChoice = () => {
     if (!strategySel.value) return null;
+    if([...namedParams.querySelectorAll("input,select")].some(el=>!el.validity.valid||el.getAttribute("aria-invalid")==="true"))throw new Error("Confira os parâmetros da estratégia.");
     let params;
     try { params = JSON.parse(paramsInput.value.trim() || "{}"); } catch { throw new Error("Parâmetros da estratégia: JSON inválido."); }
     if (!params || typeof params !== "object" || Array.isArray(params)) throw new Error("Parâmetros da estratégia: use um objeto JSON.");
     return { key: strategySel.value, params };
   };
+  function drawNamedParams(){
+    const item=catalog?.strategies.find(x=>x.key===strategySel.value);
+    if(!item){clear(namedParams);return;}
+    let overrides;
+    try {overrides=JSON.parse(paramsInput.value.trim()||"{}");if(!overrides||typeof overrides!=="object"||Array.isArray(overrides))throw new Error();}
+    catch{clear(namedParams,h("p",{class:"warn"},"Confira o JSON avançado antes de editar os campos."));return;}
+    const originals=item.params||{};
+    clear(namedParams,Object.entries(originals).map(([name,initial])=>{
+      if(!["number","boolean","string"].includes(typeof initial))return h("p",{class:"hint"},`${name}: editar no modo avançado.`);
+      const val=Object.hasOwn(overrides,name)?overrides[name]:initial;
+      let input;
+      if(typeof initial==="boolean") input=h("select",{"aria-label":"Parâmetro da estratégia "+name},h("option",{value:"true"},"Sim"),h("option",{value:"false"},"Não"));
+      else input=h("input",{type:typeof initial==="number"?"number":"text",step:"any",required:true,"aria-label":"Parâmetro da estratégia "+name});
+      input.value=String(val);
+      input.addEventListener("change",()=>{
+        let draft;
+        try{draft=JSON.parse(paramsInput.value.trim()||"{}");if(!draft||typeof draft!=="object"||Array.isArray(draft))throw new Error();}catch{return;}
+        const next=typeof initial==="boolean"?input.value==="true":typeof initial==="number"?input.valueAsNumber:input.value;
+        if(!input.validity.valid||typeof next==="number"&&!Number.isFinite(next)){input.setAttribute("aria-invalid","true");return;}
+        input.removeAttribute("aria-invalid");
+        if(next===initial)delete draft[name];else draft[name]=next;
+        paramsInput.value=JSON.stringify(draft);
+        writePref({strategy:{key:strategySel.value,params:draft}});
+      });
+      return h("label",{class:"block"},name,input,h("span",{class:"hint"},`Padrão: ${String(initial)}`));
+    }),h("p",{class:"hint"},"Tipos conferidos nos campos. Limites específicos são validados pelo serviço ao calcular."));
+  }
   strategySel.addEventListener("change", () => {
     const item = catalog && catalog.strategies.find((x) => x.key === strategySel.value);
     paramsInput.value = "{}";
     paramsInput.placeholder = item ? `padrão: ${JSON.stringify(item.params)}` : "";
     writePref({ strategy: strategySel.value ? { key: strategySel.value, params: {} } : null });
+    drawNamedParams();
   });
-  paramsInput.addEventListener("change", () => { try { writePref({ strategy: strategyChoice() }); } catch { /* mensagem ao calcular */ } });
+  paramsInput.addEventListener("change", () => { try { writePref({ strategy: strategyChoice() }); } catch { /* mensagem ao calcular */ } drawNamedParams(); });
 
   // --- fontes vinculadas ---------------------------------------------------------------------------------
   function saveLinks() { writePref({ links, link_target: linkTarget, timeline_basis: linkBasis.value }); }
@@ -1144,7 +1176,7 @@ export function renderStudy(container, inventoryRequest) {
       await formReady;
       if (mine !== seq) return;
       localStorage.setItem(OPEN, JSON.stringify({ study_id: data.study_id, revision: data.revision }));
-      opened = { study_id: data.study_id, revision: data.revision, report: data.report };
+      opened = { study_id: data.study_id, revision: data.revision, report: data.report, request:data.request };
       if (pairsFor !== `${data.study_id}|${data.revision}`) resetPairs();
       lastJob = null;                          // um resultado não salvo de outra seleção não vira revisão deste estudo
       const [kind, text] = STATUS[data.status] || ["", data.status];
@@ -1171,7 +1203,7 @@ export function renderStudy(container, inventoryRequest) {
         const listed = data.report.selection.strategies;
         const main = data.request.strategy || (listed && !data.request.compare ? listed[0] : null);
         strategySel.value = main ? main.key : "";
-        paramsInput.value = JSON.stringify(main ? main.params || {} : {});
+        paramsInput.value = JSON.stringify(main ? main.params || {} : {}); drawNamedParams();
         const frozen = data.report.selection.linked_sources || [];
         links = frozen.map((s) => ({ manifest_id: s.manifest_id, features: s.features, relationship: s.relationship }));
         linkTarget = frozen.length ? data.report.symbol : null;
@@ -1254,6 +1286,7 @@ export function renderStudy(container, inventoryRequest) {
     renderFeatures();
     for (const item of cat.strategies) strategySel.append(h("option", { value: item.key, title: `aquecimento ${item.warmup} barras · ${JSON.stringify(item.params)}` }, `${item.name} (${item.key})`));
     if (strategyPref && cat.strategies.find((x) => x.key === strategyPref.key)) { strategySel.value = strategyPref.key; paramsInput.value = JSON.stringify(strategyPref.params || {}); }
+    drawNamedParams();
     for (const key of [...compareKeys]) if (!cat.strategies.find((x) => x.key === key)) compareKeys.delete(key);
     renderCompare();
     if (!inv.available) { clear(series, h("option", { value: "" }, "Base indisponível")); message(inv.message || "Base indisponível."); return; }
@@ -1298,5 +1331,18 @@ export function renderStudy(container, inventoryRequest) {
       loadSaved();
     } catch (error) { progress.textContent = `Análise não aberta: ${error.message}`; toast(`Análise não aberta: ${error.message}`, "bad"); }
   });
-  return () => { disposed = true; abandon(); panelToken += 1; notes.detach(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (resizer) resizer.disconnect(); indicatorChart?.dispose(); fullscreen.dispose(); if (chart) chart.remove(); };
+  const cleanup=() => { disposed = true; abandon(); panelToken += 1; notes.detach(); if (preview) preview.abort(); document.removeEventListener("mt5p:theme", onTheme); if (resizer) resizer.disconnect(); indicatorChart?.dispose(); fullscreen.dispose(); if (chart) chart.remove(); };
+  cleanup.context=()=>{
+    const row=current();
+    if(!row)return null;
+    const report=lastJob?.report||opened?.report;
+    const frozen=chartData?.kind==="report"&&report?.symbol===row.symbol&&report.grid_timeframe===row.timeframe_name;
+    const pop=frozen?report.populations.find(x=>x.timeframe===row.timeframe_name):null;
+    return {symbol:row.symbol,timeframe:row.timeframe_name,requested:frozen?(lastJob?.window?.requested_bars??opened?.request?.bars??Number(bars.value)):Number(bars.value),rows:pop?.closed_rows??row.rows,
+      start:pop?.first_open_utc??row.start,end:pop?.last_close_utc??row.end,source:pop?.source?.provider??"base local · "+row.table,
+      clock:frozen?"UTC":inventory.basis==="utc"?"UTC (base)":"relógio da corretora",
+      state:frozen?(lastJob?"Calculado, não salvo":"Estudo salvo"):"Preparação",
+      cut:frozen?report.selection.as_of:null,identity:frozen?(lastJob?report.analysis_id:`${opened.study_id} r${opened.revision} · ${report.analysis_id}`):null};
+  };
+  return cleanup;
 }

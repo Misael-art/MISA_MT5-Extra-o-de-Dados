@@ -584,7 +584,13 @@ def test_compose_presets_open_detail_compare_and_package_like_the_tk(env, monkey
     listed = client.get("/api/presets/robots").json()["items"]
     assert listed == [{"key": robot.key, "name": "S09", "version": robot.version, "eligible": True, "reason": None,
                        "profile_level": 1, "hadouken_revision": native.HADOUKEN_REVISION, "fingerprint": catalog.fingerprint(robot)}]
+    from sqlalchemy import inspect
+    missing = client.get("/api/presets/list",params={"robot":robot.key,"symbol":"X","timeframe":"M5"}).json()
+    assert missing["default_missing"] and not missing["items"]
+    assert not inspect(ctx.db.engine).has_table("_preset_revisions")
     opened = client.post("/api/presets/open", json={"robot": robot.key, "symbol": "X", "timeframe": "M5"}).json()
+    existing = client.get("/api/presets/list",params={"robot":robot.key,"symbol":"X","timeframe":"M5"}).json()
+    assert not existing["default_missing"] and existing["items"]==opened["items"]
     assert [i["category"] for i in opened["items"]] == ["Default"] and opened["items"][0]["source_compatible"]
     default = opened["items"][0]
     changed = native.default_composition(robot, symbol="X", timeframe="M5").to_dict()

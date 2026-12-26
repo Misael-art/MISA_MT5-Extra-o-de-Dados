@@ -10,7 +10,7 @@ const UNTESTED = "sem teste", NO_DATA = "sem base";
 const TONE = { aprovado: "", reprovado: "bad", promissor: "", "poucas operações": "muted", negativo: "bad", "não confiável": "bad", [UNTESTED]: "muted", [NO_DATA]: "muted" };
 
 export function renderResultsMatrix(container) {
-  const robotSel = h("select", { "aria-label": "Robô da matriz", style: "min-width:260px" }, h("option", { value: "" }, "Carregando…"));
+  const robotSel = h("select", { "aria-label": "Robô da matriz", style: "max-width:100%;min-width:0" }, h("option", { value: "" }, "Carregando…"));
   const refresh = h("button", { onclick: () => load() }, "Atualizar");
   const panelLink = h("a", { class: "btn", download: "", href: "/api/results-matrix/panel.html" }, "Baixar painel HTML");
   const status = h("p", { class: "hint muted", role: "status" });
@@ -58,11 +58,23 @@ export function renderResultsMatrix(container) {
     const robot = robotSel.value;
     clear(detailBox);
     if (!robot) { clear(gridBox); clear(positivesBox); return; }
-    clear(gridBox, table([
+    const counts={};
+    for(const symbol of data.symbols)for(const tf of data.timeframes){
+      const state=stateOf(robot,symbol,tf);counts[state]=(counts[state]||0)+1;
+    }
+    const total=data.symbols.length*data.timeframes.length;
+    clear(gridBox, h("p",{class:"hint"},`Cobertura do robô · ${total} combinações possíveis: `+Object.entries(counts).map(([k,n])=>`${n} ${k}`).join(" · ")),table([
       { label: "Ativo", value: (s) => s },
       ...data.timeframes.map((tf) => ({ label: tf, cls: (s) => TONE[stateOf(robot, s, tf)] || "", value: (s) => {
         const c = cellOf(robot, s, tf);
-        if (!c) return stateOf(robot, s, tf);
+        if (!c) {
+          const state=stateOf(robot,s,tf);
+          const target=state===NO_DATA?"#/dados?"+new URLSearchParams({abrir:"qualidade",symbol:s,tf})
+            : robot.startsWith("python:")?"#/backtests?"+new URLSearchParams({destino:"preparar-backtest",symbol:s,tf,strategy:robot.slice(7)})
+            :"#/robos";
+          const label=state===NO_DATA?"Verificar ou preparar a série":robot.startsWith("python:")?"Preparar teste sem executar":"Consultar robô (Strategy Tester nativo)";
+          return h("a",{href:target,title:label,"aria-label":`${s} ${tf} · ${state} · ${label}`},state);
+        }
         return h("button", { class: "link", title: data.statuses[c.status] || "", onclick: () => showCell(c) },
           `${c.status} · PF ${num(c.profit_factor)} · n=${c.trades}`);
       } })),

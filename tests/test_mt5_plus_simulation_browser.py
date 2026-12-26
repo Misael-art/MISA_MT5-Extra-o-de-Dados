@@ -2827,6 +2827,7 @@ def test_ultra_audit_keeps_alternative_and_rejects_stale_file(chrome_plus, tmp_p
     from tests.test_mt5_plus_ultra_audit import report, seal
     page, _ = chrome_plus
     page.route("laboratorio")
+    page.click("Validar e comparar")
     page.click("Ultra · Conferir")
     root = page.call("DOM.getDocument")["root"]["nodeId"]
     field = page.call("DOM.querySelector", nodeId=root, selector=".ultra-review input[type=file]")["nodeId"]
@@ -2900,6 +2901,7 @@ def test_ultra_portfolio_monitor_reconciles_same_campaign(chrome_plus, tmp_path)
     from tests.test_mt5_plus_ultra_audit import portfolio_fixture, seal
     page, _ = chrome_plus
     page.route("laboratorio")
+    page.click("Validar e comparar")
     page.click("Ultra · Conferir")
     src, extra = portfolio_fixture()
     path = tmp_path / "books.json"
