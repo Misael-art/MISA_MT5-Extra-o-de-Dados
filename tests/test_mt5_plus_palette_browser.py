@@ -15,7 +15,7 @@ def test_palette_search_keyboard_escape_and_period(chrome_plus):
     page.click("Paleta de comandos")
     page.text("Buscar tela ou período")
     assert page.js('document.activeElement.getAttribute("role")') == "combobox"
-    assert page.js('document.querySelectorAll("[role=listbox] [role=option]").length') == 18
+    assert page.js('document.querySelectorAll("[role=listbox] [role=option]").length') == 34
     page.call("Input.insertText", text="vender")
     page.text("Nenhum comando encontrado")
     key(page, "Enter", 13)
@@ -79,4 +79,76 @@ def test_reading_layout_keeps_identity_in_tab_and_fits_missing_monitor(chrome_pl
         {"width": 800, "height": 600, "left": 240, "top": 116},
         {"width": 1280, "height": 768, "left": 0, "top": 32},
         {"width": 800, "height": 600, "left": -1100, "top": 80}]
+    assert not page.errors
+
+def test_compact_menu_names_keyboard_and_direct_read_destinations(chrome_plus):
+    page, ctx = chrome_plus
+    page.call("Page.bringToFront")
+    page.call("Emulation.setFocusEmulationEnabled",enabled=True)
+    names = ["Visão geral","Operar","Performance","Calendário","Dados","Laboratório","Backtests","Robôs","Dossiê","Atividade","Configurações"]
+    for width in (880,900,901,1280):
+        page.call("Emulation.setDeviceMetricsOverride",width=width,height=800,deviceScaleFactor=1,mobile=False)
+        wait_for(f"janela {width}",lambda:page.js("innerWidth")==width)
+        assert page.js("[...document.querySelectorAll('#nav a')].map(a=>a.getAttribute('aria-label'))")==names
+        assert page.js("document.querySelectorAll('#nav a[aria-current=page]').length")==1
+        ax=page.call("Accessibility.getFullAXTree")["nodes"]
+        link_names={n.get("name",{}).get("value") for n in ax if n.get("role",{}).get("value")=="link"}
+        assert set(names)<=link_names
+        assert page.js("document.documentElement.scrollWidth===document.documentElement.clientWidth")
+        page.js("document.querySelector('#nav a').blur();document.querySelector('#nav a').focus()")
+        if width<=900:
+            wait_for("nome ao focar menu",lambda: page.js("""document.activeElement===document.querySelector('#nav a') && getComputedStyle(document.activeElement,'::after').content.includes('Visão geral')"""))
+            page.js("document.querySelector('.nav-toggle').click()")
+            assert page.js("document.querySelector('.shell').hasAttribute('data-nav-expanded')")
+            assert page.js("getComputedStyle(document.querySelector('#nav a .label')).display!=='none'")
+            page.js("document.querySelector('.nav-toggle').click()")
+        if width==880:page.capture("menu-compacto-nomes")
+    # Os comandos abrem destinos; nenhum inicia consulta com efeito nem backtest.
+    page.js("document.getElementById('open-commands').focus()")
+    key(page,"k",75,ctrl=True)
+    page.call("Input.insertText",text="CONEXAO")
+    key(page,"Enter",13)
+    page.text("Instância principal (config.ini)")
+    assert page.js("document.querySelector('[role=tab][aria-selected=true]').textContent")=="Conexão e instâncias"
+    key(page,"k",75,ctrl=True)
+    page.call("Input.insertText",text="historico de testes")
+    key(page,"Enter",13)
+    page.text("Resultados individuais")
+    wait_for("foco dos resultados",lambda:page.js("document.activeElement.textContent==='Resultados individuais'"))
+    key(page,"k",75,ctrl=True)
+    page.call("Input.insertText",text="matriz de resultados")
+    key(page,"Enter",13)
+    wait_for("foco da matriz",lambda:page.js("document.activeElement.closest('#lab-matrix')!==null"))
+    key(page,"k",75,ctrl=True)
+    page.call("Input.insertText",text="estudos salvos")
+    key(page,"Enter",13)
+    wait_for("foco dos estudos",lambda:page.js("document.activeElement.closest('[aria-label=\"Estudos salvos\"]')!==null"))
+    assert not page.errors
+
+
+def test_robot_detail_focus_and_return_preserve_catalog(chrome_plus):
+    page,_=chrome_plus
+    page.route("robos")
+    wait_for("catálogo",lambda:page.js("document.querySelectorAll('[data-robot-key]').length>1"))
+    def choose(last=False):
+        name=page.js("""(() =>{const items=[...document.querySelectorAll('[data-robot-key]')];
+          const b=items[%s];b.scrollIntoView({block:'nearest'});b.focus();return b.textContent})()""" % ("items.length-1" if last else "0"))
+        top=page.js("document.querySelector('.robot-catalog .table-wrap').scrollTop")
+        assert page.js("document.activeElement.textContent")==name
+        page.call("Input.dispatchKeyEvent",type="keyDown",key="Enter",code="Enter",windowsVirtualKeyCode=13,nativeVirtualKeyCode=13,text="\r")
+        page.call("Input.dispatchKeyEvent",type="keyUp",key="Enter",code="Enter",windowsVirtualKeyCode=13,nativeVirtualKeyCode=13)
+        wait_for("robô selecionado",lambda:page.js("document.querySelector('[data-robot-key][aria-pressed=true]')?.textContent") == name)
+        wait_for("título do detalhe",lambda:page.js("document.activeElement.classList.contains('robot-detail-title')"))
+        assert page.js("document.querySelector('[data-robot-key][aria-pressed=true]').textContent")==name
+        assert page.js("""(() =>{const box=document.activeElement.getBoundingClientRect();return box.top>=0&&box.bottom<=innerHeight})()""")
+        page.capture("detalhe-ultimo" if last else "detalhe-primeiro")
+        page.click("Voltar ao catálogo")
+        assert page.js("document.activeElement.textContent")==name
+        assert page.js("document.querySelector('.robot-catalog .table-wrap').scrollTop")==top
+    choose()
+    choose(True)
+    page.js("""(()=>{const search=document.querySelector('[aria-label="Buscar robôs"]');search.value='Tendencia EMA+ATR';search.dispatchEvent(new Event('input'))})()""")
+    wait_for("filtro local",lambda:page.js("document.querySelectorAll('[data-robot-key]').length===1"))
+    choose()
+    assert page.js("document.querySelector('[aria-label=\"Buscar robôs\"]').value")=="Tendencia EMA+ATR"
     assert not page.errors

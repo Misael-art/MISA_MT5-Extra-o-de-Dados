@@ -24,15 +24,15 @@ export function render(main) {
   const stage = h("select", { "aria-label": "Estágio" }, h("option", { value: "" }, "Todos os estágios"));
   const search = h("input", { type: "search", placeholder: "Buscar método…", "aria-label": "Buscar método" });
   const studyBox = h("div");
-  const composeBox = h("div", { class: "section" });
-  const validateBox = h("div", { class: "section" });
+  const composeBox = h("div", { class: "section", id:"lab-compose" });
+  const validateBox = h("div", { class: "section", id:"lab-validate" });
   const experimentsBox = h("div", { class: "section" });
   const campaignsBox = h("div", { class: "section" });
-  const matrixBox = h("div", { class: "section" });
+  const matrixBox = h("div", { class: "section", id:"lab-matrix" });
   const patternsBox = h("div", { class: "section" });
   const featuresBox = h("div", { class: "section" });
   const queriesBox = h("div", { class: "section" });
-  const relationsBox = h("div", { class: "section" });
+  const relationsBox = h("div", { class: "section", id:"lab-relations" });
   clear(main, viewHeader("Laboratório", "Analise a série, confira os presets e compare as evidências de cada etapa antes de qualificar a carteira."),
     ultraAudit(),
     studyBox, composeBox, validateBox, experimentsBox, campaignsBox, matrixBox, patternsBox, featuresBox, queriesBox, relationsBox,
