@@ -1,3 +1,4 @@
+import { readingLayouts } from "../reading_layout.js";
 import { instanceRegistry } from "./instances.js";
 // Configurações (§11.12): aparência, conexão, instâncias, recursos (mt5x resources), configuração em leitura, diagnóstico
 // e sessão.
@@ -18,7 +19,7 @@ export function render(main, { store }) {
     clear(panel);
     cleanup = ({ aparencia, conexao, recursos, configuracao, diagnostico, sobre })[id](panel, store);
   };
-  clear(main, viewHeader("Configurações", "Preferências desta janela e leitura da configuração do projeto. Alterar o config.ini, instâncias, custos, carteiras e atalhos chega nas próximas fases."), tabs, panel);
+  clear(main, viewHeader("Configurações", "Personalize a leitura, confira a conexão e consulte os recursos desta sessão."), tabs, panel);
   show(active);
   return () => cleanup?.();
 }
@@ -29,17 +30,22 @@ function choice(label, key, options, fallback) {
   return h("label", { class: "chip" }, label, select);
 }
 
-function aparencia(panel) {
+function aparencia(panel, store) {
   clear(panel,
-    card("Aparência", h("p", { class: "muted" }, "Cores, tipografia e espaçamento vêm de ui/visual_tokens.py, os mesmos tokens da interface Tk."),
+    card("Aparência", h("p", { class: "muted" }, "O tema e a densidade mudam o contraste e os espaços entre controles. A escala amplia textos, tabelas, eixos e legendas. O zoom do navegador continua disponível."),
       h("div", { class: "toolbar" },
         choice("Tema", "mt5p.theme", [["sistema", "Do sistema"], ["claro", "Claro"], ["escuro", "Escuro"]], "sistema"),
         choice("Densidade", "mt5p.density", [["confortavel", "Confortável"], ["compacta", "Compacta"]], "confortavel"),
         choice("Escala", "mt5p.scale", [["1", "100%"], ["1.15", "115%"], ["1.3", "130%"]], "1"),
         choice("Animações", "mt5p.motion", [["on", "Ligadas"], ["off", "Desligadas"]], "on"))),
-    h("div", { class: "grid two section" },
-      soonCard("Atalhos", "Atalhos configuráveis (§11.11). Hoje: Ctrl+1…9 para as seções.", "F2"),
-      soonCard("Layouts salvos", "Janelas, painéis, abas e filtros restaurados (MP-LAY-01).", "F2/F5")));
+    readingLayouts(store, () => {
+      applyTheme();
+      for (const [key, label] of [["scale", "Escala"], ["density", "Densidade"], ["theme", "Tema"], ["motion", "Animações"]]) {
+        panel.querySelector(`select[aria-label="${label}"]`).value = localStorage.getItem("mt5p." + key);
+      }
+    }),
+    h("details", { class: "section" }, h("summary", {}, "Atalhos do teclado"),
+      h("p", {}, "Ctrl+K abre a paleta. Ctrl+1 a Ctrl+9 acessam as primeiras seções.")));
 }
 
 function conexao(panel, store) {

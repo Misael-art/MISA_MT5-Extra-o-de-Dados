@@ -1,3 +1,4 @@
+import { detachableCurve } from "../reading_layout.js";
 import { dailyExplorer, eventCursor, resultFormat } from "../observations.js";
 import { equityTab } from "./equity.js";
 import { simulationPanel } from "./simulation.js";
@@ -450,8 +451,8 @@ export function scopeHeader(data, summary, breakdown = null) {
 
 
 function accountTab(root, { store }, show) {
-  let curveMode = "consolidada";
-  let primaryChart = "acumulado";
+  let curveMode = sessionStorage.getItem("mt5p.curveMode") === "origem" ? "origem" : "consolidada";
+  let primaryChart = sessionStorage.getItem("mt5p.primaryResult") === "diario" ? "diario" : "acumulado";
   const body = h("div");
   const filters = factFilters(store, () => load());
   clear(root, h("div", { class: "toolbar history-controls" }, filters.elements, filters.sync), body);
@@ -514,6 +515,7 @@ function accountTab(root, { store }, show) {
       h("button", { "aria-pressed": String(curveMode === mode), "data-curve-mode": mode, onclick: () => {
         if (curveMode === mode) return;
         curveMode = mode;
+        sessionStorage.setItem("mt5p.curveMode", mode);
         draw(data);
         body.querySelector(`[data-curve-mode="${mode}"]`)?.focus({ preventScroll: true });
       } }, label)));
@@ -547,6 +549,7 @@ function accountTab(root, { store }, show) {
       dailyTools.target, dailyTools.detail, distribution(data));
     function markPrimary(key, scroll = false) {
       primaryChart = key;
+      sessionStorage.setItem("mt5p.primaryResult", key);
       const curveIsPrimary = key === "acumulado";
       curveCard.dataset.primary = String(curveIsPrimary);
       dailyCard.dataset.primary = String(!curveIsPrimary);
@@ -620,6 +623,8 @@ function accountTab(root, { store }, show) {
     }
     const daily = base(dailyBox);
     charts.push(themeChart(daily, dailyTools.plot(daily)));
+    charts.push(detachableCurve(curveFrame.element, byMagic ? "Resultado por origem" : "Resultado acumulado",
+      `Conta ${data.account.login_text ?? data.account.login} · ${data.account.server} · ${data.window.label} · ${s.n} operações · ${unit} · revisão ${data.operations_digest.slice(0, 8)}`));
   }
 
   // Ganho × perda × zero como rosca (SVG) com os números ao lado: a cor nunca é a única informação.

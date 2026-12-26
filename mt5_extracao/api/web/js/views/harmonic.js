@@ -119,7 +119,7 @@ export function harmonicReplay() {
       h("div", { class: "ultra-metrics" }, metric("Último preço", brl(s.price)),
         metric("Caixa SIM", armed ? brl(s.cash) : "—"), metric("Estoque", s.shares + " ações"),
         metric("Patrimônio", armed ? brl(s.equity) : "—"), metric("Variação marcada", armed ? brl(s.equity - s.initial) : "—")),
-      chart,
+      h("div", { class: "harmonic-plot", tabindex: "0", role: "region", "aria-label": "Gráfico de negócios SIM" }, chart),
       !armed && !end && h("div", { class: "cash-form" }, field("Piso em R$", low), field("Intervalos", levels),
         field("Capital em R$", cash), field("Taxa por lote em R$", fee), field("Vender %", sell), button("Armar grade SIM", arm, true)),
       h("div", { class: "toolbar" }, end ? "Fim da fita. Estoque residual marcado, sem venda presumida." :
