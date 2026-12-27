@@ -25,7 +25,13 @@ class Quote:
 
 @pytest.mark.parametrize("mode", ["fixo", "dinamico", "direcional", "vetor", "reancorado", "reposicao"])
 @pytest.mark.parametrize("side", ["compra", "venda"])
-def test_live_paper_grid_with_spread_and_restart(tmp_path, mode, side):
+def test_live_paper_grid_with_spread_and_restart(tmp_path, mode, side, monkeypatch):
+    # Exercise grid transitions, not an accidental M1 rollover between requests.
+    # The production clock and quote freshness checks still run on a deterministic
+    # synthetic timestamp; the explicit rollover test below exercises the refusal.
+    now = 60000 * 30_000_000 + 30000
+    monkeypatch.setattr(time, "time_ns", lambda: now * 1_000_000)
+    monkeypatch.setattr(time, "time", lambda: now / 1000)
     ctx = _replay_context(tmp_path)
     feed = ctx.gateway = Quote()
     base = dict(source="terminal", symbol="QA", timeframe="M1")
@@ -71,6 +77,24 @@ def test_live_paper_grid_with_spread_and_restart(tmp_path, mode, side):
     assert closed["reserved_plan"] == 0
     assert all(d["price"] == feed.price + (0 if sign > 0 else 2) for d in closed["deals"] if d["entry"])
     assert not sim.run(ctx.config_path)["events"]
+
+
+def test_live_paper_preview_refuses_minute_rollover(tmp_path, monkeypatch):
+    now = 60000 * 30_000_000 + 59999
+    monkeypatch.setattr(time, "time_ns", lambda: now * 1_000_000)
+    monkeypatch.setattr(time, "time", lambda: now / 1000)
+    ctx = _replay_context(tmp_path)
+    ctx.gateway = Quote()
+    base = dict(source="terminal", symbol="QA", timeframe="M1")
+    state = market_session(ctx, dict(base, op="sync"))
+    base["book"] = state["book"]
+    order = place(tmp_path/"test.ini", price=10002, stop=9994, target=10016,
+                  expected_seq=state["seq"])
+    # Bid and ask are unchanged; the observed bar legitimately advanced.
+    now += 1
+    with pytest.raises(sim.SimulationError, match="Cotação alterada"):
+        market_session(ctx, dict(base, op="preview", command=order))
+    assert not market_session(ctx, dict(base, op="sync"))["deals"]
 
 
 def test_clock_validates_server_bar_and_utc_age_independently(tmp_path):

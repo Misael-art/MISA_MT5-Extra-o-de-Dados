@@ -30,6 +30,25 @@ export function render(main) {
   const jobsNotice = h("p", { class: "hint", role: "status" }, "Aguardando a fila desta sessão…");
   const jobsTable = h("div");
   const eventsBox = h("div");
+  const jobQuery = h("input", {type:"search", placeholder:"Tipo, título ou ID…", "aria-label":"Buscar trabalhos"});
+  const eventQuery = h("input", {type:"search", placeholder:"Mensagem, corte ou identificador…", "aria-label":"Buscar eventos"});
+  const eventCount = h("p", {class:"hint", role:"status"});
+  const jobCount = h("p", {class:"hint", role:"status"});
+  const includes = (q, ...items) => !q.value.trim() || items.some(x => String(x ?? "").toLocaleLowerCase().includes(q.value.trim().toLocaleLowerCase()));
+  const nextLinks = {extrair:"#/dados", atualizar:"#/dados", especificacoes:"#/atividade?abrir=contratos", validar:"#/laboratorio?destino=validar", compilar:"#/robos", auditar:"#/atividade?abrir=auditoria"};
+  const showReference = r => {
+    if (!r?.id) return null;
+    const id = encodeURIComponent(r.id);
+    let href, label;
+    if (r.type === "dossier") {href = "/api/dossier/"+id+".html?plus_layout=true"; label="Abrir fotografia do corte";}
+    else if (r.type === "study" && Number.isInteger(r.revision)) {href="#/laboratorio?destino=estudos-salvos&study="+id+"&revision="+r.revision;label="Reabrir estudo r"+r.revision;}
+    else if (r.type === "individual") {href="#/backtests?individual="+id;label="Reabrir resultado individual";}
+    else if (r.type === "job") {return h("p",{class:"hint"},"ID do trabalho: ",code(r.id));}
+    else return null;
+    return h("div", {class:"activity-reference"}, h("p", {class:"hint"}, "ID: ",code(r.id), r.cut ? " · Corte UTC: "+r.cut : ""),
+      h("a",{href,dataset:{eventAction:"ref/"+r.type+"/"+r.id}, ...(r.type==="dossier"?{target:"_blank",rel:"noopener"}:{})},label),
+      r.type==="dossier" && h("p",{class:"hint"},"Documento da fotografia nesta sessão. Se expirou, o resultado não pode ser reaberto por este link."));
+  };
   const logBox = h("div");
   const statusBox = h("div", {}, h("p", { class: "muted" }, "Carregando o retrato do projeto…"));
   const auditBox = h("div", {}, h("p", { class: "muted" }, "Rode a auditoria para ver os achados de segurança, patrimônio e capital."));
@@ -44,11 +63,11 @@ export function render(main) {
   clear(main, viewHeader("Atividade", "Trabalhos desta sessão, eventos ao vivo, logs, o retrato do projeto, a auditoria e os comandos da CLI. Nada aqui envia ordem."),
     card("Patrimônio da instância principal", monitor,
       h("p", { class: "hint" }, "Saúde medida a cada 5 s. O consumo de CPU é a média do processo dedicado desde o início. Para iniciar ou parar, abra Performance e escolha Patrimônio.")),
-    card("Trabalhos", h("p", { class: "hint" }, "Estudos do Laboratório, validações do Filtro C, execuções de campanha e lotes de backtests pedidos nesta sessão. Cancelar não desfaz o que já foi gravado."), jobsNotice, jobsTable),
-    h("div", { class: "grid two section" },
-      card("Retrato do projeto", h("p", { class: "hint" }, "O mesmo de mt5x status: base, robôs, validações e as próximas ações sugeridas."),
+    card("Trabalhos", h("p", { class: "hint" }, "Cancelar não desfaz gravações nem retoma automaticamente. Pausa e retomada individuais ficam no monitor."),
+      h("div",{class:"toolbar"},jobQuery,jobCount,h("a",{href:"#/backtests?destino=historico-testes"},"Revisar testes individuais e resultados salvos")),jobsNotice,jobsTable),
+    card("Eventos da sessão (tempo real)",h("p",{class:"hint"},"Hora local do evento com fuso quando disponível; corte do resultado em UTC. A trilha é da sessão, não um arquivo permanente."),h("div",{class:"toolbar"},eventQuery,eventCount),eventsBox),
+    card("Retrato do projeto", h("p", { class: "hint" }, "O mesmo de mt5x status: base, robôs, validações e próximas ações. Atalhos apenas abrem a revisão; não executam comandos."),
         h("div", { class: "toolbar" }, h("button", { onclick: () => loadStatus() }, "Atualizar")), statusBox),
-      card("Eventos da sessão (tempo real)", eventsBox)),
     h("section", { class: "card section" }, h("h2", {}, "Auditoria"),
       h("p", { class: "hint" }, "O mesmo de mt5x audit: segredos e permissões, ponte, ordens em Python, dependências, conta, robôs, capital e validações."),
       h("div", { class: "toolbar" }, failOn, h("label", { for: "audit-mt5" }, withMt5, " Consultar a conta conectada (somente leitura)"), auditBtn), auditBox),
@@ -61,13 +80,21 @@ export function render(main) {
   let jobsFresh = false;
   const canceling = new Set();
   const keyOf = (job) => `${job.kind}/${job.job_id}`;
+  const expandedJobs = new Set();
   const progress = (j) => (j.total ? `${fmt.int(j.current ?? 0)}/${fmt.int(j.total)}` : "—");
   function drawJobs() {
     const focused = jobsTable.contains(document.activeElement) ? document.activeElement.dataset.jobAction : null;
     const scroll = jobsTable.querySelector(".table-wrap");
+    const previousScroll=scroll?[scroll.scrollLeft,scroll.scrollTop]:null;
     const columns = [
       { label: "Tipo", value: (j) => h("a", { href: j.link, title: j.where, dataset: { jobAction: `open/${keyOf(j)}` } }, j.kind_label) },
-      { label: "Trabalho", value: (j) => j.title },
+      { label: "Trabalho", wrap:true, value: (j) => {
+        const key=keyOf(j);
+        return h("details",{open:expandedJobs.has(key),ontoggle:e=>{if(e.target.isConnected){if(e.target.open)expandedJobs.add(key);else expandedJobs.delete(key);}}},
+          h("summary",{dataset:{jobAction:"detail/"+key}},j.title),
+          h("div",{class:"activity-reference"}, "ID: ",code(j.job_id),j.message&&h("p",{},j.message),
+            h("a",{href:j.link,dataset:{jobAction:"review/"+key}},"Revisar em "+j.where)));
+      } },
       { label: "Estado", value: (j) => STATE[j.state] || j.state, cls: (j) => stateCls(j.state) },
       { label: "Etapa", wrap: true, value: (j) => (j.message || (j.active ? j.stage : "")) || "—" },
       { label: "Progresso", num: true, value: progress },
@@ -76,10 +103,13 @@ export function render(main) {
         disabled: !jobsFresh || j.cancel_requested || canceling.has(keyOf(j)), onclick: () => cancelJob(j) },
       j.cancel_requested || canceling.has(keyOf(j)) ? "Cancelamento pedido" : "Cancelar") : "" },
     ];
-    clear(jobsTable, table(columns, jobs, { empty: "Nenhum trabalho nesta sessão.", maxHeight: "320px" }));
-    if (scroll) jobsTable.querySelector(".table-wrap")?.scrollTo(scroll.scrollLeft, scroll.scrollTop);
+    const visible=jobs.filter(j=>includes(jobQuery,j.kind_label,j.title,j.job_id,j.message,j.state,j.stage));
+    jobCount.textContent=`${visible.length} de ${jobs.length} trabalho(s)`;
+    clear(jobsTable, jobs.length?table(columns, visible, { empty: "Nenhum trabalho com esse filtro.", maxHeight: "420px" }):h("p",{class:"hint"},"Nenhum trabalho nesta sessão."));
+    if (previousScroll) jobsTable.querySelector(".table-wrap")?.scrollTo(...previousScroll);
     if (focused) [...jobsTable.querySelectorAll("[data-job-action]")].find(el => el.dataset.jobAction === focused)?.focus();
   }
+  jobQuery.addEventListener("input",drawJobs);
   const offJobStatus = ws.onStatus(({ connected }) => {
     if (connected) return;
     if (jobsFresh) {
@@ -127,18 +157,32 @@ export function render(main) {
   // --- eventos e logs ----------------------------------------------------------------------------------------
   const events = [];
   let activityGeneration = 0;
-  const drawEvents = () => clear(eventsBox,
+  const expandedEvents = new Set();
+  const drawEvents = () => {
+    const visible=events.filter(e=>includes(eventQuery,e.kind,e.message,e.time,e.level,e.reference?.id,e.reference?.cut));
+    eventCount.textContent=`${visible.length} de ${events.length} evento(s)`;
+    const focused=eventsBox.contains(document.activeElement)?document.activeElement.dataset.eventAction:null;
+    const scroll=eventsBox.querySelector(".table-wrap");
+    const previousScroll=scroll?[scroll.scrollLeft,scroll.scrollTop]:null;
+    clear(eventsBox,
     activityGeneration ? h("p", { class: "muted", role: "status" },
       "Parte do histórico da sessão ficou indisponível. Exibindo os eventos disponíveis.") : null,
     table([
-    { label: "Seq", num: true, value: (e) => String(e.seq) }, { label: "Hora", value: (e) => e.time.slice(11) },
+    { label: "Seq", num: true, value: (e) => String(e.seq) }, { label: "Hora local", value: (e) => e.time.replace("T"," ") },
     { label: "Tipo", value: (e) => e.kind }, { label: "Nível", value: (e) => e.level, cls: (e) => levelCls(e.level) },
-    { label: "Mensagem", wrap: true, value: (e) => e.message }], events, { empty: "Sem eventos ainda.", maxHeight: "320px" }));
+    { label: "Mensagem", wrap: true, value: (e) => h("details", {open:expandedEvents.has(e.seq),ontoggle:x=>{if(x.target.isConnected){if(x.target.open)expandedEvents.add(e.seq);else expandedEvents.delete(e.seq);}}},
+      h("summary",{dataset:{eventAction:"event/"+e.seq}},e.message), showReference(e.reference) || h("p",{class:"hint"},"Sem referência exata de resultado neste evento.")) }], visible,
+      { empty: events.length?"Nenhum evento com esse filtro.":"Sem eventos ainda.", maxHeight: "420px" }));
+    if(previousScroll)eventsBox.querySelector(".table-wrap")?.scrollTo(...previousScroll);
+    if(focused)[...eventsBox.querySelectorAll("[data-event-action]")].find(el=>el.dataset.eventAction===focused)?.focus({preventScroll:true});
+  };
+  eventQuery.addEventListener("input",drawEvents);
   drawEvents();
   const off = ws.subscribe("activity", (m) => {
     if (m.gap || m.type === "gap") {
       activityGeneration += 1;
       events.length = 0;
+      expandedEvents.clear();
     }
     if (m.type === "event" && !events.some((e) => e.seq === m.data.seq)) events.unshift(m.data);
     events.length = Math.min(events.length, 200);
@@ -190,7 +234,7 @@ export function render(main) {
         h("h3", {}, "Próximas ações sugeridas"),
         table([
           { label: "#", num: true, value: (a) => String(a.priority) },
-          { label: "Por quê e comando", wrap: true, value: (a) => h("div", {}, h("div", {}, a.why), code(a.command)) },
+          { label: "Por quê e comando", wrap: true, value: (a) => h("div", {}, h("div", {}, a.why), code(a.command), nextLinks[a.id]&&h("div",{},h("a",{href:nextLinks[a.id]},"Abrir revisão (sem executar)"))) },
           { label: "Requer", value: (a) => [a.needs_mt5 ? "MT5" : "", a.requires_human ? "decisão humana" : ""].filter(Boolean).join(", ") || "—" }],
           s.next_actions, { empty: "Nenhuma ação sugerida.", maxHeight: "320px" }));
       if (needContracts) { reveal(contracts, "start"); needContracts = false; }

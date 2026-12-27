@@ -36,6 +36,9 @@ const epoch = (iso) => Math.floor(Date.parse(iso) / 1000);
 
 export function renderStudy(container, inventoryRequest) {
   const pref = readPref();
+  const query = new URLSearchParams(location.hash.split("?")[1] || "");
+  const exact = query.get("study") && /^\d+$/.test(query.get("revision") || "") ?
+    {study_id: query.get("study"), revision: Number(query.get("revision"))} : null;
   const fromData = hashContext();
   if (fromData) {
     writePref(fromData);
@@ -1303,10 +1306,12 @@ export function renderStudy(container, inventoryRequest) {
     renderTfs();
     if (seq !== 0) return;  // a escolha explícita tem prioridade sobre a prévia e a memória
     const remembered = (() => { try { return JSON.parse(localStorage.getItem(OPEN) || "null"); } catch { return null; } })();
+    if (exact) return;
     if (remembered && !fromData) reopen(remembered.study_id, remembered.revision);
     else drawPreview(current(), previewAuto.checked ? selected : previewApplied);
   }).catch((e) => container.prepend(errorBox(e)));
   loadSaved();
+  if(exact)reopen(exact.study_id,exact.revision);
 
   // Tema: só recolore o que já está desenhado (redesenhar perderia anotações ainda não salvas).
   const onTheme = () => {

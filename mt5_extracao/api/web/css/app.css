@@ -745,3 +745,13 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .robot-catalog .table-fixed-id {position:sticky;left:0;min-width:11rem;max-width:14rem;white-space:normal;background:var(--surface);z-index:2;overflow-wrap:anywhere;}
 .robot-catalog th.table-fixed-id {z-index:3;}
 .robot-catalog td.wrap {min-width:10rem;max-width:20rem;}
+
+/* UX-13: identidade e retomada. Mensagens da trilha quebram na largura disponível. */
+.activity-reference { max-width:100%; min-width:0; overflow-wrap:anywhere; padding:.35rem 0; }
+.activity-reference code { white-space:normal; overflow-wrap:anywhere; }
+#main:has(input[aria-label="Buscar eventos"]) .table-wrap td.wrap { min-width: min(18rem, 34vw); overflow-wrap:anywhere; white-space:normal; }
+#main:has(input[aria-label="Buscar eventos"]) .table-wrap summary { white-space:normal; cursor:pointer; overflow-wrap:anywhere; }
+
+#main input[aria-label="Buscar eventos"] { width:min(28rem,100%); }
+#main input[aria-label="Buscar trabalhos"] { width:min(18rem,100%); }
+#main:has(input[aria-label="Buscar eventos"]) .toolbar > p { margin:0; }

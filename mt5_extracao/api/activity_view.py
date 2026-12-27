@@ -17,8 +17,9 @@ KINDS = {"estudo": "Estudo do Laboratório", "validacao": "Validação (Filtro C
 WHERE = {"estudo": "Laboratório › Analisar", "validacao": "Laboratório › Validar e comparar",
          "campanha": "Laboratório › Validar e comparar › Campanhas", "lote": "Backtests",
          "bateria": "Dados › Minha base", "caracteristicas": "Laboratório › Características", "extracao": "Dados › Histórico de barras do MT5"}
-LINKS = {"estudo": "#/laboratorio", "validacao": "#/laboratorio", "campanha": "#/laboratorio", "lote": "#/backtests",
-         "bateria": "#/dados", "caracteristicas": "#/laboratorio", "extracao": "#/dados"}
+LINKS = {"estudo": "#/laboratorio?aba=analisar", "validacao": "#/laboratorio?destino=validar",
+         "campanha": "#/laboratorio?destino=validar", "lote": "#/backtests",
+         "bateria": "#/dados", "caracteristicas": "#/laboratorio?aba=analisar", "extracao": "#/dados"}
 
 
 def _jsonable(value):

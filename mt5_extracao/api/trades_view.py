@@ -60,6 +60,38 @@ def runs(db) -> dict:
             "symbols": sorted({r["symbol"] for r in items if r["symbol"]})}
 
 
+def qualification(config, db, run_id: str, preset: str = None) -> dict:
+    """Pré-requisitos de comparação da execução selecionada, sem recalcular ou gravar."""
+    from mt5_extracao import timeframes
+    from mt5_extracao.analytics import datasets
+    from mt5_extracao.robots import catalog
+    from mt5_extracao.trade_analytics import ledger
+    from mt5_extracao.trade_analytics.execution import modes as registry
+    row = next((item for item in ledger.runs(db) if item["run_id"] == run_id), None)
+    result = {"run": run_id, "allowed_modes": [], "reason": ""}
+    if row is None:
+        return {**result, "reason": "Execução não encontrada no livro."}
+    if row["completeness"] != ledger.COMPLETE:
+        return {**result, "reason": "Comparação exige entradas e direções completas. Relatórios de saída continuam disponíveis."}
+    tf = timeframes.parse(row["timeframe"]) if row["timeframe"] else None
+    if tf is None:
+        return {**result, "reason": "Timeframe desconhecido. Recupere a origem antes de comparar."}
+    try:
+        snapshot = datasets.for_run(db, run_id)
+    except ValueError as error:
+        return {**result, "reason": str(error)}
+    if snapshot is None and not any(item["symbol"] == row["symbol"] and item["timeframe"] == tf.label and item["rows"]
+                                    for item in db.data_inventory()):
+        return {**result, "reason": "Sem série local nem referência congelada para comparar. Recupere as barras de origem."}
+    try:
+        robot = catalog.get_robot(catalog.load_catalog(config, db), row["robot_key"] or "")
+    except Exception:
+        robot = None
+    return {**result, "allowed_modes": list(registry.available(robot, preset)),
+            "reason": ("Referência congelada conferida." if snapshot is not None else "Série local disponível; origem histórica não congelada.")
+                      + " O serviço confere barras, fluxos e modo ao calcular."}
+
+
 def import_runs(db, body) -> dict:
     """``mt5x trades import [--include-hidden]``: aditivo; run já no livro ou auxiliar fica de fora."""
     from mt5_extracao.trade_analytics import importers

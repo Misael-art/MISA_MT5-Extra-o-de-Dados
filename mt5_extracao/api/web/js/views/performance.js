@@ -932,37 +932,48 @@ function ledgerTab(root) {
   const calendarBox = h("div");
   const includeHidden = h("input", { type: "checkbox", "aria-label": "Incluir execuções auxiliares" });
   const importButton = h("button", { class: "primary", onclick: () => importRuns() }, "Importar backtests gravados");
+  const importStatus=h("p",{role:"status",class:"hint"});
+  const emptyHelp=()=>h("section",{class:"card"},h("h2",{},"Análises ainda indisponíveis"),
+    h("p",{},"Importe um backtest gravado com operações ou execute um teste em Backtests. Relatórios, regras e trajetórias precisam de uma execução no livro; resultados sem operações não habilitam essas análises."),
+    h("a",{class:"btn",href:"#/backtests"},"Abrir Backtests"));
   clear(root,
     h("p", { class: "hint muted" }, "O livro de operações dos backtests (mt5x trades). Cada número é o da CLI; nada aqui roda backtest novo, só lê o que está gravado (a comparação de modos re-simula um run já gravado, sem gravar)."),
     h("section", { class: "card" }, h("h2", {}, "Livro de operações"),
       h("div", { class: "toolbar" }, importButton, h("label", { class: "check" }, includeHidden, "incluir execuções auxiliares (bateria, paridade)"),
-        h("span", { class: "hint" }, "Aditivo: run já no livro fica como está (mt5x trades import).")), runsBox),
+        h("span", { class: "hint" }, "Aditivo: run já no livro fica como está (mt5x trades import).")), importStatus, runsBox),
     h("div", { class: "section" }, lensBox),
     h("div", { class: "section" }, runBox),
     h("div", { class: "section" }, calendarBox));
 
   let runs = { runs: [], robots: [], symbols: [] };
-  let modes = [];
+  let modes = [], loaded = false;
   async function loadRuns() {
-    try { runs = await api("/api/trades/runs"); } catch (error) { clear(runsBox, errorBox(error)); return; }
+    try { runs = await api("/api/trades/runs"); loaded=true; } catch (error) {
+      clear(runsBox, errorBox(error),h("button",{onclick:loadRuns},"Tentar listar novamente"));
+      if(!loaded){clear(lensBox);clear(runBox);}
+      return;
+    }
     clear(runsBox, table([
-      { label: "Run", value: (r) => r.run_id.slice(0, 12) }, { label: "Robô", value: (r) => r.robot_key }, { label: "Ativo", value: (r) => r.symbol },
+      { label: "Run", value: (r) => h("details",{},h("summary",{},r.run_id.slice(0,12)),h("code",{style:"overflow-wrap:anywhere"},r.run_id)) }, { label: "Robô", value: (r) => r.robot_key }, { label: "Ativo", value: (r) => r.symbol },
       { label: "TF", value: (r) => r.timeframe }, { label: "Fonte", value: (r) => r.source }, { label: "Operações", num: true, value: (r) => fmt.int(r.trades) },
-      { label: "Completude", value: (r) => r.completeness, cls: (r) => (r.completeness === "partial" ? "warn" : "") }], runs.runs,
+      { label: "Completude", value: (r) => r.completeness, cls: (r) => (r.completeness !== "completo" ? "warn" : "") }], runs.runs,
       { empty: "Livro vazio. Importe os backtests gravados ou rode um backtest em Backtests.", maxHeight: "260px" }),
       h("p", { class: "hint" }, `${runs.runs.length} run(s) no livro.`));
-    drawLens();
-    drawRun();
+    if (runs.runs.length) {drawLens();drawRun();}
+    else {clear(lensBox,emptyHelp());clear(runBox);}
   }
 
   async function importRuns() {
     importButton.disabled = true;
+    importStatus.className="hint";importStatus.textContent="Importando resultados gravados…";
     try {
       const done = await api("/api/trades/import", { method: "POST", body: { include_hidden: includeHidden.checked } });
-      toast(`${done.runs} run(s) importado(s), ${done.trades} operação(ões); ${done.skipped} já estavam no livro ou são auxiliares.`);
+      importStatus.textContent=`Importação: ${done.runs} run(s) lido(s), ${done.trades} operação(ões); ${done.skipped} já estavam no livro ou são auxiliares.`;
       await loadRuns();
-    } catch (error) { toast(error.message, "bad"); }
-    importButton.disabled = false;
+    } catch (error) {
+      importStatus.className="notice bad";importStatus.textContent="Falha na importação: "+error.message+". Confira a origem e tente novamente. A importação é aditiva; consulte o livro para confirmar o que foi gravado.";
+      await loadRuns();
+    } finally {importButton.disabled = false;}
   }
 
   // Relatório, insights e simulação de regras por lente (robô ou ativo).
@@ -970,7 +981,6 @@ function ledgerTab(root) {
     const kind = h("select", { "aria-label": "Lente" }, h("option", { value: "robot" }, "Robô"), h("option", { value: "symbol" }, "Ativo"));
     const target = h("select", { "aria-label": "Robô ou ativo da lente" });
     const fill = () => clear(target, (kind.value === "robot" ? runs.robots : runs.symbols).map((x) => h("option", { value: x }, x)));
-    kind.addEventListener("change", fill);
     fill();
     const dims = DIMENSIONS.map(([key, label]) => [key, h("input", { type: "checkbox", checked: DEFAULT_DIMS.includes(key) }), label]);
     const save = h("input", { type: "checkbox" });
@@ -983,19 +993,30 @@ function ledgerTab(root) {
     const status = h("p", { class: "hint muted", role: "status" });
     const buttons = [];
     const lens = () => ({ [kind.value]: target.value });
+    let busy=false;
+    const selectedRuns=()=>runs.runs.filter(r=>(kind.value==="robot"?r.robot_key:r.symbol)===target.value);
+    const update = () => {
+      const eligible=selectedRuns();
+      buttons.forEach((b,i)=>{b.disabled=busy||!eligible.length||(i===2&&!days.some(([,x])=>x.checked)&&!hours.value.trim()&&!noNews.checked&&!noVol.checked);});
+      if(!busy)status.textContent=eligible.length?`${eligible.length} execução(ões) · ${eligible.reduce((n,r)=>n+r.trades,0)} operações. ${eligible.some(r=>r.completeness!=="completo")?"Há registros parciais; análises dependentes da entrada têm limitações. ":""}Simular regras requer ao menos uma regra.`:"Nenhuma execução para esta lente.";
+    };
     const run = async (path, body, drawResult) => {
       if (!target.value) { toast("Escolha um robô ou ativo do livro.", "warn"); return; }
-      buttons.forEach((b) => { b.disabled = true; });
+      busy=true;update();
       status.textContent = "Calculando sobre o livro…";
       clear(out);
       try { drawResult(await api(path, { method: "POST", body })); status.textContent = ""; } catch (error) { status.textContent = ""; clear(out, errorBox(error)); }
-      buttons.forEach((b) => { b.disabled = false; });
+      busy=false;update();
     };
     buttons.push(
       h("button", { class: "primary", onclick: () => run("/api/trades/report", { ...lens(), by: dims.filter(([, box]) => box.checked).map(([k]) => k).join(",") || DEFAULT_DIMS.join(",") }, drawReport) }, "Relatório"),
       h("button", { onclick: () => run("/api/trades/insights", { ...lens(), save: save.checked }, drawInsights) }, "Procurar insights"),
       h("button", { onclick: () => run("/api/trades/simulate", { ...lens(), exclude_days: days.filter(([, box]) => box.checked).map(([i]) => i),
         window: hours.value.trim() || null, no_news: noNews.checked, no_high_vol: noVol.checked, export: exportProposal.checked }, drawSimulation) }, "Simular regras"));
+    kind.addEventListener("change",()=>{fill();clear(out);update();});
+    target.addEventListener("change",()=>{clear(out);update();});
+    for(const el of [...days.map(([,x])=>x),hours,noNews,noVol])el.addEventListener("input",update);
+    update();
     clear(lensBox, h("section", { class: "card" }, h("h2", {}, "Relatório, insights e regras por lente"),
       h("p", { class: "hint" }, "O mesmo de mt5x trades report | insights | simulate --robot | --symbol."),
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Lente", kind, target), ...buttons),
@@ -1040,6 +1061,7 @@ function ledgerTab(root) {
 
   // Um run: trajetória (trades trajectory) e modos de execução (trades compare).
   function drawRun() {
+    if(!loaded||!runs.runs.length){clear(runBox);return;}
     const pick = h("select", { "aria-label": "Run do livro" }, runs.runs.map((r) => h("option", { value: r.run_id }, `${r.run_id.slice(0, 12)} · ${r.robot_key} · ${r.symbol} ${r.timeframe} (${r.trades})`)));
     const unit = h("select", { "aria-label": "Unidade" }, [["money", "moeda"], ["price", "preço"], ["points", "pontos"], ["R", "R"]].map(([v, l]) => h("option", { value: v }, l)));
     const thresholds = h("input", { type: "text", placeholder: "limiares: 100,-50", size: 16, "aria-label": "Limiares" });
@@ -1051,18 +1073,49 @@ function ledgerTab(root) {
     const numbers = (text) => text.split(",").map((x) => x.trim()).filter(Boolean).map(Number);
     const go = async (path, body, drawResult) => {
       if (!pick.value) { toast("O livro não tem runs.", "warn"); return; }
+      if(calculating)return;
+      const id=pick.value;
+      calculating=true;refreshAvailability();
       status.textContent = "Lendo o run…";
       clear(out);
-      try { drawResult(await api(path, { method: "POST", body })); status.textContent = ""; } catch (error) { status.textContent = ""; clear(out, errorBox(error)); }
+      try {const result=await api(path,{method:"POST",body});if(id===pick.value)drawResult(result);}
+      catch(error){if(id===pick.value)clear(out,errorBox(error));}
+      finally{calculating=false;status.textContent="";refreshAvailability();}
     };
+    const trajectory=h("button",{onclick:()=>go("/api/trades/trajectory",{run:pick.value,unit:unit.value,thresholds:numbers(thresholds.value),as_of:asOf.value.trim()||null},drawTrajectory)},"Trajetória");
+    const compare=h("button",{onclick:()=>go("/api/trades/compare",{run:pick.value,modes:modeBoxes.filter(([k,box])=>box.checked&&allowed.has(k)).map(([k])=>k),preset:preset.value.trim()||null},drawCompare)},"Comparar modos");
+    const availability=h("p",{class:"hint",role:"status"});
+    let reviewGeneration=0, allowed=new Set(), pending=false, reviewMessage="", calculating=false;
+    const refreshAvailability=()=>{
+      const r=runs.runs.find(x=>x.run_id===pick.value);
+      trajectory.disabled=!r||calculating;
+      for(const [key,box] of modeBoxes){box.disabled=pending||!allowed.has(key);if(!pending&&!allowed.has(key))box.checked=false;}
+      compare.disabled=calculating||pending||!allowed.size||!modeBoxes.some(([key,box])=>box.checked&&allowed.has(key));
+      availability.textContent=!r?"Selecione uma execução.":`Origem: ${r.source} · ${r.completeness}. ${pending?"Conferindo pré-requisitos…":reviewMessage}`;
+    };
+    const qualify=async()=>{
+      const generation=++reviewGeneration, id=pick.value;
+      pending=true;allowed=new Set();refreshAvailability();
+      try{
+        const q=await api("/api/trades/qualification?"+new URLSearchParams({run:id,preset:preset.value.trim()}));
+        if(generation!==reviewGeneration||q.run!==pick.value)return;
+        allowed=new Set(q.allowed_modes);reviewMessage=q.reason;
+        for(const [key,box] of modeBoxes)if(allowed.has(key)&&modes.find(m=>m.key===key)?.exit)box.checked=true;
+      }catch(error){if(generation!==reviewGeneration)return;reviewMessage="Não foi possível conferir os pré-requisitos: "+error.message;}
+      pending=false;refreshAvailability();
+    };
+    pick.addEventListener("change",()=>{clear(out);qualify();});
+    preset.addEventListener("change",qualify);
+    for(const [,box] of modeBoxes)box.addEventListener("change",refreshAvailability);
+    qualify();
     clear(runBox, h("section", { class: "card" }, h("h2", {}, "Run: trajetória e modos de execução"),
       h("p", { class: "hint" }, "O mesmo de mt5x trades trajectory --run e mt5x trades compare --run. A comparação re-simula o run gravado sobre as mesmas entradas, sem gravar."),
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Run", pick)),
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Unidade", unit), thresholds, asOf,
-        h("button", { onclick: () => go("/api/trades/trajectory", { run: pick.value, unit: unit.value, thresholds: numbers(thresholds.value), as_of: asOf.value.trim() || null }, drawTrajectory) }, "Trajetória")),
+        trajectory),
       h("div", { class: "toolbar" }, modeBoxes.map(([, box, label]) => h("label", { class: "check" }, box, label)), preset,
-        h("button", { onclick: () => go("/api/trades/compare", { run: pick.value, modes: modeBoxes.filter(([, box]) => box.checked).map(([k]) => k), preset: preset.value.trim() || null }, drawCompare) }, "Comparar modos")),
-      status, out));
+        compare),
+      availability,status,out));
 
     function drawTrajectory(t) {
       const reason = { no_trades: "Nenhuma operação no ledger para esse run.", missing_producer_observations: "Run sem observações do produtor: refaça a execução para consultar caixa por ciclo; preço pode ser consultado separadamente." }[t.reason];

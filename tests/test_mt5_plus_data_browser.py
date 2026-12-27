@@ -327,3 +327,82 @@ def test_local_quality_and_strategy_premises_show_short_series(chrome_plus):
     page.text("não há aquecimento suficiente")
     page.capture("premissas")
     assert not page.errors
+
+
+def test_activity_search_reopens_exact_dossier_and_preserves_messages(chrome_plus):
+    """Duas fotografias reais da API; a primeira é encontrada pelo ID integral sem regenerar."""
+    page, ctx = chrome_plus
+    ctx.db.save_ohlcv_data("EURUSD", "5 minutos", _bars(135, "5min"))
+    page.js("location.hash='#/dossie?symbol=EURUSD&tf=M5'")
+    page.text("135 barras")
+    page.click("Gerar dossiê")
+    page.text("fotografia gerada")
+    first = page.js("document.querySelector('a[download]').getAttribute('href')").split("/")[-1].split(".")[0]
+    page.js("""(()=>{const m=document.querySelector('[aria-label="Modo do dossiê"]');m.value='robot';m.dispatchEvent(new Event('change'));})()""")
+    page.click("Gerar dossiê")
+    wait_for("segunda fotografia",lambda:page.js("document.querySelector('a[download]')?.getAttribute('href')?.includes('.html') && !document.querySelector('a[download]').getAttribute('href').includes("+json.dumps(first)+")"))
+    refs=[e["reference"] for e in ctx.events.since()[0] if e.get("reference",{}).get("type")=="dossier"]
+    assert len(refs)==2 and refs[0]["id"]==first
+    page.route("atividade")
+    page.text("Eventos da sessão (tempo real)")
+    page.js("""(()=>{const q=document.querySelector('[aria-label="Buscar eventos"]');q.value=%s;q.dispatchEvent(new Event('input'));})()""" % json.dumps(first))
+    wait_for("evento exato",lambda:page.js("document.querySelectorAll('summary[data-event-action]').length===1"))
+    page.js("document.querySelector('summary[data-event-action]').click()")
+    page.text(first)
+    page.text("Corte UTC:")
+    link=page.js("document.querySelector('.activity-reference a[target=_blank]').getAttribute('href')")
+    assert link==f"/api/dossier/{first}.html?plus_layout=true"
+    result=page.call("Runtime.evaluate",expression="""fetch(%s).then(r=>r.text()).then(t=>{let doc=new DOMParser().parseFromString(t,'text/html');return JSON.parse(doc.getElementById('dashboard-data').textContent).integrity.digest})"""%json.dumps(link),awaitPromise=True,returnByValue=True)
+    assert result["result"]["value"]==first
+    assert len([e for e in ctx.events.since()[0] if e.get("reference",{}).get("type")=="dossier"])==2
+    page.capture("atividade-fotografia")
+    assert not page.errors
+
+
+def test_ledger_empty_partial_complete_and_import_failure(chrome_plus):
+    from mt5_extracao.trade_analytics import ledger
+    from mt5_extracao.robots import catalog, backtest, store
+    page,ctx=chrome_plus
+    page.js("location.hash='#/performance?aba=livro'")
+    page.text("Análises ainda indisponíveis")
+    page.text("Abrir Backtests")
+    assert page.js("![...document.querySelectorAll('button')].some(b=>['Relatório','Comparar modos','Simular regras'].includes(b.textContent)&&!b.disabled)")
+    # Falha de transporte controlada só para a primeira importação. Nenhum serviço externo.
+    page.js("""(()=>{const f=window.fetch;window.fetch=(...a)=>{if(a[0]==='/api/trades/import'){window.fetch=f;return Promise.resolve(new Response(JSON.stringify({message:'Falha QA'}),{status:503}));}return f(...a);};})()""")
+    page.click("Importar backtests gravados")
+    page.text("Falha na importação")
+    page.text("Análises ainda indisponíveis")
+    store.save_run(ctx.db,dict(run_id="QA-parcial",robot_key="mql5:QA",source="strategy tester",
+        symbol="EURUSD",timeframe="M5",data_start="2026-01-01",data_end="2026-01-02",bars=100,
+        created_at="2026-01-02 12:00:00",metrics={"trades":1,"net_profit":5},
+        equity=[],trades=[["2026-01-02T12:00:00",5,1]]))
+    assert not ledger.runs(ctx.db)
+    page.click("Importar backtests gravados")
+    page.text("Importação: 1 run(s) lido(s), 1 operação(ões)")
+    page.text("Origem: mql5_tester · parcial")
+    page.text("Comparação exige entradas e direções completas")
+    assert page.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Comparar modos').disabled")
+    assert page.js("![...document.querySelectorAll('button')].find(b=>b.textContent==='Relatório').disabled")
+    assert page.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Simular regras').disabled")
+    page.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Relatório').click()")
+    page.text("POR ATIVO")
+    page.text("1 sem horário de entrada")
+    assert "+5,00" in page.js("document.querySelector('#main').innerText")
+    page.capture("livro-parcial")
+    ledger.save_trades(ctx.db,"QA-incompativel",[{"entry_time":"2026-01-02T11:00:00","exit_time":"2026-01-02T12:00:00","direction":1,"pnl":5,"volume":1}],robot_key="mql5:QA",symbol="NADA",timeframe="M5",source="mql5")
+    page.click("Importar backtests gravados")
+    page.text("2 run(s) no livro")
+    page.js("""(()=>{const e=document.querySelector('[aria-label="Run do livro"]');e.value='QA-incompativel';e.dispatchEvent(new Event('change'));})()""")
+    page.text("Sem série local nem referência congelada")
+    assert page.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Comparar modos').disabled")
+    ctx.db.save_ohlcv_data("EURUSD","5 minutos",_bars(800))
+    robot=catalog.get_robot(catalog.load_catalog(None,ctx.db),"python:donchian")
+    run=backtest.run_python(ctx.db,None,robot,"EURUSD","M5")
+    assert run["metrics"]["trades"]>0
+    page.click("Importar backtests gravados")
+    page.text("3 run(s) no livro")
+    page.js("""(()=>{const e=document.querySelector('[aria-label="Run do livro"]');e.value=%s;e.dispatchEvent(new Event('change'));})()"""%json.dumps(run["run_id"]))
+    wait_for("modos compatíveis",lambda:page.js("![...document.querySelectorAll('button')].find(b=>b.textContent==='Comparar modos').disabled"))
+    assert page.js("[...document.querySelectorAll('label')].filter(l=>l.textContent.toLowerCase().includes('martingale')&&l.querySelector('input[type=checkbox]')).every(l=>l.querySelector('input').disabled)")
+    page.capture("livro-completo")
+    assert not page.errors

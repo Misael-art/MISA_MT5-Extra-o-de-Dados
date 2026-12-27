@@ -947,7 +947,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                                              study_id=str(study_id) if study_id else None)
         except studies_mod.StudyError as error:
             return _study_error(error)
-        ctx.events.add("estudo", f"{result['message']} ({result['study_id']} · {result['analysis_id'][:12]}).")
+        ctx.events.add("estudo", f"{result['message']} ({result['study_id']} · {result['analysis_id'][:12]}).",
+                       reference={"type": "study", "id": result["study_id"], "revision": result["revision"]})
         return result
 
     @app.post("/api/studies/import")
@@ -966,7 +967,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except studies_mod.StudyError as error:
             return _study_error(error)
         ctx.events.add("estudo", f"Análise importada: {result['message']} ({result['study_id']} · "
-                                 f"{result['analysis_id'][:12]}).")
+                                 f"{result['analysis_id'][:12]}).",
+                       reference={"type": "study", "id": result["study_id"], "revision": result["revision"]})
         return result
 
     @app.post("/api/studies/{study_id}/annotations")
@@ -1923,7 +1925,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             run = result["run"] if robot else result
             ctx.events.add("robos" if robot else "backtest",
                            f"Backtest {key or run['strategy']} em {run['symbol']} {run['timeframe']}: "
-                           f"{run['metrics']['trades']} operações.")
+                           f"{run['metrics']['trades']} operações.",
+                           reference={"type": "individual", "id": ident} if ident else None)
         elif restart:
             ctx.events.add("backtest", "Retomada recusada. Confira plano, recursos e revisão.", "WARNING")
         return result
@@ -1966,7 +1969,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if isinstance(result, dict):
             subject = result["subject"]
             ctx.events.add("dossie", f"Fotografia {result['snapshot_id'][:12]}: "
-                                     f"{subject.get('robot_key') or subject.get('symbol')} no corte {result['as_of_utc']}.")
+                                     f"{subject.get('robot_key') or subject.get('symbol')} no corte {result['as_of_utc']}.",
+                           reference={"type": "dossier", "id": result["snapshot_id"], "cut": result["as_of_utc"]})
         return result
 
     @app.get("/api/dossier/{snapshot_id}.html")
@@ -2105,6 +2109,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def trades_runs():
         return _preset_call(lambda config, db: trades_mod.runs(db))
 
+    @app.get("/api/trades/qualification")
+    def trades_qualification(run: str = Query(..., min_length=1, max_length=200),
+                             preset: Optional[str] = Query(None, max_length=200)):
+        return _preset_call(trades_mod.qualification, run, preset)
+
     @app.get("/api/trades/modes")
     def trades_modes():
         return trades_mod.modes()
@@ -2174,7 +2183,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             row = activity_mod.cancel(_job_registries(), kind, job_id)
         except studies_mod.StudyError as error:
             return _study_error(error)
-        ctx.events.add("atividade", f"Cancelamento pedido: {row['kind_label']} {row['title']}.")
+        ctx.events.add("atividade", f"Cancelamento pedido: {row['kind_label']} {row['title']}.",
+                       reference={"type": "job", "id": row["job_id"], "kind": row["kind"]})
         return row
 
     @app.get("/api/activity/status")
