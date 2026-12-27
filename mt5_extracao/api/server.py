@@ -2072,7 +2072,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     recovery = Recovery()
 
     @app.post("/api/backtests/monitor")
-    async def backtest_control(request: Request):
+    async def backtest_control(request: Request, offset: int = Query(0, ge=0, le=10**7),
+                               limit: Optional[int] = Query(None, ge=1, le=100)):
         action = await _body(request)
         if not isinstance(action, dict):
             return JSONResponse({"error": "Controle inválido."}, status_code=400)
@@ -2089,13 +2090,14 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if set(action) != {"revision", "action", "target"}:
             return JSONResponse({"error": "Informe revisão e escopo do comando."}, status_code=400)
         try:
-            return await run_in_threadpool(ctx.backtest_monitor.control, **action)
+            return await run_in_threadpool(ctx.backtest_monitor.control, offset=offset, limit=limit, **action)
         except ValueError as error:
             return JSONResponse({"error": str(error)}, status_code=409)
 
     @app.get("/api/backtests/monitor")
-    def backtest_monitor(details: bool = True):
-        return ctx.backtest_monitor.snapshot(details)
+    def backtest_monitor(details: bool = True, offset: int = Query(0, ge=0, le=10**7),
+                         limit: Optional[int] = Query(None, ge=1, le=100)):
+        return ctx.backtest_monitor.snapshot(details, offset=offset, limit=limit)
 
     @app.get("/api/backtests/strategies")
     def backtest_strategies():
@@ -2224,16 +2226,17 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return JSONResponse(job, status_code=202)
 
     @app.get("/api/backtests/batches")
-    def latest_backtest_batch():
-        return {"latest": backtest_batches.latest(ctx.db)}
+    def latest_backtest_batch(offset: int = Query(0, ge=0, le=10**7), limit: Optional[int] = Query(None, ge=1, le=100)):
+        return {"latest": backtest_batches.latest(ctx.db, offset=offset, limit=limit)}
 
     @app.get("/api/backtests/batches/{job_id}")
-    def backtest_batch_state(job_id: str):
+    def backtest_batch_state(job_id: str, offset: int = Query(0, ge=0, le=10**7),
+                             limit: Optional[int] = Query(None, ge=1, le=100)):
         job = backtest_batches.get(job_id)
         if job is None:
             return JSONResponse({"ok": False, "state": "trabalho_ausente",
                                  "message": "Lote não encontrado (a prévia foi reiniciada?)."}, status_code=404)
-        return backtests_mod.BacktestBatches.public(job)
+        return backtests_mod.BacktestBatches.public(job, offset=offset, limit=limit)
 
     @app.delete("/api/backtests/batches/{job_id}")
     def backtest_batch_drop(job_id: str):

@@ -136,3 +136,68 @@ def test_source_switch_requires_full_volume_reset_and_previous_day_real_selects_
     assert row["long"]==row["short"]==0 and vol["source"]==2
     write(path,[row],[bars],[vol],[vp])
     assert validate(tmp_path,PARAMS,[])["decisions"]==[]
+
+
+@pytest.mark.parametrize("seconds", [60, 300, 600])
+def test_trace_preserves_every_window_and_excludes_prices_before_the_anchor(tmp_path, monkeypatch, seconds):
+    """A janela de um minuto perde a âncora quando o primeiro instante deixa de ser meia-noite."""
+    import hashlib
+    from mt5_extracao.composition.schema import canonical_json
+    from mt5_extracao.presets import vwap_events
+
+    monkeypatch.setattr(vwap_events._Decisions, "BLOCK", 9)
+    start = 1792454400 // 86400 * 86400
+    raw = [(start+i*seconds, 100., 100.1, 98.1 if i%3 == 0 else 99.9, 100.) for i in range(356)]
+    sizes = [(row[0], 0 if i < 316 else 301, 30) for i,row in enumerate(raw)]
+    book = tmp_path/"Tester/Agent-2/logs/test.log"
+    observations, bars, contexts, volumes, expected = [], [], [], [], []
+    digest = hashlib.sha256()
+    for i in range(299,356):
+        width = min(i+1,308)
+        quotes = raw[i-width+1:i+1]
+        amounts = sizes[i-width+1:i+1]
+        # Reinícios independentes de preço e volume, troca de fonte e descontinuidade.
+        available = i not in (321,322)
+        reset_bars = i in (299,305,334)
+        reset_vol = i in (299,309,316,323) or not available
+        row, vol = context(quotes, amounts, reset=reset_bars, available=available)
+        vol["reset"] = int(reset_vol)
+        observations.append(row)
+        contexts.append(vol)
+        bars.append(quotes if reset_bars else quotes[-1:])
+        volumes.append((amounts if reset_vol else amounts[-1:]) if available else [])
+        if row["long"] or row["short"]:
+            expected.append(row["event_at"])
+        digest.update(canonical_json(dict(context=row, window=quotes,
+            volume_context=tuple(vol.values()),volumes=amounts if available else [])).encode())
+    write(book,observations,bars,contexts,volumes)
+    proof = validate(tmp_path,PARAMS,[])
+    assert proof["trace_sha256"] == digest.hexdigest()
+    assert proof["unavailable_contexts"] == 2 and proof["contexts"] == len(observations)
+    assert [r["event_at"] for r in proof["decisions"]] == expected
+    assert expected and (seconds != 60 or max(expected) <= raw[307][0])
+    if seconds == 60:
+        observations[-2]["long"] = 1
+        write(book,observations,bars,contexts,volumes)
+        with pytest.raises(ValueError,match="VWAP"):
+            validate(tmp_path,PARAMS,[])
+
+
+def test_shared_vwap_requires_identical_parameters_before_calculation(tmp_path, monkeypatch):
+    from mt5_extracao.presets import vwap_events
+    from mt5_extracao.strategies.vwap_bands import VwapBands
+    _, _, signals = trace(tmp_path, count=1500)
+    factory = vwap_events.get_strategy
+    seen = []
+
+    def change_one(key, **options):
+        if seen:
+            options["entry_band_pct"] = 1.5
+        seen.append(options["entry_band_pct"])
+        return factory(key, **options)
+
+    monkeypatch.setattr(vwap_events, "get_strategy", change_one)
+    monkeypatch.setattr(VwapBands, "gerar_sinais", lambda *_: pytest.fail("cálculo com dois contratos diferentes"))
+    with pytest.raises(ValueError, match="VWAP"):
+        validate(tmp_path, PARAMS, signals)
+    assert seen == [1., 1.5]

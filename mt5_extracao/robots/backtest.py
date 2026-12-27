@@ -16,6 +16,7 @@ from typing import Callable, List, Optional, Tuple
 
 from mt5_extracao import profit_factor
 from . import catalog, contract, mql, store
+from .timings import phase
 
 MAX_CURVE_POINTS = 240
 
@@ -149,10 +150,24 @@ def receipt(result):
                 equity=hashlib.sha256(result.floating_equity.to_numpy(dtype="<f8").tobytes()).hexdigest())
 
 
+def _curves(result):
+    """Uma única formatação por instante se os três índices coincidirem, sem reduzir a precisão."""
+    clock = result.account_balance.index
+    stamps = list(map(str, clock))
+    curves = {}
+    for name in ("account_balance", "floating_equity", "performance_equity"):
+        series = getattr(result, name)
+        times = stamps if series.index.identical(clock) else map(str, series.index)
+        curves[name] = [[t, float(v)] for t, v in zip(times, series, strict=True)]
+    flows = result.account_cashflows
+    curves["account_cashflows"] = [[str(t), float(v)] for t, v in flows[flows != 0].items()]
+    return curves
+
+
 def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=None,
                params: Optional[dict] = None, strategy=None, source: str = "backtest", trade_from=None,
                real_spread: bool = True, cashflows=None, data_manifest_id=None, control=None,
-               composition=None, exploratory=False, reviewed_content=None) -> dict:
+               composition=None, exploratory=False, reviewed_content=None, batch_reader=None) -> dict:
     """
     Roda e grava o backtest de uma estratégia Python. `timeframe` é o rótulo da base (ex.: '1 dia').
     `strategy` permite passar a estratégia já montada (ex.: uma DeclaredStrategy), em vez de buscá-la pela chave
@@ -189,8 +204,9 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
     if strategy is None:
         strategy = get_strategy(robot.key.split(":", 1)[1], **(params or {}))
     strategy, source_tf = resolve_backtest(strategy, tf)
-    snapshot = datasets.load(db, data_manifest_id) if data_manifest_id is not None else datasets.capture(
-        db, symbol, source_tf.name, start, end)
+    with phase("open_data"):
+        snapshot = (batch_reader or datasets).load(db, data_manifest_id) if data_manifest_id is not None else datasets.capture(
+            db, symbol, source_tf.name, start, end)
     if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != source_tf.name:
         raise ValueError("Manifesto não corresponde ao ativo/timeframe; escolha a revisão correta.")
     if data_manifest_id is not None:
@@ -231,75 +247,82 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
         start_index = int((pd.to_datetime(df["time"]) < pd.Timestamp(trade_from)).sum())
         if start_index >= len(df):
             raise ValueError(f"Não há barras a partir de {trade_from} no período pedido.")
-    if adapter is None:
-        result = run_backtest(df, strategy, spec, settings, start_index=start_index, cashflows=cashflows,
-                              observation_timeframe=source_tf.name if source not in catalog.HIDDEN_RUN_SOURCES else None,
-                              **({"check": control.check} if control is not None else {}))
-    else:
-        result = adapter.run(df, spec, settings, timeframe=tf.name,
-                             time_basis=snapshot.manifest["time"].get("consumer_basis"),
-                             start_index=start_index, cashflows=cashflows,
-                             observation_timeframe=tf.name if source not in catalog.HIDDEN_RUN_SOURCES else None,
-                             check=control.check if control is not None else None)
-    metrics = {k: v for k, v in result.metrics.items() if k != "exit_reasons"}
-    metrics.update(exit_reasons=result.metrics["exit_reasons"], skipped_min_lot=int(result.skipped_min_lot),
-                   data_manifest_id=snapshot.manifest_id, data_provenance_status="frozen_reference",
-                   data_quality=data_quality,
-                   execution_identity=_python_execution_identity(snapshot, strategy, settings, source=source, currency=account_currency,
-                                                                 reviewed_content=reviewed_content,
-                                                                 trade_from=trade_from, real_spread=real_spread, cashflows=cashflows,
-                                                                 **({"composition": composition} if composition is not None else {})),
-                   instrument_context=dict(spec.provenance),
-                   spec_historical_known=spec.provenance.get("specification_status") == "known",
-                   series_role=spec.provenance.get("series_role", "unknown"),
-                   spec_known=bool(spec.known), real_spread=bool(settings.real_spread and spec.spread_by_hour),
-                   initial_equity=float(settings.initial_equity),
-                   risk_per_trade=float(settings.risk_per_trade))
-    if source_tf is not tf:
-        metrics.update(source_timeframe=source_tf.name, signal_model="closed_bars_next_open",
-                       risk_per_trade=None)
-    if composition is not None:
-        metrics.update(composition=composition.to_dict(), composition_hash=composition.config_hash,
-                       composition_executor="composition_v1", compound=bool(settings.compound))
-    from dataclasses import asdict
-    metrics['comparison_context']=dict(schema_version=1,engine='python_ohlcv_stop_first',settings=asdict(settings),
-        trade_from=str(trade_from) if trade_from is not None else None,
-        source=snapshot.manifest['source'],clock=snapshot.manifest['time'],instrument_spec=asdict(spec),
-        currency=account_currency or None,currency_source='user_declared_account_currency' if account_currency else 'unknown',
-        external_cashflows=bool(cashflows is not None),code_sha256=metrics['execution_identity'].get('code_sha256'))
-    from mt5_extracao.strategies.contract import assessment
-    metrics["financial_evidence"] = assessment(
-        spec, settings, currency=account_currency, server=snapshot.manifest["source"].get("server"),
-        clock_known=snapshot.manifest["time"].get("offset_state") in ("declared", "zone"))
-    if account_currency:metrics['currency']=account_currency
-    if metrics["execution_identity"].get("cache_eligible"):
-        from .method_sheet import describe
-        effective = adapter.rules() if adapter else strategy.exit_rules()
-        metrics["method"] = describe(strategy, effective, settings, metrics.get("composition"))
-        metrics["rules"] = asdict(effective)
-        metrics["execution_receipt"] = receipt(result)
-        metrics["exploratory"] = bool(exploratory or data_quality["eligibility"]["limitations"]
-                                      or metrics["financial_evidence"]["state"] != "documented"
-                                      or tf.name not in strategy.info.timeframes)
-    run = {"run_id": control.run_id if control is not None else uuid.uuid4().hex, "robot_key": robot.key, "source": source, "symbol": symbol,
-           "timeframe": tf.name, "data_start": str(df["time"].iloc[0]), "data_end": str(df["time"].iloc[-1]),
-           "bars": int(len(df)), "params": dict(strategy.params), "metrics": metrics,
-           "data_manifest_id": snapshot.manifest_id, "data_provenance_status": "frozen_reference",
-           "equity": downsample(equity_curve(result.trades, settings.initial_equity, df["time"].iloc[0])),
-           "account_balance": [[str(t), float(v)] for t, v in result.account_balance.items()],
-           "floating_equity": [[str(t), float(v)] for t, v in result.floating_equity.items()],
-           "performance_equity": [[str(t), float(v)] for t, v in result.performance_equity.items()],
-           "account_cashflows": [[str(t), float(v)] for t, v in result.account_cashflows.items() if v != 0],
-           "valuation": {**result.valuation, "stored_cashflow_encoding": "sparse_bar_close_events"},
-           "trades": [[str(t.exit_time), float(t.pnl), float(t.volume)] for t in result.trades],
-           "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")}
+    with phase("calculate"):
+        if adapter is None:
+            result = run_backtest(df, strategy, spec, settings, start_index=start_index, cashflows=cashflows,
+                                  observation_timeframe=source_tf.name if source not in catalog.HIDDEN_RUN_SOURCES else None,
+                                  **({"check": control.check} if control is not None else {}))
+        else:
+            result = adapter.run(df, spec, settings, timeframe=tf.name,
+                                 time_basis=snapshot.manifest["time"].get("consumer_basis"),
+                                 start_index=start_index, cashflows=cashflows,
+                                 observation_timeframe=tf.name if source not in catalog.HIDDEN_RUN_SOURCES else None,
+                                 check=control.check if control is not None else None)
+    with phase("receipt"):
+        metrics = {k: v for k, v in result.metrics.items() if k != "exit_reasons"}
+        metrics.update(exit_reasons=result.metrics["exit_reasons"], skipped_min_lot=int(result.skipped_min_lot),
+                       data_manifest_id=snapshot.manifest_id, data_provenance_status="frozen_reference",
+                       data_quality=data_quality,
+                       execution_identity=_python_execution_identity(snapshot, strategy, settings, source=source, currency=account_currency,
+                                                                     reviewed_content=reviewed_content,
+                                                                     trade_from=trade_from, real_spread=real_spread, cashflows=cashflows,
+                                                                     **({"composition": composition} if composition is not None else {})),
+                       instrument_context=dict(spec.provenance),
+                       spec_historical_known=spec.provenance.get("specification_status") == "known",
+                       series_role=spec.provenance.get("series_role", "unknown"),
+                       spec_known=bool(spec.known), real_spread=bool(settings.real_spread and spec.spread_by_hour),
+                       initial_equity=float(settings.initial_equity),
+                       risk_per_trade=float(settings.risk_per_trade))
+        if source_tf is not tf:
+            metrics.update(source_timeframe=source_tf.name, signal_model="closed_bars_next_open",
+                           risk_per_trade=None)
+        if composition is not None:
+            metrics.update(composition=composition.to_dict(), composition_hash=composition.config_hash,
+                           composition_executor="composition_v1", compound=bool(settings.compound))
+        from dataclasses import asdict
+        metrics['comparison_context']=dict(schema_version=1,engine='python_ohlcv_stop_first',settings=asdict(settings),
+            trade_from=str(trade_from) if trade_from is not None else None,
+            source=snapshot.manifest['source'],clock=snapshot.manifest['time'],instrument_spec=asdict(spec),
+            currency=account_currency or None,currency_source='user_declared_account_currency' if account_currency else 'unknown',
+            external_cashflows=bool(cashflows is not None),code_sha256=metrics['execution_identity'].get('code_sha256'))
+        from mt5_extracao.strategies.contract import assessment
+        metrics["financial_evidence"] = assessment(
+            spec, settings, currency=account_currency, server=snapshot.manifest["source"].get("server"),
+            clock_known=snapshot.manifest["time"].get("offset_state") in ("declared", "zone"))
+        if account_currency:metrics['currency']=account_currency
+        if metrics["execution_identity"].get("cache_eligible"):
+            from .method_sheet import describe
+            effective = adapter.rules() if adapter else strategy.exit_rules()
+            metrics["method"] = describe(strategy, effective, settings, metrics.get("composition"))
+            metrics["rules"] = asdict(effective)
+            metrics["execution_receipt"] = receipt(result)
+            metrics["exploratory"] = bool(exploratory or data_quality["eligibility"]["limitations"]
+                                          or metrics["financial_evidence"]["state"] != "documented"
+                                          or tf.name not in strategy.info.timeframes)
+    with phase("paths"):
+        run = {"run_id": control.run_id if control is not None else uuid.uuid4().hex, "robot_key": robot.key, "source": source, "symbol": symbol,
+               "timeframe": tf.name, "data_start": str(df["time"].iloc[0]), "data_end": str(df["time"].iloc[-1]),
+               "bars": int(len(df)), "params": dict(strategy.params), "metrics": metrics,
+               "data_manifest_id": snapshot.manifest_id, "data_provenance_status": "frozen_reference",
+               "equity": downsample(equity_curve(result.trades, settings.initial_equity, df["time"].iloc[0])),
+               **_curves(result),
+               "valuation": {**result.valuation, "stored_cashflow_encoding": "sparse_bar_close_events"},
+               "trades": [[str(t.exit_time), float(t.pnl), float(t.volume)] for t in result.trades],
+               "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")}
     from mt5_extracao.backtest_progress import current
     observer = current()
     if observer:
         observer.seal()
-    store.save_run(db, run, **({"control": control} if control is not None else {}))
-    from mt5_extracao.trade_analytics import importers       # Laboratório (T16.2): operações completas no livro
-    importers.safely(importers.record_python_run, db, run, result.trades, trajectory=result.trajectory)
+    atomic = control is not None and source == "backtest" and metrics["execution_identity"].get("cache_eligible")
+    with phase("persist"):
+        if atomic:
+            store.save_run(db, run, control=control, book=(snapshot, result))
+        else:
+            store.save_run(db, run, **({"control": control} if control is not None else {}))
+    if not atomic:
+        from mt5_extracao.trade_analytics import importers
+        with phase("ledger"):
+            importers.safely(importers.record_python_run, db, run, result.trades, trajectory=result.trajectory)
     return run
 
 
@@ -654,7 +677,7 @@ def run_many(db, config, robot, symbols, timeframe: str, start=None, end=None, p
 
 
 def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional[str], model: str,
-                   *, config=None, start=None, end=None, data_manifest_id=None, directive=None) -> Optional[dict]:
+                   *, config=None, start=None, end=None, data_manifest_id=None, directive=None, batch_reader=None) -> Optional[dict]:
     """Reutiliza só identidade Python comprovada. Recuperar checkpoint é outra operação.
 
     Dados nativos sem revisão não qualificam cache entre experimentos. Legados
@@ -668,33 +691,37 @@ def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional
     tf = timeframes.parse(timeframe_name)
     if tf is None:
         return None
-    try:
-        from mt5_extracao.strategies.super_atr_cross import resolve_backtest
-        directive = directive or {}
-        strategy, source_tf = resolve_backtest(get_strategy(robot.key.split(":", 1)[1], **directive.get("params", {})), tf)
-        snapshot = datasets.load(db, data_manifest_id) if data_manifest_id is not None else datasets.capture(
-            db, symbol, source_tf.name, start, end)
-        if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != source_tf.name:
+    with phase("identity"):
+        try:
+            from mt5_extracao.strategies.super_atr_cross import resolve_backtest
+            directive = directive or {}
+            strategy, source_tf = resolve_backtest(get_strategy(robot.key.split(":", 1)[1], **directive.get("params", {})), tf)
+            snapshot = (batch_reader or datasets).load(db, data_manifest_id) if data_manifest_id is not None else datasets.capture(
+                db, symbol, source_tf.name, start, end)
+            if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != source_tf.name:
+                return None
+            settings = research.backtest_config(config)
+            composition = None
+            if directive.get("composition"):
+                from mt5_extracao.composition import BaseAdapter, Composition
+                composition = Composition(directive["composition"])
+                settings = BaseAdapter(composition).backtest_config(settings)
+            from .eligibility import currency
+            expected = _python_execution_identity(snapshot, strategy, settings, currency=currency(config),
+                                                  reviewed_content=directive.get("fingerprint"),
+                                                  composition=composition, trade_from=directive.get("trade_from"))
+        except (ValueError, OSError, KeyError):
             return None
-        settings = research.backtest_config(config)
-        composition = None
-        if directive.get("composition"):
-            from mt5_extracao.composition import BaseAdapter, Composition
-            composition = Composition(directive["composition"])
-            settings = BaseAdapter(composition).backtest_config(settings)
-        from .eligibility import currency
-        expected = _python_execution_identity(snapshot, strategy, settings, currency=currency(config),
-                                              reviewed_content=directive.get("fingerprint"),
-                                              composition=composition, trade_from=directive.get("trade_from"))
-    except (ValueError, OSError, KeyError):
-        return None
     if not expected["cache_eligible"]:
         return None
-    for record in store.load_run_summaries(db, robot=robot.key, symbol=symbol, timeframe=tf.name):
+    for record in store.load_run_summaries(db, robot=robot.key, symbol=symbol, timeframe=tf.name,
+                                            with_trades=batch_reader is not None, reuse_digest=expected["digest"]):
         if record["source"] != "backtest" or record["timeframe"] != tf.name or record["symbol"] != symbol:
             continue
         actual = record["metrics"].get("execution_identity", {})
-        if actual.get("cache_eligible") is True and actual.get("version") == 1 and actual.get("digest") == expected["digest"]:
+        if actual == expected:
+            if batch_reader is not None:
+                return record
             records = store.load_runs(db, run_id=record["run_id"])
             return records[0] if records else None
     return None
@@ -729,18 +756,25 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
     results = []
     model = mt5_tools.tester_model(config) if any(r.kind == catalog.MQL5 for r in robots) else ""
     failed = False
+    from .timings import Timings
+    from mt5_extracao.analytics.datasets import BatchReader
+    reader = BatchReader(db) if compact else None
+    times = Timings()
     try:
         options = dict(directives=directives, context=context) if directives is not None else {}
-        if (context or {}).get("forward"):
-            from mt5_extracao.experiments import forward_plan
-            if (resume and not batch_id) or not directives:
-                raise ValueError("A procura de um protocolo novo exige todas as alternativas.")
-            protocol = forward_plan.register(db, config, directives=directives, context=context, guard=budget)
-            context["provenance"] = dict(forward_protocol=protocol["protocol_id"])
-            manifest = protocol["definition"]["roles"]["train"]["data_manifest_id"]
-            options["manifest_ids"] = {budget_mod.job_key(d["robot"], d["symbol"], d["target"],
-                                      d.get("variant")): manifest for d in directives}
-        plan = budget.prepare(jobs, start=start, end=end, preset=preset, resume_latest=resume and batch_id is None, **options)
+        if reader is not None:
+            options["batch_reader"] = reader
+        with phase("prepare"):
+            if (context or {}).get("forward"):
+                from mt5_extracao.experiments import forward_plan
+                if (resume and not batch_id) or not directives:
+                    raise ValueError("A procura de um protocolo novo exige todas as alternativas.")
+                protocol = forward_plan.register(db, config, directives=directives, context=context, guard=budget)
+                context["provenance"] = dict(forward_protocol=protocol["protocol_id"])
+                manifest = protocol["definition"]["roles"]["train"]["data_manifest_id"]
+                options["manifest_ids"] = {budget_mod.job_key(d["robot"], d["symbol"], d["target"],
+                                          d.get("variant")): manifest for d in directives}
+            plan = budget.prepare(jobs, start=start, end=end, preset=preset, resume_latest=resume and batch_id is None, **options)
         if watch:
             watch.prepared(budget)
         def ordered_pairs():
@@ -764,14 +798,16 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                 if entry.get("preparation_error"):
                     control = budget.admit(entry["key"])
                     raise ValueError(entry["preparation_error"])
-                done = budget.recovered(entry["key"])
-                reuse_basis = "checkpoint" if done is not None else ""
-                if done is None and resume and batch_id is None:
-                    done = already_tested(db, robot, symbol, timeframe, preset, model, config=config, start=start, end=end,
-                                          data_manifest_id=entry.get("data_manifest_id"),
-                                          **({"directive": directive} if directive else {}))
-                    if done is not None:
-                        reuse_basis = "execution_identity"
+                with phase("reuse"):
+                    done = budget.recovered(entry["key"], compact=True) if compact else budget.recovered(entry["key"])
+                    reuse_basis = "checkpoint" if done is not None else ""
+                    if done is None and resume and batch_id is None:
+                        done = already_tested(db, robot, symbol, timeframe, preset, model, config=config, start=start, end=end,
+                                              data_manifest_id=entry.get("data_manifest_id"),
+                                              **({"batch_reader": reader} if compact else {}),
+                                              **({"directive": directive} if directive else {}))
+                        if done is not None:
+                            reuse_basis = "execution_identity"
                 if done is not None:
                     budget.remember(entry["key"], done)
                     item.update(run=done, skipped=True, reuse_basis=reuse_basis)
@@ -784,12 +820,15 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                     else:
                         from contextlib import nullcontext
                         opts = directive_options(directive) if directive else {}
+                        if reader is not None:
+                            opts["batch_reader"] = reader
                         stop = datetime.fromisoformat(directive["end"]) if directive.get("end") else end
                         with watch.track(monitor_key(item)) if watch else nullcontext():
                             item["run"] = run_python(db, config, robot, symbol, timeframe, start, stop,
                                                      data_manifest_id=entry.get("data_manifest_id"), control=control,
                                                      **opts)
             except budget_mod.Interrupted as exc:
+                budget.cancel(str(exc))
                 item.update(error=str(exc), status="interrupted")
                 if control is not None:
                     control.result("interrupted", str(exc))
@@ -802,15 +841,21 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                 failed = True
                 if control is not None:
                     control.result("failed", str(exc))
+            if not item["skipped"] and item["run"] and robot.kind == catalog.PYTHON:
+                times.bars += int(item["run"].get("bars", 0))
             if progress:
-                progress(item)
+                with phase("notify"):
+                    progress(item)
             if compact:
                 item["run"] = compact_run(item["run"])
             results.append(item)
     except KeyboardInterrupt:
         budget.cancel()
-    except budget_mod.Interrupted:
-        pass
+    except budget_mod.Interrupted as exc:
+        budget.cancel(str(exc))
     finally:
+        timing = times.finish()
+        if hasattr(budget, "measurements"):
+            budget.measurements["timing"] = timing
         budget.finish(failed=failed)
     return results

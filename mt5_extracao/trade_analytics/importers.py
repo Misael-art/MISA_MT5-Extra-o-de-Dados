@@ -46,15 +46,16 @@ def _execution_timeframe(run: dict) -> str:
     return metrics.get("source_timeframe") or run["timeframe"]
 
 
-def record_python_run(db, run: dict, trades: Iterable, *, trajectory=None) -> int:
+def record_python_run(db, run: dict, trades: Iterable, *, trajectory=None, publication=None) -> int:
     """Operações completas de um backtest Python. 0 se o run for auxiliar."""
     if _hidden(run):
         return 0
     count = ledger.save_trades(db, run["run_id"], trades, robot_key=run["robot_key"], symbol=run["symbol"],
-                               timeframe=_execution_timeframe(run), source=PYTHON, params_hash=params_hash(run.get("params")))
+                               timeframe=_execution_timeframe(run), source=PYTHON, params_hash=params_hash(run.get("params")),
+                               **({"connection": publication[0]} if publication is not None else {}))
     if trajectory:
         from mt5_extracao.trade_analytics.trajectories import store
-        store.save(db, run["run_id"], trajectory, source=PYTHON,
+        store.save(db, run["run_id"], trajectory, source=PYTHON, publication=publication,
                    producer_identity=(run.get("metrics") or {}).get("execution_identity"))
     return count
 

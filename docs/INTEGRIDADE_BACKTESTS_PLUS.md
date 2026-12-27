@@ -318,3 +318,38 @@ O resultado conjunto de procura não comprova desempenho econômico fora da amos
 A tentativa conserva os bytes de configuração em `Tester.request` e compara o arquivo de lançamento com essa cópia antes de iniciar o teste. O lançador remove seu temporário ao terminar. A conferência verifica o SHA-256 da cópia, dos parâmetros e do executável. Se o temporário tiver sobrevivido a uma interrupção, os bytes também precisam coincidir. O teste de regressão em `tests/test_plus_ultra_launch.py` percorre a montagem da configuração, a limpeza e a nova leitura com processos simulados. O vínculo ao banco aceita um diretório absoluto de socket PostgreSQL com porta explícita, usuário, banco e opções do esquema. Endereços ambíguos impedem a preparação.
 
 Para verificar o serviço sem MT5 real use `tests/test_plus_ultra_native.py`, `tests/test_plus_portfolio.py` e `tests/test_plus_ultra_native_browser.py`. A prova física precisa de um passe autorizado em DEMO com dados documentados e revisão original compatível.
+
+## P3 · Tempos, livro e retomada de lotes
+
+Depois do lote, abra **Desempenho da última tentativa**. A tela mostra o tempo do executor e as barras efetivamente calculadas. No quadro de etapas, cada linha tem a duração exclusiva, o número de chamadas, a mediana e o percentil 95. As medições de uma etapa interna não voltam a contar no tempo de sua etapa externa. O restante fica na coordenação. A revisão e a resposta do navegador precisam de medidas próprias.
+
+- O monitor expandido e os resultados exibem 50 itens por página. **Em curso** leva à linha do trabalho ativo. Pausar ou retomar usa o identificador da linha, inclusive na última página. Solicitar um livro consulta o ensaio correspondente, com suas curvas e dados originais.
+- O monitor verifica se há trabalho ao enviar o pedido e novamente ao receber o aceite da fila. Se a primeira consulta ocorreu antes do cadastro, ele repete a consulta a cada 200 ms por até 2,4 s antes de voltar ao intervalo ocioso. Um lote concluído sem atualização visível aparece como sem amostra.
+- A atualização visível mede o intervalo desde o pedido de progresso até o quadro seguinte à alteração da tela. Usa até as 120 últimas consultas concluídas da versão em exibição. A aba em segundo plano e as sondagens posteriores ao fim ficam de fora. O p95 é a observação de posição `ceil(0,95 × n)` na amostra ordenada. Há um aviso ao superar dois segundos ou em falha de consulta durante a execução. Inspecione também o número de amostras e o pior tempo na medição de aceitação.
+- Durante uma tentativa sequencial, a leitura dos preços já decodificados pode ser reutilizada por até quatro revisões, com limite estimado conjunto de 32 MiB para os quadros e manifestos. Cada reutilização confere novamente o manifesto e os blocos persistidos. A referência é exclusiva do lote e da base. O limite da leitura reutilizada não é um teto para a memória do processo. A fita de ticks tem tratamento separado.
+- No lote local com identidade verificável, a mesma transação publica execução, referência aos dados de origem, livro, trajetória e situação do item. O índice parcial usa o identificador da execução para buscar só o resumo mais recente compatível. Antes do reuso, a conferência do resumo inclui as operações gravadas, os parâmetros, as métricas e o recorte. Os registros antigos permanecem legíveis e não recebem prova retroativa. Uma publicação interrompida precisa retornar ao ponto anterior ou aparecer concluída com todos os registros. Uma recuperação bem-sucedida mantém o mesmo identificador e não duplica o livro. Repetir com outras barras, regras, custos ou outra assinatura de motor exige nova avaliação.
+- Na conferência de VWAP, as janelas coincidentes compartilham a leitura dos preços. A série de cada janela precisa preservar a abertura do primeiro dia, a disponibilidade do volume e os limites de causalidade. Os testes comparam as assinaturas de cada contexto e vetam a substituição de uma decisão.
+
+O teste de encerramento do processo de gravação usa somente um filho da suíte e SQLite temporário. Interrompe o processo antes e depois da confirmação no banco e confere identificadores, operações, referências e histórico na reabertura. Outro teste retém a última atualização do monitor e exige que o estado terminal seja publicado com a duração preenchida.
+
+Para reproduzir as verificações locais use `tests/test_plus_batch_performance.py`, `tests/test_plus_batch_performance_pg.py`, `tests/test_plus_batch_performance_browser.py`, `tests/test_plus_backtest_browser.py` e `tests/test_vwap_events.py`. Rode em série com bases temporárias. Confira o orçamento do host antes de aumentar o período e compare a quantidade de cálculos e os recibos de sinal, operações, vetos, curvas e capital, além do tempo.
+
+A expansão do monitor por clique deve manter as linhas na janela mesmo no fim do formulário. A tabela tem rolagem própria. O cabeçalho libera a rolagem da página quando o zoom faz os controles ocuparem mais de um terço da tela ou o conjunto ficar maior do que dois terços. As consultas seguintes preservam a navegação do usuário. A medição externa abaixo considera as respostas do monitor com a área das linhas dentro da janela e aguarda dois quadros do navegador a partir da resposta. O relógio começa no pedido local.
+
+
+### Primeira medição dos lotes
+
+Linux, SQLite, um trabalhador e lote em primeiro plano. Três tentativas com a mesma seleção de pesquisa, 911.610 barras em 14 cálculos e perfil financeiro de teste. Os dois grupos conservaram sinais, preenchimentos, recusas, 17.208 operações simuladas e curvas. O reuso conservou os identificadores. O controle usou o código de efb76d14c9f6 com a mesma instrumentação da medição. Revisão de dados, aceitação do pedido e tempo do navegador ficam fora da duração do executor.
+
+| Medida do lote maior | Controle | Nesta revisão |
+|---|---:|---:|
+| Execução mediana em segundos | 150,06 | 84,29 |
+| Barras por segundo na mediana | 6.075 | 10.815 |
+| Captura mediana em segundos | 13,15 | 13,03 |
+| Livro e trajetória na mediana em segundos | 54,63 | 22,04 |
+| Reuso mediano em segundos | 42,73 | 14,11 |
+| Maior pico do processo em MiB | 572,8 | 535,0 |
+
+No navegador com a aba visível, o p95 do pedido até a atualização do monitor foi de 74,2 ms em 5 amostras do lote de sete e de 194,7 ms em 93 amostras do lote maior. O pior tempo observado neste último foi de 524,3 ms. A meta de dois segundos refere-se ao p95 nessa bancada. Repetir no computador de destino. As medições de tempo não qualificam uma estratégia ou um passe nativo.
+
+Ao repetir a conferência do VWAP com as 480 janelas sintéticas de 1.500 barras, o controle de 3ceaeb62dfb6 levou 20,40 s e a conferência com leitura compartilhada levou 0,22 s na mediana de duas tentativas por versão. As janelas tiveram a mesma assinatura. A série estável não gera entradas. Os cenários com compras, vendas e divergências estão na suíte de regressão.

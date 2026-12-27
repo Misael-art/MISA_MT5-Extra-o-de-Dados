@@ -132,15 +132,7 @@ class _Row:
                 self.opened(size)
                 self._trade(pnl, stamp)
 
-    def public(self, now):
-        m = self.metrics
-        count = m.get("trades", self.count if self.bars else None)
-        net = m.get("net_profit", self.gain - self.loss if self.bars else None)
-        hit = m.get("win_rate", self.wins / self.count if self.count else None) if count else None
-        wins = self.wins if count == self.count else round(count * hit) if hit is not None else None
-        status = m.get("profit_factor_status") or ("defined" if self.loss else
-                                                  "no_losses" if self.count else "unknown" if count else "no_trades")
-        pf = m.get("profit_factor", self.gain / self.loss if self.loss else None)
+    def progress(self, now):
         fraction = self.done / self.bars if self.bars else 0.
         eta = None
         if self.state in ("concluído", "reutilizado", "falhou"):
@@ -154,7 +146,24 @@ class _Row:
         can_control = self.state in ("fila", "executando") and not self.stopping and not self.sealed
         if self.paused or self.stopping:
             eta = None
-        values = dict(id=self.id, paused=self.paused, stoppable=can_control, group=self.group, name=" · ".join(map(_label, self.key)), state=self.state,
+        state = self.state
+        if self.stopping and self.state in ("fila", "executando"):
+            state = "parando"
+        elif self.paused:
+            state = "pausado" if self.parked or self.state == "fila" else "pausando"
+        return state, percent, eta, can_control
+
+    def public(self, now):
+        m = self.metrics
+        count = m.get("trades", self.count if self.bars else None)
+        net = m.get("net_profit", self.gain - self.loss if self.bars else None)
+        hit = m.get("win_rate", self.wins / self.count if self.count else None) if count else None
+        wins = self.wins if count == self.count else round(count * hit) if hit is not None else None
+        status = m.get("profit_factor_status") or ("defined" if self.loss else
+                                                  "no_losses" if self.count else "unknown" if count else "no_trades")
+        pf = m.get("profit_factor", self.gain / self.loss if self.loss else None)
+        state, percent, eta, can_control = self.progress(now)
+        values = dict(id=self.id, paused=self.paused, stoppable=can_control, group=self.group, name=" · ".join(map(_label, self.key)), state=state,
                       percent=percent, eta=eta, bars=self.bars, processed=self.done,
                       exploratory=m.get("exploratory"), batch_id=getattr(self.watch, "batch_id", None),
                       pf=pf if status == "defined" else None, pf_state=status, count=count, wins=wins, hit=hit,
@@ -163,10 +172,6 @@ class _Row:
                       volume=self.volume, dd=m.get("max_drawdown_pct", self.dd),
                       floating_dd=m.get("max_floating_drawdown_pct"),
                       worst=self.worst, worst_time=self.worst_time, best=self.best, best_time=self.best_time)
-        if self.stopping and self.state in ("fila", "executando"):
-            values["state"] = "parando"
-        elif self.paused:
-            values["state"] = "pausado" if self.parked or self.state == "fila" else "pausando"
         return {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in values.items()}
 
 
@@ -243,7 +248,7 @@ class Registry:
         self.version = 0
         self.revision = uuid4().hex
 
-    def control(self, revision, action, target):
+    def control(self, revision, action, target, *, offset=0, limit=None):
         with self.lock:
             if (revision != self.revision or action not in ("pause", "resume", "stop")
                     or (target is not None and not isinstance(target, str))):
@@ -276,7 +281,7 @@ class Registry:
                     raise ValueError("Falha ao salvar o controle. Confira cada lote antes de continuar.") from error
                 for row, _, _ in before:
                     row.wake.notify_all()
-            return self.snapshot()
+            return self.snapshot(offset=offset, limit=limit)
 
     def add(self, group, keys):
         watch = _Watch(self, group, keys)
@@ -304,37 +309,47 @@ class Registry:
             watch.finish(key, result.get("run", result) if isinstance(result, dict) else None)
             watch.end()
 
-    def snapshot(self, details=True):
+    def snapshot(self, details=True, *, offset=0, limit=None):
         with self.lock:
             now = self.now()
             active = any(w.active for w in self.jobs)
             version, revision = self.version, self.revision
             records = [r for w in self.jobs for r in w.rows.values()]
             excluded = sum(getattr(w, "excluded", 0) for w in self.jobs)
-            rows = [r.public(now) for r in records]
+            total = len(records)
+            start = offset if 0 <= offset < total else 0
+            stop = start+limit if limit else total
+            # Só materializar métricas e rótulos da página visível. Totais e ações abrangem a fila inteira.
+            rows = [r.public(now) for r in records[start:stop]] if details else []
             durations = [r.duration for r in records if r.duration]
-        total = len(rows)
-        states = [r["state"] for r in rows]
+            states, running = [], []
+            progress = controllable = exploratory = paused = 0
+            for r in records:
+                state, portion, estimate, control = r.progress(now)
+                states.append(state)
+                if state == "executando":
+                    running.append((portion, estimate))
+                progress += portion or 0
+                controllable += int(control)
+                exploratory += int(r.metrics.get("exploratory") is True)
+                paused += int(r.paused)
         reused = states.count("reutilizado")
         completed = states.count("concluído") + reused
         failed, pending = states.count("falhou"), states.count("fila")
-        running = [r for r in rows if r["state"] == "executando"]
         eta = None
-        if running and all(r["eta"] is not None for r in running):
-            # Estimativa por teste de mesmo peso, sem somar capital de execuções independentes.
+        if running and all(delay is not None for _, delay in running):
             mean = (sum(durations) / len(durations) if durations else
-                    sum(r["eta"] / (1 - r["percent"] / 100) for r in running) / len(running))
-            eta = math.ceil(max(r["eta"] for r in running) + pending * mean / len(running))
+                    sum(delay / (1 - fraction / 100) for fraction, delay in running) / len(running))
+            eta = math.ceil(max(delay for _, delay in running) + pending * mean / len(running))
             for row in rows:
                 if row["state"] == "fila":
                     row["eta"] = math.ceil(mean)
-        percent = round(sum(r["percent"] or 0 for r in rows) / total, 1) if total else 0
-        paused = sum(r["paused"] for r in rows)
         if paused:
             eta = None
-        return dict(version=version, revision=revision, paused=paused, controllable=sum(r["stoppable"] for r in rows),
+        percent = round(progress / total, 1) if total else 0
+        page = dict(offset=start, running_index=states.index("executando") if running else None) if limit else {}
+        return dict(**page, version=version, revision=revision, paused=paused, controllable=controllable,
                     total=total, running=len(running), active=active, completed=completed,
-                    excluded=excluded, exploratory=sum(r["exploratory"] is True for r in rows),
-                    failed=failed, reused=reused, pending=pending, interrupted=states.count("interrompido"),
-                    percent=percent if completed + failed == total else min(99.9, percent),
-                    eta=eta, rows=rows if details else [])
+                    excluded=excluded, exploratory=exploratory, failed=failed, reused=reused, pending=pending,
+                    interrupted=states.count("interrompido"),
+                    percent=percent if completed + failed == total else min(99.9, percent), eta=eta, rows=rows)

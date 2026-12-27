@@ -242,7 +242,7 @@ class Budget:
                 raise Interrupted(self.reason)
 
     def prepare(self, jobs, *, start=None, end=None, preset=None, resume_latest=False,
-                execution=None, context=None, manifest_ids=None, claim=True, directives=None):
+                execution=None, context=None, manifest_ids=None, claim=True, directives=None, batch_reader=None):
         """Fixa o plano uma vez; retomada relê os mesmos manifests, não a base atual."""
         if type(claim) is not bool:
             raise ValueError("A posse do plano exige booleano explícito.")
@@ -311,6 +311,7 @@ class Budget:
             return [by_key[entry["key"]] for entry in entries]
         native_end = end or datetime.now()
         native_start = start or native_end - timedelta(days=365)
+        from .timings import phase
         # Um plano compartilha a primeira revisão capturada de cada fonte.
         # O memo vive só neste preparo; outro lote consulta a origem novamente.
         manifests, absent = {}, {}
@@ -325,14 +326,17 @@ class Budget:
                     continue
                 try:
                     if source not in manifests:
-                        if manifest_ids is None:
-                            snapshot = datasets.capture(self.db, *source, start, stop, guard=self.check)
-                        else:
-                            snapshot = datasets.load(self.db, manifest_ids[entry["key"]])
-                            if ((snapshot.manifest["symbol"], snapshot.manifest["timeframe"]) != source or
-                                    any(value is not None and datasets.selection_time(value) != snapshot.manifest["selection"][name]
-                                        for name, value in (("start", start), ("end", end)))):
-                                raise ValueError("Revisão congelada não corresponde à série/período do plano.")
+                        with phase("capture"):
+                            if manifest_ids is None:
+                                snapshot = datasets.capture(self.db, *source, start, stop, guard=self.check)
+                            else:
+                                snapshot = datasets.load(self.db, manifest_ids[entry["key"]])
+                                if ((snapshot.manifest["symbol"], snapshot.manifest["timeframe"]) != source or
+                                        any(value is not None and datasets.selection_time(value) != snapshot.manifest["selection"][name]
+                                            for name, value in (("start", start), ("end", end)))):
+                                    raise ValueError("Revisão congelada não corresponde à série/período do plano.")
+                            if batch_reader is not None:
+                                batch_reader.remember(snapshot)
                         from .eligibility import snapshot_content
                         proof = snapshot_content(snapshot) if directive.get("fingerprint") else None
                         manifests[source] = (snapshot.manifest_id, proof, stop)
@@ -446,16 +450,17 @@ class Budget:
                 self._record(key, run_id, "running", "")
             return JobBudget(self, key, run_id)
 
-    def recovered(self, key):
+    def recovered(self, key, *, compact=False):
         from . import store
         prior = self._jobs.get(key)
         if prior is None:
             return None
-        records = store.load_runs(self.db, run_id=prior["run_id"])
+        records = (store.load_run_summaries(self.db, run_id=prior["run_id"], with_trades=True) if compact else
+                   store.load_runs(self.db, run_id=prior["run_id"]))
         if records:
             from . import catalog
             record = records[0]
-            expected = next((entry for entry in self._plan["jobs"] if entry["key"] == key), None)
+            expected = self._entries.get(key)
             valid = expected is not None and all(record[field] == expected[name] for field, name in
                                                   (("robot_key", "robot"), ("symbol", "symbol"), ("timeframe", "timeframe")))
             if valid and expected["kind"] == catalog.PYTHON:

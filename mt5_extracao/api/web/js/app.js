@@ -252,8 +252,12 @@ async function boot() {
   const bar = document.querySelector(".global-header");
   function sizeHeader() {
     const height = Math.ceil(bar.getBoundingClientRect().height);
-    // Em zoom alto, liberar a rolagem em vez de prender controles sobre a área de trabalho.
-    const release = height > innerHeight * .34;
+    // A tabela aberta tem rolagem própria. Sem descontá-la o clique soltava o cabeçalho
+    // e o monitor desaparecia acima da tela quando a página já estava rolada.
+    const grid = bar.querySelector("#bt-details:not([hidden]) .bt-scroll");
+    const controls = height - (grid?.offsetHeight || 0);
+    // Preservar pelo menos um terço da tela e liberar os controles em zoom alto.
+    const release = controls > innerHeight * .34 || height > innerHeight * 2 / 3;
     bar.toggleAttribute("data-static", release);
     document.documentElement.style.setProperty("--topbar-height", `${release ? 0 : height}px`);
   }
