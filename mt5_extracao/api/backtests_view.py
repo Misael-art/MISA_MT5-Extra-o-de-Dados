@@ -402,6 +402,7 @@ class BacktestBatches(LocalBatchHistory):
             if not saved or saved["plan"].get("context", {}).get("workflow") != "plus-batch-v2":
                 raise StudyError("revisao_ausente", "Plano congelado indisponível para retomada.", 409)
             context = saved["plan"]["context"]
+            self._check_runtime(context)
             if expected_revision is not None:
                 from mt5_extracao.robots.batch_retry import revision
                 if revision(saved) != expected_revision or context["request"] != request:

@@ -415,6 +415,18 @@ cancelamento, interrupção individual, reuso, troca de dados da base, falha té
 da prova. Há cenários específicos para uma falha inesperada do monitor entre duas gravações e para uma pesquisa cronológica retomada sem nova reserva ou acesso à janela final. A verificação de integridade do resumo que orienta a fila não substitui a
 reprodução dos sinais, das curvas e da trajetória exigida para avaliação do preset.
 
+### Ambiente numérico de uma revisão
+
+O cálculo individual já distinguia as versões do Python, do pandas e do NumPy. A revisão e o plano de recuperação podiam manter a mesma assinatura depois de uma mudança de versão. Em um ensaio interrompido, o servidor aceitou continuar o lote com outro ambiente. Essa execução ficou fora do aceite.
+
+A assinatura do motor, a revisão, o plano e a identidade individual passaram a considerar o mesmo conjunto de versões. A retomada manual ou automática por Dados e Backtests recusa a divergência antes de abrir a fila. Os registros anteriores continuam disponíveis para consulta.
+
+Para recuperar o plano, confira as versões registradas no contexto da revisão e na identidade de execução. Se o ambiente original não estiver disponível ou o plano for anterior ao registro das versões, faça uma revisão nova e recalcule a seleção. Preserve os resultados antigos para comparação.
+
+Execute `python -m pytest -q tests/test_plus_batch_environment.py tests/test_plus_batch_retry.py tests/test_plus_battery_retry.py`. Os testes mudam a versão informada de um componente por vez. Uma revisão antiga precisa ser recusada, sem alterar o plano, as reservas ou os resultados. Depois de restaurar as versões, a primeira combinação concluída deve conservar o mesmo identificador.
+
+Na verificação local, passaram 297 testes de regressão, 7 de navegador e 5 de PostgreSQL isolado. O diagnóstico offline teve 16 itens em ordem, dois avisos e nenhuma falha.
+
 ## P3 · Catálogo de condições por ativo e tempo
 
 As revisões de um grupo têm dois usos no livro, em **Compor Ultra**.
