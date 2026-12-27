@@ -11,7 +11,12 @@ export function contractControls(selection, changed) {
     h("summary", {}, "Contratos e custos dos ativos selecionados"),
     h("p", { class: "hint" }, "Grava os contratos atuais na base local e verifica lucro, perda e margem. A leitura do terminal não envia ordens. Uma observação atual não comprova a vigência no passado."),
     h("div", { class: "toolbar wrap" }, button,
-      h("label", { class: "check" }, calibrate, " Calibrar spread com os ticks locais")), result, historicalTerms(selection, changed));
+      h("label", { class: "check" }, calibrate, " Calibrar spread com os ticks locais"),
+      h("button", { type:"button", onclick: () => {
+        const names = [...new Set(selection())].filter(Boolean);
+        if (names.length !== 1) { clear(result, "Selecione um ativo para preparar os ticks."); return; }
+        location.hash = "#/dados?" + new URLSearchParams({ abrir: "ticks", symbol:names[0] });
+      } }, "Preparar coleta de ticks")), result, historicalTerms(selection, changed));
   async function update() {
     if (button.disabled) return;
     const symbols = [...new Set(selection())];

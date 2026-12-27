@@ -283,6 +283,16 @@ class TerminalGateway:
             return None
         return data
 
+    def ticks_between(self, symbol, start, end):
+        """copy_ticks_range inclui a borda direita. O extrator escolhe os milissegundos de cada bloco."""
+        first = int(start.replace(tzinfo=_dt.timezone.utc).timestamp())
+        last = int(end.replace(tzinfo=_dt.timezone.utc).timestamp())
+        flags = getattr(self._mt5(), "COPY_TICKS_ALL", None)
+        if flags is None:
+            return None
+        data, problem = self._call("copy_ticks_range", symbol, first, last, flags)
+        return None if problem else data
+
     def rates_between(self, symbol, timeframe_value, start, end):
         """Lê um intervalo inclusivo usando a mesma coordenada de tempo retornada pelo MT5."""
         first = int(start.replace(tzinfo=_dt.timezone.utc).timestamp())

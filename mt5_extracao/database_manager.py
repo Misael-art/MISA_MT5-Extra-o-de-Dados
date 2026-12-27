@@ -7,7 +7,7 @@ import json
 import threading
 import traceback
 from datetime import datetime
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from sqlalchemy import bindparam, create_engine, text, inspect, MetaData, Table # Adicionado inspect
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -780,9 +780,9 @@ class DatabaseManager:
                     if name not in existing:
                         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
 
-    def record_block(self, table_name, start, end, rows, status, source, quality=None):
+    def record_block(self, table_name, start, end, rows, status, source, quality=None, *, transaction=None):
         """Registra (ou atualiza) o resultado da extração de um bloco (quality: relatório de data_quality)."""
-        with self.engine.begin() as conn:
+        with (self.engine.begin() if transaction is None else nullcontext(transaction)) as conn:
             conn.execute(text(
                 "INSERT INTO _extraction_log (table_name, block_start, block_end, rows, status, source, updated_at, "
                 "quality_json) VALUES (:t, :s, :e, :r, :st, :src, :u, :q) "
@@ -832,7 +832,20 @@ class DatabaseManager:
 
     TICK_FIELDS = ("time", "time_msc", "seq", "bid", "ask", "last", "volume", "volume_real", "flags")
 
-    def save_ticks(self, table_name, df):
+    def save_ticks(self, table_name, df, *, protected=None):
+        """A coleta protegida conserva cada sequência e registra sua prova na mesma transação."""
+        if protected is None:
+            return self._write_ticks(table_name, df)
+        if not self._check_time_basis():
+            raise RuntimeError("Base de tempo divergente. Ticks preservados.")
+        with self.engine.begin() as conn:
+            before = protected.count(conn)
+            if not df.empty:
+                self._write_ticks(table_name, df, transaction=conn)
+            protected.confirm(conn)
+            return len(df) - before
+
+    def _write_ticks(self, table_name, df, *, transaction=None):
         """
         Grava ticks com upsert. Chave (time_msc, seq): o MT5 pode devolver vários ticks no mesmo
         milissegundo, e seq (ordem dentro do milissegundo) os mantém distintos e reprocessáveis.
@@ -854,13 +867,14 @@ class DatabaseManager:
         cols = ", ".join(self.TICK_FIELDS)
         params = ", ".join(f":{c}" for c in self.TICK_FIELDS)
         updates = ", ".join(f"{c} = excluded.{c}" for c in self.TICK_FIELDS if c not in ("time_msc", "seq"))
-        with self.engine.begin() as conn:
+        action = f"DO UPDATE SET {updates}" if transaction is None else "DO NOTHING"
+        with (self.engine.begin() if transaction is None else nullcontext(transaction)) as conn:
             conn.execute(text(
                 f'CREATE TABLE IF NOT EXISTS "{table_name}" (time TEXT NOT NULL, time_msc BIGINT NOT NULL, '
-                f'seq INTEGER NOT NULL, bid REAL, ask REAL, last REAL, volume BIGINT, volume_real REAL, '
-                f'flags INTEGER, PRIMARY KEY (time_msc, seq))'))
+                f'seq INTEGER NOT NULL, bid DOUBLE PRECISION, ask DOUBLE PRECISION, last DOUBLE PRECISION, '
+                f'volume BIGINT, volume_real DOUBLE PRECISION, flags INTEGER, PRIMARY KEY (time_msc, seq))'))
             sql = text(f'INSERT INTO "{table_name}" ({cols}) VALUES ({params}) '
-                       f'ON CONFLICT(time_msc, seq) DO UPDATE SET {updates}')
+                       f'ON CONFLICT(time_msc, seq) {action}')
             for i in range(0, len(records), 500):
                 conn.execute(sql, records[i:i + 500])
         return len(records)

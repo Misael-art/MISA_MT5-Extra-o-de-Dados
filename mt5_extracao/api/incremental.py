@@ -10,6 +10,7 @@ from mt5_extracao import services
 from mt5_extracao.timeframes import Timeframe
 
 from .studies import StudyError
+from . import tick_history
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ def validate_series(body):
     ):
         raise StudyError("simbolo_invalido", "Informe os símbolos como aparecem no MT5.", 422)
     symbols = list(dict.fromkeys(symbol.strip() for symbol in symbols))
-    if not isinstance(timeframe, str) or timeframe not in Timeframe.__members__:
+    if not isinstance(timeframe, str) or (timeframe != 'TICKS' and timeframe not in Timeframe.__members__):
         raise StudyError("timeframe_invalido", "Selecione um timeframe nativo do MT5.", 422)
     period = None
     if "period" in body:
@@ -39,6 +40,11 @@ def validate_series(body):
         except (KeyError, TypeError, ValueError):
             raise StudyError("periodo_invalido", "Informe o início e o fim em AAAA-MM-DD, em ordem, a partir de 1970.", 422) from None
         period = (start, end)
+    if timeframe == "TICKS":
+        if (not period or period[1] == dt.date.max or set(body) != {"period", "symbol", "timeframe", "acknowledge"}
+                or body["acknowledge"] is not True):
+            raise StudyError("parametro_invalido", "Confirme a coleta de um ativo por período.", 422)
+        return symbols, tick_history.Series.TICKS, period
     return symbols, Timeframe[timeframe], period
 
 
@@ -175,6 +181,10 @@ class IncrementalJobs:
             if period:
                 bounds = (dt.datetime.combine(period[0], dt.time.min), dt.datetime.combine(period[1], dt.time(23, 59, 59)))
                 request["period"] = {"start": period[0].isoformat(), "end": period[1].isoformat()}
+            if tf is tick_history.Series.TICKS:
+                if source != ("mt5", account[1]):
+                    raise StudyError("origem_indefinida", "Colete barras do MT5 primeiro para identificar a base.", 409)
+                return self._start_ticks(ctx, db, request, tick_history.History(gateway, account, symbols[0], bounds))
             origins = resample.origins(db)
             series = [_prepare_series(db, gateway, account, symbol, tf, origins, bounds) for symbol in symbols]
             if len({item.table for item in series}) != len(series):
@@ -184,11 +194,40 @@ class IncrementalJobs:
             job = {"job_id": job_id, "request": request, "state": "executando", "mode": "history" if period else mode,
                    "created": time.monotonic(), "stage": "", "current": 0, "total": len(series),
                    "source": series[0].history.data_source(), "cancel_requested": False, "error": None, "result": None}
-            self._jobs[job_id] = job
-            if len(self._jobs) > 20:
-                del self._jobs[next(iter(self._jobs))]
+            self._register(job)
             self._advance(ctx, db, job, series, tf, bounds[0] if bounds else None, [])
             return job.copy()
+
+    def _register(self, job):
+        self._jobs[job["job_id"]] = job
+        if len(self._jobs) > 20:
+            del self._jobs[next(iter(self._jobs))]
+
+    def _start_ticks(self, ctx, db, request, history):
+        job = dict(job_id=uuid.uuid4().hex, request=request, mode="history", state="executando",
+                   created=time.monotonic(), stage="Conferindo os ticks", current=0, total=100,
+                   source={"provider": "mt5", "server": history.account[1]},
+                   cancel_requested=False, error=None, result=None)
+
+        def progress(pct, message):
+            with self._lock:
+                job.update(stage=message, current=pct)
+
+        def finished(result, error):
+            with ctx._cache_lock:
+                for key in ("inventory", "base_extras"):
+                    ctx._cache.pop(key, None)
+            with self._lock:
+                state = "cancelado" if job["cancel_requested"] else "erro" if error else "concluido"
+                job.update(state=state, result=result, error=error, stage="Coleta encerrada",
+                           elapsed_s=round(time.monotonic() - job["created"], 1))
+                self._extractor = None
+
+        worker = threading.Thread(target=history.run, args=(db, progress, finished), name="plus-ticks", daemon=True)
+        worker.start()
+        self._register(job)
+        self._extractor = history
+        return job.copy()
 
     def _advance(self, ctx, db, job, series, tf, period_start, results):
         """Sob o lock, inicia só a próxima série ou encerra o trabalho inteiro."""

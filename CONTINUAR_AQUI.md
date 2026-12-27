@@ -6,6 +6,8 @@
 
 **P1 · Vigência documentada de contrato** Em Dados e Backtests, selecione um único ativo. Conferir o arquivo não altera o histórico. A confirmação registra o boletim com fuso, conhecimento e vigência separados. A fonte precisa ser verificada pelo responsável.
 
+**P1 · Histórico de ticks** No modo de extração em Dados, selecione um ativo por vez, confira o período preenchido e confirme o espaço para a fita. A coleta não é automática.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

@@ -159,3 +159,27 @@ na moeda de depósito para validar esse método. Os demais modos conservam a ref
 Para taxas flutuantes indique `fixed` falso e os dois multiplicadores nulos. Uma única referência por lado
 não permite inferir faixas de volume, descontos de hedge, carteira ou conversão cruzada. Taxas variáveis ou
 ausentes deixam o estudo exploratório. As margens do Tester e o recibo da carteira precisam de conferência própria.
+
+## Histórico de ticks
+
+Em **Dados**, selecione um ativo e, no modo de extração do MT5, escolha **Histórico de ticks do MT5**.
+Também há um atalho nos contratos. O intervalo preenchido acompanha o ativo e o timeframe das barras,
+com indicação se a referência usar outros tempos. O timeframe orienta as datas. A fita é uma por ativo.
+Confira o relógio, o servidor, o espaço e o período antes de confirmar. Faça primeiro um intervalo pequeno.
+Sem barras com origem declarada, colete uma série do mesmo servidor antes dos ticks.
+
+A fila de barras e ticks é a mesma. Há cancelamento e uma leitura de cada vez.
+O Plus usa [copy_ticks_range](https://www.mql5.com/en/docs/python_metatrader5/mt5copyticksrange_py)
+com todos os tipos de mudança e transporte de segundos em UTC. Os campos de data usam o relógio
+bruto da série. A janela termina no menor entre a meia-noite após o fim pedido e o minuto posterior
+ao último M1 fechado confirmado pelo terminal. O limite é exclusivo. Cada hora mantém todos os ticks
+no mesmo milissegundo em ordem. As horas sem dados são consultadas novamente na retomada.
+A condição de símbolo nativo comprova a declaração do terminal. Cobertura integral continua desconhecida.
+A fita preserva os valores originais de `time_msc` e o recibo registra `mt5_raw_clock`, provedor e servidor.
+Comprove o deslocamento antes de cruzá-la com uma fonte UTC externa. A ordem não é reconstruída pela hora de exibição.
+
+O modo protegido da prévia lê cada bloco de volta e compara os minutos e a sequência antes de confirmar
+a gravação das cotações e da prova na mesma transação. Um conflito, uma troca de conta ou uma resposta
+malformada interrompe a leitura. Blocos anteriores persistem. Repita a mesma seleção para retomar.
+Correções do provedor exigem outra revisão de dados. Tabelas antigas do PostgreSQL com ponto flutuante
+de precisão simples podem recusar a conferência. Não há conversão destrutiva de históricos anteriores.
