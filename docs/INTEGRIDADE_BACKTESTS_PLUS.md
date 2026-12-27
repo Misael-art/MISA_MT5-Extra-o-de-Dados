@@ -2,6 +2,8 @@
 
 A prévia executa simulações locais. A validação de uma regra e a habilitação de negociação têm processos separados. A conferência nativa requer um passe isolado e confirmado no Strategy Tester DEMO. Nenhuma ação deste fluxo envia ordens a uma conta ou libera negociação.
 
+[Estado da pesquisa, confiabilidade e evidências pendentes](ESTADO_MT5_PLUS_BACKTESTS.md)
+
 ## Preparar os dados
 
 1. Em **Dados**, marque as séries. Confira a cobertura da fonte no relógio da série e os avisos de qualidade. O controle de histórico da conta, no topo, tem outra finalidade.
