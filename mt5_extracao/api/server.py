@@ -270,12 +270,15 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/chart/bars")
     def chart_bars(symbol: str = Query(..., min_length=1, max_length=64),
                    timeframe: str = Query("M5", max_length=4), count: int = Query(1000, ge=10, le=5000),
-                   indicators: str = Query("", max_length=2000), source: str = Query("auto")):
+                   indicators: str = Query("", max_length=2000), source: str = Query("auto"),
+                   date_from: str = Query("", max_length=10), date_to: str = Query("", max_length=10)):
         if source not in ("auto", "terminal", "base"):
             raise HTTPException(400, "Origem inválida.")
         ids = list(dict.fromkeys(item for item in indicators.split(",") if item))
         try:
-            return ctx.chart(symbol, timeframe, count, ids, source)
+            from .data_tools import _day
+            window = dict(start=_day(date_from), end=_day(date_to, end_of_day=True)) if date_from or date_to else {}
+            return ctx.chart(symbol, timeframe, count, ids, source, **window)
         except (ValueError, LookupError) as error:
             raise HTTPException(404 if isinstance(error, LookupError) else 400, str(error))
 
@@ -1434,6 +1437,15 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except studies_mod.StudyError as error:
             return _study_error(error)
 
+    @app.post("/api/data/contracts")
+    async def data_contracts(request: Request):
+        from .contracts_view import update
+        body = await _body(request)
+        result = await run_in_threadpool(_preset_call, update, ctx.gateway, body)
+        if isinstance(result, dict):
+            ctx.events.add("minha base", f"Contratos observados no MT5: {result['observed']}.")
+        return result
+
     @app.post("/api/data/favorites")
     async def data_favorite(request: Request):
         body = await _body(request)
@@ -1449,6 +1461,14 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if isinstance(result, dict):
             ctx.events.add("minha base", f"Benchmark de {result['symbol']}: {result['benchmark'] or 'nenhum'}.")
         return result
+
+    @app.post("/api/data/battery-review")
+    async def data_battery_review(request: Request):
+        body = await _body(request)
+        try:
+            return await run_in_threadpool(base_batteries.submit, ctx, body, review_only=True)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
 
     @app.post("/api/data/battery")
     async def data_battery(request: Request):
@@ -2082,6 +2102,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             return _study_error(error)
         ctx.events.add("backtest", f"Lote {job['batch_id'][:12]} pedido: {job['total']} teste(s).")
         return JSONResponse(job, status_code=202)
+
+    @app.get("/api/backtests/batches")
+    def latest_backtest_batch():
+        return {"latest": backtest_batches.latest(ctx.db)}
 
     @app.get("/api/backtests/batches/{job_id}")
     def backtest_batch_state(job_id: str):

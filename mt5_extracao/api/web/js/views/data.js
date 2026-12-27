@@ -6,6 +6,9 @@ import { connectionPath, params, reveal } from "../destination.js";
 import { api, clear, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
 
 import { store } from "../app.js";
+import { contractControls } from "../contracts.js";
+import { periods, seriesQuery } from "../periods.js";
+import { batchReview } from "../batch_review.js";
 import { coverageText, qualityText, seriesName, seriesReview, revealReview } from "../series.js";
 
 const FORMATS = [["csv", "CSV"], ["excel", "Excel (.xlsx)"], ["parquet", "Parquet"], ["duckdb", "DuckDB"]];
@@ -62,7 +65,11 @@ export function render(main) {
         h("button", { onclick: () => load(true) }, "Atualizar lista"), h("span", { class: "spacer" }),
         h("label", { class: "check" }, extraColumns, " Volume, robô e benchmark")),
       h("div", { class: "toolbar" }, mark, unmark, review, reset, h("span", { class: "spacer" }), startButton),
-      selectionNote, resetNote, selection, body),
+      selectionNote, resetNote, selection, body,
+      contractControls(() => selected().map(r => r.symbol), () => {
+        if (reviewing) discardReview();
+        resetNote.textContent = "Contrato atualizado. Revise o lote para aplicar os novos dados.";
+      })),
     batteryBox, runningBox, detail,
     h("section", { class: "card section", "aria-label": "Atualização incremental do MT5" },
       h("h2", {}, "Histórico de barras do MT5"), connection,
@@ -225,12 +232,18 @@ export function render(main) {
     try { options = await api("/api/backtests/options"); }
     catch (error) { if (active()) clear(batteryBox, errorBox(error)); return; }
     if (!active()) return;
-    const boxes = options.robots.map((r) => ({ robot: r, el: h("input", { type: "checkbox", disabled: !r.python, "aria-label": r.name }) }));
+    const boxes = options.robots.filter(r => r.python).map(r => ({ robot: r, el: h("input", { type: "checkbox", "aria-label": r.name }) }));
+    let plan = null, generation = 0;
+    const decisions = h("div");
     const go = h("button", { class: "primary", onclick: submit }, "Confirmar execução");
     const close = h("button", { onclick: () => { discardReview(); startButton.focus(); } }, "Fechar revisão");
     const status = h("p", { role: "status" });
     const selectedRobots = () => boxes.filter(b => b.el.checked && b.robot.python).map(b => b.robot);
     function refresh() {
+      ++generation;
+      plan = null;
+      clear(decisions);
+      go.textContent = "Conferir elegibilidade";
       const robots = selectedRobots();
       const n = robots.length * series.length;
       const sources = [...new Set(robots.map(r => r.source_timeframe).filter(Boolean))];
@@ -245,14 +258,35 @@ export function render(main) {
       h("h2", {}, "Revisão do lote · Backtests locais"),
       seriesReview(series, base.time_basis),
       h("p", { class: "hint" }, "Cada robô usa todas as barras da série marcada. Os limites de CPU e memória vêm de ROBOTS. MQL5 exige o Strategy Tester. Um teste isolado não aprova a estratégia."),
-      h("div", { class: "toolbar wrap" }, boxes.map(b => h("label", { class: "check" }, b.el, b.robot.python ? b.robot.name : `${b.robot.name} (MQL5)`))),
-      status, h("div", { class: "toolbar" }, go, close));
+      h("div", { class: "toolbar wrap" },
+        h("button", { onclick: () => { if (!submitting) { boxes.forEach(b => { b.el.checked = true; }); refresh(); } } }, "Selecionar todos os robôs"),
+        boxes.map(b => h("label", { class: "check" }, b.el, b.robot.name))),
+      status, decisions, h("div", { class: "toolbar" }, go, close));
     clear(batteryBox, panel);
     revealReview(panel);
     async function submit() {
       if (!active() || submitting || go.disabled) return;
       const body = { series: series.map(r => r.key), robots: selectedRobots().map(r => r.key),
         coverage: series.map(({ key, symbol, timeframe, rows, start, end }) => ({ key, symbol, timeframe, rows, start, end })) };
+      if (!plan) {
+        const revision = ++generation;
+        go.disabled = true;
+        clear(decisions, "Conferindo contratos e períodos…");
+        try {
+          const response = await api("/api/data/battery-review", { method: "POST", body });
+          if (!active() || generation !== revision) return;
+          plan = response;
+          clear(decisions, ...batchReview(response, null, null));
+          go.disabled = !plan.eligible;
+          go.textContent = "Confirmar execução";
+        } catch (e) {
+          if (!active() || generation !== revision) return;
+          clear(decisions, errorBox(e));
+          go.disabled = false;
+        }
+        return;
+      }
+      body.review_id = plan.review_id;
       submitting = go.disabled = close.disabled = startButton.disabled = true;
       boxes.forEach(b => { b.el.disabled = true; });
       status.textContent = "Confirmando o lote revisado…";
@@ -475,14 +509,17 @@ export function render(main) {
   }
   // Leva a série ao Analisar do Laboratório: o gráfico abre no mesmo contexto e o estudo usa a mesma série.
   function openStudy(r) {
-    location.hash = `#/laboratorio?symbol=${encodeURIComponent(r.symbol)}&tf=${encodeURIComponent(r.timeframe_name)}`;
+    location.hash = "#/laboratorio?" + seriesQuery(r, r.period);
   }
   // Leva a série ao gráfico de Operar (barras da base), mantendo os estudos já escolhidos lá.
   function openChart(r) {
     const state = { filter: filter.value, sort, checked: [...checked], extra: extraColumns.checked, offset: window.scrollY };
     sessionStorage.setItem("mt5p.dataReturn", JSON.stringify(state));
     history.replaceState({ ...history.state, mt5pDataList: state }, "", location.href);
-    location.hash = "#/operar?" + new URLSearchParams({ symbol: r.symbol, tf: r.timeframe_name, source: "base", retorno: "dados" });
+    const query = seriesQuery(r, r.period);
+    query.set("source", "base");
+    query.set("retorno", "dados");
+    location.hash = "#/operar?" + query;
   }
   async function showQuality(r, linked = false) {
     const ticket = ++qualityRequest;
@@ -553,10 +590,22 @@ export function render(main) {
     const format = h("select", { "aria-label": "Formato" }, FORMATS.map(([v, l]) => h("option", { value: v }, l)));
     const start = h("input", { type: "date", "aria-label": "De" }), end = h("input", { type: "date", "aria-label": "Até" });
     const link = h("a", { class: "btn primary", download: "" }, "Baixar");
-    const update = () => { const p = { table: r.table, format: format.value }; if (start.value) p.start = start.value; if (end.value) p.end = end.value; link.href = `/api/data/export?${new URLSearchParams(p)}`; };
+    const dates = periods(start, end, "Período da exportação", () => update(), { query: new URLSearchParams(Object.entries(r.period || {}).filter(([, value]) => value)) });
+    dates.sync([r]);
+    const update = () => {
+      const p = { table: r.table, format: format.value };
+      r.period = dates.body();
+      if (r.period.date_from) p.start = r.period.date_from;
+      if (r.period.date_to) p.end = r.period.date_to;
+      link.href = "/api/data/export?" + new URLSearchParams(p);
+    };
     [format, start, end].forEach((el) => el.addEventListener("change", update)); update();
     clear(detail, h("section", { class: "card section", "aria-label": "Exportar série" }, h("h2", {}, `Exportar · ${seriesName(r)}`, h("span", { class: "right" }, "mt5x export")),
-      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Formato", format), h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), link),
+      h("div", { class: "toolbar wrap" }, dates.controls, h("label", { class: "chip" }, "Formato", format), h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), link),
+      dates.hint,
+      h("div", { class: "toolbar" }, h("button", { onclick: () => openChart(r) }, "Gráfico no período"),
+        h("button", { onclick: () => openStudy(r) }, "Estudar no período"),
+        h("button", { onclick: () => { location.hash = "#/backtests?" + seriesQuery(r, r.period); } }, "Backtest no período")),
       h("p", { class: "hint muted" }, "Sem datas, a tabela inteira. O intervalo vale no relógio da base, dias completos. Parquet e DuckDB usam os pacotes opcionais já instalados.")));
   }
   function renderResample() {
@@ -567,9 +616,22 @@ export function render(main) {
     const base = h("select", { "aria-label": "Timeframe de origem" }, (tfs.length ? tfs : all).map((t) => h("option", { value: t }, t)));
     const targets = h("div", { class: "toolbar", role: "group", "aria-label": "Timeframes a montar" }, all.map((t) => h("label", { class: "chip" }, h("input", { type: "checkbox", value: t }), ` ${t}`)));
     const start = h("input", { type: "date", "aria-label": "Resample de" }), end = h("input", { type: "date", "aria-label": "Resample até" });
+    const dates = periods(start, end, "Período para montar barras", () => {});
+    const sync = () => dates.sync(items.filter(r => r.timeframe_name === base.value &&
+        [...chosen.selectedOptions].some(o => o.value === r.symbol)));
+    chosen.addEventListener("change", sync);
+    base.addEventListener("change", sync);
+    if (params().get("abrir") === "reamostrar") {
+      chosen.value = params().get("symbol");
+      base.value = params().get("fonte");
+      for (const input of targets.querySelectorAll("input")) input.checked = input.value === params().get("tf");
+      requestAnimationFrame(() => reveal(chosen, "start"));
+    }
+    sync();
     const out = h("div");
     async function run(button) {
-      const body = { symbols: [...chosen.selectedOptions].map((o) => o.value), base: base.value, targets: [...targets.querySelectorAll("input:checked")].map((i) => i.value), start: start.value || null, end: end.value || null };
+      const period = dates.body();
+      const body = { symbols: [...chosen.selectedOptions].map((o) => o.value), base: base.value, complete_only: true, targets: [...targets.querySelectorAll("input:checked")].map((i) => i.value), start: period.date_from, end: period.date_to };
       button.disabled = true; clear(out, h("p", { class: "hint muted" }, "Montando…"));
       try {
         const r = await api("/api/data/resample", { method: "POST", body });
@@ -581,7 +643,7 @@ export function render(main) {
       finally { button.disabled = false; }
     }
     const go = h("button", { class: "primary", onclick: () => run(go) }, "Montar");
-    clear(resampleBox, h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Ativos", chosen), h("label", { class: "chip" }, "Origem", base), h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), go), targets, out);
+    clear(resampleBox, h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "Ativos", chosen), h("label", { class: "chip" }, "Origem", base), dates.controls, h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), go), dates.hint, h("p", { class: "hint" }, "Somente blocos completos. Séries de outra origem são preservadas."), targets, out);
   }
   function renderMulti() {
     const tables = h("select", { multiple: true, size: String(Math.min(8, Math.max(3, items.length))), "aria-label": "Tabelas a exportar", style: "min-width:320px" },
@@ -589,14 +651,17 @@ export function render(main) {
     const format = h("select", { "aria-label": "Formato da exportação múltipla" }, MULTI.map(([v, l]) => h("option", { value: v }, l)));
     const start = h("input", { type: "date", "aria-label": "Exportação de" }), end = h("input", { type: "date", "aria-label": "Exportação até" });
     const link = h("a", { class: "btn primary", download: "", "aria-disabled": "true" }, "Baixar");
+    const dates = periods(start, end, "Período da exportação múltipla", () => update());
     const update = () => {
+      dates.sync(items.filter(r => [...tables.selectedOptions].some(o => o.value === r.table)));
       const q = new URLSearchParams(); [...tables.selectedOptions].forEach((o) => q.append("table", o.value)); q.set("format", format.value);
-      if (start.value) q.set("start", start.value); if (end.value) q.set("end", end.value);
+      const selected = dates.body();
+      if (selected.date_from) q.set("start", selected.date_from); if (selected.date_to) q.set("end", selected.date_to);
       link.href = tables.selectedOptions.length ? `/api/data/export-many?${q}` : "#"; link.setAttribute("aria-disabled", String(!tables.selectedOptions.length));
     };
     [tables, format, start, end].forEach((el) => el.addEventListener("change", update)); update();
     clear(multiBox, h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Tabelas", tables), h("label", { class: "chip" }, "Formato", format), h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), link),
-      h("p", { class: "hint muted" }, "Ctrl/Shift para escolher várias. O intervalo de datas vale para todas."));
+      dates.controls, dates.hint, h("p", { class: "hint muted" }, "Ctrl/Shift para escolher várias. No modo personalizado as datas valem para todas."));
   }
   const draw = () => {
     if (!base) return;
@@ -643,6 +708,10 @@ export function render(main) {
         else clear(resetNote, "Série ausente na base atual. Confira o símbolo e o período.");
       }
       draw(); if (tools) renderResample(); renderMulti();
+      if (tools && params().get("abrir") === "coleta") {
+        const name = params().get("symbol"), tf = params().get("tf");
+        if (name && tf) prepareExtraction({ symbol: name, timeframe_name: tf });
+      }
       if (Number.isFinite(restoreOffset)) {
         const offset = restoreOffset; restoreOffset = null;
         requestAnimationFrame(() => { if (viewOpen) window.scrollTo({ top: Math.max(0, offset), behavior: "instant" }); });

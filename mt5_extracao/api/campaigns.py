@@ -35,9 +35,9 @@ def robots(config, db) -> dict:
     from mt5_extracao.robots import catalog
     from .presets import _catalog
     items = [{"key": r.key, "name": r.name, "kind": r.kind, "timeframes": list(r.timeframes or []),
-              "executable": r.kind == catalog.PYTHON,
+              "executable": r.kind == catalog.PYTHON, "source_timeframe": r.backtest_source_timeframe,
               "note": None if r.kind == catalog.PYTHON else "Prévia aqui; executar no Tester segue no MT5 Extração."}
-             for r in _catalog(config, db) if r.kind in (catalog.PYTHON, catalog.MQL5)]
+             for r in _catalog(config, db) if r.kind == catalog.PYTHON]
     return {"items": sorted(items, key=lambda r: (r["kind"] != catalog.PYTHON, r["name"].lower()))}
 
 
@@ -69,6 +69,7 @@ def preview(config, db, body) -> dict:
     try:
         plan = sdk.preview_backtest_scope(db, config, robot, None, symbols=symbols or None,
                                           all_symbols=bool(body.get("all_symbols")), scope=body.get("scope") or "Todos",
+                                          require_contract=True,
                                           start=body.get("start"), end=body.get("end"), preset=body.get("preset") or None)
     except ValueError as error:
         raise StudyError("plano_recusado", str(error))

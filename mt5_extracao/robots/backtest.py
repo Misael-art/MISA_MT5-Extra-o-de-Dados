@@ -225,6 +225,10 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
         source=snapshot.manifest['source'],clock=snapshot.manifest['time'],instrument_spec=asdict(spec),
         currency=account_currency or None,currency_source='user_declared_account_currency' if account_currency else 'unknown',
         external_cashflows=bool(cashflows is not None),code_sha256=metrics['execution_identity'].get('code_sha256'))
+    from mt5_extracao.strategies.contract import assessment
+    metrics["financial_evidence"] = assessment(
+        spec, settings, currency=account_currency, server=snapshot.manifest["source"].get("server"),
+        clock_known=snapshot.manifest["time"].get("offset_state") in ("declared", "zone"))
     if account_currency:metrics['currency']=account_currency
     run = {"run_id": control.run_id if control is not None else uuid.uuid4().hex, "robot_key": robot.key, "source": source, "symbol": symbol,
            "timeframe": tf.name, "data_start": str(df["time"].iloc[0]), "data_end": str(df["time"].iloc[-1]),
@@ -598,7 +602,7 @@ def run_many(db, config, robot, symbols, timeframe: str, start=None, end=None, p
 
 
 def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional[str], model: str,
-                   *, config=None, start=None, end=None, data_manifest_id=None) -> Optional[dict]:
+                   *, config=None, start=None, end=None, data_manifest_id=None, directive=None) -> Optional[dict]:
     """Reutiliza só identidade Python comprovada. Recuperar checkpoint é outra operação.
 
     Dados nativos sem revisão não qualificam cache entre experimentos. Legados
@@ -614,28 +618,49 @@ def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional
         return None
     try:
         from mt5_extracao.strategies.super_atr_cross import resolve_backtest
-        strategy, source_tf = resolve_backtest(get_strategy(robot.key.split(":", 1)[1]), tf)
+        directive = directive or {}
+        strategy, source_tf = resolve_backtest(get_strategy(robot.key.split(":", 1)[1], **directive.get("params", {})), tf)
         snapshot = datasets.load(db, data_manifest_id) if data_manifest_id is not None else datasets.capture(
             db, symbol, source_tf.name, start, end)
         if snapshot.manifest["symbol"] != symbol or snapshot.manifest["timeframe"] != source_tf.name:
             return None
-        expected = _python_execution_identity(snapshot, strategy, research.backtest_config(config))
+        settings = research.backtest_config(config)
+        composition = None
+        if directive.get("composition"):
+            from mt5_extracao.composition import BaseAdapter, Composition
+            composition = Composition(directive["composition"])
+            settings = BaseAdapter(composition).backtest_config(settings)
+        expected = _python_execution_identity(snapshot, strategy, settings,
+                                              composition=composition, trade_from=directive.get("trade_from"))
     except (ValueError, OSError, KeyError):
         return None
     if not expected["cache_eligible"]:
         return None
-    for record in store.load_runs(db, robot.key):
+    for record in store.load_run_summaries(db, robot=robot.key, symbol=symbol, timeframe=tf.name):
         if record["source"] != "backtest" or record["timeframe"] != tf.name or record["symbol"] != symbol:
             continue
         actual = record["metrics"].get("execution_identity", {})
         if actual.get("cache_eligible") is True and actual.get("version") == 1 and actual.get("digest") == expected["digest"]:
-            return record
+            records = store.load_runs(db, run_id=record["run_id"])
+            return records[0] if records else None
     return None
+
+
+def compact_run(record):
+    """O orçamento persiste o recibo e as curvas originais. A lista só transporta o resumo."""
+    if not record:
+        return None
+    m = record.get("metrics", {})
+    return {**{k: record[k] for k in ("run_id", "robot_key", "symbol", "timeframe", "bars", "created_at",
+                                      "data_manifest_id", "data_start", "data_end", "params", "source") if k in record},
+            "metrics": {k: v for k, v in m.items() if k not in (
+                "data_quality", "instrument_context", "comparison_context", "composition", "entry_veto_examples")}}
 
 
 def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, preset: Optional[str] = None,
               resume: bool = False, progress: Optional[Callable] = None, run: Optional[Callable] = None,
-              is_running: Optional[Callable] = None, budget=None, batch_id=None, watch=None) -> List[dict]:
+              is_running: Optional[Callable] = None, budget=None, batch_id=None, watch=None, selected=None,
+              directives=None, context=None, compact=False) -> List[dict]:
     """Fila sequencial existente, com orçamento/checkpoint e retomada explícita por batch_id.
 
     --resume localiza o último checkpoint compatível; fora dele só reutiliza
@@ -643,12 +668,15 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
     """
     from . import budget as budget_mod, mt5_tools
     budget = budget or budget_mod.Budget(db, config, batch_id=batch_id)
-    jobs = [(robot, symbol, tf.name) for robot in robots for tf in timeframes for symbol in symbols]
+    from .batch_review import monitor_key
+    jobs = selected if selected is not None else [
+        (robot, symbol, tf.name) for robot in robots for tf in timeframes for symbol in symbols]
     results = []
     model = mt5_tools.tester_model(config) if any(r.kind == catalog.MQL5 for r in robots) else ""
     failed = False
     try:
-        plan = budget.prepare(jobs, start=start, end=end, preset=preset, resume_latest=resume and batch_id is None)
+        options = dict(directives=directives, context=context) if directives is not None else {}
+        plan = budget.prepare(jobs, start=start, end=end, preset=preset, resume_latest=resume and batch_id is None, **options)
         if watch:
             watch.prepared(budget)
         def ordered_pairs():
@@ -657,19 +685,27 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                 return
             pairs = list(zip(jobs, plan))
             while pairs:
-                index = next((i for i, ((r, s, t), _) in enumerate(pairs) if not watch.deferred((r.key, s, t))), 0)
+                index = next((i for i, ((r, s, t), e) in enumerate(pairs)
+                              if not watch.deferred(monitor_key(e["directive"]) if e.get("directive") else (r.key, s, t))), 0)
                 yield pairs.pop(index)
 
         for (robot, symbol, timeframe), entry in ordered_pairs():
             item = {"robot": robot.key, "symbol": symbol, "timeframe": timeframe, "run": None, "error": "", "skipped": False}
+            directive = entry.get("directive", {})
+            if directive:
+                item.update(variant=directive.get("variant"), exploratory=directive["exploratory"])
             control = None
             try:
                 budget.check()
+                if entry.get("preparation_error"):
+                    control = budget.admit(entry["key"])
+                    raise ValueError(entry["preparation_error"])
                 done = budget.recovered(entry["key"])
                 reuse_basis = "checkpoint" if done is not None else ""
                 if done is None and resume and batch_id is None:
                     done = already_tested(db, robot, symbol, timeframe, preset, model, config=config, start=start, end=end,
-                                          data_manifest_id=entry.get("data_manifest_id"))
+                                          data_manifest_id=entry.get("data_manifest_id"),
+                                          **({"directive": directive} if directive else {}))
                     if done is not None:
                         reuse_basis = "execution_identity"
                 if done is not None:
@@ -677,17 +713,24 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                     item.update(run=done, skipped=True, reuse_basis=reuse_basis)
                 else:
                     control = budget.admit(entry["key"])
-                    if entry.get("preparation_error"):
-                        raise ValueError(entry["preparation_error"])
                     if robot.kind == catalog.MQL5:
                         item["run"] = run_mql5(db, config, robot, symbol, timeframe,
                                               datetime.fromisoformat(entry["start"]), datetime.fromisoformat(entry["end"]),
                                               preset, run=run, is_running=is_running, control=control)
                     else:
                         from contextlib import nullcontext
-                        with watch.track((robot.key, symbol, timeframe)) if watch else nullcontext():
-                            item["run"] = run_python(db, config, robot, symbol, timeframe, start, end,
-                                                     data_manifest_id=entry.get("data_manifest_id"), control=control)
+                        opts = {}
+                        if directive:
+                            opts["trade_from"] = directive["trade_from"]
+                            if directive.get("composition"):
+                                opts["composition"] = directive["composition"]
+                            else:
+                                opts["params"] = directive["params"]
+                        stop = datetime.fromisoformat(directive["end"]) if directive.get("end") else end
+                        with watch.track(monitor_key(item)) if watch else nullcontext():
+                            item["run"] = run_python(db, config, robot, symbol, timeframe, start, stop,
+                                                     data_manifest_id=entry.get("data_manifest_id"), control=control,
+                                                     **opts)
             except budget_mod.Interrupted as exc:
                 item.update(error=str(exc), status="interrupted")
                 if control is not None:
@@ -701,9 +744,11 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                 failed = True
                 if control is not None:
                     control.result("failed", str(exc))
-            results.append(item)
             if progress:
                 progress(item)
+            if compact:
+                item["run"] = compact_run(item["run"])
+            results.append(item)
     except KeyboardInterrupt:
         budget.cancel()
     except budget_mod.Interrupted:

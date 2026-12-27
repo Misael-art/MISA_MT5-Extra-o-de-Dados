@@ -730,8 +730,21 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 .strategy-premises { border:1px solid var(--border);border-radius:var(--radius);padding:.7rem; }
 .strategy-premises .kv { grid-template-columns:minmax(7rem,auto) 1fr; }
 
-.batch-review th,.batch-review td {white-space:normal;overflow-wrap:anywhere;}
-.batch-review th:nth-child(3),.batch-review td:nth-child(3) {white-space:nowrap;}
+.batch-grid table { table-layout: fixed; min-width: 55rem; }
+.batch-grid th, .batch-grid td, .batch-grid td.wrap {
+  white-space: normal; overflow-wrap: break-word; min-width: 0; vertical-align: top;
+}
+.batch-grid th:nth-child(1) { width: 15%; }
+.batch-grid th:nth-child(2) { width: 12%; }
+.batch-grid th:nth-child(3) { width: 19%; }
+.batch-grid th:nth-child(4) { width: 18%; }
+.batch-grid th:nth-child(5) { width: 13%; }
+.batch-grid th:nth-child(6) { width: 23%; }
+.batch-grid summary, .strategy-premises summary { cursor: pointer; color: var(--accent); }
+.batch-grid details[open] { overflow-wrap: anywhere; }
+.batch-grid details p { margin-block: .5rem; }
+.batch-grid ul { margin: .4rem 0; padding-left: 1.1rem; }
+.batch-grid li + li { margin-top: .4rem; }
 
 /* UX-12: preserve access to navigation during vertical scrolling; fixed identity and result in wide tables. */
 .nav {position:sticky;top:var(--topbar-height);align-self:start;max-height:calc(100vh - var(--topbar-height));}

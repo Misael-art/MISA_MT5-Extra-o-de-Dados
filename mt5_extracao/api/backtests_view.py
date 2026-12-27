@@ -55,13 +55,25 @@ def options(config, db) -> dict:
     from mt5_extracao import timeframes
     from mt5_extracao.robots import catalog
     names = {tf.label: tf.name for tf in timeframes.Timeframe}
+    inventory = db.data_inventory()
     series = [{"symbol": s["symbol"], "timeframe": names.get(s["timeframe"], s["timeframe"]), "rows": s["rows"]}
-              for s in db.data_inventory()]
+              for s in inventory]
     robots = [{"key": r.key, "name": r.name, "kind": r.kind, "python": r.kind == catalog.PYTHON,
                **({"source_timeframe": r.backtest_source_timeframe, "timeframes": list(r.timeframes)}
                   if r.backtest_source_timeframe else {})}
               for r in catalog.load_catalog(config, db)]
-    return {"series": series, "robots": robots, "timeframes": [t.name for t in timeframes.MAIN]}
+    coverage = [{**s, "start": str(item["start"]) if item.get("start") else None,
+                 "end": str(item["end"]) if item.get("end") else None} for s, item in zip(series, inventory)]
+    return {"series": series, "coverage": coverage, "clock": db.time_context(),
+            "robots": [r for r in robots if r["python"]],
+            "tester": [{"name": r["name"], "key": r["key"], "reason": "MQL5 · exige perfil do Tester"}
+                       for r in robots if not r["python"] and r["key"] in _native_keys()],
+            "timeframes": [t.name for t in timeframes.MAIN]}
+
+
+def _native_keys():
+    from mt5_extracao.presets import NATIVE_PRESET_KEYS
+    return NATIVE_PRESET_KEYS
 
 
 def _params(raw) -> dict:
@@ -92,27 +104,9 @@ def _tf(text):
         raise _refuse(error)
 
 
-def _window_coverage(db, symbol, tf, start=None, end=None):
-    """Contagem e extremos da mesma janela de load_ohlcv, sem congelar nem criar trabalho."""
-    from sqlalchemy import text
-    import pandas as pd
-    with db.consistent_read() as conn:
-        table = db.find_table_for_symbol(symbol, tf.label, connection=conn)
-        if not table:
-            return {"rows":0,"start":None,"end":None,"table":None}
-        where, params = [], {}
-        if start is not None:
-            where.append("time >= :start")
-            params["start"] = db._to_storage(pd.Timestamp(start)).strftime(db._TIME_FMT)
-        if end is not None:
-            where.append("time <= :end")
-            params["end"] = db._to_storage(pd.Timestamp(end)).strftime(db._TIME_FMT)
-        quoted = conn.dialect.identifier_preparer.quote(table)
-        sql=f"SELECT COUNT(*), MIN(time), MAX(time) FROM {quoted}"
-        if where: sql += " WHERE " + " AND ".join(where)
-        n, first, last = conn.execute(text(sql),params).one()
-        return _jsonable({"rows":int(n or 0),"start":db._from_storage(pd.Timestamp(first)) if first is not None else None,
-                          "end":db._from_storage(pd.Timestamp(last)) if last is not None else None,"table":table})
+def _decision_id(verdict):
+    from mt5_extracao.robots import backtest, eligibility
+    return eligibility.digest([backtest._execution_code_digest(), verdict])
 
 
 def strategy_review(config, db, body):
@@ -120,7 +114,6 @@ def strategy_review(config, db, body):
     from dataclasses import asdict
     from mt5_extracao.strategies import get_strategy, research
     from mt5_extracao.strategies.super_atr_cross import resolve_backtest
-    from mt5_extracao import data_quality
     symbol=str(body.get("symbol") or "").strip()
     if not symbol:
         raise StudyError("parametro_invalido","Escolha o ativo.",400)
@@ -132,11 +125,16 @@ def strategy_review(config, db, body):
         strategy,source=resolve_backtest(get_strategy(str(body.get("strategy") or ""),**_params(body.get("params"))),tf)
     except ValueError as error:
         raise _refuse(error)
-    window=_window_coverage(db,symbol,source,start,end)
-    sample=db.load_ohlcv(symbol,source.label,start,end,limit=2000) if window["rows"] else None
-    checked=len(sample) if sample is not None else 0
-    quality=data_quality.check_quality(sample,bar_minutes=1440) if checked else {}
-    structural_ok=bool(checked) and not data_quality.blocks_price_analysis(quality)
+    from mt5_extracao.robots import eligibility
+    facts = eligibility.read(db, symbol, source, start, end)
+    try:
+        verdict = eligibility.check(config, facts, strategy, tf)
+        review_id = _decision_id(verdict)
+    except (ValueError, TypeError, ArithmeticError) as error:
+        raise _refuse(error)
+    window = facts.coverage
+    checked = window["rows"]
+    structural_ok = bool(checked and facts.quality["capabilities"]["ohlcv"]["state"] == "available")
     minimum=int(strategy.min_bars)
     # EMA usa min_periods igual ao período; a EMA longa não existe antes dele.
     indicator_warmup=max(int(strategy.params[k]) for k in ("fast","slow","trend")) if strategy.key=="ema_atr" else None
@@ -147,13 +145,11 @@ def strategy_review(config, db, body):
         limits.append(f"EMA longa/curtas exigem até {indicator_warmup} barras. Nesta janela não há aquecimento suficiente para os sinais.")
     if tf.name not in strategy.info.timeframes and source is tf:
         limits.append(f"{tf.name} fora dos intervalos de referência: teste exploratório permitido, sem evidência de adequação.")
-    if checked != window["rows"]:
-        limits.append("Estrutura verificada apenas na amostra final de até 2.000 barras; a captura de execução confere o conjunto.")
     if not structural_ok and checked:
         limits.append("Preços ou cronologia incompatíveis à leitura OHLC na amostra; confira a qualidade.")
-    spec=db.get_symbol_spec(symbol)
+    spec = facts.spec if facts.spec and facts.spec.known else None
     limits.append("Especificação atual encontrada; vigência histórica será conferida na fotografia." if spec else
-                  "Especificação ausente; valores em dinheiro e lotes podem ser aproximados.")
+                  "Contrato ausente. Atualize o ativo antes de executar.")
     config_used=research.backtest_config(config)
     return _jsonable({"symbol":symbol,"timeframe":tf.name,"source":source.name,"strategy":strategy.key,
         "requested":{"start":body.get("date_from") or None,"end":body.get("date_to") or None},
@@ -163,7 +159,8 @@ def strategy_review(config, db, body):
         "reference_timeframes":list(strategy.info.timeframes),"params":strategy.params,
         "modified":{k:v for k,v in strategy.params.items() if strategy.default_params.get(k)!=v},
         "motor":"Python · signals/backtester · barras fechadas e próximo open",
-        "costs":asdict(config_used),"spread_profile_present":bool(spec and spec.get("spread_profile")),
+        "costs":asdict(config_used),"spread_profile_present":bool(spec and spec.spread_by_hour),
+        "decision":verdict, "review_id":review_id,
         "spec_present":bool(spec),"limitations":limits,"clock":"broker"})
 
 
@@ -189,6 +186,36 @@ def strategy_backtest(config, db, body) -> dict:
         from mt5_extracao.analytics import datasets
         from mt5_extracao.robots import catalog
         from .individual import execute
+        from mt5_extracao.robots import eligibility
+        from mt5_extracao.backtest_progress import current
+        if not (current() and current().watch.restart):
+            review = strategy_review(config, db, body)
+            verdict = review["decision"]
+            proof = body.get("coverage_review")
+            if proof is not None:
+                if not isinstance(proof, dict) or any(proof.get(k) != review["coverage"][k]
+                                                      for k in ("rows", "start", "end")):
+                    raise ValueError("A janela diverge da cobertura revisada. Confira novamente antes de testar.")
+                if "review_id" in proof and proof["review_id"] != review["review_id"]:
+                    raise StudyError("revisao_alterada", "Preços, custos, contrato ou método mudaram. Revise novamente.", 409)
+            if verdict["reason"] == "missing":
+                raise StudyError("sem_dados", research.missing_message([symbol], source_tf), 404)
+            # Compatibilidade da consulta individual de aquecimento: nenhuma ordem, lote ou resultado financeiro.
+            if (verdict["reason"] == "sample" and strategy.key == "ema_atr"
+                    and review["quality"]["structural_ok"]
+                    and review["coverage"]["rows"] < review["warmup"]["indicator_minimum"]):
+                from mt5_extracao.strategies.backtester import BacktestResult, compute_metrics
+                from mt5_extracao.strategies.specs import load_spec
+                import pandas as pd
+                df = db.load_ohlcv(symbol, source_tf.label, start, end)
+                cfg = research.backtest_config(config)
+                empty = BacktestResult(strategy.describe(), [], pd.Series(dtype=float), compute_metrics([], cfg.initial_equity))
+                result = _strategy_result(empty, df, load_spec(db, symbol), strategy, symbol, tf, source_tf)
+                result.update(warmup_only=True, eligible=False)
+                result["view"]["notes"].insert(0, "Somente diagnóstico de aquecimento. Nenhum ensaio foi executado.")
+                return result
+            eligibility.require(verdict)
+            body = dict(body, approved_content=verdict["fingerprint"])
 
         def calculate(manifest, control, prior, guard, frozen_start):
             snapshot = datasets.load(db, manifest)
@@ -200,12 +227,18 @@ def strategy_backtest(config, db, body) -> dict:
                 actual=_jsonable({"rows":len(df),"start":df["time"].iloc[0],"end":df["time"].iloc[-1]})
                 if not isinstance(reviewed,dict) or any(reviewed.get(k)!=actual[k] for k in actual):
                     raise ValueError("A janela congelada diverge da cobertura revisada. Confira novamente antes de testar.")
+            frozen = eligibility.check(config, eligibility.frozen(snapshot), strategy, tf)
+            eligibility.require(frozen)
+            if frozen["fingerprint"] != body.get("approved_content"):
+                raise ValueError("O conteúdo congelado diverge da cobertura revisada. Revise novamente.")
             result = run_backtest(df, strategy, spec, research.backtest_config(config), check=guard.check)
-            return _strategy_result(result, df, spec, strategy, symbol, tf, source_tf)
+            response = _strategy_result(result, df, spec, strategy, symbol, tf, source_tf)
+            response["view"].update(evidence=frozen["financial"], data_manifest_id=manifest)
+            return response
 
         robot = SimpleNamespace(key="python:" + strategy.key, kind=catalog.PYTHON,
                                 backtest_source_timeframe=source_tf.name, timeframes=[tf.name])
-        request = {k: body[k] for k in ("strategy", "symbol", "timeframe", "params", "date_from", "date_to", "coverage_review") if k in body}
+        request = {k: body[k] for k in ("strategy", "symbol", "timeframe", "params", "date_from", "date_to", "coverage_review", "approved_content") if k in body}
         return execute(config, db, "strategy", robot, symbol, tf, start, end, request, calculate)
     except StudyError:
         raise
@@ -224,7 +257,7 @@ def _strategy_result(result, df, spec, strategy, symbol, tf, source_tf):
                           real_spread=bool(spec.spread_by_hour), skipped_min_lot=result.skipped_min_lot))
     notes = []
     if not spec.known:
-        notes.append("Especificação ausente: valores em dinheiro e lotes são aproximados. Rode 'mt5x specs'.")
+        notes.append("Especificação ausente. Atualize o contrato em Dados.")
     elif not spec.spread_by_hour:
         notes.append("Custo otimista: o spread usado é o das barras, o menor de cada período. Meça o real com "
                      f"'mt5x ticks --symbols {symbol}' e 'mt5x specs --symbols {symbol} --calibrate'.")
@@ -288,6 +321,11 @@ class BacktestBatches:
                    "resume": bool(body.get("resume"))}
         if start and end and start > end:
             raise StudyError("periodo_invalido", "O fim do lote deve ser igual ou posterior ao início.", 400)
+        from mt5_extracao.robots.batch_review import normalize
+        try:
+            request.update(normalize(body))
+        except ValueError as error:
+            raise _refuse(error)
         return robots, symbols, tfs, start, end, request
 
     @staticmethod
@@ -310,37 +348,41 @@ class BacktestBatches:
         robots, symbols, tfs, start, end, request = self._selection(ctx, body)
         matrix = self._matrix(ctx.db, robots, symbols, tfs)
         quality = quality_summary(ctx.db)
-        from sqlalchemy import inspect,text
-        from mt5_extracao.strategies import get_strategy
-        from mt5_extracao.strategies.super_atr_cross import resolve_backtest
-        known=set()
-        if inspect(ctx.db.engine).has_table("_robot_runs"):
-            with ctx.db.engine.connect() as conn:
-                known={tuple(row) for row in conn.execute(text("SELECT DISTINCT robot_key,symbol,timeframe FROM _robot_runs"))}
-        windows, details = {}, []
-        for r in matrix:
-            key=r["symbol"],r["source"]
-            if key not in windows:
-                windows[key]=_window_coverage(ctx.db,r["symbol"],_tf(r["source"]),start,end)
-            window=windows[key]
-            reason=None
-            try:
-                resolve_backtest(get_strategy(r["robot"].split(":",1)[-1]),_tf(r["target"]))
-            except ValueError as error:reason=str(error)
-            details.append({"robot":r["robot"],"symbol":r["symbol"],"target":r["target"],"window":window,
-                            "tested_before":(r["robot"],r["symbol"],r["target"]) in known,
-                            "incompatible":reason,"missing":not bool(window["rows"])})
+        from mt5_extracao.robots import batch_review
+        try:
+            plan = batch_review.plan(ctx.config, ctx.db, matrix, request, start, end)
+        except ValueError as error:
+            raise _refuse(error)
         return {"request": request, "matrix": matrix, "time_basis": getattr(ctx.db, "time_basis", "broker"),
                 "quality": {r["coverage"]["key"]: quality.get(r["coverage"]["key"]) for r in matrix if r["coverage"]},
-                "details":details}
+                **plan}
 
     def submit(self, ctx, body, *, recovery_id=None, controls=None) -> dict:
+        from datetime import datetime
+        from mt5_extracao.robots import batch_review, budget as journal
         from mt5_extracao.robots.budget import Budget
         robots, symbols, tfs, start, end, request = self._selection(ctx, body)
         db = ctx.db
-        total = len(robots) * len(symbols) * len(tfs)
-        if "matrix" in body and body["matrix"] != self._matrix(db, robots, symbols, tfs):
-            raise StudyError("cobertura_alterada", "A base ou o robô mudou. Revise o lote novamente.", 409)
+        if recovery_id:
+            saved = journal.checkpoint(db, recovery_id)
+            if not saved or saved["plan"].get("context", {}).get("workflow") != "plus-batch-v2":
+                raise StudyError("revisao_ausente", "Plano congelado indisponível para retomada.", 409)
+            context = saved["plan"]["context"]
+            directives = [r["directive"] for r in saved["plan"]["jobs"]]
+        else:
+            if "matrix" in body and body["matrix"] != self._matrix(db, robots, symbols, tfs):
+                raise StudyError("cobertura_alterada", "A base ou o robô mudou. Revise o lote novamente.", 409)
+            review = self.review(ctx, body)
+            if ("review_id" in body or "matrix" in body) and body.get("review_id") != review["review_id"]:
+                raise StudyError("revisao_alterada", "Dados, custos ou método mudaram. Revise o lote novamente.", 409)
+            directives = list(batch_review.directives(review))
+            context = batch_review.context(review)
+            if not directives:
+                raise StudyError("sem_elegiveis", "Nenhuma combinação elegível. Confira as restrições da revisão.",
+                                 422, counts=review["counts"])
+        total = len(directives)
+        start = datetime.fromisoformat(context["begin"]) if context["begin"] else None
+        end = datetime.fromisoformat(context["finish"]) if context["finish"] else None
         with self._lock:
             if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
                 raise StudyError("lote_em_andamento", "Já há um lote de backtests em andamento; aguarde ou cancele-o.", 409)
@@ -348,7 +390,8 @@ class BacktestBatches:
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "request": request,
                    "created": time.monotonic(), "budget": budget, "batch_id": budget.batch_id, "current": 0,
                    "total": total, "lines": [], "result": None, "error": None}
-            job["controls"] = controls
+            job.update(controls=controls, directives=directives, context=context,
+                       excluded=len(context["exclusions"]), requested=total+len(context["exclusions"]))
             self._jobs[job["job_id"]] = job
             finished = [k for k, v in sorted(self._jobs.items(), key=lambda kv: kv[1]["created"])
                         if v["state"] not in ("na_fila", "executando")]
@@ -365,17 +408,25 @@ class BacktestBatches:
         names = {r.key: r.name for r in robots}
         budget = job["budget"]
 
-        watch = ctx.backtest_monitor.add("Lote", [(r.key, s, t.name) for r in robots for t in tfs for s in symbols])
+        from mt5_extracao.robots.batch_review import monitor_key
+        directives = job["directives"]
+        index = {r.key: r for r in robots}
+        selection = [(index[d["robot"]], d["symbol"], d["target"]) for d in directives]
+        watch = ctx.backtest_monitor.add("Lote", [monitor_key(d) for d in directives])
+        watch.excluded = job["excluded"]
+        watch.batch_id = job["batch_id"]
 
         from .backtest_resume import Resume
         watch.recovery = Resume(ctx.db, "batch", job["request"], job["controls"])
 
         def progress(item):
-            job["batch_id"] = budget.batch_id
-            watch.finish((item["robot"], item["symbol"], item["timeframe"]), item["run"],
+            watch.batch_id = job["batch_id"] = budget.batch_id
+            watch.finish(monitor_key(item), item["run"],
                          reused=item["skipped"], interrupted=item.get("status") == "interrupted")
             job["current"] += 1
             head = f"{names[item['robot']]} {item['symbol']} {item['timeframe']}"
+            if item.get("variant"):
+                head += " · " + item["variant"]
             if item["run"] is None:
                 line = f"{head}: não testado: {item['error']}"
             else:
@@ -387,28 +438,37 @@ class BacktestBatches:
         try:
             results = backtest.run_batch(ctx.db, ctx.config, robots, symbols, tfs, start, end, None,
                                          resume=job["request"]["resume"], progress=progress, budget=budget, watch=watch,
-                                         batch_id=budget.batch_id if budget.explicit_id else None)
+                                         batch_id=budget.batch_id if budget.explicit_id else None, compact=True,
+                                         selected=selection, directives=directives, context=job["context"])
             failed = [r for r in results if r["run"] is None]
             skipped = sum(1 for r in results if r["skipped"])
             partial = bool(budget.reason) or len(results) < job["total"]
             # Mesmo objeto de `robots backtest <r1,r2> --symbols --tfs --json` (data).
             job["result"] = _jsonable(dict(
                 batch=[{**{k: r[k] for k in ("robot", "symbol", "timeframe", "error", "skipped")},
-                        "reuse_basis": r.get("reuse_basis", ""),
+                        "reuse_basis": r.get("reuse_basis", ""), "variant": r.get("variant"),
+                        "exploratory": r.get("exploratory", True),
                         "run": {k: v for k, v in r["run"].items() if k not in ("trades", "equity")} if r["run"] else None}
                        for r in results],
                 summary={"total": job["total"], "tested": len(results) - len(failed) - skipped, "skipped": skipped,
                          "failed": len(failed)},
                 batch_id=budget.batch_id, batch_status="interrupted" if partial else "failed" if failed else "completed",
-                reason=budget.reason, remaining=job["total"] - sum(r["run"] is not None for r in results),
+                reason=budget.reason, remaining=job["total"] - len(results) + sum(
+                    r.get("status") == "interrupted" for r in results), exclusions=job["context"]["exclusions"],
+                exploratory=sum(r.get("exploratory", True) and r["run"] is not None for r in results),
                 resources=budget.measurements))
-            job["state"] = "cancelado" if job.get("canceled") and partial else "concluido"
-            if job["state"] == "cancelado":
-                job["error"] = {"state": "cancelado", "message": budget.reason or "Lote cancelado."}
+            job["state"] = ("cancelado" if job.get("canceled") and partial else "interrompido" if partial
+                            else "erro" if failed and len(failed) == job["total"] else "parcial" if failed
+                            else "concluido")
+            if job["state"] in ("cancelado", "interrompido"):
+                job["error"] = {"state": job["state"], "message": budget.reason or "Lote interrompido."}
+            elif failed:
+                job["error"] = {"state": "falha", "message": f"{len(failed)} falha(s) durante a execução."}
         except Exception as error:                       # falha inesperada não derruba a API
             log.exception("Lote de backtests falhou")
             job.update(state="erro", error={"state": "falha", "message": str(error)})
         finally:
+            watch.batch_id = job["batch_id"] = budget.batch_id
             watch.end()
         job["elapsed_s"] = round(time.monotonic() - started, 3)
         job["stage"] = job["state"]
@@ -416,6 +476,73 @@ class BacktestBatches:
         ctx.events.add("backtest", f"Lote {job['batch_id'][:12]}: {job['state']} ({summary.get('tested', 0)} testado(s), "
                                    f"{summary.get('skipped', 0)} pulado(s), {summary.get('failed', 0)} sem teste; "
                                    f"{job['elapsed_s']} s).", "WARNING" if job["state"] == "erro" else "INFO")
+
+    def latest(self, db):
+        with self._lock:
+            if self._jobs:
+                return self.public(max(self._jobs.values(), key=lambda j: j["created"]))
+        from sqlalchemy import inspect, text
+        from mt5_extracao.robots import budget, backtest, store
+        import json
+
+        if db is None or not inspect(db.engine).has_table("_robot_batch_queue"):
+            return None
+        batch_id = None
+        with db.engine.connect() as conn:
+            for identifier, payload in conn.execution_options(yield_per=8).execute(text(
+                    "SELECT batch_id,plan_json FROM _robot_batch_queue ORDER BY updated_at DESC,batch_id DESC")):
+                plan = json.loads(payload)
+                ctx = plan.get("context") or {}
+                if ctx.get("workflow") == "plus-batch-v2" or (
+                        not ctx and len(plan["jobs"]) > 1 and all(r["kind"] == "python" for r in plan["jobs"])):
+                    batch_id = identifier
+                    break
+        if not batch_id:
+            return None
+        saved = budget.checkpoint(db, batch_id)
+        if not saved:
+            return None
+        heads = {j["job_key"]: j for j in saved["jobs"]}
+        items, failed, reused, interrupted, exploratory = [], 0, 0, 0, 0
+        plan = saved["plan"]
+        for entry in plan["jobs"]:
+            head = heads.get(entry["key"])
+            if not head:
+                continue
+            last = (head["history"] or [{}])[-1]
+            why = last.get("reason", "")
+            run = None
+            if head["status"] == "completed":
+                summary = store.load_run_summaries(db, run_id=head["run_id"])
+                if summary:
+                    run = backtest.compact_run(summary[0])
+                else:
+                    why = "O resultado referenciado não está disponível."
+            skipped = bool(run and why.startswith("reutilizado"))
+            limited = entry.get("directive", {}).get("exploratory", True)
+            exploratory += int(bool(run and limited))
+            reused += int(skipped)
+            if head["status"] in ("interrupted", "running"):
+                interrupted += 1
+            elif run is None:
+                failed += 1
+            items.append(dict(robot=entry["robot"], symbol=entry["symbol"], timeframe=entry["timeframe"],
+                              skipped=skipped, error=why if not run else "", run=run,
+                              exploratory=limited, variant=entry.get("directive", {}).get("variant")))
+        total = len(plan["jobs"])
+        remaining = total - len(items) + interrupted
+        status = saved["status"]
+        state = ("interrompido" if remaining or status not in ("failed", "completed")
+                 else "parcial" if failed and failed < total else "erro" if failed or status == "failed"
+                 else "concluido")
+        exclusions = (plan.get("context") or {}).get("exclusions", [])
+        return _jsonable(dict(job_id=None, batch_id=batch_id, state=state, stage=state, archived=True, lines=[],
+                              current=total-remaining, total=total, requested=total+len(exclusions), excluded=len(exclusions),
+                              elapsed_s=saved["elapsed"], error=None, result=dict(
+                                  batch=items, batch_id=batch_id, batch_status=status, reason=saved["reason"],
+                                  remaining=remaining, exclusions=exclusions, exploratory=exploratory,
+                                  summary=dict(total=total, tested=total-remaining-failed-reused,
+                                               skipped=reused, failed=failed))))
 
     def get(self, job_id: str) -> Optional[dict]:
         with self._lock:
@@ -435,8 +562,8 @@ class BacktestBatches:
     @staticmethod
     def public(job: dict) -> dict:
         data = {k: job.get(k) for k in ("job_id", "state", "stage", "request", "batch_id", "current", "total",
-                                        "elapsed_s", "error")}
+                                        "elapsed_s", "error", "excluded", "requested")}
         data["lines"] = list(job["lines"])
-        if job["state"] in ("concluido", "cancelado"):
+        if job["state"] not in ("na_fila", "executando"):
             data["result"] = job["result"]
         return data

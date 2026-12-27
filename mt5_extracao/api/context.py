@@ -227,8 +227,9 @@ class ApiContext:
         from mt5_extracao import timeframes
 
         by_label = {tf.label: tf.name for tf in timeframes.Timeframe}
+        inventory = self.inventory()["items"]
         series = [{"symbol": item["symbol"], "timeframe": by_label.get(item["timeframe"], item["timeframe"])}
-                  for item in self.inventory()["items"]]
+                  for item in inventory]
         symbols, source = None, "base"
         if self.gateway.connected():
             symbols, source = self.gateway.symbols(), "terminal"
@@ -239,9 +240,10 @@ class ApiContext:
         return {"timeframes": [{"name": tf.name, "label": tf.label} for tf in timeframes.Timeframe],
                 "main_timeframes": [tf.name for tf in timeframes.MAIN],
                 "indicators": self._chart_indicators(), "symbols": symbols[:2000], "symbols_source": source, "base_series": series,
+                "coverage": [dict(s, start=r.get("start"), end=r.get("end")) for s, r in zip(series, inventory)],
                 "default_count": 1000, "max_count": MAX_BARS}
 
-    def bars(self, symbol: str, timeframe: str, count: int = 1000, source: str = "auto") -> tuple:
+    def bars(self, symbol: str, timeframe: str, count: int = 1000, source: str = "auto", *, start=None, end=None) -> tuple:
         """DataFrame com time (datetime), OHLC e volumes + descrição da origem e do relógio."""
         import pandas as pd
         from mt5_extracao import timeframes
@@ -249,6 +251,10 @@ class ApiContext:
             tf = timeframes.Timeframe[timeframe]
         except KeyError:
             raise ValueError(f"Timeframe desconhecido: {timeframe[:10]}")
+        if (start or end) and source != "base":
+            raise ValueError("O recorte de datas do gráfico exige origem Base.")
+        if start and end and start > end:
+            raise ValueError("Início posterior ao fim da série.")
         count = max(10, min(int(count), MAX_BARS))
         if source in ("auto", "terminal") and self.gateway.connected():
             data = self.gateway.rates(symbol, tf.mt5, count)
@@ -263,14 +269,14 @@ class ApiContext:
         db = self.db
         if db is None:
             raise LookupError(self.db_error or "Base indisponível. Consulte o diagnóstico em Configurações.")
-        frame = db.load_ohlcv(symbol, tf.label, limit=count)
+        frame = db.load_ohlcv(symbol, tf.label, start, end, limit=count)
         if frame.empty:
             raise LookupError(f"Sem barras de {symbol} em {tf.label} na base local. "
                               "Confira a cobertura em Dados ou escolha outra série.")
         return frame, {"source": "base", "clock": "servidor", "timeframe": tf.name}
 
-    def chart(self, symbol: str, timeframe: str, count: int, indicator_ids=(), source: str = "auto") -> dict:
-        frame, origin = self.bars(symbol, timeframe, count, source)
+    def chart(self, symbol: str, timeframe: str, count: int, indicator_ids=(), source: str = "auto", **window) -> dict:
+        frame, origin = self.bars(symbol, timeframe, count, source, **window)
         times = [int(ts.timestamp()) if ts.tzinfo else int(ts.replace(tzinfo=_dt.timezone.utc).timestamp())
                  for ts in frame["time"]]
         bars = [{"time": t, "open": float(o), "high": float(h), "low": float(l), "close": float(c),

@@ -15,6 +15,8 @@ import { createIndicatorPicker } from "./indicator_picker.js";
 import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
+import { periods, seriesQuery } from "../periods.js";
+
 const TF_KEYS = { D: "D1", W: "W1", M: "MN1", MN: "MN1" };
 const CHART_TYPES = [["velas", "Velas"], ["barras", "Barras"], ["linha", "Linha"]];
 
@@ -29,6 +31,15 @@ export function render(main, { store }) {
   const timeframe = h("select", { "aria-label": "Timeframe" });
   const count = h("input", { type: "number", min: "10", max: "5000", required: true, value: localStorage.getItem("mt5p.count") || "1000", "aria-label": "Quantidade de candles", style: "width:90px" });
   const source = h("select", { "aria-label": "Origem das barras" }, h("option", { value: "auto" }, "Origem: automática"), h("option", { value: "terminal" }, "Terminal"), h("option", { value: "base" }, "Base"));
+  const from = h("input", { type: "date", "aria-label": "De no gráfico" });
+  const to = h("input", { type: "date", "aria-label": "Até no gráfico" });
+  const dates = periods(from, to, "Período do gráfico", () => draw(), { query: incoming });
+  const datesBox = h("details", { hidden: true },
+    h("summary", {}, "Período da base · últimas barras até o limite do gráfico"),
+    h("div", { class: "toolbar wrap" }, dates.controls, from, to, dates.hint,
+      h("button", { onclick: () => {
+        location.hash = "#/backtests?" + seriesQuery({ symbol: symbol.value, timeframe: timeframe.value }, dates.body());
+      } }, "Backtest no período")));
   const indicatorList = h("div", { class: "ind-list operate-indicator-list", "aria-label": "Indicadores por escala" });
   const positionsBox = h("div");
   const ordersBox = h("div");
@@ -66,7 +77,7 @@ export function render(main, { store }) {
     h("div", { class: "operate-chart-top" },
       h("div", { class: "toolbar" }, h("h2", {}, "Gráfico de consulta"),
         returnToData && h("button", { type: "button", onclick: () => { location.hash = "#/dados?retorno=grafico"; } }, "Voltar à lista de Dados")),
-      chartHeader, h("div", { class: "operate-chart-context" }, meta, fullHistory)),
+      chartHeader, datesBox, h("div", { class: "operate-chart-context" }, meta, fullHistory)),
     chartScroll, angularReadout);
   fullscreen.attach(chartFrame);
   const historyBox = h("div");
@@ -233,13 +244,17 @@ export function render(main, { store }) {
     inFlight = new AbortController();
     meta.textContent = "Carregando…";
     try {
-      const context = JSON.stringify([symbol.value, timeframe.value, count.value, source.value]);
+      datesBox.hidden = source.value !== "base";
+      dates.sync((catalog.coverage || []).filter(r => r.symbol === symbol.value && r.timeframe === timeframe.value));
+      const period = datesBox.hidden ? {} : dates.body();
+      const context = JSON.stringify([symbol.value, timeframe.value, count.value, source.value, period]);
       // Mil barras mensais podem exigir décadas de sincronização no MT5.
       // A mesa abre sua janela operacional antes da consulta longa, sempre na mesma origem.
       const quick = !full && !applied.size && ["W1", "MN1"].includes(timeframe.value) &&
         Number(count.value) > 180 && (source.value === "terminal" || (source.value === "auto" && catalog.symbols_source === "terminal"));
       const params = new URLSearchParams({ symbol: symbol.value, timeframe: timeframe.value,
         count: quick ? 180 : count.value, source: quick || full ? "terminal" : source.value, indicators: [...applied].join(",") });
+      for (const k of ["date_from", "date_to"]) if (period[k]) params.set(k, period[k]);
       const data = await api(`/api/chart/bars?${params}`, { signal: inFlight.signal });
       if (mine !== request) return;                       // chegou depois de uma seleção nova
       ensureChart();
@@ -268,6 +283,7 @@ export function render(main, { store }) {
       const originLabel = data.source === "base" ? "Base local" : data.source === "terminal" ? "Terminal" : data.source;
       const actualRequested = Number(quick ? 180 : count.value);
       meta.textContent = priceMeta = `${data.symbol} · ${data.timeframe} · ${originLabel} · ${fmt.int(data.bars.length)} de ${fmt.int(actualRequested)} barras · relógio do eixo: ${data.clock} · última barra: ${fmt.serverTime(data.bars.at(-1)?.time, true)}`;
+      if (period.date_from || period.date_to) meta.textContent = priceMeta += " · personalizado " + from.value + " a " + to.value;
       if (revealIncoming) {
         revealIncoming = false;
         chartFrame.focus({ preventScroll: true });

@@ -1,5 +1,8 @@
 import { params, reveal } from "../destination.js";
 import { coverageText, qualityText, revealReview } from "../series.js";
+import { contractControls, entryAudit } from "../contracts.js";
+import { periods } from "../periods.js";
+import { batchReview, methodDetail, statusDetail } from "../batch_review.js";
 import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
 // backtest" do Tk, ação Backtest do painel e mt5x robots backtest em lote) e as estratégias (mt5x strategies).
@@ -9,7 +12,7 @@ import { api, card, clear, errorBox, fmt, h, soonCard, table, viewHeader } from 
 
 const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace(".", ","));
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
-const STATE = { na_fila: "Na fila", executando: "Executando", concluido: "Concluído", cancelado: "Cancelado", erro: "Erro" };
+const STATE = { na_fila: "Na fila", executando: "Executando", concluido: "Concluído", parcial: "Parcial com falhas", interrompido: "Interrompido", cancelado: "Cancelado", erro: "Erro" };
 
 
 
@@ -99,7 +102,10 @@ export function render(main) {
       const s = currentStrategy();
       inputs = {};
       clear(paramsBox, Object.entries(s.params).map(([k, v]) => {
-        inputs[k] = h("input", { type: "text", inputmode: "decimal", value: String(v), size: 6, "aria-label": `Parâmetro ${k}` });
+        inputs[k] = k === "volume_source" && s.key === "vwap_bands"
+          ? h("select", { "aria-label": "Volume do VWAP" }, ["Automático · comprovar ambos", "Ticks", "Real"].map((name, i) =>
+            h("option", { value: i, selected: i === v }, name)))
+          : h("input", { type: "text", inputmode: "decimal", value: String(v), size: 6, "aria-label": `Parâmetro ${k}` });
         inputs[k].addEventListener("input",queueReview);
         return h("label", { class: "chip" }, k, inputs[k]);
       }), h("button", { onclick: () => {fillParams();queueReview();} }, "Valores padrão"));
@@ -107,8 +113,8 @@ export function render(main) {
     symbol.addEventListener("change",()=>{explicitChoice=true;fillTf();queueReview();});
     strategy.addEventListener("change",()=>{explicitChoice=true;fillParams();fillTf();queueReview();});
     tf.addEventListener("change",()=>{explicitChoice=true;queueReview();});
-    for(const field of [from,to])field.addEventListener("change",queueReview);
     const query=new URLSearchParams(location.hash.split("?")[1]||"");
+    const dates = periods(from, to, "Período da estratégia", queueReview, { query });
     if(info.items.some(x=>x.key===query.get("strategy")))strategy.value=query.get("strategy");
     if(Object.hasOwn(bySymbol,query.get("symbol")))symbol.value=query.get("symbol");
     fillTf();fillParams();
@@ -121,14 +127,16 @@ export function render(main) {
     if (!options.series.length) { clear(strategyBox, h("p", { class: "notice" }, "A base não tem séries; extraia ou importe dados em Dados.")); return; }
     clear(strategyBox,
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Estratégia", strategy), h("label", { class: "chip" }, "Ativo", symbol),
-        h("label", { class: "chip" }, "TF", tf), h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to)),
+        h("label", { class: "chip" }, "TF", tf), dates.controls, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to)),
+      dates.hint, contractControls(() => [symbol.value], queueReview),
       h("p", { class: "hint" }, "Parâmetros (os valores padrão da estratégia; mude só o que quiser testar):"), paramsBox,
       premises,h("div",{class:"toolbar"},go),status,result);
     queueReview();
     function requestBody(){
-      return {strategy:strategy.value,symbol:symbol.value,timeframe:tf.value,params:Object.fromEntries(Object.entries(inputs).map(([k,el])=>[k,el.value.trim().replace(",",".")])),date_from:from.value||null,date_to:to.value||null};
+      return {strategy:strategy.value,symbol:symbol.value,timeframe:tf.value,params:Object.fromEntries(Object.entries(inputs).map(([k,el])=>[k,el.value.trim().replace(",",".")])),...dates.body()};
     }
     function queueReview(){
+      dates.sync(options.coverage.filter(r => r.symbol === symbol.value && r.timeframe === (currentStrategy().source_timeframe || tf.value)));
       const mine=++reviewGeneration;clearTimeout(timerReview);verified=null;go.disabled=true;
       const body=requestBody();
       if(!explicitChoice){clear(premises,"A série solicitada não pode ser usada. Escolha o contexto explicitamente antes de revisar.");return;}
@@ -153,9 +161,10 @@ export function render(main) {
               h("dt",{},"Parâmetros alterados"),h("dd",{},modified),
               h("dt",{},"Capital e risco"),h("dd",{},`${fmt.num(m.initial_equity)} · ${fmt.num(m.risk_per_trade*100)}% por operação · ${m.compound?"composto":"fixo"}`),
               h("dt",{},"Custos"),h("dd",{},`Spread ${q.spread_profile_present?"perfil atual disponível (vigência a conferir)":"perfil real não demonstrado; spread de barras/estimativa"} · comissão ${fmt.num(m.commission_per_lot)} por lote/lado · slippage ${fmt.num(m.slippage_points)} pontos · swap ${m.swap?"habilitado conforme contrato":"desativado"}`)),
+            q.decision && methodDetail(q.decision), q.decision && statusDetail(q.decision),
             h("ul",{class:"hint"},q.limitations.map(t=>h("li",{},t))));
-          verified={key:JSON.stringify(body),coverage:{rows:c.rows,start:c.start,end:c.end}};
-          go.disabled=running||!c.rows||!qual.structural_ok;
+          verified={key:JSON.stringify(body),coverage:{rows:c.rows,start:c.start,end:c.end,review_id:q.review_id}};
+          go.disabled=running||!c.rows||!qual.structural_ok||!q.decision?.eligible;
         }catch(e){if(alive&&mine===reviewGeneration)clear(premises,errorBox(e));}
       },220);
     }
@@ -181,7 +190,8 @@ export function render(main) {
   function showStrategy(result, r) {
     const exits = Object.entries(r.metrics.exit_reasons || {}).map(([k, n]) => `${k} ${n}`).join(", ");
     const equityView = equityChart(r.view.equity);
-    clear(result, chips(r.metrics), equityView?.element,
+    clear(result, h("p", { class: "notice" }, r.view.evidence?.state === "documented" ? "Contrato documentado · validação pendente" :
+      "Exploratório · sem aprovação financeira"), chips(r.metrics), entryAudit(r.metrics), equityView?.element,
       exits ? h("p", { class: "hint" }, `Saídas: ${exits}`) : null,
       h("ul", { class: "hint muted" }, r.view.notes.map((n) => h("li", {}, n))),
       h("div", { class: "toolbar" }, h("button", { onclick: () => saveText(`operacoes_${r.strategy}_${r.symbol}_${r.timeframe}.csv`, r.view.trades_csv) }, "Baixar operações (CSV)"),
@@ -255,12 +265,13 @@ export function render(main) {
 
   // --- lote robôs × ativos × TFs -------------------------------------------------------------------------------
   function drawBatchForm(options) {
-    const robotBoxes = options.robots.map((r) => ({ robot: r, el: h("input", { type: "checkbox", disabled: !r.python, "aria-label": r.name }) }));
+    const names = Object.fromEntries(options.robots.map(r => [r.key, r.name]));
+    const robotBoxes = options.robots.filter(r => r.python).map((r) => ({ robot: r, el: h("input", { type: "checkbox", "aria-label": r.name }) }));
     const symbols = [...new Set(options.series.map((s) => s.symbol))].sort();
     const nativeTfs = new Set(options.series.map((s) => s.timeframe));
-    const pairs = options.robots.filter((r) => r.source_timeframe);
+    const pairs = options.robots.filter((r) => r.python && r.source_timeframe);
     const tfs = [...new Set([
-      ...options.timeframes.filter((t) => nativeTfs.has(t)),
+      ...options.timeframes.filter((t) => nativeTfs.has(t)), ...nativeTfs,
       ...pairs.flatMap((r) => nativeTfs.has(r.source_timeframe) ? r.timeframes : []),
     ])];
     const symbolBoxes = symbols.map((s) => ({ value: s, el: h("input", { type: "checkbox", "aria-label": s }) }));
@@ -268,6 +279,11 @@ export function render(main) {
     const from = h("input", { type: "date", "aria-label": "Data inicial do lote" });
     const to = h("input", { type: "date", "aria-label": "Data final do lote" });
     const resume = h("input", { type: "checkbox", "aria-label": "Pular combinações já testadas" });
+    const strict = h("input", { type: "checkbox", "aria-label": "Exigir evidência financeira completa" });
+    const vwap = h("select", { "aria-label": "Volume do VWAP no lote" },
+      [["auto","Automático · comprovar ambos"],["real","Real"],["ticks","Ticks"],["both","Testar real e ticks separadamente"]]
+        .map(([value, name]) => h("option", { value }, name)));
+    const dates = periods(from, to, "Período do lote", () => update(), { multiple: true });
     const go = h("button", { class: "primary", onclick: review }, "Revisar lote");
     const reviewed = h("section", { class: "batch-review", "aria-label": "Revisão do lote", tabindex: "-1" });
     let receipt = 0, sending = false;
@@ -275,61 +291,64 @@ export function render(main) {
     const note = h("p", { class: "hint", role: "status" });
     const progress = h("div");
     const chosen = (boxes) => boxes.filter((b) => b.el.checked && !b.el.disabled);
-    const update = () => {
+    const update = (changed = true) => {
+      const selected = chosen(robotBoxes).map(b => b.robot);
+      const sources = new Set(selected.flatMap(r => chosen(tfBoxes).map(b => r.source_timeframe || b.value)));
+      if (!selected.length) chosen(tfBoxes).forEach(b => sources.add(b.value));
+      dates.sync(options.coverage.filter(r => chosen(symbolBoxes).some(b => b.value === r.symbol) && sources.has(r.timeframe)));
       const n = chosen(robotBoxes).length * chosen(symbolBoxes).length * chosen(tfBoxes).length;
-      const invalidate = !sending && reviewed.childElementCount > 0;
+      const invalidate = changed && !sending && reviewed.childElementCount > 0;
       if (invalidate) { ++receipt; clear(reviewed); }
       go.disabled = sending || !n || Boolean(job && ["na_fila", "executando"].includes(job.state));
-      note.textContent = `${chosen(symbolBoxes).length} ativo(s) × ${chosen(tfBoxes).length} tempo(s) × ${chosen(robotBoxes).length} robô(s) · ${n} combinações.`
+      note.textContent = `${chosen(symbolBoxes).length} ativo(s) × ${chosen(tfBoxes).length} tempo(s) × ${chosen(robotBoxes).length} robô(s) · ${n} ${n === 1 ? "combinação" : "combinações"}.`
         + (invalidate ? " Seleção alterada. Revise o lote novamente." : " A revisão mostra fontes e séries ausentes.");
     };
-    for (const field of [from, to, resume]) field.addEventListener("input", update);
+    for (const field of [resume, strict, vwap]) field.addEventListener("change", update);
     const setAll = (value) => { for (const b of robotBoxes) if (!b.el.disabled) b.el.checked = value; update(); };
     for (const b of [...robotBoxes, ...symbolBoxes, ...tfBoxes]) b.el.addEventListener("change", update);
     const checks = (boxes, label) => h("div", { class: "toolbar" }, boxes.map((b) => h("label", { class: "chip" }, b.el, " ", label(b))));
     clear(batchBox,
-      h("h3", {}, "Robôs"),
+      h("h3", {}, "Robôs locais · " + robotBoxes.length + " disponíveis em Python"),
       h("div", { class: "toolbar" }, h("button", { onclick: () => setAll(true) }, "Selecionar todos os robôs"), h("button", { onclick: () => setAll(false) }, "Limpar seleção")),
-      robotBoxes.length ? checks(robotBoxes, (b) => (b.robot.python ? b.robot.name : `${b.robot.name} (MQL5: Strategy Tester no MT5 Extração)`)) : h("p", { class: "notice" }, "Nenhum robô no catálogo. Importe um em Robôs."),
+      robotBoxes.length ? checks(robotBoxes, (b) => b.robot.name) : h("p", { class: "notice" }, "Nenhum robô no catálogo. Importe um em Robôs."),
+      h("details", {}, h("summary", {}, "Strategy Tester · MQL5"),
+        h("p", { class: "hint" }, "Somente estratégias com perfil nativo compatível podem rodar no Tester. Painéis e guardiões não entram no lote Python."),
+        (options.tester || []).map(r => h("p", {}, r.name + " · " + r.reason)),
+        h("a", { href: "#/robos" }, "Conferir catálogo de robôs")),
       h("h3", {}, "Ativos"), checks(symbolBoxes, (b) => b.value),
+      contractControls(() => chosen(symbolBoxes).map(b => b.value), () => update()),
       h("h3", {}, "Timeframes"), checks(tfBoxes, (b) => b.value),
-      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to),
-        h("label", { class: "chip" }, resume, " Pular o que já foi testado (--resume)"), go, stop),
+      h("div", { class: "toolbar wrap" }, dates.controls, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to), dates.hint),
+      h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "VWAP", vwap),
+        h("label", { class: "chip" }, strict, " Exigir evidência financeira completa"),
+        h("label", { class: "chip" }, resume, " Reusar execuções idênticas"), go, stop),
       note, reviewed, progress);
     let job = null;
     update();
+    api("/api/backtests/batches").then(({ latest }) => {
+      if (!alive || job || sending || !latest) return;
+      job = latest;
+      drawJob();
+      update(false);
+      if (["na_fila", "executando"].includes(job.state)) poll();
+    }).catch(e => { if (alive && !job) clear(progress, errorBox(e)); });
 
     async function review() {
+      update(false);
       const ticket = ++receipt;
       go.disabled = true;
       clear(reviewed, h("p", { role: "status" }, "Verificando a cobertura na base local…"));
       try {
         const data = await api("/api/backtests/review", { method: "POST", body: {
           robots: chosen(robotBoxes).map(b => b.robot.key), symbols: chosen(symbolBoxes).map(b => b.value),
-          timeframes: chosen(tfBoxes).map(b => b.value), date_from: from.value || null, date_to: to.value || null,
-          resume: resume.checked } });
+          timeframes: chosen(tfBoxes).map(b => b.value), ...dates.body(),
+          vwap: vwap.value, strict: strict.checked, resume: resume.checked } });
         if (!alive || ticket !== receipt) return;
-        const { request, matrix, quality, time_basis, details=[] } = data;
-        const missing = matrix.filter(r => !r.coverage?.rows).length;
-        const detailOf=r=>details.find(d=>d.robot===r.robot&&d.symbol===r.symbol&&d.target===r.target);
-        const absent=details.filter(d=>d.missing).length, incompatible=details.filter(d=>d.incompatible).length, previously=details.filter(d=>d.tested_before).length;
-        const confirm = h("button", { class: "primary", onclick: () => start(ticket, { ...request, matrix }, confirm) }, "Confirmar execução");
-        clear(reviewed, h("h3", {}, "Revisão do lote · Backtests locais"),
-          h("p", {}, `${request.date_from ? fmt.isoDate(request.date_from) : "Início da base"} a ${request.date_to ? fmt.isoDate(request.date_to) : "fim da base"} · ${request.resume ? "Pular já testadas" : "Testar todas"}`),
-          table([
-            { label: "Robô", value: r => r.name },
-            { label: "Série solicitada", value: r => `${r.symbol} ${r.target}` },
-            { label: "Fonte", value: r => r.source },
-            { label: time_basis === "utc" ? "Cobertura UTC" : "Cobertura no servidor",
-              value: r => r.coverage?.rows ? h("div", {}, `${fmt.int(r.coverage.rows)} barras`, h("div", {}, coverageText(r.coverage))) : "Série ausente",
-              cls: r => r.coverage?.rows ? "" : "warn" },
-            { label: "Qualidade", value: r => r.coverage?.rows ? qualityText({ quality: quality[r.coverage.key] }) : "Não testável" },
-            { label: "Janela pedida", value: r => {const d=detailOf(r);return d?.window.rows?`${fmt.int(d.window.rows)} barras · ${coverageText(d.window,true)}`:"Sem barras no recorte";} },
-            { label: "Situação",value:r=>{const d=detailOf(r);return d?.incompatible?`Incompatível: ${d.incompatible}`:d?.missing?"Ausente no recorte":d?.tested_before?"Já testado em algum recorte":"Disponível, sem teste anterior";} },
-          ], matrix, { maxHeight: matrix.length<=6?"none":"24rem" }),
-          h("p", { class: missing ? "warn" : "" }, `${matrix.length} combinações · ${missing} sem série de origem. As ausentes serão registradas como não testadas.`),
-          h("p",{class:"hint"},`${matrix.length-absent} com barras na janela · ${absent} ausente(s) · ${incompatible} incompatível(is) · ${previously} com teste histórico (não comprova mesmo recorte). Até ${matrix.length} combinações; exclusões conforme serviço e checkpoint.`),
-          h("div", { class: "toolbar" }, confirm, h("button", { onclick: () => { ++receipt; clear(reviewed); go.focus(); } }, "Voltar à seleção")));
+        const { request, matrix, review_id } = data;
+        const confirm = h("button", { class: "primary", disabled: !data.eligible,
+          onclick: () => start(ticket, { ...request, matrix, review_id }, confirm) }, "Confirmar execução");
+        const back = h("button", { onclick: () => { ++receipt; clear(reviewed); go.focus(); } }, "Voltar à seleção");
+        clear(reviewed, ...batchReview(data, confirm, back));
         revealReview(reviewed);
       } catch (e) {
         if (alive && ticket === receipt) clear(reviewed, errorBox(e));
@@ -359,11 +378,22 @@ export function render(main) {
       try { await api(`/api/backtests/batches/${job.job_id}`, { method: "DELETE" }); } catch (_) { /* o próximo poll mostra o estado */ }
     }
     async function poll() {
-      try { job = await api(`/api/backtests/batches/${job.job_id}`); } catch (e) { clear(progress, errorBox(e)); return; }
+      const id = job.job_id;
+      try {
+        const fresh = await api(`/api/backtests/batches/${id}`);
+        if (!alive || job.job_id !== id) return;
+        job = fresh;
+      } catch (e) {
+        if (alive && id === job.job_id) {
+          clear(progress, errorBox(e), "Reconectando ao lote…");
+          timer = setTimeout(poll, 1800);
+        }
+        return;
+      }
       const active = ["na_fila", "executando"].includes(job.state);
       stop.disabled = !active;
       drawJob();
-      update();
+      update(false);
       if (active && alive) timer = setTimeout(poll, 700);
     }
     function drawJob() {
@@ -372,16 +402,17 @@ export function render(main) {
         h("p", { class: job.state === "erro" ? "notice bad" : "hint" },
           `${STATE[job.state] || job.state} · ${fmt.int(job.current)}/${fmt.int(job.total)} · lote ${job.batch_id.slice(0, 12)}` +
           (job.elapsed_s !== null && job.elapsed_s !== undefined ? ` · ${num(job.elapsed_s, 1)} s` : "") + (job.error ? ` · ${job.error.message}` : "")),
-        r ? h("p", { class: "hint" }, `${r.summary.tested} testado(s), ${r.summary.skipped} pulado(s), ${r.summary.failed} sem teste; ${r.remaining} restante(s). ` +
+        job.excluded ? h("p", { class: "hint" }, job.excluded + " fora da fila de " + job.requested + " pedidos.") : null,
+        r ? h("p", { class: "hint" }, `Calculados ${r.summary.tested} · Exploratórios ${r.exploratory || 0} · Reutilizados ${r.summary.skipped} · Falhas ${r.summary.failed} · Pendentes ${r.remaining}. ` +
           (r.batch_status === "interrupted" ? `Retome pela CLI: mt5x robots backtest … --batch-id ${r.batch_id}` : "Veja o conjunto em Laboratório › Matriz de resultados.")) : null,
         r ? table([
-          { label: "Robô", value: (b) => names[b.robot] || b.robot }, { label: "Ativo", value: (b) => b.symbol }, { label: "TF", value: (b) => b.timeframe },
+          { label: "Robô", value: (b) => [names[b.robot] || b.robot, b.variant].filter(Boolean).join(" · ") }, { label: "Ativo", value: (b) => b.symbol }, { label: "TF", value: (b) => b.timeframe },
           { label: "Operações", num: true, value: (b) => (b.run ? fmt.int(b.run.metrics.trades) : "—") },
           { label: "Acerto", num: true, value: (b) => (b.run ? pct(b.run.metrics.win_rate) : "—") },
           { label: "PF", num: true, value: (b) => (b.run ? num(b.run.metrics.profit_factor) : "—") },
           { label: "Resultado", num: true, value: (b) => (b.run ? pct(b.run.metrics.return_pct) : "—"), cls: (b) => (b.run ? fmt.signClass(b.run.metrics.return_pct) : "") },
           { label: "Queda máx.", num: true, value: (b) => (b.run ? pct(b.run.metrics.max_drawdown_pct) : "—") },
-          { label: "Situação", wrap: true, value: (b) => (b.run ? (b.skipped ? "pulado: já testado" : "testado") : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],
+          { label: "Situação", wrap: true, value: (b) => (b.run ? (b.skipped ? "Reutilizado" : b.exploratory ? "Exploratório" : "Calculado · validar") : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],
           r.batch, { maxHeight: "420px" })
           : h("ul", { class: "hint muted" }, job.lines.slice(-8).map((l) => h("li", {}, l))));
     }

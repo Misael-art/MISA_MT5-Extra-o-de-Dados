@@ -308,6 +308,27 @@ class TerminalGateway:
                 return None
             return before, tick, getattr(info, "trade_tick_size", None), rates
 
+    def contract_observation(self, symbol, owner):
+        """Uma leitura serializada, sem selecionar símbolo, trocar a conta ou enviar ordem."""
+        from .contracts_view import observe
+
+        with self._lock:
+            def read(name, *args):
+                value, problem = self._call(name, *args)
+                if problem:
+                    raise ValueError("Ponte indisponível durante a conferência do contrato.")
+                return value
+
+            account = self.status(fresh=True).get("account") or {}
+            keys = ("login", "server", "currency", "leverage")
+            if not owner or any(account.get(k) != owner.get(k) for k in keys):
+                raise ValueError("A conta do MT5 mudou. Confira a instância antes de atualizar.")
+            observed = observe(symbol, account, read)
+            final = self.status(fresh=True).get("account") or {}
+            if any(account.get(k) != final.get(k) for k in keys):
+                raise ValueError("A conta do MT5 mudou durante a leitura. Contrato descartado.")
+            return observed
+
     def cash_contract(self, symbol, owner):
         """Confirmação positiva do lote padrão da B3, sem inferir praça pelo ticker."""
         with self._lock:

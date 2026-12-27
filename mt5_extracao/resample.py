@@ -70,7 +70,8 @@ def resample_bars(df: pd.DataFrame, source: Timeframe, target: Timeframe) -> pd.
     return built[[c for c in COLUMNS if c in built.columns]]
 
 
-def resample_symbol(db, symbol: str, source: Timeframe, targets: Iterable[Timeframe], start=None, end=None) -> List[dict]:
+def resample_symbol(db, symbol: str, source: Timeframe, targets: Iterable[Timeframe], start=None, end=None,
+                    *, complete_only=False) -> List[dict]:
     """
     Monta e grava (upsert, como a extração) cada timeframe de `targets` a partir das barras `source` do símbolo.
     Devolve um resumo por timeframe. Os indicadores gravados na tabela de origem não são copiados.
@@ -85,8 +86,20 @@ def resample_symbol(db, symbol: str, source: Timeframe, targets: Iterable[Timefr
                          (" nesse período" if start or end else "") +
                          f". Extraia antes: mt5x extract --symbols {symbol} --tf {source.name} --from AAAA-MM-DD")
     summary = []
+    known = origins(db)
+    for target in targets:
+        if db.find_table_for_symbol(symbol, target.label) and known.get((symbol, target.name)) != source.name:
+            raise ValueError(f"{symbol} {target.name} já existe com outra origem. A série foi preservada.")
     for target in targets:
         built = resample_bars(bars, source, target)
+        if complete_only:
+            times = pd.DatetimeIndex(bars.time)
+            if times.has_duplicates or not times.equals(times.floor(f"{source.minutes}min")):
+                raise ValueError("Origem com horários repetidos ou desalinhados. Confira a série antes de montar.")
+            counts = times.floor(f"{target.minutes}min").value_counts()
+            built = built[built.time.map(counts).eq(target.minutes // source.minutes)]
+            if built.empty:
+                raise ValueError(f"Sem blocos completos para {target.name}. Amplie a origem em {source.name}.")
         if not db.save_ohlcv_data(symbol, target.label, built):
             raise RuntimeError(f"Não foi possível gravar as barras {target.name} de {symbol} (veja logs/).")
         row = {"symbol": symbol, "timeframe": target.name, "source_timeframe": source.name, "bars": int(len(built)),

@@ -2973,6 +2973,9 @@ def test_individual_backtest_disconnect_and_reopen(chrome_plus, monkeypatch):
 
     monkeypatch.setattr(backtester, "run_backtest", controlled)
     ctx.db.save_ohlcv_data("X", timeframes.parse("M5").label, _bars(800))
+    ctx.db.save_symbol_spec("X", dict(point=.01, digits=2, tick_size=.01, tick_value=1., volume_min=1.,
+                                      volume_step=1., volume_max=100., contract_size=100., spread=1.,
+                                      currency_profit="BRL"), source="synthetic_test")
     page.route("backtests")
     page.text("Rodar backtest")
     page.js("""const strategy = document.querySelector('select[aria-label="Estratégia"]');

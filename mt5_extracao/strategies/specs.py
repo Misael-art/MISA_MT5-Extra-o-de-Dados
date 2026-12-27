@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from .backtester import SymbolSpec
+from .contract import profile, validate_terms
 
 log = logging.getLogger(__name__)
 
@@ -40,17 +41,36 @@ def spec_from_symbol_info(info) -> dict:
     }
 
 
+def checked_spec(symbol, info):
+    """A conversão tolerante serve para visualização. Persistir exige os valores da fonte."""
+    import math
+    if info is None or getattr(info, "name", "") != symbol:
+        raise ValueError("Símbolo não confirmado pelo MT5. Confira a Observação de Mercado.")
+    for key in ("point", "trade_tick_size", "trade_tick_value", "volume_min", "volume_step",
+                "volume_max", "trade_contract_size", "digits", "spread"):
+        v = getattr(info, key, None)
+        if (type(v) not in (int, float) or not math.isfinite(v) or
+                (v < 0 if key in ("digits", "spread") else v <= 0)):
+            raise ValueError(f"Contrato incompleto no MT5 ({key}). Atualize o símbolo e confira a cotação.")
+    if not getattr(info, "currency_profit", None):
+        raise ValueError("MT5 sem moeda do resultado. Confira o contrato.")
+    values = spec_from_symbol_info(info)
+    validate_terms(to_symbol_spec(symbol, values))
+    return values
+
+
 def to_symbol_spec(symbol: str, row: dict) -> SymbolSpec:
     return SymbolSpec(symbol=symbol, point=row["point"], digits=int(row["digits"] or 0),
                       tick_size=row["tick_size"] or 0.0, tick_value=row["tick_value"],
                       volume_min=row["volume_min"], volume_step=row["volume_step"],
-                      volume_max=row["volume_max"], contract_size=row["contract_size"] or 1.0,
+                      volume_max=row["volume_max"], contract_size=row["contract_size"] or 0.0,
                       currency_profit=row["currency_profit"] or "", spread_points=row["spread"] or 0.0,
                       swap_long=row.get("swap_long") or 0.0, swap_short=row.get("swap_short") or 0.0,
                       swap_mode=int(row.get("swap_mode") or 0),
                       swap_triple_day=int(row["swap_rollover3days"]) if row.get("swap_rollover3days") is not None else 3,
                       spread_by_hour=_hours(row.get("spread_profile"), "hours"),
                       spread_at_open=_hours(row.get("spread_profile"), "open"), known=True,
+                      execution_profile=profile(row.get("execution_profile")),
                       provenance=dict(row.get("provenance") or {
                           "specification_status": "unknown", "source": "current_cache",
                           "observed_at": row.get("updated_at"), "historical_validity": "not_established"}))
@@ -78,22 +98,60 @@ def spread_profile(ticks, point: float) -> dict:
     """
     if ticks is None or len(ticks) == 0 or point <= 0:
         return {"hours": [None] * 24, "open": [None] * 24, "mean": None, "ticks": 0, "days": 0, "from": "", "to": ""}
-    spread = ((ticks["ask"] - ticks["bid"]) / point).to_numpy(dtype=float)
-    msc = ticks["time_msc"].to_numpy(dtype="int64")
-    weight = np.append(np.clip(np.diff(msc), 1, 60_000), 1).astype(float)
-    hour = (msc // 3_600_000) % 24
-    hours = []
-    for h in range(24):
-        mask = hour == h
-        hours.append(round(float(np.average(spread[mask], weights=weight[mask])), 3) if mask.any() else None)
-    slot = msc // 3_600_000                                         # cada hora de cada dia
-    first = np.append(True, slot[1:] != slot[:-1])
-    opens = [round(float(spread[first & mask].mean()), 3) if (first & mask).any() else None
-             for mask in (hour == h for h in range(24))]
-    stamp = lambda value: pd.Timestamp(int(value), unit="ms").strftime("%Y-%m-%d %H:%M")
-    return {"hours": hours, "open": opens, "mean": round(float(np.average(spread, weights=weight)), 3),
-            "ticks": int(len(spread)), "days": int(len(np.unique(msc // 86_400_000))),
-            "from": stamp(msc[0]), "to": stamp(msc[-1])}
+    return _stream_profile([ticks], point)
+
+
+def _stream_profile(chunks, point):
+    """Uma cotação pendente entre blocos preserva seu peso e a abertura da hora."""
+    if not np.isfinite(point) or point <= 0:
+        raise ValueError("Unidade de ponto inválida para o spread.")
+    weights, totals, sums, counts = np.zeros((4, 24), dtype=float)
+    earliest = last = previous = None
+    days = n = 0
+
+    def add(msc, spread, ends):
+        nonlocal earliest, last, n, days
+        if not len(msc):
+            return
+        if earliest is None:
+            earliest = int(msc[0])
+        delta = ends - msc
+        if (delta < 0).any() or not np.isfinite(spread).all() or (spread < 0).any():
+            raise ValueError("Cotação cruzada, inválida ou fora de ordem. Calibração anterior preservada.")
+        w = delta.clip(1, 60_000)
+        slot = msc // 3_600_000
+        hour = slot % 24
+        first = np.r_[last is None or slot[0] != last // 3_600_000, slot[1:] != slot[:-1]]
+        days += int(last is None or slot[0] // 24 != last // 86_400_000) + int(np.count_nonzero(
+            slot[1:] // 24 != slot[:-1] // 24))
+        weights[:] += np.bincount(hour, weights=w, minlength=24)
+        totals[:] += np.bincount(hour, weights=w * spread, minlength=24)
+        sums[:] += np.bincount(hour[first], weights=spread[first], minlength=24)
+        counts[:] += np.bincount(hour[first], minlength=24)
+        n += len(hour)
+        last = int(msc[-1])
+
+    for ticks in chunks:
+        if ticks is None or not len(ticks):
+            continue
+        msc = ticks["time_msc"].to_numpy(dtype="int64")
+        spread = ((ticks["ask"] - ticks["bid"]) / point).to_numpy(dtype=float)
+        if previous is not None:
+            msc, spread = np.r_[previous[0], msc], np.r_[previous[1], spread]
+        add(msc[:-1], spread[:-1], msc[1:])
+        previous = int(msc[-1]), float(spread[-1])
+    if previous is not None:
+        add(np.array([previous[0]]), np.array([previous[1]]), np.array([previous[0]]))
+
+    def ratios(values, denominators):
+        return [round(float(v / d), 3) if d else None for v, d in zip(values, denominators)]
+
+    def stamp(value):
+        return pd.Timestamp(value, unit="ms").strftime("%Y-%m-%d %H:%M") if value is not None else ""
+
+    return {"hours": ratios(totals, weights), "open": ratios(sums, counts),
+            "mean": round(float(totals.sum() / weights.sum()), 3) if n else None,
+            "ticks": n, "days": days, "from": stamp(earliest), "to": stamp(last)}
 
 
 def calibrate_spread(db, symbol: str) -> dict:
@@ -105,13 +163,12 @@ def calibrate_spread(db, symbol: str) -> dict:
     row = db.get_symbol_spec(symbol)
     if row is None:
         raise ValueError(f"{symbol}: falta a especificação de contrato. Rode: mt5x specs --symbols {symbol}")
-    table = db.get_table_name_for_symbol(symbol, "ticks")
-    ticks = db.load_tick_spreads(table)
-    if ticks.empty:
+    profile = _stream_profile(db.iter_tick_spreads(symbol), float(row["point"]))
+    if not profile["ticks"]:
         raise ValueError(f"{symbol}: não há ticks na base. Extraia pelo menos uma semana: "
                          f"mt5x ticks --symbols {symbol} --from AAAA-MM-DD --to AAAA-MM-DD")
-    profile = spread_profile(ticks, float(row["point"]))
-    db.save_spread_profile(symbol, profile)
+    if not db.save_spread_profile(symbol, profile, expected=row):
+        raise ValueError("Contrato alterado durante a calibração. Confira a origem e meça novamente.")
     return profile
 
 
@@ -132,6 +189,11 @@ def fetch_and_save_specs(connector, db, symbols: List[str]) -> Dict[str, str]:
             continue
         server_name = getattr(connector, "server_name", None)
         server = server_name() if callable(server_name) else ""
-        db.save_symbol_spec(symbol, spec_from_symbol_info(info), source=f"mt5:{server}" if server else "mt5:unknown_server")
+        try:
+            values = checked_spec(symbol, info)
+        except (TypeError, ValueError, ArithmeticError) as error:
+            result[symbol] = str(error)
+            continue
+        db.save_symbol_spec(symbol, values, source=f"mt5:{server}" if server else "mt5:unknown_server")
         result[symbol] = "ok"
     return result

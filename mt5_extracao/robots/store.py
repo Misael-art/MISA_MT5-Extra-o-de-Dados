@@ -188,7 +188,7 @@ def _read_metrics(row, trades):
     return metrics
 
 
-def load_run_summaries(db) -> list:
+def load_run_summaries(db, *, robot=None, symbol=None, timeframe=None, run_id=None) -> list:
     """Leitura para catálogo, status e matriz. Não serve como recibo de execução.
 
     Processa o livro linha a linha para conferir PF, sem carregar curvas, saldos
@@ -202,8 +202,11 @@ def load_run_summaries(db) -> list:
         columns = [name for name in _RUN_COLUMNS if name != "equity_json"]
         if _has_trades_column(conn):
             columns.append("trades_json")
-        sql = f"SELECT {', '.join(columns)} FROM _robot_runs ORDER BY created_at DESC, run_id DESC"
-        rows = conn.execution_options(yield_per=32).execute(text(sql))
+        filters = {k: v for k, v in dict(robot_key=robot, symbol=symbol, timeframe=timeframe, run_id=run_id).items()
+                   if v is not None}
+        where = " WHERE " + " AND ".join(f"{k} = :{k}" for k in filters) if filters else ""
+        sql = f"SELECT {', '.join(columns)} FROM _robot_runs{where} ORDER BY created_at DESC, run_id DESC"
+        rows = conn.execution_options(yield_per=32).execute(text(sql), filters)
         for record in rows.mappings():
             row = dict(record)
             row["metrics"] = _read_metrics(row, json.loads(row.pop("trades_json", None) or "[]"))
