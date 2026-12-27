@@ -1,6 +1,7 @@
 // Estudo e replay da carteira usam somente as evidências imutáveis da base da sessão.
 import { api, clear, errorBox, fmt, h, table } from "./core.js";
 import { assessmentButton } from "./run_evidence.js";
+import { trialPanel } from "./ultra_tester.js";
 
 const BASE = "/api/backtests/ultra/";
 const refusal = {
@@ -38,7 +39,8 @@ function projection(view, show) {
     h("div", { class: "toolbar" },
       h("a", { class: "btn", href: BASE + "plans/" + view.id + "?download=true", download: "" }, "Baixar composição Ultra"),
       assessmentButton("Reproduzir composição", { action: "ultra_verify", plan: view.id }, show),
-      view.verified && h("strong", {}, "Todas as origens e contribuições foram reproduzidas.")));
+      view.verified && h("strong", {}, "Todas as origens e contribuições foram reproduzidas.")),
+    trialPanel(view));
 }
 
 export function portfolioPanel(book) {

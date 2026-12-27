@@ -20,6 +20,8 @@
 
 **P2 · Carteira por ativo e tempo** Abra o livro de um participante da grade e confira as origens em Compor Ultra. A composição verifica os participantes e reconta as entradas autorizadas com e sem cada um deles, sem ativar nada.
 
+**P2 · Ultra no Tester DEMO** No livro da carteira, prepare a fita e o arquivo do Expert. Cada passe em DEMO exige confirmação. Uma tentativa consumida só admite releitura dos arquivos após o encerramento do processo.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

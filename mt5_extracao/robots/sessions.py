@@ -742,8 +742,8 @@ class Session:
             if self.mode != "play":
                 mt5_tools.register_native_context(self)
 
-    def _prepare_expert(self, *, allow_binary=False, compiled_override=None):
-        """Preparação única dos executores existentes; o binário legado não ganha observador fictício."""
+    def _prepare_workspace(self, *, allow_binary=False):
+        """Prepara cópia, lease e dependências comuns aos ensaios individuais e à carteira."""
         self._check_cancel()
         if not allow_binary and not self.robot.has_source:
             raise ValueError("Estes comandos precisam do fonte para conferir segurança e acompanhar o Expert.")
@@ -768,6 +768,10 @@ class Session:
                                                               cache=Path(session_root(self.config)) / COMPILE_CACHE)
         if failed is not None:
             raise RuntimeError(failed.summary)
+
+    def _prepare_expert(self, *, allow_binary=False, compiled_override=None):
+        """Preparação única dos executores existentes. O binário legado não ganha observador fictício."""
+        self._prepare_workspace(allow_binary=allow_binary)
         if self.input_fields is not None and (not self.robot.has_source or compiled_override is not None):
             raise ValueError("Conferência dos inputs exige fonte instrumentável; remova o binário externo ou forneça a fonte revisada.")
         if not self.robot.has_source or compiled_override is not None:
@@ -912,6 +916,18 @@ class Session:
                 native_lease = lease
                 self._check_cancel()
                 self.state = "preparing"
+            portfolio = (self.native_options or {}).get("portfolio")
+            if portfolio is not None:
+                from .ultra_market_runner import PortfolioPass
+                if (type(portfolio) is not PortfolioPass or self.mode != "backtest" or self.visible or
+                        self.runtime_binding_request or self.input_fields or self.preset or
+                        set(self.native_options)!={"control","portfolio"}):
+                    raise ValueError("A carteira exige o passe privado e não visual do Tester.")
+                self._prepare_workspace()
+                self.record = portfolio.run(self)
+                self._stop_owned()
+                self.state = "completed"
+                return self
             if self.mode == "play":
                 if read_account is None:
                     raise ValueError("PLAY exige revalidação da conta conectada.")

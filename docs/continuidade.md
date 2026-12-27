@@ -24,6 +24,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P2 · Carteira por ativo e tempo** O índice de sinais preserva prioridades e impede revisões repetidas. Recriar o plano verifica os ensaios, os manuais e a paridade dos passes. Ver [Composição e contribuições](INTEGRIDADE_BACKTESTS_PLUS.md#p2--composição-e-contribuições-da-carteira).
 
+**P2 · Ultra no Tester DEMO** A carteira usa Session, lease e orçamento já existentes. A tentativa protege a sessão e registra o vínculo de mercado, o arquivo para o Expert, a execução, as divergências e a conferência após interrupção. Ver [Teste conjunto em DEMO](INTEGRIDADE_BACKTESTS_PLUS.md#p2--teste-conjunto-do-ultra-em-demo).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

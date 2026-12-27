@@ -318,6 +318,29 @@ class TerminalGateway:
                 return None
             return before, tick, getattr(info, "trade_tick_size", None), rates
 
+    def portfolio_observation(self, symbol, terms, *, expected_owner=None):
+        """Somente identidade DEMO e propriedades do ativo. Nunca envia ordens ou muda de conta."""
+        from mt5_extracao.laboratory.ultra_market import CONTRACT
+        with self._lock:
+            def current():
+                raw, problem = self._call("account_info")
+                attrs = ("login","server","currency","trade_mode","leverage","margin_mode","currency_digits")
+                account = _fields(raw,attrs)
+                if (problem or not account["login"] or account["trade_mode"] != 0 or account["margin_mode"] != 2
+                        or account["currency_digits"] != 2 or (expected_owner and expected_owner!=account["login"]) or
+                        any(not terms.get(k) or terms[k]!=account[k] for k in ("currency","leverage","server"))):
+                    raise ValueError("O passe exige a mesma conta DEMO hedging, servidor, moeda e alavancagem.")
+                return account
+            before = current()
+            info, problem = self._call("symbol_info",symbol)
+            data = _fields(info,CONTRACT)
+            if (problem or before!=current() or getattr(info,"name",None)!=symbol or getattr(info,"custom",True)
+                    or any(type(x) not in (float,int) or not math.isfinite(x) for x in data.values())):
+                raise ValueError("Confira o ativo nativo e as propriedades do mercado no terminal da conta DEMO.")
+            return before["login"], dict(source=dict(mode="demo",server=before["server"]),
+                    account={k:before[k] for k in ("currency","leverage","margin_mode","currency_digits")},
+                    contract=dict(current=data))
+
     def contract_observation(self, symbol, owner):
         """Uma leitura serializada, sem selecionar símbolo, trocar a conta ou enviar ordem."""
         from .contracts_view import observe

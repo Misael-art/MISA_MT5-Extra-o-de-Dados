@@ -240,7 +240,8 @@ def _native(receipt):
 
 def refusal(reason):
     text = reason.casefold()
-    for token, tag in (("orçamento global", "cap"), ("orçamento do robô","owner"),
+    for token, tag in (("ultra:limite", "cap"),("ultra:lote_minimo","volume"),("ultra:posicao_propria","owner"),
+                       ("orçamento global", "cap"), ("orçamento do robô","owner"),
                        ("margem","margin_or_price"), ("semanal","weekly"), ("diário","daily"),
                        ("resta hoje","day_left"), ("drawdown","drawdown"), ("stop","stop"),
                        ("risco autorizado","volume")):
@@ -281,13 +282,22 @@ def _pair(study, actual):
     return detail,separated
 
 
-def attribute(receipt, books):
+def attribute(receipt, books, *, verified_rows=None):
     """Aplicar somente depois de conferir o replay. Não usa a reserva para classificar ou ajustar rotas."""
     policy = receipt["preset"]["policy"]
     comp = receipt["comparison"]
     _require(not any(policy.get(k) for k in ("risk_policy","context_policy","spread_stop_max_bps")),
              "Falta a projeção original desta política de carteira.")
-    projected = _projection(policy, _study_book(receipt,books))
+    if policy.get("variant") == "plus":
+        from ..experiments.schema import digest
+        _require(verified_rows and digest(verified_rows)==policy["study"]["source_digest"],
+                 "Reproduza as revisões originais da composição de pesquisa.")
+        projected = _projection(policy, verified_rows)
+        _require(digest(projected["rows"])==policy["study"]["full"]["signature"],
+                 "A seleção do estudo mudou desde o registro.")
+    else:
+        _require(verified_rows is None, "A carteira histórica requer o livro original.")
+        projected = _projection(policy, _study_book(receipt,books))
     actual, overlap = _native(receipt)
     detail, separated = _pair(projected["rows"],actual)
     balance = comp["final"]["cash"]-policy["deposit_cents"]

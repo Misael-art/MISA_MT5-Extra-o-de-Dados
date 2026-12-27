@@ -187,7 +187,7 @@ def _study(plan, trades, check):
                 projection="observed_fills_at_fixed_volume", independent_test=False, approved=False)
 
 
-def compose(db, robots, request, *, guard, progress):
+def compose(db, robots, request, *, guard, progress, collected=None):
     state, survivors = _cohort(db, request["run_id"])
     picks = request["participants"]
     selected = [row["run"] for row in picks]
@@ -212,7 +212,10 @@ def compose(db, robots, request, *, guard, progress):
         trades.extend(book_rows(i, proof, snap.spec, scope["settings"]))
         routes.append(route)
         del proof
-    return freeze(scope, routes, trades, request, check=guard.check)
+    plan = freeze(scope, routes, trades, request, check=guard.check)
+    if collected is not None:
+        collected.extend(trades)
+    return plan
 
 
 def freeze(scope, routes, trades, request, *, check):
@@ -289,8 +292,8 @@ def summary(plan):
                 economic_approval=False, activation_authorized=False)
 
 
-def reproduce(db, robots, ident, *, guard, progress):
+def reproduce(db, robots, ident, *, guard, progress, collected=None):
     plan = read(db, ident)
-    rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress)
+    rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress, collected=collected)
     _require(encoded(plan) == encoded(rebuilt), "O estudo ou a carteira mudou. Preserve a revisão anterior.")
     return plan

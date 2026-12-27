@@ -129,7 +129,10 @@ class ValidationJobs:
         if db is None:
             raise StudyError("base_indisponivel", ctx.db_error or "Base indisponível.", 503)
         if native:
-            from .candidate_view import parse
+            if body.get("action") == "ultra_tester":
+                from .ultra_view import parse
+            else:
+                from .candidate_view import parse
             request = parse(body, native=True)
             tf, total = None, 1
         elif "action" in body:
