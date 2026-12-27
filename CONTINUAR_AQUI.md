@@ -1,5 +1,36 @@
 # Retomar MT5X em um host limpo
 
+## 07/12/2026 — Regressões do Inventário e dos presets no Windows
+
+O teste do Inventário aciona os comandos reais do menu por código e confere
+os Experts e timeframes do diálogo. A abertura nativa do menu aguarda clique
+ou Escape no Windows e antes impedia o teste de alcançar essas verificações.
+O teste do relatório de presets usa o UTF-8 declarado pelo exportador.
+
+## 07/12/2026 — Contexto causal por operação (LAB-MULTI-02)
+
+O Laboratório qualifica o candle completo anterior à entrada no timeframe
+da instância. Retorno ao canal e reteste mantêm os níveis conhecidos antes
+do rompimento. O painel mostra ocorrências e amostra válida por padrão,
+com volume relativo de ticks e volume real em linhas próprias. O exportador
+vincula as observações de Procura e Validação à campanha e registra quando
+o candle usado ficou disponível. A Reserva fica fora da consulta.
+[Comando e contrato](docs/PLANO_DE_TRABALHO.md#contexto-causal-por-operação).
+
+## 07/12/2026 — Caixa e disponibilidade no monitor do robô
+
+O monitor CLI verifica conta, servidor, ativo e magic e confere a conta
+novamente após a leitura. Exibe o caixa dos fills de entrada e saída, com
+comissão e taxa, e conserva a contagem separada de fills de saída. Uma falha
+de leitura aparece como indisponível. Passaram 26 testes locais sem MT5 real.
+
+## 07/12/2026 — Área de Robôs com fonte ampliada
+
+Com escala máxima, o cabeçalho mantém as ações legíveis em duas colunas
+quando elas excedem a largura de uma linha. Nos painéis roláveis, Home e End
+levam diretamente ao primeiro e ao último trecho. Em Linux/Xvfb passaram os
+testes dirigidos de distribuição das ações e acesso por teclado à aba Robôs.
+
 ## 06/12/2026 — Calendário e cobertura da campanha operacional
 
 A prévia recebe `entry_calendar` por variante e congela as faixas em horário
@@ -10,7 +41,6 @@ separa passes encerrados de cobertura completa. A campanha EURUSD
 encontrou 749 concluídos, 114 reaproveitados, 415 pendentes, 51 falhos e uma
 tentativa interrompida, de 1.330 passes.
 [Uso](docs/PLANO_DE_TRABALHO.md#campanha-operacional--controle-variantes-e-retomada).
-
 
 ## 06/12/2026 — Contribuição marginal do experimental (LAB-MULTI-07)
 
@@ -40,6 +70,17 @@ na mesma unidade do spread do tick. O plano sem limite preserva sua
 identidade anterior. Oito testes focados passaram em Linux no ambiente
 existente. O aceite em MetaEditor e Strategy Tester fica pendente.
 [Roadmap multimercado](docs/ROADMAP.md#laboratório-e-presets-multimercado--06122026).
+
+## 06/12/2026 — Contagem da família armada (EST-LAB-01)
+
+`combo_book.family_admission` conta, na última linha de cada série, quantas
+chaves da família armada pedem compra e quantas pedem venda. A ordem é a da
+família declarada. Se a soma de livros já existir, a contagem copia
+`opened_together`, `max_open_positions` e `blocked_by_cap`. Nenhuma entrada
+é recusada. O teste `tests/test_family_admission.py` não rodou neste host:
+a memória disponível estava abaixo da reserva de 4 GiB, com `app.py
+--offline` em execução. A fila P0 de 13/11/2026 permanece na frente.
+[Estudo](docs/propostas/ESTUDO_LAB_FILTRO_20261206.md).
 
 ## 06/12/2026 — Carregamento do Laboratório
 
@@ -91,6 +132,25 @@ Registro da leitura que originou as três preparações. O código da época
 extraía pelo símbolo e descobria Experts em pasta; sessão, preset, campanha
 e Ultra dependiam de listas e de um pregão único.
 [Diagnóstico](docs/propostas/DIAG_PLATAFORMA_ATIVO_AGENTE_20261205.md).
+
+## 06/12/2026 — Tela cheia e comparação por operação
+
+O painel vivo oferece tela cheia nos gráficos de alocação, patrimônio, cenário, dispersão e preço.
+A barra de navegação acompanha o gráfico. Na linha do tempo, abra **Comparar operações no preço**
+e fixe um candle para escolher uma operação. As sete faixas exibem o valor individual, a média por
+candle de saída e a média de referência com amostra das operações abertas e fechadas na mesma etapa
+de Procura ou Validação. A Reserva fica fora das médias. Os extremos e seus tempos usam minutos
+completos e os cruzamentos usam fechamentos M1. Vendas usam Ask estimado pelo spread registrado.
+Verificação em Linux com três testes focados e uma sonda Chromium de 39 passos, em base controlada.
+
+## 06/12/2026 — Anotações e calendário da Curadoria
+
+Na linha do tempo, **Texto** abre um editor ancorado no preço e preserva o rascunho
+durante atualizações do painel. A barra de estudos tem seis setas e uma linha vertical
+que percorre as faixas sincronizadas. Em **Exibir tipos de operação e calendário**,
+marque um tipo ou todos os tipos de entrada e saída. Os tipos usam o livro e as ordens
+já conciliadas quando há identificação da operação. As quatro faixas de calendário são
+opcionais e seguem o servidor. As semanas cobrem dias 1–7, 8–14 e assim por diante.
 
 ## 06/12/2026 — Navegação e estudos na Curadoria
 

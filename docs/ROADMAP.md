@@ -146,7 +146,7 @@ O painel está em
 
 | ID | Leitura | O que outro agente ainda pode fazer |
 |---|---|---|
-| EST-LAB-01 | Uma admissão por família armada e por direção, com precedência declarada e congelada antes da corrida. O porteiro hoje arma a família inteira. | Contar, por barra fechada, quantas chaves da família pedem a mesma direção e quanto isso move `together`, `peak` e `blocked`. A contagem descreve. Ela não autoriza o filtro. |
+| EST-LAB-01 | Uma admissão por família armada e por direção, com precedência declarada e congelada antes da corrida. O porteiro hoje arma a família inteira. | A contagem está em `combo_book.family_admission` desde 06/12/2026. Ela descreve a barra e copia a soma de livros já calculada. O teste `tests/test_family_admission.py` não foi executado neste host. O filtro continua hipótese. |
 | EST-LAB-02 | A fração do MFE ainda presente no fechamento, na janela que `operations` já percorre. A saída por devolução é hipótese separada, com múltiplo e fração declarados no perfil. | Publicar a fração como medida. Pode preferir o breakeven que o replay Ultra já nomeia. |
 | EST-LAB-03 | `pause_days` já é hipótese em estudo na régua de risco e já atua na soma de livros em Python. | Conferir se a mesma pausa aparece no Strategy Tester nativo. Nenhum robô novo fecha essa conferência. |
 
@@ -534,6 +534,24 @@ com concordância direcional e possível utilidade no Expert. Coeficientes exemp
 [Conceito e etapas FRP-00–04](pesquisa/FRP_FLUXO_RELATIVO_PRECO.md).
 **ESTUDO FUTURO/P3, após consolidação da base F13/F18.** Sem implementação ou fórmula
 definitiva e sem bloquear F19/presets/Ultra; primeiro avaliar redundância e contribuição OOS.
+
+### Pesquisa futura — Expert de força relativa entre moedas
+
+**Backlog P3 · despriorizado.** Retomar após as prioridades vigentes, quando
+houver histórico sincronizado para testar a hipótese no Laboratório.
+
+- **Piloto proposto.** No EURUSD M15, medir o movimento das últimas quatro horas
+  com barras fechadas. Sinalizar compra quando EUR ganhar força e USD perder
+  força frente a pelo menos duas entre GBP, JPY e CHF. Inverter para venda.
+  Emitir sinal ao entrar na condição e simular ordens somente em EURUSD.
+- **Dados para retomada.** Qualificar a cobertura de EURUSD e GBPUSD e completar
+  EURGBP, EURJPY, USDJPY, EURCHF e USDCHF na mesma fonte e janela. Exigir
+  fechamentos sincronizados dos seis pares auxiliares para formar o sinal.
+- **Critério para implementar.** Comparar com o momentum do próprio EURUSD
+  sob a mesma gestão de saída, risco e custos. Congelar a regra antes da reserva
+  inédita. Avançar ao Expert nativo se a cesta melhorar a expectativa líquida
+  fora da amostra e acrescentar valor à carteira, inclusive nas sessões de perda
+  dos Experts existentes.
 
 
 ## Fase 20 — Robustez da pesquisa, execução e ciclo de estratégias

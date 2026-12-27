@@ -1,5 +1,9 @@
 # Estratégias, backtest e triagem de ativos
 
+Para criar ou aperfeiçoar estratégias, siga o [roteiro do gráfico ao
+Expert](pesquisa/METODOLOGIA_PESQUISA_ESTRATEGIAS.md). Ele mostra como testar
+a antecipação em tempo menor e comparar entrada, filtro e saída.
+
 Este módulo usa a base que você extraiu para responder, com dados, a três perguntas:
 
 1. **Este ativo é operável?** (Filtro A: custo, liquidez, qualidade dos dados, histórico, lote)

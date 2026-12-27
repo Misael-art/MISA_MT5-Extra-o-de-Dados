@@ -232,5 +232,7 @@ Uma leitura posterior do laboratório, em 06/12/2026, está em
 [ESTUDO_LAB_FILTRO_20261206](propostas/ESTUDO_LAB_FILTRO_20261206.md).
 É avaliação não definitiva: uma admissão por família e por direção, a
 fração do MFE ainda presente no fechamento, e a pausa que a régua de risco
-já aplica na soma de livros. Outro agente pode explorar as mesmas funções.
-Esse registro não altera a arquitetura descrita acima.
+já aplica na soma de livros. A contagem da família está em
+`combo_book.family_admission` e não recusa entrada. O teste focado dessa
+contagem não foi executado neste host. Outro agente pode explorar as
+mesmas funções. Esse registro não altera a arquitetura descrita acima.
