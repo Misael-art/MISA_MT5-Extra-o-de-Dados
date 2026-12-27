@@ -53,7 +53,7 @@ def strategies() -> dict:
 def options(config, db) -> dict:
     """Séries da base (ativo × TF), robôs do catálogo e os TFs principais, para montar os formulários."""
     from mt5_extracao import timeframes
-    from mt5_extracao.robots import catalog
+    from mt5_extracao.robots import catalog, operational
     names = {tf.label: tf.name for tf in timeframes.Timeframe}
     inventory = db.data_inventory()
     series = [{"symbol": s["symbol"], "timeframe": names.get(s["timeframe"], s["timeframe"]), "rows": s["rows"]}
@@ -64,7 +64,7 @@ def options(config, db) -> dict:
               for r in catalog.load_catalog(config, db)]
     coverage = [{**s, "start": str(item["start"]) if item.get("start") else None,
                  "end": str(item["end"]) if item.get("end") else None} for s, item in zip(series, inventory)]
-    return {"series": series, "coverage": coverage, "clock": db.time_context(),
+    return {"series": series, "coverage": coverage, "operational": operational.catalog(), "clock": db.time_context(),
             "robots": [r for r in robots if r["python"]],
             "tester": [{"name": r["name"], "key": r["key"], "reason": "MQL5 · exige perfil do Tester"}
                        for r in robots if not r["python"] and r["key"] in _native_keys()],
@@ -231,9 +231,11 @@ def strategy_backtest(config, db, body) -> dict:
             eligibility.require(frozen)
             if frozen["fingerprint"] != body.get("approved_content"):
                 raise ValueError("O conteúdo congelado diverge da cobertura revisada. Revise novamente.")
-            result = run_backtest(df, strategy, spec, research.backtest_config(config), check=guard.check)
+            result = run_backtest(df, strategy, spec, research.backtest_config(config), check=guard.check,
+                                  decision_timeframe=source_tf.name)
             response = _strategy_result(result, df, spec, strategy, symbol, tf, source_tf)
-            response["view"].update(evidence=frozen["financial"], data_manifest_id=manifest)
+            response["view"]["exploratory"] = frozen["exploratory"]
+            response["view"].update(method=frozen["method"], evidence=frozen["financial"], data_manifest_id=manifest)
             return response
 
         robot = SimpleNamespace(key="python:" + strategy.key, kind=catalog.PYTHON,
@@ -373,7 +375,7 @@ class BacktestBatches:
             if "matrix" in body and body["matrix"] != self._matrix(db, robots, symbols, tfs):
                 raise StudyError("cobertura_alterada", "A base ou o robô mudou. Revise o lote novamente.", 409)
             review = self.review(ctx, body)
-            if ("review_id" in body or "matrix" in body) and body.get("review_id") != review["review_id"]:
+            if ("review_id" in body or "matrix" in body or request["methods"] or request["strategy_params"]) and body.get("review_id") != review["review_id"]:
                 raise StudyError("revisao_alterada", "Dados, custos ou método mudaram. Revise o lote novamente.", 409)
             directives = list(batch_review.directives(review))
             context = batch_review.context(review)

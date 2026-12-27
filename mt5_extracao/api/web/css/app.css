@@ -768,3 +768,25 @@ dialog.commands { width: min(30rem, 90vw); max-height: 90vh; }
 #main input[aria-label="Buscar eventos"] { width:min(28rem,100%); }
 #main input[aria-label="Buscar trabalhos"] { width:min(18rem,100%); }
 #main:has(input[aria-label="Buscar eventos"]) .toolbar > p { margin:0; }
+
+.method-picker { margin-block: 1rem; padding-block: .65rem; border-block: 1px solid var(--border); }
+.method-picker h3 { margin: 0; }
+.method-picker summary, .method-skip summary { cursor: pointer; color: var(--accent); padding: .5rem 0; }
+.methods-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .6rem; padding-block: .5rem; }
+.methods-list label { white-space: normal; }
+.methods-list .method-field:not([hidden]) { display: flex; gap: .5rem; align-items: center; justify-content: space-between; }
+.methods-list .method-field input { width: 7rem; min-width: 5.5rem; }
+.method-skip ul { max-height: 14rem; overflow: auto; }
+.method-skip li { padding-block: .25rem; }
+
+dialog.run-book { width: min(96vw, 88rem); max-width: 96vw; max-height: 92vh; text-align: left; }
+.run-book details { margin-block: .6rem; overflow-wrap: anywhere; }
+.run-book summary { cursor: pointer; color: var(--accent); }
+.run-book .toolbar { flex-wrap: wrap; }
+.run-book td.wrap { min-width: 12rem; }
+
+.method-open { white-space: normal; text-align: left; height: auto; max-width: 100%; padding: .3rem .5rem; color: var(--accent); }
+dialog.method-sheet { width: min(94vw, 56rem); max-width: 94vw; max-height: 90vh; text-align: left; }
+.method-sheet .sheet-fields { display: grid; gap: .55rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.method-sheet .sheet-fields p { margin: 0; padding: .7rem; background: var(--page); border-radius: var(--radius-sm); overflow-wrap: anywhere; line-height: 1.45; }
+.method-sheet strong { color: var(--accent); }

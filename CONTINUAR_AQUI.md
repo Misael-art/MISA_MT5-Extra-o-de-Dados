@@ -2,7 +2,7 @@
 
 ## MT5 Plus · Fila de retomada
 
-**Integridade dos backtests.** Acompanhar o [quadro](docs/PLANO_DE_TRABALHO.md#plus-integridade) e as [provas por etapa](docs/INTEGRIDADE_BACKTESTS_PLUS.md) a partir de UX-13. Repetir em base de QA separada, com o launcher do Plus. Preservar o histórico anterior como diagnóstico. Conferir a janela, a origem, o perfil financeiro e a identidade da execução antes de usar evidências. Não habilitar negociação na prévia.
+**Integridade dos backtests.** Acompanhar o [quadro](docs/PLANO_DE_TRABALHO.md#plus-integridade) e as [provas por etapa](docs/INTEGRIDADE_BACKTESTS_PLUS.md) a partir de UX-13. Repetir em base de QA separada, com o launcher do Plus. Preservar o histórico anterior como diagnóstico. Conferir a janela, a origem, o perfil financeiro e a identidade da execução antes de usar evidências. Não habilitar negociação na prévia. Em P1, comparar a referência com uma mudança por vez. Verificar no livro os vetos e o recibo de execução antes de avaliar uma revisão candidata.
 
 ### Experiência do Plus · registro de 20/12/2026
 

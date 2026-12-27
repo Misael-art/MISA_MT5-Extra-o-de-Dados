@@ -85,7 +85,7 @@ def _measure(symbol, source, table, bars, spec, quality, server, clock, offset):
                  tick_positive="tick_volume" in bars and bool((bars.tick_volume > 0).any()),
                  zero_spread=int((bars.spread == 0).sum()) if "spread" in bars else None,
                  ascending=times.is_monotonic_increasing and times.is_unique, complete={},
-                 warmup=[str(t) for t in times[:302]])
+                 times=times, sessions={})
     if source is timeframes.Timeframe.M1:
         facts["aligned"] = (times == times.floor("min")).all() and bool((times.to_series().diff() == pd.Timedelta(minutes=1)).any())
         facts["positive"] = bool((bars.low > 0).all())
@@ -137,6 +137,9 @@ def frozen(snapshot):
 
 
 def _quantity(rules, spec):
+    if rules.stepped_trailing:
+        for key, points in asdict(rules.stepped_trailing).items():
+            _fixed_point_distance(points, spec, label=key)
     if not (rules.signal_only_lots or rules.target_points or rules.stop_points or rules.signal_stop_offset_points
             or rules.signal_target_points or rules.absolute_signal_target or rules.move_guard_from_signal_stop
             or rules.signal_reference_distance_points):
@@ -151,7 +154,7 @@ def _quantity(rules, spec):
         raise ValueError("Lote fixo incompatível com mínimo, máximo ou passo da especificação.")
 
 
-def check(config, window, strategy, target, *, strict=False, settings=None, rules=None):
+def check(config, window, strategy, target, *, strict=False, settings=None, rules=None, composition=None):
     """Primeira restrição exclusiva e lista completa de todos os demais motivos aplicáveis."""
     issues, limits = [], []
 
@@ -172,6 +175,9 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
                       required_columns=strategy.required_columns))) | {"ohlcv"})
     minimum = int(strategy.min_bars)
     indicator = max(int(params[k]) for k in ("fast", "slow", "trend")) if strategy.key == "ema_atr" else 0
+    if composition and composition["conditional_policy"]["mode"] == "temporal_atr_v1":
+        from mt5_extracao.strategies.temporal_atr import ATR_SEED_BARS
+        indicator = max(indicator, ATR_SEED_BARS)
     floor = max(minimum, indicator + 1)
     finance, volume, warmed = None, None, None
     if window.error:
@@ -182,8 +188,18 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
         facts, spec = window.facts, window.spec
         if rows < floor:
             reject("sample", f"Amostra de {rows} barras, mínimo {floor} para o método e seu aquecimento.")
-        if len(facts["warmup"]) > floor:
-            warmed = facts["warmup"][floor]
+        if rows > floor:
+            warmed = str(facts["times"][floor])
+        if composition and composition["filters"]:
+            from mt5_extracao.strategies.session_entry import from_filters
+            policy = from_filters(composition["filters"])
+            if policy:
+                if policy not in facts["sessions"]:
+                    from mt5_extracao.strategies.session_entry import source_seconds
+                    facts["sessions"][policy] = any(
+                        policy.decide(source_seconds(stamp), 0)["allowed"] for stamp in facts["times"][1:])
+                if not facts["sessions"][policy]:
+                    reject("session", "Nenhuma abertura dentro da janela de entrada e dias selecionados.")
         if strategy.key == "orb" and (source.minutes > params["range_minutes"] or
                                        params["range_minutes"] % source.minutes):
             reject("resolution", f"{source.name} não resolve exatamente a faixa de {params['range_minutes']} minutos.")
@@ -220,7 +236,8 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
         limits.extend(finance["limitations"])
         if strict and limits:
             reject("evidence", "A exigência de evidência completa impede o uso exploratório desta série.")
-    return dict(eligible=not issues, reasons=issues, reason=issues[0]["code"] if issues else None,
+    from .method_sheet import describe
+    return dict(method=describe(strategy, rules, settings, composition), eligible=not issues, reasons=issues, reason=issues[0]["code"] if issues else None,
                 limitations=list(dict.fromkeys(limits)), minimum=floor, warmup_end=warmed, volume=volume,
                 first_real=(window.facts or {}).get("first_real") if volume == "auto" else None,
                 financial=finance, exploratory=bool(limits or issues), fingerprint=window.fingerprint,

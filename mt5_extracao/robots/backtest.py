@@ -81,7 +81,7 @@ def _execution_code_digest():
 
 
 def _python_execution_identity(snapshot, strategy, settings, *, source="backtest", trade_from=None,
-                               real_spread=True, cashflows=None, composition=None):
+                               real_spread=True, cashflows=None, composition=None, currency=""):
     """Identidade do motor existente; não cria protocolo estatístico nem outro cache."""
     import hashlib
     import json
@@ -96,7 +96,7 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
         return dict(unknown, reason="custom_execution_without_reusable_contract")
     try:
         code = _execution_code_digest()
-        inputs = dict(version=1, code=code, data=snapshot.manifest_id,
+        inputs = dict(version=1, code=code, data=snapshot.manifest_id, currency=currency,
                       strategy=dict(key=strategy.key, params=strategy.params, rules=asdict(strategy.exit_rules()),
                                     min_bars=strategy.min_bars, required_columns=strategy.required_columns),
                       settings=asdict(settings), trade_from=str(trade_from) if trade_from is not None else None,
@@ -111,10 +111,35 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
                 code_sha256=code, digest=hashlib.sha256(raw.encode()).hexdigest())
 
 
+def directive_options(directive):
+    values = dict(trade_from=directive.get("trade_from"), exploratory=directive["exploratory"])
+    if directive.get("composition"):
+        values["composition"] = directive["composition"]
+    else:
+        values["params"] = directive["params"]
+    return values
+
+
+def receipt(result):
+    """Identidades de saída independentes da chave de persistência do ensaio."""
+    import hashlib
+    import json
+    from dataclasses import asdict
+    def fingerprint(items):
+        return hashlib.sha256(json.dumps(items, sort_keys=True, ensure_ascii=False, default=str,
+                             separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    trades = [asdict(t) for t in result.trades]
+    fills = [r for r in result.trajectory.get("records", ()) if r.get("fill_volume") is not None]
+    return dict(version=1, signals=result.signal_signature, trades=fingerprint(trades), fills=fingerprint(fills),
+                vetoes=fingerprint(result.trajectory.get("entry_vetoes", [])),
+                balance=hashlib.sha256(result.account_balance.to_numpy(dtype="<f8").tobytes()).hexdigest(),
+                equity=hashlib.sha256(result.floating_equity.to_numpy(dtype="<f8").tobytes()).hexdigest())
+
+
 def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=None,
                params: Optional[dict] = None, strategy=None, source: str = "backtest", trade_from=None,
                real_spread: bool = True, cashflows=None, data_manifest_id=None, control=None,
-               composition=None) -> dict:
+               composition=None, exploratory=False) -> dict:
     """
     Roda e grava o backtest de uma estratégia Python. `timeframe` é o rótulo da base (ex.: '1 dia').
     `strategy` permite passar a estratégia já montada (ex.: uma DeclaredStrategy), em vez de buscá-la pela chave
@@ -204,7 +229,7 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
     metrics.update(exit_reasons=result.metrics["exit_reasons"], skipped_min_lot=int(result.skipped_min_lot),
                    data_manifest_id=snapshot.manifest_id, data_provenance_status="frozen_reference",
                    data_quality=data_quality,
-                   execution_identity=_python_execution_identity(snapshot, strategy, settings, source=source,
+                   execution_identity=_python_execution_identity(snapshot, strategy, settings, source=source, currency=account_currency,
                                                                  trade_from=trade_from, real_spread=real_spread, cashflows=cashflows,
                                                                  **({"composition": composition} if composition is not None else {})),
                    instrument_context=dict(spec.provenance),
@@ -230,6 +255,15 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
         spec, settings, currency=account_currency, server=snapshot.manifest["source"].get("server"),
         clock_known=snapshot.manifest["time"].get("offset_state") in ("declared", "zone"))
     if account_currency:metrics['currency']=account_currency
+    if metrics["execution_identity"].get("cache_eligible"):
+        from .method_sheet import describe
+        effective = adapter.rules() if adapter else strategy.exit_rules()
+        metrics["method"] = describe(strategy, effective, settings, metrics.get("composition"))
+        metrics["rules"] = asdict(effective)
+        metrics["execution_receipt"] = receipt(result)
+        metrics["exploratory"] = bool(exploratory or data_quality["eligibility"]["limitations"]
+                                      or metrics["financial_evidence"]["state"] != "documented"
+                                      or tf.name not in strategy.info.timeframes)
     run = {"run_id": control.run_id if control is not None else uuid.uuid4().hex, "robot_key": robot.key, "source": source, "symbol": symbol,
            "timeframe": tf.name, "data_start": str(df["time"].iloc[0]), "data_end": str(df["time"].iloc[-1]),
            "bars": int(len(df)), "params": dict(strategy.params), "metrics": metrics,
@@ -630,7 +664,8 @@ def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional
             from mt5_extracao.composition import BaseAdapter, Composition
             composition = Composition(directive["composition"])
             settings = BaseAdapter(composition).backtest_config(settings)
-        expected = _python_execution_identity(snapshot, strategy, settings,
+        from .eligibility import currency
+        expected = _python_execution_identity(snapshot, strategy, settings, currency=currency(config),
                                               composition=composition, trade_from=directive.get("trade_from"))
     except (ValueError, OSError, KeyError):
         return None
@@ -654,7 +689,8 @@ def compact_run(record):
     return {**{k: record[k] for k in ("run_id", "robot_key", "symbol", "timeframe", "bars", "created_at",
                                       "data_manifest_id", "data_start", "data_end", "params", "source") if k in record},
             "metrics": {k: v for k, v in m.items() if k not in (
-                "data_quality", "instrument_context", "comparison_context", "composition", "entry_veto_examples")}}
+                "data_quality", "instrument_context", "comparison_context", "composition", "entry_veto_examples",
+                "method", "rules", "execution_receipt")}}
 
 
 def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, preset: Optional[str] = None,
@@ -719,13 +755,7 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                                               preset, run=run, is_running=is_running, control=control)
                     else:
                         from contextlib import nullcontext
-                        opts = {}
-                        if directive:
-                            opts["trade_from"] = directive["trade_from"]
-                            if directive.get("composition"):
-                                opts["composition"] = directive["composition"]
-                            else:
-                                opts["params"] = directive["params"]
+                        opts = directive_options(directive) if directive else {}
                         stop = datetime.fromisoformat(directive["end"]) if directive.get("end") else end
                         with watch.track(monitor_key(item)) if watch else nullcontext():
                             item["run"] = run_python(db, config, robot, symbol, timeframe, start, stop,

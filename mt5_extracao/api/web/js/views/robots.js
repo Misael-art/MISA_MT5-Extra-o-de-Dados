@@ -1,3 +1,4 @@
+import { bookButton } from "../run_book.js";
 import { runIndividual } from "../individual.js";
 import { reveal } from "../destination.js";
 // Robôs (§8, §11.7): catálogo, detalhe como o painel do robô do Tk, backtest Python, reler e importar, pelos serviços de
@@ -148,7 +149,7 @@ export function render(main, { store }) {
       equityView?.element,
       h("p", { class: "hint" }, `${run.symbol} ${run.timeframe} · ${fmt.int(run.bars)} barras · ${run.data_start.slice(0, 10)} a ${run.data_end.slice(0, 10)} · rodado em ${run.created_at.slice(0, 16)}`),
       h("ul", { class: "hint muted" }, run.notes.map((n) => h("li", {}, n))),
-      run.batch_id ? h("button", { onclick: () => showCompare(run.batch_id, compare) }, "Comparar lote desta revisão") : null, compare);
+      bookButton(run), run.batch_id ? h("button", { onclick: () => showCompare(run.batch_id, compare) }, "Comparar lote desta revisão") : null, compare);
     equityView?.draw();
   }
 

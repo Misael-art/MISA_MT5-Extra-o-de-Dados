@@ -1,0 +1,81 @@
+import { h, api, clear, errorBox, fmt, table } from "./core.js";
+import { methodDetail } from "./batch_review.js";
+import { vetoReasons } from "./contracts.js";
+import { equityChart } from "./result_charts.js";
+
+export function bookButton(run) {
+  if (!run?.run_id || run.source !== "backtest") return null;
+  return h("button", { onclick: () => openBook(run.run_id) }, "Ver livro");
+}
+
+export function openBook(id) {
+  const heading = h("h2", {}, "Livro do backtest");
+  const focus = h("button", { onclick: () => dialog.close() }, "Fechar livro");
+  const summary = h("div"), rows = h("div", { "aria-live": "polite" });
+  const dialog = h("dialog", { class: "run-book", "aria-label": "Livro do backtest" },
+    h("div", { class: "toolbar" }, heading, h("span", { class: "spacer" }), focus), summary, rows);
+  document.body.append(dialog);
+  dialog.showModal();
+  window.addEventListener("hashchange", closeOnNavigation);
+  let chart, revision = 0;
+  function closeOnNavigation() { dialog.close(); }
+  dialog.addEventListener("close", () => {
+    ++revision;
+    window.removeEventListener("hashchange", closeOnNavigation);
+    chart?.dispose();
+    dialog.remove();
+  }, { once: true });
+  const side = row => row.direction > 0 ? "Compra" : "Venda";
+  async function load(offset) {
+    const ticket = ++revision;
+    clear(rows, "Conferindo o livro salvo…");
+    try {
+      const data = await api("/api/backtests/book/" + encodeURIComponent(id) + "?offset=" + offset);
+      if (ticket !== revision || !dialog.open) return;
+      const m = data.totals;
+      if (!offset && !summary.childElementCount) {
+        heading.textContent = "Livro do backtest · " + data.symbol + " " + data.timeframe + " · " + data.robot;
+        chart = data.equity?.length ? equityChart(data.equity) : null;
+        clear(summary,
+          h("p", { class: "hint" }, "Execução " + id + " · " + (m.exploratory ? "Exploratório" : "Consulte a validação")),
+          h("p", {}, (m.entry_signals ?? "—") + " sinais · " + (m.entry_attempts ?? "—") + " tentativas · " +
+            m.trades + " operações · " + Object.values(m.entry_vetoes || {}).reduce((a,b) => a+b, 0) + " vetos" +
+            (m.delayed_day_exits ? " · " + m.delayed_day_exits + " saídas diárias atrasadas por falta de cotação" : "")),
+          data.issues.map(msg => h("p", { class: "warn" }, msg)),
+          data.costs && Object.keys(data.method).length ? methodDetail(data) : null,
+          h("details", {}, h("summary", {}, "Identidade dos dados e do cálculo"),
+            h("p", {}, "Série · " + (data.data_manifest_id || "sem referência")),
+            h("p", {}, "Cálculo · " + (data.identity?.digest || "sem identidade")),
+            Object.entries(data.receipt || {}).map(([key, value]) => h("p", {}, key + " · " + value))),
+          chart?.element);
+        chart?.draw();
+      }
+      const previous = h("button", { disabled: !offset, onclick: () => load(offset-data.page_size) }, "Anteriores");
+      const next = h("button", { disabled: !data.more, onclick: () => load(offset+data.page_size) }, "Próximas");
+      clear(rows, h("div", { class: "toolbar" }, previous,
+        h("span", {}, "Página " + (1 + Math.floor(offset / data.page_size)) + " · até " + data.page_size + " por lista"), next),
+        h("h3", {}, "Operações · " + data.total_trades),
+        table([{ label: "Entrada", value: t => fmt.dateTime(t.entry_time) },
+          { label: "Lado", value: side }, { label: "Regra de entrada", wrap: true, value: t => t.entry_reason || "—" },
+          { label: "Lotes", num: true, value: t => t.volume },
+          { label: "Preço", num: true, value: t => t.entry_price },
+          { label: "Stop", num: true, value: t => t.stop_price ?? "—" },
+          { label: "Alvo", num: true, value: t => t.target_price ?? "—" },
+          { label: "Saída", value: t => fmt.dateTime(t.exit_time) },
+          { label: "Preço", num: true, value: t => t.exit_price },
+          { label: "Motivo da saída", wrap: true, value: t => t.exit_reason },
+          { label: "Resultado", num: true, value: t => fmt.signed(t.pnl) }], data.trades,
+          { empty: "Sem operações nesta página.", maxHeight: "24rem" }),
+        h("h3", {}, "Vetos registrados · " + data.total_vetoes),
+        table([{ label: "Horário", value: t => fmt.dateTime(t.at) }, { label: "Lado", value: side },
+          { label: "Motivo", value: t => vetoReasons[t.reason] || t.reason },
+          { label: "Entrada", value: t => t.entry ?? "—" }, { label: "Lado de saída", value: t => t.close_side ?? "—" },
+          { label: "Stop", value: t => t.stop ?? "—" }, { label: "Margem", value: t => t.margin ?? "—" },
+          { label: "Disponível", value: t => t.available ?? "—" }], data.vetoes,
+          { empty: "Sem vetos nesta página.", maxHeight: "18rem" }));
+    } catch (e) {
+      if (ticket === revision) clear(rows, errorBox(e));
+    }
+  }
+  load(0);
+}

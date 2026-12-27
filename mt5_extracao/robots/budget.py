@@ -283,7 +283,8 @@ class Budget:
                                    preset={k: v for k, v in getattr(robot, "presets", {}).get(preset, {}).items() if k != "__file__"}))
         if manifest_ids is not None and set(manifest_ids) != {e["key"] for e in entries if e["kind"] == catalog.PYTHON}:
             raise ValueError("O plano precisa de uma revisão congelada para cada série Python.")
-        signature_data = dict(jobs=sorted(entries, key=lambda x: x["key"]),
+        from .eligibility import currency
+        signature_data = dict(currency=currency(self.config), jobs=sorted(entries, key=lambda x: x["key"]),
                                  sources=sorted(signatures, key=lambda x: x["key"]), code=code, preset=preset,
                                  start=str(start), end=str(end), settings=asdict(research.backtest_config(self.config)),
                                  tester_model=mt5_tools.tester_model(self.config),
@@ -438,7 +439,12 @@ class Budget:
                     scope = metrics.get("comparison_context", {})
                     identity = metrics.get("execution_identity", {})
                     reviewed = self._plan.get("context") or {}
+                    from .eligibility import currency
+                    from mt5_extracao.strategies import research
                     valid = (record["params"] == directive["params"]
+                             and identity.get("cache_eligible") is True and metrics.get("execution_receipt")
+                             and (scope.get("currency") or "") == currency(self.config)
+                             and scope.get("settings") == asdict(research.backtest_config(self.config))
                              and metrics.get("composition") == directive.get("composition")
                              and scope.get("trade_from") == directive.get("trade_from")
                              and identity.get("code_sha256") == reviewed.get("code"))

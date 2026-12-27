@@ -22,6 +22,15 @@ export function renderCampaigns(container, inventoryRequest) {
   const dates = periods(start, end, "Período da campanha", () => { if (!busy && plan) resetPlan(); });
   let inventory = [];
   const prepareButton = h("button", { class: "primary", onclick: () => prepare() }, "Preparar plano");
+  const methods = h("button", { onclick: () => {
+    if (busy || !robotSel.value) return;
+    const query = new URLSearchParams({ destino: "metodos", robot: robotSel.value, scope: scope.value });
+    if (allSymbols.checked) query.set("all", "1");
+    else for (const item of symbols.value.split(",").map(s => s.trim()).filter(Boolean)) query.append("asset", item);
+    const range = dates.body();
+    for (const k of ["date_from", "date_to"]) if (range[k]) query.set(k, range[k]);
+    location.hash = "#/backtests?" + query;
+  } }, "Comparar métodos em Backtests");
   const runButton = h("button", { hidden: true, onclick: () => execute() }, "Executar plano");
   const stopButton = h("button", { hidden: true, onclick: () => stop() }, "Parar");
   const compareButton = h("button", { hidden: true, onclick: () => compare() }, "Comparar resultados");
@@ -35,7 +44,7 @@ export function renderCampaigns(container, inventoryRequest) {
     h("p", { class: "hint muted" }, "Preparar congela um snapshot por ativo × TF elegível e grava o plano pendente, sem executar. Executar confere o plano (código, capital, custos e dados) e retoma pelo checkpoint: o que já foi gravado não é recalculado. Comparar mostra a matriz do lote com as métricas gravadas, sem escolher melhor run. Robôs Python rodam aqui; o Tester nativo segue no MT5 Extração."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Robô", robotSel), h("label", { class: "chip" }, "Ativos", symbols), symbolList,
       h("label", { class: "chip" }, allSymbols, " Todos da base"), h("label", { class: "chip" }, "TFs", scope), dates.controls,
-      h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), prepareButton), dates.hint,
+      h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), prepareButton, methods), dates.hint,
     h("div", { class: "toolbar" }, runButton, stopButton, progress, compareButton), status, planBox, compareBox,
     h("details", { class: "section" }, h("summary", {}, "Planos salvos"), savedBox)));
 
@@ -56,6 +65,7 @@ export function renderCampaigns(container, inventoryRequest) {
   }
   function lock(value) {
     busy = value;
+    methods.disabled = value;
     for (const field of fields) field.disabled = value;
     prepareButton.disabled = value;
     for (const button of savedBox.querySelectorAll("button")) button.disabled = value;

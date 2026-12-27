@@ -36,6 +36,18 @@ class StrategyInfo:
 
 
 @dataclass(frozen=True)
+class SteppedTrailing:
+    trigger_points: float
+    distance_points: float
+    step_points: float
+
+    def __post_init__(self):
+        for value in (self.trigger_points, self.distance_points, self.step_points):
+            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value) or value <= 0:
+                raise ValueError("Trailing por passo exige gatilho, distância e passo positivos em pontos.")
+
+
+@dataclass(frozen=True)
 class ExitRules:
     target_r: Optional[float] = None      # alvo em múltiplos do risco inicial (R)
     partial_r: Optional[float] = None     # realiza parte da posição em partial_r × R
@@ -59,8 +71,12 @@ class ExitRules:
 
     # Lote fixo só para simulação em que a saída é o sinal oposto.
     signal_only_lots: Optional[float] = None
+    stepped_trailing: Optional[SteppedTrailing] = None
 
     def __post_init__(self):
+        if self.stepped_trailing is not None and (not isinstance(self.stepped_trailing, SteppedTrailing)
+                                                   or self.trailing_atr or self.move_guard_from_signal_stop):
+            raise ValueError("Trailing por passo exige um único método tipado de stop móvel.")
         if self.signal_only_lots is not None:
             volume = self.signal_only_lots
             if isinstance(volume, bool) or not isinstance(volume, Real) or not math.isfinite(volume) or volume <= 0:
@@ -68,7 +84,7 @@ class ExitRules:
             other = (self.target_r, self.partial_r, self.trailing_atr, self.max_bars, self.eod_exit,
                      self.target_points, self.stop_points, self.temporal, self.signal_stop_offset_points,
                      self.move_guard_from_signal_stop, self.signal_target_points,
-                     self.absolute_signal_target, self.signal_reference_distance_points)
+                     self.absolute_signal_target, self.signal_reference_distance_points, self.stepped_trailing)
             if any(other):
                 raise ValueError("A simulação por sinal contrário não combina com outras regras de saída.")
         if self.temporal is not None and not isinstance(self.temporal,TemporalPolicy):

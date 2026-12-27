@@ -193,13 +193,18 @@ class Batteries:
                                        target=target.name, source=source.name, coverage=coverage(actual) if actual else None))
             matrix = _jsonable(matrix)
             try:
-                request = dict(series=keys, robots=[r.key for r in robots], **batch_review.normalize({}))
-                plan = batch_review.plan(ctx.config, db, matrix, request, None, None)
+                from .backtests_view import _dates
+                request = dict(series=keys, robots=[r.key for r in robots], date_from=body.get("date_from") or None,
+                               date_to=body.get("date_to") or None, **batch_review.normalize(body))
+                start, end = _dates(body)
+                if start and end and start > end:
+                    raise ValueError("A data final deve ser igual ou posterior à inicial.")
+                plan = batch_review.plan(ctx.config, db, matrix, request, start, end)
             except ValueError as exc:
                 raise StudyError("revisao_invalida", str(exc)) from exc
             if review_only:
                 return dict(**plan, matrix=matrix, quality=quality_summary(db), request=request)
-            if ("review_id" in body or "coverage" in body) and body.get("review_id") != plan["review_id"]:
+            if ("review_id" in body or "coverage" in body or request["methods"] or request["strategy_params"]) and body.get("review_id") != plan["review_id"]:
                 raise StudyError("revisao_alterada", "A bateria mudou. Revise a seleção e os contratos novamente.", 409)
             directives = list(batch_review.directives(plan))
             context = dict(batch_review.context(plan), workflow="plus-base-v2")
@@ -207,19 +212,23 @@ class Batteries:
                 raise StudyError("sem_elegiveis", "Nenhuma combinação elegível. Revise os contratos e as séries.",
                                  422, counts=plan["counts"])
         index = {r.key: r for r in robots}
-        jobs = [runner.Job(index[d["robot"]], d["symbol"], timeframes.parse(d["target"]).label) for d in directives]
+        jobs = [runner.Job(index[d["robot"]], d["symbol"], timeframes.parse(d["target"]).label, d.get("variant"))
+                for d in directives]
+        from datetime import datetime
+        bounds = {k: datetime.fromisoformat(context[v]) if context.get(v) else None
+                  for k, v in (("start", "begin"), ("end", "finish"))}
         with self._lock:
             if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
                 raise StudyError("bateria_em_andamento", "Já há uma bateria em andamento; aguarde ou cancele-a.", 409)
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "created": time.monotonic(),
-                   "request": {"series": keys, "robots": [r.key for r in robots]}, "excluded": len(context["exclusions"]),
+                   "request": dict(body) if recovery_id else request, "excluded": len(context["exclusions"]),
                    "current": 0, "total": len(jobs), "lines": [], "result": None, "error": None, "results": []}
             from .backtest_resume import Resume
             limits = runner.limits_from_config(ctx.config)
             limits["max_workers"] = 1
             batch = runner.BatchRunner(db, ctx.config, jobs, batch_id=recovery_id,
                                        governor=runner.ResourceGovernor(**limits),
-                                       prepare_options={"context": context, "directives": directives},
+                                       prepare_options={"context": context, "directives": directives, **bounds},
                                        on_event=lambda event: self._event(ctx, job, event, on_finish))
             batch.observe(ctx.backtest_monitor, "Minha base")
             batch.watch.excluded = job["excluded"]
@@ -244,12 +253,12 @@ class Batteries:
         elif kind == runner.DONE:
             j, run = event["job"], event["run"]
             job["current"] = event["completed"]
-            head = f"{j.robot.name} {j.symbol} {j.timeframe}"
+            head = f"{j.robot.name} {j.symbol} {j.timeframe}" + (f" · {j.variant}" if j.variant else "")
             line = f"{head}: não rodou: {event['error']}" if run is None else \
                 f"{head}: {run['metrics']['trades']} operações"
             job["lines"].append(line)
             job["results"].append({"robot": j.robot.key, "symbol": j.symbol, "timeframe": j.timeframe,
-                                   "error": event["error"] or "",
+                                   "error": event["error"] or "", "variant": j.variant,
                                    "run": backtest.compact_run(run)})
         elif kind == runner.FINISHED:
             batch = job["runner"]

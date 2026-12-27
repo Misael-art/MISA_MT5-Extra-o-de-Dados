@@ -22,7 +22,8 @@ def _label(value):
 
 
 def job_key(job):
-    return job.robot.key, job.symbol, job.timeframe
+    key = job.robot.key, job.symbol, job.timeframe
+    return key + ((job.variant,) if getattr(job, "variant", None) else ())
 
 
 class Stopped(ValueError):
@@ -118,7 +119,8 @@ class _Row:
             if m.get(k):
                 self.metrics[k] = _label(m[k])
         evidence = m.get("financial_evidence") or run.get("view", {}).get("evidence") or {}
-        self.metrics["exploratory"] = evidence.get("state") != "documented"
+        self.metrics["exploratory"] = evidence.get("state") != "documented" or bool(
+            m.get("exploratory") or run.get("view", {}).get("exploratory"))
         if _finite(m.get("initial_equity")):
             self.initial = float(m["initial_equity"])
         trades = run.get("trades") or []

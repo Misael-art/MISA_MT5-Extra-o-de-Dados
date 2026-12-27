@@ -8,11 +8,13 @@ import { api, clear, errorBox, fmt, h, soonCard, table, toast, viewHeader } from
 import { store } from "../app.js";
 import { contractControls } from "../contracts.js";
 import { periods, seriesQuery } from "../periods.js";
-import { batchReview } from "../batch_review.js";
+import { batchReview, operationalPicker } from "../batch_review.js";
 import { coverageText, qualityText, seriesName, seriesReview, revealReview } from "../series.js";
 
 const FORMATS = [["csv", "CSV"], ["excel", "Excel (.xlsx)"], ["parquet", "Parquet"], ["duckdb", "DuckDB"]];
 const MULTI = [["xlsx", "Excel (uma aba por tabela)"], ["csv", "CSV em .zip (com index.json)"], ["duckdb", "DuckDB"]];
+
+import { bookButton } from "../run_book.js";
 
 export function render(main) {
   const body = h("div");
@@ -238,6 +240,14 @@ export function render(main) {
     const go = h("button", { class: "primary", onclick: submit }, "Confirmar execução");
     const close = h("button", { onclick: () => { discardReview(); startButton.focus(); } }, "Fechar revisão");
     const status = h("p", { role: "status" });
+    const picker = operationalPicker(options.operational, refresh);
+    const from = h("input", { type: "date", "aria-label": "Data inicial da bateria" });
+    const to = h("input", { type: "date", "aria-label": "Data final da bateria" });
+    const dates = periods(from, to, "Período da bateria", refresh, { multiple: true });
+    const strict = h("input", { type: "checkbox", onchange: refresh });
+    const vwap = h("select", { "aria-label": "Volume do VWAP na bateria", onchange: refresh },
+      [["auto", "Automático · comprovar ambos"], ["ticks", "Ticks"], ["real", "Real"], ["both", "Separar real e ticks"]]
+        .map(([value, label]) => h("option", { value }, label)));
     const selectedRobots = () => boxes.filter(b => b.el.checked && b.robot.python).map(b => b.robot);
     function refresh() {
       ++generation;
@@ -245,6 +255,9 @@ export function render(main) {
       clear(decisions);
       go.textContent = "Conferir elegibilidade";
       const robots = selectedRobots();
+      dates.sync(options.coverage.filter(row => series.some(s => row.symbol === s.symbol &&
+        (robots.length ? robots.some(r => (r.source_timeframe || s.timeframe_name) === row.timeframe) :
+          s.timeframe_name === row.timeframe))));
       const n = robots.length * series.length;
       const sources = [...new Set(robots.map(r => r.source_timeframe).filter(Boolean))];
       status.textContent = n ? `${robots.map(r => r.name).join(", ")} · ${series.length} série(s) · ${n} teste(s) na base local.`
@@ -257,16 +270,22 @@ export function render(main) {
     const panel = h("section", { class: "card section", tabindex: "-1", "aria-label": "Bateria de backtests" },
       h("h2", {}, "Revisão do lote · Backtests locais"),
       seriesReview(series, base.time_basis),
-      h("p", { class: "hint" }, "Cada robô usa todas as barras da série marcada. Os limites de CPU e memória vêm de ROBOTS. MQL5 exige o Strategy Tester. Um teste isolado não aprova a estratégia."),
+      h("p", { class: "hint" }, "Escolha as datas e confira a série de origem de cada método. Os limites de CPU e memória vêm de ROBOTS. MQL5 exige o Strategy Tester. Um teste isolado não aprova a estratégia."),
       h("div", { class: "toolbar wrap" },
         h("button", { onclick: () => { if (!submitting) { boxes.forEach(b => { b.el.checked = true; }); refresh(); } } }, "Selecionar todos os robôs"),
         boxes.map(b => h("label", { class: "check" }, b.el, b.robot.name))),
+      h("div", { class: "toolbar wrap" }, dates.controls, h("label", { class: "chip" }, "De", from),
+        h("label", { class: "chip" }, "Até", to), dates.hint),
+      picker.panel, h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "VWAP", vwap),
+        h("label", { class: "chip" }, strict, " Exigir evidência financeira completa")),
       status, decisions, h("div", { class: "toolbar" }, go, close));
     clear(batteryBox, panel);
     revealReview(panel);
     async function submit() {
       if (!active() || submitting || go.disabled) return;
-      const body = { series: series.map(r => r.key), robots: selectedRobots().map(r => r.key),
+      let methods;
+      try { methods = picker.body(); } catch (e) { clear(decisions, errorBox(e)); return; }
+      const body = { ...methods, ...dates.body(), strict: strict.checked, vwap: vwap.value, series: series.map(r => r.key), robots: selectedRobots().map(r => r.key),
         coverage: series.map(({ key, symbol, timeframe, rows, start, end }) => ({ key, symbol, timeframe, rows, start, end })) };
       if (!plan) {
         const revision = ++generation;
@@ -496,11 +515,12 @@ export function render(main) {
       const s = job.result ? job.result.summary : null;
       stage.classList.toggle("warn", !!s?.failed);
       stage.textContent = `${job.state === "cancelado" ? "Bateria cancelada" : s?.failed ? "Bateria concluída com falhas" : "Bateria concluída"}: ${s ? `${s.ok} testado(s), ${s.failed} com falha, ${s.canceled} cancelado(s)` : ""}. Lote ${job.batch_id.slice(0, 12)} (checkpoint para retomar pela CLI com --batch-id).`;
-      if (job.result) clear(out, table([{ label: "Robô", value: (x) => x.robot }, { label: "Ativo", value: (x) => x.symbol }, { label: "TF", value: (x) => x.timeframe },
+      if (job.result) clear(out, table([{ label: "Robô", value: (x) => [x.robot, x.variant].filter(Boolean).join(" · ") }, { label: "Ativo", value: (x) => x.symbol }, { label: "TF", value: (x) => x.timeframe },
         { label: "Operações", num: true, value: (x) => (x.run ? fmt.int(x.run.metrics.trades) : "—") },
         { label: "Lucro líquido", num: true, value: (x) => (x.run ? fmt.signed(x.run.metrics.net_profit) : "—"), cls: (x) => (x.run ? fmt.signClass(x.run.metrics.net_profit) : "") },
         { label: "Retorno", num: true, value: (x) => (x.run ? fmt.pct(x.run.metrics.return_pct) : "—") },
         { label: "Fator de lucro", num: true, value: (x) => (x.run ? fmt.num(x.run.metrics.profit_factor) : "—") },
+        { label: "Livro", value: x => bookButton(x.run) },
         { label: "Erro", wrap: true, value: (x) => x.error || "—", cls: (x) => (x.error ? "bad" : "") }], job.result.batch, { maxHeight: "320px" }),
         h("p", { class: "hint muted" }, "Resultado histórico de cada teste. Um resultado positivo não indica aprovação. Veja o robô lucrativo nas colunas opcionais."));
       load(true, false);
