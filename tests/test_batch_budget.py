@@ -372,3 +372,17 @@ def test_prepare_shares_one_frozen_manifest_per_source_and_timeframe(local, monk
     fresh = budget.Budget(db, sample=sample).prepare([(robot, "QA", "H1")])
     assert len(calls) == 4 and calls[-1] == ("QA", "H1")
     assert fresh[0]["data_manifest_id"] != plan[0]["data_manifest_id"]
+
+def test_cli_partial_text_keeps_existing_totals_and_lists_pending_separately(env, monkeypatch, capsys):
+    from mt5_extracao import cli
+    from mt5_extracao.robots import mt5_tools
+    monkeypatch.setattr(mt5_tools, "terminal_running", lambda *a: False)
+    monkeypatch.setattr(mt5_tools, "run_windows_command", env.terminal)
+    env.config.set("ROBOTS", "batch_max_jobs", "1")
+    with open(env.args[1], "w", encoding="utf-8") as output:
+        env.config.write(output)
+    argv = ["robots", "backtest", "alfa,beta", "--symbols", "EURUSD", "--tfs", "H1"]
+    assert cli.main(env.args + argv) == cli.EXIT_FAIL
+    out = capsys.readouterr().out
+    assert "Lote interrompido: 1 testado(s), 0 pulado(s), 0 sem teste, 1 pendente(s)." in out
+    assert len(env.tested) == 1
