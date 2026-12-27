@@ -692,8 +692,12 @@ export function render(main) {
     const targets = h("div", { class: "toolbar", role: "group", "aria-label": "Timeframes a montar" }, all.map((t) => h("label", { class: "chip" }, h("input", { type: "checkbox", value: t }), ` ${t}`)));
     const start = h("input", { type: "date", "aria-label": "Resample de" }), end = h("input", { type: "date", "aria-label": "Resample até" });
     const dates = periods(start, end, "Período para montar barras", () => {});
-    const sync = () => dates.sync(items.filter(r => r.timeframe_name === base.value &&
-        [...chosen.selectedOptions].some(o => o.value === r.symbol)));
+    const sync = () => {
+      const selected = new Set([...chosen.selectedOptions].map(o => o.value));
+      dates.sync(items.filter(r => r.timeframe_name === base.value && (!selected.size || selected.has(r.symbol))));
+      if (!selected.size && dates.select.value !== "custom" && start.value)
+        dates.hint.textContent += " · cobertura da origem até escolher os ativos";
+    };
     chosen.addEventListener("change", sync);
     base.addEventListener("change", sync);
     if (params().get("abrir") === "reamostrar") {
@@ -728,7 +732,10 @@ export function render(main) {
     const link = h("a", { class: "btn primary", download: "", "aria-disabled": "true" }, "Baixar");
     const dates = periods(start, end, "Período da exportação múltipla", () => update());
     const update = () => {
-      dates.sync(items.filter(r => [...tables.selectedOptions].some(o => o.value === r.table)));
+      const marked = new Set([...tables.selectedOptions].map(o => o.value));
+      dates.sync(marked.size ? items.filter(r => marked.has(r.table)) : items);
+      if (!marked.size && dates.select.value !== "custom" && start.value)
+        dates.hint.textContent += " · cobertura da base até escolher as tabelas";
       const q = new URLSearchParams(); [...tables.selectedOptions].forEach((o) => q.append("table", o.value)); q.set("format", format.value);
       const selected = dates.body();
       if (selected.date_from) q.set("start", selected.date_from); if (selected.date_to) q.set("end", selected.date_to);

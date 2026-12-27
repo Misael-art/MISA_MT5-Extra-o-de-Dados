@@ -2225,6 +2225,16 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         ctx.events.add("backtest", f"Lote {job['batch_id'][:12]} pedido: {job['total']} teste(s).")
         return JSONResponse(job, status_code=202)
 
+    @app.post("/api/backtests/batches/{batch_id}/resume")
+    async def resume_backtest_batch(batch_id: str, request: Request):
+        body = await _body(request)
+        try:
+            job = await run_in_threadpool(backtest_batches.resume, ctx, batch_id, body)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("backtest", f"Retomada do lote {job['batch_id'][:12]} pela revisão confirmada.")
+        return JSONResponse(job, status_code=202)
+
     @app.get("/api/backtests/batches")
     def latest_backtest_batch(offset: int = Query(0, ge=0, le=10**7), limit: Optional[int] = Query(None, ge=1, le=100)):
         return {"latest": backtest_batches.latest(ctx.db, offset=offset, limit=limit)}

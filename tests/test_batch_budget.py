@@ -299,6 +299,7 @@ def test_cli_reports_partial_batch_and_resume_id(env, monkeypatch, capsys):
     assert cli.main(env.args + ["--json"] + argv) == cli.EXIT_FAIL
     data = json.loads(capsys.readouterr().out)["data"]
     assert data["batch_status"] == "interrupted" and data["summary"]["tested"] == 1
+    assert data["summary"]["failed"] == 0 and data["remaining"] == 1
     assert data["batch_id"] and len(env.tested) == 1
     env.config.set("ROBOTS", "batch_max_jobs", "2")
     with open(env.args[1], "w", encoding="utf-8") as output:

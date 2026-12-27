@@ -30,6 +30,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Relógio da grade simulada** A prova de virada de barra conserva o bloqueio de cotações antigas. Ver [Relógio da grade simulada](INTEGRIDADE_BACKTESTS_PLUS.md#p3--relógio-da-grade-simulada).
 
+**P3 · Revisão inicial e retomada explícita do lote Python** A contagem de um item é exclusiva. O pedido de retomada reclama o mesmo plano após a conferência das fontes e dos resultados. Ver [Retomar uma revisão](INTEGRIDADE_BACKTESTS_PLUS.md#p3--retomar-uma-revisão-sem-repetir-o-que-terminou).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

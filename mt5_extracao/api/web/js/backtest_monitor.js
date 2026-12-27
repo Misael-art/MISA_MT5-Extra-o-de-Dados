@@ -232,6 +232,7 @@ export function startMonitor() {
       }
       alert.textContent = "";
       root.classList.remove("bt-stale");
+      commands.inert = body.inert = false;
       if (!expanded || data.rows.length || !data.total) { draw(data); measure(data, started); }
       else urgent = true;
     } catch {
@@ -257,6 +258,17 @@ export function startMonitor() {
     try { localStorage.setItem(preference, auto.checked ? "1" : "0"); } catch { /* sessão privada */ }
     if (last) draw(last);
   };
+  window.addEventListener("backtest-finished", () => {
+    // Um controle em curso já solicita uma atualização ao concluir.
+    if (sending) return;
+    ++change;
+    if (last?.active) {
+      commands.inert = body.inert = true;
+      clear(summary, h("strong", {}, "Backtests"), h("span", {}, "Atualizando monitor…"));
+    }
+    if (busy) urgent = true;
+    else schedule(0);
+  });
   window.addEventListener("backtest-request", () => {
     checkingUntil = performance.now() + 2400;
     if (busy) urgent = true;

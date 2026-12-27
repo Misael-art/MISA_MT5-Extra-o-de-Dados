@@ -827,21 +827,22 @@ def _robots_backtest_batch(args, ctx, items):
         if bridge_was_running:
             mt5_tools.restart_bridge()
     _print(f"Checkpoint do lote: {budget.batch_id}. Retome com --batch-id {budget.batch_id}.")
-    failed = [r for r in results if r["run"] is None]
-    skipped = sum(1 for r in results if r["skipped"])
+    summary, remaining = backtest.batch_counts(results, total)
+    failed, skipped, tested = summary["failed"], summary["skipped"], summary["tested"]
     _data(batch=[{**{k: r[k] for k in ("robot", "symbol", "timeframe", "error", "skipped")},
                   "reuse_basis": r.get("reuse_basis", ""),
                   "run": {k: v for k, v in r["run"].items() if k not in ("trades", "equity")} if r["run"] else None}
                  for r in results],
-          summary={"total": total, "tested": len(results) - len(failed) - skipped, "skipped": skipped, "failed": len(failed)})
-    partial = bool(budget.reason) or len(results) < total
+          summary=summary)
+    partial = bool(budget.reason or remaining)
     _data(batch_id=budget.batch_id, batch_status="interrupted" if partial else "failed" if failed else "completed",
-          reason=budget.reason, remaining=total-sum(r["run"] is not None for r in results), resources=budget.measurements)
-    label = "Lote interrompido" if partial else "Lote concluído"
-    _print(f"\n{label}: {len(results) - len(failed) - skipped} testado(s), {skipped} pulado(s), {len(failed)} sem "
+          reason=budget.reason, remaining=remaining, resources=budget.measurements)
+    label = "Lote interrompido" if partial else "Lote com falhas" if failed else "Lote concluído"
+    _print(f"\n{label}: {tested} testado(s), {skipped} pulado(s), {remaining} pendente(s), {failed} sem "
            "teste. Veja o conjunto com: mt5x panel")
-    _notify(ctx, "Lote de backtests interrompido" if partial else "Lote de backtests concluído",
-            f"{len(results) - len(failed) - skipped} testado(s), {skipped} pulado(s), {len(failed)} sem teste",
+    _notify(ctx, "Lote de backtests interrompido" if partial else "Lote de backtests com falhas" if failed
+            else "Lote de backtests concluído",
+            f"{tested} testado(s), {skipped} pulado(s), {remaining} pendente(s), {failed} sem teste",
             "aviso" if failed else None)
     return EXIT_FAIL if failed or partial else EXIT_OK
 
