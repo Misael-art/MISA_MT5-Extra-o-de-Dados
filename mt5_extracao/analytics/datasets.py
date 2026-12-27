@@ -1007,6 +1007,7 @@ def _bundle(db, manifest_id):
             raise ValueError("Revisão de dados indisponível; importe o snapshot ou recapture a origem.")
         try:
             manifest = json.loads(payload)
+            version = manifest["schema_version"]
             blocks = {}
             for ids in manifest["frames"].values():
                 for digest in ids:
@@ -1017,7 +1018,7 @@ def _bundle(db, manifest_id):
                     blocks[digest] = value
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError("Snapshot sem integridade; reimporte uma cópia íntegra.") from error
-    return {"format": f"mt5x.dataset.v{manifest['schema_version']}", "manifest_id": manifest_id, "manifest": manifest, "blocks": blocks}
+    return {"format": f"mt5x.dataset.v{version}", "manifest_id": manifest_id, "manifest": manifest, "blocks": blocks}
 
 
 def _reopen(db, saved):
@@ -1031,7 +1032,7 @@ def _reopen(db, saved):
 
 
 class BatchReader:
-    """Decodificação compartilhada só entre robôs do mesmo lote sequencial.
+    """Decodificação compartilhada em leituras sequenciais da mesma base.
 
     Guarda no máximo quatro revisões e limita a soma das estimativas de bytes
     dos quadros e manifestos. Cada uso relê e confere os blocos persistidos.
@@ -1088,7 +1089,7 @@ def bind(db, run_id, manifest_id, *, connection=None):
         raise ValueError("Run já referencia outra revisão; crie uma execução nova para os dados alterados.")
 
 
-def for_run(db, run_id):
+def for_run(db, run_id, *, reader=None):
     if db is None or getattr(db, "engine", None) is None:
         return None
     with db.engine.connect() as conn:
@@ -1106,7 +1107,9 @@ def for_run(db, run_id):
                     raise ValueError("Proveniência do run sem integridade; recupere o registro original.") from error
                 if advertised is not None and advertised != ident:
                     raise ValueError("Referência de dados indisponível; recupere o snapshot antes de analisar o run.")
-    return load(db, ident) if ident is not None else None
+    if ident is None:
+        return None
+    return load(db, ident) if reader is None else reader.load(db, ident)
 
 
 def bars_revision(db, manifest):

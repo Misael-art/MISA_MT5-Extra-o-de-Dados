@@ -54,6 +54,8 @@
 
 **P3 · Campos do livro de operações** Os livros anteriores a duas ampliações da tabela podem ser consultados quando os novos campos estão nulos e os dados de origem conferem. A tela indica os limites dessa leitura.
 
+**P3 · Paginação e integridade na consulta do livro** Se os lançamentos ou as referências mudarem ao paginar, use Conferir livro novamente. O resumo anterior fica fora da tela até a nova conferência.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

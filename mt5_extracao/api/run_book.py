@@ -5,24 +5,47 @@ from .studies import StudyError
 PAGE = 50
 
 
-def book(db, run_id, offset=0):
+class BookReader:
+    """Reaproveita a decodificação só nesta instância da API. Cada leitura revê a fonte."""
+
+    def __init__(self):
+        from threading import Lock
+        self._lock = Lock()
+        self._reader = None
+
+    def load(self, db, manifest_id):
+        from mt5_extracao.analytics.datasets import BatchReader
+        # BatchReader pertence à base e faz uma leitura por vez. Não guardar
+        # pareceres, lançamentos, trajetórias ou resultados de uma consulta.
+        with self._lock:
+            if self._reader is None or self._reader.db is not db:
+                self._reader = BatchReader(db)
+            return self._reader.load(db, manifest_id)
+
+    def __call__(self, db, run_id, offset=0):
+        return book(db, run_id, offset, reader=self)
+
+
+def book(db, run_id, offset=0, *, reader=None):
     from mt5_extracao.cli import _jsonable
     from mt5_extracao.robots import store
     from mt5_extracao.strategies import verdicts
     from mt5_extracao.experiments.frozen import subject
+    from mt5_extracao.experiments.schema import digest
     from mt5_extracao.trade_analytics import cache, ledger
     from mt5_extracao.trade_analytics.trajectories import store as observations
-    records = store.load_runs(db, run_id=run_id)
+    records = store.load_run_summaries(db, run_id=run_id, with_chart=offset == 0)
     if not records or records[0]["source"] != "backtest":
         raise StudyError("ensaio_ausente", "Ensaio Python ausente. Selecione uma execução local.", 404)
     record = records[0]
     m = record["metrics"]
     rows = ledger.load(db, run_id=run_id)
+    ledger_id = cache._frame_digest(rows)
     issues = []
     trajectory = None
     try:
-        trajectory = observations.load(db, run_id, review=True)
-        if trajectory and cache._frame_digest(rows) != trajectory["ledger_review"]["current_sha256"]:
+        trajectory = observations.load(db, run_id, review=True, reader=reader)
+        if trajectory and ledger_id != trajectory["ledger_review"]["current_sha256"]:
             issues.append("O livro mudou durante a consulta. Abra a execução novamente.")
             trajectory = None
     except ValueError as error:
@@ -39,6 +62,7 @@ def book(db, run_id, offset=0):
         issues.append("O livro confere com as colunas originais. A conferência vale somente para consulta. "
                       "Campos sem valores adicionados posteriormente — " + ", ".join(fields[name] for name in added) + ".")
     signature = subject(record) if trajectory and not added else None
+    origin_issues = list(issues)
     evidence = []
     if not offset and signature:
         try:
@@ -79,8 +103,15 @@ def book(db, run_id, offset=0):
         issues.append("Só existe uma amostra dos vetos. A contagem completa consta no resumo.")
     elif len(vetoes) > count:
         issues.append("A lista de vetos excede a contagem do resumo.")
-    return _jsonable(dict(run_id=run_id, robot=record["robot_key"], symbol=record["symbol"],
-                    timeframe=record["timeframe"], data_manifest_id=record.get("data_manifest_id"),
+    # A página seguinte pode chegar após uma correção do livro ou da origem.
+    # Vincular os campos comuns, sem misturar a avaliação de uma página com a de outra.
+    read_version = digest(_jsonable(dict(
+        record={k: record.get(k) for k in ("run_id", "robot_key", "symbol", "timeframe", "source",
+                                         "data_start", "data_end", "created_at", "bars", "metrics", "params")},
+        ledger=ledger_id, trajectory=(trajectory or {}).get("trajectory_id"), subject=signature,
+        origin_issues=origin_issues)))
+    return _jsonable(dict(run_id=run_id, read_version=read_version, robot=record["robot_key"], symbol=record["symbol"],
+                    timeframe=record["timeframe"], data_manifest_id=m.get("data_manifest_id"),
                     evidence=evidence, subject=signature, forward=plan, veto_count=count,
                     financial_status=financial_status(m),
                     method=sheet, params=record.get("params"), equity=record.get("equity") if offset == 0 else None,

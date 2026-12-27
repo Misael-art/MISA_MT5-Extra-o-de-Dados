@@ -37,6 +37,7 @@
 | P3 | Suíte completa em processos sucessivos | A verificação integral isola o consumo de memória dos grupos da suíte. |
 | P3 | Leitura da qualidade histórica | Leitura conjunta v1 e v2 sob validação das métricas de origem. |
 | P3 | Campos do livro de operações | Leitura histórica de 22 e 23 colunas, com detecção de uma alteração posterior. |
+| P3 | Paginação e integridade na consulta do livro | Consulta delimitada por banco e bloqueio de troca de versão durante a paginação. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026
