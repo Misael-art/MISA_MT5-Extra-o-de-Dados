@@ -90,3 +90,47 @@ def test_open_stream_requires_as_of_and_missing_net_is_not_zero(payload):
     unit = summarize(payload, run_id="r", source="python", clock=UTC, as_of="2026-01-09")[0]
     assert unit["right_censored"] and unit["mfe_observed"] is None and unit["mae_observed"] is None
     assert unit["cash_state"] == "unavailable" and "net_valuation_unavailable" in unit["limitations"]
+
+
+def test_ledger_matches_closed_summary_with_partial_and_swap_without_crossing_clocks(payload):
+    from mt5_extracao.trade_analytics.trajectories import cycles
+
+    initial = deepcopy(payload)
+    out = []
+    for clock in (Clock("utc"), Clock("broker", 3), Clock("utc")):
+        groups = cycles.closed_records(payload, "python", clock)
+        full, = summarize(payload, run_id="r", source="python", clock=clock)
+        events = groups[full["identity"]["seq"]]
+        assert len(events) == len(full["points"])
+        assert events[-1]["net_pnl"] == full["final_net_pnl"] == 40.
+        assert any(row["kind"] == "partial" for row in events)
+        for row, point in zip(events, full["points"]):
+            assert row["_start"].isoformat() == point["start_utc"]
+            assert row["_end"].isoformat() == point["end_utc"]
+            assert all(row[key] == point[key] for key in ("kind", "net_pnl", "volume_open", "event_seq"))
+        out.append(events[0]["_start"])
+    assert out[0] == out[2] and (out[0]-out[1]).total_seconds() == 10800
+    assert payload == initial
+
+
+@pytest.mark.parametrize("field,value", [
+    ("net_pnl", float("inf")), ("net_pnl", "40"), ("event_seq", 0), ("start_time", None),
+    ("end_time","2026-01-03"), ("available_at","2026-02-04"), ("kind","entry"), ("volume_open",0.5)])
+def test_invalid_cycle_is_not_accepted_for_either_publication_or_display(payload, field, value):
+    from mt5_extracao.trade_analytics.trajectories import cycles
+
+    payload["records"][-1][field] = value
+    with pytest.raises(ValueError):
+        cycles.closed_records(payload, "python", UTC)
+    with pytest.raises(ValueError):
+        summarize(payload, run_id="r", source="python", clock=UTC)
+
+
+def test_open_cycle_still_needs_a_cutoff_and_cannot_publish_in_the_closed_ledger(payload):
+    from mt5_extracao.trade_analytics.trajectories import cycles
+
+    payload["records"].pop()
+    with pytest.raises(ValueError, match="Ciclo aberto"):
+        cycles.closed_records(payload, "python", UTC)
+    assert summarize(payload, run_id="r", source="python", clock=UTC,
+                     as_of="2026-01-07 12:00")[0]["right_censored"]

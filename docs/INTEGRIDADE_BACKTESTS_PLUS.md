@@ -498,3 +498,48 @@ para 192 consultas à tabela de pareceres, com mediana de 1.755,34 ms antes e
 714,51 ms depois. Os cinco tamanhos mantiveram a ordem e a assinatura da cadeia.
 A medição cobre uma leitura. A composição inteira faz outras conferências e repete
 a leitura antes de terminar.
+
+## P3 · Conferência dos ciclos antes de gravar
+
+Na captura, a origem é decodificada e validada antes da gravação. Depois de confirmar a
+transação, o serviço relê o manifesto e cada bloco persistido. Só conserva o resultado da
+decodificação se as assinaturas permanecerem idênticas. A próxima tentativa lê a base de novo.
+A suíte em `tests/test_dataset_snapshots.py` substitui o manifesto, altera o último bloco e
+retira um bloco em três cenários independentes após a transação. Os três impedem a captura.
+
+Cada operação financeira publicada precisa de uma trajetória com começo, fim, direção,
+exposição máxima, horários, preços e resultado compatíveis. A publicação e a tela usam a
+mesma verificação de origem, sequência, exposições, tempos e valores monetários observados.
+A gravação recusa um ciclo ainda aberto e uma correspondência incompleta entre operações
+e trajetórias. Um corte explícito de pesquisa ainda pode pedir um resumo histórico
+de observações anteriores ao fechamento.
+
+O livro usa os pontos validados diretamente na conferência. A tela de trajetória monta,
+quando consultada, a duração, os extremos de resultado observado e os tempos de cruzamento.
+As comparações do PostgreSQL continuam respeitando a precisão de armazenamento da tabela.
+A conversão do texto ISO de um instante pode ser compartilhada entre início, fim e
+disponibilidade no mesmo relógio durante a leitura. A capacidade é de 32 textos recentes.
+Nenhum instante convertido é reaproveitado em outra leitura ou para outro fuso.
+
+Para verificar use `tests/test_trajectory_cycles.py`, `tests/test_trajectory_store.py`,
+`tests/test_plus_batch_performance.py` e `tests/test_plus_batch_performance_pg.py`.
+A comparação inclui saída parcial, swap, resultado final, evento intermediário inválido,
+mudança de fuso e integridade das observações após ler o livro. Antes de usar as medições
+como referência para outro computador, repetir os lotes com os mesmos insumos e recibos.
+
+### Tempo de leitura e registro por ciclo
+
+Linux, SQLite, um trabalhador e lote em primeiro plano. Três tentativas com a mesma seleção de pesquisa, 911.610 barras em 14 cálculos e perfil financeiro de teste. Os dois grupos conservaram sinais, preenchimentos, recusas, 17.208 operações simuladas e curvas. O reuso conservou os identificadores. O controle usou a publicação em conjunto da primeira medição. Revisão de dados, aceitação do pedido e tempo do navegador ficam fora da duração do executor.
+
+| Medida do lote maior | Controle | Nesta revisão |
+|---|---:|---:|
+| Execução mediana em segundos | 84,29 | 63,54 |
+| Barras por segundo na mediana | 10.815 | 14.347 |
+| Captura mediana em segundos | 13,03 | 8,81 |
+| Livro e trajetória na mediana em segundos | 22,04 | 8,17 |
+| Reuso mediano em segundos | 14,11 | 9,64 |
+| Maior pico do processo em MiB | 535,0 | 539,7 |
+
+No navegador com a aba visível, o p95 do pedido até a atualização do monitor foi de 89,0 ms em 5 amostras do lote de sete e de 308,6 ms em 72 amostras do lote maior. O pior tempo observado neste último foi de 355,8 ms. A meta de dois segundos refere-se ao p95 nessa bancada. Repetir no computador de destino. As medições de tempo não qualificam uma estratégia ou um passe nativo.
+
+Entre a confirmação e o primeiro quadro do monitor, o navegador levou 3,26 s no lote maior. Na versão de controle dessa etapa, levou 3,48 s. Essa primeira espera inclui a conferência da revisão. Na sequência, o p95 das atualizações passou de 194,7 para 308,6 ms, ainda dentro da meta. Houve uma medição de navegador por versão e tamanho. Os tempos do navegador e o consumo de memória podem variar entre tentativas.

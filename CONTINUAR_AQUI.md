@@ -34,6 +34,8 @@
 
 **P3 · Conferência dos pareceres em grupo** A composição confere cada participante da reserva e repete a leitura dos pareceres ao encerrar. Uma decisão alterada invalida a carteira.
 
+**P3 · Conferência dos ciclos antes de gravar** As trajetórias continuam no livro original. Consulte a análise para ver o tempo e os extremos monetários observados de cada operação.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

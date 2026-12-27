@@ -148,3 +148,22 @@ def test_saving_legacy_resimulation_freezes_current_inputs_without_rebinding_ori
         pd.testing.assert_frame_equal(before, ledger.load(db, run_id="old"))
     finally:
         db.close()
+
+
+def test_publication_checks_every_event_without_allocating_the_display_curve(prepared, monkeypatch):
+    from mt5_extracao.trade_analytics.trajectories import cycles
+
+    db, payload = prepared
+    before = deepcopy(payload)
+    expected = cycles.summarize(payload, run_id="r", source="python", clock=Clock("utc"))
+    with monkeypatch.context() as trial:
+        trial.setattr(cycles, "summarize", lambda *a, **kw: pytest.fail("Resumo de exibição durante a publicação"))
+        proof = store.save(db, "r", payload, source="python", clock=Clock("utc"))
+        saved = store.load(db, "r")
+        invalid = deepcopy(payload)
+        invalid["records"][1]["available_at"] = "2049-02-01"
+        with pytest.raises(ValueError, match="disponibilidade"):
+            store.save(db, "r", invalid, source="python", clock=Clock("utc"))
+    assert before == payload == saved["observations"] and proof == saved["trajectory_id"]
+    assert cycles.summarize(saved["observations"], run_id="r", source="python", clock=Clock("utc")) == expected
+    assert store.load(db, "r")["trajectory_id"] == proof

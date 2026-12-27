@@ -247,3 +247,45 @@ def test_python_run_replay_cache_and_resimulation_use_the_bound_revision(db):
         conn.execute(text("DELETE FROM _dataset_references WHERE run_id=:run"), {"run": original["run_id"]})
     with pytest.raises(ValueError, match="indisponível"):
         runner.inputs(db, cfg, original["run_id"])
+
+
+def test_capture_decodes_once_per_attempt_and_preserves_the_reloaded_values(db, monkeypatch):
+    seen = []
+    original = datasets._validated
+    def observed(bundle):
+        seen.append(bundle["manifest_id"])
+        return original(bundle)
+
+    monkeypatch.setattr(datasets, "_validated", observed)
+    first = datasets.capture(db, "X", "H1")
+    assert seen == [first.manifest_id]
+    fresh = datasets.load(db, first.manifest_id)
+    assert seen == [first.manifest_id]*2
+    assert first.manifest == fresh.manifest and first.quality == fresh.quality
+    assert first.spec_row == fresh.spec_row
+    for k in first._frames:
+        pd.testing.assert_frame_equal(first._frames[k], fresh._frames[k], check_exact=True)
+
+
+@pytest.mark.parametrize("change", ["manifest", "block", "missing"])
+def test_capture_detects_changes_in_storage_after_transaction(db, monkeypatch, change):
+    commit = datasets._persist
+
+    def interfere(*args, **kwargs):
+        saved = commit(*args, **kwargs)
+        with db.engine.begin() as conn:
+            if change == "manifest":
+                data = saved.manifest
+                data["symbol"] = "OTHER"
+                conn.execute(text("UPDATE _dataset_manifests SET payload_json=:data WHERE manifest_id=:i"),
+                             dict(data=json.dumps(data), i=saved.manifest_id))
+            else:
+                block = saved.manifest["frames"]["bars"][-1]
+                sql = ("UPDATE _dataset_blocks SET payload_json='{}' WHERE block_id=:b" if change == "block" else
+                       "DELETE FROM _dataset_blocks WHERE block_id=:b")
+                conn.execute(text(sql), {"b":block})
+        return saved
+
+    monkeypatch.setattr(datasets, "_persist", interfere)
+    with pytest.raises(ValueError, match="integridade"):
+        datasets.capture(db, "X", "H1")

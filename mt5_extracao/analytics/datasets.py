@@ -718,8 +718,8 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
     payload = _json(manifest)
     bundle = {"format": f"mt5x.dataset.v{version}", "manifest_id": _hash(payload), "manifest": manifest, "blocks": blocks}
     if guard is not None:guard()
-    _persist(db, bundle,guard=guard)
-    return load(db, bundle["manifest_id"])
+    saved = _persist(db, bundle, guard=guard)
+    return _reopen(db, saved)
 
 
 def _feature_only_bounds(manifest):
@@ -962,11 +962,12 @@ def _validated(bundle):
 
 
 def _persist(db, bundle, *, guard=None):
-    _validated(bundle)
+    saved = _validated(bundle)
     _schema(db)
     with _LOCK, db.engine.begin() as conn:
         _persist_validated(conn, bundle,guard=guard)
         if guard is not None:guard()
+    return saved
 
 
 def _persist_validated(conn, bundle, *, guard=None):
@@ -1016,6 +1017,16 @@ def _bundle(db, manifest_id):
     return {"format": f"mt5x.dataset.v{manifest['schema_version']}", "manifest_id": manifest_id, "manifest": manifest, "blocks": blocks}
 
 
+def _reopen(db, saved):
+    """Depois do commit, reler todos os blocos. Somente bytes idênticos conservam a decodificação."""
+    manifest_id = saved.manifest_id
+    bundle = _bundle(db, manifest_id)
+    if (_hash(_json(bundle["manifest"])) != manifest_id or _hash(_json(saved._manifest)) != manifest_id or
+            any(_hash(block) != digest for digest, block in bundle["blocks"].items())):
+        raise ValueError("Snapshot sem integridade. Recupere o manifesto e seus blocos.")
+    return saved
+
+
 class BatchReader:
     """Decodificação compartilhada só entre robôs do mesmo lote sequencial.
 
@@ -1048,11 +1059,7 @@ class BatchReader:
             snapshot = load(db, manifest_id)
             self.remember(snapshot)
             return snapshot
-        bundle = _bundle(db, manifest_id)
-        saved = item[0]
-        if (_hash(_json(bundle["manifest"])) != manifest_id or _hash(_json(saved._manifest)) != manifest_id or
-                any(_hash(block) != digest for digest, block in bundle["blocks"].items())):
-            raise ValueError("Snapshot sem integridade. Recupere o manifesto e seus blocos.")
+        saved = _reopen(db, item[0])
         self._items[manifest_id] = item
         return saved
 

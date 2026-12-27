@@ -55,8 +55,8 @@ def _reconcile(part, payload, source, clock, conn):
         raise ValueError("Run não está no ledger; grave as operações antes das observações.")
     if not part.empty and set(part.source) != {source}:
         raise ValueError("Origem da trajetória não corresponde às operações do run.")
-    units = cycles.summarize(payload, run_id="validation", source=source, clock=clock)
-    if {u["identity"]["seq"] for u in units} != set(part.seq):
+    groups = cycles.closed_records(payload, source, clock)
+    if len(groups) != len(part) or groups.keys() != set(part.seq):
         raise ValueError("Ciclos não correspondem às identidades do ledger; recupere o produtor original.")
     if not part.empty and set(part.timeframe) != {payload.get("timeframe")}:
         raise ValueError("Resolução das observações difere do ledger; confira o produtor.")
@@ -72,18 +72,16 @@ def _reconcile(part, payload, source, clock, conn):
             # Comparar as duas projeções binárias conserva a precisão do schema.
             return struct.pack("!f", value) == struct.pack("!f", stored) or value == stored == 0
         return math.isclose(value, stored, rel_tol=1e-12, abs_tol=1e-9)
-    by_seq = part.set_index("seq", verify_integrity=True) if not part.empty else None
-    for unit in units:
-        row = by_seq.loc[unit["identity"]["seq"]]
-        events = unit["points"]
+    for row in part.itertuples(index=False):
+        events = groups[row.seq]
         first, last = events[0], events[-1]
-        if (unit["right_censored"] or not matches(unit["final_net_pnl"], row.pnl, "pnl") or
+        if (not matches(last.get("net_pnl"), row.pnl, "pnl") or
                 not matches(first.get("fill_price"), row.entry_price, "entry_price") or
                 not matches(last.get("fill_price"), row.exit_price, "exit_price") or
                 not matches(max(e["volume_open"] for e in events), row.volume, "volume") or
                 first.get("direction") != row.direction or
                 any(e.get("direction") != row.direction for e in events) or
-                clock.timestamp(first["start_time"]) != clock.timestamp(row.entry_time) or
+                first["_start"] != clock.timestamp(row.entry_time) or
                 clock.timestamp(last.get("bar_time")) != clock.timestamp(row.exit_time)):
             raise ValueError("Observações não conciliam com entrada, saída e resultado do ledger.")
 
