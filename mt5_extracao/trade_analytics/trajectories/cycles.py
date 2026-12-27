@@ -5,9 +5,27 @@ from numbers import Integral
 from .paths import _number
 
 
+def _producer(payload, source):
+    if not isinstance(source, str):
+        raise ValueError("Origem do livro deve ser declarada explicitamente.")
+    expected = "python_model" if source == "python" else "resimulation_model" if source.startswith("resim:") else None
+    if expected is None or payload.get("source") != expected:
+        raise ValueError("Origem do produtor não corresponde ao livro; não transfira observações entre fontes.")
+
+
 def _records(payload, clock):
     if payload.get("schema_version") != 1 or payload.get("timestamp_basis") != "source_clock":
         raise ValueError("Formato de observações desconhecido; recupere o produtor compatível.")
+    # O produtor repete o mesmo instante no início, no fim e na disponibilidade.
+    # Compartilhar apenas grafias ISO idênticas nesta leitura e no mesmo relógio.
+    from functools import lru_cache
+    iso = lru_cache(maxsize=32)(clock.timestamp)
+
+    def timestamp(value):
+        if type(value) is str and 19 <= len(value) <= 40 and value[4] == "-" and value[7] == "-":
+            return iso(value)
+        return clock.timestamp(value)
+
     groups = {}
     for raw in payload.get("records", []):
         row = dict(raw)
@@ -19,8 +37,8 @@ def _records(payload, clock):
         if (isinstance(event_seq, bool) or not isinstance(event_seq, Integral) or event_seq != len(group) or
                 row.get("kind") not in ("entry", "add", "partial", "mark", "exit")):
             raise ValueError("Sequência de eventos incompleta ou duplicada no ciclo.")
-        start, end = clock.timestamp(row["start_time"]), clock.timestamp(row["end_time"])
-        available = clock.timestamp(row["available_at"])
+        start, end = timestamp(row["start_time"]), timestamp(row["end_time"])
+        available = timestamp(row["available_at"])
         phase = row.get("phase")
         if (end < start or available != end or phase not in ("open", "intrabar", "close") or
                 (phase != "intrabar" and start != end) or
@@ -34,10 +52,22 @@ def _records(payload, clock):
         if group and (row["kind"] == "entry" or group[-1]["kind"] == "exit"):
             raise ValueError("Ciclo reutilizado depois de encerrado ou com entrada duplicada.")
         for name in ("realized_net", "net_pnl", "fill_price", "fill_volume"):
-            if row.get(name) is not None and _number(row[name]) is None:
+            if row.get(name) is not None and (_number(row[name]) is None or
+                                               (name == "net_pnl" and isinstance(row[name], (str, bytes)))):
                 raise ValueError("Estado monetário não finito no registro do ciclo.")
         row.update(_start=start, _end=end)
         group.append(row)
+    return groups
+
+
+def closed_records(payload, source, clock):
+    """Mesmas validações do resumo completo, para conciliar ciclos sem criar a curva de cada operação."""
+    _producer(payload, source)
+    if not isinstance(payload.get("valuation", {}), dict):
+        raise ValueError("Avaliação das observações inválida.")
+    groups = _records(payload, clock)
+    if any(events[-1]["kind"] != "exit" for events in groups.values()):
+        raise ValueError("Ciclo aberto exige as_of explícito; não use o horário do computador.")
     return groups
 
 
@@ -48,10 +78,8 @@ def summarize(payload, *, run_id, source, clock, as_of=None, thresholds=()):
     valores de PnL entre estados observados. O chamador liga run/seq ao ledger
     na persistência; esta função pura não certifica essa ligação nem o mercado.
     """
-    if not isinstance(source, str):
-        raise ValueError("Origem do livro deve ser declarada explicitamente.")
-    expected = "python_model" if source == "python" else "resimulation_model" if source.startswith("resim:") else None
-    if expected is None or payload.get("source") != expected or not run_id:
+    _producer(payload, source)
+    if not run_id:
         raise ValueError("Origem do produtor não corresponde ao livro; não transfira observações entre fontes.")
     levels = [_number(v) for v in thresholds]
     if any(v is None or v == 0 for v in levels) or len(set(levels)) != len(levels):
