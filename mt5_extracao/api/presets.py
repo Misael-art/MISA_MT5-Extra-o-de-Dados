@@ -21,7 +21,7 @@ CATALOG_SECONDS = 30      # ler a biblioteca MQL5 custa ~1 s (fontes + fingerpri
 
 def _catalog(config, db) -> list:
     import time
-    from mt5_extracao.robots import catalog, store
+    from mt5_extracao.robots import catalog
     folders = config.get("ROBOTS", "library_dirs", fallback="") if config is not None else ""
     risk = config.getfloat("STRATEGY", "risk_per_trade", fallback=0.01) if config is not None else 0.01
     key = (folders, risk)
@@ -33,7 +33,7 @@ def _catalog(config, db) -> list:
         if (previous is not None and previous() is db and _CATALOG["key"] == key
                 and now - _CATALOG["at"] < CATALOG_SECONDS):
             return _CATALOG["robots"]
-        robots = catalog.load_catalog(config, db, summary_runs=store.load_run_summaries(db))
+        robots = catalog.overview(config, db)
         try:
             reference = weakref.ref(db)
         except TypeError:

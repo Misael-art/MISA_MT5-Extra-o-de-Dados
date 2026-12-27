@@ -26,7 +26,7 @@ def options(config, db) -> dict:
     series = [{"symbol": s["symbol"], "timeframe": names.get(s["timeframe"], s["timeframe"])} for s in inventory]
     coverage = [{**series[i], "rows": int(s["rows"] or 0), "start": s.get("start"), "end": s.get("end")}
                 for i, s in enumerate(inventory)]
-    robots = [{"key": r.key, "name": r.name, "kind": r.kind} for r in catalog.load_catalog(config, db)]
+    robots = [{"key": r.key, "name": r.name, "kind": r.kind} for r in catalog.overview(config, db)]
     return {"series": series, "robots": robots, "coverage": coverage, "time_basis": getattr(db, "time_basis", "broker")}
 
 

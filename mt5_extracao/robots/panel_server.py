@@ -85,7 +85,7 @@ class PanelApp:
 
     def catalog(self) -> List:
         from . import catalog
-        return catalog.load_catalog(self.config, self.db)
+        return catalog.overview(self.config, self.db)
 
     def matrix(self) -> dict:
         from . import matrix

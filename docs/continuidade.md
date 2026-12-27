@@ -48,6 +48,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Fonte e histórico da matriz** Histórico paginado por combinação e indicação da fonte na matriz e no HTML. Ver [Fonte e histórico da matriz](INTEGRIDADE_BACKTESTS_PLUS.md#p3--fonte-e-histórico-da-matriz).
 
+**P3 · Leitura do catálogo e fichas de robô** A consulta dos catálogos evita carregar curvas financeiras e confere o PF das baterias citadas. Ver [Leitura do catálogo](INTEGRIDADE_BACKTESTS_PLUS.md#p3--leitura-do-catálogo-e-fichas-de-robô).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

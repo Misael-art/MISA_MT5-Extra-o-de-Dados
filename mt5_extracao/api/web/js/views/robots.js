@@ -200,7 +200,8 @@ export function render(main, { store }) {
         safety(r),
         r.kind === "mql5" ? contractBox(r) : null,
         filesBox(r),
-        r.runs.length ? h("details", {}, h("summary", {}, `Backtests gravados (${r.runs.length})`), table([
+        r.runs.length ? h("details", {}, h("summary", {}, r.run_count > r.runs.length ?
+          `Backtests gravados (${r.runs.length} mais recentes de ${r.run_count})` : `Backtests gravados (${r.runs.length})`), table([
           { label: "Quando", value: (x) => x.created_at.slice(0, 16) }, { label: "Ativo · TF", value: (x) => `${x.symbol} · ${x.timeframe}` },
           { label: "Operações", num: true, value: (x) => fmt.int(x.metrics.trades) }, { label: "PF", num: true, value: (x) => num(x.metrics.profit_factor) },
           { label: "Resultado", num: true, value: (x) => pct(x.metrics.return_pct) }, { label: "", value: (x) => h("button", { class: "link", onclick: () => runView(x, runBox) }, "Ver") }], r.runs)) : null,

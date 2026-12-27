@@ -200,14 +200,33 @@ def _has_trades_column(conn) -> bool:
     return any(c["name"] == "trades_json" for c in inspect(conn).get_columns("_robot_runs"))
 
 
-def run_index(db,*,limit=50,offset=0,robot_key=None):
-    """Página de metadados, sem carregar curvas/ledger ou executar backtest (opcionalmente de um robô)."""
-    from sqlalchemy import inspect,text
-    if type(limit) is not int or not 1<=limit<=100 or type(offset) is not int or not 0<=offset<=10000000:raise ValueError('Página exige limite1…100 e offset não negativo até10 milhões.')
-    if db is None or not inspect(db.engine).has_table('_robot_runs'):return []
+def _headers(db, robot_key, *, limit=None, offset=0):
+    from sqlalchemy import inspect, text
+    if db is None or getattr(db, "engine", None) is None or not inspect(db.engine).has_table("_robot_runs"):
+        return []
+    sql = "SELECT run_id,robot_key,symbol,timeframe,source,data_start,data_end,created_at FROM _robot_runs"
+    params = {}
+    if robot_key is not None:
+        sql += " WHERE robot_key = :k"
+        params["k"] = robot_key
+    sql += " ORDER BY created_at DESC,run_id DESC"
+    if limit is not None:
+        sql += " LIMIT :n OFFSET :o"
+        params.update(n=limit, o=offset)
     with db.engine.connect() as conn:
-        where,params=('',dict(n=limit,o=offset)) if robot_key is None else (' WHERE robot_key = :k',dict(n=limit,o=offset,k=robot_key))
-        return [dict(r) for r in conn.execute(text('SELECT run_id,robot_key,symbol,timeframe,source,data_start,data_end,created_at FROM _robot_runs'+where+' ORDER BY created_at DESC,run_id DESC LIMIT :n OFFSET :o'),params).mappings()]
+        return [dict(r) for r in conn.execute(text(sql), params).mappings()]
+
+
+def run_index(db, *, limit=50, offset=0, robot_key=None):
+    """Página de metadados sem carregar curvas ou operações."""
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 10_000_000:
+        raise ValueError('Página exige limite1…100 e offset não negativo até10 milhões.')
+    return _headers(db, robot_key, limit=limit, offset=offset)
+
+
+def run_headers(db, robot_key=None):
+    """Índice interno para contagens e seleção. A API pública continua paginada."""
+    return _headers(db, robot_key)
 
 
 def _read_metrics(row, trades):
@@ -237,18 +256,19 @@ def available_runs(db, ids):
 
 
 def load_run_summaries(db, *, robot=None, symbol=None, timeframe=None, run_id=None, with_trades=False,
-                       run_ids=None, reuse_digest=None) -> list:
+                       run_ids=None, reuse_digest=None, with_chart=False) -> list:
     """Leitura para catálogo, status e matriz. Não serve como recibo de execução.
 
-    Processa o livro linha a linha para conferir PF, sem carregar curvas, saldos
-    ou pacotes nativos. A abertura de um resultado continua usando load_runs.
+    Confere o PF linha a linha. with_chart traz somente o gráfico reduzido
+    para apresentação, fora do recibo de retomada. As séries financeiras
+    completas e o pacote nativo continuam disponíveis em load_runs.
     """
     from sqlalchemy import inspect, text
     if db is None or getattr(db, "engine", None) is None or not inspect(db.engine).has_table("_robot_runs"):
         return []
     items = []
     with db.engine.connect() as conn:
-        columns = [name for name in _RUN_COLUMNS if name != "equity_json"]
+        columns = [name for name in _RUN_COLUMNS if with_chart or name != "equity_json"]
         available = {c["name"] for c in inspect(conn).get_columns("_robot_runs")}
         if "trades_json" in available:
             columns.append("trades_json")
@@ -285,12 +305,43 @@ def load_run_summaries(db, *, robot=None, symbol=None, timeframe=None, run_id=No
             row["metrics"] = _read_metrics(row, trades)
             if verify and indexed is not None and indexed != row["metrics"].get("execution_identity", {}).get("digest"):
                 raise ValueError("Identidade do índice diverge do ensaio. Confira o histórico da execução.")
+            if with_trades or with_chart:
+                row["data_manifest_id"] = row["metrics"].get("data_manifest_id")
+            if with_chart:
+                row["equity"] = json.loads(row.pop("equity_json") or "[]")
+                row["data_provenance_status"] = "frozen_reference" if row["data_manifest_id"] else "legacy_current_data"
             if with_trades:
                 row["trades"] = trades
-                row["data_manifest_id"] = row["metrics"].get("data_manifest_id")
             row["params"] = json.loads(row.pop("params_json") or "{}")
             items.append(row)
     return items
+
+
+def import_records(db, ids):
+    """Lê livros antigos em grupos, inclusive os anteriores aos recibos de retomada.
+
+    Fecha a conexão antes da escrita no ledger. Nenhuma curva é necessária
+    para recuperar horário, volume, resultado, parâmetros e tempo da fonte.
+    """
+    from sqlalchemy import bindparam, text
+    if not ids:
+        return
+    with db.engine.connect() as conn:
+        trades = ", trades_json" if _has_trades_column(conn) else ""
+    query = text(f"SELECT run_id,robot_key,symbol,timeframe,metrics_json,params_json{trades} "
+                 "FROM _robot_runs WHERE run_id IN :keys ORDER BY created_at DESC,run_id DESC").bindparams(
+                     bindparam("keys", expanding=True))
+    for first in range(0, len(ids), 32):
+        keys = ids[first:first+32]
+        with db.engine.connect() as conn:
+            rows = [dict(r) for r in conn.execute(query, {"keys": keys}).mappings()]
+        if len(rows) != len(keys):
+            raise ValueError("Uma execução saiu da base durante a importação. Atualize e repita.")
+        for row in rows:
+            row["trades"] = json.loads(row.pop("trades_json", None) or "[]")
+            row["params"] = json.loads(row.pop("params_json") or "{}")
+            row["metrics"] = json.loads(row.pop("metrics_json") or "{}")
+            yield row
 
 
 def load_runs(db, robot_key: str = None, *, run_id: str = None) -> list:
@@ -397,8 +448,15 @@ def load_checks(db, robot_key: str = None, *, runs=None) -> list:
             sql += " WHERE robot_key = :k"
             params["k"] = robot_key
         rows = [dict(r) for r in conn.execute(text(sql + " ORDER BY created_at DESC, check_id DESC"), params).mappings()]
-    run_metrics = {run["run_id"]: run["metrics"] for run in
-                   (load_runs(db, robot_key) if runs is None else runs)}
+    # O catálogo pode trazer só cabeçalhos. Uma métrica ausente da consulta
+    # não deve dispensar a conferência do PF da execução citada pela bateria.
+    needed = {r["run_id"] for r in rows if r["run_id"]}
+    run_metrics = {r["run_id"]: r["metrics"] for r in (runs or ())
+                   if r["run_id"] in needed and "metrics" in r}
+    missing = sorted(needed - run_metrics.keys())
+    for start in range(0, len(missing), 100):
+        records = load_run_summaries(db, robot=robot_key, run_ids=missing[start:start + 100])
+        run_metrics.update({r["run_id"]: r["metrics"] for r in records})
     for row in rows:
         row["approved"], row["allows_real"] = bool(row["approved"]), bool(row["allows_real"])
         for extra in _CHECK_EXTRA:
