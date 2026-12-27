@@ -353,3 +353,8 @@ Linux, SQLite, um trabalhador e lote em primeiro plano. Três tentativas com a m
 No navegador com a aba visível, o p95 do pedido até a atualização do monitor foi de 74,2 ms em 5 amostras do lote de sete e de 194,7 ms em 93 amostras do lote maior. O pior tempo observado neste último foi de 524,3 ms. A meta de dois segundos refere-se ao p95 nessa bancada. Repetir no computador de destino. As medições de tempo não qualificam uma estratégia ou um passe nativo.
 
 Ao repetir a conferência do VWAP com as 480 janelas sintéticas de 1.500 barras, o controle de 3ceaeb62dfb6 levou 20,40 s e a conferência com leitura compartilhada levou 0,22 s na mediana de duas tentativas por versão. As janelas tiveram a mesma assinatura. A série estável não gera entradas. Os cenários com compras, vendas e divergências estão na suíte de regressão.
+## P3 · Relógio da grade simulada
+
+A verificação de compra e venda da grade simulada usa um relógio local controlado durante as etapas que exigem a mesma barra. O serviço continua recusando cotação antiga, alteração de preço e troca de titular. A troca de minuto entre a sincronização e uma prévia ou confirmação tem uma prova separada. A última cotação muda de barra, mantendo o bid e o ask. O comando deve ser recusado e o livro deve permanecer sem execução até nova sincronização.
+
+Para conferir use `tests/test_mt5_plus_live_grid.py` e `tests/test_mt5_plus_chart_trading.py`. Nenhum teste abre terminal ou autoriza negociação.
