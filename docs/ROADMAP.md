@@ -138,15 +138,15 @@ Avaliação não definitiva, registrada em 06/12/2026. **Nada desta seção
 altera runtime, schema, contrato nem resultado.** Não é fila de
 implementação. Outro agente pode ler as mesmas funções e registrar outra
 oportunidade. A fila P0 de 13/11/2026 continua na frente. O lucro de um
-backtest fica fora da escolha. O teste focado do combo permanece pendente
-neste host. O texto está em
+backtest fica fora da escolha. A contagem e os agentes do combo foram
+verificados em Linux em 27/12/2026. O texto está em
 [ESTUDO_LAB_FILTRO_20261206](propostas/ESTUDO_LAB_FILTRO_20261206.md).
 O painel está em
 [PLANO_DE_TRABALHO.md](PLANO_DE_TRABALHO.md#est-lab--leitura-do-laboratório-06122026).
 
 | ID | Leitura | O que outro agente ainda pode fazer |
 |---|---|---|
-| EST-LAB-01 | Uma admissão por família armada e por direção, com precedência declarada e congelada antes da corrida. O porteiro hoje arma a família inteira. | A contagem está em `combo_book.family_admission` desde 06/12/2026. Ela descreve a barra e copia a soma de livros já calculada. O teste `tests/test_family_admission.py` não foi executado neste host. O filtro continua hipótese. |
+| EST-LAB-01 | Uma admissão por família armada e por direção, com precedência declarada e congelada antes da corrida. O porteiro hoje arma a família inteira. | A contagem está em `combo_book.family_admission` desde 06/12/2026. Ela descreve a barra e copia a soma de livros já calculada. O teste `tests/test_family_admission.py` cobre os sinais booleanos e a rejeição de valores ambíguos. O filtro continua hipótese. |
 | EST-LAB-02 | A fração do MFE ainda presente no fechamento, na janela que `operations` já percorre. A saída por devolução é hipótese separada, com múltiplo e fração declarados no perfil. | Publicar a fração como medida. Pode preferir o breakeven que o replay Ultra já nomeia. |
 | EST-LAB-03 | `pause_days` já é hipótese em estudo na régua de risco e já atua na soma de livros em Python. | Conferir se a mesma pausa aparece no Strategy Tester nativo. Nenhum robô novo fecha essa conferência. |
 

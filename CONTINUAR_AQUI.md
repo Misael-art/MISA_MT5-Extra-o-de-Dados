@@ -2,6 +2,14 @@
 
 **Registro de continuidade** · [Estado das frentes locais e critérios de retomada](docs/repasse/REGISTRO_FRENTES_MT5X.md). Este ramo preserva trabalho em curso. A prévia do Plus e os critérios de integração estão indicados no registro.
 
+## 27/12/2026 — Conferência dos sinais da família (EST-LAB-01)
+
+Este incremento parte do [registro de trabalho #637](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/637). Na verificação inicial, duas contagens falharam ao ler booleanos do NumPy 2.3.5. A função agora confere os tipos de Python e NumPy diretamente. Uma classe com nome semelhante, um número ou um valor ausente não determina a direção.
+
+A rodada com os casos de regressão e os 20 casos novos da contagem teve 154 aprovações, um teste ignorado por falta de um navegador reconhecido e nenhuma falha. O caso de curadoria que faltou passou em uma rodada complementar com o Brave, junto com o teste do painel. O Brave excedeu o tempo ao tentar imprimir o DOM pela linha de comando. A verificação suplementar leu o DOM pelo protocolo de depuração de um perfil novo do Brave, com a mesma duração em tempo real e as mesmas asserções. O diagnóstico offline indicou 16 itens em ordem e dois avisos. A validação no terminal e o teste econômico do filtro permanecem em aberto.
+
+Para reproduzir a verificação de sinais, rode `python -m pytest -q tests/test_family_admission.py tests/test_combo_agents.py` no ambiente de desenvolvimento. A contagem descreve as entradas pedidas na última barra de uma série já fechada. O chamador responde pelo alinhamento das séries. [Hipótese e limites](docs/propostas/ESTUDO_LAB_FILTRO_20261206.md#est-lab-01--uma-admissão-por-família-e-por-direção). A contagem não impõe um novo limite de posições, não gera ordens e não muda a versão instalada da prévia.
+
 ## 07/12/2026 — Regressões do Inventário e dos presets no Windows
 
 O teste do Inventário aciona os comandos reais do menu por código e confere
