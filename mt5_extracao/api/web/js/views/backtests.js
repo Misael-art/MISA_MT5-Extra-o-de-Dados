@@ -371,6 +371,7 @@ export function render(main) {
       reveal(batchBox, "start");
     };
     const checks = (boxes, label) => h("div", { class: "toolbar" }, boxes.map((b) => h("label", { class: "chip" }, b.el, " ", label(b))));
+    const contracts = contractControls(() => chosen(symbolBoxes).map(b => b.value), () => update());
     clear(batchBox,
       h("h3", {}, "Robôs locais · " + robotBoxes.length + " disponíveis em Python"),
       h("div", { class: "toolbar" }, h("button", { onclick: () => setAll(true) }, "Selecionar todos os robôs"), h("button", { onclick: () => setAll(false) }, "Limpar seleção")),
@@ -383,7 +384,7 @@ export function render(main) {
           h("a", { href: "#/laboratorio?destino=compor" }, "Conferir os motivos em Compor")),
         h("a", { href: "#/robos" }, "Conferir catálogo de robôs")),
       h("h3", {}, "Ativos"), checks(symbolBoxes, (b) => b.value),
-      contractControls(() => chosen(symbolBoxes).map(b => b.value), () => update()),
+      contracts,
       h("h3", {}, "Timeframes"), checks(tfBoxes.slice(0,tfs.length), (b) => b.value),
       extraTfs.length > 0 && h("details", {}, h("summary", {}, "Outros períodos por montagem local"),
         checks(tfBoxes.slice(tfs.length), b=>b.value)),
@@ -439,7 +440,7 @@ export function render(main) {
         const confirm = h("button", { class: "primary", disabled: !data.eligible,
           onclick: () => start(ticket, { ...request, matrix, review_id }, confirm) }, "Confirmar execução");
         const back = h("button", { onclick: () => { ++receipt; clear(reviewed); go.focus(); } }, "Voltar à seleção");
-        clear(reviewed, ...batchReview(data, confirm, back, requests => derive(ticket, requests)));
+        clear(reviewed, ...batchReview(data, confirm, back, requests => derive(ticket, requests), contracts));
         revealReview(reviewed);
       } catch (e) {
         if (alive && ticket === receipt) clear(reviewed, errorBox(e));

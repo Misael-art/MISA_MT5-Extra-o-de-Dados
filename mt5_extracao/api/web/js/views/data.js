@@ -91,6 +91,10 @@ export function render(main) {
   const mark = h("button", { onclick: () => markVisible(true) }, "Marcar visíveis");
   const unmark = h("button", { onclick: () => markVisible(false) }, "Desmarcar visíveis");
   const reset = h("button", { onclick: () => { checked.clear(); draw(); filter.focus(); } }, "Limpar tudo");
+  const contracts = contractControls(() => selected().map(r => r.symbol), () => {
+    if (reviewing) discardReview();
+    resetNote.textContent = "Contrato atualizado. Revise o lote para aplicar os novos dados.";
+  });
   clear(main, viewHeader("Dados", "Consulte a base local sem conectar o terminal. A coleta e os testes são ações separadas."),
     h("section", { class: "card inventory", "aria-label": "Minha base local" },
       h("div", { class: "toolbar" }, h("h2", {}, "Minha base local"), filter,
@@ -98,10 +102,7 @@ export function render(main) {
         h("label", { class: "check" }, extraColumns, " Volume, robô e benchmark")),
       h("div", { class: "toolbar" }, mark, unmark, review, reset, h("span", { class: "spacer" }), startButton),
       selectionNote, resetNote, selection, body,
-      contractControls(() => selected().map(r => r.symbol), () => {
-        if (reviewing) discardReview();
-        resetNote.textContent = "Contrato atualizado. Revise o lote para aplicar os novos dados.";
-      })),
+      contracts),
     batteryBox, runningBox, detail,
     h("section", { class: "card section", "aria-label": "Atualização incremental do MT5" },
       collectionTitle, connection,
@@ -331,7 +332,7 @@ export function render(main) {
           const response = await api("/api/data/battery-review", { method: "POST", body });
           if (!active() || generation !== revision) return;
           plan = response;
-          clear(decisions, ...batchReview(response, null, null));
+          clear(decisions, ...batchReview(response, null, null, null, contracts));
           go.disabled = !plan.eligible;
           go.textContent = "Confirmar execução";
         } catch (e) {

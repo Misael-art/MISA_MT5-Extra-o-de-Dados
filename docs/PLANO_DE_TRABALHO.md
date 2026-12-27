@@ -30,6 +30,7 @@
 | P3 | Conferência dos ciclos antes de gravar | O livro confere os ciclos antes da gravação e conserva as provas originais. |
 | P3 | Período entre as telas da base | As ações da série levam o período escolhido até a próxima revisão. |
 | P3 | Interrupção e retomada em Dados | Dados preserva o resumo e a retomada de sua própria bateria. |
+| P3 | Motivos de exclusão na revisão | A revisão permite localizar cada motivo de exclusão. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026

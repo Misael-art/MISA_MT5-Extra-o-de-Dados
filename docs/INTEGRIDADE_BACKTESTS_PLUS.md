@@ -561,3 +561,12 @@ Em **Dados**, a bateria trabalha apenas com as séries marcadas. A fila de **Bac
 - A identificação de outro executor vivo indica uma leitura de seu último checkpoint. Consulte o monitor da instância que o iniciou. A prévia não assume um passe em outra sessão.
 
 Os testes em `tests/test_plus_battery_retry.py`, `tests/test_plus_battery_retry_pg.py` e `tests/test_plus_battery_retry_browser.py` exercitam alteração de dados depois da parada, bloqueio de duas filas, pausas com escolha fora de ordem, troca indevida de fluxo, perda de um recibo e repetição do pedido. O limite do cálculo em Dados continua em um trabalhador. As curvas ficam no livro, sem retenção de todas as séries pelo monitor.
+## P3 · Exclusões antes de confirmar
+
+Em **Backtests** ou **Dados**, abra a revisão do lote e confira **Fora da fila por motivo principal**. A soma das causas corresponde às combinações bloqueadas. Por exemplo, uma combinação com amostra curta e sem contrato entra apenas em amostra curta se essa for a primeira causa. As demais restrições seguem na linha. Um método descartado antes de gerar uma variação continua na relação de incompatibilidades de métodos.
+
+- **Filtrar revisão** separa os pedidos elegíveis, todos os excluídos ou um motivo específico. Confirme sempre pelo total do cabeçalho. O filtro de visualização preserva todos os elegíveis do pedido, mesmo quando estão ocultos.
+- **Conferir contratos dos ativos** abre o painel da seleção. A consulta do terminal e a gravação do contrato atual requerem a ação própria. Uma atualização exige revisar novamente o lote. As condições atuais não documentam vigências anteriores.
+- Para séries ausentes, confira a fonte de cada método e o período. Em Backtests, a montagem local só aparece quando é possível formar uma nova série para exploração. Quando não houver origem suficiente, confira o histórico em Dados.
+
+A prova em `tests/test_plus_exclusions_browser.py` cruza as duas telas com três ativos, verifica a causa exclusiva de uma série com duas restrições e confirma o pedido com a linha elegível oculta pelo filtro.

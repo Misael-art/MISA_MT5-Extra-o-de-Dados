@@ -40,6 +40,8 @@
 
 **P3 · Interrupção e retomada em Dados** Volte a Dados para conferir a última bateria das séries marcadas. Confira o que poderá ser retomado e o que o livro preserva.
 
+**P3 · Motivos de exclusão na revisão** Em Dados ou Backtests, confira os vetos por motivo principal antes de confirmar a fila.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),
