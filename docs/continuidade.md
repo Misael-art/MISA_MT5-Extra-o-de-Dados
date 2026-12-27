@@ -56,6 +56,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Leitura da qualidade histórica** O leitor reconstitui as avaliações v1 e v2 sem alterar as capturas v1. Ver [Leitura da qualidade histórica](INTEGRIDADE_BACKTESTS_PLUS.md#p3--leitura-da-qualidade-histórica).
 
+**P3 · Campos do livro de operações** A consulta reconhece a estrutura histórica da operação e confere novamente as colunas atuais. A interpretação histórica não se aplica aos caminhos de promoção. Ver [Campos do livro de operações](INTEGRIDADE_BACKTESTS_PLUS.md#p3--campos-do-livro-de-operações).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

@@ -613,3 +613,13 @@ Dois relatórios podem ter versões diferentes mesmo quando o formato do manifes
 Na avaliação v2, a origem dos ticks e a integridade das cotações são questões separadas. Só eventos com preços finitos e positivos podem formar pares. Um preço de venda ao comprador (ask) menor que o de compra ao vendedor (bid) invalida a capacidade. Negócios sem cotação ficam contados à parte. Uma cotação utilizável não prova que o período inteiro tenha ticks. A leitura de um histórico antigo tampouco recupera especificações, margem ou custos ausentes à época.
 
 Execute `tests/test_plus_quality_versions.py` e a variante PostgreSQL para conferir as duas versões com e sem ticks, a identidade após a importação, as contagens e a recusa de adulteração mesmo com identificador recalculado. Para as telas, use as suítes de histórico, contratos e avisos financeiros.
+
+## P3 · Campos do livro de operações
+
+Um resultado pode ter sido gravado antes da inclusão de padrão de entrada no livro ou dos indicadores de uso de gradiente e stop móvel. Essas duas extensões estão documentadas nos commits `1740a637` e `68238720`. As tabelas de 22, 23 e 25 colunas foram usadas por versões distintas do produtor.
+
+Ao abrir o livro ou consultar a trajetória, o Plus verifica primeiro a estrutura completa. Se a assinatura não coincidir, o modo de consulta reconhece apenas os dois acréscimos documentados. Todas as colunas posteriores ao registro precisam conter exclusivamente NULL nas operações daquela execução. Um zero, valor preenchido, texto vazio ou coluna inesperada impede essa leitura de compatibilidade. A assinatura do conteúdo original, o conjunto de dados vinculado, os eventos do produtor, os horários, os lados, os volumes, os preços e o resultado continuam sujeitos às mesmas verificações. Entre a leitura da trajetória e a exibição, o Plus confere também o conjunto completo das colunas atuais.
+
+A tela indica quais campos ainda não existiam. Não se atribui à estratégia um padrão ou um tipo de gestão que ela não registrou. Essa compatibilidade vale apenas para consulta. A gravação, a reprodução para validação e a geração de candidatos continuam exigindo correspondência integral. Os parâmetros do instrumento e os custos precisam ser comprovados na época do ensaio.
+
+Para repetir, use `tests/test_plus_ledger_versions.py` e as variantes de navegador e PostgreSQL. Os testes cobrem as duas ampliações da tabela, alterações de dados e de estrutura, preferência pela assinatura integral, manutenção do registro de origem e mudança durante uma consulta.

@@ -120,8 +120,36 @@ def save(db, run_id, payload, *, source, clock=None, producer_identity=None, pub
     return ident
 
 
-def load(db, run_id):
-    """Consulta compatível; legado sem sidecar retorna None sem modificar o schema."""
+# A linha operacional acrescentou primeiro o padrão (1740a637) e depois as
+# duas indicações de gestão (68238720). As novas colunas ficam NULL no legado.
+_PATTERN = ("entry_pattern",)
+_MANAGEMENT = ("linear_gradient_applied", "trailing_stop_applied")
+
+
+def _historical_ledger(conn, run_id, part, expected):
+    """Só para leitura, reproduz os esquemas publicados antes dos dois acréscimos."""
+    base = set(ledger.COLUMNS)
+    columns = set(part.columns)
+    if columns == base.union(_PATTERN, _MANAGEMENT):
+        candidates = (_MANAGEMENT, _PATTERN + _MANAGEMENT)
+    elif columns == base.union(_PATTERN):
+        candidates = (_PATTERN,)
+    else:
+        return None, ()
+    for added in candidates:
+        # Testar NULL na origem. NaN, string vazia e zero não são ausência em SQL.
+        present = " OR ".join(f"{name} IS NOT NULL" for name in added)
+        if conn.execute(text(f"SELECT 1 FROM {ledger.TABLE} WHERE run_id=:run AND ({present}) LIMIT 1"),
+                        {"run": run_id}).first() is not None:
+            continue
+        fingerprint = cache._frame_digest(part.drop(columns=list(added)))
+        if fingerprint in expected:
+            return fingerprint, added
+    return None, ()
+
+
+def load(db, run_id, *, review=False):
+    """Somente a consulta pode reconhecer colunas nulas posteriores à gravação."""
     if not inspect(db.engine).has_table(TABLE):
         return None
     snapshot = datasets.for_run(db, run_id)
@@ -132,9 +160,14 @@ def load(db, run_id):
                             {"run": run_id}).mappings().all()
         if not rows:
             return None
-        fingerprint = cache._frame_digest(part)
+        current = fingerprint = cache._frame_digest(part)
+        added = ()
+        if review:
+            expected = {r["ledger_sha256"] for r in rows if r["manifest_id"] == manifest}
+            if expected and current not in expected:
+                fingerprint, added = _historical_ledger(conn, run_id, part, expected)
         for record in rows:
-            if record["ledger_sha256"] != fingerprint or record["manifest_id"] != manifest:
+            if fingerprint is None or record["ledger_sha256"] != fingerprint or record["manifest_id"] != manifest:
                 continue
             raw = record["payload_json"]
             if _hash(raw) != record["trajectory_id"]:
@@ -147,5 +180,8 @@ def load(db, run_id):
             if snapshot is not None:
                 _clock(snapshot, clock)
             _reconcile(part, envelope["observations"], envelope["source"], clock, conn)
-            return {"trajectory_id": record["trajectory_id"], **envelope}
+            result = {"trajectory_id": record["trajectory_id"], **envelope}
+            if review:
+                result["ledger_review"] = {"current_sha256": current, "added_columns": added}
+            return result
     raise ValueError("Ledger ou revisão de dados mudou; a trajetória antiga foi preservada. Refaça a execução.")

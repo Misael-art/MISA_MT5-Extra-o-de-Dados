@@ -10,7 +10,7 @@ def book(db, run_id, offset=0):
     from mt5_extracao.robots import store
     from mt5_extracao.strategies import verdicts
     from mt5_extracao.experiments.frozen import subject
-    from mt5_extracao.trade_analytics import ledger
+    from mt5_extracao.trade_analytics import cache, ledger
     from mt5_extracao.trade_analytics.trajectories import store as observations
     records = store.load_runs(db, run_id=run_id)
     if not records or records[0]["source"] != "backtest":
@@ -21,7 +21,10 @@ def book(db, run_id, offset=0):
     issues = []
     trajectory = None
     try:
-        trajectory = observations.load(db, run_id)
+        trajectory = observations.load(db, run_id, review=True)
+        if trajectory and cache._frame_digest(rows) != trajectory["ledger_review"]["current_sha256"]:
+            issues.append("O livro mudou durante a consulta. Abra a execução novamente.")
+            trajectory = None
     except ValueError as error:
         issues.append(str(error))
     if len(rows) != m.get("trades"):
@@ -29,7 +32,13 @@ def book(db, run_id, offset=0):
     if not trajectory or trajectory.get("producer_identity") != m.get("execution_identity"):
         issues.append("Trajetória completa e vínculo com a execução não comprovados.")
         trajectory = None
-    signature = subject(record)
+    added = trajectory["ledger_review"]["added_columns"] if trajectory else ()
+    if added:
+        fields = {"entry_pattern": "padrão de entrada", "linear_gradient_applied": "gradiente linear",
+                  "trailing_stop_applied": "stop móvel"}
+        issues.append("O livro confere com as colunas originais. A conferência vale somente para consulta. "
+                      "Campos sem valores adicionados posteriormente — " + ", ".join(fields[name] for name in added) + ".")
+    signature = subject(record) if trajectory and not added else None
     evidence = []
     if not offset and signature:
         try:
