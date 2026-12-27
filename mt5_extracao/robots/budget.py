@@ -505,6 +505,18 @@ class Budget:
         if not valid:
             raise ValueError("Resultado do checkpoint não corresponde ao plano/revisão; restaure a referência antes de retomar.")
 
+    def can_reuse_pending(self, key, *, explicit):
+        """Só itens sem reserva podem receber o identificador de outro lote."""
+        if key in self._jobs:
+            return False
+        if not (self.explicit_id or explicit):
+            return True
+        # A retomada explícita do Plus conserva a opção da revisão.
+        # Protocolos de pesquisa e outros executores mantêm suas próprias regras.
+        context = self._plan.get("context") or {}
+        return (context.get("workflow") == "plus-batch-v2" and not context.get("forward")
+                and (context.get("request") or {}).get("resume") is True)
+
     def recovered(self, key, *, compact=False):
         from . import store
         prior = self._jobs.get(key)

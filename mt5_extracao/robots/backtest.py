@@ -819,7 +819,7 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                 with phase("reuse"):
                     done = budget.recovered(entry["key"], compact=True) if compact else budget.recovered(entry["key"])
                     reuse_basis = "checkpoint" if done is not None else ""
-                    if done is None and resume and batch_id is None:
+                    if done is None and resume and budget.can_reuse_pending(entry["key"], explicit=batch_id is not None):
                         done = already_tested(db, robot, symbol, timeframe, preset, model, config=config, start=start, end=end,
                                               data_manifest_id=entry.get("data_manifest_id"),
                                               **({"batch_reader": reader} if compact else {}),
