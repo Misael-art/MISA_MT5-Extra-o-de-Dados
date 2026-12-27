@@ -86,6 +86,13 @@ def validation_symbols(db, tf, keys):
     return sorted({s for source in sources for s in symbols_with_data(db, source)})
 
 
+def public_verdict(verdict: dict) -> dict:
+    """A CLI e o Plus distinguem triagem e bloqueio sem publicar o manifesto completo."""
+    keys = ("symbol", "strategy", "approved", "status", "params", "checks", "oos_metrics",
+            "monte_carlo", "data_start", "data_end", "bars", "scope", "activation_authorized")
+    return {key: verdict.get(key) for key in keys}
+
+
 def run_validation(db, symbols, tf, keys, config=None, progress: Progress = None):
     """Triagem cronológica com recalibração. Jamais promove uma execução do livro."""
     from dataclasses import asdict
