@@ -3,7 +3,7 @@ import { windows } from "./forward.js";
 import { h, table, fmt, clear } from "./core.js";
 import { coverageText, qualityText } from "./series.js";
 
-import { clockText } from "./periods.js";
+import { clockText, seriesQuery } from "./periods.js";
 
 function studyClock(clock, changed) {
   if (clock?.offset_state !== "unknown" || clock.time_basis !== "broker")
@@ -151,16 +151,22 @@ function incompatibilities(data) {
     h("ul", {}, [...grouped].map(([text, number]) => h("li", {}, text, number > 1 ? " (" + number + ")" : ""))));
 }
 
-function sourceAction(row) {
+function sourceAction(row, selection) {
+  const prepare = (tf, action) => {
+    const query = seriesQuery({ symbol: row.symbol, timeframe: tf }, selection);
+    query.set("abrir", action);
+    return query;
+  };
   const proof = row.offline_derivation;
   if (proof && proof.state !== "verified") {
-    const repair = new URLSearchParams({ symbol:row.symbol, tf:row.source, abrir:"reamostrar", fonte:proof.source });
-    const inspect = new URLSearchParams({ symbol:row.symbol, tf:proof.source, abrir:"coleta" });
+    const repair = prepare(row.source, "reamostrar");
+    repair.set("fonte", proof.source);
+    const inspect = prepare(proof.source, "coleta");
     return h("div", {}, h("a", { href:"#/dados?" + inspect }, "Conferir " + proof.source), " · ",
       h("a", { href:"#/dados?" + repair }, "Remontar de " + proof.source));
   }
   if (!row.missing) return null;
-  const query = new URLSearchParams({ symbol: row.symbol, tf: row.source, abrir: "coleta" });
+  const query = prepare(row.source, "coleta");
   const fetch = h("a", { href: "#/dados?" + query }, "Preparar extração " + row.source);
   if (!row.derive_from) return fetch;
   query.set("abrir", "reamostrar");
@@ -168,12 +174,12 @@ function sourceAction(row) {
   return h("div", {}, fetch, " · ", h("a", { href: "#/dados?" + query }, "Derivar de " + row.derive_from));
 }
 
-export function statusDetail(r) {
+export function statusDetail(r, selection) {
   const state = r.eligible ? r.exploratory ? "Exploratório" : "Elegível" : "Fora da fila";
   const reasons = (r.reasons || []).map(v => v.message);
   return h("div", {}, h("strong", { class: !r.eligible ? "warn" : "" }, state),
     reasons.length ? h("div", {}, reasons[0]) : null,
-    sourceAction(r),
+    sourceAction(r, selection),
     (reasons.length > 1 || r.limitations?.length) ? h("details", {},
       h("summary", {}, "Conferir restrições"), h("ul", {}, [...reasons.slice(1), ...(r.limitations || [])].map(t => h("li", {}, t)))) : null,
     r.tested_before && h("small", { class: "muted" }, "Há teste anterior. O reuso exige identidade idêntica."));
@@ -224,8 +230,11 @@ function missingSeries(data, submit) {
   }
   if (!targets.size) return null;
   const items = [...targets.values()];
+  const range = data.request.date_from || data.request.date_to;
+  const full = h("input", { type:"checkbox", onchange: () => { approve.checked = false; sync(); } });
   const selected = () => items.filter(item => item.box.checked).map(({symbol, base, target}) =>
-    ({symbols:[symbol], base, targets:[target], complete_only:true, new_only:true}));
+    ({ symbols:[symbol], base, targets:[target], complete_only:true, new_only:true,
+      ...(range && !full.checked ? { start:data.request.date_from, end:data.request.date_to } : {}) }));
   const approve = h("input", { type:"checkbox", onchange:sync });
   const make = h("button", { disabled:true, onclick:()=>{ if (approve.checked) submit(selected()); } },
     "Montar selecionadas e revisar");
@@ -241,7 +250,11 @@ function missingSeries(data, submit) {
   sync();
   return h("details", {class:"derive-missing"},
     h("summary", {}, "Montar séries ausentes da base local · " + items.length),
-    h("p", {class:"hint"}, "Toda a origem de cada ativo · um destino por vez · só blocos completos. " +
+    range && h("label", {class:"check"}, full, "Montar toda a origem, inclusive fora do período pedido"),
+    h("p", {class:"hint"}, (range ? "Período do pedido de " + (data.request.date_from || "início da base") +
+      " a " + (data.request.date_to || "fim da base") + ". Para ampliar a montagem, marque a opção acima." :
+      "Toda a origem de cada ativo. A interseção, quando pedida, será revista após a montagem.") +
+      " Um destino por vez. Só blocos completos. " +
       "A montagem grava séries novas para estudo. O spread é o menor do período. Sem coleta ou negociação. " +
       "A revisão será refeita antes de permitir o backtest."),
     h("div", {class:"toolbar wrap"}, boxes),
@@ -288,7 +301,7 @@ export function batchReview(data, confirm, back, prepare = null) {
       { label: "Barras e período no servidor", value: r => r.window.rows ?
         h("div", {}, fmt.int(r.window.rows) + " barras", h("div", {}, coverageText(r.window))) : "Sem barras" },
       { label: "Qualidade", value: r => r.window.rows ? quoteQuality(r.quote_check,quality[matrix[r.index].coverage?.key]) : "Indisponível" },
-      { label: "Situação", wrap: true, value: statusDetail }
+      { label: "Situação", wrap: true, value: row => statusDetail(row, data.request) }
     ], rows.slice(start, start + size), { maxHeight: "26rem" }));
   }
   draw();

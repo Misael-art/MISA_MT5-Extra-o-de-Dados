@@ -1231,6 +1231,10 @@ def test_inventory_refresh_rereads_and_names_the_timeframe(tmp_path):
     first = ctx.inventory()
     assert first["items"][0]["timeframe_name"] == "M5" and ctx.inventory()["items"][0]["rows"] == 10   # cache
     assert ctx.inventory(fresh=True)["items"][0]["rows"] == 20 and db.calls == 2
+    assert ctx.chart_catalog()["base_series"] == [{"symbol": "SYN.A", "timeframe": "M5"}]
+    assert db.calls == 2
+    assert ctx.chart_catalog(fresh=True)["coverage"][0]["timeframe"] == "M5"
+    assert db.calls == 3
 
 
 def test_backend_absent_without_bridge_is_quiet(tmp_path, monkeypatch, caplog):

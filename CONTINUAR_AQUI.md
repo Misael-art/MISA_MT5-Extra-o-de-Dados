@@ -36,6 +36,8 @@
 
 **P3 · Conferência dos ciclos antes de gravar** As trajetórias continuam no livro original. Consulte a análise para ver o tempo e os extremos monetários observados de cada operação.
 
+**P3 · Período entre as telas da base** Confira a data na tela de origem antes de ir ao gráfico, estudo, exportação, montagem e revisão.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

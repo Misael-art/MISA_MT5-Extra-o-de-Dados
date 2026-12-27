@@ -7,7 +7,7 @@ import { api, clear, errorBox, fmt, h, soonCard, table, toast, viewHeader } from
 
 import { store } from "../app.js";
 import { contractControls } from "../contracts.js";
-import { periods, seriesQuery } from "../periods.js";
+import { periods, queryPeriod, seriesQuery } from "../periods.js";
 import { batchReview, operationalPicker } from "../batch_review.js";
 import { coverageText, qualityText, seriesName, seriesReview, revealReview } from "../series.js";
 
@@ -19,13 +19,28 @@ import { bookButton } from "../run_book.js";
 export function render(main) {
   const body = h("div");
   const filter = h("input", { type: "search", placeholder: "Filtrar ativo…", "aria-label": "Filtrar ativo" });
+  const incoming = params();
+  const requestedAction = incoming.get("abrir");
+  let returning = incoming.get("retorno") === "grafico";
+  let exportRequested = requestedAction === "exportar";
   let restoreList = history.state?.mt5pDataList ?? null;
-  if (params().get("retorno") === "grafico") {
+  if (returning) {
     try { restoreList = JSON.parse(sessionStorage.getItem("mt5p.dataReturn") || "null"); } catch { restoreList = null; }
     history.replaceState(history.state, "", "#/dados");
   }
   if (restoreList) filter.value = restoreList.filter || "";
   let restoreOffset = restoreList?.offset;
+  const chosenPeriods = new Map((Array.isArray(restoreList?.periods) ? restoreList.periods : [])
+    .filter(pair => Array.isArray(pair) && typeof pair[0] === "string"));
+  let exporting = null, exportingFormat = null;
+  const resampleResult = h("div");
+  let mounting = false;
+  let resampleState, multiState, sendToResample, sendToMulti;
+  const currentSeries = r => r.key ? r : items.find(i => i.symbol === r.symbol && i.timeframe_name === r.timeframe_name);
+  function seriesPeriod(r) {
+    if (!r.key && extractionMode.value !== "update") return datesForExtraction.body();
+    return chosenPeriods.get(currentSeries(r)?.key);
+  }
   const detail = h("div");
   let inspect = params().get("abrir") === "qualidade" ? params() : null;
   const requestedSeries=inspect?{symbol:inspect.get("symbol"),tf:inspect.get("tf")}:null;
@@ -50,11 +65,11 @@ export function render(main) {
   const forBars = "Use o símbolo exato do MT5. A primeira carga usa uma janela conforme o timeframe. Atualizações acrescentam barras fechadas e retomam blocos pendentes. ";
   const collectionHint = h("span", {}, forBars);
   const addSymbol = h("button", { type: "button", onclick: () => addExtractionSymbol().focus() }, "Adicionar ativo");
-  const forTicks = params().get("abrir") === "ticks";
+  const forTicks = requestedAction === "ticks";
   const agreeTicks = h("input", { type: "checkbox" });
   const resetTickApproval = () => { agreeTicks.checked = false; };
   const datesForExtraction = periods(rangeStart, rangeEnd, "Período da coleta", resetTickApproval,
-    { query: forTicks ? params() : null });
+    { query: forTicks ? incoming : null });
   const tickInstructions = h("div", { hidden: true },
     h("p", { class: "hint" }, "Um ativo por vez. O timeframe serve apenas como referência para as datas. " +
       "Os blocos são de uma hora e podem ocupar vários GB no total. Confira o espaço livre e teste um período curto primeiro."),
@@ -123,7 +138,7 @@ export function render(main) {
   }
   showConnection();
   const unsubscribe = store.on((_, keys) => { if (keys.includes("terminal")) showConnection(); });
-  function prepareExtraction(r) {
+  function prepareExtraction(r, period = null) {
     if (extractionJob?.state === "executando") { incrementalStatus.scrollIntoView({ block: "center" }); return; }
     if (![...extractionTimeframe.options].some(o => o.value === r.timeframe_name)) {
       toast("Intervalo indisponível para coleta. Confira a conexão e os tempos suportados.", "bad"); return;
@@ -131,7 +146,8 @@ export function render(main) {
     extractionSymbol.value = r.symbol;
     clear(extraSymbols);
     extractionTimeframe.value = r.timeframe_name;
-    extractionMode.value = "update";
+    extractionMode.value = period?.date_from || period?.date_to ? "history" : "update";
+    if (period) datesForExtraction.restore(period);
     syncSeriesActions();
     revealReview(extractionSymbol);
   }
@@ -226,6 +242,8 @@ export function render(main) {
     catch (error) { toast(error.message, "bad"); }
   }
   function editBenchmark(r) {
+    exporting = null;
+    qualityRequest++;
     const input = h("input", { type: "text", value: r.benchmark || "", placeholder: "ex.: IBOV (em branco = nenhum)", "aria-label": `Benchmark de ${r.symbol}`, size: 24 });
     const save = async () => {
       try { await api("/api/data/benchmark", { method: "POST", body: { symbol: r.symbol, benchmark: input.value } }); clear(detail); load(false, false); }
@@ -258,6 +276,8 @@ export function render(main) {
     const from = h("input", { type: "date", "aria-label": "Data inicial da bateria" });
     const to = h("input", { type: "date", "aria-label": "Data final da bateria" });
     const dates = periods(from, to, "Período da bateria", refresh, { multiple: true, clock:options.clock });
+    const periodsBySeries = new Set(series.map(r => JSON.stringify(seriesPeriod(r) || null)));
+    if (periodsBySeries.size === 1) dates.restore(seriesPeriod(series[0]));
     const strict = h("input", { type: "checkbox", onchange: refresh });
     const vwap = h("select", { "aria-label": "Volume do VWAP na bateria", onchange: refresh },
       [["auto", "Automático · comprovar ambos"], ["ticks", "Ticks"], ["real", "Real"], ["both", "Separar real e ticks"]]
@@ -284,6 +304,7 @@ export function render(main) {
     const panel = h("section", { class: "card section", tabindex: "-1", "aria-label": "Bateria de backtests" },
       h("h2", {}, "Revisão do lote · Backtests locais"),
       seriesReview(series, base.time_basis),
+      periodsBySeries.size > 1 && h("p", { class: "hint warn" }, "As séries têm recortes diferentes. Escolha o período desta bateria antes de conferir a elegibilidade."),
       h("p", { class: "hint" }, "Escolha as datas e confira a série de origem de cada método. Os limites de CPU e memória vêm de ROBOTS. MQL5 exige o Strategy Tester. Um teste isolado não aprova a estratégia."),
       h("div", { class: "toolbar wrap" },
         h("button", { onclick: () => { if (!submitting) { boxes.forEach(b => { b.el.checked = true; }); refresh(); } } }, "Selecionar todos os robôs"),
@@ -463,7 +484,9 @@ export function render(main) {
       if (!viewOpen || read !== extractionRead) return;
       if (!extractionTimeframe.options.length) {
         clear(extractionTimeframe, timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
-        if (forTicks && job?.state !== "executando") {
+        if (requestedAction === "coleta" && job?.state !== "executando" && incoming.get("symbol") && incoming.get("tf")) {
+          prepareExtraction({ symbol: incoming.get("symbol"), timeframe_name: incoming.get("tf") }, queryPeriod(incoming));
+        } else if (forTicks && job?.state !== "executando") {
           extractionSymbol.value = params().get("symbol") || extractionSymbol.value;
           if (timeframes.some(t=>t.name === params().get("tf"))) extractionTimeframe.value = params().get("tf");
           extractionMode.value = "ticks";
@@ -582,21 +605,27 @@ export function render(main) {
     };
     tick();
   }
-  // Leva a série ao Analisar do Laboratório: o gráfico abre no mesmo contexto e o estudo usa a mesma série.
+  // Conservar os recortes da lista somente ao seguir uma ação explícita desta tela.
+  function saveList() {
+    const state = { filter: filter.value, sort, checked: [...checked], extra: extraColumns.checked, offset: window.scrollY,
+      periods: [...chosenPeriods] };
+    sessionStorage.setItem("mt5p.dataReturn", JSON.stringify(state));
+    history.replaceState({ ...history.state, mt5pDataList: state }, "", location.href);
+  }
   function openStudy(r) {
-    location.hash = "#/laboratorio?" + seriesQuery(r, r.period);
+    saveList();
+    location.hash = "#/laboratorio?" + seriesQuery(r, seriesPeriod(r));
   }
   // Leva a série ao gráfico de Operar (barras da base), mantendo os estudos já escolhidos lá.
   function openChart(r) {
-    const state = { filter: filter.value, sort, checked: [...checked], extra: extraColumns.checked, offset: window.scrollY };
-    sessionStorage.setItem("mt5p.dataReturn", JSON.stringify(state));
-    history.replaceState({ ...history.state, mt5pDataList: state }, "", location.href);
-    const query = seriesQuery(r, r.period);
+    saveList();
+    const query = seriesQuery(r, seriesPeriod(r));
     query.set("source", "base");
     query.set("retorno", "dados");
     location.hash = "#/operar?" + query;
   }
   async function showQuality(r, linked = false) {
+    exporting = null;
     const ticket = ++qualityRequest;
     clear(detail, h("p", { class: "muted" }, "Lendo relatórios de qualidade…"));
     try {
@@ -662,26 +691,35 @@ export function render(main) {
   }
   function showExport(r) {
     qualityRequest++;
+    const chosenFormat = exporting === r.key && exportingFormat?.value;
+    exporting = r.key;
     const format = h("select", { "aria-label": "Formato" }, FORMATS.map(([v, l]) => h("option", { value: v }, l)));
+    if (chosenFormat) format.value = chosenFormat;
+    exportingFormat = format;
     const start = h("input", { type: "date", "aria-label": "De" }), end = h("input", { type: "date", "aria-label": "Até" });
     const link = h("a", { class: "btn primary", download: "" }, "Baixar");
-    const dates = periods(start, end, "Período da exportação", () => update(), { query: new URLSearchParams(Object.entries(r.period || {}).filter(([, value]) => value)) });
+    const dates = periods(start, end, "Período da exportação", () => update());
+    dates.restore(seriesPeriod(r));
     dates.sync([r]);
     const update = () => {
       const p = { table: r.table, format: format.value };
-      r.period = dates.body();
-      if (r.period.date_from) p.start = r.period.date_from;
-      if (r.period.date_to) p.end = r.period.date_to;
+      const period = dates.body();
+      if (period.period_mode === "custom") chosenPeriods.set(r.key, period);
+      else chosenPeriods.delete(r.key);
+      if (period.date_from) p.start = period.date_from;
+      if (period.date_to) p.end = period.date_to;
       link.href = "/api/data/export?" + new URLSearchParams(p);
     };
     [format, start, end].forEach((el) => el.addEventListener("change", update)); update();
     clear(detail, h("section", { class: "card section", "aria-label": "Exportar série" }, h("h2", {}, `Exportar · ${seriesName(r)}`, h("span", { class: "right" }, "mt5x export")),
       h("div", { class: "toolbar wrap" }, dates.controls, h("label", { class: "chip" }, "Formato", format), h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), link),
       dates.hint,
-      h("div", { class: "toolbar" }, h("button", { onclick: () => openChart(r) }, "Gráfico no período"),
+      h("div", { class: "toolbar wrap" }, h("button", { onclick: () => openChart(r) }, "Gráfico no período"),
         h("button", { onclick: () => openStudy(r) }, "Estudar no período"),
-        h("button", { onclick: () => { location.hash = "#/backtests?" + seriesQuery(r, r.period); } }, "Backtest no período")),
-      h("p", { class: "hint muted" }, "Sem datas, a tabela inteira. O intervalo vale no relógio da base, dias completos. Parquet e DuckDB usam os pacotes opcionais já instalados.")));
+        h("button", { onclick: () => { saveList(); location.hash = "#/backtests?" + seriesQuery(r, dates.body()); } }, "Backtest no período"),
+        r.timeframe_name && h("button", { onclick: () => sendToResample(r, dates.body()) }, "Usar como origem da montagem"),
+        h("button", { onclick: () => sendToMulti(r, dates.body()) }, "Iniciar exportação múltipla com esta série")),
+      h("p", { class: "hint muted" }, "Base completa inclui a primeira e a última barra. O período personalizado inclui o dia final no relógio da base. Parquet e DuckDB usam os pacotes opcionais já instalados.")));
   }
   function renderResample() {
     const symbols = [...new Set(items.map((r) => r.symbol))].sort();
@@ -700,18 +738,38 @@ export function render(main) {
     };
     chosen.addEventListener("change", sync);
     base.addEventListener("change", sync);
-    if (params().get("abrir") === "reamostrar") {
-      chosen.value = params().get("symbol");
-      base.value = params().get("fonte");
-      for (const input of targets.querySelectorAll("input")) input.checked = input.value === params().get("tf");
+    const previous = resampleState?.();
+    if (previous) {
+      base.value = previous.source;
+      for (const option of chosen.options) option.selected = previous.symbols.has(option.value);
+      for (const input of targets.querySelectorAll("input")) input.checked = previous.targets.has(input.value);
+      dates.restore(previous.period);
+    } else if (requestedAction === "reamostrar") {
+      chosen.value = incoming.get("symbol");
+      base.value = incoming.get("fonte");
+      for (const input of targets.querySelectorAll("input")) input.checked = input.value === incoming.get("tf");
+      dates.restore(queryPeriod(incoming));
       requestAnimationFrame(() => reveal(chosen, "start"));
     }
     sync();
-    const out = h("div");
+    resampleState = () => ({
+      source: base.value, period: dates.body(), symbols: new Set([...chosen.selectedOptions].map(o => o.value)),
+      targets: new Set([...targets.querySelectorAll("input:checked")].map(input => input.value))
+    });
+    sendToResample = (row, period) => {
+      if (mounting) { revealReview(resampleResult); return; }
+      base.value = row.timeframe_name;
+      chosen.value = row.symbol;
+      for (const input of targets.querySelectorAll("input")) input.checked = false;
+      dates.restore(period);
+      sync();
+      revealReview(chosen);
+    };
+    const out = resampleResult;
     async function run(button) {
       const period = dates.body();
       const body = { symbols: [...chosen.selectedOptions].map((o) => o.value), base: base.value, complete_only: true, targets: [...targets.querySelectorAll("input:checked")].map((i) => i.value), start: period.date_from, end: period.date_to };
-      button.disabled = true; clear(out, h("p", { class: "hint muted" }, "Montando…"));
+      mounting = button.disabled = true; clear(out, h("p", { class: "hint muted" }, "Montando…"));
       try {
         const r = await api("/api/data/resample", { method: "POST", body });
         clear(out, table([{ label: "Ativo", value: (x) => x.symbol }, { label: "TF", value: (x) => x.timeframe }, { label: "Barras", num: true, value: (x) => fmt.int(x.bars) },
@@ -719,7 +777,7 @@ export function render(main) {
           r.failed.length ? h("ul", { class: "notice" }, r.failed.map((f) => h("li", {}, `${f.symbol}: ${f.error}`))) : null);
         load(true, false);          // relê o inventário sem apagar este resultado
       } catch (error) { clear(out, errorBox(error)); }
-      finally { button.disabled = false; }
+      finally { mounting = button.disabled = false; }
     }
     const go = h("button", { class: "primary", onclick: () => run(go) }, "Montar");
     clear(resampleBox, h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "Ativos", chosen), h("label", { class: "chip" }, "Origem", base), dates.controls, h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), go), dates.hint, h("p", { class: "hint" }, "Somente blocos completos. Séries de outra origem são preservadas."), targets, out);
@@ -740,6 +798,20 @@ export function render(main) {
       const selected = dates.body();
       if (selected.date_from) q.set("start", selected.date_from); if (selected.date_to) q.set("end", selected.date_to);
       link.href = tables.selectedOptions.length ? `/api/data/export-many?${q}` : "#"; link.setAttribute("aria-disabled", String(!tables.selectedOptions.length));
+    };
+    const previous = multiState?.();
+    if (previous) {
+      for (const option of tables.options) option.selected = previous.tables.has(option.value);
+      dates.restore(previous.period);
+      format.value = previous.format;
+    }
+    multiState = () => ({ period: dates.body(), format: format.value,
+      tables: new Set([...tables.selectedOptions].map(o => o.value)) });
+    sendToMulti = (row, period) => {
+      tables.value = row.table;
+      dates.restore(period);
+      update();
+      revealReview(tables);
     };
     [tables, format, start, end].forEach((el) => el.addEventListener("change", update)); update();
     clear(multiBox, h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Tabelas", tables), h("label", { class: "chip" }, "Formato", format), h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), link),
@@ -776,6 +848,18 @@ export function render(main) {
       if (!viewOpen || mine !== inventoryRevision) return;
       base = data;
       items = data.rows.map((r) => ({ ...r, table: r.key }));
+      if (returning || exportRequested) {
+        const row = items.find(r => r.symbol === incoming.get("symbol") && r.timeframe_name === incoming.get("tf"));
+        if (row) {
+          const selection = queryPeriod(incoming);
+          if (selection.date_from || selection.date_to) chosenPeriods.set(row.key, { period_mode: "custom", ...selection });
+          else chosenPeriods.delete(row.key);
+          if (exportRequested) exporting = row.key;
+        } else if (incoming.has("symbol")) {
+          clear(detail, h("p", { class:"notice" }, "A fonte solicitada não está disponível. Atualize o inventário antes de continuar."));
+        }
+        returning = false;
+      }
       clear(seriesNames, [...new Set(items.map((r) => r.symbol))].map((name) => h("option", { value: name })));
       syncSeriesActions();
       for (const key of [...checked]) if (!items.some((r) => r.key === key)) checked.delete(key);
@@ -789,10 +873,20 @@ export function render(main) {
         if (row) { filter.value = row.symbol; showQuality(row, true); }
         else clear(resetNote, "Série ausente na base atual. Confira o símbolo e o período.");
       }
-      draw(); if (tools) renderResample(); renderMulti();
-      if (tools && params().get("abrir") === "coleta") {
-        const name = params().get("symbol"), tf = params().get("tf");
-        if (name && tf) prepareExtraction({ symbol: name, timeframe_name: tf });
+      draw();
+      if (!mounting && (tools || fresh || !resampleState)) renderResample();
+      renderMulti();
+      if (exporting) {
+        const row = items.find(r => r.key === exporting);
+        if (row) showExport(row);
+        else {
+          exporting = null;
+          clear(detail, h("p", { class:"notice" }, "A série saiu do inventário. Escolha uma fonte disponível."));
+        }
+      }
+      if (exportRequested) {
+        exportRequested = false;
+        revealReview(detail);
       }
       if (Number.isFinite(restoreOffset)) {
         const offset = restoreOffset; restoreOffset = null;
