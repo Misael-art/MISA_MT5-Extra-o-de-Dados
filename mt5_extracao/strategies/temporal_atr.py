@@ -60,9 +60,14 @@ def decide(policy, age_ms, net, values, index, *, direction, opened_index):
     # O helper anterior chama policy.decision sem ATR, preservando prioridades.
     prior, metadata = channel_decide(policy, age_ms, net, values, index, direction=direction, opened_index=opened_index)
     cache = values["atr_positions"]
-    if opened_index not in cache:
-        start = opened_index - ATR_SEED_BARS
-        data = values["atr_data"].iloc[max(0, start):]
+    # Há uma única posição aberta. Não reter a cauda inteira do histórico por
+    # entrada. A série causal só cresce quando o próximo fechamento a exige.
+    start = opened_index - ATR_SEED_BARS
+    if opened_index not in cache or index >= max(0, start) + len(cache[opened_index][1]):
+        cache.clear()
+        bars = max(1, int(index - opened_index + 1))
+        end = opened_index + max(16, 1 << (bars-1).bit_length())
+        data = values["atr_data"].iloc[max(0, start):end]
         valid = np.isfinite(data[["high", "low", "close"]]).all(axis=1) & data.high.ge(data.low) & data.close.between(data.low, data.high)
         series = indicators.atr(data, ATR_PERIOD)
         cache[opened_index] = (start, series, valid.cummin())

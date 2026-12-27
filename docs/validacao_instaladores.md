@@ -5,6 +5,8 @@
 - [ ] Repetir o [roteiro de integridade](INTEGRIDADE_BACKTESTS_PLUS.md) no Windows físico pelo atalho do Plus. Conferir datas, zoom, fontes, catálogo, troca de conta durante leitura, retomada, reabertura e série reamostrada. Não operar conta real.
 - [ ] Com instância de QA exclusiva, comparar valor do tick, ponto, lote, margem, ganho e perda por lado no ambiente documentado. Conferir fusos e horários de verão. Registrar divergências e preservar a restrição de promoção até conciliar.
 
+- [ ] **Métodos** · Em Dados e Backtests, usar a mesma série de QA. Comparar a referência e uma variante em pontos. Conferir custo, ficha por sentido, incompatibilidades, livro de preenchimentos e vetos. Verificar a seleção transferida de Campanhas. Para Super ATR, verificar a origem M1 nos três modos. Repetir o fechamento de dia com e sem cotação no instante previsto.
+
 ### MT5 Plus · experiência do cliente no Windows físico
 
 - [ ] Repetir a seleção da prévia e os percursos da [auditoria de experiência](PLANO_DE_TRABALHO.md#mt5-plus-ux) com navegador em português, zoom e escala do sistema. Conferir teclado, foco e leitor de tela. Usar perfil e configuração de ensaio. Separar os resultados de CI das provas físicas.

@@ -35,6 +35,7 @@ EXIT_REASONS = {
     "time_absolute":"prazo absoluto", "time_progress":"prazo sem lucro mínimo",
     "time_gain":"prazo de ganho", "time_loss":"prazo de perda", "time_tie":"prazo de empate", "time_er":"eficiência baixa após idade mínima", "time_donchian":"retorno ao canal sem renovação", "time_atr":"horizonte ATR limitado",
     "signal": "sinal de saída", "time": "tempo máximo", "eod": "fim do dia", "end": "fim dos dados",
+    "eod_gap": "fim do dia sem cotação · abertura seguinte",
 }
 
 
@@ -152,6 +153,7 @@ class BacktestResult:
     account_cashflows: pd.Series = field(default_factory=lambda: pd.Series(dtype=float))
     valuation: dict = field(default_factory=dict)
     trajectory: dict = field(default_factory=dict)
+    signal_signature: str = ""
 
     def trades_frame(self) -> pd.DataFrame:
         rows = [asdict(t) for t in self.trades]
@@ -188,7 +190,7 @@ def compute_metrics(trades: List[Trade], initial_equity: float) -> Dict[str, flo
     }
 
 
-def execution_spreads(data: pd.DataFrame, spec: "SymbolSpec", cfg: "BacktestConfig"):
+def execution_spreads(data: pd.DataFrame, spec: "SymbolSpec", cfg: "BacktestConfig", *, bar_minutes=None):
     """
     Spread (em preço) de cada barra dentro dela, na abertura e no fechamento, como o backtest usa nas execuções.
     Separado de run_backtest para a re-simulação do Laboratório (T16.6) usar exatamente as mesmas regras.
@@ -204,7 +206,8 @@ def execution_spreads(data: pd.DataFrame, spec: "SymbolSpec", cfg: "BacktestConf
     spr_open = spr_close = spr
     if cfg.real_spread and spec.spread_by_hour and n:
         profile = np.array([np.nan if v is None else float(v) for v in spec.spread_by_hour]) * spec.point
-        step = times.diff().median() if n > 1 else pd.Timedelta(hours=1)
+        step = (pd.Timedelta(minutes=bar_minutes) if bar_minutes else
+                times.diff().median() if n > 1 else pd.Timedelta(hours=1))
         hours = max(1, int(round(step / pd.Timedelta(hours=1)))) if step >= pd.Timedelta(hours=1) else 1
         open_hour = times.dt.hour.to_numpy()
         close_hour = (times + step - pd.Timedelta(minutes=1)).dt.hour.to_numpy()
@@ -266,11 +269,24 @@ def _signal_stop_price(raw, direction, offset, tick):
     return _signal_price(raw - direction * offset, tick)
 
 
+def _signal_signature(sig):
+    """Sinais e níveis antes do fill. Mesmo contrato em todos os ambientes de pesquisa."""
+    import hashlib
+    h = hashlib.sha256()
+    for name in ("entry_long", "entry_short", "exit_long", "exit_short",
+                 "stop_long", "stop_short", "target_long", "target_short", "atr"):
+        values = sig[name].to_numpy(dtype="<f8", copy=True)
+        values[np.isnan(values)] = np.nan
+        h.update(name.encode())
+        h.update(values.tobytes())
+    return h.hexdigest()
+
+
 def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec] = None,
                  config: Optional[BacktestConfig] = None, start_index: int = 0,
                  signals: Optional[pd.DataFrame] = None, cashflows=None, check=None,
                  observation_timeframe=None, exit_rules_override: Optional[ExitRules] = None,
-                 entry_policy=None, entry_time_basis=None, cooldown=None) -> BacktestResult:
+                 entry_policy=None, entry_time_basis=None, cooldown=None, decision_timeframe=None) -> BacktestResult:
     """
     start_index: só abre operações a partir desta barra (as anteriores servem de aquecimento
     dos indicadores; usado no walk-forward).
@@ -293,6 +309,11 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     min_stop = (spec.execution_profile.get("stops_level") or 0) * spec.point
     min_change = max(min_stop, (spec.execution_profile.get("freeze_level") or 0) * spec.point)
     data = df.reset_index(drop=True)
+    from mt5_extracao import timeframes
+    clock = timeframes.parse(decision_timeframe or observation_timeframe or "")
+    bar_minutes = clock.minutes if clock is not None else None
+    if bar_minutes:
+        data.attrs["bar_minutes"] = bar_minutes
     if exit_rules_override is not None and not isinstance(exit_rules_override, ExitRules):
         raise ValueError("Política de saída inválida; use as regras tipadas do motor existente.")
     if signals is None and exit_rules_override is not None and (exit_rules_override.stop_points is not None
@@ -314,6 +335,15 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
             raise ValueError(f"Lote fixo {fixed_volume:g} incompatível com {minimum:g}–{maximum:g} (passo {step:g}).")
     fixed_target = _fixed_point_distance(getattr(rules, "target_points", None), spec, label="Alvo")
     fixed_stop = _fixed_point_distance(getattr(rules, "stop_points", None), spec, label="Stop")
+    stepped, trailing_changes = None, []
+    if rules.stepped_trailing is not None:
+        trailing = rules.stepped_trailing
+        stepped = tuple(round(_fixed_point_distance(value, spec, label=label) / spec.tick)
+                        for label, value in (("Gatilho do trailing", trailing.trigger_points),
+                                             ("Distância do trailing", trailing.distance_points),
+                                             ("Passo do trailing", trailing.step_points)))
+        if min(stepped) < 1:
+            raise ValueError("Gatilho, distância e passo do trailing devem atingir ao menos um tick.")
     signal_stop_levels = rules.move_guard_from_signal_stop or rules.signal_stop_offset_points > 0
     stop_offset = _signal_point_distance(rules.signal_stop_offset_points, spec) if signal_stop_levels else 0.0
     # Overrides explícitos T19.18 continuam ancorados no fill e substituem o padrão S10.
@@ -362,13 +392,25 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         from mt5_extracao.trade_analytics.trajectories.clocks import bar_end_in_source
     flows = cashflow_values(cashflows, times)
     cash_total = 0.0
-    spr, spr_open, spr_close = execution_spreads(data, spec, cfg)
+    spr, spr_open, spr_close = execution_spreads(data, spec, cfg, bar_minutes=bar_minutes)
     if any(not np.isfinite(x).all() or (x < 0).any() for x in (spr, spr_open, spr_close)):
         raise ValueError("Spread inválido. Revise pontos, barras e calibração antes de testar.")
     slip = cfg.slippage_points * spec.point
     ppu = spec.money_per_price_unit
     days = times.dt.normalize().to_numpy()
-    last_of_day = np.append(days[1:] != days[:-1], True)
+    # Na pesquisa, o fim nominal vem do relógio declarado. Uma lacuna futura
+    # não pode antecipar a saída no último preço conhecido.
+    last_of_day = np.zeros(n, dtype=bool)
+    if rules.eod_exit:
+        if bar_minutes:
+            last_of_day = (times + pd.Timedelta(minutes=bar_minutes)).dt.normalize().to_numpy() != days
+        elif getattr(strategy, "key", None) == "orb":
+            elapsed = times.diff().where(times.dt.normalize() == times.shift().dt.normalize())
+            last_of_day = (times + elapsed.cummin().fillna(pd.Timedelta(0))).dt.normalize().to_numpy() != days
+        else:
+            # Compatibilidade dos ensaios avulsos legados sem grade declarada.
+            last_of_day = np.append(days[1:] != days[:-1], True)
+    delayed_days = 0
 
     entry_long, entry_short = sig["entry_long"].to_numpy(), sig["entry_short"].to_numpy()
     exit_long, exit_short = sig["exit_long"].to_numpy(), sig["exit_short"].to_numpy()
@@ -390,7 +432,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
 
     def veto(kind, index, direction, **context):
         refusals[kind] = refusals.get(kind, 0) + 1
-        if len(refusal_trace) < 64:
+        if journal is not None or len(refusal_trace) < 64:
             refusal_trace.append(dict(reason=kind, direction=direction, at=times.iloc[index].isoformat(),
                                       **{key: float(v) for key, v in context.items()
                                          if v is not None and math.isfinite(v)}))
@@ -446,6 +488,20 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
             observer.advance(i)
         if check is not None and i % 256 == 0:
             check()
+        if rules.eod_exit and i and days[i] != days[i - 1]:
+            if pending_entry:
+                signals_seen += 1
+                veto("expired_day", i, pending_entry)
+                pending_entry = 0
+            if pos is not None:
+                d = pos["dir"]
+                op = o[i] + (spr_open[i] if d < 0 else 0)
+                crossed = pos["stop"] is not None and (op-pos["stop"])*d <= 0
+                reached = pos["target"] is not None and (op-pos["target"])*d >= 0
+                reason = pos["stop_kind"] if crossed else "target" if reached else "eod_gap"
+                delayed_days += 1
+                close_all(i, op if reached and not crossed else fill_exit(d, o[i], spr_open[i]), reason, "open")
+            pending_exit = False
         # Nova decisão do fechamento anterior só atua na próxima abertura.
         # SL/TP já atravessados no gap precedem a ordem temporal; high/low futuros não entram.
         if pos is not None and pos.get("pending_temporal"):
@@ -590,7 +646,10 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                     level = pos["entry"] + d * rules.partial_r * pos["risk_px"]
                     if spec.execution_profile:
                         level = _signal_price(level, spec.tick)
-                    if (hi >= level) if d > 0 else (lo <= level):
+                    # Uma parcial posterior ao TP (inclusive após a normalização)
+                    # é inalcançável, ainda que a máxima da barra cruze os dois.
+                    before_target = pos["target"] is None or (pos["target"] - level) * d > 0
+                    if before_target and (level - pos["entry"]) * d > 0 and (hi >= level if d > 0 else lo <= level):
                         step = spec.volume_step or spec.volume_min
                         part = math.floor(pos["volume"] * rules.partial_fraction / step + 1e-9) * step
                         if part >= spec.volume_min and pos["remaining"] - part >= spec.volume_min - 1e-12:
@@ -616,6 +675,19 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                 mark = c[i] + (spr_close[i] if d < 0 else 0)
                 if (new-pos["stop"])*d > 0 and level_ok((mark-new)*d, min_change):
                     pos["stop"], pos["stop_kind"] = new, "trailing"
+            if stepped is not None:
+                mark = c[i] + (spr_close[i] if d < 0 else 0)
+                favorable = (mark - pos["entry"]) * d / spec.tick
+                trigger, distance, step = stepped
+                if math.isfinite(favorable) and favorable + 1e-9 >= trigger:
+                    advance = (math.floor(favorable + 1e-9) - trigger) // step * step
+                    new = _signal_price(pos["entry"] + d * (trigger + advance - distance) * spec.tick, spec.tick)
+                    old = pos["stop"]
+                    if (new - old) * d > 0 and level_ok((mark - new) * d, min_change):
+                        pos["stop"], pos["stop_kind"] = new, "trailing"
+                        if journal is not None:
+                            trailing_changes.append({"cycle_seq": len(trades), "available_at": journal.ends[i].isoformat(),
+                                                     "previous_stop": float(old), "stop": new})
             if rules.move_guard_from_signal_stop:
                 raw = stop_long[i] if d > 0 else stop_short[i]
                 guard = _signal_stop_price(raw, d, stop_offset, spec.tick)
@@ -680,6 +752,10 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     eq_vals = [cfg.initial_equity] + list(cfg.initial_equity + np.cumsum([t.pnl for t in trades])) if n else []
     performance = unitized_equity(floating, flows, cfg.initial_equity)
     trajectory=journal.payload(valuation_metadata(spec,cfg)) if journal is not None else {}
+    if journal is not None:
+        trajectory["entry_vetoes"] = refusal_trace
+    if journal is not None and stepped is not None:
+        trajectory.update(stepped_trailing=asdict(rules.stepped_trailing), trailing_changes=trailing_changes)
     if entry_policy is not None:
         trajectory.update(session_events=session_trace, session_entry_policy=entry_policy.to_dict(),
                           session_time_basis="broker_source_clock; fixed anchored day; no inferred UTC/DST")
@@ -690,8 +766,12 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     return BacktestResult(strategy=strategy.describe(), trades=trades,
                           equity=pd.Series(eq_vals, index=pd.DatetimeIndex(eq_times), dtype=float),
                           metrics={**compute_metrics(trades, cfg.initial_equity),
+                                   "entry_signals": int(np.count_nonzero(entry_long) + np.count_nonzero(entry_short)),
+                                   "entry_signals_long": int(np.count_nonzero(entry_long)),
+                                   "entry_signals_short": int(np.count_nonzero(entry_short)),
+                                   "delayed_day_exits": delayed_days,
                                    "entry_attempts": signals_seen, "entry_vetoes": refusals,
-                                   "entry_veto_examples": refusal_trace, "skipped_gap": skipped_gap,
+                                   "entry_veto_examples": refusal_trace[:64], "skipped_gap": skipped_gap,
                                    "skipped_min_lot": skipped_min_lot,
                                    "peak_margin": margin_peak if spec.execution_profile.get("reference") else None,
                                    "risk_includes_exit_costs": bool(spec.execution_profile and not signal_only),
@@ -705,4 +785,4 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                           performance_equity=pd.Series(performance, index=pd.DatetimeIndex(times), dtype=float),
                           account_cashflows=pd.Series(flows, index=pd.DatetimeIndex(times), dtype=float),
                           valuation=valuation_metadata(spec, cfg),
-                          trajectory=trajectory)
+                          trajectory=trajectory, signal_signature=_signal_signature(sig) if journal else "")

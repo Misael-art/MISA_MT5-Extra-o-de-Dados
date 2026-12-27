@@ -1,6 +1,72 @@
 import { h, table, fmt, clear } from "./core.js";
 import { coverageText, qualityText } from "./series.js";
 
+// O servidor resolve compatibilidade, composição, unidades e orçamento. O cliente só colhe a intenção.
+export function operationalPicker(catalog, changed) {
+  if (!catalog) return { panel: null, body: () => ({}), select: () => {} };
+  const choices = catalog.methods.map(item => ({
+    ...item, input: h("input", { type: "checkbox", onchange: refresh, "aria-label": item.name })
+  }));
+  const fields = Object.entries(catalog.fields).map(([key, f]) => {
+    const input = h("input", { type: "number", value: f.value, min: f.min, max: f.max, step: f.step,
+      "aria-label": f.label, oninput: () => changed() });
+    return { key, input, el: h("label", { class: "method-field" }, f.label, input) };
+  });
+  const count = h("span", { role: "status", class: "hint" });
+  const settings = h("details", {}, h("summary", {}, "Parâmetros operacionais"),
+    h("div", { class: "methods-list" }, fields.map(f => f.el)),
+    h("p", { class: "hint" }, "Prazos corridos em múltiplos do período nominal. Para o ATR, a base é a metade do teto, respeitada a idade mínima. Dias úteis somam 31. A sessão das 9h às 17h usa 540 e 1020 minutos."));
+  const options = h("details", {}, h("summary", {}, "Escolher métodos individualmente"),
+    h("div", { class: "methods-list" }, choices.map(x => h("label", { class: "check" }, x.input, x.name))),
+    h("p", { class: "hint" }, catalog.scope));
+  const panel = h("section", { class: "method-picker", "aria-label": "Métodos operacionais" },
+    h("h3", {}, "Métodos operacionais"),
+    h("p", { class: "hint" }, "A regra original é a referência. Cada alternativa muda um componente por vez nas mesmas barras. As compatibilidades e o total aparecem na revisão."),
+    h("div", { class: "toolbar wrap" },
+      h("button", { onclick: () => select(true) }, "Testar todos os métodos compatíveis"),
+      h("button", { onclick: () => select(false) }, "Somente a referência"), count),
+    options, settings);
+  function refresh(notify = true) {
+    const active = choices.filter(c => c.input.checked);
+    const keys = new Set(active.flatMap(c => c.fields));
+    for (const field of fields) field.el.hidden = !keys.has(field.key);
+    settings.hidden = keys.size === 0;
+    count.textContent = active.length ? "Referência + " + active.length + " métodos a verificar" : "Apenas a referência de cada robô";
+    if (notify) changed();
+  }
+  function select(on) {
+    choices.forEach(c => { c.input.checked = on; });
+    options.open = on;
+    refresh();
+  }
+  function body() {
+    const used = fields.filter(f => !f.el.hidden);
+    const invalid = used.find(f => !f.input.value || !f.input.validity.valid);
+    if (invalid) {
+      settings.open = true;
+      invalid.input.focus();
+      throw new Error("Confira o campo " + catalog.fields[invalid.key].label + ".");
+    }
+    return { methods: choices.filter(c => c.input.checked).map(c => c.id),
+      method_values: Object.fromEntries(used.map(f => [f.key, f.input.valueAsNumber])) };
+  }
+  refresh(false);
+  return { panel, body, select };
+}
+
+function incompatibilities(data) {
+  const grouped = new Map();
+  for (const item of data.method_exclusions || []) {
+    const name = data.matrix[item.index].name;
+    const key = [name, item.label, item.reason].join(" · ");
+    grouped.set(key, (grouped.get(key) || 0) + 1);
+  }
+  if (!grouped.size) return null;
+  return h("details", { class: "method-skip" },
+    h("summary", {}, "Ver " + data.method_exclusions.length + " alternativas incompatíveis ou repetidas"),
+    h("ul", {}, [...grouped].map(([text, number]) => h("li", {}, text, number > 1 ? " (" + number + ")" : ""))));
+}
+
 function sourceAction(row) {
   if (!row.missing) return null;
   const query = new URLSearchParams({ symbol: row.symbol, tf: row.source, abrir: "coleta" });
@@ -25,7 +91,7 @@ export function statusDetail(r) {
 export function methodDetail(r) {
   const m = r.method;
   const costs = r.costs;
-  return h("details", {}, h("summary", {}, r.variant || "Regras da estratégia"),
+  return h("details", { class: "method-description" }, h("summary", {}, r.variant || "Regras da estratégia"),
     m && Object.entries(m).map(([name, text]) => h("p", {}, h("strong", {}, name + " · "), text)),
     r.volume && h("p", {}, "Volume VWAP · " + r.volume + (r.first_real ? " · real desde " + r.first_real : "")),
     h("p", {}, "Parâmetros · " + Object.entries(r.params).map(([k, v]) => k + "=" + v).join(" · ")),
@@ -33,6 +99,28 @@ export function methodDetail(r) {
       " · comissão por lado " + fmt.num(costs.commission_per_lot) + " · slippage " + costs.slippage_points + " pts"),
     r.financial && h("p", {}, [r.financial.server || "Servidor não comprovado", r.financial.observed_at,
       r.financial.historical ? "Vigência histórica documentada" : "Vigência histórica desconhecida"].filter(Boolean).join(" · ")));
+}
+
+function methodButton(row) {
+  const label = row.variant || "Regras da estratégia";
+  function open() {
+    const body = methodDetail(row);
+    const close = h("button", { onclick: () => dialog.close() }, "Fechar ficha");
+    const dialog = h("dialog", { class: "method-sheet", "aria-label": "Ficha operacional" },
+      h("div", { class: "toolbar" }, h("h2", {}, row.name + " · " + row.symbol + " " + row.target),
+        h("span", { class: "spacer" }), close),
+      h("p", { class: "hint" }, label + " · fonte " + row.source + " · relógio da série"),
+      h("div", { class: "sheet-fields" }, [...body.children].slice(1)));
+    document.body.append(dialog);
+    const onChange = () => dialog.close();
+    window.addEventListener("hashchange", onChange);
+    dialog.addEventListener("close", () => {
+      window.removeEventListener("hashchange", onChange);
+      dialog.remove();
+    }, { once: true });
+    dialog.showModal();
+  }
+  return h("button", { class: "method-open", onclick: open, title: "Ler regra de compra, venda, proteção e custo" }, label);
 }
 
 export function batchReview(data, confirm, back) {
@@ -55,7 +143,7 @@ export function batchReview(data, confirm, back) {
     clear(body, table([
       { label: "Robô", value: r => r.name },
       { label: "Série / fonte", value: r => r.symbol + " " + r.target + " · " + r.source },
-      { label: "Método e risco", wrap: true, value: methodDetail },
+      { label: "Método e risco", wrap: true, value: methodButton },
       { label: "Barras e período no servidor", value: r => r.window.rows ?
         h("div", {}, fmt.int(r.window.rows) + " barras", h("div", {}, coverageText(r.window))) : "Sem barras" },
       { label: "Qualidade", value: r => r.window.rows ? qualityText({ quality: quality[matrix[r.index].coverage?.key] }) : "Indisponível" },
@@ -68,6 +156,11 @@ export function batchReview(data, confirm, back) {
     h("p", { role: "status" }, h("strong", {}, data.eligible + " de " + data.requested + " na fila"),
       " · " + data.excluded + " fora da fila · uso exploratório em " + data.exploratory + " · " +
       fmt.int(data.planned_bars) + " barras previstas · " + (data.request.resume ? "reuso se idêntico" : "recalcular")),
+    data.request.methods?.length > 0 && h("p", { class: "hint" }, "Combinações de origem " + data.base_count +
+      " · Referências e variações distintas " + data.requested + " · Fontes " + data.sources + " · Confira o orçamento abaixo."),
+    incompatibilities(data),
+    limit.max_jobs > 0 && data.eligible > limit.max_jobs && h("p", { class: "warn" },
+      "O teto de " + limit.max_jobs + " trabalhos pode interromper a fila. Divida o lote ou retome o checkpoint."),
     data.trade_from && h("p", {}, "Período comum · aquecimento de " + data.begin + " até " + data.trade_from +
       " · fechamento limite " + data.finish + " no servidor."),
     h("p", { class: "hint" }, "Um teste por vez · reserva de disco " + limit.min_free_mb + " MB" +

@@ -2,13 +2,13 @@ import { params, reveal } from "../destination.js";
 import { coverageText, qualityText, revealReview } from "../series.js";
 import { contractControls, entryAudit } from "../contracts.js";
 import { periods } from "../periods.js";
-import { batchReview, methodDetail, statusDetail } from "../batch_review.js";
+import { batchReview, methodDetail, operationalPicker, statusDetail } from "../batch_review.js";
 import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
 // backtest" do Tk, ação Backtest do painel e mt5x robots backtest em lote) e as estratégias (mt5x strategies).
 // Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração. Nada aqui envia ordem.
 import { equityChart } from "../result_charts.js";
-import { api, card, clear, errorBox, fmt, h, soonCard, table, viewHeader } from "../core.js";
+import { api, card, clear, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
 
 const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace(".", ","));
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
@@ -26,8 +26,10 @@ const chips = (m) => h("div", { class: "toolbar" },
     ["Expectativa (R)", num(m.expectancy_r)], ["Resultado", `${num(m.net_profit)} (${pct(m.return_pct)})`], ["Queda máxima", pct(m.max_drawdown_pct)]]
     .map(([k, v]) => h("span", { class: "chip" }, `${k} ${v}`)));
 
+import { bookButton } from "../run_book.js";
+
 export function render(main) {
-  let alive = true;
+  let alive = true, compare = null;
   let timer = null;
   const strategyBox = h("div");
   const archive = h("div");
@@ -130,7 +132,14 @@ export function render(main) {
         h("label", { class: "chip" }, "TF", tf), dates.controls, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to)),
       dates.hint, contractControls(() => [symbol.value], queueReview),
       h("p", { class: "hint" }, "Parâmetros (os valores padrão da estratégia; mude só o que quiser testar):"), paramsBox,
-      premises,h("div",{class:"toolbar"},go),status,result);
+      premises, h("div", { class: "toolbar wrap" }, go,
+        h("button", { onclick: () => {
+          if (!verified || verified.key !== JSON.stringify(requestBody())) {
+            toast("Aguarde uma revisão válida dos parâmetros.", "warn");
+            return;
+          }
+          compare(requestBody(), verified.values);
+        } }, "Comparar métodos no lote")), status, result);
     queueReview();
     function requestBody(){
       return {strategy:strategy.value,symbol:symbol.value,timeframe:tf.value,params:Object.fromEntries(Object.entries(inputs).map(([k,el])=>[k,el.value.trim().replace(",",".")])),...dates.body()};
@@ -159,11 +168,11 @@ export function render(main) {
               h("dt",{},"Aquecimento"),h("dd",{},`${w.method_reference} barras de referência do método`+(w.indicator_minimum!=null?` · indicadores exigem até ${w.indicator_minimum}`:"")),
               h("dt",{},"Método e motor"),h("dd",{},`${q.strategy} · ${q.motor} · referência ${q.reference_timeframes.join(", ")}`),
               h("dt",{},"Parâmetros alterados"),h("dd",{},modified),
-              h("dt",{},"Capital e risco"),h("dd",{},`${fmt.num(m.initial_equity)} · ${fmt.num(m.risk_per_trade*100)}% por operação · ${m.compound?"composto":"fixo"}`),
+              h("dt",{},"Capital e risco"),h("dd",{},q.decision?.rules?.signal_only_lots ? fmt.num(m.initial_equity) + " · " + q.decision.method.Lote : `${fmt.num(m.initial_equity)} · ${fmt.num(m.risk_per_trade*100)}% por operação · ${m.compound?"composto":"fixo"}`),
               h("dt",{},"Custos"),h("dd",{},`Spread ${q.spread_profile_present?"perfil atual disponível (vigência a conferir)":"perfil real não demonstrado; spread de barras/estimativa"} · comissão ${fmt.num(m.commission_per_lot)} por lote/lado · slippage ${fmt.num(m.slippage_points)} pontos · swap ${m.swap?"habilitado conforme contrato":"desativado"}`)),
             q.decision && methodDetail(q.decision), q.decision && statusDetail(q.decision),
             h("ul",{class:"hint"},q.limitations.map(t=>h("li",{},t))));
-          verified={key:JSON.stringify(body),coverage:{rows:c.rows,start:c.start,end:c.end,review_id:q.review_id}};
+          verified={key:JSON.stringify(body),values:q.params,coverage:{rows:c.rows,start:c.start,end:c.end,review_id:q.review_id}};
           go.disabled=running||!c.rows||!qual.structural_ok||!q.decision?.eligible;
         }catch(e){if(alive&&mine===reviewGeneration)clear(premises,errorBox(e));}
       },220);
@@ -190,7 +199,7 @@ export function render(main) {
   function showStrategy(result, r) {
     const exits = Object.entries(r.metrics.exit_reasons || {}).map(([k, n]) => `${k} ${n}`).join(", ");
     const equityView = equityChart(r.view.equity);
-    clear(result, h("p", { class: "notice" }, r.view.evidence?.state === "documented" ? "Contrato documentado · validação pendente" :
+    clear(result, h("p", { class: "notice" }, r.view.evidence?.state === "documented" && !r.view.exploratory ? "Contrato documentado · validação pendente" :
       "Exploratório · sem aprovação financeira"), chips(r.metrics), entryAudit(r.metrics), equityView?.element,
       exits ? h("p", { class: "hint" }, `Saídas: ${exits}`) : null,
       h("ul", { class: "hint muted" }, r.view.notes.map((n) => h("li", {}, n))),
@@ -199,6 +208,7 @@ export function render(main) {
       table([
         { label: "Entrada", value: (t) => fmt.dateTime(t.entry_time) }, { label: "Saída", value: (t) => fmt.dateTime(t.exit_time) },
         { label: "Lado", value: (t) => (t.direction > 0 ? "compra" : "venda") }, { label: "Volume", num: true, value: (t) => num(t.volume) },
+        { label: "Regra de entrada", wrap: true, value: t => r.view.method?.[t.direction > 0 ? "Compra" : "Venda"] || "—" },
         { label: "Entrada (preço)", num: true, value: (t) => num(t.entry_price) }, { label: "Saída (preço)", num: true, value: (t) => num(t.exit_price) },
         { label: "Resultado", num: true, value: (t) => num(t.pnl), cls: (t) => fmt.signClass(t.pnl) }, { label: "R", num: true, value: (t) => num(t.r_multiple) },
         { label: "Barras", num: true, value: (t) => fmt.int(t.bars) }, { label: "Motivo", value: (t) => t.exit_reason }],
@@ -223,7 +233,7 @@ export function render(main) {
           h("p", { class: "hint" }, JSON.stringify(data.params || {}))), result);
       if (response.run) {
         chart = equityChart(data.equity);
-        clear(result, chips(data.metrics), chart?.element, (data.notes || []).map(note => h("p", { class: "hint" }, note)));
+        clear(result, chips(data.metrics), bookButton(data), chart?.element, (data.notes || []).map(note => h("p", { class: "hint" }, note)));
         chart?.draw();
       } else chart = showStrategy(result, data);
       reveal(opened.firstChild, "start");
@@ -284,6 +294,13 @@ export function render(main) {
       [["auto","Automático · comprovar ambos"],["real","Real"],["ticks","Ticks"],["both","Testar real e ticks separadamente"]]
         .map(([value, name]) => h("option", { value }, name)));
     const dates = periods(from, to, "Período do lote", () => update(), { multiple: true });
+    const picker = operationalPicker(options.operational, () => update());
+    const custom = h("div", { class: "hint" });
+    let customParams = {};
+    function resetCustom() {
+      customParams = {};
+      clear(custom);
+    }
     const go = h("button", { class: "primary", onclick: review }, "Revisar lote");
     const reviewed = h("section", { class: "batch-review", "aria-label": "Revisão do lote", tabindex: "-1" });
     let receipt = 0, sending = false;
@@ -293,6 +310,7 @@ export function render(main) {
     const chosen = (boxes) => boxes.filter((b) => b.el.checked && !b.el.disabled);
     const update = (changed = true) => {
       const selected = chosen(robotBoxes).map(b => b.robot);
+      if (Object.keys(customParams).some(key => !selected.some(r => r.key === key))) resetCustom();
       const sources = new Set(selected.flatMap(r => chosen(tfBoxes).map(b => r.source_timeframe || b.value)));
       if (!selected.length) chosen(tfBoxes).forEach(b => sources.add(b.value));
       dates.sync(options.coverage.filter(r => chosen(symbolBoxes).some(b => b.value === r.symbol) && sources.has(r.timeframe)));
@@ -306,6 +324,24 @@ export function render(main) {
     for (const field of [resume, strict, vwap]) field.addEventListener("change", update);
     const setAll = (value) => { for (const b of robotBoxes) if (!b.el.disabled) b.el.checked = value; update(); };
     for (const b of [...robotBoxes, ...symbolBoxes, ...tfBoxes]) b.el.addEventListener("change", update);
+    compare = (request, params) => {
+      const key = "python:" + request.strategy;
+      robotBoxes.forEach(b => { b.el.checked = b.robot.key === key; });
+      symbolBoxes.forEach(b => { b.el.checked = b.value === request.symbol; });
+      tfBoxes.forEach(b => { b.el.checked = b.value === request.timeframe; });
+      dates.select.value = request.period_mode;
+      from.value = request.date_from || "";
+      to.value = request.date_to || "";
+      const { timeframe_maior, volume_source, ...values } = params;
+      vwap.value = ["auto", "ticks", "real"][volume_source] || "auto";
+      customParams = { [key]: values };
+      clear(custom, h("p", {}, "Parâmetros individuais de " + names[key] + " · " +
+        Object.entries(values).map(([k,v]) => k + "=" + v).join(" · ")),
+        h("button", { onclick: () => { resetCustom(); update(); } }, "Restaurar parâmetros padrão do lote"));
+      picker.select(true);
+      update();
+      reveal(batchBox, "start");
+    };
     const checks = (boxes, label) => h("div", { class: "toolbar" }, boxes.map((b) => h("label", { class: "chip" }, b.el, " ", label(b))));
     clear(batchBox,
       h("h3", {}, "Robôs locais · " + robotBoxes.length + " disponíveis em Python"),
@@ -319,11 +355,31 @@ export function render(main) {
       contractControls(() => chosen(symbolBoxes).map(b => b.value), () => update()),
       h("h3", {}, "Timeframes"), checks(tfBoxes, (b) => b.value),
       h("div", { class: "toolbar wrap" }, dates.controls, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to), dates.hint),
+      custom, picker.panel,
       h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "VWAP", vwap),
         h("label", { class: "chip" }, strict, " Exigir evidência financeira completa"),
         h("label", { class: "chip" }, resume, " Reusar execuções idênticas"), go, stop),
       note, reviewed, progress);
     let job = null;
+    const jump = params();
+    if (jump.get("destino") === "metodos") {
+      const picked = jump.getAll("asset");
+      const selected = options.robots.find(r => r.key === jump.get("robot"));
+      robotBoxes.forEach(b => { b.el.checked = b.robot.key === selected?.key; });
+      symbolBoxes.forEach(b => { b.el.checked = jump.get("all") === "1" || picked.includes(b.value); });
+      tfBoxes.forEach(b => { b.el.checked = jump.get("scope") === "Todos" ?
+        (selected?.timeframes || [...nativeTfs]).includes(b.value) : jump.get("scope") === b.value; });
+      if (jump.get("date_from") || jump.get("date_to")) {
+        dates.select.value = "custom";
+        from.value = jump.get("date_from") || "";
+        to.value = jump.get("date_to") || "";
+      }
+      picker.select(true);
+      const absent = picked.filter(symbol => !symbols.includes(symbol));
+      clear(custom, "Seleção de Campanhas. Confira o escopo deste novo lote. Nenhum plano salvo foi modificado.",
+        absent.length ? h("p", { class: "warn" }, "Ativos sem base disponíveis para extração em Dados · " + absent.join(", ")) : null);
+      reveal(batchBox, "start");
+    }
     update();
     api("/api/backtests/batches").then(({ latest }) => {
       if (!alive || job || sending || !latest) return;
@@ -342,7 +398,8 @@ export function render(main) {
         const data = await api("/api/backtests/review", { method: "POST", body: {
           robots: chosen(robotBoxes).map(b => b.robot.key), symbols: chosen(symbolBoxes).map(b => b.value),
           timeframes: chosen(tfBoxes).map(b => b.value), ...dates.body(),
-          vwap: vwap.value, strict: strict.checked, resume: resume.checked } });
+          vwap: vwap.value, strict: strict.checked, resume: resume.checked,
+          strategy_params: customParams, ...picker.body() } });
         if (!alive || ticket !== receipt) return;
         const { request, matrix, review_id } = data;
         const confirm = h("button", { class: "primary", disabled: !data.eligible,
@@ -412,6 +469,7 @@ export function render(main) {
           { label: "PF", num: true, value: (b) => (b.run ? num(b.run.metrics.profit_factor) : "—") },
           { label: "Resultado", num: true, value: (b) => (b.run ? pct(b.run.metrics.return_pct) : "—"), cls: (b) => (b.run ? fmt.signClass(b.run.metrics.return_pct) : "") },
           { label: "Queda máx.", num: true, value: (b) => (b.run ? pct(b.run.metrics.max_drawdown_pct) : "—") },
+          { label: "Livro", value: b => bookButton(b.run) },
           { label: "Situação", wrap: true, value: (b) => (b.run ? (b.skipped ? "Reutilizado" : b.exploratory ? "Exploratório" : "Calculado · validar") : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],
           r.batch, { maxHeight: "420px" })
           : h("ul", { class: "hint muted" }, job.lines.slice(-8).map((l) => h("li", {}, l))));

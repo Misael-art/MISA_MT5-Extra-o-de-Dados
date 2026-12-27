@@ -36,6 +36,7 @@ class Job:
     robot: object            # catalog.Robot
     symbol: str
     timeframe: str           # rótulo da base (ex.: "1 dia")
+    variant: Optional[str] = None
 
 
 def _psutil_sample() -> Tuple[float, float]:
@@ -123,8 +124,11 @@ def run_job(db, config, job: Job, *, control=None, entry=None) -> dict:
         from datetime import datetime
         dates = {key: datetime.fromisoformat(entry[key]) for key in ("start", "end")} if entry else {}
         return backtest.run_mql5(db, config, job.robot, job.symbol, job.timeframe, control=control, **dates)
+    options = ({"params": execution["params"]} if "params" in execution else {})
+    if (entry or {}).get("directive"):
+        options = backtest.directive_options(entry["directive"])
     return backtest.run_python(db, config, job.robot, job.symbol, job.timeframe, control=control,
-                               **({"params": execution["params"]} if "params" in execution else {}),
+                               **options,
                                data_manifest_id=entry.get("data_manifest_id") if entry else None)
 
 

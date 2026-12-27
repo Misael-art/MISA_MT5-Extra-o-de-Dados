@@ -30,10 +30,15 @@ def compatibility(composition, *, backend="python"):
         return [Problem("backend", "adaptador modular nativo genérico indisponível (T19.23); o perfil S09 requer S09NativeAdapter com fonte aprovada; "
                                    "use os fluxos legados ou o backtest Python. Declaração não autoriza execução.")]
     data = composition.to_dict()
+    supported = {slot: {mode} for slot, mode in BASE_MODES.items()}
+    supported["profit_exit"].update(("fixed_points", "fixed_r"))
+    supported["protection"].add("fixed_points")
+    supported["conditional_policy"].update(("temporal_v1", "temporal_er_v1", "temporal_donchian_v1", "temporal_atr_v1"))
+    if data["strategy"]["key"] == "orb":
+        supported["partial_exit_plan"].add("fixed_r")
+        supported["protection"].add("stepped_points_v1")
     problems = [Problem(slot, f"modo {data[slot]['mode']} sem adaptador Python; use {mode} ou aguarde a capacidade.")
-                for slot, mode in BASE_MODES.items()
-                if data[slot]["mode"] not in ({mode, "fixed_points", "fixed_r"} if slot == "profit_exit"
-                                             else {mode, "fixed_points"} if slot == "protection" else {mode,"temporal_v1","temporal_er_v1","temporal_donchian_v1","temporal_atr_v1"} if slot=="conditional_policy" else {mode})]
+                for slot, mode in BASE_MODES.items() if data[slot]["mode"] not in supported[slot]]
     if data["strategy"]["key"] == "pullback":
         problems.append(Problem("partial_exit_plan", "Pullback legado usa parcial ainda não qualificada (T19.57); "
                                                     "o novo adaptador não libera esse modo até corrigir confirmação/BE."))
@@ -68,6 +73,44 @@ class BaseAdapter:
         return replace(config if config is not None else BacktestConfig(),
                        risk_per_trade=sizing["risk_fraction"], compound=sizing["compound"])
 
+    def rules(self):
+        """Única resolução usada na ficha, na revisão prévia e no motor."""
+        value = self.composition.to_dict()
+        profit, protection = value["profit_exit"], value["protection"]
+        temporal, partial = value["conditional_policy"], value["partial_exit_plan"]
+        selection = {}
+        if temporal["mode"] != "disabled":
+            from ..strategies.temporal_er import from_selection
+            selection["temporal"] = from_selection(temporal)
+        if profit["mode"] != "strategy_default":
+            selection.update(target_r=None, target_points=None)
+            key = "target_points" if profit["mode"] == "fixed_points" else "target_r"
+            selection[key] = profit["params"][key]
+        if protection["mode"] == "fixed_points":
+            selection["stop_points"] = protection["params"]["stop_points"]
+        elif protection["mode"] == "stepped_points_v1":
+            from ..strategies.base import SteppedTrailing
+            p = protection["params"]
+            selection["stop_points"] = p["stop_points"] or None
+            selection["stepped_trailing"] = SteppedTrailing(p["trigger_points"], p["distance_points"], p["step_points"])
+        if partial["mode"] == "fixed_r":
+            p = partial["params"]
+            selection.update(partial_r=p["trigger_r"], partial_fraction=p["fraction"],
+                             breakeven_after_partial=p["breakeven_after_confirmation"])
+        return replace(self.strategy().exit_rules(), **selection)
+
+    def signals(self, bars):
+        strategy = self.strategy()
+        rules = self.rules()
+        from ..timeframes import parse
+        bars = bars.copy(deep=False)
+        bars.attrs["bar_minutes"] = parse(self.composition.to_dict()["context"]["timeframe"]).minutes
+        signals = (strategy.gerar_sinais(bars, exit_rules_override=rules) if rules.stop_points is not None
+                   else strategy.gerar_sinais(bars)).copy()
+        if self.composition.to_dict()["profit_exit"]["mode"] != "strategy_default" and rules.signal_reference_distance_points is None:
+            signals[["target_long", "target_short"]] = float("nan")
+        return signals
+
     def run(self, bars, spec, config=None, *, timeframe, time_basis=None,
             start_index=0, cashflows=None, check=None, observation_timeframe=None):
         from ..strategies.backtester import run_backtest
@@ -90,6 +133,8 @@ class BaseAdapter:
         from ..strategies.cooldown import from_filters as cooldown_from_filters
         cooldown = cooldown_from_filters(value["filters"])
         entry_options = dict(entry_policy=entry_policy,cooldown=cooldown,entry_time_basis=time_basis) if entry_policy is not None or cooldown is not None else {}
+        if strategy.key == "orb":
+            entry_options["decision_timeframe"] = timeframe
         if start_index:
             entry_options["start_index"] = start_index
         if cashflows is not None:
@@ -99,25 +144,13 @@ class BaseAdapter:
         if observation_timeframe is not None:
             entry_options["observation_timeframe"] = observation_timeframe
         if cooldown is not None:entry_options["observation_timeframe"]=timeframe
-        if profit["mode"] == protection["mode"] == "strategy_default" and temporal["mode"]=="disabled":
-            return run_backtest(bars, strategy, spec, self.backtest_config(config),
-                                **entry_options)
-        selection = {}
-        if temporal["mode"] in ("temporal_v1","temporal_er_v1","temporal_donchian_v1","temporal_atr_v1"):
-            from ..strategies.temporal_er import from_selection
-            selection["temporal"]=from_selection(temporal)
-        if profit["mode"] != "strategy_default":
-            selection.update(target_r=None, target_points=None)
-            key = "target_points" if profit["mode"] == "fixed_points" else "target_r"
-            selection[key] = profit["params"][key]
-        if protection["mode"] == "fixed_points":
-            selection["stop_points"] = protection["params"]["stop_points"]
-        rules = replace(strategy.exit_rules(), **selection)
-        signals = (strategy.gerar_sinais(bars, exit_rules_override=rules) if rules.stop_points is not None
-                   else strategy.gerar_sinais(bars)).copy()
-        if profit["mode"] != "strategy_default" and rules.signal_reference_distance_points is None:
-            signals[["target_long", "target_short"]] = float("nan")
-        if temporal["mode"] in ("temporal_v1","temporal_er_v1","temporal_donchian_v1","temporal_atr_v1"):entry_options["observation_timeframe"]=timeframe
+        if (profit["mode"] == protection["mode"] == value["partial_exit_plan"]["mode"] == "strategy_default"
+                and temporal["mode"] == "disabled"):
+            return run_backtest(bars, strategy, spec, self.backtest_config(config), **entry_options)
+        rules = self.rules()
+        signals = self.signals(bars)
+        if temporal["mode"] != "disabled":
+            entry_options["observation_timeframe"] = timeframe
         return run_backtest(bars, strategy, spec, self.backtest_config(config),
                             signals=signals, exit_rules_override=rules,
                             **entry_options)

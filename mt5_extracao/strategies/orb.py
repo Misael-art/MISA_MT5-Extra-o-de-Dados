@@ -19,11 +19,21 @@ class OpeningRangeBreakout(Strategy):
         p = self.params
         times = pd.to_datetime(df["time"])
         day = times.dt.normalize()
-        # Abertura da sessão = primeira barra de cada dia presente nos dados
-        session_open = times.groupby(day).transform("min")
-        in_range = times < session_open + pd.Timedelta(minutes=float(p["range_minutes"]))
-        rng_high = df["high"].where(in_range).groupby(day).transform("max")
-        rng_low = df["low"].where(in_range).groupby(day).transform("min")
+        if not times.is_monotonic_increasing or not times.is_unique or times.isna().any():
+            raise ValueError("A faixa do dia exige uma grade de horários única e crescente.")
+        # Primeiro preço observado, sem preencher o início do dia com a futura faixa completa.
+        session_open = times.groupby(day).cummin()
+        interval = pd.Timedelta(minutes=float(p["range_minutes"]))
+        in_range = times < session_open + interval
+        ready = ~in_range
+        if df.attrs.get("bar_minutes"):
+            step = pd.Timedelta(minutes=df.attrs["bar_minutes"])
+            if interval < step or interval % step:
+                raise ValueError("A grade das barras não resolve a faixa de abertura.")
+            count = in_range.astype(int).groupby(day).cumsum()
+            ready &= count.eq(interval // step)
+        rng_high = df["high"].where(in_range).groupby(day).cummax().groupby(day).ffill().where(ready)
+        rng_low = df["low"].where(in_range).groupby(day).cummin().groupby(day).ffill().where(ready)
         size = rng_high - rng_low
         after = ~in_range & (size > p["min_range_atr"] * out["atr"].fillna(0))
         above = after & (df["close"] > rng_high)

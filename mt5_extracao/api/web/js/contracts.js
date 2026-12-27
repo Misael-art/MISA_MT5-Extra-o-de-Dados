@@ -39,13 +39,13 @@ export function contractControls(selection, changed) {
 export const vetoReasons = {
   invalid_stop: "Stop inválido ou já atingido", invalid_reference: "Referência inválida", invalid_target: "Alvo inválido",
   minimum_volume: "Lote abaixo do mínimo", insufficient_margin: "Margem insuficiente", capital_exhausted: "Capital esgotado",
-  session: "Fora da sessão ou limite diário", cooldown: "Intervalo entre entradas"
+  expired_day: "Sinal expirou na virada do dia", session: "Fora da sessão ou limite diário", cooldown: "Intervalo entre entradas"
 };
 
 export function entryAudit(m) {
   if (m?.entry_attempts == null) return null;
   return h("details", { class: "section" },
-    h("summary", {}, m.entry_attempts + " tentativas de entrada · " + m.trades + " operações · " +
+    h("summary", {}, (m.entry_signals != null ? m.entry_signals + " sinais · " : "") + m.entry_attempts + " tentativas de entrada · " + m.trades + " operações · " +
       (Object.entries(m.entry_vetoes).map(([k, n]) => n + " " + (vetoReasons[k] || k)).join(" · ") || "sem vetos")),
     h("p", { class: "hint" }, "Amostra dos primeiros 64 vetos no relógio da série. A contagem inclui todos."),
     table([{ label: "Abertura", value: r => r.at }, { label: "Lado", value: r => r.direction > 0 ? "Compra" : "Venda" },

@@ -1,0 +1,184 @@
+"""Comparações controladas. Toda hipótese muda um componente do controle original."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from mt5_extracao.composition import BaseAdapter, base_composition
+from mt5_extracao.composition.registry import STRATEGY_PARAMETERS, Parameter
+from mt5_extracao.strategies import BACKTEST_REGISTRY, get_strategy
+
+MAX_VARIANTS = 4096
+# Valores declarados antes do ensaio. Nenhum é estimado olhando o resultado.
+_FIELDS = {
+    "target_r": ("Alvo em R", 2., .01, 100., .01),
+    "target_points": ("Alvo em pontos", 200, 1, 10000000, 1),
+    "stop_points": ("Stop em pontos", 100, 1, 10000000, 1),
+    "start": ("Abertura em minutos desde 00h", 540, 0, 1439, 1),
+    "end": ("Fim exclusivo em minutos", 1020, 0, 1439, 1),
+    "weekdays": ("Dias da semana, segunda = 1 até domingo = 64", 31, 1, 127, 1),
+    "cooldown": ("Espera em períodos do gráfico", 1, 1, 1000, 1),
+    "horizon": ("Prazo máximo em períodos", 12, 2, 1000, 1),
+    "idle": ("Idade mínima ou inatividade em períodos", 3, 1, 1000, 1),
+    "maximum_er": ("Eficiência abaixo de", .25, .01, 1., .01),
+    "trigger_r": ("Parcial em R", 1., .01, 100., .01),
+    "fraction": ("Fração da parcial", .5, .01, .99, .01),
+    "trigger_points": ("Ativar após pontos", 120, 1, 10000000, 1),
+    "distance_points": ("Distância móvel em pontos", 100, 1, 10000000, 1),
+    "step_points": ("Degrau em pontos", 20, 1, 10000000, 1),
+}
+_METHODS = {
+    "fixed_r": ("Alvo em risco inicial", ["target_r"]),
+    "target_points": ("Alvo fixo em pontos", ["target_points"]),
+    "stop_points": ("Stop inicial em pontos", ["stop_points"]),
+    "session_v1": ("Janela de entrada no relógio da base", ["start", "end", "weekdays"]),
+    "cooldown_v1": ("Espera após encerramento", ["cooldown"]),
+    "temporal_v1": ("Prazo de saída", ["horizon"]),
+    "temporal_er_v1": ("Prazo e razão de eficiência de 20 barras", ["horizon", "idle", "maximum_er"]),
+    "temporal_donchian_v1": ("Prazo e retorno ao Donchian de 20 barras", ["horizon", "idle"]),
+    "temporal_atr_v1": ("Prazo dinâmico por ATR de 14 barras", ["horizon", "idle"]),
+    "partial_r": ("ORB · parcial em R com proteção na entrada", ["trigger_r", "fraction"]),
+    "stepped_points_v1": ("ORB · stop móvel em degraus", ["trigger_points", "distance_points", "step_points"]),
+    "persistent": ("Super ATR · cruzamento persistente", []),
+    "exit_only": ("Super ATR · imediato só na saída", []),
+}
+
+
+def catalog():
+    return dict(methods=[dict(id=k, name=label, fields=fields) for k, (label, fields) in _METHODS.items()],
+                fields={k: dict(label=label, value=default, min=lo, max=hi, step=step)
+                        for k, (label, default, lo, hi, step) in _FIELDS.items()},
+                cap=MAX_VARIANTS,
+                scope="Entrada a mercado na abertura seguinte. Ordens pendentes, stop-limit, grades e "
+                      "outros métodos exclusivos do Tester exigem adaptador e equivalência próprios.")
+
+
+def normalize(body):
+    selection = body.get("methods", [])
+    if selection == "all":
+        selection = list(_METHODS)
+    if not isinstance(selection, list) or any(not isinstance(k, str) or k not in _METHODS for k in selection):
+        raise ValueError("Método sem adaptador no backtest local. Selecione opções do catálogo.")
+    methods = [k for k in _METHODS if k in selection]
+    required = {field for k in methods for field in _METHODS[k][1]}
+    values = body.get("method_values", {})
+    if type(values) is not dict or set(values) - required:
+        raise ValueError("Parâmetro operacional sem método correspondente.")
+    clean = {}
+    for k in sorted(required):
+        label, default, lo, hi, step = _FIELDS[k]
+        value = values.get(k, default)
+        kind = "int" if step == 1 else "number"
+        if not Parameter(kind, "", lo, hi).accepts(value):
+            raise ValueError(f"{label} deve estar entre {lo} e {hi}.")
+        clean[k] = value
+    if "idle" in clean and clean["idle"] >= clean["horizon"]:
+        raise ValueError("A idade mínima deve anteceder o prazo máximo.")
+    if "session_v1" in methods and clean["start"] == clean["end"]:
+        raise ValueError("Escolha uma janela de entrada com início e fim distintos.")
+    params = body.get("strategy_params", {})
+    if type(params) is not dict:
+        raise ValueError("Informe os parâmetros por robô.")
+    result = {}
+    for robot, values in params.items():
+        if robot not in (body.get("robots") or []) or not robot.startswith("python:") or not isinstance(values, dict):
+            raise ValueError("Parâmetros de robô alheio à seleção.")
+        key = robot.split(":", 1)[1]
+        definitions = STRATEGY_PARAMETERS.get(key, {"volume": Parameter("number", "lot", 0, 100000, True)})
+        if (key not in BACKTEST_REGISTRY or any(k not in definitions or not definitions[k].accepts(v)
+                                                for k, v in values.items())):
+            raise ValueError(f"Parâmetros incompatíveis com {key}.")
+        if key == "vwap_bands" and "volume_source" in values and body.get("vwap", "auto") != "auto":
+            raise ValueError("Escolha o volume do VWAP em apenas um campo.")
+        result[robot] = dict(values)
+    return {"methods": methods, "method_values": clean, "strategy_params": result}
+
+
+@dataclass(frozen=True)
+class Variant:
+    code: str
+    label: str | None
+    robot: object
+    composition: dict | None = None
+    rules: object = None
+
+
+def _policy(mode, p, seconds):
+    horizon = p["horizon"] * seconds
+    params = dict(max_seconds=horizon, progress_seconds=0, gain_seconds=0, loss_seconds=0,
+                  tie_seconds=0, minimum_profit=0, flat_band=0, money_digits=2)
+    if mode == "temporal_er_v1":
+        params.update(er_min_seconds=p["idle"] * seconds, maximum_er=p["maximum_er"])
+    if mode in ("temporal_donchian_v1", "temporal_atr_v1"):
+        params.update(er_min_seconds=0, maximum_er=0, channel_idle_seconds=p["idle"] * seconds)
+    if mode == "temporal_atr_v1":
+        params.update(channel_idle_seconds=0, atr_min_seconds=p["idle"] * seconds,
+                      atr_base_seconds=max(p["idle"] * seconds, horizon // 2))
+    return dict(mode=mode, params=params)
+
+
+def _adjust(data, mode, p, seconds):
+    if mode == "fixed_r":
+        data["profit_exit"] = dict(mode=mode, params=dict(target_r=p["target_r"]))
+    elif mode in ("target_points", "stop_points"):
+        slot = "profit_exit" if mode == "target_points" else "protection"
+        data[slot] = dict(mode="fixed_points", params={mode: p[mode]})
+    elif mode == "stepped_points_v1":
+        data["protection"] = dict(mode=mode, params=dict(stop_points=0, trigger_points=p["trigger_points"],
+                                  distance_points=p["distance_points"], step_points=p["step_points"]))
+    elif mode == "partial_r":
+        data["partial_exit_plan"] = dict(mode="fixed_r", params=dict(trigger_r=p["trigger_r"],
+                                         fraction=p["fraction"], breakeven_after_confirmation=True))
+    elif mode == "session_v1":
+        data["filters"] = [dict(mode=mode, params=dict(start_minute=p["start"], end_minute=p["end"],
+                                exclude_start_minute=0, exclude_end_minute=0, anchor_minute=0,
+                                weekdays=p["weekdays"], max_cycles=0))]
+    elif mode == "cooldown_v1":
+        data["filters"] = [dict(mode=mode, params=dict(seconds=seconds * p["cooldown"]))]
+    elif mode.startswith("temporal_"):
+        data["conditional_policy"] = _policy(mode, p, seconds)
+    else:
+        raise ValueError("Método sem suporte nesta estratégia.")
+
+
+def _incompatible(mode, robot, tf):
+    special = mode in ("persistent", "exit_only")
+    if special != (robot.key == "super_atr_cross"):
+        return ("Exclusivo do cruzamento Super ATR." if special else
+                "Super ATR exige lote fixo e saída por sinal sem níveis de preço.")
+    if robot.key == "pullback":
+        return "Parcial original do Pullback sem adaptador para comparação de regras."
+    if mode in ("partial_r", "stepped_points_v1") and robot.key != "orb":
+        return "Parcial e degraus deste ensaio são exclusivos do ORB."
+    if mode == "stop_points" and robot.key in ("madrid", "stoch_ema9", "ha_hilo", "vwap_bands"):
+        return "Preservar o nível de proteção e o filtro de preço próprios do sinal."
+    if (mode.startswith("temporal_") or mode == "cooldown_v1") and not tf.minutes:
+        return "Prazos em segundos requerem um período de duração fixa."
+    if mode == "session_v1" and (not tf.minutes or tf.minutes >= 1440):
+        return "A janela intradiária exige resolução inferior a um dia."
+    return ""
+
+
+def variants(robot, prefix, symbol, tf, settings, request, exclusions):
+    """Cada variante é montada novamente a partir do controle. Nunca encadear alterações."""
+    methods, p = request.get("methods", []), request.get("method_values", {})
+    yield Variant("reference", prefix or ("Referência" if methods else None), robot)
+    for mode in methods:
+        name = _METHODS[mode][0]
+        label = f"{prefix} · {name}" if prefix else name
+        message = _incompatible(mode, robot, tf)
+        try:
+            if message:
+                raise ValueError(message)
+            if robot.key == "super_atr_cross":
+                yield Variant(mode, label, get_strategy(robot.key, **robot.params, confirmation=mode))
+                continue
+            data = base_composition(robot.key, symbol=symbol, timeframe=tf.name, params=robot.params,
+                                    risk_fraction=settings.risk_per_trade, compound=settings.compound).to_dict()
+            _adjust(data, mode, p, (tf.minutes or 0) * 60)
+            rules = BaseAdapter(data).rules()
+            if rules == robot.exit_rules() and not data["filters"]:
+                raise ValueError("Regra idêntica à referência. Execução repetida dispensada.")
+        except (ValueError, OverflowError) as exc:
+            exclusions.append(dict(method=mode, label=label, reason=str(exc)))
+        else:
+            yield Variant(mode, label, robot, data, rules)

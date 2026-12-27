@@ -1695,7 +1695,8 @@ def cmd_backtest(args, ctx):
     if df.empty:
         raise ValueError(research.missing_message([args.symbol], source_tf))
     spec = specs.load_spec(ctx.db, args.symbol)
-    result = run_backtest(df, strategy, spec, research.backtest_config(ctx.config))
+    result = run_backtest(df, strategy, spec, research.backtest_config(ctx.config),
+                          decision_timeframe=source_tf.name)
     m = result.metrics
     if source_tf is not tf:
         m.update(source_timeframe=source_tf.name, signal_model="closed_bars_next_open")

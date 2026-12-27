@@ -60,8 +60,12 @@ class SuperAtrCross(Strategy):
     min_bars = 180
     source_timeframe = Timeframe.M1
 
-    def __init__(self, timeframe_maior=None, **params):
+    def __init__(self, timeframe_maior=None, confirmation="immediate", **params):
         super().__init__(**params)
+        if confirmation not in ("immediate", "persistent", "exit_only"):
+            raise ValueError("Escolha cruzamento imediato, persistente ou imediato apenas na saída.")
+        if confirmation != "immediate":
+            self.params["confirmation"] = confirmation
         major = parse(timeframe_maior) if timeframe_maior is not None else None
         if timeframe_maior is not None and major not in PAIRS:
             raise ValueError("Escolha H1, M30, M15, M10, M5 ou M3 para o timeframe maior do Super ATR.")
@@ -76,7 +80,7 @@ class SuperAtrCross(Strategy):
     def for_backtest(self, tf):
         if self.major is not None and tf is not self.major:
             raise ValueError("O timeframe maior do Super ATR deve corresponder ao TF selecionado.")
-        return SuperAtrCross(timeframe_maior=tf.name, volume=self.params["volume"]), self.source_timeframe
+        return SuperAtrCross(**{**self.params, "timeframe_maior": tf.name}), self.source_timeframe
 
     def exit_rules(self):
         return ExitRules(signal_only_lots=self.params["volume"])
@@ -98,21 +102,30 @@ class SuperAtrCross(Strategy):
         good = np.isfinite(fast) & np.isfinite(slow)
         if not good.any():
             raise ValueError("Sem sobreposição de barras completas para o par Super ATR. Amplie o histórico M1.")
-        direction = 0
+        mode = self.params.get("confirmation", "immediate")
+        closing = cutoffs.eq(cutoffs.dt.floor(f"{self.major.minutes}min")).to_numpy()
+        direction = pending = 0
         contiguous = times.diff().eq(minute).to_numpy()
         buy = np.zeros(len(data), dtype=bool)
-        sell = buy.copy()
+        sell, exit_long, exit_short = buy.copy(), buy.copy(), buy.copy()
         for i, (valid, difference) in enumerate(zip(good, fast - slow)):
             if not contiguous[i] or not valid:
-                direction = 0
+                direction = pending = 0
             if not valid or difference == 0:
+                # Empate quebra a persistência, mas não constitui um cruzamento.
+                pending = 0
                 continue
             side = 1 if difference > 0 else -1
-            if side != direction:
-                buy[i], sell[i] = direction == -1, direction == 1
-                direction = side
-        out["entry_long"] = out["exit_short"] = buy
-        out["entry_short"] = out["exit_long"] = sell
+            if direction and side != direction:
+                pending = side
+                if mode == "exit_only":
+                    exit_long[i], exit_short[i] = side == -1, side == 1
+            direction = side
+            if pending and (mode == "immediate" or closing[i]):
+                buy[i], sell[i] = pending == 1, pending == -1
+                pending = 0
+        out["entry_long"], out["entry_short"] = buy, sell
+        out["exit_short"], out["exit_long"] = (exit_short, exit_long) if mode == "exit_only" else (buy, sell)
 
 
 def resolve_backtest(strategy, timeframe):
