@@ -247,6 +247,14 @@ def test_specs_and_actions_without_mt5_access(server, monkeypatch):
                              "volume_min": 0.01, "volume_step": 0.01, "volume_max": 100.0,
                              "trade_contract_size": 100000.0, "currency_profit": "USD", "spread": 8})()
     server.app._connect = lambda: type("C", (), {"is_initialized": True, "get_symbol_info": lambda self, s: info})()
+    # A ponte real inclui o nome. Não aceitar um retorno anônimo ou de outro símbolo.
+    for missing in (None, "GBPUSD"):
+        info.name = missing
+        call(server, "POST", "/api/action", {"action": "specs", "params": {"symbols": ["EURUSD"]}})
+        failed = wait(server)
+        assert failed["status"] == panel_server.FAILED and "Símbolo não confirmado" in failed["result"]
+        assert server.db.get_symbol_spec("EURUSD") is None
+    info.name = "EURUSD"
     call(server, "POST", "/api/action", {"action": "specs", "params": {"symbols": ["EURUSD"]}})
     job = wait(server)
     assert job["status"] == panel_server.DONE and job["result"].startswith("1 de 1 especificação")

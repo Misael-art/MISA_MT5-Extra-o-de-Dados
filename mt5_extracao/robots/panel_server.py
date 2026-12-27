@@ -265,7 +265,12 @@ class PanelApp:
         for symbol, status in result.items():
             job.say(f"{symbol}: " + ("especificação gravada" if status == "ok" else status))
         saved = sum(1 for v in result.values() if v == "ok")
-        return f"{saved} de {len(symbols)} especificação(ões) gravada(s). Teste de novo as estratégias Python desses ativos."
+        summary = f"{saved} de {len(symbols)} especificação(ões) gravada(s)."
+        if not saved:
+            raise ActionError(summary + " " + next(iter(result.values()), "Confira a seleção."))
+        if saved != len(symbols):
+            return summary + " Verifique as recusas por ativo antes de repetir o backtest."
+        return summary + " Teste de novo as estratégias Python desses ativos."
 
     def _precheck(self, action: str, params: dict) -> None:
         """Fechar a instalação operacional é uma escolha explícita; o teste usa perfil privado."""
