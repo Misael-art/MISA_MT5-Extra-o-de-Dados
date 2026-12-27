@@ -70,13 +70,46 @@ def resample_bars(df: pd.DataFrame, source: Timeframe, target: Timeframe) -> pd.
     return built[[c for c in COLUMNS if c in built.columns]]
 
 
+def publish_origin(conn, table_name, series, row):
+    """Serializa a primeira gravação com a verificação de origem, dentro da transação de preços."""
+    from sqlalchemy import inspect, text
+    symbol, tf = series
+    table = conn.dialect.identifier_preparer.quote(table_name)
+    if conn.dialect.name == "postgresql":
+        mode = "SHARE ROW EXCLUSIVE" if row else "ROW EXCLUSIVE"
+        conn.exec_driver_sql(f"LOCK TABLE {table} IN {mode} MODE")
+    elif conn.dialect.name == "sqlite" and not conn.connection.driver_connection.in_transaction:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+    if row:
+        conn.execute(text(_CREATE))
+    elif not inspect(conn).has_table("_resampled"):
+        return
+    previous = conn.execute(text(
+        "SELECT source_timeframe FROM _resampled WHERE symbol=:s AND timeframe=:tf"),
+        dict(s=symbol, tf=tf)).scalar_one_or_none()
+    if row is None:
+        if previous is not None:
+            raise ValueError(f"{symbol} {tf} foi montada de {previous}. A série foi preservada.")
+        return
+    if (row.get("new_only") or previous != row["source_timeframe"]) and (previous is not None or
+            conn.exec_driver_sql(f"SELECT 1 FROM {table} LIMIT 1").first()):
+        raise ValueError(f"{symbol} {tf} já existe com outra origem. A série foi preservada.")
+    conn.execute(text(
+        "INSERT INTO _resampled (symbol, timeframe, source_timeframe, bars, data_start, data_end, created_at) "
+        "VALUES (:symbol, :timeframe, :source_timeframe, :bars, :data_start, :data_end, :created_at) "
+        "ON CONFLICT(symbol, timeframe) DO UPDATE SET source_timeframe = excluded.source_timeframe, "
+        "bars = excluded.bars, data_start = excluded.data_start, data_end = excluded.data_end, "
+        "created_at = excluded.created_at"),
+        {**{k: row[k] for k in ("symbol", "timeframe", "source_timeframe", "bars", "data_start", "data_end")},
+         "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+
+
 def resample_symbol(db, symbol: str, source: Timeframe, targets: Iterable[Timeframe], start=None, end=None,
-                    *, complete_only=False) -> List[dict]:
+                    *, complete_only=False, new_only=False) -> List[dict]:
     """
     Monta e grava (upsert, como a extração) cada timeframe de `targets` a partir das barras `source` do símbolo.
     Devolve um resumo por timeframe. Os indicadores gravados na tabela de origem não são copiados.
     """
-    from sqlalchemy import text
     targets = list(targets)
     for target in targets:
         check_pair(source, target)
@@ -88,7 +121,10 @@ def resample_symbol(db, symbol: str, source: Timeframe, targets: Iterable[Timefr
     summary = []
     known = origins(db)
     for target in targets:
-        if db.find_table_for_symbol(symbol, target.label) and known.get((symbol, target.name)) != source.name:
+        prior = known.get((symbol, target.name))
+        if new_only and prior == source.name:
+            raise ValueError(f"{symbol} {target.name} já existe. Revise o lote novamente.")
+        if prior != source.name and (prior or not db.load_ohlcv(symbol, target.label, limit=1).empty):
             raise ValueError(f"{symbol} {target.name} já existe com outra origem. A série foi preservada.")
     for target in targets:
         built = resample_bars(bars, source, target)
@@ -100,21 +136,11 @@ def resample_symbol(db, symbol: str, source: Timeframe, targets: Iterable[Timefr
             built = built[built.time.map(counts).eq(target.minutes // source.minutes)]
             if built.empty:
                 raise ValueError(f"Sem blocos completos para {target.name}. Amplie a origem em {source.name}.")
-        if not db.save_ohlcv_data(symbol, target.label, built):
-            raise RuntimeError(f"Não foi possível gravar as barras {target.name} de {symbol} (veja logs/).")
         row = {"symbol": symbol, "timeframe": target.name, "source_timeframe": source.name, "bars": int(len(built)),
                "source_bars": int(len(bars)), "data_start": str(built["time"].iloc[0]),
                "data_end": str(built["time"].iloc[-1])}
-        with db.engine.begin() as conn:
-            conn.execute(text(_CREATE))
-            conn.execute(text(
-                "INSERT INTO _resampled (symbol, timeframe, source_timeframe, bars, data_start, data_end, created_at) "
-                "VALUES (:symbol, :timeframe, :source_timeframe, :bars, :data_start, :data_end, :created_at) "
-                "ON CONFLICT(symbol, timeframe) DO UPDATE SET source_timeframe = excluded.source_timeframe, "
-                "bars = excluded.bars, data_start = excluded.data_start, data_end = excluded.data_end, "
-                "created_at = excluded.created_at"),
-                {**{k: row[k] for k in ("symbol", "timeframe", "source_timeframe", "bars", "data_start", "data_end")},
-                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+        if not db.save_ohlcv_data(symbol, target.label, built, resampled=dict(row, new_only=new_only)):
+            raise RuntimeError(f"Não foi possível gravar as barras {target.name} de {symbol} (veja logs/).")
         summary.append(row)
         log.info(f"{symbol} {target.name}: {len(built)} barras montadas de {len(bars)} barras {source.name}")
     return summary

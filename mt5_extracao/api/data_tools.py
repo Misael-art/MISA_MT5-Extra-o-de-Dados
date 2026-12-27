@@ -90,9 +90,16 @@ def resample(db, body) -> dict:
     """``mt5x resample`` offline: monta TFs maiores a partir do menor já extraído (spread = o menor do período)."""
     from mt5_extracao import resample as service, timeframes
     body = body if isinstance(body, dict) else {}
+    for key in ("symbols", "targets"):
+        values = body.get(key)
+        if not isinstance(values,list) or any(not isinstance(v,str) or not v.strip() for v in values):
+            raise StudyError("parametro_invalido", "Use listas de ativos e períodos, sem valores vazios.")
     symbols = [s.strip() for s in (body.get("symbols") or []) if isinstance(s, str) and s.strip()]
     base = timeframes.parse(body.get("base")) if isinstance(body.get("base"), str) else None
     targets = [timeframes.parse(t) for t in (body.get("targets") or []) if isinstance(t, str)]
+    if (type(body.get("new_only", False)) is not bool or
+            body.get("new_only") and (not body.get("complete_only") or len(symbols) != 1 or len(targets) != 1)):
+        raise StudyError("parametro_invalido", "Para a revisão, use um ativo e um destino com blocos completos.")
     if type(body.get("complete_only", False)) is not bool:
         raise StudyError("parametro_invalido", "Confirme se deseja montar somente blocos completos.")
     if not symbols or base is None or not targets or None in targets:
@@ -110,7 +117,8 @@ def resample(db, body) -> dict:
         for symbol in symbols:
             try:
                 done += service.resample_symbol(db, symbol, base, targets, start, end,
-                                                complete_only=body.get("complete_only", False))
+                                                complete_only=body.get("complete_only", False),
+                                                new_only=body.get("new_only", False))
             except (ValueError, RuntimeError) as error:
                 failed.append({"symbol": symbol, "error": str(error)})
     finally:

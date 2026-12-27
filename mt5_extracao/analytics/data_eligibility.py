@@ -188,6 +188,15 @@ def assess(bars, *, bar_minutes=1, ticks=None, book=None, evidence=(), derived=N
                 examples=[str(value) for value in bars.loc[zero, "time"].sort_values().iloc[:20]])
         valid = not (diagnostic["invalid_ohlc"]["count"] or diagnostic["duplicate_time"]["count"])
     measured = bar_origin(bars, evidence, symbol, timeframe) if timed else {"origin": "unknown"}
+    extra = {}
+    derived_claims = [row["offline_derivation"] for row in evidence if "offline_derivation" in row]
+    if derived_claims:
+        from .offline_derivation import validate
+        if len(derived_claims) != 1 or not timed:
+            raise ValueError("Montagem sem relógio ou com origens concorrentes.")
+        receipt = validate(derived_claims[0], bars, symbol, timeframe)
+        extra["offline_derivation"] = receipt
+        measured = {"origin":"generated", "generated_rows":len(bars), "observed_rows":0, "unknown_rows":0}
     cap("ohlcv", "available" if valid else "invalid", "OHLCV finitos e horários únicos." if valid else "OHLCV ausentes, inválidos ou com horários duplicados.", **measured)
     for column in ("open", "high", "low", "close"):
         good = _finite(bars, (column,))
@@ -284,7 +293,7 @@ def assess(bars, *, bar_minutes=1, ticks=None, book=None, evidence=(), derived=N
     cap("queue", "missing", "Snapshots DOM não informam IDs/prioridade das ordens; não provam posição na fila.")
     bar_evidence = [item for item in evidence if item.get("family") == "bars" and item.get("symbol") == symbol and item.get("timeframe") == timeframe]
     duplicates = sorted({value for item in bar_evidence for value in item.get("duplicate_bar_times", ())})
-    return {"version": VERSION, "capabilities": caps, "ohlcv_diagnostic": diagnostic,
+    return {"version": VERSION, "capabilities": caps, "ohlcv_diagnostic": diagnostic, **extra,
             "source_duplicate_bars_reported": len(duplicates) if bar_evidence else None,
             "coverage_basis": "captured_values_not_complete_venue_history", "source_certification": "not_independent"}
 
@@ -304,6 +313,13 @@ def evaluate(report, required=("ohlcv",)):
             blocked.append(item["reason"])
         elif item.get("origin") in ("unknown", "generated", "mixed"):
             limitations.append(f"{name}: origem {item['origin']}; resultado de estudo sem certificação da fonte.")
+    derivation = report.get("offline_derivation")
+    if derivation:
+        from .offline_derivation import message
+        if derivation["state"] != "verified":
+            blocked.append(message(derivation))
+        else:
+            limitations.append(message(derivation))
     diagnostic = report.get("ohlcv_diagnostic")
     if "ohlcv" in required and diagnostic and diagnostic["gaps"]["count"]:
         limitations.append("Há lacunas no diagnóstico intradiário; não se afirma continuidade da série.")

@@ -150,6 +150,13 @@ function incompatibilities(data) {
 }
 
 function sourceAction(row) {
+  const proof = row.offline_derivation;
+  if (proof && proof.state !== "verified") {
+    const repair = new URLSearchParams({ symbol:row.symbol, tf:row.source, abrir:"reamostrar", fonte:proof.source });
+    const inspect = new URLSearchParams({ symbol:row.symbol, tf:proof.source, abrir:"coleta" });
+    return h("div", {}, h("a", { href:"#/dados?" + inspect }, "Conferir " + proof.source), " · ",
+      h("a", { href:"#/dados?" + repair }, "Remontar de " + proof.source));
+  }
   if (!row.missing) return null;
   const query = new URLSearchParams({ symbol: row.symbol, tf: row.source, abrir: "coleta" });
   const fetch = h("a", { href: "#/dados?" + query }, "Preparar extração " + row.source);
@@ -205,7 +212,41 @@ function methodButton(row) {
   return h("button", { class: "method-open", onclick: open, title: "Ler regra de compra, venda, proteção e custo" }, label);
 }
 
-export function batchReview(data, confirm, back) {
+function missingSeries(data, submit) {
+  if (!submit || data.forward || data.request.strict) return null;
+  const targets = new Map();
+  for (const row of data.details) {
+    if (row.missing && row.derive_from && !row.incompatible)
+      targets.set(JSON.stringify([row.symbol, row.source]),
+        { symbol: row.symbol, base: row.derive_from, target: row.source });
+  }
+  if (!targets.size) return null;
+  const items = [...targets.values()];
+  const selected = () => items.filter(item => item.box.checked).map(({symbol, base, target}) =>
+    ({symbols:[symbol], base, targets:[target], complete_only:true, new_only:true}));
+  const approve = h("input", { type:"checkbox", onchange:sync });
+  const make = h("button", { disabled:true, onclick:()=>{ if (approve.checked) submit(selected()); } },
+    "Montar selecionadas e revisar");
+  function sync() {
+    const n = selected().length;
+    make.disabled = !approve.checked || !n;
+    make.textContent = "Montar selecionadas e revisar (" + n + ")";
+  }
+  const boxes = items.map(item => {
+    item.box = h("input", { type:"checkbox", checked:true, onchange:()=>{approve.checked=false; sync();} });
+    return h("label", {class:"chip"},item.box, " " + item.symbol + " " + item.base + " → " + item.target);
+  });
+  sync();
+  return h("details", {class:"derive-missing"},
+    h("summary", {}, "Montar séries ausentes da base local · " + items.length),
+    h("p", {class:"hint"}, "Toda a origem de cada ativo · um destino por vez · só blocos completos. " +
+      "A montagem grava séries novas para estudo. O spread é o menor do período. Sem coleta ou negociação. " +
+      "A revisão será refeita antes de permitir o backtest."),
+    h("div", {class:"toolbar wrap"}, boxes),
+    h("div", {class:"toolbar wrap"}, h("label", {class:"check"}, approve, "Autorizo criar as séries selecionadas"), make));
+}
+
+export function batchReview(data, confirm, back, prepare = null) {
   const { details, matrix, quality } = data;
   const body = h("div", { class: "batch-grid" }), note = h("span", { role: "status" });
   const filter = h("select", { "aria-label": "Filtrar revisão", onchange: () => { page = 0; draw(); } },
@@ -224,7 +265,8 @@ export function batchReview(data, confirm, back) {
     next.disabled = start + size >= rows.length;
     clear(body, table([
       { label: "Robô", value: r => r.name },
-      { label: "Série / fonte", value: r => r.symbol + " " + r.target + " · " + r.source },
+      { label: "Série / fonte", wrap: true, value: r => r.symbol + " " + r.target + " · " + r.source +
+         (r.offline_derivation ? " montada de " + r.offline_derivation.source : "") },
       { label: "Método e risco", wrap: true, value: methodButton },
       { label: "Barras e período no servidor", value: r => r.window.rows ?
         h("div", {}, fmt.int(r.window.rows) + " barras", h("div", {}, coverageText(r.window))) : "Sem barras" },
@@ -247,7 +289,7 @@ export function batchReview(data, confirm, back) {
       "% por operação nas estratégias de risco proporcional."),
     data.request.methods?.length > 0 && h("p", { class: "hint" }, "Combinações de origem " + data.base_count +
       " · Referências e variações distintas " + data.requested + " · Fontes " + data.sources + " · Confira o orçamento abaixo."),
-    incompatibilities(data),
+    incompatibilities(data), missingSeries(data, prepare),
     limit.max_jobs > 0 && data.eligible > limit.max_jobs && h("p", { class: "warn" },
       "O teto de " + limit.max_jobs + " trabalhos pode interromper a fila. Divida o lote ou retome o checkpoint."),
     data.trade_from && h("p", {}, "Período comum · aquecimento de " + data.begin + " até " + data.trade_from +

@@ -669,6 +669,8 @@ def test_triage_screen_validate_and_report_match_the_cli(env, tmp_path, capsys):
     assert job["state"] == "concluido" and job["current"] == job["total"] == 2, job
     cli_validate = _cli_json(capsys, *config, "validate", "--symbols", "X", "--tf", "M5", "--strategies", "ema_atr,donchian")
     assert job["result"] == cli_validate["data"]
+    assert all(v["scope"] == "walk_forward_screen" and v["activation_authorized"] is False
+               for v in job["result"]["verdicts"])
     stored = client.get("/api/validation/verdicts", params={"timeframe": "M5"}).json()["items"]
     assert {(v["symbol"], v["strategy"]) for v in stored} == {("X", "ema_atr"), ("X", "donchian")}
     detail = client.get("/api/validation/verdicts/X/ema_atr", params={"timeframe": "M5"}).json()

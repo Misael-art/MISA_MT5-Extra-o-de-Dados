@@ -119,6 +119,15 @@ def _alternatives(rows):
     return inventory
 
 
+def mountable(rows):
+    """Mesma resolução de origem usada pela revisão. Datas vêm da origem até a montagem."""
+    available = _alternatives(rows)
+    return [dict(symbol=symbol, target=tf.name, source=base)
+            for symbol, periods in sorted(available.items())
+            for tf in timeframes.Timeframe
+            if tf not in periods and (base := _derive(available, symbol, tf))]
+
+
 def _derive(inventory, symbol, target):
     for option in sorted(inventory.get(symbol, ()), key=lambda t: t.minutes or 0):
         try:
@@ -175,7 +184,7 @@ def plan(config, db, matrix, request, start, end):
             row.update(index=i, robot=key, name=item["name"], variant=variant.label, missing=not window.coverage["rows"],
                        incompatible=next((r["message"] for r in row["reasons"] if r["code"] == "target"), None),
                        tested_before=(key, symbol, target.name) in known,
-                       derive_from=None if window.coverage["table"] else _derive(inventory, symbol, source))
+                       derive_from=None if source in inventory.get(symbol, ()) else _derive(inventory, symbol, source))
             if common:
                 row["end"] = stop.isoformat()
                 if row["eligible"] and not row["warmup_end"]:

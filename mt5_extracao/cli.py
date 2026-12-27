@@ -1741,10 +1741,8 @@ def cmd_validate(args, ctx):
     for v in verdicts:
         _print(f"{v['symbol']:<10} {v['strategy']:<9} {v['status']}")
     approved = sum(1 for v in verdicts if v["approved"])
-    _data(timeframe=tf.name, approved=approved, missing=missing, verdicts=[
-        {k: v.get(k) for k in ("symbol", "strategy", "approved", "status", "params", "checks", "oos_metrics",
-                               "monte_carlo", "data_start", "data_end", "bars", "scope",
-                               "activation_authorized")} for v in verdicts])
+    _data(timeframe=tf.name, approved=approved, missing=missing,
+          verdicts=[research.public_verdict(v) for v in verdicts])
     recorded = sum(1 for v in verdicts if v.get("evidence"))
     _print(f"\n{approved} de {len(verdicts)} combinação(ões) aprovada(s) no Filtro C. "
            f"{recorded} resultado(s) gravado(s) e {len(verdicts)-recorded} sem avaliação.")

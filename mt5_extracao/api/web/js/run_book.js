@@ -53,6 +53,9 @@ export function openBook(id) {
             m.trades + " operações · " + Object.values(m.entry_vetoes || {}).reduce((a,b) => a+b, 0) + " vetos" +
             (m.delayed_day_exits ? " · " + m.delayed_day_exits + " saídas diárias atrasadas por falta de cotação" : "")),
           data.clock && h("p", {class:"hint"}, "Relógio do ensaio · " + clockText(data.clock)),
+          data.offline_derivation && h("p", {class:"hint"}, "Montagem de " + data.offline_derivation.source +
+            " · " + fmt.int(data.offline_derivation.source_rows) + " barras de origem conferidas · " +
+            data.offline_derivation.source_sha256),
           data.issues.map(msg => h("p", { class: "warn" }, msg)),
           data.costs && Object.keys(data.method).length ? methodDetail(data) : null,
           entryModes(data),

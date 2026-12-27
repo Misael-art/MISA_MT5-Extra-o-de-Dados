@@ -213,8 +213,12 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
             reject("chronology", "A série precisa de horários únicos e crescentes.")
         quality = data_eligibility.evaluate(window.quality, required)
         limits.extend(quality["limitations"])
+        proof = window.quality.get("offline_derivation")
         for reason in quality["reasons"]:
-            reject("volume" if "volume" in reason.lower() else "quality", reason)
+            if proof and proof["state"] != "verified":
+                reject("derivation", reason)
+            else:
+                reject("volume" if "volume" in reason.lower() else "quality", reason)
         if strategy.key == "vwap_bands":
             mode = params["volume_source"]
             volume = {0: "auto", 1: "ticks", 2: "real"}[mode]
@@ -242,7 +246,9 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
                 first_real=(window.facts or {}).get("first_real") if volume == "auto" else None,
                 financial=finance, exploratory=bool(limits or issues), fingerprint=window.fingerprint,
                 window=window.coverage, params=params, source=source.name, target=target.name, symbol=window.symbol,
-                strategy=strategy.key, rules=asdict(rules), costs=asdict(settings))
+                strategy=strategy.key, rules=asdict(rules), costs=asdict(settings),
+                **({"offline_derivation":window.quality["offline_derivation"]}
+                   if (window.quality or {}).get("offline_derivation") else {}))
 
 
 def require(verdict):

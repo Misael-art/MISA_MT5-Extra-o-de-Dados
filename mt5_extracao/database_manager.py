@@ -271,7 +271,7 @@ class DatabaseManager:
             log.debug(traceback.format_exc())
             return False
 
-    def save_ohlcv_data(self, symbol, timeframe_name, df, *, received_at=None, source=None):
+    def save_ohlcv_data(self, symbol, timeframe_name, df, *, received_at=None, source=None, resampled=None):
         """
         Salva ou atualiza dados OHLCV no banco de dados.
         Garante que a tabela exista com o schema completo antes de salvar.
@@ -287,10 +287,22 @@ class DatabaseManager:
                 ``datasets.declare_source``: incompatível com a base é recusada sem gravar. Com
                 ``derivation='fallback_m1'`` (fallback configurado) a base não muda de fonte e cada
                 recebimento registra a origem real.
+            resampled: resumo de montagem offline com origem vinculada à mesma transação das barras.
         """
+        from mt5_extracao import timeframes
+        target = timeframes.parse(timeframe_name)
+        series = (symbol, target.name) if target else None
         if received_at is not None:
             self._utc_text(received_at, "recebimento (received_at)")  # erro de chamada: não vira False
         origin = "write:unknown"
+        if resampled is not None:
+            from mt5_extracao.resample import check_pair
+            base = timeframes.parse(resampled["source_timeframe"])
+            if (source or not target or not base or base.name != resampled["source_timeframe"] or
+                    series != (resampled["symbol"], resampled["timeframe"]) or resampled["bars"] != len(df)):
+                raise ValueError("A origem informada não corresponde à série montada.")
+            check_pair(base, target)
+            origin = "resample:" + base.name
         if source:
             from mt5_extracao.analytics import datasets
             provider = source.get("provider") or "unknown"
@@ -367,7 +379,8 @@ class DatabaseManager:
             # Usar 'append'. A chave primária 'time' deve lidar com duplicatas se o SQLite estiver configurado corretamente
             # ou se a lógica de 'overwrite' for usada antes desta chamada.
             # Deixar pandas/SQLAlchemy lidar com a citação do nome da tabela
-            self._upsert_dataframe(table_name, df_to_save, received_at=received_at, origin=origin)
+            self._upsert_dataframe(table_name, df_to_save, received_at=received_at, origin=origin,
+                                   series=series, resampled=resampled)
 
             log.info(f"Dados para {symbol} ({timeframe_name}) salvos com sucesso em '{table_name}'.")
             return True
@@ -538,7 +551,8 @@ class DatabaseManager:
                 apply.append({**next(iter(candidates.values())), **winner})
         return apply
 
-    def _upsert_dataframe(self, table_name, df, *, received_at=None, origin="write:unknown"):
+    def _upsert_dataframe(self, table_name, df, *, received_at=None, origin="write:unknown",
+                          series=None, resampled=None):
         """Insere ou atualiza linhas pela chave primária 'time'. df indexado por 'time'.
 
         Tudo numa transação: falha em qualquer bloco desfaz os anteriores e os recebimentos.
@@ -554,6 +568,9 @@ class DatabaseManager:
             if isinstance(r['time'], pd.Timestamp):
                 r['time'] = r['time'].to_pydatetime()
         with self.engine.begin() as conn:
+            if series is not None:
+                from mt5_extracao.resample import publish_origin
+                publish_origin(conn, table_name, series, resampled)
             records = self._receive(conn, table_name, records, received_at, origin)
             # SQLite reaproveita um único comando parametrizado via executemany.
             # PostgreSQL mantém o INSERT multivalorado para limitar viagens ao servidor.

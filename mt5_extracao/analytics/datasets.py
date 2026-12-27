@@ -440,7 +440,8 @@ class SnapshotView:
 
 _EVIDENCE_COLUMNS = ["table_name", "block_start", "block_end", "rows", "status", "quality_json"]
 _QUALITY_KEYS = {"quality_version", "family", "origin", "origin_basis", "reported_fields", "minute_proofs",
-                 "received_at", "complete_market_coverage", "clock_basis", "symbol", "bar_proofs", "duplicate_bar_times", "timeframe"}
+                 "received_at", "complete_market_coverage", "clock_basis", "symbol", "bar_proofs", "duplicate_bar_times", "timeframe",
+                 "offline_derivation"}
 _DERIVED_FIELDS = ["symbol", "tf", "session_id", "bar_start_utc", "bar_start_broker", "bar_end_utc", "open", "high",
                    "low", "close", "tick_volume", "real_volume", "real_volume_known", "quality_status",
                    "coverage_ratio", "revision", "input_hash", "computed_at_utc"]
@@ -467,16 +468,17 @@ def _evidence_items(frame):
 
 def _acquisition_evidence(db, symbol, families, conn, first_utc, end_utc, bars):
     frame = pd.DataFrame(columns=_EVIDENCE_COLUMNS)
-    if not families or not inspect(conn).has_table("_extraction_log"):
+    if not families:
         return frame
     tables = [db.find_table_for_symbol(symbol, family, connection=conn) for family in families]
     tables = [table for table in tables if table is not None]
     if not tables:
         return frame
-    marks = ",".join(f":t{i}" for i in range(len(tables)))
-    frame = pd.read_sql(text(f"SELECT {','.join(_EVIDENCE_COLUMNS)} FROM _extraction_log "
-                             f"WHERE table_name IN ({marks}) ORDER BY table_name,block_start,block_end"),
-                        conn, params={f"t{i}": table for i, table in enumerate(tables)})
+    if inspect(conn).has_table("_extraction_log"):
+        marks = ",".join(f":t{i}" for i in range(len(tables)))
+        frame = pd.read_sql(text(f"SELECT {','.join(_EVIDENCE_COLUMNS)} FROM _extraction_log "
+                                 f"WHERE table_name IN ({marks}) ORDER BY table_name,block_start,block_end"),
+                            conn, params={f"t{i}": table for i, table in enumerate(tables)})
     first_minute = int(first_utc.value // 60_000_000_000)
     last_minute = int((end_utc.value - 1) // 60_000_000_000)
     times = {pd.Timestamp(value).isoformat() for value in bars.time}
@@ -509,6 +511,14 @@ def _acquisition_evidence(db, symbol, families, conn, first_utc, end_utc, bars):
             frame.at[index, "quality_json"] = _json(clean)
         except (ValueError, TypeError, KeyError, AttributeError):
             frame.at[index, "quality_json"] = None
+    # O comprovante nasce da leitura consistente de preços. Nunca confiar nesse campo no log de terceiros.
+    from .offline_derivation import inspect_window
+    proof = inspect_window(db, conn, bars, symbol, tf)
+    if proof:
+        metadata = dict(quality_version=1, family="bars", symbol=symbol, timeframe=tf.name, origin="generated",
+                        offline_derivation=proof, duplicate_bar_times=[], bar_proofs=[])
+        frame.loc[len(frame)] = [tables[0], str(bars.time.iloc[0]), str(bars.time.iloc[-1]), len(bars),
+                                 "resampled", _json(metadata)]
     return frame
 
 
