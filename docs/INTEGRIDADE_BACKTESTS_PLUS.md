@@ -287,3 +287,16 @@ uma pausa justificada somente quando a janela inteira coincide com a grade docum
 e vigente. A verificação se repete no manifesto congelado. Compare datas da revisão com
 o livro do ensaio. Para reproduzir em uma base de testes, execute `tests/test_plus_quote_sessions.py`
 e as jornadas de boletim e confirmação. Há uma prova com o mesmo serviço em PostgreSQL.
+
+## P2 · Composição e contribuições da carteira
+
+No livro de uma execução da grade selecionada, abra **Compor Ultra · carteira por ativo e tempo**. Confira a origem, o método e a situação de cada hipótese. Atualize as revisões depois de salvar o Manual verificado de cada participante.
+
+- Só concorrem hipóteses da mesma seleção, com as três etapas concluídas, pacote reproduzido, prova técnica vigente no Tester e revisão Manual vinculada. A composição original vem do livro. A tela recebe identificadores para a escolha. Não pode enviar caminhos, código, parâmetros substitutos ou pesos.
+- Os perfis compatíveis com o motor compartilhado da carteira são Donchian, EMA+ATR, Bandas com RSI, ORB, Squeeze, Estocástico, VWAP, Madrid e HA/HiLo. S09 e Pullback têm contrato individual diferente. Super ATR de cruzamento usa outra fonte e lote fixo. O Expert de Super ATR Triplo não o representa.
+- Cada participante ocupa um orçamento com identificador próprio. O limite de 32 orçamentos vem de `CHDKPortfolioRiskGuard.ParseBudgets`. O teto de pesquisa da carteira é de 1% e o de uma rota é de 0,5%. Novas revisões ou mudanças só do percentual de risco não multiplicam uma condição. O índice agrupa o cálculo do sinal por ativo, tempo, definição e orientação. As ações seguem a ordem de revisão, com gestão separada. A fila de hipóteses da pesquisa pode ser maior que uma carteira.
+- A simulação conjunta de volumes fixos não recalcula as propostas individuais. Cada entrada usa os negócios do Tester de origem. As reservas limitam lotes e exposição antes do resultado da saída. A estimativa de margem usa a referência de cada lado, soma os valores brutos sem abatimento por hedge e conserva 20% de folga. Saldo fechado, maior perda no dia/semana e queda desde o pico são verificados na ordem dos eventos. As operações se sobrepõem até a liquidação. A exposição real exige a medição no teste conjunto.
+- Compare **Sem a rota** e **Contribuição**. A segunda é a diferença entre a projeção completa e a mesma carteira sem o participante. O valor já leva em conta as operações que passam a caber na ausência dele. Somar as contribuições não reconstrói o resultado. Repita a composição apenas para verificar as mesmas provas. Escolher uma combinação após inspecionar resultados é uma nova decisão de pesquisa.
+- Baixe a composição para preservar a escolha e verifique a reprodução. O arquivo desta etapa descreve a carteira congelada. O pacote de execução no Tester é preparado separadamente, após identificar a fita de mercado. Nada é ativado na conta.
+
+A tabela aditiva `_plus_ultra_plans` conserva cada revisão por conteúdo. Exercite o índice, as contribuições, a indisponibilidade de origens e a leitura pelo navegador com `tests/test_plus_portfolio.py` e `tests/test_plus_portfolio_browser.py`. O cenário de 10 mil condições sintéticas mede a correção da distribuição de sinais no índice Python. A capacidade do Expert requer ensaios específicos e permanece limitada pelos orçamentos do guarda.

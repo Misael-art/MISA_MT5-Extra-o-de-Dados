@@ -3,6 +3,7 @@ import { entryModes } from "./entry_modes.js";
 import { clockText } from "./periods.js";
 import { methodDetail } from "./batch_review.js";
 import { vetoReasons } from "./contracts.js";
+import { portfolioPanel } from "./portfolio.js";
 import { candidatePanel } from "./candidates.js";
 import { forwardPanel } from "./forward.js";
 import { evidencePanel, assessmentButton } from "./run_evidence.js";
@@ -62,6 +63,7 @@ export function openBook(id) {
           forwardPanel(data, () => { chart?.dispose(); clear(summary); return load(0); }),
           evidencePanel(data),
           candidatePanel(data),
+          portfolioPanel(data),
           h("details", {}, h("summary", {}, "Identidade dos dados e do cálculo"),
             h("p", {}, "Série · " + (data.data_manifest_id || "sem referência")),
             h("p", {}, "Cálculo · " + (data.identity?.digest || "sem identidade")),

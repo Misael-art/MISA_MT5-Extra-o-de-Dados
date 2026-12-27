@@ -2147,6 +2147,22 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         from . import run_book
         return _with_db(run_book.book, run_id, offset)
 
+    @app.get("/api/backtests/ultra/groups/{run_id}")
+    def ultra_cohort(run_id: str):
+        from .ultra_view import options
+        return _with_db(options, run_id)
+
+    @app.get("/api/backtests/ultra/plans/{ident}")
+    def ultra_plan(ident: str, download: bool = False):
+        from .ultra_view import document
+        from mt5_extracao.experiments.schema import encoded
+        data = _with_db(document, ident, download)
+        if download and isinstance(data, dict):
+            return Response(encoded(data), media_type="application/json",
+                            headers={"Content-Disposition": f'attachment; filename="ultra-{ident[:16]}.json"'})
+        return data
+
+
     @app.get("/api/backtests/candidates/{run_id}")
     def research_candidate(run_id: str):
         from . import candidate_view

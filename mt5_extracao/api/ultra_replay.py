@@ -3,6 +3,7 @@ import json
 
 from .ultra_audit import check_slot
 from .. import profit_factor
+from ..composition.ultra import slot_name
 from ..composition.schema import canonical_json
 from ..experiments.schema import digest
 
@@ -30,7 +31,7 @@ def _preset(receipt):
     _require(market["snapshot_sha256"] == receipt["manifest_hash"] and len(receipt["manifest_hash"]) == 64)
     _require(2 <= len(plan["routes"]) == len(receipt["slots"]) <= 32)
     for route, slot in zip(plan["routes"], receipt["slots"]):
-        _require(slot["key"] == route["strategy"] + ":" + route["timeframe"]
+        _require(slot["key"] == (slot_name(route) if plan.get("variant") == "plus" else route["strategy"] + ":" + route["timeframe"])
                  and slot["magic"] == route["magic"] and slot["run_id"] == route["run_id"])
     # Contrato do ramo de carteiras congeladas de ultra_market_portfolio.export.
     # Somente o JSON. Não compilar Expert, abrir caminhos do recibo ou chamar o Tester.

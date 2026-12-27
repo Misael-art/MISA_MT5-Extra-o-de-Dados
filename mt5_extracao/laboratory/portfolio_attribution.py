@@ -113,9 +113,11 @@ def _project(policy, rows, limits):
     """A prioridade segue a lista congelada no plano. As perdas aqui usam capital realizado."""
     account = dict(balance=policy["deposit_cents"],top=policy["deposit_cents"],day=None,week=None,dd=0.)
     opened, accepted, refused = [], [], []
-    together = peak = 0
+    together = peak = peak_margin = 0
+    strict = policy.get("study_contract") == "position_reserves_v1"
+
     def period(t):
-        day = t // 86400
+        day = t // (86400000 if strict else 86400)
         week = (day+3) // 7
         if account["day"] != day:
             account.update(day=day,opening=account["balance"],day_loss=0.)
@@ -123,9 +125,9 @@ def _project(policy, rows, limits):
             account.update(week=week,monday=account["balance"],week_loss=0.)
     cap = _positive(policy["cap_pct"])
     for row in rows:
-        a, index = row["entry"], row["owner"]
+        a, index = row["entry_msc" if strict else "entry"], row["owner"]
         while opened and opened[0][0] <= a:
-            end, _, pnl, _, _, _ = heapq.heappop(opened)
+            end, _, pnl, _, _, _, _ = heapq.heappop(opened)
             period(end)
             balance = account["balance"] + pnl
             high = max(account["top"],balance)
@@ -141,26 +143,51 @@ def _project(policy, rows, limits):
         daily, weekly, draw = (_positive(route["inputs"][k]) for k in
                                 ("InpDailyLossPct","InpWeeklyLossPct","InpMaxDrawdownPct"))
         money = account["balance"]*risk/100
-        pending = sum(item[5] for item in opened if item[3] == index)
+        pending = sum(item[5] for item in opened if strict or item[3] == index)
         room = account["opening"]*daily/100 + account["balance"] - account["opening"] - pending
         reason = "cap" if sum(item[4] for item in opened)+risk > cap+1e-9 else None
         if not reason and limits:
             reason = ("drawdown" if account["dd"] >= draw else "weekly" if account["week_loss"] >= weekly
                       else "daily" if account["day_loss"] >= daily else "day_left" if money > room+1e-4 else None)
+        margin = 0
+        if strict:
+            # Réplica de admissões a lotes fixados pelo livro. Sem antecipar saídas ou beneficiar da margem de hedge.
+            margin = row["margin_cents"]
+            _require(type(margin) is int and margin > 0, "Falta margem por posição do livro.")
+            if not reason and pending + money > account["balance"] * cap / 100 + 1e-6:
+                reason = "cap"
+            if not reason and money > account["monday"]*weekly/100 + account["balance"] - account["monday"] - pending + 1e-6:
+                reason = "week_left"
+            if not reason and money > account["top"]*draw/100 + account["balance"] - account["top"] - pending + 1e-6:
+                reason = "peak_left"
+            if not reason and any(p[3] == index for p in opened):
+                reason = "owner"
+            if not reason and row["risk_cents"] > math.floor(money + 1e-6):
+                reason = "volume"
+            if not reason and (sum(p[6] + math.ceil(p[5]) for p in opened) + margin + math.ceil(money)
+                               > account["balance"] * (1 - policy["margin_buffer_pct"] / 100)):
+                reason = "margin"
         if reason:
             refused.append(dict(row,reason=reason))
             continue
         together += bool(opened)
-        heapq.heappush(opened,(row["exit"],len(accepted),row["net"],index,risk,money))
+        end = row["exit_msc" if strict else "exit"]
+        heapq.heappush(opened, (end, len(accepted), row["net"], index, risk, money, margin))
+        peak_margin = max(peak_margin, sum(p[6] for p in opened))
         peak = max(peak,len(opened))
         accepted.append(row)
-    return dict(rows=accepted,blocked=refused,overlap=together,peak=peak)
+    if strict:
+        while opened:
+            account["balance"] += heapq.heappop(opened)[2]
+            _require(account["balance"] > 0, "Saldo esgotado no fechamento do estudo.")
+    return dict(rows=accepted, blocked=refused, overlap=together, peak=peak, peak_margin=peak_margin)
 
 
 def _projection(policy, source):
     study = policy["study"]["full"]
     alternatives = {}
-    for name, limits in (("cap",False),("cap_account",True)):
+    versions = (("position_reserves_v1", True),) if policy.get("study_contract") else (("cap",False),("cap_account",True))
+    for name, limits in versions:
         model = _project(policy, source, limits)
         selected = model["rows"]
         if (len(selected) == study["n"] and sum(r["net"] for r in selected)==cents(study["net"])

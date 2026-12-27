@@ -22,6 +22,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P2 · Grade de cotação por janela** O mesmo serviço compara a grade na revisão e no manifesto congelado. Ver [Grade de cotação](INTEGRIDADE_BACKTESTS_PLUS.md#p2--grade-de-cotação-por-janela).
 
+**P2 · Carteira por ativo e tempo** O índice de sinais preserva prioridades e impede revisões repetidas. Recriar o plano verifica os ensaios, os manuais e a paridade dos passes. Ver [Composição e contribuições](INTEGRIDADE_BACKTESTS_PLUS.md#p2--composição-e-contribuições-da-carteira).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

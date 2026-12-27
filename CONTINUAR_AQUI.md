@@ -18,6 +18,8 @@
 
 **P2 · Grade de cotação por janela** O lote confere as aberturas da série no período solicitado. O histórico de contrato aceita a semana de cotação, as pausas e as exceções documentadas.
 
+**P2 · Carteira por ativo e tempo** Abra o livro de um participante da grade e confira as origens em Compor Ultra. A composição verifica os participantes e reconta as entradas autorizadas com e sem cada um deles, sem ativar nada.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),
