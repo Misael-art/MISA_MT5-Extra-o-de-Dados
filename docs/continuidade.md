@@ -16,6 +16,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P1 · Conferência das barras montadas** Rever a cobertura e a prova da montagem por janela em SQLite e PostgreSQL. Ver [Conferência das barras montadas](INTEGRIDADE_BACKTESTS_PLUS.md#conferência-das-barras-montadas).
 
+**P2 · Campanha e carteira histórica** A assinatura anterior ao enriquecimento da matriz, os pares (lote, trabalho), os passes, o proprietário e a primeira divergência ficam disponíveis no Laboratório. A carteira reconstitui a ordem do estudo e concilia custos e participantes. Ver [Conferência histórica](INTEGRIDADE_BACKTESTS_PLUS.md#p2--conferência-de-campanha-e-carteira-histórica).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 
