@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Optional
 
+from .batch_history import LocalBatchHistory
 from .studies import StudyError
 
 log = logging.getLogger(__name__)
@@ -318,12 +319,10 @@ def _strategy_result(result, df, spec, strategy, symbol, tf, source_tf):
 
 # --- lote robôs × ativos × TFs ---------------------------------------------------------------------------
 
-class BacktestBatches:
+class BacktestBatches(LocalBatchHistory):
     """Um lote por vez (testes pesados no host); cancelar para entre testes e o checkpoint permite retomar."""
 
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._jobs: dict = {}
+    workflow = "plus-batch-v2"
 
     @staticmethod
     def _selection(ctx, body):
@@ -392,22 +391,6 @@ class BacktestBatches:
                 "quality": {r["coverage"]["key"]: quality.get(r["coverage"]["key"]) for r in matrix if r["coverage"]},
                 **plan}
 
-    def resume(self, ctx, batch_id, body):
-        import re
-        from mt5_extracao.robots import batch_retry, budget
-        if (not re.fullmatch("[0-9a-f]{32}", batch_id) or not isinstance(body, dict)
-                or set(body) != {"revision", "confirm"} or body["confirm"] is not True
-                or not isinstance(body["revision"], str)):
-            raise StudyError("retomada_invalida", "Confirme a retomada do plano original, sem ajustes.", 400)
-        if ctx.db is None:
-            raise StudyError("base_indisponivel", ctx.db_error or "Base indisponível.", 503)
-        saved = budget.checkpoint(ctx.db, batch_id)
-        offer = batch_retry.offer(saved)
-        if not offer or body["revision"] != offer["revision"]:
-            raise StudyError("retomada_alterada", "O lote mudou ou não aceita retomada. Confira a última execução.", 409)
-        request = saved["plan"]["context"]["request"]
-        return self.submit(ctx, request, recovery_id=batch_id, expected_revision=offer["revision"])
-
     def submit(self, ctx, body, *, recovery_id=None, controls=None, expected_revision=None) -> dict:
         from datetime import datetime
         from mt5_extracao.robots import batch_review, budget as journal
@@ -442,8 +425,8 @@ class BacktestBatches:
         start = datetime.fromisoformat(context["begin"]) if context["begin"] else None
         end = datetime.fromisoformat(context["finish"]) if context["finish"] else None
         with self._lock:
-            if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
-                raise StudyError("lote_em_andamento", "Já há um lote de backtests em andamento; aguarde ou cancele-o.", 409)
+            if self._busy():
+                raise StudyError("lote_em_andamento", "Já há um lote de backtests em andamento. Confira Dados ou Backtests e aguarde ou cancele-o.", 409)
             try:
                 local_config = batch_review.research_config(ctx.config, context)
                 db = batch_review.research_database(db,context)
@@ -461,8 +444,13 @@ class BacktestBatches:
                         if v["state"] not in ("na_fila", "executando")]
             for key in finished[:-MAX_JOBS]:
                 self._jobs.pop(key, None)
-        threading.Thread(target=self._run, args=(ctx, job, robots, symbols, tfs, start, end),
-                         name=f"mt5p-lote-{job['job_id']}", daemon=True).start()
+        try:
+            threading.Thread(target=self._run, args=(ctx, job, robots, symbols, tfs, start, end),
+                             name=f"mt5p-lote-{job['job_id']}", daemon=True).start()
+        except RuntimeError as exc:
+            with self._lock:
+                self._jobs.pop(job["job_id"], None)
+            raise StudyError("executor_indisponivel", "Não foi possível iniciar o executor. Confira os recursos.", 503) from exc
         return self.public(job)
 
     def _run(self, ctx, job, robots, symbols, tfs, start, end):
@@ -522,7 +510,10 @@ class BacktestBatches:
                 reason=budget.reason, remaining=remaining, exclusions=job["context"]["exclusions"],
                 exploratory=sum(r.get("exploratory", True) and r["run"] is not None for r in results),
                 resources=budget.measurements))
-            if failed or remaining:
+            if budget.measurements.get("canceled_before_start"):
+                job["result"] = self._canceled_before_start(budget, job["result"])
+                job["current"] = job["total"] - job["result"]["remaining"]
+            elif failed or remaining:
                 from mt5_extracao.robots import batch_retry, budget as journal
                 job["result"]["retry"] = batch_retry.offer(journal.checkpoint(budget.db, budget.batch_id))
             terminal = ("cancelado" if budget.measurements.get("user_canceled") and partial else "interrompido" if partial
@@ -558,147 +549,8 @@ class BacktestBatches:
                                    f"{summary.get('skipped', 0)} pulado(s), {summary.get('failed', 0)} sem teste; "
                                    f"{job['elapsed_s']} s).", "WARNING" if job["state"] == "erro" else "INFO")
 
-    @staticmethod
-    def _screen(data, offset, limit, *, page_already_loaded=False):
-        """Resumo específico para a tabela. O contrato anterior continua disponível sem os parâmetros de página."""
-        if not limit:
-            return data
-        from collections import Counter
-        view = {k: v for k, v in data.items() if k not in ("lines", "request", "result")}
-        view["lines"] = data.get("lines", [])[-8:]
-        if not data.get("result"):
-            return view
-        record = data["result"]
-        result = {k: v for k, v in record.items() if k not in ("batch", "exclusions")}
-        result["exclusion_counts"] = dict(Counter(item.get("reason") or "other" for item in record.get("exclusions", [])))
-        result["exclusion_examples"] = {}
-        for item in record.get("exclusions", []):
-            first = (item.get("reasons") or [{}])[0]
-            result["exclusion_examples"].setdefault(item.get("reason") or "other", first.get("message") or "Outros")
-        rows = record["batch"]
-        if not page_already_loaded:
-            offset = offset if offset < len(rows) else 0
-            result.update(offset=offset, result_count=len(rows))
-            rows = rows[offset:offset+limit]
-        result.update(limit=limit, batch=[])
-        for row in rows:
-            compact = dict(row)
-            run = row.get("run")
-            if run:
-                metrics = {k: run["metrics"].get(k) for k in
-                           ("trades", "win_rate", "profit_factor", "profit_factor_status", "return_pct",
-                            "max_drawdown_pct", "max_floating_drawdown_pct", "net_profit")}
-                compact["run"] = dict(run_id=run["run_id"], source=run["source"], metrics=metrics)
-            result["batch"].append(compact)
-        return dict(view, result=result)
-
-    def latest(self, db, *, offset=0, limit=None):
-        with self._lock:
-            if self._jobs:
-                return self.public(max(self._jobs.values(), key=lambda j: j["created"]), offset=offset, limit=limit)
-        from sqlalchemy import inspect, text
-        import json
-
-        if db is None or not inspect(db.engine).has_table("_robot_batch_queue"):
-            return None
-        batch_id = None
-        with db.engine.connect() as conn:
-            for identifier, payload in conn.execution_options(yield_per=8).execute(text(
-                    "SELECT batch_id,plan_json FROM _robot_batch_queue ORDER BY updated_at DESC,batch_id DESC")):
-                plan = json.loads(payload)
-                ctx = plan.get("context") or {}
-                if ctx.get("workflow") == "plus-batch-v2" or (
-                        not ctx and len(plan["jobs"]) > 1 and all(r["kind"] == "python" for r in plan["jobs"])):
-                    batch_id = identifier
-                    break
-        if not batch_id:
-            return None
-        return self._archive(db, batch_id, offset=offset, limit=limit)
-
-    def _archive(self, db, batch_id, *, offset=0, limit=None):
-        from mt5_extracao.robots import budget, backtest, store
-        saved = budget.checkpoint(db, batch_id)
-        if not saved:
-            return None
-        heads = {j["job_key"]: j for j in saved["jobs"]}
-        items, failed, reused, interrupted, exploratory = [], 0, 0, 0, 0
-        plan = saved["plan"]
-        entries = [(entry, heads[entry["key"]]) for entry in plan["jobs"] if entry["key"] in heads]
-        count = len(entries)
-        start = offset if limit and offset < count else 0
-        stop = start+limit if limit else count
-        existing = store.available_runs(db, (head["run_id"] for _, head in entries if head["status"] == "completed"))
-        shown = [head["run_id"] for _, head in entries[start:stop]
-                 if head["status"] == "completed" and head["run_id"] in existing]
-        by_id = {}
-        for first in range(0, len(shown), 100):
-            by_id.update({r["run_id"]: backtest.compact_run(r) for r in
-                          store.load_run_summaries(db, run_ids=shown[first:first+100])})
-        for i, (entry, head) in enumerate(entries):
-            last = (head.get("history") or [{}])[-1]
-            why = last.get("reason", "")
-            exists = head["status"] == "completed" and head["run_id"] in existing
-            if start <= i < stop and exists:
-                exists = head["run_id"] in by_id
-            if head["status"] == "completed" and not exists:
-                why = "O resultado referenciado não está disponível."
-            skipped = exists and why.startswith("reutilizado")
-            limited = (entry.get("directive") or {}).get("exploratory", True)
-            exploratory += int(bool(exists and limited))
-            reused += int(skipped)
-            if head["status"] in ("interrupted", "running"):
-                interrupted += 1
-            elif not exists:
-                failed += 1
-            if not start <= i < stop:
-                continue
-            run = by_id[head["run_id"]] if exists else None
-            items.append(dict(robot=entry["robot"], symbol=entry["symbol"], timeframe=entry["timeframe"],
-                              skipped=skipped, error=why if not run else "", run=run,
-                              interrupted=head["status"] in ("interrupted", "running"),
-                              reuse_basis=("checkpoint" if why.startswith("reutilizado do checkpoint")
-                                           else "execution_identity" if skipped else ""),
-                              exploratory=limited, variant=(entry.get("directive") or {}).get("variant")))
-        total = len(plan["jobs"])
-        remaining = total - count + interrupted
-        status = saved["status"]
-        state = ("cancelado" if status == "interrupted" and saved["measurements"].get("user_canceled")
-                 else "interrompido" if remaining or status not in ("failed", "completed")
-                 else "parcial" if failed and failed < total else "erro" if failed or status == "failed"
-                 else "concluido")
-        exclusions = (plan.get("context") or {}).get("exclusions", [])
-        from mt5_extracao.robots.batch_retry import offer
-        data = _jsonable(dict(job_id=None, batch_id=batch_id, state=state, stage=state, archived=True, lines=[],
-                              current=total-remaining, total=total, requested=total+len(exclusions), excluded=len(exclusions),
-                              elapsed_s=saved["elapsed"], error=None, result=dict(
-                                  batch=items, batch_id=batch_id, batch_status=status, reason=saved["reason"],
-                                  resources=saved["measurements"], retry=offer(saved),
-                                  remaining=remaining, exclusions=exclusions, exploratory=exploratory,
-                                  summary=dict(total=total, tested=total-remaining-failed-reused,
-                                               skipped=reused, failed=failed))))
-        if limit:
-            data["result"].update(result_count=count, offset=start)
-        return self._screen(data, start, limit, page_already_loaded=True)
-
-    def get(self, job_id: str) -> Optional[dict]:
-        with self._lock:
-            return self._jobs.get(job_id)
-
-    def items(self) -> list:
-        with self._lock:
-            return list(self._jobs.values())
-
     def cancel(self, job_id: str) -> Optional[dict]:
         job = self.get(job_id)
         if job is not None and job["state"] in ("na_fila", "executando"):
             job["budget"].cancel(user=True)
         return job
-
-    @staticmethod
-    def public(job: dict, *, offset=0, limit=None) -> dict:
-        data = {k: job.get(k) for k in ("job_id", "state", "stage", "request", "batch_id", "current", "total",
-                                        "elapsed_s", "error", "excluded", "requested")}
-        data["lines"] = job["lines"][-8:] if limit else list(job["lines"])
-        if data["state"] not in ("na_fila", "executando"):
-            data["result"] = job["result"]
-        return BacktestBatches._screen(data, offset, limit)

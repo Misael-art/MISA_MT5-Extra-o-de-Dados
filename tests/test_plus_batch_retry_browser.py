@@ -42,6 +42,7 @@ def test_retry_keeps_original_selection_and_previous_run(chrome_plus):
     page.click("Confirmar retomada do lote")
     page.text("Concluído · 2/2")
     page.text("Reutilizados 1 · Falhas 0 · Pendentes 0")
+    page.text("Reutilizado · Exploratório")
     wait_for("Encerramento da retomada",lambda: not page.js("!!document.querySelector('.retry-batch')"))
     wait_for("Monitor da retomada", lambda: page.js("""(() => {
         const bar = document.querySelector('.bt-summary')?.innerText || '';

@@ -13,11 +13,11 @@ não começa testes novos). Robôs MQL5 exigem o Strategy Tester em um fluxo sep
 import json
 import logging
 import secrets
-import threading
 import time
 from pathlib import Path
 from typing import Optional
 
+from .batch_history import LocalBatchHistory
 from .studies import StudyError
 
 log = logging.getLogger(__name__)
@@ -139,14 +139,13 @@ def set_benchmark(db, body) -> dict:
     return {"symbol": symbol.strip(), "benchmark": benchmark.strip() or None}
 
 
-class Batteries:
+class Batteries(LocalBatchHistory):
     """A bateria do "Iniciar Backtest" da Minha base: uma por vez, cancelável pela tela ou pela Atividade."""
 
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._jobs: dict = {}
+    workflow = "plus-base-v2"
 
-    def submit(self, ctx, body, on_finish=None, *, recovery_id=None, controls=None, review_only=False) -> dict:
+    def submit(self, ctx, body, on_finish=None, *, recovery_id=None, controls=None, review_only=False,
+               expected_revision=None) -> dict:
         from mt5_extracao import timeframes
         from mt5_extracao.robots import catalog, runner, batch_review, budget
         body = body if isinstance(body, dict) else {}
@@ -180,6 +179,10 @@ class Batteries:
             if not history or history["plan"].get("context", {}).get("workflow") != "plus-base-v2":
                 raise StudyError("revisao_ausente", "Plano da bateria indisponível para retomada.", 409)
             context = history["plan"]["context"]
+            if expected_revision is not None:
+                from mt5_extracao.robots.batch_retry import revision
+                if revision(history) != expected_revision or context["request"] != body:
+                    raise StudyError("retomada_alterada", "A bateria mudou. Confira a última execução.", 409)
             directives = [e["directive"] for e in history["plan"]["jobs"]]
         else:
             matrix = []
@@ -211,7 +214,7 @@ class Batteries:
                     or "parameter_grid" in request) and body.get("review_id") != plan["review_id"]:
                 raise StudyError("revisao_alterada", "A bateria mudou. Revise a seleção e os contratos novamente.", 409)
             directives = list(batch_review.directives(plan))
-            context = dict(batch_review.context(plan), workflow="plus-base-v2")
+            context = dict(batch_review.context(plan), workflow=self.workflow, request=request)
             if not directives:
                 raise StudyError("sem_elegiveis", "Nenhuma combinação elegível. Revise os contratos e as séries.",
                                  422, counts=plan["counts"])
@@ -222,11 +225,13 @@ class Batteries:
         bounds = {k: datetime.fromisoformat(context[v]) if context.get(v) else None
                   for k, v in (("start", "begin"), ("end", "finish"))}
         with self._lock:
-            if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
-                raise StudyError("bateria_em_andamento", "Já há uma bateria em andamento; aguarde ou cancele-a.", 409)
+            if self._busy():
+                raise StudyError("bateria_em_andamento", "Já há um lote em andamento. Confira Dados ou Backtests e aguarde ou cancele-o.", 409)
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "created": time.monotonic(),
                    "request": dict(body) if recovery_id else request, "excluded": len(context["exclusions"]),
-                   "current": 0, "total": len(jobs), "lines": [], "result": None, "error": None, "results": []}
+                   "current": 0, "total": len(jobs), "lines": [], "result": None, "error": None, "results": [],
+                   "exclusions": context["exclusions"], "requested": len(jobs)+len(context["exclusions"]),
+                   "exploratory": {id(j):d["exploratory"] for j, d in zip(jobs, directives)}}
             from .backtest_resume import Resume
             limits = runner.limits_from_config(ctx.config)
             limits["max_workers"] = 1
@@ -235,10 +240,11 @@ class Batteries:
                 db = batch_review.research_database(db,context)
             except ValueError as exc:
                 raise StudyError("revisao_invalida", str(exc)) from exc
-            batch = runner.BatchRunner(db, local_config, jobs, batch_id=recovery_id,
+            batch = runner.BatchRunner(db, local_config, jobs, batch_id=recovery_id, compact=True,
                                        governor=runner.ResourceGovernor(**limits),
                                        prepare_options={"context": context, "directives": directives, **bounds},
                                        on_event=lambda event: self._event(ctx, job, event, on_finish))
+            batch.budget.expected_revision = expected_revision
             batch.observe(ctx.backtest_monitor, "Minha base")
             batch.watch.excluded = job["excluded"]
             batch.watch.recovery = Resume(db, "base", job["request"], controls)
@@ -249,7 +255,11 @@ class Batteries:
             for key in finished[:-MAX_JOBS]:
                 self._jobs.pop(key, None)
             job["state"] = "executando"
-            batch.start()
+            try:
+                batch.start()
+            except RuntimeError as exc:
+                self._jobs.pop(job["job_id"], None)
+                raise StudyError("executor_indisponivel", "Não foi possível iniciar a bateria. Confira os recursos.", 503) from exc
         return self.public(job)
 
     def _event(self, ctx, job, event, on_finish):
@@ -261,42 +271,64 @@ class Batteries:
                            f"(CPU {event['cpu']:.0f}% · RAM {event['ram']:.0f}% · {event['workers']} em paralelo)"
         elif kind == runner.DONE:
             j, run = event["job"], event["run"]
-            job["current"] = event["completed"]
+            deferred = event.get("interrupted", False)
+            if not deferred:
+                job["current"] += 1
             head = f"{j.robot.name} {j.symbol} {j.timeframe}" + (f" · {j.variant}" if j.variant else "")
-            line = f"{head}: não rodou: {event['error']}" if run is None else \
-                f"{head}: {run['metrics']['trades']} operações"
+            reused = event.get("reused", False)
+            outcome = "pendente" if deferred else "falha" if run is None else "reutilizado" if reused else "calculado"
+            line = f"{head} · {outcome} · " + (event["error"] if run is None else f"{run['metrics']['trades']} operações")
             job["lines"].append(line)
             job["results"].append({"robot": j.robot.key, "symbol": j.symbol, "timeframe": j.timeframe,
                                    "error": event["error"] or "", "variant": j.variant,
+                                   "exploratory": job["exploratory"][id(j)], "skipped": reused,
+                                   "reuse_basis": "checkpoint" if reused else "", "interrupted": deferred,
+                                   "status": "interrupted" if deferred else "failed" if run is None else "completed",
                                    "run": backtest.compact_run(run)})
         elif kind == runner.FINISHED:
             batch = job["runner"]
-            partial = bool(batch.budget.reason or batch.error)
-            job["result"] = _jsonable({"batch": job["results"], "batch_id": job["batch_id"],
-                                       "summary": {"total": event["total"], "ok": event["ok"], "failed": event["failed"],
-                                                   "canceled": event["canceled"]},
-                                       "reason": batch.error or batch.budget.reason or None})
-            job["state"] = ("cancelado" if job.get("canceled") and (partial or event["canceled"])
-                            else "erro" if batch.error else "interrompido" if partial or event["canceled"]
-                            else "parcial" if event["failed"] and event["ok"] else "erro" if event["failed"]
-                            else "concluido")
-            if job["state"] == "cancelado":
-                job["error"] = {"state": "cancelado", "message": batch.budget.reason or "Bateria cancelada."}
-            job["elapsed_s"] = round(time.monotonic() - job["created"], 3)
-            job["stage"] = job["state"]
-            ctx.events.add("backtest", f"Bateria da Minha base {job['batch_id'][:12]}: {job['state']} "
-                                       f"({event['ok']} testado(s), {event['failed']} com falha, "
-                                       f"{event['canceled']} cancelado(s)).")
-            if on_finish is not None:
-                on_finish()
+            try:
+                self._finish(ctx, job, batch, event, on_finish)
+            except Exception as exc:
+                log.exception("Falha ao conferir a bateria encerrada")
+                with self._lock:
+                    job.update(state="erro", stage="erro", error={"state":"falha", "message":str(exc)},
+                               elapsed_s=round(time.monotonic()-job["created"], 3))
+            ctx.events.add("backtest", f"Bateria da Minha base {job['batch_id'][:12]} · {job['state']} "
+                                       f"({job['current']} de {job['total']} processados)")
 
-    def get(self, job_id: str) -> Optional[dict]:
+    def _finish(self, ctx, job, batch, event, on_finish):
+        from mt5_extracao.robots.backtest import batch_counts
+        budget = batch.budget
+        summary, remaining = batch_counts(job["results"], event["total"])
+        partial = bool(budget.reason or remaining)
+        terminal = ("cancelado" if partial and budget.measurements.get("user_canceled")
+                    else "erro" if batch.error and not partial else "interrompido" if partial
+                    else "parcial" if event["failed"] and event["ok"] else "erro" if event["failed"]
+                    else "concluido")
+        result = _jsonable(dict(batch=job["results"], batch_id=job["batch_id"], summary=summary,
+                                batch_status="interrupted" if partial else "failed" if event["failed"] else "completed",
+                                exploratory=sum(bool(row["run"] and row["exploratory"]) for row in job["results"]),
+                                resources=budget.measurements, exclusions=job["exclusions"], remaining=remaining,
+                                retry=None, reason=batch.error or budget.reason or None))
+        if budget.closed_here and (partial or event["failed"] or batch.error):
+            saved = self._archive(ctx.db, budget.batch_id)
+            if saved:
+                result, terminal = saved["result"], saved["state"]
+        elif budget.measurements.get("canceled_before_start"):
+            result = self._canceled_before_start(budget, result)
+        elif not budget.closed_here:
+            terminal = "erro"
+            result["reason"] = batch.error or budget.reason or "Confira o checkpoint antes de prosseguir."
+            result["batch_status"] = "failed"
+        error = None
+        if terminal in ("cancelado", "interrompido", "erro"):
+            error = {"state": terminal, "message": result.get("reason") or "Confira as linhas da bateria."}
+        if on_finish is not None:
+            on_finish()
         with self._lock:
-            return self._jobs.get(job_id)
-
-    def items(self) -> list:
-        with self._lock:
-            return list(self._jobs.values())
+            job.update(result=result, elapsed_s=round(time.monotonic()-job["created"], 3),
+                       current=job["total"]-result["remaining"], error=error, stage=terminal, state=terminal)
 
     def cancel(self, job_id: str) -> Optional[dict]:
         job = self.get(job_id)
@@ -306,10 +338,12 @@ class Batteries:
         return job
 
     @staticmethod
-    def public(job: dict) -> dict:
-        data = {k: job.get(k) for k in ("job_id", "state", "stage", "request", "batch_id", "current", "total",
-                                        "elapsed_s", "error", "excluded")}
-        data["lines"] = list(job["lines"])
-        if job["state"] not in ("na_fila", "executando"):
-            data["result"] = job["result"]
+    def public(job: dict, *, offset=0, limit=None) -> dict:
+        data = LocalBatchHistory.public(job, offset=offset, limit=limit)
+        if not limit and data.get("result"):
+            # Manter o contrato da bateria sem paginação, inclusive para a Atividade.
+            result = data["result"]
+            s = result["summary"]
+            data["result"] = dict(result, summary=dict(total=s["total"], ok=s["tested"]+s["skipped"],
+                                                       failed=s["failed"], canceled=result["remaining"]))
         return data

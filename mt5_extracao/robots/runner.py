@@ -89,7 +89,7 @@ class ResourceGovernor:
             self.limit = min(self.max_workers, self.limit + 1)
 
 
-def run_job(db, config, job: Job, *, control=None, entry=None) -> dict:
+def run_job(db, config, job: Job, *, control=None, entry=None, batch_reader=None) -> dict:
     execution = (entry or {}).get("execution") or {}
     if execution.get("mode") == "preset_package":
         from ..presets.execution import PresetExecution
@@ -127,6 +127,8 @@ def run_job(db, config, job: Job, *, control=None, entry=None) -> dict:
     options = ({"params": execution["params"]} if "params" in execution else {})
     if (entry or {}).get("directive"):
         options = backtest.directive_options(entry["directive"])
+    if batch_reader is not None:
+        options["batch_reader"] = batch_reader
     return backtest.run_python(db, config, job.robot, job.symbol, job.timeframe, control=control,
                                **options,
                                data_manifest_id=entry.get("data_manifest_id") if entry else None)
@@ -145,10 +147,15 @@ class BatchRunner:
     def __init__(self, db, config, jobs: List[Job], on_event: Optional[Callable] = None,
                  governor: Optional[ResourceGovernor] = None, run: Optional[Callable] = None,
                  mql5_setup: Optional[Callable] = None, budget=None, batch_id=None,
-                 prepare_options=None, validate_recovered=None, validate_job=None):
+                 prepare_options=None, validate_recovered=None, validate_job=None, compact=False):
         self.db, self.config, self.jobs = db, config, list(jobs)
         self.on_event = on_event or (lambda event: None)
         self.governor = governor or ResourceGovernor(**limits_from_config(config))
+        if compact and (self.governor.max_workers != 1 or run is not None or
+                        any(job.robot.kind != catalog.PYTHON for job in self.jobs)):
+            raise ValueError("O resumo compartilhado exige um lote Python sequencial.")
+        self._compact = compact
+        self._reader = None
         self._run = run
         self.watch = None
         self.budget = budget or budget_mod.Budget(db, config, batch_id=batch_id)
@@ -182,7 +189,10 @@ class BatchRunner:
         """Não começa mais nenhum teste; os que já estão rodando terminam."""
         self._cancel.set()
         if self._run is None:
-            self.budget.cancel()
+            if self._compact:
+                self.budget.cancel(user=True)
+            else:
+                self.budget.cancel()
 
     def join(self, timeout: Optional[float] = None) -> bool:
         if self._thread is not None:
@@ -202,6 +212,7 @@ class BatchRunner:
             log.exception("Erro ao avisar o andamento dos backtests")
 
     def _execute(self, job: Job, control) -> dict:
+        from mt5_extracao.backtest_progress import Stopped
         try:
             entry = self._entries[id(job)]
             if entry.get("preparation_error"):
@@ -212,8 +223,15 @@ class BatchRunner:
             from mt5_extracao.backtest_progress import job_key
             with self.watch.track(job_key(job)) if self.watch else nullcontext():
                 record = self._run(self.db, self.config, job) if self._run is not None else run_job(
-                    self.db, self.config, job, control=control, entry=entry)
+                    self.db, self.config, job, control=control, entry=entry,
+                    **({"batch_reader": self._reader} if self._compact else {}))
             return {"job": job, "run": record, "error": ""}
+        except Stopped as exc:
+            if not self._compact:
+                control.result("failed", str(exc))
+                return {"job": job, "run": None, "error": str(exc)}
+            control.result("interrupted", str(exc))
+            return {"job": job, "run": None, "error": str(exc), "interrupted": True, "line_only": True}
         except budget_mod.Interrupted as exc:
             control.result("interrupted", str(exc))
             return {"job": job, "run": None, "error": str(exc), "interrupted": True}
@@ -224,6 +242,12 @@ class BatchRunner:
 
     def _next(self, pending: List[Job], mql5_busy: bool) -> Optional[Job]:
         from mt5_extracao.backtest_progress import job_key
+        if self._compact and self.watch:
+            index = self.watch.next_ready(job_key(job) for job in pending)
+            if index is None:
+                self.budget.check()
+                return None
+            return pending.pop(index)
         for job in pending:
             if self.watch and self.watch.deferred(job_key(job)) and any(
                     not self.watch.deferred(job_key(other)) for other in pending):
@@ -236,21 +260,35 @@ class BatchRunner:
     def _coordinate(self) -> None:
         total, pending, running = len(self.jobs), list(self.jobs), {}
         started = failed = interrupted = 0
+        aborted = False
         cleanup = None
+        from mt5_extracao.backtest_progress import Stopped
+        from .timings import Timings, phase
         governor = self.governor
+        timings = Timings() if self._compact else None
         try:
-            plan = self.budget.prepare([(job.robot, job.symbol, job.timeframe) for job in self.jobs], **self._prepare_options)
+            options = dict(self._prepare_options)
+            if self._compact:
+                from mt5_extracao.analytics.datasets import BatchReader
+                self._reader = options["batch_reader"] = BatchReader(self.db)
+            with phase("prepare"):
+                plan = self.budget.prepare([(job.robot, job.symbol, job.timeframe) for job in self.jobs], **options)
             self._entries = {id(job): entry for job, entry in zip(self.jobs, plan)}
             if self.watch:
                 self.watch.prepared(self.budget)
             from mt5_extracao.backtest_progress import job_key
             recovered = []
             for job in pending:
-                record = self.budget.recovered(self._entries[id(job)]["key"])
+                key = self._entries[id(job)]["key"]
+                with phase("reuse"):
+                    record = self.budget.recovered(key, compact=True) if self._compact else self.budget.recovered(key)
                 if record is not None:
                     if self._validate_recovered is not None:
                         self._validate_recovered(record, self._entries[id(job)])
                     result = dict(job=job, run=record, error="")
+                    if self._compact:
+                        self.budget.remember(key, record)
+                        result.update(run=backtest.compact_run(record), reused=True)
                     self.results.append(result)
                     recovered.append(job)
                     if self.watch:
@@ -266,7 +304,17 @@ class BatchRunner:
                         if job is None:
                             break
                         try:
+                            if self._compact and self.watch:
+                                self.watch.before_decision(job_key(job), reuse=False)
                             control = self.budget.admit(self._entries[id(job)]["key"])
+                        except Stopped as exc:
+                            self.budget.defer(self._entries[id(job)]["key"], str(exc))
+                            self.watch.finish(job_key(job), None, interrupted=True)
+                            item = dict(job=job, run=None, error=str(exc), interrupted=True, line_only=True)
+                            self.results.append(item)
+                            interrupted += 1
+                            self._emit(kind=DONE, completed=len(self.results), total=total, cpu=cpu, ram=ram, **item)
+                            continue
                         except budget_mod.Interrupted as exc:
                             self.error = str(exc)
                             self._cancel.set()
@@ -280,7 +328,12 @@ class BatchRunner:
                         started += 1
                         self._emit(kind=STARTED, index=started, total=total, job=job, cpu=cpu, ram=ram,
                                    workers=len(running) + 1)
-                        running[pool.submit(self._execute, job, control)] = job
+                        if self._compact:
+                            from contextvars import copy_context
+                            future = pool.submit(copy_context().run, self._execute, job, control)
+                        else:
+                            future = pool.submit(self._execute, job, control)
+                        running[future] = job
                     if not running:
                         continue
                     finished, _ = wait(list(running), timeout=SAMPLE_INTERVAL, return_when=FIRST_COMPLETED)
@@ -290,10 +343,13 @@ class BatchRunner:
                         if self.watch:
                             self.watch.finish(job_key(result["job"]), result["run"],
                                               interrupted=result.get("interrupted", False))
+                        if self._compact and result["run"]:
+                            timings.bars += int(result["run"].get("bars", 0))
+                            result["run"] = backtest.compact_run(result["run"])
                         self.results.append(result)
                         interrupted += bool(result.get("interrupted"))
                         failed += result["run"] is None and not result.get("interrupted")
-                        if result.get("interrupted"):
+                        if result.get("interrupted") and not result.get("line_only"):
                             self._cancel.set()
                             self.error = result["error"]
                         cpu, ram = governor.read()
@@ -302,14 +358,20 @@ class BatchRunner:
             self.error = str(exc)
             self._cancel.set()
         except Exception as exc:
+            aborted = True
             self.error = str(exc)
             self.budget.cancel("O lote falhou antes de terminar; consulte o checkpoint e retome.")
             log.exception("Não foi possível concluir o lote de backtests")
         finally:
+            self._reader = None
+            if timings:
+                self.budget.measurements["timing"] = timings.finish()
             if self._cancel.is_set() and not self.budget.reason:
                 self.budget.cancel()
+            elif interrupted and not self.budget.reason:
+                self.budget.cancel("O monitor interrompeu uma ou mais execuções.")
             try:
-                self.budget.finish(failed=bool(failed))
+                self.budget.finish(failed=bool(failed) or aborted)
             except Exception:
                 self.error = "Não foi possível gravar o checkpoint; confira o disco e reinicie o aplicativo antes de retomar."
                 log.exception("Falha ao gravar o estado final do lote")

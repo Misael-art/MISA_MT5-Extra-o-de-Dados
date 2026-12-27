@@ -311,7 +311,7 @@ class Budget:
                 raise ValueError("Versão de checkpoint desconhecida; use uma versão compatível do aplicativo.")
             if previous["plan"].get("signature") != signature:
                 raise ValueError("Checkpoint de outro plano/código/configuração; use um novo lote.")
-            if claim and (context or {}).get("workflow") == "plus-batch-v2":
+            if claim and (context or {}).get("workflow") in ("plus-batch-v2", "plus-base-v2"):
                 from . import batch_retry
                 observed = batch_retry.revision(previous)
                 if self.expected_revision and self.expected_revision != observed:
@@ -556,6 +556,10 @@ class Budget:
     def finish(self, *, failed=False):
         if self.user_canceled:
             self.measurements["user_canceled"] = True
+            if not self._claimed and not failed and self.db is not None:
+                self.measurements["canceled_before_start"] = True
+                self.reason = ("Retomada cancelada durante o preparo. O plano anterior foi preservado."
+                               if self.explicit_id else "Cancelado durante o preparo. Revise a seleção para iniciar outro lote.")
         if self.db is not None and self._claimed:
             state = "interrupted" if self._stop.is_set() or self.reason else "failed" if failed else "completed"
             with self.db.engine.begin() as conn:
