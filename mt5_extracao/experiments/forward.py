@@ -57,6 +57,8 @@ def _state(events, run_id):
             if done:
                 raise ValueError("O protocolo perdeu o registro de acesso.")
             return step, title
+        if "members" in begun:
+            raise ValueError("Protocolo de grupo. Confira no livro a seleção registrada para esta etapa.")
         if begun["run"] != run_id:
             return None, "Outra hipótese foi selecionada. Esta alternativa foi descartada."
         if not done:
@@ -75,58 +77,88 @@ def state(db, record):
     plan = p["definition"]["objective"]["plan"]
     with db.engine.connect() as conn:
         events = _read(conn, p)
-    step, label = _state(events, record["run_id"])
-    ids = [events["forward_finish_"+k]["verdict"] for k in STEPS if "forward_finish_"+k in events]
+    from . import forward_group
+    members = forward_group.grid(db, p)
+    group = None
+    if forward_group.linked(events):
+        view = forward_group.view(db, p, events, record, members)
+        step, label, ids, group = view["step"], view["label"], view["evidence"], view["group"]
+    else:
+        step, label = _state(events, record["run_id"])
+        ids = [events["forward_finish_"+k]["verdict"] for k in STEPS if "forward_finish_"+k in events
+               and events["forward_start_"+k]["run"] == record["run_id"]]
     return dict(id=pid, step=step, status=label, windows=plan["windows"], criteria=plan["criteria"],
-                gap_days=plan["gap_days"], evidence_ids=ids, hypotheses=len(p["definition"]["grid"]))
+                gap_days=plan["gap_days"], evidence_ids=ids, hypotheses=len(p["definition"]["grid"]), group=group,
+                choices=members if step == "select" else [], max_jobs=p["definition"]["budget"]["limits"]["max_jobs"])
 
 
-def _member(db, experiment, pid):
-    p = forward_plan.protocol(db, pid)
+def _membership(p, pack):
+    """Um índice de chaves e referências para toda a grade já concluída."""
+    pid, d = p["protocol_id"], p["definition"]
+    obj = d["objective"]
+    if (not pack or pack["status"] != "completed" or pack["batch_id"] != obj["batch_id"]
+            or len(pack["jobs"]) != len(d["grid"]) or any(it["status"] != "completed" for it in pack["jobs"])
+            or pack["plan"]["context"]["protocol_id"] != pid
+            or len({q["run_id"] for q in pack["jobs"]}) != len(pack["jobs"])
+            or d["grid"] != [v.get("directive") for v in pack["plan"]["jobs"]]):
+        raise ValueError("A descoberta exige o lote íntegro e concluído, inclusive a referência.")
+    members = {q["job_key"]:q["run_id"] for q in pack["jobs"]}
+    by_run, origins = {}, {}
+    for job in pack["plan"]["jobs"]:
+        key = members.get(job["key"])
+        entry = job["directive"]
+        if not key or key in by_run or job["robot"] != entry["robot"]:
+            raise ValueError("Execução fora da grade declarada ou repetida.")
+        by_run[key] = job
+        if entry["method_id"] == "reference":
+            scope = entry["robot"],entry["params"].get("volume_source")
+            if scope in origins:
+                raise ValueError("A grade contém duas referências para a mesma seleção.")
+            origins[scope] = key
+    return dict(protocol=p, signature=pack["plan"]["signature"], by_run=by_run, origins=origins)
+
+
+def _member(db, experiment, pid, *, membership=None):
+    if membership is None:
+        p = forward_plan.protocol(db, pid)
+        membership = _membership(p,budget.checkpoint(db,p["definition"]["objective"]["batch_id"]))
+    p = membership["protocol"]
     d = p["definition"]
     obj = d["objective"]
     record = experiment.record
     m = record["metrics"]
     scope = m["backtest_scope"]
-    pack = budget.checkpoint(db, obj["batch_id"])
-    if (not pack or pack["status"] != "completed" or obj["batch_id"] != scope.get("batch_id") or
-            scope["plan_signature"] != pack["plan"]["signature"] or
-            len(pack["jobs"]) != len(d["grid"]) or
-            any(it["status"] != "completed" for it in pack["jobs"]) or
-            pack["plan"]["context"]["protocol_id"] != pid or
-            len({q["run_id"] for q in pack["jobs"]}) != len(pack["jobs"]) or
-            d["grid"] != [v.get("directive") for v in pack["plan"]["jobs"]]):
-        raise ValueError("A descoberta exige o lote íntegro e concluído, inclusive a referência.")
+    selected = membership["by_run"].get(record["run_id"])
+    if (not selected or p["protocol_id"] != pid or scope["job_key"] != selected["key"]
+            or scope["plan_signature"] != membership["signature"] or scope.get("batch_id") != obj["batch_id"]):
+        raise ValueError("Execução fora da grade declarada.")
     if (d["roles"]["train"]["data_manifest_id"] != record["data_manifest_id"] or
             m["execution_identity"]["code_sha256"] != obj["code"] or m["exploratory"] or
             experiment.evidence["exploratory"] or
             obj["plan"]["settings"] != m["comparison_context"]["settings"] or
             (m["comparison_context"].get("currency") or "") != obj["plan"]["currency"]):
         raise ValueError("O ensaio não corresponde à evidência financeira e ao plano registrado.")
-    members = {q["job_key"]: q["run_id"] for q in pack["jobs"]}
-    selected = [q for q in pack["plan"]["jobs"] if members[q["key"]] == record["run_id"]]
-    if len(selected) != 1 or selected[0]["key"] != scope["job_key"]:
-        raise ValueError("Execução fora da grade declarada.")
-    entry = selected[0]["directive"]
+    entry = selected["directive"]
     if (entry["params"] != record["params"] or entry["robot"] != record["robot_key"] or
             entry.get("composition") != m.get("composition") or entry["symbol"] != record["symbol"]
             or entry["target"] != record["timeframe"]):
         raise ValueError("Controles do candidato não correspondem à hipótese.")
-    candidates = [q for q in pack["plan"]["jobs"] if q["robot"] == entry["robot"]
-                  and q["directive"]["method_id"] == "reference"]
-    if len(candidates) > 1:
-        # VWAP pode incluir as referências de ticks e volume real.
-        candidates = [q for q in candidates if q["directive"]["params"].get("volume_source")
-                      == entry["params"].get("volume_source")]
-    if len(candidates) != 1:
+    origin = membership["origins"].get((entry["robot"],entry["params"].get("volume_source")))
+    if origin is None:
         raise ValueError("Falta uma referência inequívoca para a comparação.")
-    origin = members[candidates[0]["key"]]
-    base = experiment if origin == record["run_id"] else frozen.load(db, origin)
+    base = experiment if origin == record["run_id"] else frozen.load(db, origin, shared=experiment.snapshot)
+    control = membership["by_run"][origin]
+    base_scope = base.record["metrics"]["backtest_scope"]
     if (_scope(base.record) != pid or base.snapshot.manifest_id != experiment.snapshot.manifest_id
             or base.record["metrics"]["exploratory"] or base.evidence["exploratory"]
+            or base_scope["plan_signature"]!=membership["signature"] or base_scope["job_key"]!=control["key"]
+            or base_scope.get("batch_id")!=obj["batch_id"] or control["directive"]["params"]!=base.record["params"]
+            or control["directive"].get("composition")!=base.record["metrics"].get("composition")
+            or base.record["metrics"]["comparison_context"]!=m["comparison_context"]
             or base.record["robot_key"] != record["robot_key"] or base.start_index != experiment.start_index):
         raise ValueError("A referência não usa o mesmo período e as mesmas condições financeiras.")
-    return p, base, sorted(r for r in members.values() if r != record["run_id"])
+    discarded = sorted(r for r in membership["by_run"] if r != record["run_id"]) if not membership.get("group") else None
+    return p, base, discarded
 
 
 def _consume(db, p, trial, base, step, discarded):
@@ -164,35 +196,26 @@ def _consume(db, p, trial, base, step, discarded):
         return data
 
 
-def evaluate(db, config, run_id, pid, step, *, guard):
-    guard.check()
-    if step not in STEPS:
-        raise ValueError("Escolha a próxima etapa do protocolo.")
-    trial = frozen.load(db, run_id)
-    if not pid or _scope(trial.record) != pid:
-        raise ValueError("O ensaio não pertence ao protocolo solicitado.")
-    p, base, discarded = _member(db, trial, pid)
+def _window(db, p, step):
     d, role = p["definition"], ROLE[step]
-    policy = session_statistics.Protocol(**d["criteria"]["policy"])
-    calculations = (1 if trial is base else 2) * (2 if step == "select" else 3)
-    if any(cap and cap < calculations for cap in (guard.limits.max_jobs, d["budget"]["limits"]["max_jobs"])):
-        raise ValueError("Orçamento insuficiente para os dois cenários e a referência.")
     requested = d["roles"][role]
-    # Reproduzir o ensaio de descoberta antes de consumir uma janela protegida.
-    original = trial.reproduce(db, check=guard.check)
-    origin = original if base is trial else base.reproduce(db, check=guard.check)
-    guard.check()
-    start = _consume(db, p, trial, base, step, discarded)
-    guard.check()
+    snap = datasets.load(db, requested["data_manifest_id"])
+    window = eligibility.frozen(snap)
+    expectation = d["objective"]["plan"]
+    if (window.fingerprint != expectation["windows"][role]["fingerprint"] or
+            window.symbol != expectation["symbol"] or window.source.name != expectation["source"]):
+        raise ValueError("Os dados da etapa divergem da janela declarada.")
+    return snap, window
+
+
+def _score(db, p, trial, base, step, guard, start, original=None, origin=None, issued=None):
+    d, role = p["definition"], ROLE[step]
+    pid = p["protocol_id"]
+    policy = session_statistics.Protocol(**d["criteria"]["policy"])
     snap = trial.snapshot
     if step != "select":
         del original, origin
-        snap = datasets.load(db, requested["data_manifest_id"])
-        window = eligibility.frozen(snap)
-        expectation = d["objective"]["plan"]
-        if (window.fingerprint != expectation["windows"][role]["fingerprint"] or
-                window.symbol != expectation["symbol"] or window.source.name != expectation["source"]):
-            raise ValueError("Os dados da etapa divergem da janela declarada.")
+        snap, window = issued if issued is not None else _window(db, p, step)
         for item in (trial, base):
             context = frozen.financial_context(item.record["metrics"]["comparison_context"])
             proof = eligibility.check(context, window, item.strategy, item.target, settings=item.settings,
@@ -213,11 +236,32 @@ def evaluate(db, config, run_id, pid, step, *, guard):
         b = session_statistics.daily_returns(origin)
         if len(a) and len(a) == len(b):
             effect = session_statistics.bootstrap(a-b, policy, check=guard.check)
-    payload = dict(version=1, protocol=pid, step=step, role=role, selection=start, passed=pair["passed"],
+    return dict(version=1, protocol=pid, step=step, role=role, selection=start, passed=pair["passed"],
                    manifest=snap.manifest_id, verification=receipt(original), reference_receipt=receipt(origin),
                    statistics=pair, reference=reference, difference=effect, activation_authorized=False,
                    approved=False, selection_rule="frozen_absolute_criteria_v1")
-    result = dict(passed=pair["passed"])
+
+
+def evaluate(db, config, run_id, pid, step, *, guard):
+    guard.check()
+    if step not in STEPS:
+        raise ValueError("Escolha a próxima etapa do protocolo.")
+    trial = frozen.load(db, run_id)
+    if not pid or _scope(trial.record) != pid:
+        raise ValueError("O ensaio não pertence ao protocolo solicitado.")
+    p, base, discarded = _member(db, trial, pid)
+    d = p["definition"]
+    calculations = (1 if trial is base else 2) * (2 if step == "select" else 3)
+    if any(cap and cap < calculations for cap in (guard.limits.max_jobs, d["budget"]["limits"]["max_jobs"])):
+        raise ValueError("Orçamento insuficiente para os dois cenários e a referência.")
+    # Reproduzir o ensaio de descoberta antes de consumir uma janela protegida.
+    original = trial.reproduce(db, check=guard.check)
+    origin = original if base is trial else base.reproduce(db, check=guard.check)
+    guard.check()
+    start = _consume(db, p, trial, base, step, discarded)
+    guard.check()
+    payload = _score(db, p, trial, base, step, guard, start, original, origin)
+    result = dict(passed=payload["passed"])
     guard.check()
     with store.transaction(db) as conn:
         events = _read(conn, p)
@@ -245,6 +289,9 @@ def qualified(db, record):
     p = forward_plan.protocol(db, pid)
     with db.engine.connect() as conn:
         events = _read(conn, p)
+    from . import forward_group
+    if forward_group.linked(events):
+        return forward_group.view(db, p, events, record, forward_group.grid(db, p))["qualification"]
     step, _ = _state(events, record["run_id"])
     if step or "forward_finish_holdout" not in events:
         return None

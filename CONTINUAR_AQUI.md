@@ -14,6 +14,8 @@
 
 **P2 · Campanha e carteira histórica** Abra Laboratório → Validar e comparar → Campanhas → Histórico nativo. As verificações de leitura identificam os passes que precisam de atenção e conciliam os cenários com artefatos preservados. Nenhuma repetição automática de teste.
 
+**P2 · Grade e validação em grupo** No lote, inclua os eixos declarados pelos robôs. No livro, mantenha uma alternativa ou congele um conjunto antes de abrir a confirmação. A reserva continua com um acesso único para a seleção inteira.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

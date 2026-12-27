@@ -16,6 +16,7 @@
 | P1 | Comparar modos nas mesmas entradas | Reprodução do controle, trava de divergência e comparação condicionada a cada entrada. |
 | P1 | Conferência das barras montadas | Gravação atômica por destino e conferência por bloco da origem ao livro. |
 | P2 | Campanha e carteira histórica | Reconciliação de matriz, relatório e diário por posição. Conferência histórica sem nova execução. |
+| P2 | Grade e validação em grupo | Variação isolada dos eixos declarados, grade e vereditos com a mesma correção por família. |
 | P3 | Medição de lote, latência, retomada e escala do processamento | Pendente |
 
 <a id="mt5-plus-ux"></a>

@@ -1,3 +1,4 @@
+import { researchGrid } from "./research_grid.js";
 import { windows } from "./forward.js";
 import { h, table, fmt, clear } from "./core.js";
 import { coverageText, qualityText } from "./series.js";
@@ -37,8 +38,9 @@ function studyClock(clock, changed) {
 
 // O servidor resolve compatibilidade, composição, unidades e orçamento. O cliente só colhe a intenção.
 export function operationalPicker(catalog, changed, clock) {
-  const declaredClock = studyClock(clock, changed);
   if (!catalog) return { panel: null, body: () => ({}), select: () => {} };
+  const declaredClock = studyClock(clock, changed);
+  const grid = researchGrid(catalog,changed);
   const choices = catalog.methods.map(item => ({
     ...item, input: h("input", { type: "checkbox", onchange: refresh, "aria-label": item.name })
   }));
@@ -86,7 +88,7 @@ export function operationalPicker(catalog, changed, clock) {
     h("div", { class: "toolbar wrap" },
       h("button", { onclick: () => select(true) }, "Testar todos os métodos compatíveis"),
       h("button", { onclick: () => select(false) }, "Somente a referência"), count),
-    options, settings, declaredClock.element,
+    options, settings, grid.element, declaredClock.element,
     h("div", { class: "toolbar wrap" },
       h("label", { class: "chip" }, limited, " Reduzir o risco neste lote"),
       h("label", { class: "method-field" }, "Risco por operação (%)", risk)),
@@ -129,7 +131,7 @@ export function operationalPicker(catalog, changed, clock) {
     }
     const study_costs = declare.checked && {account_currency:currency.value.toUpperCase(),
       commission_per_lot:fee.valueAsNumber, slippage_points:slip.valueAsNumber};
-    return { ...declaredClock.body(), ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
+    return { ...grid.body(), ...declaredClock.body(), ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
       method_values: Object.fromEntries(used.map(f => [f.key, f.input.valueAsNumber])) };
   }
   refresh(false);
@@ -287,7 +289,7 @@ export function batchReview(data, confirm, back, prepare = null) {
       " · slippage " + fmt.num(data.study_costs.slippage_points,8) + " pontos."),
     data.study_risk_pct && h("p", { class:"notice" }, "Risco deste ensaio · " + fmt.num(data.study_risk_pct, 6) +
       "% por operação nas estratégias de risco proporcional."),
-    data.request.methods?.length > 0 && h("p", { class: "hint" }, "Combinações de origem " + data.base_count +
+    (data.request.methods?.length > 0 || data.request.parameter_grid) && h("p", { class: "hint" }, "Combinações de origem " + data.base_count +
       " · Referências e variações distintas " + data.requested + " · Fontes " + data.sources + " · Confira o orçamento abaixo."),
     incompatibilities(data), missingSeries(data, prepare),
     limit.max_jobs > 0 && data.eligible > limit.max_jobs && h("p", { class: "warn" },

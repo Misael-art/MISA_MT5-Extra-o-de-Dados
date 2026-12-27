@@ -1,5 +1,5 @@
 """Congelar procura, confirmação e reserva antes de avaliar a primeira alternativa."""
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
 
 from mt5_extracao import timeframes
@@ -49,10 +49,8 @@ def review(config, db, plan, request, start, end):
         n = exposure.attempts(conn, symbol, plan["begin"], plan["finish"])
     family = max(spec["family"], n + len(plan["details"]) + len(plan["method_exclusions"]))
     policy = statistics.Protocol.for_config(config, family=family)
-    draws = min(100000, max(policy.draws, int(2 * family / policy.alpha)))
-    if family > policy.alpha * (draws + 1):
+    if family > policy.alpha * (policy.draws + 1):
         raise ValueError("A resolução de 100 mil sorteios é insuficiente para esta família de hipóteses.")
-    policy = replace(policy, draws=draws)
     windows = {}
     gap = timedelta(days=spec["gap_days"]+1)
     for role, a, b in (("train", start, end),
