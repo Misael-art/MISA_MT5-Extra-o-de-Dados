@@ -28,6 +28,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Tempos, livro e retomada de lotes** Publicação transacional do livro e do item, leitura compartilhada da revisão conferida, monitor e resultados paginados. Ver [Tempos e retomada](INTEGRIDADE_BACKTESTS_PLUS.md#p3--tempos-livro-e-retomada-de-lotes).
 
+**P3 · Relógio da grade simulada** A prova de virada de barra conserva o bloqueio de cotações antigas. Ver [Relógio da grade simulada](INTEGRIDADE_BACKTESTS_PLUS.md#p3--relógio-da-grade-simulada).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

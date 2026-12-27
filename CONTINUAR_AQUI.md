@@ -24,6 +24,8 @@
 
 **P3 · Tempos, livro e retomada de lotes** No lote, abra Desempenho da última tentativa. Confira no monitor a latência durante a execução e use Em curso para localizar a página do trabalho atual.
 
+**P3 · Relógio da grade simulada** O teste da grade simulada separa a mudança de preço da mudança de minuto.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),
