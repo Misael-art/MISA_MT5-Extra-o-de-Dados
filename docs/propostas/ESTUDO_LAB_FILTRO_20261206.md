@@ -75,6 +75,13 @@ da família armada pedem a mesma direção, e quanto isso move `together`,
 `peak` e `blocked` na soma de livros. A contagem descreve o livro. Ela não
 autoriza o filtro.
 
+Em 06/12/2026 a contagem está em `combo_book.family_admission`. Ela lê a
+última linha de cada série, conserva a ordem da família declarada e, se o
+chamador já trouxer a soma de livros, copia `opened_together`,
+`max_open_positions` e `blocked_by_cap`. Não apaga entrada e não envia
+ordem. O filtro de uma admissão continua hipótese. O teste
+`tests/test_family_admission.py` ainda não foi executado neste host.
+
 A hipótese é um filtro sobre o livro já armado. Ela não acrescenta chave em
 `SIGNALS`, não cria Expert e não muda `MARKET_NATIVE`.
 
