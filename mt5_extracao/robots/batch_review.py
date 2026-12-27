@@ -21,6 +21,35 @@ def _costs(item):
     return dict(account_currency=item["account_currency"], **{k:float(item[k]) for k in values})
 
 
+def _study_clock(value):
+    if (not isinstance(value,dict) or set(value) != {"hours","source","fixed"}
+            or value["fixed"] is not True or type(value["hours"]) not in (int,float)
+            or not -14 <= value["hours"] <= 14 or value["hours"]*4 % 1
+            or not isinstance(value["source"],str)
+            or not re.fullmatch(r"[\w][\w .-]{0,95}",value["source"])
+            or value["source"].strip()!=value["source"]):
+        raise ValueError("Confirme a fonte e o deslocamento fixo em horas UTC para todo o lote e a eventual reserva.")
+    return dict(hours=float(value["hours"]),fixed=True,source=value["source"])
+
+
+def research_database(db, request):
+    """Mesma base e mesmo pool. Apenas a leitura deste ensaio usa o offset declarado."""
+    if "study_clock" not in request:
+        return db
+    import copy
+    value = _study_clock(request["study_clock"])
+    if db.time_basis != "broker" or db.broker_timezone or db.get_metadata("time_basis") != "broker":
+        raise ValueError("Só uma base gravada no relógio do servidor aceita a declaração de fuso por período.")
+    if db.offset_declared:
+        if db.broker_utc_offset != value["hours"]:
+            raise ValueError("Declaração diferente do fuso configurado para esta base. Verifique a origem.")
+        return db
+    view = copy.copy(db)
+    view.offset_declared = True
+    view.broker_utc_offset = value["hours"]
+    return view
+
+
 def normalize(body):
     mode = body.get("period_mode") or ("custom" if body.get("date_from") or body.get("date_to") else "full")
     volume = body.get("vwap", "auto")
@@ -30,6 +59,8 @@ def normalize(body):
     if mode != "custom" and (body.get("date_from") or body.get("date_to")):
         raise ValueError("Datas editadas exigem o modo Personalizado.")
     result = dict(period_mode=mode, vwap=volume, strict=body.get("strict", False), **operational.normalize(body))
+    if "study_clock" in body:
+        result["study_clock"] = _study_clock(body["study_clock"])
     if "study_costs" in body:
         result["study_costs"] = _costs(body["study_costs"])
     if "study_risk_pct" in body:
@@ -112,6 +143,7 @@ def _variants(robot, request):
 def plan(config, db, matrix, request, start, end):
     """As recusas pertencem à revisão. Só combinações elegíveis são entregues ao orçamento."""
     config = research_config(config, request)
+    db = research_database(db, request)
     common = request["period_mode"] == "common"
     if common:
         start, end = common_bounds(matrix)
@@ -165,8 +197,8 @@ def plan(config, db, matrix, request, start, end):
                 counts=dict(counts), requested=len(rows), eligible=counts["eligible"],
                 excluded=len(rows)-counts["eligible"], exploratory=sum(r["eligible"] and r["exploratory"] for r in rows),
                 planned_bars=sum(r["window"]["rows"] for r in rows if r["eligible"]),
-                sources=len(windows), code=code)
-    for field in ("study_risk_pct", "study_costs"):
+                sources=len(windows), code=code, clock=db.time_context())
+    for field in ("study_risk_pct", "study_costs", "study_clock"):
         if field in request:
             result[field] = request[field]
     if "forward" in request:
@@ -192,7 +224,7 @@ def directives(review):
 
 def context(review):
     return dict(**({"forward": review["forward"]} if review.get("forward") else {}),
-                **{k:review[k] for k in ("study_risk_pct", "study_costs") if k in review},
+                **{k:review[k] for k in ("study_risk_pct", "study_costs", "study_clock") if k in review},
                 workflow="plus-batch-v2", review_id=review["review_id"], begin=review["begin"],
                 finish=review["finish"], code=review["code"], counts=review["counts"],
                 method_exclusions=review["method_exclusions"],

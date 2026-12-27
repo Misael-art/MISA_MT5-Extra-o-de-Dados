@@ -27,7 +27,8 @@ def observed(ctx):
     ctx.config["STRATEGY"] = dict(account_currency="USD", slippage_points="1", commission_per_lot="2")
     demo = Reference()
     spec = observe("Q", vars(demo.account_info()), lambda name, *args: getattr(demo, name)(*args))
-    spec["execution_profile"].update(source="documented", observed_at="2024-01-01T00:00:00Z")
+    spec["execution_profile"].update(source="documented", observed_at="2024-01-01T00:00:00Z",
+                                     margin_rates=dict(base="EUR",fixed=True,buy=1.,sell=1.))
     spec["spread_profile"] = json.dumps(dict(hours=[2]*24, open=[2]*24))
     instruments.record(db, "Q", "specification", spec, source="synthetic_bulletin",
                        known_at="2024-01-01T00:00:00Z", valid_from="2024-01-02T00:00:00Z")

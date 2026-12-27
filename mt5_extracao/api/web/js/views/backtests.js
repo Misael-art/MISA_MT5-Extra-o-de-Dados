@@ -117,7 +117,7 @@ export function render(main) {
     strategy.addEventListener("change",()=>{explicitChoice=true;fillParams();fillTf();queueReview();});
     tf.addEventListener("change",()=>{explicitChoice=true;queueReview();});
     const query=new URLSearchParams(location.hash.split("?")[1]||"");
-    const dates = periods(from, to, "Período da estratégia", queueReview, { query });
+    const dates = periods(from, to, "Período da estratégia", queueReview, { query, clock:options.clock });
     if(info.items.some(x=>x.key===query.get("strategy")))strategy.value=query.get("strategy");
     if(Object.hasOwn(bySymbol,query.get("symbol")))symbol.value=query.get("symbol");
     fillTf();fillParams();
@@ -295,8 +295,8 @@ export function render(main) {
     const vwap = h("select", { "aria-label": "Volume do VWAP no lote" },
       [["auto","Automático · comprovar ambos"],["real","Real"],["ticks","Ticks"],["both","Testar real e ticks separadamente"]]
         .map(([value, name]) => h("option", { value }, name)));
-    const dates = periods(from, to, "Período do lote", () => update(), { multiple: true });
-    const picker = operationalPicker(options.operational, () => update());
+    const dates = periods(from, to, "Período do lote", () => update(), { multiple: true, clock:options.clock });
+    const picker = operationalPicker(options.operational, () => update(), options.clock);
     const forward = forwardInputs(dates, from, to, resume, strict, () => update());
     const custom = h("div", { class: "hint" });
     let customParams = {};

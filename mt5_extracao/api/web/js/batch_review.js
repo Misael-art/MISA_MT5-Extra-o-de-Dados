@@ -2,8 +2,42 @@ import { windows } from "./forward.js";
 import { h, table, fmt, clear } from "./core.js";
 import { coverageText, qualityText } from "./series.js";
 
+import { clockText } from "./periods.js";
+
+function studyClock(clock, changed) {
+  if (clock?.offset_state !== "unknown" || clock.time_basis !== "broker")
+    return {element:null, body:()=>({})};
+  const hours = h("input",{type:"number",required:true,min:-14,max:14,step:.25,
+    "aria-label":"Horas em relação a UTC para a pesquisa",oninput:changed});
+  const source = h("input",{type:"text",required:true,maxlength:96,autocomplete:"off",
+    "aria-label":"Fonte do fuso da pesquisa",placeholder:"Nome do boletim",oninput:changed});
+  const fixed = h("input",{type:"checkbox",onchange:changed});
+  const fields = h("div",{hidden:true},
+    h("p",{class:"hint"},"Use o fuso comprovado para todos os dias e ativos selecionados. Se houver horário de verão com mudança de fuso, separe as janelas. Não inclua dados pessoais."),
+    h("div",{class:"toolbar wrap"},
+      h("label",{class:"method-field"},"Servidor menos UTC (horas)",hours),
+      h("label",{class:"method-field"},"Documento de origem",source)),
+    h("label",{class:"check"},fixed," Confirmei o mesmo fuso fixo no período inteiro, incluindo validação e reserva."));
+  const enable = h("input",{type:"checkbox",onchange:()=>{
+    fields.hidden = !enable.checked;
+    fixed.checked = false;
+    changed();
+  }});
+  function body() {
+    if (!enable.checked) return {};
+    if (!hours.validity.valid || !source.value.trim() || !fixed.checked)
+      throw new Error("Declare o fuso fixo e a fonte e confirme o período inteiro.");
+    return {study_clock:{hours:hours.valueAsNumber, source:source.value.trim(), fixed:true}};
+  }
+  return {body, element:h("div",{},
+    h("label",{class:"chip"},enable," Declarar o fuso da pesquisa neste lote"),
+    h("p",{class:"hint"},"Fuso da base não declarado. A declaração para SIM não se aplica à pesquisa. Este ajuste preserva os horários gravados e a configuração da conta."),
+    fields)};
+}
+
 // O servidor resolve compatibilidade, composição, unidades e orçamento. O cliente só colhe a intenção.
-export function operationalPicker(catalog, changed) {
+export function operationalPicker(catalog, changed, clock) {
+  const declaredClock = studyClock(clock, changed);
   if (!catalog) return { panel: null, body: () => ({}), select: () => {} };
   const choices = catalog.methods.map(item => ({
     ...item, input: h("input", { type: "checkbox", onchange: refresh, "aria-label": item.name })
@@ -44,7 +78,7 @@ export function operationalPicker(catalog, changed) {
     h("div", { class: "toolbar wrap" },
       h("button", { onclick: () => select(true) }, "Testar todos os métodos compatíveis"),
       h("button", { onclick: () => select(false) }, "Somente a referência"), count),
-    options, settings,
+    options, settings, declaredClock.element,
     h("div", { class: "toolbar wrap" },
       h("label", { class: "chip" }, limited, " Reduzir o risco neste lote"),
       h("label", { class: "method-field" }, "Risco por operação (%)", risk)),
@@ -52,7 +86,7 @@ export function operationalPicker(catalog, changed) {
       "%. Os perfis nativos de pesquisa aceitam até 0,5%. A redução vale para todas as referências e alternativas por risco. Robôs de lote fixo preservam a regra própria."),
     h("label", { class: "chip" }, declare, " Declarar moeda e custos neste lote"),
     costFields,
-    h("p",{class:"hint"},"Use os valores do contrato. A declaração se aplica a todos os ativos deste lote e não verifica tarifas. Valores zero mantêm o ensaio exploratório."));
+    h("p",{class:"hint"},"Use os valores do contrato. A declaração se aplica a todos os ativos deste lote e não verifica tarifas. Comissão ou deslizamento zero exigem extrato compatível no boletim histórico para sair do modo exploratório."));
   function refresh(notify = true) {
     const active = choices.filter(c => c.input.checked);
     const keys = new Set(active.flatMap(c => c.fields));
@@ -87,7 +121,7 @@ export function operationalPicker(catalog, changed) {
     }
     const study_costs = declare.checked && {account_currency:currency.value.toUpperCase(),
       commission_per_lot:fee.valueAsNumber, slippage_points:slip.valueAsNumber};
-    return { ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
+    return { ...declaredClock.body(), ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
       method_values: Object.fromEntries(used.map(f => [f.key, f.input.valueAsNumber])) };
   }
   refresh(false);
@@ -196,6 +230,8 @@ export function batchReview(data, confirm, back) {
     h("p", { role: "status" }, h("strong", {}, data.eligible + " de " + data.requested + " na fila"),
       " · " + data.excluded + " fora da fila · uso exploratório em " + data.exploratory + " · " +
       fmt.int(data.planned_bars) + " barras previstas · " + (data.request.resume ? "reuso se idêntico" : "recalcular")),
+    data.clock && h("p",{class:data.study_clock ? "notice" : "hint"}, clockText(data.clock) +
+      (data.study_clock ? " · declarado só neste ensaio · " + data.study_clock.source : "")),
     data.study_costs && h("p", { class:"notice" }, "Premissas do lote · " + data.study_costs.account_currency +
       " · comissão por lote e por lado " + fmt.num(data.study_costs.commission_per_lot,8) +
       " · slippage " + fmt.num(data.study_costs.slippage_points,8) + " pontos."),

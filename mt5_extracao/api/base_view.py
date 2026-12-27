@@ -8,7 +8,7 @@ antigo são lidos e levados para o banco na primeira gravação, como faz o Tk a
 
 A bateria de backtests das séries marcadas é o ``robots.runner.BatchRunner`` do botão "Iniciar Backtest" (testes
 simultâneos limitados por ``[ROBOTS] batch_max_cpu_pct|batch_max_ram_pct|batch_max_workers``, checkpoint e cancelar que
-não começa testes novos). Robôs MQL5 rodam no Strategy Tester e seguem no MT5 Extração. Nada aqui envia ordem.
+não começa testes novos). Robôs MQL5 exigem o Strategy Tester em um fluxo separado. Nada aqui envia ordem.
 """
 import json
 import logging
@@ -170,7 +170,7 @@ class Batteries:
             raise StudyError("parametro_invalido", "Marque ao menos uma série e escolha ao menos um robô.", 400)
         mql5 = [r.name for r in robots if r.kind != catalog.PYTHON]
         if mql5:
-            raise StudyError("tester_no_mt5_extracao", "Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração: "
+            raise StudyError("tester_no_mt5_extracao", "Robôs MQL5 exigem o Strategy Tester. Confira no livro a correspondência do Expert DEMO para "
                                                        + ", ".join(mql5) + ".", 409)
         total = len(series) * len(robots)
         if total > MAX_BATTERY:
@@ -207,7 +207,7 @@ class Batteries:
             if review_only:
                 return dict(**plan, matrix=matrix, quality=quality_summary(db), request=request)
             if ("review_id" in body or "coverage" in body or request["methods"] or request["strategy_params"]
-                    or "study_risk_pct" in request or "study_costs" in request) and body.get("review_id") != plan["review_id"]:
+                    or "study_risk_pct" in request or "study_costs" in request or "study_clock" in request) and body.get("review_id") != plan["review_id"]:
                 raise StudyError("revisao_alterada", "A bateria mudou. Revise a seleção e os contratos novamente.", 409)
             directives = list(batch_review.directives(plan))
             context = dict(batch_review.context(plan), workflow="plus-base-v2")
@@ -231,6 +231,7 @@ class Batteries:
             limits["max_workers"] = 1
             try:
                 local_config = batch_review.research_config(ctx.config, context)
+                db = batch_review.research_database(db,context)
             except ValueError as exc:
                 raise StudyError("revisao_invalida", str(exc)) from exc
             batch = runner.BatchRunner(db, local_config, jobs, batch_id=recovery_id,

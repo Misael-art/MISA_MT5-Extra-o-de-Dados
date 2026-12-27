@@ -1,5 +1,7 @@
 import { api, clear, errorBox, h, table } from "./core.js";
 
+import { historicalTerms } from "./instrument_history.js";
+
 // Atualização explícita. O relatório guarda a origem mesmo se a seleção mudar depois.
 export function contractControls(selection, changed) {
   const result = h("div", { role: "status" });
@@ -9,7 +11,7 @@ export function contractControls(selection, changed) {
     h("summary", {}, "Contratos e custos dos ativos selecionados"),
     h("p", { class: "hint" }, "Grava os contratos atuais na base local e verifica lucro, perda e margem. A leitura do terminal não envia ordens. Uma observação atual não comprova a vigência no passado."),
     h("div", { class: "toolbar wrap" }, button,
-      h("label", { class: "check" }, calibrate, " Calibrar spread com os ticks locais")), result);
+      h("label", { class: "check" }, calibrate, " Calibrar spread com os ticks locais")), result, historicalTerms(selection, changed));
   async function update() {
     if (button.disabled) return;
     const symbols = [...new Set(selection())];

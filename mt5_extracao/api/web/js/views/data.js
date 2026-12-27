@@ -240,10 +240,10 @@ export function render(main) {
     const go = h("button", { class: "primary", onclick: submit }, "Confirmar execução");
     const close = h("button", { onclick: () => { discardReview(); startButton.focus(); } }, "Fechar revisão");
     const status = h("p", { role: "status" });
-    const picker = operationalPicker(options.operational, refresh);
+    const picker = operationalPicker(options.operational, refresh, options.clock);
     const from = h("input", { type: "date", "aria-label": "Data inicial da bateria" });
     const to = h("input", { type: "date", "aria-label": "Data final da bateria" });
-    const dates = periods(from, to, "Período da bateria", refresh, { multiple: true });
+    const dates = periods(from, to, "Período da bateria", refresh, { multiple: true, clock:options.clock });
     const strict = h("input", { type: "checkbox", onchange: refresh });
     const vwap = h("select", { "aria-label": "Volume do VWAP na bateria", onchange: refresh },
       [["auto", "Automático · comprovar ambos"], ["ticks", "Ticks"], ["real", "Real"], ["both", "Separar real e ticks"]]

@@ -407,7 +407,7 @@ class BacktestBatches:
                 raise StudyError("cobertura_alterada", "A base ou o robô mudou. Revise o lote novamente.", 409)
             review = self.review(ctx, body)
             if ("review_id" in body or "matrix" in body or request["methods"] or request["strategy_params"] or request.get("forward")
-                    or "study_risk_pct" in request or "study_costs" in request) and body.get("review_id") != review["review_id"]:
+                    or "study_risk_pct" in request or "study_costs" in request or "study_clock" in request) and body.get("review_id") != review["review_id"]:
                 raise StudyError("revisao_alterada", "Dados, custos ou método mudaram. Revise o lote novamente.", 409)
             directives = list(batch_review.directives(review))
             context = batch_review.context(review)
@@ -422,6 +422,7 @@ class BacktestBatches:
                 raise StudyError("lote_em_andamento", "Já há um lote de backtests em andamento; aguarde ou cancele-o.", 409)
             try:
                 local_config = batch_review.research_config(ctx.config, context)
+                db = batch_review.research_database(db,context)
             except ValueError as error:
                 raise _refuse(error)
             budget = Budget(db, local_config, batch_id=recovery_id)
@@ -474,7 +475,7 @@ class BacktestBatches:
             job["lines"].append(line)
 
         try:
-            results = backtest.run_batch(ctx.db, budget.config, robots, symbols, tfs, start, end, None,
+            results = backtest.run_batch(budget.db, budget.config, robots, symbols, tfs, start, end, None,
                                          resume=job["request"]["resume"], progress=progress, budget=budget, watch=watch,
                                          batch_id=budget.batch_id if budget.explicit_id else None, compact=True,
                                          selected=selection, directives=directives, context=job["context"])
