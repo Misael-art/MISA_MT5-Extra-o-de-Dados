@@ -11,7 +11,7 @@ import { createIndicatorPicker } from "./indicator_picker.js";
 import { realVolumeStatus } from "./operate_visual.js";
 import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 import { studyChartChannels } from "./study_chart_channels.js";
-import { periods, seriesQuery } from "../periods.js";
+import { periods, seriesQuery, sourceLinks } from "../periods.js";
 
 const PREF = "mt5p.study.context";
 const OPEN = "mt5p.study.open";
@@ -194,7 +194,11 @@ export function renderStudy(container, inventoryRequest) {
       h("div", { class: "toolbar" }, series, h("label", { class: "chip" }, "Limite de barras", bars), runButton, stopButton),
       h("div", { class: "toolbar wrap" }, dates.controls, dateFrom, dateTo,
         h("button", { onclick: () => { if (current()) location.hash = "#/backtests?" + seriesQuery(current(), dates.body()); } }, "Backtest no período")),
-      dates.hint, h("p", { class: "hint" }, "O estudo usa as últimas barras do período até o limite escolhido. A prévia mostra até 5.000."),
+      dates.hint, sourceLinks(() => {
+        const row = current();
+        return row && { symbol: row.symbol, timeframe: row.timeframe_name, period: dates.body() };
+      }, "laboratorio"),
+      h("p", { class: "hint" }, "O estudo usa as últimas barras do período até o limite escolhido. A prévia mostra até 5.000."),
       seriesInfo, progress,
       h("div", { class: "chart-layout section" },
         chartFrame,
@@ -263,8 +267,8 @@ export function renderStudy(container, inventoryRequest) {
     const [symbol, timeframe] = (series.value || "|").split("|");
     return inventory.find((r) => r.symbol === symbol && r.timeframe_name === timeframe) || null;
   };
-  function describeSeries(row, basis) {
-    dates.sync(row ? [row] : []);
+  function describeSeries(row, basis, period) {
+    dates.useSource(row ? [row] : [], row?.symbol, row?.timeframe_name, period);
     if (!row) { clear(seriesInfo); return; }
     clear(seriesInfo,
       h("span", {}, `${row.symbol} · ${row.timeframe_name} (${row.timeframe})`),
@@ -1068,6 +1072,7 @@ export function renderStudy(container, inventoryRequest) {
   function setButtons() {
     const running = Boolean(job) || submitting;
     stopButton.disabled = !running;
+    dateFrom.disabled = dateTo.disabled = dates.select.disabled = running;
     updateIndicatorStatus();
     saveButton.disabled = running || !lastJob;
     reviseButton.disabled = running || !lastJob || !opened || !opened.study_id;
@@ -1214,7 +1219,8 @@ export function renderStudy(container, inventoryRequest) {
       title.value = data.title; openedTitle = data.title;
       if (data.report) {
         const row = inventory.find((r) => r.symbol === data.report.symbol && r.timeframe_name === data.report.grid_timeframe);
-        if (row) { series.value = `${row.symbol}|${row.timeframe_name}`; describeSeries(row, inventory.basis); }
+        series.value = row ? `${row.symbol}|${row.timeframe_name}` : "";
+        describeSeries(row, inventory.basis, data.request);
         selected.clear(); (data.request.features || []).forEach((f) => selected.add(f)); bars.value = String(data.request.bars || bars.value);
         extraTfs.clear(); (data.request.timeframes || []).slice(1).forEach((tf) => extraTfs.add(tf)); renderTfs();
         const listed = data.report.selection.strategies;
@@ -1314,6 +1320,7 @@ export function renderStudy(container, inventoryRequest) {
     const want = inventory.find((r) => r.symbol === context.symbol && r.timeframe_name === context.timeframe);
     if (context.symbol && !want) progress.textContent = `A série lembrada (${context.symbol} ${context.timeframe}) não está mais na base; escolha outra.`;
     if (want) series.value = `${want.symbol}|${want.timeframe_name}`;
+    else if (fromData) series.value = "";
     describeSeries(current(), inv.time_basis);
     for (const id of selected) if (!inStudyContext({ id })) selected.delete(id);
     renderFeatures();

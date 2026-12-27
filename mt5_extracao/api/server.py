@@ -264,8 +264,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return ctx.inventory(fresh)
 
     @app.get("/api/chart/catalog")
-    def chart_catalog():
-        return ctx.chart_catalog()
+    def chart_catalog(fresh: bool = False):
+        return ctx.chart_catalog(fresh=fresh)
 
     @app.get("/api/chart/bars")
     def chart_bars(symbol: str = Query(..., min_length=1, max_length=64),

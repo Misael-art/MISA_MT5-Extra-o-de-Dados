@@ -1,7 +1,7 @@
 import { params, reveal } from "../destination.js";
 import { coverageText, qualityText, revealReview } from "../series.js";
 import { contractControls, entryAudit } from "../contracts.js";
-import { periods } from "../periods.js";
+import { periods, sourceLinks } from "../periods.js";
 import { batchReview, methodDetail, operationalPicker, statusDetail } from "../batch_review.js";
 import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
@@ -205,7 +205,9 @@ export function render(main) {
     clear(strategyBox,
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Estratégia", strategy), h("label", { class: "chip" }, "Ativo", symbol),
         h("label", { class: "chip" }, "TF", tf), dates.controls, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to)),
-      dates.hint, contractControls(() => [symbol.value], queueReview),
+      dates.hint, sourceLinks(() => explicitChoice && tf.value && ({
+        symbol: symbol.value, timeframe: currentStrategy().source_timeframe || tf.value, period: dates.body()
+      })), contractControls(() => [symbol.value], queueReview),
       h("p", { class: "hint" }, "Parâmetros (os valores padrão da estratégia; mude só o que quiser testar):"), paramsBox,
       premises, h("div", { class: "toolbar wrap" }, go,
         h("button", { onclick: () => {
@@ -220,7 +222,9 @@ export function render(main) {
       return {strategy:strategy.value,symbol:symbol.value,timeframe:tf.value,params:Object.fromEntries(Object.entries(inputs).map(([k,el])=>[k,el.value.trim().replace(",",".")])),...dates.body()};
     }
     function queueReview(){
-      dates.sync(options.coverage.filter(r => r.symbol === symbol.value && r.timeframe === (currentStrategy().source_timeframe || tf.value)));
+      const origin = currentStrategy().source_timeframe || tf.value;
+      dates.useSource(options.coverage.filter(r => r.symbol === symbol.value && r.timeframe === origin),
+        symbol.value, origin, explicitChoice ? undefined : null);
       const mine=++reviewGeneration;clearTimeout(timerReview);verified=null;go.disabled=true;
       const body=requestBody();
       if(!explicitChoice){clear(premises,"A série solicitada não pode ser usada. Escolha o contexto explicitamente antes de revisar.");return;}
@@ -245,7 +249,7 @@ export function render(main) {
               h("dt",{},"Parâmetros alterados"),h("dd",{},modified),
               h("dt",{},"Capital e risco"),h("dd",{},q.decision?.rules?.signal_only_lots ? fmt.num(m.initial_equity) + " · " + q.decision.method.Lote : `${fmt.num(m.initial_equity)} · ${fmt.num(m.risk_per_trade*100)}% por operação · ${m.compound?"composto":"fixo"}`),
               h("dt",{},"Custos"),h("dd",{},`Spread ${q.spread_profile_present?"perfil atual disponível (vigência a conferir)":"perfil real não demonstrado; spread de barras/estimativa"} · comissão ${fmt.num(m.commission_per_lot)} por lote/lado · slippage ${fmt.num(m.slippage_points)} pontos · swap ${m.swap?"habilitado conforme contrato":"desativado"}`)),
-            q.decision && methodDetail(q.decision), q.decision && statusDetail(q.decision),
+            q.decision && methodDetail(q.decision), q.decision && statusDetail(q.decision, body),
             h("ul",{class:"hint"},q.limitations.map(t=>h("li",{},t))));
           verified={key:JSON.stringify(body),values:q.params,coverage:{rows:c.rows,start:c.start,end:c.end,review_id:q.review_id}};
           go.disabled=running||!c.rows||!qual.structural_ok||!q.decision?.eligible;

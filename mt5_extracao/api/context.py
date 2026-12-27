@@ -223,11 +223,11 @@ class ApiContext:
                                "stage": entry["stage"], "blocked": entry.get("blocked")})
         return indicators + angular.chart_definitions()
 
-    def chart_catalog(self) -> dict:
+    def chart_catalog(self, *, fresh: bool = False) -> dict:
         from mt5_extracao import timeframes
 
         by_label = {tf.label: tf.name for tf in timeframes.Timeframe}
-        inventory = self.inventory()["items"]
+        inventory = self.inventory(fresh=fresh)["items"]
         series = [{"symbol": item["symbol"], "timeframe": by_label.get(item["timeframe"], item["timeframe"])}
                   for item in inventory]
         symbols, source = None, "base"

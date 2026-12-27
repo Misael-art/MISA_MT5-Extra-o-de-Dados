@@ -40,6 +40,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Conferência dos ciclos antes de gravar** Publicação com conferência dos eventos originais e cálculo das curvas de análise sob demanda. Ver [Ciclos](INTEGRIDADE_BACKTESTS_PLUS.md#p3--conferência-dos-ciclos-antes-de-gravar).
 
+**P3 · Período entre as telas da base** Os dias da série acompanham o fluxo explícito em Dados, Operar, Laboratório e Backtests. Ver [Período entre as telas](INTEGRIDADE_BACKTESTS_PLUS.md#p3--período-entre-as-telas-da-base).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

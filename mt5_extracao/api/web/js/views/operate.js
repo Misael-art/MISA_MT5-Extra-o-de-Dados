@@ -15,7 +15,7 @@ import { createIndicatorPicker } from "./indicator_picker.js";
 import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
-import { periods, seriesQuery } from "../periods.js";
+import { periods, seriesQuery, sourceLinks } from "../periods.js";
 
 const TF_KEYS = { D: "D1", W: "W1", M: "MN1", MN: "MN1" };
 const CHART_TYPES = [["velas", "Velas"], ["barras", "Barras"], ["linha", "Linha"]];
@@ -34,12 +34,13 @@ export function render(main, { store }) {
   const from = h("input", { type: "date", "aria-label": "De no gráfico" });
   const to = h("input", { type: "date", "aria-label": "Até no gráfico" });
   const dates = periods(from, to, "Período do gráfico", () => draw(), { query: incoming });
+  const chartSource = () => ({ symbol: symbol.value, timeframe: timeframe.value, period: dates.body() });
   const datesBox = h("details", { hidden: true },
     h("summary", {}, "Período da base · últimas barras até o limite do gráfico"),
     h("div", { class: "toolbar wrap" }, dates.controls, from, to, dates.hint,
       h("button", { onclick: () => {
         location.hash = "#/backtests?" + seriesQuery({ symbol: symbol.value, timeframe: timeframe.value }, dates.body());
-      } }, "Backtest no período")));
+      } }, "Backtest no período")), sourceLinks(chartSource, "operar"));
   const indicatorList = h("div", { class: "ind-list operate-indicator-list", "aria-label": "Indicadores por escala" });
   const positionsBox = h("div");
   const ordersBox = h("div");
@@ -76,7 +77,11 @@ export function render(main, { store }) {
   const chartFrame = h("section", { class: "operate-chart-frame", "aria-label": "Gráfico de Operar", tabindex: -1 },
     h("div", { class: "operate-chart-top" },
       h("div", { class: "toolbar" }, h("h2", {}, "Gráfico de consulta"),
-        returnToData && h("button", { type: "button", onclick: () => { location.hash = "#/dados?retorno=grafico"; } }, "Voltar à lista de Dados")),
+        returnToData && h("button", { type: "button", onclick: () => {
+          const query = source.value === "base" ? seriesQuery(chartSource(), dates.body()) : new URLSearchParams();
+          query.set("retorno", "grafico");
+          location.hash = "#/dados?" + query;
+        } }, "Voltar à lista de Dados")),
       chartHeader, datesBox, h("div", { class: "operate-chart-context" }, meta, fullHistory)),
     chartScroll, angularReadout);
   fullscreen.attach(chartFrame);
@@ -233,10 +238,14 @@ export function render(main, { store }) {
     selectionStatus();
     localStorage.setItem("mt5p.symbol", symbol.value); localStorage.setItem("mt5p.tf", timeframe.value); localStorage.setItem("mt5p.count", count.value);
     localStorage.setItem("mt5p.indicators", JSON.stringify([...applied]));
+    dates.useSource((catalog.coverage || []).filter(r => r.symbol === symbol.value && r.timeframe === timeframe.value),
+      symbol.value, timeframe.value);
     if (exactBase) {
       localStorage.setItem("mt5p.source", source.value);
-      const url = source.value === "base" ?
-        "#/operar?" + new URLSearchParams({ symbol: symbol.value, tf: timeframe.value, source: "base", ...(returnToData ? { retorno: "dados" } : {}) }) : "#/operar";
+      const query = seriesQuery(chartSource(), dates.body());
+      query.set("source", "base");
+      if (returnToData) query.set("retorno", "dados");
+      const url = source.value === "base" ? "#/operar?" + query : "#/operar";
       history.replaceState(history.state, "", url);
     }
     const mine = ++request;
@@ -245,7 +254,6 @@ export function render(main, { store }) {
     meta.textContent = "Carregando…";
     try {
       datesBox.hidden = source.value !== "base";
-      dates.sync((catalog.coverage || []).filter(r => r.symbol === symbol.value && r.timeframe === timeframe.value));
       const period = datesBox.hidden ? {} : dates.body();
       const context = JSON.stringify([symbol.value, timeframe.value, count.value, source.value, period]);
       // Mil barras mensais podem exigir décadas de sincronização no MT5.
@@ -478,7 +486,8 @@ export function render(main, { store }) {
   }
   loadHistory();
 
-  api("/api/chart/catalog").then((data) => {
+  const fromBase = exactBase || localStorage.getItem("mt5p.source") === "base";
+  api("/api/chart/catalog" + (fromBase ? "?fresh=true" : "")).then((data) => {
     if (disposed) return;
     catalog = data;
     const knownPlot = data.indicators.filter((ind) => ind.plot);
@@ -494,8 +503,7 @@ export function render(main, { store }) {
     const availableIds = new Set(plottable.map(({ id }) => id));
     for (const id of selected) if (!availableIds.has(id)) selected.delete(id);
     const names = new Set([...data.symbols.map((s) => s.name), ...data.base_series.map((s) => s.symbol)]);
-    // O inventário do gráfico pode ficar em cache por 30 s. Uma série solicitada explicitamente
-    // precisa ser consultada por inteiro, sem trocar para o primeiro período do catálogo anterior.
+    // Uma série solicitada explicitamente nunca cai no primeiro período se a origem ficar indisponível.
     if (exactBase) {
       const target = incoming.get("symbol");
       if (!target?.trim() || target.length > 64 || !data.timeframes.some(tf => tf.name === incoming.get("tf"))) {
