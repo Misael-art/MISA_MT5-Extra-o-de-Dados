@@ -108,7 +108,7 @@ def options(db, run_id):
                 activation_authorized=False)
 
 
-def _route(db, robots, selected, i, check):
+def _route(db, robots, selected, i, check, *, qualifications):
     doc, saved, proof = _candidate(db, selected["run"])
     data = doc["candidate"]
     ident, body = proof["id"], proof["payload"]
@@ -119,7 +119,7 @@ def _route(db, robots, selected, i, check):
     robot, = matched
     package = saved.record.package(robot)
     _require(package.package_hash == candidates.native(doc, robot).package_hash == selected["package"])
-    current = candidate_parity.qualification(db, doc, robot, check=check)
+    current = candidate_parity.qualification(db, doc, robot, check=check, qualifications=qualifications)
     _require(current == proof)
     native = execution.load_evidence(db, execution_hash=package.execution_hash, package_hash=body["package"], limit=2)
     _require(len(native) == 2 and [digest(v) for v in reversed(native)] == body["proofs"])
@@ -244,10 +244,12 @@ def compose(db, robots, request, *, guard, progress, collected=None):
     _require(not guard.limits.max_jobs or guard.limits.max_jobs >= required,
              "Aumente o orçamento para conferir todas as origens e contribuições.")
     routes, trades, scope, snap = [], [], None, None
+    from ..experiments.forward_group import Qualifications
+    evidence = Qualifications(db, state["id"], state["group"]["signature"], guard.check)
     for i, item in enumerate(picks):
         guard.check()
         progress(f"Revalidando origem e paridade {i+1} de {len(picks)}…")
-        route, basis, proof = _route(db, robots, item, i, guard.check)
+        route, basis, proof = _route(db, robots, item, i, guard.check, qualifications=evidence)
         if scope is None:
             scope = basis
             snap = datasets.load(db, basis["manifest"])
@@ -261,6 +263,7 @@ def compose(db, robots, request, *, guard, progress, collected=None):
             trades.extend(book_rows(i, proof, snap.spec, scope["settings"]))
         routes.append(route)
         del proof
+    evidence.finish()
     if catalogue or grouped:
         guard.check()
         _require(options(db, source["run_id"]).get("roster") == source["roster"],

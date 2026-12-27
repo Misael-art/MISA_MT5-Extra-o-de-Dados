@@ -1,5 +1,5 @@
 """Grupo de pesquisa fechado antes da confirmação. Uma abertura por etapa para todo o grupo."""
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from mt5_extracao.analytics import datasets
 from mt5_extracao.robots import budget, operational
@@ -42,8 +42,67 @@ def _selector(start, member):
     return dict(**member, group=start, rule=RULE)
 
 
-def _result(conn, protocol, step, start, member, ident):
-    row = conn.execute(text("SELECT * FROM _strategy_verdicts WHERE id=:id"), dict(id=ident)).mappings().first()
+class Qualifications:
+    """Conferência local a uma única composição. O fechamento repete a leitura independente."""
+    def __init__(self, db, pid, expected, check):
+        self.db = db
+        self.pid = pid
+        self.expected = expected
+        self.check = check
+        self.receipts = None
+        self.closed = False
+
+    def _read(self):
+        self.check()
+        protocol = forward_plan.protocol(self.db, self.pid)
+        choices, membership = grid(self.db, protocol, with_index=True)
+        with self.db.consistent_read() as conn:
+            events = forward._read(conn, protocol)
+            _lock(conn, protocol, events, membership)
+            link = _chain(conn, protocol, events, choices, check=self.check)
+        _require(not link["incomplete"] and link["stage"] is None and link["signature"] == self.expected,
+                 "Os vereditos de reserva ou a seleção mudaram durante a composição.")
+        ready = {}
+        for key in link["active"]:
+            _require(len(link["ids"][key]) == len(forward.STEPS))
+            ready[key] = link["members"][key]["subject"], link["ids"][key][-1]
+        return ready
+
+    def holdout(self, db, record):
+        _require(not self.closed and db is self.db and forward._scope(record) == self.pid)
+        self.check()
+        if self.receipts is None:
+            self.receipts = self._read()
+        key = record["run_id"]
+        current = frozen.subject(record)
+        _require(current and key in self.receipts and current == self.receipts[key][0],
+                 "A revisão não pertence à reserva conferida.")
+        return self.receipts[key][1]
+
+    def finish(self):
+        _require(not self.closed)
+        self.closed = True
+        if self.receipts is not None:
+            _require(self._read() == self.receipts)
+        self.receipts = None
+
+
+def _verified(conn, protocol, step, finish, expected, check):
+    """Preserva a ordem declarada. Nenhuma consulta reúne todos os JSON da grade em memória."""
+    query = text("SELECT * FROM _strategy_verdicts WHERE id IN :ids").bindparams(bindparam("ids", expanding=True))
+    matches = finish["verdicts"]
+    for start in range(0, len(expected), 64):
+        if check:
+            check()
+        batch = expected[start:start+64]
+        wanted = [matches[m["run"]] for m in batch]
+        rows = {r["id"]: r for r in conn.execute(query, dict(ids=wanted)).mappings()}
+        _require(len(rows) == len(batch))
+        for m, ident in zip(batch, wanted):
+            yield m["run"], ident, _result(rows.get(ident), protocol, step, finish["started"], m)
+
+
+def _result(row, protocol, step, start, member):
     _require(row is not None)
     item = verdicts._record(row)
     data = item["payload"]
@@ -58,7 +117,7 @@ def _result(conn, protocol, step, start, member, ident):
     return passed
 
 
-def _chain(conn, protocol, events, choices):
+def _chain(conn, protocol, events, choices, *, check=None):
     keys = [choice["run"] for choice in choices]
     _require(keys and linked(events))
     start = events["forward_start_select"]
@@ -85,10 +144,8 @@ def _chain(conn, protocol, events, choices):
             break
         _require(finish["started"] == digest(begin) and finish["verdicts"].keys() == set(active))
         passed = []
-        for member in expected:
-            key = member["run"]
-            ident = finish["verdicts"][key]
-            if _result(conn, protocol, phase, finish["started"], member, ident):
+        for key, ident, accepted in _verified(conn, protocol, phase, finish, expected, check):
+            if accepted:
                 passed.append(key)
             ids[key].append(ident)
         _require(finish["passed"] == passed)
@@ -173,7 +230,7 @@ def evaluate(db, request, *, guard, progress):
             discarded = [row["run"] for row in choices if row["run"] not in wanted]
             chain = None
         else:
-            chain = _chain(conn, p, events, choices)
+            chain = _chain(conn, p, events, choices, check=guard.check)
             selected, discarded = chain["active"], []
             _require(chain["signature"] == request["group"] and chain["stage"] == step and run in selected,
                      "A etapa ou a seleção ativa mudou. Consulte novamente o livro.")
@@ -213,7 +270,7 @@ def evaluate(db, request, *, guard, progress):
         _register(conn, p, "forward_start_"+step, start)
         opened = forward._read(conn, p)
     issued = forward._window(db, p, step) if step != "select" else None
-    results = []
+    results, references = [], {}
     cohort = digest(start)
     for i, member in enumerate(members):
         key = member["run"]
@@ -224,7 +281,8 @@ def evaluate(db, request, *, guard, progress):
         if step == "select":
             left = trial.reproduce(db, check=guard.check)
             right = left if trial is base else base.reproduce(db, check=guard.check)
-        payload = forward._score(db, p, trial, base, step, guard, _selector(cohort, member), left, right, issued)
+        payload = forward._score(db, p, trial, base, step, guard, _selector(cohort, member), left, right, issued,
+                                 references=references)
         results.append((member, trial.strategy.key, payload))
         del left, right, trial, base
     guard.check()
@@ -242,5 +300,5 @@ def evaluate(db, request, *, guard, progress):
                 passed.append(key)
         done = dict(started=digest(start), verdicts=ids, passed=passed)
         _register(conn, p, "forward_finish_"+step, done)
-        _chain(conn, p, forward._read(conn, p), choices)
+        _chain(conn, p, forward._read(conn, p), choices, check=guard.check)
     return verdicts.get(db, ids[run])

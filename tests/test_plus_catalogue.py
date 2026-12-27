@@ -72,7 +72,7 @@ def test_bulk_archive_order_and_block_exclusive_tester(env, monkeypatch):
     monkeypatch.setattr(portfolio.datasets,"load",lambda db,m:SimpleNamespace(spec=1))
     monkeypatch.setattr(portfolio.tester_history,"terms",lambda spec:basis["terms"])
 
-    def route(db, robots, item, i, check):
+    def route(db, robots, item, i, check, *, qualifications):
         hits.append(i)
         assert item["run"] == routes[i]["origin"]
         return routes[i], basis, {}

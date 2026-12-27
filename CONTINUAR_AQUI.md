@@ -32,6 +32,8 @@
 
 **P3 · Gatilhos com orçamento compartilhado** Em Compor Ultra, abra o catálogo e projete o grupo de entradas compatíveis. O resultado, o conflito e o risco são medidos por responsável.
 
+**P3 · Conferência dos pareceres em grupo** A composição confere cada participante da reserva e repete a leitura dos pareceres ao encerrar. Uma decisão alterada invalida a carteira.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

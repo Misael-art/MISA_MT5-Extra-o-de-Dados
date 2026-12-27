@@ -86,10 +86,16 @@ def test_selection_compares_parameter_to_same_reference_and_corrects_for_all(env
     assert len(state["choices"])==4
     ref, = [row["run"] for row in state["choices"] if row["method"]=="reference"]
     keys = [row["run"] for row in state["choices"] if row["method"]=="parameter"]
-    monkeypatch.setattr(run_validation,"pair",lambda *args,**kwargs:_assessment(True))
+    evaluated = []
+    def score(item,*args,**kwargs):
+        evaluated.append(item.record["run_id"])
+        return _assessment(True)
+    monkeypatch.setattr(run_validation,"pair",score)
     group = evaluate(client,"forward",step="select",run_id=keys[0],protocol_id=state["id"],
                      members=[keys[1]],acknowledge=True)
     assert group["state"]=="concluido",group
+    assert sorted(evaluated) == sorted([ref, *keys[:2]])
+    receipts = []
     base = _book(client,ref)["subject"]
     for key in keys[:2]:
         result = _book(client,key)
@@ -97,8 +103,10 @@ def test_selection_compares_parameter_to_same_reference_and_corrects_for_all(env
         from mt5_extracao.strategies import verdicts
         payload = verdicts.get(ctx.db,selected[0])["payload"]
         assert payload["selection"]["reference"] == base
+        receipts.append((payload["reference_receipt"],payload["reference"]))
         assert not payload["approved"] and not payload["activation_authorized"]
     assert not _book(client,keys[2])["forward"]["evidence_ids"]
+    assert receipts[0] == receipts[1] and receipts[0][0]["signals"]
 
 
 def test_resolution_accounts_for_all_attempts_before_scoring():

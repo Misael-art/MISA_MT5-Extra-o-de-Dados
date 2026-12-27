@@ -365,7 +365,7 @@ def _diagnose(trial, result, doc, proof):
                 net_difference=None,tolerances=data["parity_policy"],passed=False)
 
 
-def audit(db, doc, robot, *, check=None):
+def audit(db, doc, robot, *, check=None, qualifications=None):
     run_id = doc["candidate"]["run_id"]
     trial, result = candidates.verify(db, doc, run_id=run_id, check=check, keep=True)
     receipt = candidates.reimport_receipt(db, doc)
@@ -375,7 +375,13 @@ def audit(db, doc, robot, *, check=None):
         check()
     matched = _diagnose(trial, result, doc, first)
     visual = _diagnose(trial, result, doc, replay)
-    statistical = forward.qualified(db, trial.record)
+    if qualifications is not None:
+        from ..experiments.forward_group import Qualifications
+        if type(qualifications) is not Qualifications:
+            raise ValueError("Conferência da reserva de origem inválida.")
+        statistical = qualifications.holdout(db, trial.record)
+    else:
+        statistical = forward.qualified(db, trial.record)
     issues = []
     if exploratory(trial):
         issues.append("Ensaio exploratório. A conferência serve apenas para diagnóstico.")
@@ -397,12 +403,12 @@ def audit(db, doc, robot, *, check=None):
     return verdicts.get(db, verdicts.record(db, trial, "parity", payload))
 
 
-def qualification(db, doc, robot, *, check=None):
+def qualification(db, doc, robot, *, check=None, qualifications=None):
     """Reconfere o conteúdo, inclusive uma divergência posterior. Só o ensaio de carteira pode usá-lo."""
     stored = verdicts.latest(db, run_id=doc["candidate"]["run_id"], kind="parity", limit=1)
     if not stored or not stored[0]["payload"].get("portfolio_eligible"):
         raise ValueError("Revisão sem parecer compatível para ensaio de carteira.")
-    current = audit(db, doc, robot, check=check)
+    current = audit(db, doc, robot, check=check, qualifications=qualifications)
     if current["id"] != stored[0]["id"] or not current["payload"]["portfolio_eligible"]:
         raise ValueError("As provas mudaram. Confira novamente a revisão e a comparação por negócio.")
     return current

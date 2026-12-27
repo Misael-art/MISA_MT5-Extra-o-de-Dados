@@ -466,3 +466,35 @@ em 1.500 barras para cada condição. As mesmas decisões foram verificadas ao t
 as barras em 48, 301, 774 e 1.197. A grade de sinais e a de compilação são provas
 independentes. O código gerado exige nova conferência da carteira efetiva e do parecer
 de cada origem no fluxo do Tester.
+
+## P3 · Conferência de pareceres por composição
+
+A seleção mantém a mesma identidade das revisões individuais. Para ler os pareceres de cada
+etapa, o serviço consulta no máximo 64 identificadores por vez. Reconfere o conteúdo de
+cada documento, a origem, a decisão e o acesso anterior. A ordem de leitura segue o
+plano registrado, independentemente da ordem do banco.
+
+A composição guarda provisoriamente a correspondência entre ensaio, conteúdo e veredito da
+reserva. O primeiro participante confere a cadeia do grupo. Os seguintes precisam corresponder
+a essa mesma fotografia. Ao terminar, o serviço lê e confere as três etapas novamente. A
+mudança de uma decisão invalida toda a composição. Uma tentativa posterior começa sem o
+resultado provisório da anterior. Conferência dos preços, reprodução do Manual e comparação
+com o Tester continuam individuais.
+
+O teste de regressão em `tests/test_plus_forward_group.py` inclui consultas repetidas,
+contagem dos acessos SQL, alteração do ensaio, mudança de parecer no meio da verificação e
+tentativa de reutilizar uma conferência encerrada. O cenário também é exercitado no PostgreSQL.
+
+Durante cada etapa do grupo, a referência é reproduzida nas mesmas observações de cada
+hipótese. Se o recibo do controle coincidir integralmente, a avaliação adversa e
+a estatística da referência podem ser compartilhadas dentro da etapa. Uma diferença
+interrompe a avaliação. A comparação das diferenças diárias continua individual, assim
+como a apuração de cada candidato. O orçamento conserva o custo máximo sem esse reuso.
+
+Para medir a reconstrução dos pareceres, foram preparados 16, 128, 512, 1.024 e 4.096
+ensaios fictícios com resultados das três etapas em SQLite em memória. Cada tamanho
+foi lido cinco vezes em cada versão. No maior, uma leitura completa passou de 12.288
+para 192 consultas à tabela de pareceres, com mediana de 1.755,34 ms antes e
+714,51 ms depois. Os cinco tamanhos mantiveram a ordem e a assinatura da cadeia.
+A medição cobre uma leitura. A composição inteira faz outras conferências e repete
+a leitura antes de terminar.
