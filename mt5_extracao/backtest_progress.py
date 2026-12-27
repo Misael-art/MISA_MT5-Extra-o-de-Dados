@@ -117,6 +117,8 @@ class _Row:
         for k in ("currency", "profit_factor_status"):
             if m.get(k):
                 self.metrics[k] = _label(m[k])
+        evidence = m.get("financial_evidence") or run.get("view", {}).get("evidence") or {}
+        self.metrics["exploratory"] = evidence.get("state") != "documented"
         if _finite(m.get("initial_equity")):
             self.initial = float(m["initial_equity"])
         trades = run.get("trades") or []
@@ -152,6 +154,7 @@ class _Row:
             eta = None
         values = dict(id=self.id, paused=self.paused, stoppable=can_control, group=self.group, name=" · ".join(map(_label, self.key)), state=self.state,
                       percent=percent, eta=eta, bars=self.bars, processed=self.done,
+                      exploratory=m.get("exploratory"), batch_id=getattr(self.watch, "batch_id", None),
                       pf=pf if status == "defined" else None, pf_state=status, count=count, wins=wins, hit=hit,
                       initial=self.initial, net=net, currency=m.get("currency"),
                       balance=self.initial + net if net is not None and self.initial is not None else None,
@@ -181,6 +184,7 @@ class _Watch:
         with self.lock:
             for row in self.rows.values():
                 row.guard = budget
+            self.batch_id = getattr(budget, "batch_id", None)
             if self.recovery:
                 self.recovery.register(budget, self.rows)
 
@@ -304,6 +308,7 @@ class Registry:
             active = any(w.active for w in self.jobs)
             version, revision = self.version, self.revision
             records = [r for w in self.jobs for r in w.rows.values()]
+            excluded = sum(getattr(w, "excluded", 0) for w in self.jobs)
             rows = [r.public(now) for r in records]
             durations = [r.duration for r in records if r.duration]
         total = len(rows)
@@ -327,6 +332,7 @@ class Registry:
             eta = None
         return dict(version=version, revision=revision, paused=paused, controllable=sum(r["stoppable"] for r in rows),
                     total=total, running=len(running), active=active, completed=completed,
+                    excluded=excluded, exploratory=sum(r["exploratory"] is True for r in rows),
                     failed=failed, reused=reused, pending=pending, interrupted=states.count("interrompido"),
                     percent=percent if completed + failed == total else min(99.9, percent),
                     eta=eta, rows=rows if details else [])

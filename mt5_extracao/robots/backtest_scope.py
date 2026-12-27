@@ -82,7 +82,7 @@ def _governor(config):
 
 
 def preview(db, config, robot, symbol=None, *, symbols=None, all_symbols=False, scope=ALL, start, end, preset=None,
-            manifest_path=None, guard=lambda: None):
+            manifest_path=None, guard=lambda: None, require_contract=False):
     """Captura referências locais e grava um plano pendente, sem executar/admitir jobs.
 
     O histórico do Tester é distinto dos snapshots locais e não ganha revisão
@@ -143,6 +143,9 @@ def preview(db, config, robot, symbol=None, *, symbols=None, all_symbols=False, 
     checked()
     descriptor_hash = _hash(_descriptor(robot, preset))
     rows, jobs, snapshots, series_owners = [], [], {}, {}
+    from . import eligibility
+    from mt5_extracao.strategies.super_atr_cross import resolve_backtest
+    frozen_windows = {}
     supported = {timeframes.parse(value) for value in robot.timeframes}
     for symbol in selected:
         for tf in _selection(scope):
@@ -162,24 +165,47 @@ def preview(db, config, robot, symbol=None, *, symbols=None, all_symbols=False, 
             if robot.kind == catalog.MQL5 and not robot.has_source:
                 row["reason"] = "Fonte indisponível para conferir e observar a sessão privada."
                 continue
-            table = db.find_table_for_symbol(symbol, tf.label)
+            source_tf = tf
+            if strategy is not None:
+                try:
+                    resolved, source_tf = resolve_backtest(strategy, tf)
+                except ValueError as error:
+                    row["reason"] = str(error)
+                    continue
+                row["source_timeframe"] = source_tf.name
+                row["params"] = resolved.params
+            table = db.find_table_for_symbol(symbol, source_tf.label)
             if not table:
                 row["reason"] = "Sem série local; extraia o histórico antes de preparar outro plano."
                 continue
-            if table in series_owners:
+            if table in series_owners and series_owners[table] != symbol:
                 row["reason"] = f"Série local compartilhada com {series_owners[table]}; revise a identidade antes de executar outro nome."
                 continue
             series_owners[table] = symbol
             try:
-                snapshot = datasets.capture(db, symbol, tf.name, begin, finish, guard=checked)
-                row.update(bars=len(snapshot.bars), data_manifest_id=snapshot.manifest_id)
+                pair = (symbol, source_tf.name)
+                if pair not in frozen_windows:
+                    snapshot = datasets.capture(db, symbol, source_tf.name, begin, finish, guard=checked)
+                    frozen_windows[pair] = (snapshot.manifest_id, eligibility.frozen(snapshot))
+                manifest_id, facts = frozen_windows[pair]
+                row.update(bars=facts.coverage["rows"], data_manifest_id=manifest_id)
+                if strategy is not None:
+                    verdict = eligibility.check(child, facts, resolved, tf)
+                    row["limitations"] = verdict["limitations"]
+                    row["financial"] = verdict["financial"]
+                    # Chamadas antigas da SDK podem reproduzir o estudo genérico, sempre identificado.
+                    reasons = [v["message"] for v in verdict["reasons"] if require_contract or v["code"] != "contract"]
+                    if reasons:
+                        row["reason"] = " ".join(reasons)
+                        continue
                 if row["bars"] < minimum:
                     row["reason"] = f"Amostra insuficiente: {row['bars']} barras; mínimo {minimum}."
                     continue
                 required = sorted(set(data_eligibility.requirements(dict(source_id="bars",
                     required_columns=strategy.required_columns if strategy else ("open", "high", "low", "close")))) | {"ohlcv"})
-                quality = data_eligibility.evaluate(snapshot.quality, required)
-                row["limitations"] = quality["limitations"]
+                quality = data_eligibility.evaluate(facts.quality, required)
+                if strategy is None:
+                    row["limitations"] = quality["limitations"]
                 if not quality["eligible"]:
                     row["reason"] = " ".join(quality["reasons"])
                     continue
@@ -187,7 +213,7 @@ def preview(db, config, robot, symbol=None, *, symbols=None, all_symbols=False, 
                     row["limitations"].append("Série local é referência; revisão/cobertura do histórico nativo e aquecimento dependem do perfil/Tester.")
                 row["eligible"] = True
                 jobs.append((robot, symbol, tf.name))
-                snapshots[budget.job_key(robot.key, symbol, tf)] = snapshot.manifest_id
+                snapshots[budget.job_key(robot.key, symbol, tf)] = manifest_id
             except (ValueError, OSError) as error:
                 row["reason"] = str(error)
     checked()
@@ -299,7 +325,8 @@ def create_runner(db, config, robot, batch_id, *, on_event=None):
         if (record["robot_key"] != robot.key or record["symbol"] != entry["symbol"] or
                 record["timeframe"] != entry["timeframe"]):
             raise ValueError("Resultado não corresponde à combinação revisada.")
-        if execution["mode"] == "python" and (record["params"] != execution["params"] or
+        reviewed = next(r for r in review["rows"] if r["symbol"] == entry["symbol"] and r["timeframe"] == entry["timeframe"])
+        if execution["mode"] == "python" and (record["params"] != reviewed.get("params", execution.get("params")) or
                                                record["data_manifest_id"] != entry["data_manifest_id"]):
             raise ValueError("Dados/parâmetros diferem do plano; resultado não publicado.")
         if robot.kind == catalog.MQL5 and record["metrics"].get("source_fingerprint") != catalog.fingerprint(robot):

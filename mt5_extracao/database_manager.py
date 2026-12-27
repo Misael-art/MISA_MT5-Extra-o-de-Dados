@@ -724,7 +724,8 @@ class DatabaseManager:
     _CONTROL_ADDITIONS = {
         "_extraction_log": (("quality_json", "TEXT"),),
         "_symbol_specs": (("swap_long", "REAL"), ("swap_short", "REAL"), ("swap_mode", "INTEGER"),
-                          ("swap_rollover3days", "INTEGER"), ("spread_profile", "TEXT")),
+                          ("swap_rollover3days", "INTEGER"), ("spread_profile", "TEXT"),
+                          ("execution_profile", "TEXT")),
     }
 
     def _control_ready(self, conn):
@@ -887,19 +888,36 @@ class DatabaseManager:
                    "contract_size", "currency_profit", "spread", "swap_long", "swap_short", "swap_mode",
                    "swap_rollover3days")
 
-    def save_spread_profile(self, symbol, profile):
+    def save_spread_profile(self, symbol, profile, *, expected=None):
         """Grava o spread medido nos ticks (dict de specs.spread_profile). O símbolo precisa ter especificação."""
         with self.engine.begin() as conn:
-            done = conn.execute(text("UPDATE _symbol_specs SET spread_profile = :p WHERE symbol = :s"),
-                                {"p": json.dumps(profile, ensure_ascii=False), "s": symbol})
+            sql = "UPDATE _symbol_specs SET spread_profile = :p WHERE symbol = :s"
+            args = {"p": json.dumps(profile, ensure_ascii=False, allow_nan=False), "s": symbol}
+            if expected is not None:
+                sql += (" AND point=:point AND COALESCE(tick_size,0)=:tick "
+                        "AND COALESCE(execution_profile,'')=:reference AND updated_at=:observed")
+                args.update(point=expected["point"], tick=expected["tick_size"] or 0,
+                            reference=expected.get("execution_profile") or "", observed=expected["updated_at"])
+            done = conn.execute(text(sql), args)
             if done.rowcount:
                 from mt5_extracao.analytics import instruments
                 from datetime import timezone
                 row = self.get_symbol_spec(symbol, connection=conn)
-                values = {key: row.get(key) for key in (*self.SPEC_FIELDS, "spread_profile")}
+                values = {key: row.get(key) for key in (*self.SPEC_FIELDS, "spread_profile", "execution_profile")}
                 instruments.record(self, symbol, "specification", values, source="tick_spread_calibration",
                                    known_at=datetime.now(timezone.utc), connection=conn)
         return done.rowcount > 0
+
+    def iter_tick_spreads(self, symbol, *, size=16384):
+        """Cotações ordenadas em memória limitada, na mesma leitura transacional."""
+        with self.consistent_read() as conn:
+            table = self.find_table_for_symbol(symbol, "ticks", connection=conn)
+            if not table:
+                return
+            name = conn.dialect.identifier_preparer.quote(table)
+            order = "time_msc, seq" if any(c["name"] == "seq" for c in inspect(conn).get_columns(table)) else "time_msc"
+            stmt = text(f'SELECT time_msc, bid, ask FROM {name} WHERE bid>0 AND ask>0 ORDER BY {order}')
+            yield from pd.read_sql(stmt, conn.execution_options(stream_results=True), chunksize=size)
 
     def load_tick_spreads(self, table_name):
         """Ticks com bid e ask de uma tabela <símbolo>_ticks: DataFrame time_msc, bid, ask (vazio se não há)."""
@@ -911,19 +929,40 @@ class DatabaseManager:
 
     def save_symbol_spec(self, symbol, spec, *, source="local_observation", known_at=None):
         """Grava (ou atualiza) a especificação do símbolo (dict com as chaves de SPEC_FIELDS)."""
-        values = {k: spec.get(k) for k in self.SPEC_FIELDS}
-        cols = ", ".join(self.SPEC_FIELDS)
-        params = ", ".join(f":{k}" for k in self.SPEC_FIELDS)
-        updates = ", ".join(f"{k} = excluded.{k}" for k in self.SPEC_FIELDS)
+        fields = (*self.SPEC_FIELDS, "execution_profile")
+        values = {k: spec.get(k) for k in fields}
+        if values["execution_profile"] is not None:
+            from mt5_extracao.strategies.contract import profile
+            values["execution_profile"] = json.dumps(profile(values["execution_profile"]), sort_keys=True, allow_nan=False)
+        cols = ", ".join(fields)
+        params = ", ".join(f":{k}" for k in fields)
+        updates = ", ".join(f"{k} = excluded.{k}" for k in fields)
+        # Uma curva medida em outra unidade de ponto ou origem não serve para este contrato.
+        updates += (", spread_profile = CASE WHEN _symbol_specs.point = excluded.point "
+                    "AND COALESCE(_symbol_specs.tick_size,0) = COALESCE(excluded.tick_size,0) "
+                    "AND COALESCE(_symbol_specs.execution_profile,'') = :same_origin "
+                    "THEN _symbol_specs.spread_profile ELSE NULL END")
         with self.engine.begin() as conn:
             from mt5_extracao.analytics import instruments
             from datetime import timezone
+            previous = self.get_symbol_spec(symbol, connection=conn) or {}
+            old_profile, new_profile = previous.get("execution_profile"), values["execution_profile"]
+
+            def origin(value):
+                try:
+                    parsed = json.loads(value) if value else {}
+                    return parsed.get("server"), parsed.get("source")
+                except (TypeError, ValueError, AttributeError):
+                    return None
+
+            same_origin = (old_profile or "") if origin(old_profile) == origin(new_profile) else None
             instruments.record(self, symbol, "specification", values, source=source,
                                known_at=known_at or datetime.now(timezone.utc), connection=conn)
             conn.execute(text(
                 f"INSERT INTO _symbol_specs (symbol, {cols}, updated_at) VALUES (:symbol, {params}, :updated_at) "
                 f"ON CONFLICT(symbol) DO UPDATE SET {updates}, updated_at = excluded.updated_at"),
-                {"symbol": symbol, **values, "updated_at": datetime.now().strftime('%Y-%m-%d %H:%M:%S')})
+                {"symbol": symbol, **values, "same_origin": same_origin,
+                 "updated_at": datetime.now().strftime('%Y-%m-%d %H:%M:%S')})
 
     def get_symbol_spec(self, symbol, *, connection=None):
         """Especificação gravada do símbolo (dict, inclui updated_at) ou None."""

@@ -363,7 +363,14 @@ def validate_request(body) -> dict:
         if len(names) > 1 or stored:
             raise StudyError("parametro_invalido", "O snapshot da execução tem um TF e nenhum fato gravado; retire os TFs "
                              "adicionais e os fatos gravados para analisá-lo.")
-    return {"symbol": symbol, "timeframe": names[0], "timeframes": names, "bars": bars, "features": features,
+    bounds = {}
+    if body.get("date_from") or body.get("date_to"):
+        from .data_tools import _day
+        first, last = _day(body.get("date_from")), _day(body.get("date_to"), end_of_day=True)
+        if run_snapshot or (first and last and first > last):
+            raise StudyError("janela_invalida", "Revise o período. A janela de um snapshot é fixa.")
+        bounds = dict(date_from=body.get("date_from"), date_to=body.get("date_to"))
+    return {**bounds, "symbol": symbol, "timeframe": names[0], "timeframes": names, "bars": bars, "features": features,
             "stored_features": stored, "strategy": strategy, "compare": extras, "as_of": as_of,
             "linked_sources": linked, "timeline_basis": basis if linked else None, "run_snapshot": run_snapshot}
 
@@ -448,14 +455,26 @@ def plan_window(db, request: dict) -> dict:
         raise StudyError("cobertura_insuficiente", f"{request['symbol']} {grid} tem {row['rows']} barra(s); a seleção "
                          f"exige aquecimento de {warmup}. Extraia mais histórico ou escolha indicadores com aquecimento "
                          "menor.", 422, rows=row["rows"], warmup=warmup, timeframe=grid)
-    start = derived.earliest_of_last(db, request["symbol"], grid, limit=request["bars"])
-    reduced = start is None
+    scoped = request.get("date_from") or request.get("date_to")
+    if scoped:
+        from .data_tools import _day
+        subset = db.load_ohlcv(request["symbol"], timeframes.parse(grid).label,
+                               _day(request.get("date_from")), _day(request.get("date_to"), end_of_day=True),
+                               limit=request["bars"])
+        if len(subset) <= warmup:
+            raise StudyError("cobertura_insuficiente", "Sem amostra após o aquecimento neste período.", 422,
+                             rows=len(subset), warmup=warmup, timeframe=grid)
+        start = subset.time.iloc[0].isoformat()
+        reduced = len(subset) < request["bars"]
+    else:
+        start = derived.earliest_of_last(db, request["symbol"], grid, limit=request["bars"])
+        reduced = start is None
     text = lambda value: value.isoformat() if hasattr(value, "isoformat") else str(value)
-    if reduced:
+    if reduced and not scoped:
         start = text(row["start"])
-    end = text(row["end"])
+    end = subset.time.iloc[-1].isoformat() if scoped else text(row["end"])
     return {"start": start, "end": end, "requested_bars": request["bars"], "series_rows": row["rows"],
-            "series_start": str(row["start"]), "series_end": end, "reduced": reduced, "warmup": warmup,
+            "series_start": str(row["start"]), "series_end": text(row["end"]), "reduced": reduced, "warmup": warmup,
             "table": row.get("table"), "grid_timeframe": grid,
             "series": {name: {"rows": rows[name]["rows"], "start": text(rows[name]["start"]),
                               "end": text(rows[name]["end"]), "table": rows[name].get("table")} for name in names}}

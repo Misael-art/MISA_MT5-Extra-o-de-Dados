@@ -650,8 +650,8 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
         instrument_history = instruments.history(db, symbol, connection=conn)
         instruments.validate_history(instrument_history)
         if spec:
-            fields = set(db.SPEC_FIELDS) | {"symbol", "updated_at", "spread_profile"}
-            spec = {key: value for key, value in spec.items() if key in fields}
+            fields = set(db.SPEC_FIELDS) | {"symbol", "updated_at", "spread_profile", "execution_profile"}
+            spec = {key: value for key, value in spec.items() if key in fields and (key != "execution_profile" or value is not None)}
         events = calendar.merged(db, connection=conn)
         if not events.empty:
             events = events.sort_values(["event_time", "sources", "symbol", "currency", "name"],

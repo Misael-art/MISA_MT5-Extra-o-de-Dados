@@ -22,12 +22,15 @@ class Interrupted(RuntimeError):
     """Uma execução parcial não pode ser publicada como backtest completo."""
 
 
-def job_key(robot_key, symbol, timeframe):
+def job_key(robot_key, symbol, timeframe, variant=None):
     from mt5_extracao.timeframes import parse
     tf = parse(timeframe)
     if tf is None:
         raise ValueError(f"Timeframe inválido: {timeframe}")
-    return hashlib.sha256(_json([robot_key, symbol, tf.name]).encode()).hexdigest()
+    parts = [robot_key, symbol, tf.name]
+    if variant:
+        parts.append(variant)
+    return hashlib.sha256(_json(parts).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -235,7 +238,7 @@ class Budget:
                 raise Interrupted(self.reason)
 
     def prepare(self, jobs, *, start=None, end=None, preset=None, resume_latest=False,
-                execution=None, context=None, manifest_ids=None, claim=True):
+                execution=None, context=None, manifest_ids=None, claim=True, directives=None):
         """Fixa o plano uma vez; retomada relê os mesmos manifests, não a base atual."""
         if type(claim) is not bool:
             raise ValueError("A posse do plano exige booleano explícito.")
@@ -250,14 +253,24 @@ class Budget:
         root = Path(__file__).resolve().parents[1]
         code = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(root.rglob("*.py"))}
-        for robot, symbol, timeframe in jobs:
+        if directives is not None and len(directives) != len(jobs):
+            raise ValueError("Plano e métodos têm quantidades diferentes. Revise o lote.")
+        seen = set()
+        for index, (robot, symbol, timeframe) in enumerate(jobs):
+            directive = directives[index] if directives is not None else {}
             tf = timeframes.parse(timeframe)
             if tf is None:
                 raise ValueError(f"Timeframe inválido: {timeframe}")
-            key = job_key(robot.key, symbol, tf)
-            if any(entry["key"] == key for entry in entries):
+            key = job_key(robot.key, symbol, tf, directive.get("variant"))
+            if key in seen:
                 raise ValueError("Combinação repetida no lote; remova a duplicata antes de executar.")
+            seen.add(key)
             entries.append(dict(key=key, robot=robot.key, symbol=symbol, timeframe=tf.name, kind=robot.kind))
+            if directive:
+                if any(directive.get(k) != v for k, v in
+                       (("robot", robot.key), ("symbol", symbol), ("target", tf.name))):
+                    raise ValueError("O método recebido não corresponde ao trabalho revisado.")
+                entries[-1]["directive"] = json.loads(_json(directive))
             source_tf = getattr(robot, "backtest_source_timeframe", None)
             if robot.kind == catalog.PYTHON and source_tf:
                 entries[-1]["source_timeframe"] = source_tf
@@ -276,6 +289,8 @@ class Budget:
                                  tester_model=mt5_tools.tester_model(self.config),
                                  runtime_code=backtest_mod._execution_code_digest())
         if context is not None:
+            if directives is not None and context.get("code") and context["code"] != signature_data["runtime_code"]:
+                raise ValueError("O motor mudou após a revisão. Revise o lote novamente.")
             signature_data["context"] = context
         if manifest_ids is not None:
             signature_data["manifest_ids"] = manifest_ids
@@ -293,28 +308,40 @@ class Budget:
         native_start = start or native_end - timedelta(days=365)
         # Um plano compartilha a primeira revisão capturada de cada fonte.
         # O memo vive só neste preparo; outro lote consulta a origem novamente.
-        manifests = {}
+        manifests, absent = {}, {}
         for entry in entries:
             self.check()
             if entry["kind"] == catalog.PYTHON and self.db is not None and not entry.get("preparation_error"):
+                source = (entry["symbol"], entry.get("source_timeframe", entry["timeframe"]))
+                directive = entry.get("directive", {})
+                stop = datetime.fromisoformat(directive["end"]) if directive.get("end") else end
+                if source in absent:
+                    entry["preparation_error"] = absent[source]
+                    continue
                 try:
-                    source = (entry["symbol"], entry.get("source_timeframe", entry["timeframe"]))
                     if source not in manifests:
                         if manifest_ids is None:
-                            snapshot = datasets.capture(self.db, *source, start, end)
+                            snapshot = datasets.capture(self.db, *source, start, stop, guard=self.check)
                         else:
                             snapshot = datasets.load(self.db, manifest_ids[entry["key"]])
                             if ((snapshot.manifest["symbol"], snapshot.manifest["timeframe"]) != source or
                                     any(value is not None and datasets.selection_time(value) != snapshot.manifest["selection"][name]
                                         for name, value in (("start", start), ("end", end)))):
                                 raise ValueError("Revisão congelada não corresponde à série/período do plano.")
-                        manifests[source] = snapshot.manifest_id
-                    entry["data_manifest_id"] = manifests[source]
-                except (ValueError, OSError):
-                    if manifest_ids is not None:
+                        from .eligibility import snapshot_content
+                        proof = snapshot_content(snapshot) if directive.get("fingerprint") else None
+                        manifests[source] = (snapshot.manifest_id, proof, stop)
+                    identity, proof, observed_stop = manifests[source]
+                    if directive.get("fingerprint") != proof or observed_stop != stop:
+                        raise ValueError("O conteúdo da série ou o contrato mudou desde a revisão. Revise o lote.")
+                    entry["data_manifest_id"] = identity
+                except (ValueError, OSError) as exc:
+                    if manifest_ids is not None or directive.get("fingerprint"):
                         raise
                     entry["preparation_error"] = ("Sem revisão utilizável de {} {}; ".format(*source) +
                                                   "confira o histórico e inicie outro lote após corrigir os dados.")
+                    if isinstance(exc, ValueError) and str(exc).startswith("Sem barras de "):
+                        absent[source] = entry["preparation_error"]
             if entry["kind"] == catalog.MQL5:
                 entry.update(start=native_start.isoformat(), end=native_end.isoformat())
         if resume_latest and not self.explicit_id and self.db is not None and inspect(self.db.engine).has_table("_robot_batch_queue"):
@@ -405,6 +432,16 @@ class Budget:
                                                   (("robot_key", "robot"), ("symbol", "symbol"), ("timeframe", "timeframe")))
             if valid and expected["kind"] == catalog.PYTHON:
                 valid = record["source"] == "backtest" and record.get("data_manifest_id") == expected.get("data_manifest_id")
+                directive = expected.get("directive")
+                if valid and directive:
+                    metrics = record["metrics"]
+                    scope = metrics.get("comparison_context", {})
+                    identity = metrics.get("execution_identity", {})
+                    reviewed = self._plan.get("context") or {}
+                    valid = (record["params"] == directive["params"]
+                             and metrics.get("composition") == directive.get("composition")
+                             and scope.get("trade_from") == directive.get("trade_from")
+                             and identity.get("code_sha256") == reviewed.get("code"))
             elif valid:
                 valid = record["source"] == "strategy tester" and all(
                     record["data_" + name] == datetime.fromisoformat(expected[name]).strftime("%Y-%m-%d %H:%M:%S")

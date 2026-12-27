@@ -13,6 +13,9 @@ def test_campaign_keeps_comparison_and_confirmation_on_the_reviewed_plan(chrome_
     ctx.config.read_dict({"ROBOTS": {"batch_max_workers": "1"}})
     for symbol, drift in (("EURUSD", 0), ("GBPUSD", 5)):
         ctx.db.save_ohlcv_data(symbol, "15 minutos", _bars(840, "15min", drift=drift))
+        ctx.db.save_symbol_spec(symbol, dict(point=.01, digits=2, tick_size=.01, tick_value=1., volume_min=1.,
+                                             volume_step=1., volume_max=100., contract_size=100., spread=1.,
+                                             currency_profit="BRL"), source="synthetic_test")
     page.route("laboratorio")
     page.click("Validar e comparar")
     page.text("Preparar plano")

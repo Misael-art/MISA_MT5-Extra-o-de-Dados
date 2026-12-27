@@ -1,5 +1,18 @@
 # Plano de trabalho detalhado
 
+<a id="plus-integridade"></a>
+## MT5 Plus · integridade do backtest e da evidência
+
+[Guia de uso e reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · linha de trabalho a partir de UX-13 (`f6d23cadaecc`). A prévia permanece sem negociação.
+
+| Ordem | Entrega | Aceite |
+|---|---|---|
+| P0 | Contrato, preço de liquidação, risco, período da base, elegibilidade comum, catálogo local e estado durável | Provas locais com banco privado sintético, API e navegador Linux. Aguardar conciliação nativa e Windows físico. |
+| P1 | Métodos comparáveis, causalidade e rastreabilidade da decisão | Pendente |
+| P1 | Confirmação estatística por execução, revisão candidata e paridade | Pendente |
+| P2 | Revalidação conjunta, Ultra e conciliação da carteira no Tester | Pendente |
+| P3 | Medição de lote, latência, retomada e escala do processamento | Pendente |
+
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026
 

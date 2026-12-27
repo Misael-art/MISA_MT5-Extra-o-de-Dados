@@ -43,12 +43,15 @@ def _payload(kind, payload, *, historical=False):
     data = dict(payload)
     if kind == "specification":
         from mt5_extracao.database_manager import DatabaseManager
-        allowed = set(DatabaseManager.SPEC_FIELDS) | {"spread_profile"}
+        allowed = set(DatabaseManager.SPEC_FIELDS) | {"spread_profile", "execution_profile"}
+        if data.get("execution_profile") is not None:
+            from mt5_extracao.strategies.contract import profile
+            profile(data["execution_profile"])
         if not data or set(data) - allowed:
             raise ValueError("Especificação histórica aceita somente propriedades de contrato conhecidas.")
         if historical and not set(DatabaseManager.SPEC_FIELDS) <= set(data):
             raise ValueError("Especificação histórica incompleta; informe propriedades de preço e lote.")
-        for key in set(data) - {"currency_profit", "spread_profile"}:
+        for key in set(data) - {"currency_profit", "spread_profile", "execution_profile"}:
             if data[key] is not None and (isinstance(data[key], bool) or
                                          not isinstance(data[key], (int, float))):
                 raise ValueError("Propriedade de contrato numérica inválida.")

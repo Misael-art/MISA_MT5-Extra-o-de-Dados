@@ -11,6 +11,8 @@ import { createIndicatorPicker } from "./indicator_picker.js";
 import { realVolumeStatus } from "./operate_visual.js";
 import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 import { studyChartChannels } from "./study_chart_channels.js";
+import { periods, seriesQuery } from "../periods.js";
+
 const PREF = "mt5p.study.context";
 const OPEN = "mt5p.study.open";
 const STATUS = {
@@ -47,6 +49,11 @@ export function renderStudy(container, inventoryRequest) {
   }
   const context = { ...pref, ...(fromData || {}) };
 
+  const dateFrom = h("input", { type: "date", "aria-label": "De no estudo" });
+  const dateTo = h("input", { type: "date", "aria-label": "Até no estudo" });
+  const dates = periods(dateFrom, dateTo, "Período do estudo", () => {
+    if (current() && !job && !submitting) drawPreview(current(), previewAuto.checked ? selected : previewApplied);
+  }, { query });
   const series = h("select", { "aria-label": "Série gravada", style: "max-width:100%;min-width:0" }, h("option", { value: "" }, "Carregando inventário…"));
   const bars = h("input", { type: "number", min: "50", max: "20000", step: "50", value: String(context.bars || 500), "aria-label": "Barras da janela", style: "width:90px" });
   const title = h("input", { type: "text", placeholder: "Título do estudo (opcional)", "aria-label": "Título do estudo", style: "min-width:240px" });
@@ -184,7 +191,10 @@ export function renderStudy(container, inventoryRequest) {
   clear(container,
     h("section", { class: "card", "aria-label": "Analisar" },
       h("h2", {}, "Analisar · estudo persistido", h("span", { class: "right" }, "laboratory.service · mesmo cálculo do MT5 Extração, CLI e SDK")),
-      h("div", { class: "toolbar" }, series, h("label", { class: "chip" }, "Barras", bars), runButton, stopButton),
+      h("div", { class: "toolbar" }, series, h("label", { class: "chip" }, "Limite de barras", bars), runButton, stopButton),
+      h("div", { class: "toolbar wrap" }, dates.controls, dateFrom, dateTo,
+        h("button", { onclick: () => { if (current()) location.hash = "#/backtests?" + seriesQuery(current(), dates.body()); } }, "Backtest no período")),
+      dates.hint, h("p", { class: "hint" }, "O estudo usa as últimas barras do período até o limite escolhido. A prévia mostra até 5.000."),
       seriesInfo, progress,
       h("div", { class: "chart-layout section" },
         chartFrame,
@@ -254,6 +264,7 @@ export function renderStudy(container, inventoryRequest) {
     return inventory.find((r) => r.symbol === symbol && r.timeframe_name === timeframe) || null;
   };
   function describeSeries(row, basis) {
+    dates.sync(row ? [row] : []);
     if (!row) { clear(seriesInfo); return; }
     clear(seriesInfo,
       h("span", {}, `${row.symbol} · ${row.timeframe_name} (${row.timeframe})`),
@@ -814,6 +825,8 @@ export function renderStudy(container, inventoryRequest) {
       const ids = [...wanted].filter((id) => plotCatalog.get(id)?.plot);
       const params = new URLSearchParams({ symbol: row.symbol, timeframe: row.timeframe_name,
         count: String(Math.min(5000, Number(bars.value) || 500)), source: "base", indicators: ids.join(",") });
+      const period = dates.body();
+      for (const k of ["date_from", "date_to"]) if (period[k]) params.set(k, period[k]);
       const data = await api(`/api/chart/bars?${params}`, { signal: controller.signal });
       if (mine !== seq || controller.signal.aborted) return;
       ensureChart();
@@ -1102,6 +1115,7 @@ export function renderStudy(container, inventoryRequest) {
     const runSnapshot = pendingRunSnapshot; pendingRunSnapshot = null;
     const body = { symbol: row.symbol, timeframe: row.timeframe_name, timeframes: runSnapshot ? [row.timeframe_name] : [row.timeframe_name, ...extraTfs], bars: Number(bars.value), features: [...selected], stored_features: runSnapshot ? [] : stored_features, strategy, compare };
     if (runSnapshot) body.run_snapshot = runSnapshot;
+    else if (dates.select.value === "custom") Object.assign(body, dates.body());
     if (links.length) Object.assign(body, { linked_sources: links, timeline_basis: linkBasis.value });
     submitting = true;
     setButtons();

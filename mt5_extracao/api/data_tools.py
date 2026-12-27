@@ -93,6 +93,8 @@ def resample(db, body) -> dict:
     symbols = [s.strip() for s in (body.get("symbols") or []) if isinstance(s, str) and s.strip()]
     base = timeframes.parse(body.get("base")) if isinstance(body.get("base"), str) else None
     targets = [timeframes.parse(t) for t in (body.get("targets") or []) if isinstance(t, str)]
+    if type(body.get("complete_only", False)) is not bool:
+        raise StudyError("parametro_invalido", "Confirme se deseja montar somente blocos completos.")
     if not symbols or base is None or not targets or None in targets:
         raise StudyError("parametro_invalido", "Informe ativos, o timeframe de origem e os timeframes a montar.")
     start, end = _day(body.get("start")), _day(body.get("end"), end_of_day=True)
@@ -107,7 +109,8 @@ def resample(db, body) -> dict:
         done, failed = [], []
         for symbol in symbols:
             try:
-                done += service.resample_symbol(db, symbol, base, targets, start, end)
+                done += service.resample_symbol(db, symbol, base, targets, start, end,
+                                                complete_only=body.get("complete_only", False))
             except (ValueError, RuntimeError) as error:
                 failed.append({"symbol": symbol, "error": str(error)})
     finally:

@@ -293,11 +293,25 @@ export function render(main, { store }) {
       .map((x) => x.symbol))].sort();
     const symbol = h("select", { "aria-label": "Ativo do backtest" }, symbols.map((s) => h("option", { value: s }, s)));
     const tf = h("select", { "aria-label": "Timeframe do backtest" });
-    const period = h("select", { "aria-label": "Período do backtest" }, r.periods.map((p) => h("option", { value: p, selected: p === "Tudo" }, p)));
+    const period = h("select", { "aria-label": "Período do backtest" }, r.periods.map((p) => h("option", { value: p, selected: p === "Tudo" }, p === "Tudo" ? "Base completa" : p)),
+      h("option", { value: "custom" }, "Personalizado"));
+    const from = h("input", { type: "date", "aria-label": "Data inicial do robô" });
+    const to = h("input", { type: "date", "aria-label": "Data final do robô" });
+    for (const input of [from, to]) {
+      for (const name of ["change", "input"]) input.addEventListener(name, () => { period.value = "custom"; });
+    }
     const comparison=h("p",{class:"hint",role:"status"});
     const describe=()=>{
       const available=inventory.filter(x=>x.symbol===symbol.value&&x.timeframe_name).map(x=>x.timeframe_name);
       const chosen=tf.value;
+      const source = inventory.find(x => x.symbol === symbol.value && x.timeframe_name === (sourceTf || chosen));
+      if (period.value !== "custom") {
+        const days = { "1 mês": 30, "3 meses": 90, "6 meses": 180, "1 ano": 365 }[period.value];
+        const finish = source?.end?.slice(0, 10) || "";
+        from.value = days && finish ? new Date(Date.parse(finish) - days * 86400000).toISOString().slice(0, 10) :
+          source?.start?.slice(0, 10) || "";
+        to.value = finish;
+      }
       comparison.textContent=`Referência do método: ${r.timeframes.join(", ")||"não informada"} · disponível na base para ${symbol.value||"—"}: ${available.join(", ")||"nenhuma"} · escolhido ${chosen||"—"}`+
         (sourceTf?` (fonte efetiva ${sourceTf}).`:r.timeframes.includes(chosen)?" · corresponde a uma referência.":" · seleção fora das referências: teste exploratório, não valida adequação.");
     };
@@ -307,18 +321,20 @@ export function render(main, { store }) {
       clear(tf, choices.map((t) => h("option", { value: t }, t)));
       if (sourceTf && choices.includes("M15")) tf.value = "M15";
     };
+    period.addEventListener("change", describe);
     symbol.addEventListener("change",()=>{fill();describe();});tf.addEventListener("change",describe);fill();describe();
     const go = h("button", { class: "primary", disabled: !symbols.length, onclick: async () => {
       const mine = openRequest;
       go.disabled = true; equityView?.dispose(); equityView = null;
       clear(box, h("p", { class: "hint muted" }, `Rodando ${r.name} em ${symbol.value} (${tf.value})…`));
-      try { const res = await runIndividual(`/api/robots/${encodeURIComponent(r.key)}/backtest`, { symbol: symbol.value, timeframe: tf.value, period: period.value }); if (mine === openRequest) { runView(res.run, box); load(false); } }
+      try { const res = await runIndividual(`/api/robots/${encodeURIComponent(r.key)}/backtest`, { symbol: symbol.value, timeframe: tf.value, ...(period.value === "custom" ? { date_from: from.value, date_to: to.value } : { period: period.value }) }); if (mine === openRequest) { runView(res.run, box); load(false); } }
       catch (error) { clear(box, h("p", { class: "notice bad" }, `Não foi possível rodar: ${error.message}. O resultado exibido não foi atualizado.`)); }
       finally { go.disabled = false; }
     } }, "Rodar backtest");
     return h("div", {}, h("p", { class: "hint muted" }, sourceTf ? `Simulação com lote fixo. Usa a série ${sourceTf} da base para montar os dois tempos selecionados.`
         : "Backtest com as barras da sua base, custos e lote pelo risco. Não garante resultado futuro."),
-      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Ativo", symbol), h("label", { class: "chip" }, "TF", tf), h("label", { class: "chip" }, "Período", period), go),comparison);
+      h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Ativo", symbol), h("label", { class: "chip" }, "TF", tf), h("label", { class: "chip" }, "Período", period),
+        h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to), go),comparison);
   }
 
   api("/api/data/inventory").then((inv) => { inventory = inv.items || []; }).catch(() => {}).finally(() => load(false));

@@ -1,3 +1,7 @@
+## MT5 Plus · integridade dos backtests
+
+A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formulário de lote mostrava o catálogo completo, mas encaminhava somente Python. Séries ausentes entravam no orçamento e uma exceção ao desenhar os resultados deixava o contador na fase de execução. Contratos genéricos podiam produzir posições incompatíveis com a unidade do ativo. A correção compartilha a revisão com os fluxos locais, verifica a fotografia congelada e preserva o histórico. Conferir o [roteiro](INTEGRIDADE_BACKTESTS_PLUS.md) e o [checklist por ambiente](validacao_instaladores.md). As provas usam preços artificiais e terminal falso.
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

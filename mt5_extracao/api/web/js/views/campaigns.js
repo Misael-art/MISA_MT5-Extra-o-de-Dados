@@ -9,7 +9,7 @@ const STATE = { completed: "Concluído", pending: "Pendente", running: "Executan
   executando: "Executando", concluido: "Concluído", falhou: "Falha", interrompido: "Interrompido" };
 const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace(".", ","));
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
-const iso = (d) => d.toISOString().slice(0, 10);
+import { periods } from "../periods.js";
 
 export function renderCampaigns(container, inventoryRequest) {
   const robotSel = h("select", { "aria-label": "Robô da campanha", style: "min-width:240px" }, h("option", { value: "" }, "Carregando catálogo…"));
@@ -17,9 +17,10 @@ export function renderCampaigns(container, inventoryRequest) {
   const symbolList = h("datalist", { id: "campanha-ativos" });
   const allSymbols = h("input", { type: "checkbox", "aria-label": "Todos os ativos da base" });
   const scope = h("select", { "aria-label": "Tempos gráficos" }, h("option", { value: "Todos" }, "Todos os TFs"));
-  const today = new Date();
-  const start = h("input", { type: "date", value: iso(new Date(today.getTime() - 90 * 864e5)), "aria-label": "De" });
-  const end = h("input", { type: "date", value: iso(today), "aria-label": "Até" });
+  const start = h("input", { type: "date", "aria-label": "De" });
+  const end = h("input", { type: "date", "aria-label": "Até" });
+  const dates = periods(start, end, "Período da campanha", () => { if (!busy && plan) resetPlan(); });
+  let inventory = [];
   const prepareButton = h("button", { class: "primary", onclick: () => prepare() }, "Preparar plano");
   const runButton = h("button", { hidden: true, onclick: () => execute() }, "Executar plano");
   const stopButton = h("button", { hidden: true, onclick: () => stop() }, "Parar");
@@ -33,8 +34,8 @@ export function renderCampaigns(container, inventoryRequest) {
     h("h2", {}, "Validar e comparar · Campanhas por ativos × TFs", h("span", { class: "right" }, "robots.backtest_scope · mesmos serviços de mt5x robots backtest-plan")),
     h("p", { class: "hint muted" }, "Preparar congela um snapshot por ativo × TF elegível e grava o plano pendente, sem executar. Executar confere o plano (código, capital, custos e dados) e retoma pelo checkpoint: o que já foi gravado não é recalculado. Comparar mostra a matriz do lote com as métricas gravadas, sem escolher melhor run. Robôs Python rodam aqui; o Tester nativo segue no MT5 Extração."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Robô", robotSel), h("label", { class: "chip" }, "Ativos", symbols), symbolList,
-      h("label", { class: "chip" }, allSymbols, " Todos da base"), h("label", { class: "chip" }, "TFs", scope),
-      h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), prepareButton),
+      h("label", { class: "chip" }, allSymbols, " Todos da base"), h("label", { class: "chip" }, "TFs", scope), dates.controls,
+      h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), prepareButton), dates.hint,
     h("div", { class: "toolbar" }, runButton, stopButton, progress, compareButton), status, planBox, compareBox,
     h("details", { class: "section" }, h("summary", {}, "Planos salvos"), savedBox)));
 
@@ -42,7 +43,17 @@ export function renderCampaigns(container, inventoryRequest) {
   const robotOf = (key) => robots.find((r) => r.key === key);
 
   let selection = 0, savedRevision = 0, comparing = 0, busy = false;
-  const fields = [robotSel, symbols, allSymbols, scope, start, end];
+  const fields = [robotSel, symbols, allSymbols, scope, start, end, dates.select];
+  function sync() {
+    const requested = symbols.value.split(",").map(s => s.trim()).filter(Boolean);
+    const tf = robotOf(robotSel.value)?.source_timeframe || scope.value;
+    dates.sync(inventory.filter(r => r.timeframe_name && (allSymbols.checked || !requested.length || requested.includes(r.symbol)) &&
+      (tf === "Todos" || tf === r.timeframe_name)));
+  }
+  for (const el of [robotSel, symbols, allSymbols, scope]) {
+    el.addEventListener("input", sync);
+    el.addEventListener("change", sync);
+  }
   function lock(value) {
     busy = value;
     for (const field of fields) field.disabled = value;
@@ -99,11 +110,12 @@ export function renderCampaigns(container, inventoryRequest) {
     resetPlan();
     const list = symbols.value.split(",").map((s) => s.trim()).filter(Boolean);
     if (!robotSel.value || (!list.length && !allSymbols.checked)) { status.textContent = "Escolha o robô e os ativos (ou Todos da base)."; return; }
+    if (!start.value || !end.value || start.value > end.value) { status.textContent = "Confira o período e a cobertura das fontes."; return; }
     status.textContent = "Preparando revisões e elegibilidade (congela um snapshot por ativo × TF)…";
     lock(true);
     try {
       const d = await api("/api/campaigns/preview", { method: "POST", body: { robot: robotSel.value, symbols: allSymbols.checked ? null : list,
-        all_symbols: allSymbols.checked, scope: scope.value, start: start.value, end: end.value } });
+        all_symbols: allSymbols.checked, scope: scope.value, start: start.value, end: end.value + "T23:59:59" } });
       if (!alive) return;
       showPlan(d.backtest_plan);
       status.textContent = d.backtest_plan.eligible ? "Plano pronto. Revise as exclusões e a assinatura antes de executar." : "Nenhuma combinação elegível; confira os motivos.";
@@ -190,10 +202,10 @@ export function renderCampaigns(container, inventoryRequest) {
       robotSel.value = p.robot;
       symbols.value = p.symbols.join(", ");
       allSymbols.checked = false;
-      // Campos de data representam apenas meia-noite local sem fuso.
-      // A revisão mantém os instantes completos, inclusive planos da CLI.
-      start.value = p.start.replace(/T00:00:00$/, "");
-      end.value = p.end.replace(/T00:00:00$/, "");
+      dates.select.value = "custom";
+      start.value = p.start.slice(0, 10);
+      end.value = p.end.slice(0, 10);
+      dates.hint.textContent = "Plano reaberto · horários exatos no resumo. Um novo preparo usará dias inteiros.";
       const tf = p.scope === "all" ? "Todos" : p.rows[0].timeframe;
       if (![...scope.options].some(option => option.value === tf)) {
         scope.append(h("option", { value: tf }, tf));
@@ -223,9 +235,11 @@ export function renderCampaigns(container, inventoryRequest) {
   Promise.all([api("/api/campaigns/robots"), inventoryRequest, api("/api/validation/options")]).then(([r, inv, o]) => {
     if (!alive) return;
     robots = r.items;
+    inventory = inv.items || [];
     clear(robotSel, robots.map((x) => h("option", { value: x.key }, `${x.name} (${x.key})${x.executable ? "" : " · só prévia"}`)));
     clear(symbolList, [...new Set((inv.items || []).map((x) => x.symbol))].sort().map((s) => h("option", { value: s })));
     o.timeframes.forEach((tf) => scope.append(h("option", { value: tf }, tf)));
+    sync();
     loadSaved();
   }).catch((error) => { status.textContent = `Campanhas indisponíveis: ${error.message}`; });
   return () => { alive = false; clearTimeout(timer); };

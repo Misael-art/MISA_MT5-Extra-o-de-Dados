@@ -25,7 +25,7 @@ function detail(r, command) {
   const estimate = waiting || r.state === "executando";
   const factor = r.pf_state === "no_losses" ? "Sem perdas" : fmt.num(r.pf);
   return h("tr", { class: "bt-" + r.state },
-    h("td", {}, h("strong", {}, r.name), small(r.group)),
+    h("td", {}, h("strong", {}, r.name), small([r.group, r.batch_id?.slice(0, 12), r.exploratory && "Exploratório"].filter(Boolean).join(" · "))),
     h("td", {}, h("span", { class: "bt-state " + colour }, r.state),
       h("span", { class: "bt-percent" }, pct(r.percent)),
       meter(r.percent, "Progresso de " + r.name)),
@@ -92,6 +92,8 @@ export function startMonitor() {
       h("span", { class: issues ? "warn" : finished ? "good" : "bt-live" }, status),
       h("span", {}, data.completed + " de " + data.total + (data.completed === 1 ? " concluído" : " concluídos")),
       data.reused > 0 && h("span", {}, data.reused + (data.reused === 1 ? " reutilizado" : " reutilizados")),
+      data.excluded > 0 && h("span", { class: "warn" }, data.excluded + " fora da fila"),
+      data.exploratory > 0 && h("span", {}, data.exploratory + " exploratório(s)"),
       !finished && h("span", {}, data.running + " em curso · " + data.pending + " na fila"),
       data.paused > 0 && h("span", {class:"warn"}, "Pausas " + data.paused),
       data.failed > 0 && h("span", { class: "bad" }, "Falhas " + data.failed),

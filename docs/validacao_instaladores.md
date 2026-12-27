@@ -1,5 +1,10 @@
 # Validação dos instaladores com o MT5 real (T0.3 e T2.6)
 
+### MT5 Plus · integridade do backtest
+
+- [ ] Repetir o [roteiro de integridade](INTEGRIDADE_BACKTESTS_PLUS.md) no Windows físico pelo atalho do Plus. Conferir datas, zoom, fontes, catálogo, troca de conta durante leitura, retomada, reabertura e série reamostrada. Não operar conta real.
+- [ ] Com instância de QA exclusiva, comparar valor do tick, ponto, lote, margem, ganho e perda por lado no ambiente documentado. Conferir fusos e horários de verão. Registrar divergências e preservar a restrição de promoção até conciliar.
+
 ### MT5 Plus · experiência do cliente no Windows físico
 
 - [ ] Repetir a seleção da prévia e os percursos da [auditoria de experiência](PLANO_DE_TRABALHO.md#mt5-plus-ux) com navegador em português, zoom e escala do sistema. Conferir teclado, foco e leitor de tela. Usar perfil e configuração de ensaio. Separar os resultados de CI das provas físicas.

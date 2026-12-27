@@ -83,7 +83,7 @@ def extras(db) -> dict:
     inventory = db.data_inventory()
     return {"inventory": inventory, "quality": quality_summary(db), "built": resample.origins(db),
             "volumes": asset_table.volumes(db, inventory),
-            "cells": asset_table.profit_cells(store.load_runs(db))}
+            "cells": asset_table.profit_cells(store.load_run_summaries(db))}
 
 
 def rows(db, extra: dict, sort: Optional[str] = None, reverse: bool = False, selected=()) -> dict:
@@ -146,8 +146,9 @@ class Batteries:
         self._lock = threading.Lock()
         self._jobs: dict = {}
 
-    def submit(self, ctx, body, on_finish=None, *, recovery_id=None, controls=None) -> dict:
-        from mt5_extracao.robots import catalog, runner
+    def submit(self, ctx, body, on_finish=None, *, recovery_id=None, controls=None, review_only=False) -> dict:
+        from mt5_extracao import timeframes
+        from mt5_extracao.robots import catalog, runner, batch_review, budget
         body = body if isinstance(body, dict) else {}
         db = ctx.db
         if db is None:
@@ -155,9 +156,9 @@ class Batteries:
         keys = [str(k) for k in (body.get("series") or []) if isinstance(k, str)]
         inventory = {item["table"]: item for item in db.data_inventory() if item["rows"]}
         missing = [k for k in keys if k not in inventory]
-        if missing:
+        if missing and not recovery_id:
             raise StudyError("serie_ausente", f"Série(s) fora da base: {', '.join(missing[:5])}.", 404)
-        series = [inventory[k] for k in dict.fromkeys(keys)]
+        series = [inventory[k] for k in dict.fromkeys(keys)] if not recovery_id else []
         if "coverage" in body and body["coverage"] != _jsonable([coverage(item) for item in series]):
             raise StudyError("cobertura_alterada", "A base mudou. Atualize a lista e revise as séries novamente.", 409)
         items = catalog.load_catalog(ctx.config, db)
@@ -165,25 +166,63 @@ class Batteries:
             robots = [catalog.get_robot(items, str(key)) for key in dict.fromkeys(body.get("robots") or [])]
         except ValueError as error:
             raise StudyError("robo_ausente", str(error), 404)
-        if not series or not robots:
+        if (not series and not recovery_id) or not robots:
             raise StudyError("parametro_invalido", "Marque ao menos uma série e escolha ao menos um robô.", 400)
         mql5 = [r.name for r in robots if r.kind != catalog.PYTHON]
         if mql5:
             raise StudyError("tester_no_mt5_extracao", "Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração: "
                                                        + ", ".join(mql5) + ".", 409)
-        jobs = [runner.Job(robot, item["symbol"], item["timeframe"]) for item in series for robot in robots]
-        if len(jobs) > MAX_BATTERY:
-            raise StudyError("lote_grande", f"{len(jobs)} testes pedidos; pela tela o limite é {MAX_BATTERY}.", 400)
+        total = len(series) * len(robots)
+        if total > MAX_BATTERY:
+            raise StudyError("lote_grande", f"{total} testes pedidos; pela tela o limite é {MAX_BATTERY}.", 400)
+        if recovery_id:
+            history = budget.checkpoint(db, recovery_id)
+            if not history or history["plan"].get("context", {}).get("workflow") != "plus-base-v2":
+                raise StudyError("revisao_ausente", "Plano da bateria indisponível para retomada.", 409)
+            context = history["plan"]["context"]
+            directives = [e["directive"] for e in history["plan"]["jobs"]]
+        else:
+            matrix = []
+            by_pair = {(it["symbol"], it["timeframe"]): it for it in inventory.values()}
+            for item in series:
+                for robot in robots:
+                    target = timeframes.parse(item["timeframe"])
+                    source = timeframes.parse(robot.backtest_source_timeframe) or target
+                    actual = by_pair.get((item["symbol"], source.label))
+                    matrix.append(dict(robot=robot.key, name=robot.name, symbol=item["symbol"],
+                                       target=target.name, source=source.name, coverage=coverage(actual) if actual else None))
+            matrix = _jsonable(matrix)
+            try:
+                request = dict(series=keys, robots=[r.key for r in robots], **batch_review.normalize({}))
+                plan = batch_review.plan(ctx.config, db, matrix, request, None, None)
+            except ValueError as exc:
+                raise StudyError("revisao_invalida", str(exc)) from exc
+            if review_only:
+                return dict(**plan, matrix=matrix, quality=quality_summary(db), request=request)
+            if ("review_id" in body or "coverage" in body) and body.get("review_id") != plan["review_id"]:
+                raise StudyError("revisao_alterada", "A bateria mudou. Revise a seleção e os contratos novamente.", 409)
+            directives = list(batch_review.directives(plan))
+            context = dict(batch_review.context(plan), workflow="plus-base-v2")
+            if not directives:
+                raise StudyError("sem_elegiveis", "Nenhuma combinação elegível. Revise os contratos e as séries.",
+                                 422, counts=plan["counts"])
+        index = {r.key: r for r in robots}
+        jobs = [runner.Job(index[d["robot"]], d["symbol"], timeframes.parse(d["target"]).label) for d in directives]
         with self._lock:
             if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
                 raise StudyError("bateria_em_andamento", "Já há uma bateria em andamento; aguarde ou cancele-a.", 409)
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "created": time.monotonic(),
-                   "request": {"series": [item["table"] for item in series], "robots": [r.key for r in robots]},
+                   "request": {"series": keys, "robots": [r.key for r in robots]}, "excluded": len(context["exclusions"]),
                    "current": 0, "total": len(jobs), "lines": [], "result": None, "error": None, "results": []}
             from .backtest_resume import Resume
+            limits = runner.limits_from_config(ctx.config)
+            limits["max_workers"] = 1
             batch = runner.BatchRunner(db, ctx.config, jobs, batch_id=recovery_id,
+                                       governor=runner.ResourceGovernor(**limits),
+                                       prepare_options={"context": context, "directives": directives},
                                        on_event=lambda event: self._event(ctx, job, event, on_finish))
             batch.observe(ctx.backtest_monitor, "Minha base")
+            batch.watch.excluded = job["excluded"]
             batch.watch.recovery = Resume(db, "base", job["request"], controls)
             job.update(runner=batch, batch_id=batch.batch_id)
             self._jobs[job["job_id"]] = job
@@ -196,7 +235,7 @@ class Batteries:
         return self.public(job)
 
     def _event(self, ctx, job, event, on_finish):
-        from mt5_extracao.robots import runner
+        from mt5_extracao.robots import runner, backtest
         kind = event["kind"]
         if kind == runner.STARTED:
             j = event["job"]
@@ -211,7 +250,7 @@ class Batteries:
             job["lines"].append(line)
             job["results"].append({"robot": j.robot.key, "symbol": j.symbol, "timeframe": j.timeframe,
                                    "error": event["error"] or "",
-                                   "run": {k: v for k, v in run.items() if k not in ("trades", "equity")} if run else None})
+                                   "run": backtest.compact_run(run)})
         elif kind == runner.FINISHED:
             batch = job["runner"]
             partial = bool(batch.budget.reason or batch.error)
@@ -219,7 +258,10 @@ class Batteries:
                                        "summary": {"total": event["total"], "ok": event["ok"], "failed": event["failed"],
                                                    "canceled": event["canceled"]},
                                        "reason": batch.error or batch.budget.reason or None})
-            job["state"] = "cancelado" if job.get("canceled") and (partial or event["canceled"]) else "concluido"
+            job["state"] = ("cancelado" if job.get("canceled") and (partial or event["canceled"])
+                            else "erro" if batch.error else "interrompido" if partial or event["canceled"]
+                            else "parcial" if event["failed"] and event["ok"] else "erro" if event["failed"]
+                            else "concluido")
             if job["state"] == "cancelado":
                 job["error"] = {"state": "cancelado", "message": batch.budget.reason or "Bateria cancelada."}
             job["elapsed_s"] = round(time.monotonic() - job["created"], 3)
@@ -248,8 +290,8 @@ class Batteries:
     @staticmethod
     def public(job: dict) -> dict:
         data = {k: job.get(k) for k in ("job_id", "state", "stage", "request", "batch_id", "current", "total",
-                                        "elapsed_s", "error")}
+                                        "elapsed_s", "error", "excluded")}
         data["lines"] = list(job["lines"])
-        if job["state"] in ("concluido", "cancelado"):
+        if job["state"] not in ("na_fila", "executando"):
             data["result"] = job["result"]
         return data

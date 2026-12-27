@@ -45,6 +45,11 @@ def env(tmp_path):
     db.save_ohlcv_data("Y", timeframes.parse("M5").label, _bars(600, drift=5))
     db.save_ohlcv_data("Z", timeframes.parse("M5").label, _bars(900, drift=2))
     db.save_ohlcv_data("Z", timeframes.parse("M15").label, _bars(300, "15min", drift=2))
+    # Os testes de execução usam contratos explícitos. Os casos sem contrato são cobertos separadamente.
+    for name in ("X", "Y", "Z"):
+        db.save_symbol_spec(name, dict(point=.01, digits=2, tick_size=.01, tick_value=1., volume_min=1.,
+                                       volume_step=1., volume_max=100., contract_size=100., spread=1.,
+                                       currency_profit="BRL"), source="synthetic_test")
     db.close()
     config = tmp_path / "config.ini"
     config.write_text("[DATABASE]\ntype = sqlite\npath = %s\n[APP]\nbroker_utc_offset = 0\n"

@@ -102,7 +102,10 @@ def backtest(config, db, key: str, body) -> dict:
     days = dict(PERIODS).get(body.get("period") or "Tudo", "invalido")
     if days == "invalido":
         raise StudyError("parametro_invalido", "Período: " + ", ".join(label for label, _ in PERIODS) + ".")
-    start = None
+    from .backtests_view import _dates
+    start, end = _dates(body)
+    if (days and (start or end)) or (start and end and start > end):
+        raise StudyError("periodo_invalido", "Confira o período do robô. Escolha datas ou uma duração.")
     from mt5_extracao.backtest_progress import current
     restart = current().watch.restart if current() else None
     if days and not restart:                    # como o Tk: os últimos N dias corridos até a última barra da série
@@ -116,14 +119,26 @@ def backtest(config, db, key: str, body) -> dict:
         raise StudyError("backtest_em_andamento", "Já há um backtest em andamento; aguarde.", 409)
     try:
         from .individual import execute
+        from mt5_extracao.robots import eligibility
+        strategy, source = eligibility.select(robot, tf)
+        if not restart:
+            facts = eligibility.read(db, symbol, source, start, end)
+            verdict = eligibility.check(config, facts, strategy, tf)
+            eligibility.require(verdict)
+            body = dict(body, approved_content=verdict["fingerprint"])
 
         def calculate(manifest, control, prior, guard, frozen_start):
-            run = prior or service.run_python(db, config, robot, symbol, tf.label, frozen_start,
+            from mt5_extracao.analytics import datasets
+            frozen = eligibility.check(config, eligibility.frozen(datasets.load(db, manifest)), strategy, tf)
+            eligibility.require(frozen)
+            if frozen["fingerprint"] != body.get("approved_content"):
+                raise ValueError("O conteúdo da série mudou antes da captura. Revise novamente.")
+            run = prior or service.run_python(db, config, robot, symbol, tf.label, frozen_start, end,
                                               data_manifest_id=manifest, control=control)
             return _jsonable({"run": _run_view(run)})
 
-        request = {k: body[k] for k in ("symbol", "timeframe", "period") if k in body}
-        return execute(config, db, "robot", robot, symbol, tf, start, None, request, calculate)
+        request = {k: body[k] for k in ("symbol", "timeframe", "period", "date_from", "date_to", "approved_content") if k in body}
+        return execute(config, db, "robot", robot, symbol, tf, start, end, request, calculate)
     except StudyError:
         raise
     except (KeyError, ValueError) as error:
