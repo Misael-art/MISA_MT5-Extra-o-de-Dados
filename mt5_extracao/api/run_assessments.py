@@ -28,7 +28,7 @@ def parse(body):
                     for k in ("protocol_id", "run_id"))):
             raise StudyError("parametro_invalido", "Confirme a etapa e a referência do protocolo.")
         return dict(body)
-    if action in ("ultra_compose", "ultra_verify", "ultra_prepare", "ultra_recover", "ultra_catalogue"):
+    if action in ("ultra_compose", "ultra_verify", "ultra_prepare", "ultra_recover", "ultra_catalogue", "ultra_grouped"):
         from .ultra_view import parse as ultra_request
         return ultra_request(body)
     from .candidate_view import ACTIONS, parse as candidate_request
@@ -62,7 +62,7 @@ def execute(ctx, request, *, check, progress):
                 return forward_group.evaluate(ctx.db, request, guard=guard, progress=progress)
             return forward.evaluate(ctx.db, ctx.config, request["run_id"], request["protocol_id"],
                                     request["step"], guard=guard)
-        if request["action"] in ("ultra_compose", "ultra_verify", "ultra_prepare", "ultra_recover", "ultra_catalogue", "ultra_tester"):
+        if request["action"] in ("ultra_compose", "ultra_verify", "ultra_prepare", "ultra_recover", "ultra_catalogue", "ultra_grouped", "ultra_tester"):
             from .ultra_view import execute as compose
             return compose(ctx, request, guard=guard, progress=progress)
         if request["action"] == "diagnose":

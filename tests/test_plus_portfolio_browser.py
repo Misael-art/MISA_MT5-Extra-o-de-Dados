@@ -102,3 +102,36 @@ def test_group_archive_paging_and_explicit_risk_boundary(chrome_plus, monkeypatc
     page.click("Reconferir catálogo")
     _await(page, "índice do catálogo reconferidos.")
     assert not page.errors
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_grouped_study_shows_owners_and_suppressed_conditions(chrome_plus,monkeypatch):
+    from mt5_extracao.laboratory.ultra_group_study import Selection
+    from tests.test_plus_ultra_groups import condition
+    page, ctx, pid = _study(chrome_plus,monkeypatch)
+    routes = [condition(0),condition(1,bb_k=1.8),_route(2)]
+    scope = dict(protocol=pid,symbol="TEST",timeframe="H1",start_msc=0,end_msc=100,
+                 deposit_cents=1000000,terms=dict(leverage=100),currency="USD")
+    note = portfolio._archive(scope,routes,dict(action="ultra_catalogue"))
+    cat = portfolio.save(ctx.db,note)
+
+    def compose(db,robots,request,*,guard,progress,collected=None):
+        assert request == dict(action="ultra_grouped",catalogue=cat,cap_pct=1.)
+        selection = Selection(note,portfolio.MAGIC_BASE)
+        for i in range(len(routes)):
+            selection.add(i,[_trade(i,t=i+1,end=8)])
+        return portfolio.freeze(scope,selection.routes,list(selection.rows.values()),request,
+                                shared=selection.summary(),check=guard.check)
+
+    monkeypatch.setattr(portfolio,"compose",compose)
+    page.click("Atualizar revisões")
+    page.click("Abrir "+cat[:12])
+    page.click("Projetar o catálogo")
+    page.text("Uma proposta por grupo e barra")
+    page.click("Agrupar e medir a carteira")
+    _await(page,"2 responsáveis pelo risco")
+    page.text("2 condições · ")
+    page.text("Baixar catálogo original")
+    page.js("""[...document.querySelectorAll('.run-book h4')].find(e=>e.innerText.startsWith('Ultra')).scrollIntoView()""")
+    page.capture("entradas-agrupadas")
+    assert not page.errors

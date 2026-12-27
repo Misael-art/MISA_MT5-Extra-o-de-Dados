@@ -35,6 +35,10 @@ function measurements(result) {
     h("p", {}, "Maior duração por tick comum " + fmt.num(p.tick_max_us / 1000) + " ms · na virada de barra " +
       fmt.num(p.bar_max_us / 1000) + " ms · " + (p.late_bars + p.late_ticks) + " atrasos · " +
       p.reads + " leituras de série · " + p.cached + " cálculos de sinal reaproveitados"),
+    sync.pool_bars ? h("p", {}, "Grupos · " + Object.values(sync.pool_bars).reduce((a,b)=>a+b,0) +
+        " decisões conferidas · " + Object.values(sync.lower_priority).reduce((a,b)=>a+b,0) +
+        " ocorrências simultâneas de menor prioridade · " + Object.keys(sync.selected).length +
+        " condições distintas com precedência. Consulte as origens e as decisões de entrada no recibo.") : null,
     ticks.first_divergence || sync.first ? h("details", {}, h("summary", {}, "Primeiras divergências"),
       h("pre", {}, JSON.stringify({ ticks: ticks.first_divergence, sinais: sync.first }, null, 2))) : null,
     delta && h("div", {}, h("h5", {}, "Projeção e carteira no Tester"),

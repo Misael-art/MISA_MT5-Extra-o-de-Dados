@@ -411,3 +411,58 @@ As revisões de um grupo têm dois usos no livro, em **Compor Ultra**.
 O limite de 4.096 condições no catálogo acompanha a grade da pesquisa por grupo, com no mínimo duas revisões. A capacidade efetiva depende de dados, orçamento e aprovações. O índice confere a ordem dos participantes acionando todas as definições de sinal em cada um dos sete eventos. Cada definição é compartilhada pelas condições correspondentes. Os testes sintéticos de despacho cobrem até 10.000 condições e também verificam os casos esparsos, simultâneos, duplicados e corrompidos. Esse ensaio mede roteamento com sinais já disponíveis. A velocidade de cálculo dos indicadores, a disputa por margem e os prazos do Expert dependem do teste nativo específico.
 
 Repetir com `tests/test_plus_catalogue.py`, `tests/test_plus_portfolio.py` e `tests/test_plus_portfolio_browser.py`. O catálogo não pode ser usado como pedido de execução.
+
+## P3 · Agrupar gatilhos de entrada
+
+Em **Compor Ultra**, reúna as condições prontas da seleção. Abra o catálogo salvo,
+confira os responsáveis e use **Projetar o catálogo com risco compartilhado**.
+Escolha o teto da carteira e acione **Agrupar e medir a carteira**. O novo plano
+exige pelo menos um agrupamento e entre dois e 32 responsáveis independentes.
+O catálogo inteiro conserva até 4.096 condições do grupo. Esse limite de representação
+não afirma capacidade de execução ao vivo. As credenciais e as ordens da conta ficam fora do estudo.
+
+- BB/RSI admite variar a largura das bandas ou o limiar de RSI. Squeeze admite variar
+  a largura do Keltner ou a duração da busca. Uma alteração por hipótese em torno de uma
+  referência. Saída, stop, risco, ativo, fonte, tempo, motor, orientação, demais parâmetros
+  e método operacional precisam coincidir no mesmo grupo. Outras regras ocupam orçamentos distintos.
+- A posição pertence ao responsável com o identificador MT5 do grupo. Em cada barra as
+  condições mantêm a prioridade da seleção original, inclusive quando o controle já saiu da grade.
+  Só a primeira condição satisfeita dá origem à proposta. Uma recusa não promove a próxima.
+  Os filtros de entrada e de risco ainda precisam autorizar a proposta.
+- O estudo parte das operações dos livros individuais. Dois negócios do mesmo grupo na mesma
+  barra só entram uma vez na projeção, pela prioridade original. Uma segunda entrada da mesma
+  condição no mesmo intervalo invalida o modelo. A contribuição marginal remove o responsável
+  inteiro. As trajetórias individuais deixam de representar fielmente os sinais possíveis
+  quando muda a ocupação. Só o passe em conjunto verifica as novas decisões.
+- Antes da geração, o servidor reproduz os pareceres, o catálogo, a atribuição e o estudo.
+  O arquivo de teste vincula os membros às revisões pelo identificador da origem e pelo
+  resumo SHA-256 de cada rota. Guarde o catálogo e a composição com a evidência do passe.
+- O gerador especializa apenas o trecho do gatilho nas fontes reconhecidas dos dois perfis.
+  As condições de cada eixo estão ordenadas da mais permissiva até a mais restritiva.
+  Duas contagens por direção identificam o conjunto atendido. O menor índice original
+  entre os acertos define a precedência. Compare a conferência por barra com a decisão do
+  Expert. Ausência, duplicidade ou divergência na quantidade ou na escolha impede equivalência.
+  O recibo distingue ativações, coincidências de menor prioridade e intenções de entrada.
+
+Em Linux e Windows, execute `tests/test_plus_ultra_groups.py` e a jornada de agrupamento
+de `tests/test_plus_portfolio_browser.py`. A conferência dos dois métodos usa as próprias
+estratégias Python como referência independente para cada condição. A prova de escala usa
+valores artificiais. Medir a latência com os ticks, operações e recursos do ambiente alvo
+continua necessário antes de aprovar o desempenho do Expert.
+
+### Conferência com o MetaEditor
+
+Em Linux, um perfil Wine de compilação isolado recebeu as fontes reconhecidas dos nove
+perfis. A grade artificial com 4.096 condições, nove responsáveis e os dois agrupamentos
+gerou 69 arquivos e um pacote de 523.146 bytes. O MetaEditor concluiu em 47,33 s sem
+erros ou avisos. Foram conferidas as assinaturas do pacote, das fontes e do binário.
+A prova foi feita sem abrir um terminal ou um agente de testes.
+
+Para repetir a parte lógica, use a lista de condições e a referência de
+`tests/test_plus_ultra_groups.py`. Confira os sinais por condição, o desempate e as
+saídas. Numa segunda série de ensaios com dados locais, a grade artificial de 2.048
+alternativas por família foi fixada antes do cálculo. As duas direções coincidiram
+em 1.500 barras para cada condição. As mesmas decisões foram verificadas ao truncar
+as barras em 48, 301, 774 e 1.197. A grade de sinais e a de compilação são provas
+independentes. O código gerado exige nova conferência da carteira efetiva e do parecer
+de cada origem no fluxo do Tester.

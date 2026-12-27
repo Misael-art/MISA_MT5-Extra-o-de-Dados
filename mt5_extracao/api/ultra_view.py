@@ -21,6 +21,11 @@ def parse(body, *, native=False):
                 or set(body)!=(keys|{"acknowledge"} if native else keys)):
             raise StudyError("parametro_invalido", "Confirme a tentativa exata e o contexto exclusivo do Tester DEMO.")
         return dict(body)
+    if body.get("action") == "ultra_grouped":
+        if (set(body) != {"action","catalogue","cap_pct"} or not _token(body.get("catalogue")) or
+                type(body.get("cap_pct")) not in (int,float) or not 0 < body["cap_pct"] <= 1):
+            raise StudyError("parametro_invalido", "Confira o catálogo e o teto do estudo conjunto.")
+        return dict(body, cap_pct=float(body["cap_pct"]))
     if body.get("action") == "ultra_catalogue":
         if (set(body) != {"action","run_id","signature","roster"} or not _token(body["run_id"],32) or
                 not _token(body["signature"]) or not _token(body["roster"])):

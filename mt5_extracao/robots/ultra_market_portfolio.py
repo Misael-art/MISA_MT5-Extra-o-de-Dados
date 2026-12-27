@@ -314,6 +314,9 @@ class _Sources:
             obs_text = self.read(PurePosixPath("Include") / ref)
             self.write(obs_ref, _qualified(self.includes(obs_text, ref, obs_ref), index))
             source = _replace(source, f"#include <{ref}>", f'#include "{obs_ref}"')
+        if "pool" in route:
+            from .ultra_group_native import specialize
+            source = specialize(source, route)
         declared = [match[2] for match in _INPUT.finditer(source)]
         if (set(declared) != route["inputs"].keys() or len(set(declared)) != len(declared) or
                 re.search(r"\b(_Period|PERIOD_CURRENT)\b", source)):
@@ -354,6 +357,8 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
         derived = self.includes(source, origin, slot, engine)
         self.write(slot, _qualified("#define HDK_STRATEGY_OBSERVE_ENTRIES\n" + derived, index))
         policy = dict(inputs=effective, timeframe=timeframe, run_id=route["run_id"])
+        if "pool" in route:
+            policy.update(group_sha256=digest(route["pool"]), conditions=len(route["pool"]["members"]))
         identity = ultra.slot_name(route)
         return dict(key=identity, magic=route["magic"], priority=index, **policy,
                     preset_sha256=digest([identity, policy]), inputs_sha256=digest(policy),
