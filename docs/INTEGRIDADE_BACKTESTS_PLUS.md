@@ -598,3 +598,10 @@ O livro, o histórico, a tabela de lote, a ficha do robô e a matriz informam as
 - **— vetos** indica uma contagem indisponível. **0 vetos** exige uma contagem registrada e nula. Uma operação parcial sem direção mostra **Não registrado** e fica sem regra de compra ou venda atribuída.
 
 A conclusão de um lote local invalida a leitura anterior de **Dados** e **Robôs**. Uma leitura iniciada antes da conclusão fica impedida de repor o resultado antigo no cache. Para conferir os estados, use `tests/test_plus_saved_warnings.py` e as variantes `_pg` e `_browser`. Os testes cobrem empates, encerramento de lote, leitura simultânea, atualização posterior de cadastro, indicação no livro e preservação de registros parciais.
+## P3 · Suíte completa em processos sucessivos
+
+Em uma sessão longa de Linux, o RSS do processo de testes alcançou o limite de 1.024 MiB antes de uma comparação de janelas. A mesma guarda recusou comparações de escopo e materializações posteriores. A ocorrência está registrada no [trabalho Linux de #630](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/52141294956/job/161230672286). O limite do trabalho inclui o que o próprio processo já acumulou em telas e testes anteriores.
+
+Na raiz do projeto, execute `python scripts/pytest_ci.py` no ambiente gerenciado. A coleta normal do pytest define a relação de módulos e as quantidades. A suíte executa em até quatro processos sucessivos, um de cada vez. Cada processo encerra antes da abertura do seguinte. Uma divergência por módulo, um lote com falha ou uma execução interrompida impedem sucesso. A cobertura dos mesmos três módulos é acumulada em arquivo privado e o limite de 60% é conferido no fim. Os testes dedicados de interface e a suíte PostgreSQL continuam independentes.
+
+A separação não modifica o orçamento do aplicativo nem os valores explícitos de memória usados nos testes. Em uma sessão de pesquisa que alcance o limite configurado, confira o uso da memória e retome o plano salvo depois de obter margem. O registro de CI comprova a execução dos testes nas plataformas indicadas, sem provar capacidade para negociação.

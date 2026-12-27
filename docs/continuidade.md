@@ -52,6 +52,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Indicação da evidência no histórico** Coluna de retorno e histórico informam os limites das premissas registradas. Ver [Indicação da evidência](INTEGRIDADE_BACKTESTS_PLUS.md#p3--indicação-da-evidência-no-histórico).
 
+**P3 · Suíte completa em processos sucessivos** Verificação da coleta e execução sequencial da suíte em processos separados. Ver [Suíte completa](INTEGRIDADE_BACKTESTS_PLUS.md#p3--suíte-completa-em-processos-sucessivos).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

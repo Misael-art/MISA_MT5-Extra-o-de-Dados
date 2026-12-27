@@ -61,10 +61,7 @@ jobs:
         if: runner.os == 'Windows'
         run: python -m pytest -v tests/test_ui_robot_context.py tests/test_ui_robot_viewport.py
       - name: pytest (com cobertura mínima de 60% no núcleo)
-        run: >-
-          python -m pytest -v
-          --cov=mt5_extracao.database_manager --cov=mt5_extracao.historical_extractor
-          --cov=mt5_extracao.mt5_backend --cov-report=term-missing --cov-fail-under=60
+        run: python scripts/pytest_ci.py
 
   tests-postgresql:
     name: Testes PostgreSQL

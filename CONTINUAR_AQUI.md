@@ -48,6 +48,8 @@
 
 **P3 · Indicação da evidência no histórico** Consulte as premissas de cada execução na matriz, no livro e em Dados. Uma atualização do contrato conserva a classificação do histórico.
 
+**P3 · Suíte completa em processos sucessivos** Para conferir a coleta integral e a cobertura, use python scripts/pytest_ci.py no ambiente de desenvolvimento.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),
