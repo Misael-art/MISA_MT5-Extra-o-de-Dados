@@ -1532,12 +1532,27 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         ctx.events.add("backtest", f"Bateria da Minha base: {job['total']} teste(s) na fila (lote {job['batch_id'][:12]}).")
         return JSONResponse(job, status_code=202)
 
+    @app.post("/api/data/battery/{batch_id}/resume")
+    async def resume_data_battery(batch_id: str, request: Request):
+        body = await _body(request)
+        try:
+            job = await run_in_threadpool(base_batteries.resume, ctx, batch_id, body, on_finish=_forget_base_extras)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("backtest", f"Retomada da bateria {job['batch_id'][:12]} pela revisão confirmada.")
+        return JSONResponse(job, status_code=202)
+
+    @app.get("/api/data/battery")
+    def latest_data_battery(offset: int = Query(0, ge=0, le=10**7), limit: int = Query(50, ge=1, le=100)):
+        return {"latest": base_batteries.latest(ctx.db, offset=offset, limit=limit)}
+
     @app.get("/api/data/battery/{job_id}")
-    def data_battery_state(job_id: str):
+    def data_battery_state(job_id: str, offset: int = Query(0, ge=0, le=10**7),
+                           limit: Optional[int] = Query(None, ge=1, le=100)):
         job = base_batteries.get(job_id)
         if job is None:
             return JSONResponse({"ok": False, "state": "trabalho_ausente", "message": "Bateria não encontrada."}, status_code=404)
-        return base_mod.Batteries.public(job)
+        return base_mod.Batteries.public(job, offset=offset, limit=limit)
 
     @app.delete("/api/data/battery/{job_id}")
     def data_battery_drop(job_id: str):
@@ -2065,7 +2080,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     # --- Backtests: mt5x strategies, mt5x backtest e o lote robôs × ativos × TFs (diálogo do Tk e painel) ----------
     from . import backtests_view as backtests_mod
-    backtest_batches = backtests_mod.BacktestBatches()
+    backtest_batches = backtests_mod.BacktestBatches(peer=base_batteries)
     app.state.backtest_batches = backtest_batches
 
     from .backtest_resume import Recovery

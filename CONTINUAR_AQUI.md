@@ -38,6 +38,8 @@
 
 **P3 · Período entre as telas da base** Confira a data na tela de origem antes de ir ao gráfico, estudo, exportação, montagem e revisão.
 
+**P3 · Interrupção e retomada em Dados** Volte a Dados para conferir a última bateria das séries marcadas. Confira o que poderá ser retomado e o que o livro preserva.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

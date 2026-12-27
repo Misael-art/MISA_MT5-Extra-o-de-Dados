@@ -179,6 +179,7 @@ class _Watch:
     def __init__(self, registry, group, keys):
         self.lock, self.now = registry.lock, registry.now
         self.rows = {key: _Row(self.lock, key, group) for key in keys}
+        self.selection_changed = Condition(self.lock)
         self.active = True
         self.registry = registry
         self.recovery = None
@@ -201,6 +202,15 @@ class _Watch:
             row.seal()
         else:
             row.check()
+
+    def next_ready(self, keys):
+        """Não estacionar na primeira linha quando todas as pendentes estão em pausa."""
+        with self.lock:
+            for index, key in enumerate(keys):
+                if not self.rows[key].paused or self.rows[key].stopping:
+                    return index
+            self.selection_changed.wait(.5)  # Também conferir a interrupção externa do orçamento.
+            return None
 
     def deferred(self, key):
         with self.lock:
@@ -286,6 +296,7 @@ class Registry:
                     for row, paused, stopping in before:
                         row.paused, row.stopping = paused, stopping
                     raise ValueError("Falha ao salvar o controle. Confira cada lote antes de continuar.") from error
+                watch.selection_changed.notify_all()
                 for row, _, _ in before:
                     row.wake.notify_all()
             return self.snapshot(offset=offset, limit=limit)

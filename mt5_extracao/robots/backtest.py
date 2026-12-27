@@ -792,8 +792,11 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                 return
             pairs = list(zip(jobs, plan))
             while pairs:
-                index = next((i for i, ((r, s, t), e) in enumerate(pairs)
-                              if not watch.deferred(monitor_key(e["directive"]) if e.get("directive") else (r.key, s, t))), 0)
+                index = watch.next_ready(monitor_key(e["directive"]) if e.get("directive") else (r.key, s, t)
+                                         for (r, s, t), e in pairs)
+                if index is None:
+                    budget.check()
+                    continue
                 yield pairs.pop(index)
 
         for (robot, symbol, timeframe), entry in ordered_pairs():

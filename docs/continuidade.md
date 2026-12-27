@@ -42,6 +42,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Período entre as telas da base** Os dias da série acompanham o fluxo explícito em Dados, Operar, Laboratório e Backtests. Ver [Período entre as telas](INTEGRIDADE_BACKTESTS_PLUS.md#p3--período-entre-as-telas-da-base).
 
+**P3 · Interrupção e retomada em Dados** Retomada por revisão, contadores e paginação também para as séries de Dados. Ver [Retomar em Dados](INTEGRIDADE_BACKTESTS_PLUS.md#p3--interrupção-e-retomada-em-dados).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

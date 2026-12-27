@@ -12,83 +12,7 @@ import { api, card, clear, errorBox, fmt, h, table, toast, viewHeader } from "..
 
 const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace(".", ","));
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
-const STATE = { na_fila: "Na fila", executando: "Executando", concluido: "Concluído", parcial: "Parcial com falhas", interrompido: "Interrompido", cancelado: "Cancelado", erro: "Erro" };
-
-
-
-const phaseNames = {
-  prepare: "Preparo", capture: "Captura de dados", reuse: "Retomada e busca", identity: "Conferência de identidade",
-  open_data: "Leitura da revisão", calculate: "Cálculo", receipt: "Recibo e assinaturas", paths: "Curvas",
-  encode: "Serialização", persist: "Persistência", ledger: "Livro e trajetória",
-  notify: "Aviso de conclusão", coordination: "Demais etapas"
-};
-
-function timingView(timing) {
-  if (!timing?.phases) return null;
-  const rows = Object.entries(timing.phases);
-  return h("details", {}, h("summary", {}, "Desempenho da última tentativa · " +
-    fmt.num(timing.seconds, 2) + " s · " + fmt.int(timing.calculated_bars) + " barras calculadas · " +
-    fmt.num(timing.bars_per_second, 1) + " barras/s"),
-    h("p", {class:"hint"}, "Tempo do executor, sem somar etapas internas duas vezes. O tempo da revisão e a resposta da tela ficam fora desta medida."),
-    table([
-      {label:"Etapa", value:([k]) => phaseNames[k] || k},
-      {label:"Chamadas", num:true, value:([, m]) => fmt.int(m.calls)},
-      {label:"Total (s)", num:true, value:([, m]) => fmt.num(m.seconds, 3)},
-      {label:"Mediana (ms)", num:true, value:([, m]) => fmt.num(m.median_ms, 2)},
-      {label:"p95 (ms)", num:true, value:([, m]) => fmt.num(m.p95_ms, 2)}
-    ], rows));
-}
-
-function batchPage(columns, job, options, current) {
-  const base = "/api/backtests/batches";
-  const rows = job.result.batch;
-  const size = job.result.limit || 50;
-  const count = job.result.result_count ?? rows.length;
-  if (count <= size) return table(columns, rows, options);
-  const body = h("div");
-  const note = h("span", {role:"status"});
-  const warning = h("div", {"aria-live":"polite"});
-  const prev = h("button", {onclick: () => move(start-size)}, "Anteriores");
-  const next = h("button", {onclick: () => move(start+size)}, "Próximos");
-  let start;
-  const draw = data => {
-    start = data.offset;
-    note.textContent = (start+1) + " a " + Math.min(start+size, count) + " de " + count;
-    clear(body, table(columns, data.batch, options));
-    prev.disabled = !start;
-    next.disabled = start+size >= count;
-  };
-  async function move(value) {
-    if (!current()) return;
-    const params = "?limit=" + size + "&offset=" + value;
-    prev.disabled = next.disabled = true;
-    clear(warning, "Conferindo a página…");
-    try {
-      const data = job.job_id ? await api(base+"/"+job.job_id+params) : (await api(base+params)).latest;
-      if (!current()) return;
-      if (!data || data.batch_id !== job.batch_id || data.state !== job.state ||
-          data.result?.result_count !== count || data.result.offset !== value) {
-        throw new Error("O lote mudou. Reabra Backtests para conferir o resultado atual.");
-      }
-      draw(data.result);
-      clear(warning);
-    } catch (error) {
-      prev.disabled = !start;
-      next.disabled = start+size >= count;
-      clear(warning, errorBox(error));
-    }
-  }
-  draw(job.result);
-  return h("div", {}, h("div", {class:"toolbar"}, prev, note, next), warning, body);
-}
-
-function excludedSummary(result) {
-  const examples = Object.entries(result?.exclusion_counts || {});
-  if (!examples.length) return null;
-  return h("details", {}, h("summary", {}, "Exclusões por motivo principal"),
-    h("p", {class:"hint"}, "O primeiro motivo conta uma vez por hipótese. Um exemplo de cada grupo aparece abaixo."),
-    h("ul", {}, examples.map(([key,n]) => h("li",{}, fmt.int(n) + " · " + result.exclusion_examples[key]))));
-}
+import { STATE, batchPage, excludedSummary, outcomeLabel, retryJob, timingView, totals } from "../batch_results.js";
 
 function saveText(filename, text) {
   const link = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" })), download: filename });
@@ -612,26 +536,6 @@ export function render(main) {
       update(false);
       if (active && alive) timer = setTimeout(poll, 700);
     }
-    function retryJob(activeJob) {
-      const saved = activeJob.result?.retry;
-      if (!saved) return null;
-      const submit = h("button", { onclick: () => {
-        if (job !== activeJob || sending) return;
-        start(receipt, { revision: saved.revision, confirm: true }, submit,
-          "/api/backtests/batches/" + activeJob.batch_id + "/resume");
-      } }, "Confirmar retomada do lote");
-      return h("details", { class: "retry-batch" },
-        h("summary", {}, "Revisar retomada do lote"),
-        h("p", {}, "Lote " + activeJob.batch_id.slice(0, 12) + " · revisão " + saved.review.slice(0, 12) +
-          " · manter " + fmt.int(saved.preserve) + " de " + fmt.int(saved.total) +
-          " · pendentes " + fmt.int(saved.pending) + " · falhas para repetir " + fmt.int(saved.failed)),
-        h("p", {}, "Janela congelada · " + (saved.begin || "primeira barra") + " a " + (saved.finish || "última barra") +
-          ". A retomada usa os dados, os métodos e os custos salvos. A seleção acima vale para um novo lote."),
-        saved.forward && h("p", { class: "hint" }, "A procura continua no protocolo original, sem uma nova reserva."),
-        h("p", { class: "hint" }, "Confira o motivo da interrupção e os limites de tempo, quantidade e disco. " +
-          "Em caso de divergência na revisão ou no livro, recupere o original antes de continuar."), submit);
-    }
-
     function drawJob() {
       const activeJob = job;
       const r = job.result;
@@ -640,9 +544,11 @@ export function render(main) {
           `${STATE[job.state] || job.state} · ${fmt.int(job.current)}/${fmt.int(job.total)} · lote ${job.batch_id.slice(0, 12)}` +
           (job.elapsed_s !== null && job.elapsed_s !== undefined ? ` · ${num(job.elapsed_s, 1)} s` : "") + (job.error && job.error.message !== r?.reason ? ` · ${job.error.message}` : "")),
         job.excluded ? h("p", { class: "hint" }, job.excluded + " fora da fila de " + job.requested + " pedidos.") : null,
-        r ? h("p", { class: "hint" }, `Calculados ${r.summary.tested} · Exploratórios ${r.exploratory || 0} · Reutilizados ${r.summary.skipped} · Falhas ${r.summary.failed} · Pendentes ${r.remaining}. ` +
-          (r.reason || (r.remaining ? "Confira se há um plano congelado compatível." : "Veja o conjunto em Laboratório › Matriz de resultados."))) : null,
-        retryJob(activeJob),
+        totals(r),
+        retryJob(activeJob, (payload, submit) => {
+          if (job !== activeJob || sending) return;
+          start(receipt, payload, submit, "/api/backtests/batches/" + activeJob.batch_id + "/resume");
+        }),
         excludedSummary(r),
         timingView(r?.resources?.timing),
         r ? batchPage([
@@ -653,7 +559,7 @@ export function render(main) {
           { label: "Resultado", num: true, value: (b) => (b.run ? pct(b.run.metrics.return_pct) : "—"), cls: (b) => (b.run ? fmt.signClass(b.run.metrics.return_pct) : "") },
           { label: "Queda máx.", num: true, value: (b) => (b.run ? pct(b.run.metrics.max_drawdown_pct) : "—") },
           { label: "Livro", value: b => bookButton(b.run) },
-          { label: "Situação", wrap: true, value: (b) => (b.run ? (b.skipped ? "Reutilizado" : b.exploratory ? "Exploratório" : "Calculado · validar") : b.interrupted ? `Interrompido · ${b.error}` : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],
+          { label: "Situação", wrap: true, value: (b) => (b.run ? outcomeLabel(b) : b.interrupted ? `Interrompido · ${b.error}` : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],
           job, { maxHeight: "420px" }, () => alive && job === activeJob)
           : h("ul", { class: "hint muted" }, job.lines.slice(-8).map((l) => h("li", {}, l))));
     }

@@ -29,6 +29,7 @@
 | P3 | Conferência dos pareceres em grupo | Consultas de até 64 revisões por vez. Conferência integral no início e no encerramento. |
 | P3 | Conferência dos ciclos antes de gravar | O livro confere os ciclos antes da gravação e conserva as provas originais. |
 | P3 | Período entre as telas da base | As ações da série levam o período escolhido até a próxima revisão. |
+| P3 | Interrupção e retomada em Dados | Dados preserva o resumo e a retomada de sua própria bateria. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026

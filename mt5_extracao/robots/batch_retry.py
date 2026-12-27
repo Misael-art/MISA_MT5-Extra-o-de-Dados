@@ -14,12 +14,13 @@ def revision(saved):
                              allow_nan=False).encode()).hexdigest()
 
 
-def offer(saved):
+def offer(saved, workflow="plus-batch-v2"):
     if not saved or saved["status"] not in ("failed", "interrupted") or saved["owner"]:
         return None
     plan = saved["plan"]
     ctx = plan.get("context") or {}
-    if (ctx.get("workflow") != "plus-batch-v2" or not isinstance(ctx.get("request"), dict)
+    if (workflow not in ("plus-batch-v2", "plus-base-v2") or ctx.get("workflow") != workflow
+            or not isinstance(ctx.get("request"), dict)
             or not plan["jobs"] or any(row["kind"] != catalog.PYTHON or not row.get("directive")
                                         or not row.get("data_manifest_id") for row in plan["jobs"])):
         return None

@@ -9,6 +9,7 @@ import { store } from "../app.js";
 import { contractControls } from "../contracts.js";
 import { periods, queryPeriod, seriesQuery } from "../periods.js";
 import { batchReview, operationalPicker } from "../batch_review.js";
+import { STATE, batchPage, excludedSummary, outcomeLabel, retryJob, timingView, totals } from "../batch_results.js";
 import { coverageText, qualityText, seriesName, seriesReview, revealReview } from "../series.js";
 
 const FORMATS = [["csv", "CSV"], ["excel", "Excel (.xlsx)"], ["parquet", "Parquet"], ["duckdb", "DuckDB"]];
@@ -564,46 +565,98 @@ export function render(main) {
       if (viewOpen && extractionJob?.state !== "executando") incrementalStatus.textContent = error.message;
     }
   }
-  function follow(id, series) {
+  const batteryPath = "/api/data/battery";
+  let batteryTicket = 0;
+  async function restoreBattery() {
+    const ticket = ++batteryTicket;
+    try {
+      const {latest} = await api(batteryPath+"?limit=50");
+      if (viewOpen && ticket === batteryTicket && !submitting && latest) follow(latest.job_id, [], latest);
+    } catch (error) {
+      if (viewOpen && ticket === batteryTicket)
+        clear(runningBox, errorBox(error), h("button", {onclick: restoreBattery}, "Consultar última bateria"));
+    }
+  }
+  function follow(id, series, latest = null) {
+    const ticket = ++batteryTicket;
+    const current = () => viewOpen && ticket === batteryTicket;
     const bar = h("progress", { max: "1", value: "0", "aria-label": "Andamento da bateria" });
     const stage = h("p", { class: "hint", role: "status" });
     const lines = h("ul", { class: "log-lines" });
     const out = h("div");
-    const cancel = h("button", { onclick: async () => { cancel.disabled = true; stage.textContent = "Cancelando: nenhum teste novo começa; os que estão rodando terminam…"; try { await api(`/api/data/battery/${id}`, { method: "DELETE" }); } catch (error) { toast(error.message, "bad"); } } }, "Cancelar");
+    const warning = h("div", { role: "status" });
+    const cancel = h("button", { onclick: async () => {
+      cancel.disabled = true;
+      stage.textContent = "Cancelando a bateria. Confira a gravação da linha atual.";
+      try { await api(batteryPath+"/"+id, { method:"DELETE" }); }
+      catch (error) { if (current()) { cancel.disabled = false; clear(warning, errorBox(error)); } }
+    } }, "Cancelar bateria");
     clear(runningBox, h("section", { class: "card section", "aria-label": "Andamento do lote", tabindex: "-1" },
       h("h2", {}, "Bateria de backtests da Minha base", h("span", { class: "right" }, cancel)),
-      h("p", {}, series.map(seriesName).join(" · ")), bar, stage, lines, out));
-    revealReview(runningBox.firstChild);
-    const tick = async () => {
+      series.length > 0 && h("p", {}, series.map(seriesName).join(" · ")), bar, stage, lines, out, warning));
+    if (!latest) revealReview(runningBox.firstChild);
+    async function tick(first = null) {
       let job;
-      try { job = await api(`/api/data/battery/${id}`); } catch (error) {
-        clear(stage, error.message, " ", h("button", { onclick: tick }, "Consultar lote novamente"));
+      try { job = first || await api(batteryPath+"/"+id+"?limit=50"); }
+      catch (error) {
+        if (current()) clear(warning, errorBox(error), h("button", { onclick: () => tick() }, "Consultar bateria novamente"));
         return;
       }
-      if (!viewOpen) return;
-      bar.max = String(job.total || 1); bar.value = String(job.current || 0);
-      stage.textContent = `${job.current}/${job.total} · ${job.stage}`;
-      clear(lines, job.lines.slice(-8).map((l) => h("li", {}, l)));
-      if (["na_fila", "executando"].includes(job.state)) { polling = setTimeout(tick, 700); return; }
+      if (!current()) return;
+      clear(warning);
+      const active = job.state === "na_fila" || job.state === "executando";
+      bar.max = String(job.total || 1);
+      bar.value = String(job.current || 0);
+      stage.classList.toggle("warn", ["erro", "parcial", "interrompido", "cancelado"].includes(job.state));
+      stage.textContent = `${STATE[job.state] || job.state} · ${job.current}/${job.total} · lote ${job.batch_id.slice(0, 12)}` +
+        (active ? " · " + job.stage : "") +
+        (job.error?.message && job.error.message !== job.result?.reason ? " · " + job.error.message : "");
+      if (job.excluded) stage.textContent += " · " + job.excluded + " fora da fila de " + job.requested + " pedidos.";
+      if (active) {
+        if (!running) { running = true; counts(); }
+        clear(lines, job.lines.slice(-8).map(l => h("li", {}, l)));
+        polling = setTimeout(() => tick(), 700);
+        return;
+      }
       polling = null;
-      running = false;
-      counts();
+      if (running) { running = false; counts(); }
       cancel.remove();
-      if (job.state === "erro") { stage.textContent = job.error?.message || "Falha na bateria. Confira a Atividade."; return; }
-      const s = job.result ? job.result.summary : null;
-      stage.classList.toggle("warn", !!s?.failed);
-      stage.textContent = `${job.state === "cancelado" ? "Bateria cancelada" : s?.failed ? "Bateria concluída com falhas" : "Bateria concluída"}: ${s ? `${s.ok} testado(s), ${s.failed} com falha, ${s.canceled} cancelado(s)` : ""}. Lote ${job.batch_id.slice(0, 12)} (checkpoint para retomar pela CLI com --batch-id).`;
-      if (job.result) clear(out, table([{ label: "Robô", value: (x) => [x.robot, x.variant].filter(Boolean).join(" · ") }, { label: "Ativo", value: (x) => x.symbol }, { label: "TF", value: (x) => x.timeframe },
-        { label: "Operações", num: true, value: (x) => (x.run ? fmt.int(x.run.metrics.trades) : "—") },
-        { label: "Lucro líquido", num: true, value: (x) => (x.run ? fmt.signed(x.run.metrics.net_profit) : "—"), cls: (x) => (x.run ? fmt.signClass(x.run.metrics.net_profit) : "") },
-        { label: "Retorno", num: true, value: (x) => (x.run ? fmt.pct(x.run.metrics.return_pct) : "—") },
-        { label: "Fator de lucro", num: true, value: (x) => (x.run ? fmt.num(x.run.metrics.profit_factor) : "—") },
-        { label: "Livro", value: x => bookButton(x.run) },
-        { label: "Erro", wrap: true, value: (x) => x.error || "—", cls: (x) => (x.error ? "bad" : "") }], job.result.batch, { maxHeight: "320px" }),
-        h("p", { class: "hint muted" }, "Resultado histórico de cada teste. Um resultado positivo não indica aprovação. Veja o robô lucrativo nas colunas opcionais."));
-      load(true, false);
-    };
-    tick();
+      const result = job.result;
+      if (result) clear(out, totals(result), retryJob(job, async (payload, submit) => {
+        if (!current() || submitting || running) return;
+        submitting = submit.disabled = true;
+        startButton.disabled = true;
+        clear(warning);
+        try {
+          const resumed = await api(batteryPath+"/"+job.batch_id+"/resume", {method:"POST", body:payload});
+          if (!current()) return;
+          running = true;
+          discardReview();
+          follow(resumed.job_id, []);
+        } catch (error) {
+          if (current()) clear(warning, errorBox(error), h("button", {onclick:restoreBattery}, "Reler a bateria"));
+        } finally {
+          submitting = false;
+          if (viewOpen) startButton.disabled = running || !selected().length;
+        }
+      }), excludedSummary(result), timingView(result.resources?.timing),
+      batchPage([{ label: "Robô", value: x => [x.robot, x.variant].filter(Boolean).join(" · ") },
+        { label:"Ativo", value:x=>x.symbol }, { label:"TF", value:x=>x.timeframe },
+        { label:"Operações", num:true, value:x=>x.run ? fmt.int(x.run.metrics.trades) : "—" },
+        { label:"Lucro líquido", num:true, value:x=>x.run ? fmt.signed(x.run.metrics.net_profit) : "—",
+          cls:x=>x.run ? fmt.signClass(x.run.metrics.net_profit) : "" },
+        { label:"Retorno", num:true, value:x=>x.run ? fmt.pct(x.run.metrics.return_pct) : "—",
+          cls:x=>x.run ? fmt.signClass(x.run.metrics.return_pct) : "" },
+        { label:"Fator de lucro", num:true, value:x=>x.run ? fmt.num(x.run.metrics.profit_factor) : "—" },
+        { label:"Livro", value:x=>bookButton(x.run) },
+        { label:"Situação", wrap:true, value:x=> x.run ?
+          outcomeLabel(x) :
+          (x.interrupted ? "Pendente · " : "Falha · ") + x.error, cls:x=>x.run ? "" : "warn" }
+      ], job, {maxHeight:"320px"}, current, batteryPath),
+      h("p", { class: "hint muted" }, "Resultado histórico de cada teste. Um resultado positivo não indica aprovação."));
+      if (!first) load(true, false);
+    }
+    tick(latest);
   }
   // Conservar os recortes da lista somente ao seguir uma ação explícita desta tela.
   function saveList() {
@@ -903,6 +956,7 @@ export function render(main) {
   }
   counts();
   load(false);
+  restoreBattery();
   readIncremental(false);
   return () => {
     viewOpen = false;
