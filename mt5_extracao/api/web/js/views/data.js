@@ -46,10 +46,24 @@ export function render(main) {
   const extractionTimeframe = h("select", { "aria-label": "Timeframe para extração", required: true });
   const rangeStart = h("input", { type: "date", "aria-label": "Data inicial no servidor" });
   const rangeEnd = h("input", { type: "date", "aria-label": "Data final no servidor" });
-  const rangeControls = h("div", { class: "toolbar extraction-range", hidden: true }, h("label", {}, "Início ", rangeStart),
-    h("label", {}, "Fim ", rangeEnd), h("span", { class: "muted" }, "Datas no relógio do servidor"));
+  const collectionTitle = h("h2", {}, "Histórico de barras do MT5");
+  const forBars = "Use o símbolo exato do MT5. A primeira carga usa uma janela conforme o timeframe. Atualizações acrescentam barras fechadas e retomam blocos pendentes. ";
+  const collectionHint = h("span", {}, forBars);
+  const addSymbol = h("button", { type: "button", onclick: () => addExtractionSymbol().focus() }, "Adicionar ativo");
+  const forTicks = params().get("abrir") === "ticks";
+  const agreeTicks = h("input", { type: "checkbox" });
+  const resetTickApproval = () => { agreeTicks.checked = false; };
+  const datesForExtraction = periods(rangeStart, rangeEnd, "Período da coleta", resetTickApproval,
+    { query: forTicks ? params() : null });
+  const tickInstructions = h("div", { hidden: true },
+    h("p", { class: "hint" }, "Um ativo por vez. O timeframe serve apenas como referência para as datas. " +
+      "Os blocos são de uma hora e podem ocupar vários GB no total. Confira o espaço livre e teste um período curto primeiro."),
+    h("label", { class:"check" }, agreeTicks, " Confirmo a coleta de ticks no banco local para este ativo e período"));
+  const rangeControls = h("div", { class: "toolbar extraction-range", hidden: true }, datesForExtraction.controls,
+    h("label", {}, "Início ", rangeStart), h("label", {}, "Fim ", rangeEnd), datesForExtraction.hint, tickInstructions);
   const extractionMode = h("select", { "aria-label": "Modo de extração", onchange: showRange },
-    h("option", { value: "update" }, "Atualizar até agora"), h("option", { value: "history" }, "Período definido"));
+    h("option", { value: "update" }, "Atualizar até agora"), h("option", { value: "history" }, "Período definido"),
+    h("option", { value: "ticks" }, "Histórico de ticks do MT5"));
   const incrementalStatus = h("p", { class: "hint", role: "status" });
   const perSeriesResults = h("div");
   const incrementalButton = h("button", { type: "submit", disabled: true, "aria-describedby": connection.id }, "Atualizar série");
@@ -74,12 +88,12 @@ export function render(main) {
       })),
     batteryBox, runningBox, detail,
     h("section", { class: "card section", "aria-label": "Atualização incremental do MT5" },
-      h("h2", {}, "Histórico de barras do MT5"), connection,
-      h("p", { class: "hint muted" }, "Use o símbolo exato do MT5. A primeira carga usa uma janela conforme o timeframe. Atualizações acrescentam barras fechadas e retomam blocos pendentes. ",
+      collectionTitle, connection,
+      h("p", { class: "hint muted" }, collectionHint,
         h("a", { href: connectionPath }, "Configurações do terminal")),
       h("form", { class: "toolbar", onsubmit: startIncremental },
         h("label", {}, "Símbolo ", extractionSymbol), seriesNames, extraSymbols,
-        h("button", { type: "button", onclick: () => addExtractionSymbol().focus() }, "Adicionar ativo"),
+        addSymbol,
         h("label", {}, "Timeframe ", extractionTimeframe), h("label", {}, "Modo ", extractionMode), rangeControls,
         incrementalButton, cancelExtractionButton, seriesChart, seriesStudy),
       incrementalStatus, perSeriesResults),
@@ -87,7 +101,7 @@ export function render(main) {
       h("p", { class: "hint muted" }, "Monta timeframes maiores a partir do menor já extraído, com as regras do MT5 (spread = o menor do período). As séries montadas aparecem como montadas no inventário. O modo por sessão exige o terminal e segue no MT5 Extração."), resampleBox),
     h("section", { class: "card section", "aria-label": "Exportar múltiplas tabelas" }, h("h2", {}, "Exportar múltiplas tabelas", h("span", { class: "right" }, "mesmo exportador do MT5 Extração")), multiBox),
     h("div", { class: "grid two section" },
-      soonCard("Outras extrações", "Ticks, book e fontes públicas (MP-DAT-02).", "F9"),
+      soonCard("Outras extrações", "Book e fontes públicas (MP-DAT-02).", "F9"),
       soonCard("Backup e restauro", "Backup cifrado, restauro e mesclagem da base local (MP-DAT-03).", "F9")));
   let items = [];
   let base = null;
@@ -341,6 +355,7 @@ export function render(main) {
   function addExtractionSymbol(value = "") {
     const input = h("input", { type: "text", "aria-label": "Símbolo adicional para extração", value, maxlength: 64,
       list: seriesNames.id, required: true });
+    input.addEventListener("input", syncSeriesActions);
     const row = h("div", {}, h("label", {}, "Símbolo ", input),
       h("button", { type: "button", "aria-label": "Remover ativo adicional", onclick: () => {
         row.remove();
@@ -362,11 +377,29 @@ export function render(main) {
   extractionTimeframe.addEventListener("change", syncSeriesActions);
 
   function showRange() {
-    const custom = extractionMode.value === "history";
+    const ticks = extractionMode.value === "ticks";
+    const custom = ticks || extractionMode.value === "history";
+    const many = extraSymbols.childElementCount > 0;
+    addSymbol.hidden = addSymbol.disabled = ticks;
+    extractionMode.querySelector('option[value="ticks"]').disabled = many;
+    collectionTitle.textContent = ticks ? "Histórico de ticks do MT5" : "Histórico de barras do MT5";
+    collectionHint.textContent = ticks ?
+      "Os horários ao lado das datas mostram a cobertura de barras usada como referência. O pedido de ticks abrange dias inteiros no relógio do servidor, até o último minuto fechado. " :
+      forBars + (many ? "Para coletar ticks, mantenha só um ativo. " : "");
+    const { symbol, timeframe_name } = extractionSeries();
+    const selected = [symbol, ...[...extraSymbols.querySelectorAll("input")].map(v=>v.value.trim())];
+    const sources = items.filter(r => selected.includes(r.symbol));
+    const reference = sources.filter(r => r.timeframe_name === timeframe_name);
+    datesForExtraction.sync(reference.length ? reference : sources);
+    if (!reference.length && sources.length && datesForExtraction.select.value !== "custom")
+      datesForExtraction.hint.textContent += " · referência em outros tempos do ativo";
+    resetTickApproval();
+    agreeTicks.required = ticks;
+    tickInstructions.hidden = !ticks;
     rangeControls.hidden = !custom;
     rangeStart.required = rangeEnd.required = custom;
     const incrementalLabel = extraSymbols.childElementCount ? "Atualizar ativos" : "Atualizar série";
-    incrementalButton.textContent = custom ? "Extrair período" : incrementalLabel;
+    incrementalButton.textContent = ticks ? "Coletar ticks" : custom ? "Extrair período" : incrementalLabel;
   }
 
   function showIncremental(job, refresh) {
@@ -392,6 +425,15 @@ export function render(main) {
     const label = job.mode === "history" ? "Extração" : job.mode === "initial" ? "Primeira carga" : "Atualização";
     const state = job.state === "concluido" ? "concluída" : job.state === "cancelado" ? "cancelada" : "com falha";
     const outcome = `${label} ${state}`;
+    if (job.request.timeframe === "TICKS") {
+      const r = job.result;
+      const text = r ? " · "+fmt.int(r.rows_added)+" novos · "+fmt.int(r.verified)+" ticks conferidos · "+
+        r.reused+" blocos reaproveitados · "+r.empty+" sem ticks · limite exclusivo "+fmt.dateTime(r.through_exclusive) : "";
+      incrementalStatus.textContent = outcome+" · "+series+" · "+job.source.server+text+
+        (job.error ? " · "+job.error.message : "")+" · Blocos salvos podem ser retomados. Confira a cobertura antes do Tester.";
+      if (refresh) load(true, false);
+      return;
+    }
     if (symbols) {
       const outcomes = { concluido: "Concluída", erro: "Falhou", cancelado: "Cancelada", nao_iniciada: "Não iniciada" };
       incrementalStatus.textContent = `${outcome} · ${series} · ${job.source.server}${job.error ? ` · ${job.error.message}` : ""}`;
@@ -421,16 +463,23 @@ export function render(main) {
       if (!viewOpen || read !== extractionRead) return;
       if (!extractionTimeframe.options.length) {
         clear(extractionTimeframe, timeframes.map((tf) => h("option", { value: tf.name }, `${tf.name} · ${tf.label}`)));
-        if(requestedSeries?.symbol&&timeframes.some(t=>t.name===requestedSeries.tf)&&job?.state!=="executando"){
+        if (forTicks && job?.state !== "executando") {
+          extractionSymbol.value = params().get("symbol") || extractionSymbol.value;
+          if (timeframes.some(t=>t.name === params().get("tf"))) extractionTimeframe.value = params().get("tf");
+          extractionMode.value = "ticks";
+          revealReview(extractionSymbol);
+        } else if(requestedSeries?.symbol&&timeframes.some(t=>t.name===requestedSeries.tf)&&job?.state!=="executando"){
           extractionSymbol.value=requestedSeries.symbol;extractionTimeframe.value=requestedSeries.tf;
         } else if (job?.request) {
           const [first, ...rest] = job.request.symbols ?? [job.request.symbol];
           extractionSymbol.value = first;
           clear(extraSymbols);
           rest.forEach(addExtractionSymbol);
-          extractionTimeframe.value = job.request.timeframe;
+          const ticks = job.request.timeframe === "TICKS";
+          if (!ticks) extractionTimeframe.value = job.request.timeframe;
           if (job.request.period) {
-            extractionMode.value = "history";
+            extractionMode.value = ticks ? "ticks" : "history";
+            datesForExtraction.select.value = "custom";
             rangeStart.value = job.request.period.start;
             rangeEnd.value = job.request.period.end;
             showRange();
@@ -477,7 +526,13 @@ export function render(main) {
       const additional = [...extraSymbols.querySelectorAll("input")].map((input) => input.value.trim());
       const payload = additional.length ? { symbols: [symbol, ...additional], timeframe: timeframe_name }
         : { symbol, timeframe: timeframe_name };
-      if (extractionMode.value === "history") payload.period = { start: rangeStart.value, end: rangeEnd.value };
+      if (extractionMode.value !== "update") payload.period = { start: rangeStart.value, end: rangeEnd.value };
+      if (extractionMode.value === "ticks") {
+        if (additional.length || !agreeTicks.checked) throw new Error("Escolha um único ativo e confirme a coleta de ticks.");
+        payload.timeframe = "TICKS";
+        payload.acknowledge = true;
+        resetTickApproval();
+      }
       showIncremental(await api("/api/data/incremental", { method: "POST", body: payload }), true);
     } catch (error) {
       if (!viewOpen) return;

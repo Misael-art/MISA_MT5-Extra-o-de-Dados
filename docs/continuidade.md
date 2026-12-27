@@ -10,6 +10,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P1 · Vigência documentada de contrato** A tela acrescenta boletins revisados ao histórico oficial de instrumentos. Prova de servidor, janela, medições e referências de ambos os lados. Correções tardias e evidências fracionadas mantêm os limites do ensaio. Ver roteiro em [Integridade no Plus](INTEGRIDADE_BACKTESTS_PLUS.md#vigência-documentada-de-contrato).
 
+**P1 · Histórico de ticks** Fila comum, blocos horários com prova de sequência, cancelamento e recuperação. [Procedimento](INTEGRIDADE_BACKTESTS_PLUS.md#histórico-de-ticks).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 
