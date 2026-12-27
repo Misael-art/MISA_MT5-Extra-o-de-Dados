@@ -394,7 +394,9 @@ export function render(main) {
       const sources = new Set(selected.flatMap(r => chosen(tfBoxes).map(b => r.source_timeframe || b.value)));
       if (!selected.length) chosen(tfBoxes).forEach(b => sources.add(b.value));
       const symbols = new Set(chosen(symbolBoxes).map(b=>b.value));
-      const available = options.coverage.filter(r=>symbols.has(r.symbol) && r.rows);
+      // Enquanto a seleção está incompleta, os extremos mostram as fontes ainda disponíveis.
+      // Depois de escolher ativo e tempo, uma fonte ausente nunca herda datas de outra série.
+      const available = options.coverage.filter(r => (!symbols.size || symbols.has(r.symbol)) && r.rows);
       const used = new Map();
       const missing = new Set();
       for (const row of options.mountable || []) {
@@ -403,7 +405,9 @@ export function render(main) {
         used.get(row.symbol).add(row.source);
         missing.add(row.symbol+" "+row.source+" → "+row.target);
       }
-      dates.sync(available.filter(r=>sources.has(r.timeframe) || used.get(r.symbol)?.has(r.timeframe)));
+      dates.sync(available.filter(r=>!sources.size || sources.has(r.timeframe) || used.get(r.symbol)?.has(r.timeframe)));
+      if (available.length && (!symbols.size || !sources.size) && dates.select.value !== "custom" && from.value)
+        dates.hint.textContent += " · cobertura provisória até escolher ativo e tempo";
       sourceDates.hidden=!missing.size;
       sourceDates.textContent=missing.size ? "Séries a montar · "+[...missing].slice(0,6).join(" · ")+
         (missing.size > 6 ? " e mais "+(missing.size-6) : "")+
@@ -564,12 +568,12 @@ export function render(main) {
         }
       }
     }
-    async function start(ticket, body, confirm) {
+    async function start(ticket, body, confirm, path = "/api/backtests/batches") {
       if (sending || ticket !== receipt || !alive) return;
       sending = confirm.disabled = go.disabled = true;
       clear(reviewed, h("p", { role: "status" }, "Enviando o lote confirmado…"));
       try {
-        job = await api("/api/backtests/batches", { method: "POST", body });
+        job = await api(path, { method: "POST", body });
         if (alive) poll();
       } catch (e) {
         clear(progress, errorBox(e));
@@ -604,16 +608,37 @@ export function render(main) {
       update(false);
       if (active && alive) timer = setTimeout(poll, 700);
     }
+    function retryJob(activeJob) {
+      const saved = activeJob.result?.retry;
+      if (!saved) return null;
+      const submit = h("button", { onclick: () => {
+        if (job !== activeJob || sending) return;
+        start(receipt, { revision: saved.revision, confirm: true }, submit,
+          "/api/backtests/batches/" + activeJob.batch_id + "/resume");
+      } }, "Confirmar retomada do lote");
+      return h("details", { class: "retry-batch" },
+        h("summary", {}, "Revisar retomada do lote"),
+        h("p", {}, "Lote " + activeJob.batch_id.slice(0, 12) + " · revisão " + saved.review.slice(0, 12) +
+          " · manter " + fmt.int(saved.preserve) + " de " + fmt.int(saved.total) +
+          " · pendentes " + fmt.int(saved.pending) + " · falhas para repetir " + fmt.int(saved.failed)),
+        h("p", {}, "Janela congelada · " + (saved.begin || "primeira barra") + " a " + (saved.finish || "última barra") +
+          ". A retomada usa os dados, os métodos e os custos salvos. A seleção acima vale para um novo lote."),
+        saved.forward && h("p", { class: "hint" }, "A procura continua no protocolo original, sem uma nova reserva."),
+        h("p", { class: "hint" }, "Confira o motivo da interrupção e os limites de tempo, quantidade e disco. " +
+          "Em caso de divergência na revisão ou no livro, recupere o original antes de continuar."), submit);
+    }
+
     function drawJob() {
       const activeJob = job;
       const r = job.result;
       clear(progress,
         h("p", { class: job.state === "erro" ? "notice bad" : "hint" },
           `${STATE[job.state] || job.state} · ${fmt.int(job.current)}/${fmt.int(job.total)} · lote ${job.batch_id.slice(0, 12)}` +
-          (job.elapsed_s !== null && job.elapsed_s !== undefined ? ` · ${num(job.elapsed_s, 1)} s` : "") + (job.error ? ` · ${job.error.message}` : "")),
+          (job.elapsed_s !== null && job.elapsed_s !== undefined ? ` · ${num(job.elapsed_s, 1)} s` : "") + (job.error && job.error.message !== r?.reason ? ` · ${job.error.message}` : "")),
         job.excluded ? h("p", { class: "hint" }, job.excluded + " fora da fila de " + job.requested + " pedidos.") : null,
         r ? h("p", { class: "hint" }, `Calculados ${r.summary.tested} · Exploratórios ${r.exploratory || 0} · Reutilizados ${r.summary.skipped} · Falhas ${r.summary.failed} · Pendentes ${r.remaining}. ` +
-          (r.batch_status === "interrupted" ? `Retome pela CLI: mt5x robots backtest … --batch-id ${r.batch_id}` : "Veja o conjunto em Laboratório › Matriz de resultados.")) : null,
+          (r.reason || (r.remaining ? "Confira se há um plano congelado compatível." : "Veja o conjunto em Laboratório › Matriz de resultados."))) : null,
+        retryJob(activeJob),
         excludedSummary(r),
         timingView(r?.resources?.timing),
         r ? batchPage([
@@ -624,7 +649,7 @@ export function render(main) {
           { label: "Resultado", num: true, value: (b) => (b.run ? pct(b.run.metrics.return_pct) : "—"), cls: (b) => (b.run ? fmt.signClass(b.run.metrics.return_pct) : "") },
           { label: "Queda máx.", num: true, value: (b) => (b.run ? pct(b.run.metrics.max_drawdown_pct) : "—") },
           { label: "Livro", value: b => bookButton(b.run) },
-          { label: "Situação", wrap: true, value: (b) => (b.run ? (b.skipped ? "Reutilizado" : b.exploratory ? "Exploratório" : "Calculado · validar") : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],
+          { label: "Situação", wrap: true, value: (b) => (b.run ? (b.skipped ? "Reutilizado" : b.exploratory ? "Exploratório" : "Calculado · validar") : b.interrupted ? `Interrompido · ${b.error}` : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],
           job, { maxHeight: "420px" }, () => alive && job === activeJob)
           : h("ul", { class: "hint muted" }, job.lines.slice(-8).map((l) => h("li", {}, l))));
     }

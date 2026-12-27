@@ -358,3 +358,45 @@ Ao repetir a conferência do VWAP com as 480 janelas sintéticas de 1.500 barras
 A verificação de compra e venda da grade simulada usa um relógio local controlado durante as etapas que exigem a mesma barra. O serviço continua recusando cotação antiga, alteração de preço e troca de titular. A troca de minuto entre a sincronização e uma prévia ou confirmação tem uma prova separada. A última cotação muda de barra, mantendo o bid e o ask. O comando deve ser recusado e o livro deve permanecer sem execução até nova sincronização.
 
 Para conferir use `tests/test_mt5_plus_live_grid.py` e `tests/test_mt5_plus_chart_trading.py`. Nenhum teste abre terminal ou autoriza negociação.
+
+## P3 · Retomar uma revisão sem repetir o que terminou
+
+Antes do primeiro clique, a seleção de lote mostra a cobertura de todas as fontes disponíveis.
+Ao escolher apenas o ativo ou apenas o tempo, ela restringe a cobertura a esse conjunto.
+A escolha completa usa a fonte efetiva do robô. Uma série ausente não ganha datas de outra série.
+Em **Dados**, a montagem abre com a cobertura do período de origem e a exportação múltipla
+mostra os extremos do inventário. Esses valores preliminares não marcam caixas, não fazem
+downloads e não forçam um período único. Uma alteração manual continua em **Personalizado**.
+
+No resumo do lote, confira **Calculados**, **Reutilizados**, **Falhas** e **Pendentes**.
+Uma linha que ainda não entrou ou foi interrompida continua pendente. Uma falha de cálculo
+permanece identificada como falha técnica. Os quatro números somam o tamanho da fila.
+As exclusões pertencem à seleção anterior e permanecem fora dessa conta.
+Ao receber o encerramento da fila, a tela consulta o monitor imediatamente e descarta uma resposta anterior ainda em trânsito. Os comandos ficam inativos enquanto aguarda a situação atual.
+
+1. Pare uma linha, cancele o lote ou confira o limite que encerrou a tentativa. Uma linha parada
+   não impede o restante da fila de avançar. Antes de publicar um resultado, o monitor confere
+   a pausa e a interrupção inclusive durante uma consulta de reuso.
+2. Abra **Revisar retomada do lote**. O comando aparece no último lote local do Plus quando
+   existe um plano original com trabalho interrompido ou falho, sem dono ativo. Se houve
+   cancelamento antes de congelar a origem ou se o plano é antigo e omite a seleção, revise
+   um novo lote. Os resultados anteriores permanecem no histórico.
+3. Confira janela, identificação da revisão, quantos testes serão preservados e quantos
+   itens serão processados. O limite de admissões e o tempo são cumulativos. Se o limite
+   encerrou a tentativa, ajuste o orçamento antes de prosseguir.
+4. Use **Confirmar retomada do lote**. Este comando mantém o identificador, a seleção,
+   as fontes congeladas, a versão e o protocolo de pesquisa. Os parâmetros do formulário
+   acima só entram em outro lote. Uma mudança das barras da base atual não substitui os
+   blocos congelados. Alteração dos blocos originais, do plano ou dos resumos de resultados
+   interrompe o pedido. O código e a configuração de cálculo precisam continuar compatíveis.
+5. Cada tentativa registra os resultados recuperados por checkpoint. O livro final conserva o
+   identificador original de cada item. O mesmo pedido de retomada não deve ser enviado de novo
+   após uma troca de executor, de resultado ou de histórico. Atualize a tela em uma segunda janela.
+   A retomada não oferece caminho para reenviar ordens ou repetir um passe nativo.
+
+Para conferir, use `tests/test_plus_batch_retry.py`, `tests/test_plus_batch_retry_browser.py`,
+`tests/test_plus_batch_retry_pg.py`,
+`tests/test_batch_budget.py` e os testes de controle do monitor. Os casos incluem limite,
+cancelamento, interrupção individual, reuso, troca de dados da base, falha técnica e alteração
+da prova. Há cenários específicos para uma falha inesperada do monitor entre duas gravações e para uma pesquisa cronológica retomada sem nova reserva ou acesso à janela final. A verificação de integridade do resumo que orienta a fila não substitui a
+reprodução dos sinais, das curvas e da trajetória exigida para avaliação do preset.

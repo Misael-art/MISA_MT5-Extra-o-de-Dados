@@ -149,3 +149,73 @@ def test_individual_methods_and_battery_picker(chrome_plus):
     page.click("Conferir elegibilidade")
     page.text("10 de 10 na fila")
     assert not page.errors
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_dates_before_selection_filter_and_never_select_or_invent_a_series(chrome_plus):
+    page, ctx = chrome_plus
+    assert ctx.db.save_ohlcv_data("PRIMEIRA", "5 minutos", _bars(800))
+    assert ctx.db.save_ohlcv_data("SEGUNDA", "5 minutos", _bars(360, start="2025-03-01"))
+    assert ctx.db.save_ohlcv_data("TERCEIRA", "1 hora", _bars(48, freq="h", start="2025-04-01"))
+
+    def value(field):
+        return page.js(f"""document.querySelector('[aria-label="{field}"]').value""")
+
+    def change(field, target):
+        assert page.js(f"""(() => {{
+            const node=document.querySelector('[aria-label="{field}"]');
+            node.value="{target}";
+            node.dispatchEvent(new Event("change", {{bubbles:true}}));
+            return node.value==="{target}";
+        }})()""")
+
+    def toggle(field):
+        assert page.js(f"""(() => {{
+            const node=document.querySelector('input[type="checkbox"][aria-label="{field}"]');
+            node.click();
+            return true;
+        }})()""")
+
+    page.route("backtests")
+    page.text("Selecionar todos os robôs")
+    first, last = "Data inicial do lote", "Data final do lote"
+    assert (value(first),value(last)) == ("2025-01-06","2025-04-02")
+    page.text("cobertura provisória")
+    page.text("0 combinações")
+    assert page.js("""[...document.querySelectorAll('button')].find(b=>b.innerText==='Revisar lote').disabled""")
+    toggle("TF M5")
+    assert value(last) == "2025-03-02"
+    toggle("PRIMEIRA")
+    assert value(last) == "2025-01-08"
+    toggle("PRIMEIRA")
+    toggle("TERCEIRA")
+    assert not value(first) and not value(last)  # não reconstruir M5 de H1
+    toggle("TF M5")
+    toggle("TF H1")
+    assert (value(first),value(last)) == ("2025-04-01","2025-04-02")
+    change(first,"2025-03-15")
+    toggle("TERCEIRA")
+    toggle("TF H1")
+    assert value(first) == "2025-03-15" and value("Período do lote") == "custom"
+    change("Período do lote","full")
+    assert (value(first),value(last)) == ("2025-01-06","2025-04-02")
+
+    page.route("dados")
+    wait_for("Datas da cobertura",lambda:page.js("""!!document.querySelector('[aria-label="Resample de"]') &&
+                !!document.querySelector('[aria-label="Exportação de"]')"""))
+    change("Timeframe de origem","M5")
+    assert (value("Resample de"),value("Resample até")) == ("2025-01-06","2025-03-02")
+    assert (value("Exportação de"),value("Exportação até")) == ("2025-01-06","2025-04-02")
+    assert page.js("""[...document.querySelectorAll('[aria-label="Ativos do resample"],[aria-label="Tabelas a exportar"]')]
+        .every(e=>!e.selectedOptions.length) &&
+        document.querySelector('section[aria-label="Exportar múltiplas tabelas"] a').getAttribute('aria-disabled')==='true'""")
+    change("Ativos do resample","SEGUNDA")
+    assert (value("Resample de"),value("Resample até")) == ("2025-03-01","2025-03-02")
+    assert page.js("""(() => {
+        const n = document.querySelector('[aria-label="Tabelas a exportar"]');
+        [...n.options].find(o=>o.innerText.includes("PRIMEIRA")).selected=true;
+        n.dispatchEvent(new Event("change"));
+        return n.selectedOptions.length === 1;
+    })()""")
+    assert value("Exportação até") == "2025-01-08"
+    assert not page.errors

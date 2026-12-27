@@ -191,6 +191,9 @@ class Budget:
         self._reason_lock = threading.Lock()
         self._stop = threading.Event()
         self.reason, self.measurements = "", {}
+        self.user_canceled = False
+        self.closed_here = False
+        self.expected_revision = None
         self._sample_at = None
         self._claimed, self._owner_json = False, _json(_owner())
         self._previous_elapsed = 0.0
@@ -198,9 +201,11 @@ class Budget:
         self._jobs = {}
         self._plan = {"jobs": []}
 
-    def cancel(self, reason="Cancelado pelo usuário; retome o lote para continuar o que falta."):
+    def cancel(self, reason="Cancelado pelo usuário; retome o lote para continuar o que falta.", *, user=False):
         # A UI não espera por I/O de publicação nem pela leitura de recursos.
         with self._reason_lock:
+            if user and not self.reason:
+                self.user_canceled = True
             self.reason = self.reason or reason
             self._stop.set()
 
@@ -306,9 +311,18 @@ class Budget:
                 raise ValueError("Versão de checkpoint desconhecida; use uma versão compatível do aplicativo.")
             if previous["plan"].get("signature") != signature:
                 raise ValueError("Checkpoint de outro plano/código/configuração; use um novo lote.")
+            if claim and (context or {}).get("workflow") == "plus-batch-v2":
+                from . import batch_retry
+                observed = batch_retry.revision(previous)
+                if self.expected_revision and self.expected_revision != observed:
+                    raise ValueError("A fila mudou. Confira a revisão antes de retomar.")
+                self.expected_revision = observed
+                batch_retry.verify(self.db, previous, self.check, self._validate_result, batch_reader)
             self.begin(previous["plan"], claim=claim)
             by_key = {entry["key"]: entry for entry in previous["plan"]["jobs"]}
             return [by_key[entry["key"]] for entry in entries]
+        if self.expected_revision is not None:
+            raise ValueError("O checkpoint não está disponível. Não foi iniciado outro lote.")
         native_end = end or datetime.now()
         native_start = start or native_end - timedelta(days=365)
         from .timings import phase
@@ -390,6 +404,20 @@ class Budget:
         ensure_schema(self.db)
         payload = _json(plan)
         with self.db.engine.begin() as conn:
+            if self.expected_revision is not None:
+                from .batch_retry import revision
+                # A fila pode ter sido retomada enquanto os blocos eram conferidos.
+                # Manter a linha reservada até a transferência de dono, tanto no
+                # SQLite quanto no PostgreSQL. Nenhum trabalho é admitido aqui.
+                if conn.dialect.name == "postgresql":
+                    conn.execute(text("SELECT batch_id FROM _robot_batch_queue WHERE batch_id=:b FOR UPDATE"),
+                                 {"b": self.batch_id}).first()
+                else:
+                    conn.execute(text("UPDATE _robot_batch_queue SET status=status WHERE batch_id=:b"),
+                                 {"b": self.batch_id})
+                saved = checkpoint(self.db, self.batch_id, connection=conn)
+                if not saved or self.expected_revision != revision(saved):
+                    raise ValueError("A fila mudou durante a conferência. Confira o estado antes de retomar.")
             conn.execute(text("INSERT INTO _robot_batch_queue (batch_id, plan_json, owner_json, status, reason, elapsed, updated_at) "
                               "VALUES (:b,:p,:empty,:state,:reason,0,:t) ON CONFLICT (batch_id) DO NOTHING"),
                          {"b": self.batch_id, "p": payload, "t": _stamp(), "empty": "{}", "state": "pending", "reason": ""})
@@ -450,6 +478,33 @@ class Budget:
                 self._record(key, run_id, "running", "")
             return JobBudget(self, key, run_id)
 
+    def _validate_result(self, expected, record, reviewed):
+        from . import catalog
+        valid = expected is not None and all(record[field] == expected[name] for field, name in
+                                              (("robot_key", "robot"), ("symbol", "symbol"), ("timeframe", "timeframe")))
+        if valid and expected["kind"] == catalog.PYTHON:
+            valid = record["source"] == "backtest" and record.get("data_manifest_id") == expected.get("data_manifest_id")
+            directive = expected.get("directive")
+            if valid and directive:
+                metrics = record["metrics"]
+                scope = metrics.get("comparison_context", {})
+                identity = metrics.get("execution_identity", {})
+                from .eligibility import currency
+                from mt5_extracao.strategies import research
+                valid = (record["params"] == directive["params"]
+                         and identity.get("cache_eligible") is True and metrics.get("execution_receipt")
+                         and (scope.get("currency") or "") == currency(self.config)
+                         and scope.get("settings") == asdict(research.backtest_config(self.config))
+                         and metrics.get("composition") == directive.get("composition")
+                         and scope.get("trade_from") == directive.get("trade_from")
+                         and identity.get("code_sha256") == reviewed.get("code"))
+        elif valid:
+            valid = record["source"] == "strategy tester" and all(
+                record["data_" + name] == datetime.fromisoformat(expected[name]).strftime("%Y-%m-%d %H:%M:%S")
+                for name in ("start", "end"))
+        if not valid:
+            raise ValueError("Resultado do checkpoint não corresponde ao plano/revisão; restaure a referência antes de retomar.")
+
     def recovered(self, key, *, compact=False):
         from . import store
         prior = self._jobs.get(key)
@@ -458,35 +513,8 @@ class Budget:
         records = (store.load_run_summaries(self.db, run_id=prior["run_id"], with_trades=True) if compact else
                    store.load_runs(self.db, run_id=prior["run_id"]))
         if records:
-            from . import catalog
-            record = records[0]
-            expected = self._entries.get(key)
-            valid = expected is not None and all(record[field] == expected[name] for field, name in
-                                                  (("robot_key", "robot"), ("symbol", "symbol"), ("timeframe", "timeframe")))
-            if valid and expected["kind"] == catalog.PYTHON:
-                valid = record["source"] == "backtest" and record.get("data_manifest_id") == expected.get("data_manifest_id")
-                directive = expected.get("directive")
-                if valid and directive:
-                    metrics = record["metrics"]
-                    scope = metrics.get("comparison_context", {})
-                    identity = metrics.get("execution_identity", {})
-                    reviewed = self._plan.get("context") or {}
-                    from .eligibility import currency
-                    from mt5_extracao.strategies import research
-                    valid = (record["params"] == directive["params"]
-                             and identity.get("cache_eligible") is True and metrics.get("execution_receipt")
-                             and (scope.get("currency") or "") == currency(self.config)
-                             and scope.get("settings") == asdict(research.backtest_config(self.config))
-                             and metrics.get("composition") == directive.get("composition")
-                             and scope.get("trade_from") == directive.get("trade_from")
-                             and identity.get("code_sha256") == reviewed.get("code"))
-            elif valid:
-                valid = record["source"] == "strategy tester" and all(
-                    record["data_" + name] == datetime.fromisoformat(expected[name]).strftime("%Y-%m-%d %H:%M:%S")
-                    for name in ("start", "end"))
-            if not valid:
-                raise ValueError("Resultado do checkpoint não corresponde ao plano/revisão; restaure a referência antes de retomar.")
-            return record
+            self._validate_result(self._entries.get(key), records[0], self._plan.get("context") or {})
+            return records[0]
         if prior["status"] == "completed":
             raise ValueError("Resultado do checkpoint está ausente; restaure o artefato antes de retomar.")
         return None
@@ -506,6 +534,13 @@ class Budget:
         if conn is None:
             self._jobs[key] = dict(job_key=key, run_id=run_id, status=state, history_json=params["h"])
 
+    def defer(self, key, reason):
+        """Uma pausa encerrada antes da admissão não consome o limite de testes."""
+        if self.db is not None:
+            with self._lock:
+                prior = self._jobs.get(key)
+                self._record(key, prior["run_id"] if prior else uuid.uuid4().hex, "interrupted", reason)
+
     def remember(self, key, record):
         """Mantém a referência exata reutilizada, sem regravar o resultado."""
         if self.db is not None:
@@ -515,8 +550,12 @@ class Budget:
                     raise ValueError("Checkpoint já reservou outro resultado; retome sem o cache legado.")
                 if prior is None:
                     self._record(key, record["run_id"], "completed", "reutilizado pela identidade de execução; origem preservada")
+                elif not json.loads(prior["history_json"])[-1].get("reason", "").startswith("reutilizado do checkpoint"):
+                    self._record(key, record["run_id"], "completed", "reutilizado do checkpoint")
 
     def finish(self, *, failed=False):
+        if self.user_canceled:
+            self.measurements["user_canceled"] = True
         if self.db is not None and self._claimed:
             state = "interrupted" if self._stop.is_set() or self.reason else "failed" if failed else "completed"
             with self.db.engine.begin() as conn:
@@ -528,11 +567,12 @@ class Budget:
                     self.reason = "Executor retornou sem publicar um resultado completo; confira o checkpoint."
                 for job in unfinished:
                     self._record(job["job_key"], job["run_id"], "interrupted", self.reason or "execução sem publicação", conn)
-                conn.execute(text("UPDATE _robot_batch_queue SET owner_json=:empty,status=:s,reason=:r,elapsed=:e,updated_at=:t,metrics_json=:m "
+                updated = conn.execute(text("UPDATE _robot_batch_queue SET owner_json=:empty,status=:s,reason=:r,elapsed=:e,updated_at=:t,metrics_json=:m "
                                   "WHERE batch_id=:b AND owner_json=:o"),
                              dict(s=state, r=self.reason, e=self.elapsed, t=_stamp(), b=self.batch_id,
                                   o=self._owner_json, empty="{}", m=_json(self.measurements)))
             self._claimed = False
+            self.closed_here = updated.rowcount == 1
 
 
 class JobBudget:

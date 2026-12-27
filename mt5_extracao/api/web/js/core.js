@@ -25,7 +25,7 @@ export class ApiError extends Error {
 }
 
 export async function api(path, { method = "GET", body, signal } = {}) {
-  const watchBacktest = method === "POST" && /^\/api\/(backtests\/(strategy|batches)|robots\/[^/]+\/backtest|data\/battery|campaigns\/runs)$/.test(path.split("?")[0]);
+  const watchBacktest = method === "POST" && /^\/api\/(backtests\/(strategy|batches(?:\/[^/]+\/resume)?)|robots\/[^/]+\/backtest|data\/battery|campaigns\/runs)$/.test(path.split("?")[0]);
   if (watchBacktest) window.dispatchEvent(new Event("backtest-request"));
   const response = await fetch(path, {
     method, credentials: "same-origin", cache: "no-store", signal,
@@ -36,6 +36,12 @@ export async function api(path, { method = "GET", body, signal } = {}) {
   // O preparo pode levar mais que o primeiro ciclo de consulta. Sondar também
   // após o aceite da fila, inclusive quando o cadastro do trabalho ainda está em curso.
   if (watchBacktest) window.dispatchEvent(new Event("backtest-request"));
+  // A leitura do lote e o monitor têm cadências diferentes. O encerramento
+  // invalida uma resposta antiga do monitor mesmo que ainda esteja em trânsito.
+  if (method === "GET" && data?.job_id && !path.includes("offset=") &&
+      /^\/api\/(backtests\/batches|data\/battery)\/[^/]+$/.test(path.split("?")[0]) &&
+      ["concluido", "cancelado", "interrompido", "parcial", "erro"].includes(data.state))
+    window.dispatchEvent(new Event("backtest-finished"));
   return data;
 }
 

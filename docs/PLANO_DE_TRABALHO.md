@@ -23,6 +23,7 @@
 | P2 | Ultra no Tester DEMO | Sessão de pesquisa, proteção de risco, conciliação e tempos por evento. Exige passe físico com as revisões qualificadas. Sem ativação. |
 | P3 | Tempos, livro e retomada de lotes | Tempos por etapa, publicação conjunta, leitura verificada e progresso paginado. A capacidade depende da base e do host. |
 | P3 | Relógio da grade simulada | Verificação determinística da mudança de minuto. |
+| P3 | Revisão inicial e retomada explícita do lote Python | Retomada de planos do Plus, mantendo os resultados registrados e as interrupções fora das falhas. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026

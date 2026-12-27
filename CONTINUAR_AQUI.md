@@ -26,6 +26,8 @@
 
 **P3 · Relógio da grade simulada** O teste da grade simulada separa a mudança de preço da mudança de minuto.
 
+**P3 · Revisão inicial e retomada explícita do lote Python** As datas aparecem antes de marcar as séries. Em Backtests, consulte Revisar retomada do lote quando o último lote ficou interrompido ou falhou. Confira o limite e os identificadores antes de continuar.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

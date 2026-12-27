@@ -195,6 +195,13 @@ class _Watch:
             if self.recovery:
                 self.recovery.register(budget, self.rows)
 
+    def before_decision(self, key, *, reuse):
+        row = self.rows[key]
+        if reuse:
+            row.seal()
+        else:
+            row.check()
+
     def deferred(self, key):
         with self.lock:
             return self.rows[key].paused

@@ -727,6 +727,14 @@ def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional
     return None
 
 
+def batch_counts(results, total):
+    """Conjuntos disjuntos. Uma interrupção deixa um item pendente, sem falha técnica."""
+    failed = sum(r["run"] is None and r.get("status") != "interrupted" for r in results)
+    skipped = sum(r["run"] is not None and r["skipped"] for r in results)
+    tested = sum(r["run"] is not None and not r["skipped"] for r in results)
+    return dict(total=total, tested=tested, skipped=skipped, failed=failed), total-tested-skipped-failed
+
+
 def compact_run(record):
     """O orçamento persiste o recibo e as curvas originais. A lista só transporta o resumo."""
     if not record:
@@ -759,6 +767,7 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
     from .timings import Timings
     from mt5_extracao.analytics.datasets import BatchReader
     reader = BatchReader(db) if compact else None
+    from mt5_extracao.backtest_progress import Stopped
     times = Timings()
     try:
         options = dict(directives=directives, context=context) if directives is not None else {}
@@ -808,6 +817,8 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                                               **({"directive": directive} if directive else {}))
                         if done is not None:
                             reuse_basis = "execution_identity"
+                if watch and reuse_basis != "checkpoint":
+                    watch.before_decision(monitor_key(item), reuse=done is not None)
                 if done is not None:
                     budget.remember(entry["key"], done)
                     item.update(run=done, skipped=True, reuse_basis=reuse_basis)
@@ -836,6 +847,12 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
                 if progress:
                     progress(item)
                 break
+            except Stopped as exc:
+                item.update(error=str(exc), status="interrupted")
+                if control is not None:
+                    control.result("interrupted", str(exc))
+                else:
+                    budget.defer(entry["key"], str(exc))
             except (OSError, RuntimeError, ValueError) as exc:
                 item["error"] = str(exc)
                 failed = True
@@ -853,8 +870,14 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
         budget.cancel()
     except budget_mod.Interrupted as exc:
         budget.cancel(str(exc))
+    except BaseException:
+        # Uma exceção entre dois itens não deixa linha em execução. A fila ainda precisa ficar retomável.
+        failed = True
+        raise
     finally:
         timing = times.finish()
+        if any(item.get("status") == "interrupted" for item in results) and not budget.reason:
+            budget.cancel("O monitor interrompeu uma ou mais execuções.")
         if hasattr(budget, "measurements"):
             budget.measurements["timing"] = timing
         budget.finish(failed=failed)
