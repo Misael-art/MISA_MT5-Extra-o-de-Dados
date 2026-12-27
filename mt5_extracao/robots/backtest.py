@@ -45,6 +45,14 @@ def downsample(points: List[list], max_points: int = MAX_CURVE_POINTS) -> List[l
     return kept
 
 
+def execution_runtime():
+    """As versões que produzem o cálculo. Não inclui caminhos da instalação."""
+    import platform
+    import numpy as np
+    import pandas as pd
+    return dict(python=platform.python_version(), pandas=pd.__version__, numpy=np.__version__)
+
+
 def _execution_code_digest():
     import hashlib
     import json
@@ -78,7 +86,8 @@ def _execution_code_digest():
                         function = function.__func__
                     if isinstance(function, types.FunctionType):
                         loaded[name + ":" + key + ":" + method] = hashlib.sha256(marshal.dumps(normalized(function.__code__), 0)).hexdigest()
-    return hashlib.sha256(json.dumps(dict(sources=sources, loaded=loaded), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(dict(sources=sources, loaded=loaded, runtime=execution_runtime()),
+                                     sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def _python_execution_identity(snapshot, strategy, settings, *, source="backtest", trade_from=None,
@@ -86,10 +95,7 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
     """Identidade do motor existente; não cria protocolo estatístico nem outro cache."""
     import hashlib
     import json
-    import platform
     from dataclasses import asdict
-    import numpy as np
-    import pandas as pd
     from mt5_extracao.strategies import BACKTEST_REGISTRY
     unknown = {"version": 1, "cache_eligible": False, "status": "unqualified"}
     if (type(strategy) is not BACKTEST_REGISTRY.get(getattr(strategy, "key", None)) or
@@ -113,7 +119,7 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
                                     min_bars=strategy.min_bars, required_columns=strategy.required_columns),
                       settings=asdict(settings), trade_from=str(trade_from) if trade_from is not None else None,
                       real_spread_requested=bool(real_spread), source=source,
-                      runtime=dict(python=platform.python_version(), pandas=pd.__version__, numpy=np.__version__))
+                      runtime=execution_runtime())
         inputs.update(binding)
         if composition is not None:
             inputs["composition"] = composition.to_dict()
@@ -121,7 +127,7 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
     except (OSError, TypeError, ValueError):
         return dict(unknown, reason="execution_identity_unavailable")
     return dict(version=1, cache_eligible=True, status="frozen_reference", data_manifest_id=snapshot.manifest_id,
-                code_sha256=code, digest=hashlib.sha256(raw.encode()).hexdigest(), **binding)
+                code_sha256=code, digest=hashlib.sha256(raw.encode()).hexdigest(), runtime=inputs["runtime"], **binding)
 
 
 def directive_options(directive):

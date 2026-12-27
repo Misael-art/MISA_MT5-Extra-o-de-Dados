@@ -15,6 +15,15 @@ class LocalBatchHistory:
         self._queues = peer._queues if peer else []
         self._queues.append(self._jobs)
 
+    @staticmethod
+    def _check_runtime(context):
+        """Confere o ambiente antes de admitir uma retomada manual ou automática."""
+        from mt5_extracao.robots.backtest import execution_runtime
+        if context.get("runtime") != execution_runtime():
+            raise StudyError("ambiente_incompativel",
+                             "O ambiente de cálculo do lote mudou ou não tem registro de versões. "
+                             "Confira Python, pandas e NumPy. Use o ambiente original ou revise um novo lote.", 409)
+
     def _busy(self):
         # Conferir sob o mesmo bloqueio que insere o novo trabalho.
         return any(job["state"] in ("na_fila", "executando") for jobs in self._queues for job in jobs.values())

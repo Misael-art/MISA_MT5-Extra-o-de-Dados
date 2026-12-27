@@ -206,7 +206,7 @@ def plan(config, db, matrix, request, start, end):
                 counts=dict(counts), requested=len(rows), eligible=counts["eligible"],
                 excluded=len(rows)-counts["eligible"], exploratory=sum(r["eligible"] and r["exploratory"] for r in rows),
                 planned_bars=sum(r["window"]["rows"] for r in rows if r["eligible"]),
-                sources=len(windows), code=code, clock=db.time_context())
+                sources=len(windows), code=code, runtime=backtest.execution_runtime(), clock=db.time_context())
     for field in ("study_risk_pct", "study_costs", "study_clock"):
         if field in request:
             result[field] = request[field]
@@ -235,7 +235,7 @@ def context(review):
     return dict(**({"forward": review["forward"]} if review.get("forward") else {}),
                 **{k:review[k] for k in ("study_risk_pct", "study_costs", "study_clock") if k in review},
                 workflow="plus-batch-v2", review_id=review["review_id"], begin=review["begin"],
-                finish=review["finish"], code=review["code"], counts=review["counts"],
+                finish=review["finish"], code=review["code"], runtime=review["runtime"], counts=review["counts"],
                 method_exclusions=review["method_exclusions"],
                 exclusions=[{k: row[k] for k in ("robot", "symbol", "target", "variant", "reason", "reasons")}
                             for row in review["details"] if not row["eligible"]])

@@ -40,6 +40,7 @@
 | P3 | Paginação e integridade na consulta do livro | Consulta delimitada por banco e bloqueio de troca de versão durante a paginação. |
 | P3 | Estado e documentação de validação | [Critérios e evidências](ESTADO_MT5_PLUS_BACKTESTS.md). Homologação do terminal e da carteira ainda em aberto. |
 | P0 | [Igualdade no tick de liquidação](INTEGRIDADE_BACKTESTS_PLUS.md#igualdade-de-preços-e-níveis-em-contratos-observados) | Comparação de stop e alvo no backtest e na reavaliação. A verificação em Linux cobriu 387 testes de regressão, 7 no navegador e 7 no PostgreSQL isolado, todos aprovados. O diagnóstico de desenvolvimento teve 16 itens em ordem, dois avisos e nenhuma falha. O confronto com o terminal continua pendente. |
+| P0 | [Ambiente numérico de uma revisão](INTEGRIDADE_BACKTESTS_PLUS.md#ambiente-numérico-de-uma-revisão) | O ambiente do Python e das bibliotecas numéricas passou a integrar a revisão e a retomada. O aplicativo bloqueia a continuação de uma fila com versões diferentes ou sem registro de ambiente. Refaça a revisão com as versões em uso. Na verificação local, passaram 297 testes de regressão, 7 de navegador e 5 de PostgreSQL isolado. O diagnóstico offline teve 16 itens em ordem, dois avisos e nenhuma falha. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026

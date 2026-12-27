@@ -183,6 +183,7 @@ class Batteries(LocalBatchHistory):
             if not history or history["plan"].get("context", {}).get("workflow") != "plus-base-v2":
                 raise StudyError("revisao_ausente", "Plano da bateria indisponível para retomada.", 409)
             context = history["plan"]["context"]
+            self._check_runtime(context)
             if expected_revision is not None:
                 from mt5_extracao.robots.batch_retry import revision
                 if revision(history) != expected_revision or context["request"] != body:
