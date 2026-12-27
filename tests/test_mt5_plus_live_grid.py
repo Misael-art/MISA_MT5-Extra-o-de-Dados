@@ -23,9 +23,18 @@ class Quote:
         return self.owner, tick, .01, bars
 
 
+@pytest.fixture
+def quote_clock(monkeypatch):
+    # A barra de teste não deve mudar enquanto o processo aguarda CPU ou disco.
+    clock = SimpleNamespace(seconds=1_700_000_000)
+    monkeypatch.setattr(time, "time", lambda: clock.seconds)
+    monkeypatch.setattr(time, "time_ns", lambda: clock.seconds * 10**9)
+    return clock
+
+
 @pytest.mark.parametrize("mode", ["fixo", "dinamico", "direcional", "vetor", "reancorado", "reposicao"])
 @pytest.mark.parametrize("side", ["compra", "venda"])
-def test_live_paper_grid_with_spread_and_restart(tmp_path, mode, side):
+def test_live_paper_grid_with_spread_and_restart(tmp_path, mode, side, quote_clock):
     ctx = _replay_context(tmp_path)
     feed = ctx.gateway = Quote()
     base = dict(source="terminal", symbol="QA", timeframe="M1")
@@ -71,6 +80,27 @@ def test_live_paper_grid_with_spread_and_restart(tmp_path, mode, side):
     assert closed["reserved_plan"] == 0
     assert all(d["price"] == feed.price + (0 if sign > 0 else 2) for d in closed["deals"] if d["entry"])
     assert not sim.run(ctx.config_path)["events"]
+
+
+@pytest.mark.parametrize("op", ["preview", "confirm"])
+def test_quote_with_same_price_but_new_bar_needs_resync(tmp_path, quote_clock, op):
+    ctx = _replay_context(tmp_path)
+    ctx.gateway = Quote()
+    base = dict(source="terminal", symbol="QA", timeframe="M1")
+    quote_clock.seconds += 59 - quote_clock.seconds % 60
+    first = market_session(ctx, dict(base, op="sync"))
+    base["book"] = first["book"]
+    order = place(tmp_path/"test.ini", price=10002, stop=9994, target=10016, expected_seq=first["seq"])
+    grid = dict(mode="gradiente_fixo", levels=1, distance=2)
+    market_session(ctx, dict(base, op="preview", command=order, grid=grid))
+    quote_clock.seconds += 1
+    with pytest.raises(sim.SimulationError, match="Cotação alterada"):
+        market_session(ctx, dict(base, op=op, command=order, grid=grid))
+    second = market_session(ctx, dict(base, op="sync"))
+    assert second["quote"]["bar"]["time"] == first["quote"]["bar"]["time"] + 60
+    assert second["seq"] > first["seq"] and not second["deals"] and not second["intents"]
+    order["expected_seq"] = second["seq"]
+    market_session(ctx, dict(base, op="preview", command=order, grid=grid))
 
 
 def test_clock_validates_server_bar_and_utc_age_independently(tmp_path):
