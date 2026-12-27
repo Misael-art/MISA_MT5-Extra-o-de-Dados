@@ -276,19 +276,54 @@ function quoteQuality(proof, quality) {
         "O relatório de blocos abrange a série. O intervalo da janela, sozinho, não certifica o calendário da fonte.")));
 }
 
-export function batchReview(data, confirm, back, prepare = null) {
+// A revisão separa o primeiro impedimento das restrições adicionais de cada linha.
+const causeNames = {
+  target: "tempo incompatível", unreadable: "erro de leitura", missing: "sem barras",
+  sample: "amostra curta", session: "sem abertura na sessão", resolution: "resolução insuficiente",
+  alignment: "blocos sem alinhamento", chronology: "ordem das barras", derivation: "montagem sem prova",
+  volume: "volume insuficiente", quality: "qualidade da série", common: "sem janela comum",
+  contract_required: "especificação ou lote incompatível", contract: "contrato ausente",
+  invalid_contract: "contrato ou custo inválido", evidence: "evidência incompleta"
+};
+
+function exclusionGuide(data, filter, contracts) {
+  if (!data.excluded) return null;
+  const items = Object.entries(data.counts).filter(([key,n]) => key !== "eligible" && n > 0)
+    .sort(([a,x],[b,y]) => y-x || a.localeCompare(b));
+  const label = ([key, n]) => fmt.int(n) + " · " + (causeNames[key] || key);
+  for (const item of items) filter.append(h("option", {value:"cause:" + item[0]}, label(item)));
+  const hasContracts = contracts && items.some(([key]) => ["contract","contract_required","invalid_contract"].includes(key));
+  return h("div", {class:"batch-exclusions"},
+    h("p", {}, h("strong", {}, "Fora da fila por motivo principal"), " — ", items.map(label).join(" / ")),
+    h("div", {class:"toolbar wrap"},
+      h("span",{class:"hint"}, "Filtre por motivo para conferir as linhas. O filtro não altera a fila."),
+      hasContracts && h("button", {type:"button", onclick:()=>{
+        contracts.open = true;
+        contracts.querySelector("summary").focus({preventScroll:true});
+        contracts.scrollIntoView({block:"center"});
+      }}, "Conferir contratos dos ativos")));
+}
+
+export function batchReview(data, confirm, back, prepare = null, contracts = null) {
   const { details, matrix, quality } = data;
   const body = h("div", { class: "batch-grid" }), note = h("span", { role: "status" });
   const filter = h("select", { "aria-label": "Filtrar revisão", onchange: () => { page = 0; draw(); } },
     h("option", { value: "all" }, "Todas as combinações"),
     h("option", { value: "run" }, "Entram na fila"),
     h("option", { value: "out" }, "Fora da fila"));
+  const guide = exclusionGuide(data, filter, contracts);
   const prev = h("button", { onclick: () => { --page; draw(); } }, "Anteriores");
   const next = h("button", { onclick: () => { ++page; draw(); } }, "Próximas");
   const size = 50;
   let page = 0;
   function draw() {
-    const rows = details.filter(r => filter.value === "all" || r.eligible === (filter.value === "run"));
+    const choice = filter.value;
+    const rows = details.filter(r => {
+      if (choice === "all") return true;
+      if (choice === "run") return r.eligible;
+      if (choice === "out") return !r.eligible;
+      return !r.eligible && choice === "cause:" + r.reason;
+    });
     const start = page * size;
     note.textContent = rows.length ? (start + 1) + " a " + Math.min(start + size, rows.length) + " de " + rows.length : "Sem combinações";
     prev.disabled = !page;
@@ -310,6 +345,7 @@ export function batchReview(data, confirm, back, prepare = null) {
     h("p", { role: "status" }, h("strong", {}, data.eligible + " de " + data.requested + " na fila"),
       " · " + data.excluded + " fora da fila · uso exploratório em " + data.exploratory + " · " +
       fmt.int(data.planned_bars) + " barras previstas · " + (data.request.resume ? "reuso se idêntico" : "recalcular")),
+    guide,
     data.clock && h("p",{class:data.study_clock ? "notice" : "hint"}, clockText(data.clock) +
       (data.study_clock ? " · declarado só neste ensaio · " + data.study_clock.source : "")),
     data.study_costs && h("p", { class:"notice" }, "Premissas do lote · " + data.study_costs.account_currency +
