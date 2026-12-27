@@ -21,6 +21,11 @@ def parse(body, *, native=False):
                 or set(body)!=(keys|{"acknowledge"} if native else keys)):
             raise StudyError("parametro_invalido", "Confirme a tentativa exata e o contexto exclusivo do Tester DEMO.")
         return dict(body)
+    if body.get("action") == "ultra_catalogue":
+        if (set(body) != {"action","run_id","signature","roster"} or not _token(body["run_id"],32) or
+                not _token(body["signature"]) or not _token(body["roster"])):
+            raise StudyError("parametro_invalido", "Confira a assinatura da grade e das revisões disponíveis.")
+        return dict(body)
     if body.get("action") in ("ultra_verify","ultra_prepare"):
         if set(body) != {"action","plan"} or not _token(body["plan"]):
             raise StudyError("parametro_invalido", "Escolha o plano congelado.")
@@ -55,7 +60,7 @@ def options(db, key):
 
 def document(db, ident, download):
     try:
-        body = portfolio.read(db, ident)
+        body = portfolio.read(db, ident, include_catalogue=True)
         return body if download else portfolio.summary(body)
     except ValueError as exc:
         raise StudyError("carteira_incompativel", str(exc), 409) from exc
@@ -76,7 +81,8 @@ def execute(ctx, request, *, guard, progress):
                              "Não foi possível concluir a sessão. Confira o histórico e os arquivos do perfil privado.",
                              409) from exc
     if request["action"] == "ultra_verify":
-        plan = portfolio.reproduce(ctx.db, robots, request["plan"], guard=guard, progress=progress)
+        plan = portfolio.reproduce(ctx.db, robots, request["plan"], guard=guard, progress=progress,
+                                   include_catalogue=True)
     else:
         plan = portfolio.compose(ctx.db, robots, request, guard=guard, progress=progress)
         guard.check()

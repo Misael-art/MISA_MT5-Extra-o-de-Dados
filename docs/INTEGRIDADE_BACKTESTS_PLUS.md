@@ -400,3 +400,14 @@ Para conferir, use `tests/test_plus_batch_retry.py`, `tests/test_plus_batch_retr
 cancelamento, interrupção individual, reuso, troca de dados da base, falha técnica e alteração
 da prova. Há cenários específicos para uma falha inesperada do monitor entre duas gravações e para uma pesquisa cronológica retomada sem nova reserva ou acesso à janela final. A verificação de integridade do resumo que orienta a fila não substitui a
 reprodução dos sinais, das curvas e da trajetória exigida para avaliação do preset.
+
+## P3 · Catálogo de condições por ativo e tempo
+
+As revisões de um grupo têm dois usos no livro, em **Compor Ultra**.
+
+- **Reunir todas as condições prontas** confere a seleção, a revisão Manual, o ensaio original, os dois passes, a reserva e as assinaturas. O catálogo é um arquivo de pesquisa para o mesmo ativo, tempo, protocolo, histórico e modelo financeiro. A lista informa quantas hipóteses da reserva têm revisão compatível e explica as ausências. Mudar o conjunto durante a conferência invalida o pedido. O resultado salva todas as condições prontas na ordem do grupo. O arquivo registra a referência a cada pacote e cada prova. Guarde também os originais.
+- A composição para o **Tester** continua usando as caixas de seleção e o teto da carteira. Cada participante exige um orçamento de risco separado. O Expert admite até 32 por plano. Não se divide uma carteira maior em testes independentes para inferir o resultado conjunto. Apenas a composição com orçamentos e o teste do Expert passam pela conferência de margem, custos e prazos de decisão.
+
+O limite de 4.096 condições no catálogo acompanha a grade da pesquisa por grupo, com no mínimo duas revisões. A capacidade efetiva depende de dados, orçamento e aprovações. O índice confere a ordem dos participantes acionando todas as definições de sinal em cada um dos sete eventos. Cada definição é compartilhada pelas condições correspondentes. Os testes sintéticos de despacho cobrem até 10.000 condições e também verificam os casos esparsos, simultâneos, duplicados e corrompidos. Esse ensaio mede roteamento com sinais já disponíveis. A velocidade de cálculo dos indicadores, a disputa por margem e os prazos do Expert dependem do teste nativo específico.
+
+Repetir com `tests/test_plus_catalogue.py`, `tests/test_plus_portfolio.py` e `tests/test_plus_portfolio_browser.py`. O catálogo não pode ser usado como pedido de execução.

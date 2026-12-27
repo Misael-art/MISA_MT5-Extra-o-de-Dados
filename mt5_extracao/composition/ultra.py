@@ -41,10 +41,30 @@ class DecisionIndex:
             scope = bundle["symbol"], bundle["timeframe"]
             if scope in self._sources or tuple(bundle["events"]) != EVENTS:
                 raise ValueError("Escopo do índice repetido ou sem estágios completos.")
-            self._sources[scope] = tuple(g["id"] for g in bundle["groups"])
+            lookup = {}
+            owners, conditions, slots = set(), set(), set()
+            if (bundle.get("schema") != "mt5x-ultra-decision-index/1" or
+                    bundle.get("priority") != "reviewed_order" or
+                    bundle.get("input_clock") != "closed_bar_next_open" or
+                    type(bundle.get("conditions")) is not int or not bundle["groups"]):
+                raise ValueError("Índice sem condições ou com regra de relógio incompatível.")
             for group in bundle["groups"]:
-                for event in EVENTS:
-                    self._buckets[scope, event][group["id"]] = tuple(a["priority"] for a in group["actions"])
+                if not group["actions"] or group["id"] in lookup:
+                    raise ValueError("Definição de sinal duplicada ou sem participantes.")
+                for a in group["actions"]:
+                    n = a["priority"]
+                    if (type(n) is not int or not 0 <= n < bundle["conditions"] or n in slots or
+                            a["condition"] in conditions or a["magic"] in owners):
+                        raise ValueError("Condição, proprietário ou prioridade inválida ou repetida.")
+                    slots.add(n)
+                    owners.add(a["magic"])
+                    conditions.add(a["condition"])
+                lookup[group["id"]] = tuple(a["priority"] for a in group["actions"])
+            if len(slots) != bundle["conditions"]:
+                raise ValueError("Índice sem todas as condições da composição.")
+            self._sources[scope] = tuple(lookup)
+            for event in EVENTS:
+                self._buckets[scope, event] = lookup
 
     def signals(self, symbol, timeframe):
         return self._sources.get((symbol, timeframe), ())

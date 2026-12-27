@@ -28,6 +28,8 @@
 
 **P3 · Revisão inicial e retomada explícita do lote Python** As datas aparecem antes de marcar as séries. Em Backtests, consulte Revisar retomada do lote quando o último lote ficou interrompido ou falhou. Confira o limite e os identificadores antes de continuar.
 
+**P3 · Catálogo completo de condições** Em Compor Ultra, confira as revisões disponíveis e reúna o catálogo completo do grupo. Para o Tester, a seleção de risco é separada e limitada a 32 participantes.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

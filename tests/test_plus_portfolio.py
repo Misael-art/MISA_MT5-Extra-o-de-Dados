@@ -220,6 +220,22 @@ def test_two_artificial_attestations_real_named_manual_decode_projection_and_rep
     callbacks = dict(guard=guard,progress=lambda line:None)
     assert all(r["ready"] for r in portfolio.options(db,picks[0]["run"])["items"])
     doc = portfolio.compose(db,robots,params,**callbacks)
+    roster = portfolio.options(db,params["run_id"])
+    catalog = dict(action="ultra_catalogue", run_id=params["run_id"], signature=signature, roster=roster["roster"])
+    assert run_assessments.parse(catalog) == catalog
+    with pytest.raises(StudyError):
+        run_assessments.parse(dict(catalog, cap_pct=1))
+    with pytest.raises(ValueError,match="disponíveis mudaram"):
+        portfolio.compose(db,robots,dict(catalog,roster="0"*64),**callbacks)
+    book = portfolio.compose(db,robots,catalog,**callbacks)
+    assert book["index"] == doc["index"] and book["executable"] is False and "study" not in book
+    saved = portfolio.save(db, book)
+    with pytest.raises(ValueError,match="orçamento de risco"):
+        portfolio.read(db, saved)
+    with pytest.raises(ValueError,match="orçamento de risco"):
+        portfolio.reproduce(db, robots, saved, **callbacks)
+    assert portfolio.reproduce(db, robots, saved, include_catalogue=True, **callbacks) == book
+    assert portfolio.summary(book)["conditions"] == 2
     assert doc["study"]["full"]["net_cents"] == 2082 and doc["study"]["full"]["peak_margin_cents"] == 2100
     assert [row["contribution_cents"] for row in doc["study"]["marginal"]] == [991,1091]
     ident = portfolio.save(db,doc)

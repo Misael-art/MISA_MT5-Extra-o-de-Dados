@@ -68,3 +68,37 @@ def test_book_access_signatures_and_download_in_demo_only(chrome_plus, monkeypat
     assert not page.js("document.querySelector('.run-book').innerText.includes('foram reproduzidas')")
     page.js("""[...document.querySelectorAll('.run-book h4')].find(e=>e.innerText.startsWith('Ultra')).scrollIntoView()""")
     page.capture("carteira-contrafactual")
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_group_archive_paging_and_explicit_risk_boundary(chrome_plus, monkeypatch):
+    page, ctx, pid = _study(chrome_plus,monkeypatch)
+    routes = [_route(i) for i in range(70)]
+    scope = dict(symbol="TEST", timeframe="H1", protocol=pid)
+    items = [dict(robot="python:x",label=f"Instância {i}",run=r["origin"],ready=True,manual=f"Estudo {i}",
+                  revision=1,candidate=r["candidate"],comparison=r["comparison"],package=r["package"])
+             for i,r in enumerate(routes)]
+    roster = digest(portfolio._roster(items))
+    sig = digest("group")
+    monkeypatch.setattr(portfolio,"options",lambda db,key:dict(items=items,signature=sig,max_owners=32,
+                        roster=roster,activation_authorized=False))
+    def compose(db, robots, request, *, guard, progress, collected=None):
+        assert request["action"]=="ultra_catalogue" and request["roster"]==roster
+        return portfolio._archive(scope,routes,request)
+    monkeypatch.setattr(portfolio,"compose",compose)
+    page.click("Atualizar revisões")
+    page.text("Catálogo completo · 70 revisões")
+    selector = '[aria-label="Incluir python:x Instância 0"]'
+    page.js(f"document.querySelector('{selector}').click()")
+    page.click("Próximas da carteira")
+    page.text("Estudo 69")
+    assert not page.js(f"!!document.querySelector('{selector}')")
+    page.click("Anteriores da carteira")
+    assert page.js(f"document.querySelector('{selector}').checked")
+    page.click("Reunir todas as condições prontas")
+    _await(page, "Baixar catálogo de condições")
+    assert page.js("document.querySelector('.run-book').innerText.includes('70 condições em 70 definições')")
+    assert not page.js("document.querySelector('.run-book').innerText.includes('Teste conjunto do Ultra')")
+    page.click("Reconferir catálogo")
+    _await(page, "índice do catálogo reconferidos.")
+    assert not page.errors

@@ -24,6 +24,7 @@
 | P3 | Tempos, livro e retomada de lotes | Tempos por etapa, publicação conjunta, leitura verificada e progresso paginado. A capacidade depende da base e do host. |
 | P3 | Relógio da grade simulada | Verificação determinística da mudança de minuto. |
 | P3 | Revisão inicial e retomada explícita do lote Python | Retomada de planos do Plus, mantendo os resultados registrados e as interrupções fora das falhas. |
+| P3 | Catálogo completo de condições | Índice de pesquisa com até 4.096 condições. Carteira nativa com no máximo 32 orçamentos. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026
