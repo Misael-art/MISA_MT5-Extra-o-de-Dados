@@ -570,3 +570,14 @@ Em **Backtests** ou **Dados**, abra a revisão do lote e confira **Fora da fila 
 - Para séries ausentes, confira a fonte de cada método e o período. Em Backtests, a montagem local só aparece quando é possível formar uma nova série para exploração. Quando não houver origem suficiente, confira o histórico em Dados.
 
 A prova em `tests/test_plus_exclusions_browser.py` cruza as duas telas com três ativos, verifica a causa exclusiva de uma série com duas restrições e confirma o pedido com a linha elegível oculta pelo filtro.
+## P3 · Fonte e histórico da matriz
+
+Abra **Laboratório › Validar e comparar › Matriz de resultados** e escolha o robô. A cobertura usa a série exigida pelo método. Para o Super ATR, M1 fornece os preços e os alvos aceitos são M3, M5, M10, M15, M30 e H1. Se existir M1, a matriz também apresenta esses destinos. A coluna de M1 indica a incompatibilidade como alvo. A ação **sem base** leva à preparação da coleta da fonte. **Sem teste** indica barras disponíveis na origem e ausência de ensaio. A revisão ainda precisa conferir o intervalo, a qualidade das barras, os custos e o contrato.
+
+A célula preenchida representa a gravação mais recente do robô, ativo e tempo. Confira origem, período, identificação e ficha do método. O painel calcula a relação de resultados positivos com as mesmas execuções exibidas nas células. Uma revisão exploratória continua impedida de entrar nessa relação. O histórico não transfere aprovação de outra janela.
+
+- Clique em **Ver livro** para conferir a última gravação local.
+- Abra **Histórico desta combinação até o ensaio selecionado** para consultar as demais variantes e períodos em páginas de 25. A página permanece vinculada ao ensaio selecionado mesmo se um novo resultado chegar depois. **Atualizar** na matriz traz as gravações mais novas. Os registros de outras estratégias, ativos, tempos e execuções do Tester não entram na consulta de livros Python.
+- Na aba Backtests, **Livros de backtests locais e validações** conserva a visão geral. O HTML baixado da matriz é uma fotografia com a identificação da célula. A consulta dos livros requer acesso ao serviço local.
+
+Para conferir o fluxo use `tests/test_plus_matrix_history.py`, `tests/test_plus_matrix_history_pg.py` e `tests/test_plus_matrix_history_browser.py`. A prova inclui inserção entre páginas, dois métodos do mesmo robô, fonte ausente e ativos com tempos diferentes.

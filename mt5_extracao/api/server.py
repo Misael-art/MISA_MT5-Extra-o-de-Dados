@@ -2155,9 +2155,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return result
 
     @app.get("/api/backtests/book")
-    def backtest_books(offset: int = Query(0, ge=0, le=10000000)):
+    def backtest_books(offset: int = Query(0, ge=0, le=10000000),
+                       series_of: Optional[str] = Query(None, min_length=1, max_length=128)):
         from . import run_book
-        return _with_db(run_book.history, offset)
+        return _with_db(run_book.history, offset, series_of)
 
     @app.get("/api/backtests/book/{run_id}")
     def backtest_book(run_id: str, offset: int = Query(0, ge=0, le=10000000)):

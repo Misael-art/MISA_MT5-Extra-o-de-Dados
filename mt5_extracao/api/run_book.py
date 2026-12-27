@@ -75,17 +75,31 @@ def book(db, run_id, offset=0):
                     page_size=PAGE, total_trades=len(rows), total_vetoes=len(vetoes),
                     more=offset+PAGE < max(len(rows), len(vetoes))))
 
-def history(db, offset=0):
+def history(db, offset=0, series_of=None):
     """Histórico paginado por ensaio. A matriz corrente pode ocultar variantes anteriores."""
     import json
     from sqlalchemy import inspect, text
     size, items = 25, []
-    if inspect(db.engine).has_table("_robot_runs"):
+    exists = inspect(db.engine).has_table("_robot_runs")
+    missing = StudyError("ensaio_ausente", "Ensaio de referência ausente. Atualize a matriz.", 404)
+    if series_of is not None and not exists:
+        raise missing
+    if exists:
         with db.engine.connect() as conn:
+            where = " WHERE source='backtest' AND robot_key LIKE 'python:%' "
+            params = dict(n=size+1, o=offset)
+            if series_of is not None:
+                # Uma nova execução não desloca as páginas abertas da matriz anterior.
+                anchor = conn.execute(text("SELECT robot_key,symbol,timeframe,created_at FROM _robot_runs" +
+                                           where + "AND run_id=:id"), dict(id=series_of)).mappings().first()
+                if not anchor:
+                    raise missing
+                where += ("AND robot_key=:robot_key AND symbol=:symbol AND timeframe=:timeframe "
+                          "AND (created_at<:created_at OR (created_at=:created_at AND run_id<=:id)) ")
+                params.update(anchor, id=series_of)
             rows = conn.execute(text("SELECT run_id,robot_key,source,symbol,timeframe,data_start,data_end,created_at,"
-                                "metrics_json FROM _robot_runs WHERE source='backtest' AND robot_key LIKE 'python:%' "
-                                "ORDER BY created_at DESC,run_id DESC LIMIT :n OFFSET :o"),
-                                dict(n=size+1, o=offset)).mappings()
+                                     "metrics_json FROM _robot_runs" + where +
+                                     "ORDER BY created_at DESC,run_id DESC LIMIT :n OFFSET :o"), params).mappings()
             for row in rows:
                 item = dict(row)
                 metrics = json.loads(item.pop("metrics_json"))

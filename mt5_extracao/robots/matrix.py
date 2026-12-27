@@ -25,6 +25,7 @@ APPROVED, REJECTED, PROMISING, FEW_TRADES, NEGATIVE = "aprovado", "reprovado", "
 UNRELIABLE = "não confiável"
 EXPLORATORY = "exploratório"
 UNTESTED, NO_DATA = "sem teste", "sem base"
+INCOMPATIBLE = "incompatível"
 STATUS_LABELS = {
     APPROVED: "Passou na bateria de segurança (robô MQL5) ou na validação (estratégia Python) neste ativo e timeframe",
     REJECTED: "Foi avaliado neste ativo e timeframe e reprovou",
@@ -34,8 +35,9 @@ STATUS_LABELS = {
     UNRELIABLE: "Backtest Python de um ativo sem especificação de contrato: lote e valores são aproximados. Rode "
                 "'mt5x specs --symbols <ativo>' e teste de novo",
     EXPLORATORY: "Histórico ou contrato com limitações. Este resultado não habilita promoção.",
-    UNTESTED: "Há barras na base, mas este robô ainda não foi testado aqui",
-    NO_DATA: "Não há barras deste ativo neste timeframe na base",
+    UNTESTED: "Há barras na fonte exigida e nenhum teste gravado. Confira a elegibilidade na revisão.",
+    NO_DATA: "Não há barras deste ativo na fonte exigida pelo teste.",
+    INCOMPATIBLE: "O robô não aceita este período como alvo. Escolha um período compatível.",
 }
 PYTHON_ORIGIN = "backtester Python (otimista em custo)"
 
@@ -131,6 +133,8 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
         cells.append({
             "robot": run["robot_key"], "symbol": run["symbol"], "timeframe": run["timeframe"],
             "run_id": run["run_id"], "verdict_id": (verdict or {}).get("id"),
+            "source": run["source"], "variant": m.get("method_variant"),
+            "source_timeframe": m.get("source_timeframe") or (run["timeframe"] if m.get("method") else None),
             "method": m.get("method"), "limitations": (m.get("financial_evidence") or {}).get("limitations"),
             "status": EXPLORATORY if robot.kind == catalog.PYTHON and m.get("exploratory") else
                       _status(net, trades, verdict["approved"] if verdict else None,
@@ -146,12 +150,22 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
 
     symbols = sorted(set(inventory) | {c["symbol"] for c in cells})
     used = {tf for per in inventory.values() for tf in per} | {c["timeframe"] for c in cells}
+    roster = []
+    for robot in robots:
+        source = getattr(robot, "backtest_source_timeframe", None) if robot.kind == catalog.PYTHON else None
+        meta = dict(key=robot.key, name=robot.name, kind=robot.kind, kind_label=robot.kind_label, stage=robot.stage_label,
+                    tested=sum(1 for c in cells if c["robot"] == robot.key),
+                    positive_run_ids=[c["run_id"] for c in positives({"cells": cells}, robot.key)])
+        # Só o contrato de fonte separada restringe alvos. Os demais TFs do catálogo são referências.
+        if source:
+            meta.update(source_timeframe=source, targets=list(robot.timeframes))
+            if any(source in series for series in inventory.values()):
+                used.update(robot.timeframes)
+        roster.append(meta)
     return {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
             "timeframes": sorted(used, key=lambda name: order.get(name, 10 ** 9)), "symbols": symbols,
             "inventory": inventory, "min_trades": MIN_TRADES, "statuses": STATUS_LABELS,
-            "robots": [{"key": r.key, "name": r.name, "kind": r.kind, "kind_label": r.kind_label, "stage": r.stage_label,
-                        "tested": sum(1 for c in cells if c["robot"] == r.key)} for r in robots],
-            "cells": cells}
+            "robots": roster, "cells": cells}
 
 
 def cell_status(matrix: dict, robot_key: str, symbol: str, timeframe: str) -> str:
@@ -159,7 +173,11 @@ def cell_status(matrix: dict, robot_key: str, symbol: str, timeframe: str) -> st
     for cell in matrix["cells"]:
         if (cell["robot"], cell["symbol"], cell["timeframe"]) == (robot_key, symbol, timeframe):
             return cell["status"]
-    return UNTESTED if timeframe in matrix["inventory"].get(symbol, {}) else NO_DATA
+    robot = next((r for r in matrix.get("robots", ()) if r["key"] == robot_key), {})
+    if robot.get("source_timeframe") and timeframe not in robot["targets"]:
+        return INCOMPATIBLE
+    source = robot.get("source_timeframe") or timeframe
+    return UNTESTED if source in matrix["inventory"].get(symbol, {}) else NO_DATA
 
 
 def positives(matrix: dict, robot_key: str) -> List[dict]:

@@ -101,16 +101,20 @@ export function openBook(id) {
   load(0);
 }
 
-export function bookHistory() {
+export function bookHistory(anchor = null) {
   const content = h("div");
   const section = h("details", { class: "card section" },
-    h("summary", {}, "Livros de backtests locais e validações"), content);
+    h("summary", {}, anchor ? "Histórico desta combinação até o ensaio selecionado" : "Livros de backtests locais e validações"),
+    anchor && h("p", { class:"hint" }, "Mesmo robô, ativo e tempo. Confira o período, a ficha e as premissas de cada ensaio."),
+    content);
   let revision = 0;
   async function page(offset = 0) {
     const ticket = ++revision;
     clear(content, "Carregando os ensaios…");
     try {
-      const data = await api("/api/backtests/book?offset=" + offset);
+      const query = new URLSearchParams({offset});
+      if (anchor) query.set("series_of", anchor);
+      const data = await api("/api/backtests/book?" + query);
       if (revision !== ticket || !section.open) return;
       clear(content, h("div", { class: "toolbar" },
         h("button", { disabled: !offset, onclick: () => page(offset - data.size) }, "Mais recentes"),
