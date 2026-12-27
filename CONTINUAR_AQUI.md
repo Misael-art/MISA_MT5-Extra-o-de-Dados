@@ -30,6 +30,8 @@
 
 **P3 · Catálogo completo de condições** Em Compor Ultra, confira as revisões disponíveis e reúna o catálogo completo do grupo. Para o Tester, a seleção de risco é separada e limitada a 32 participantes.
 
+**P3 · Gatilhos com orçamento compartilhado** Em Compor Ultra, abra o catálogo e projete o grupo de entradas compatíveis. O resultado, o conflito e o risco são medidos por responsável.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

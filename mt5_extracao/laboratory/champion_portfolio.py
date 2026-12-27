@@ -202,33 +202,45 @@ def _study(plan, trades, check):
     marginal = []
     for i, route in enumerate(plan["routes"]):
         reduced = run(i)
-        marginal.append(dict(priority=i, run=route["origin"], without=reduced,
+        origin = (dict(set_hash=digest(route["pool"]), members=len(route["pool"]["members"]))
+                  if "pool" in route else dict(run=route["origin"]))
+        marginal.append(dict(priority=i, **origin, without=reduced,
                              contribution_cents=full["net_cents"]-reduced["net_cents"]))
     return dict(full=full, marginal=marginal, source_trades=len(trades), source_digest=digest(trades),
                 projection="observed_fills_at_fixed_volume", independent_test=False, approved=False)
 
 
 def compose(db, robots, request, *, guard, progress, collected=None):
-    state, survivors = _cohort(db, request["run_id"])
     catalogue = request.get("action") == "ultra_catalogue"
-    if catalogue:
+    grouped = request.get("action") == "ultra_grouped"
+    source = request
+    if grouped:
+        from .ultra_group_study import Selection
+        saved = read(db, request["catalogue"], include_catalogue=True)
+        _require(saved["schema"] == CATALOGUE, "Escolha um catálogo com condições qualificadas.")
+        source = saved["request"]
+        selection = Selection(saved, MAGIC_BASE)
+    state, survivors = _cohort(db, source["run_id"])
+    if catalogue or grouped:
         from ..robots.operational import MAX_VARIANTS
-        _require(collected is None, "Um catálogo não é uma carteira executável.")
-        choices = options(db, request["run_id"])
+        _require(not catalogue or collected is None, "Um catálogo não é uma carteira executável.")
+        choices = options(db, source["run_id"])
         picks = _roster(choices["items"])
-        _require(digest(picks) == request["roster"], "As revisões disponíveis mudaram. Atualize a seleção.")
+        _require(digest(picks) == source["roster"], "As revisões disponíveis mudaram. Atualize a seleção.")
         limit = MAX_VARIANTS
     else:
         picks = request["participants"]
         limit = ultra.MAX_OWNERS
     selected = [row["run"] for row in picks]
     chosen = set(selected)
-    _require(state["group"]["signature"] == request["signature"] and
+    _require(state["group"]["signature"] == source["signature"] and
              selected == [row["run"] for row in survivors if row["run"] in chosen] and
              2 <= len(picks) <= limit and len(chosen) == len(picks),
              "Grupo alterado, duplicado ou fora da precedência da grade.")
     # Uma reprodução, o estudo completo e um estudo sem cada participante.
-    required = len(picks) if catalogue else 2*len(picks)+1
+    required = len(picks)
+    if not catalogue:
+        required += (len(selection.routes) if grouped else len(picks)) + 1
     _require(not guard.limits.max_jobs or guard.limits.max_jobs >= required,
              "Aumente o orçamento para conferir todas as origens e contribuições.")
     routes, trades, scope, snap = [], [], None, None
@@ -242,22 +254,30 @@ def compose(db, robots, request, *, guard, progress, collected=None):
         _require(scope == basis and scope["protocol"] == state["id"]
                  and scope["terms"] == tester_history.terms(snap.spec),
                  "As rotas precisam da mesma série, tempos, contrato, moeda, janela e custos.")
-        if not catalogue:
+        if grouped:
+            _require(route == saved["routes"][i], "Uma revisão do catálogo mudou.")
+            selection.add(i, book_rows(i, proof, snap.spec, scope["settings"]))
+        elif not catalogue:
             trades.extend(book_rows(i, proof, snap.spec, scope["settings"]))
         routes.append(route)
         del proof
-    if catalogue:
+    if catalogue or grouped:
         guard.check()
-        _require(options(db, request["run_id"]).get("roster") == request["roster"],
+        _require(options(db, source["run_id"]).get("roster") == source["roster"],
                  "A seleção mudou durante a conferência.")
-        return _archive(scope, routes, request)
-    plan = freeze(scope, routes, trades, request, check=guard.check)
+        rebuilt = _archive(scope, routes, source)
+        if catalogue:
+            return rebuilt
+        _require(rebuilt == saved, "O catálogo diverge das revisões de origem.")
+        routes, trades = selection.routes, list(selection.rows.values())
+    plan = freeze(scope, routes, trades, request, check=guard.check,
+                  shared=selection.summary() if grouped else None)
     if collected is not None:
         collected.extend(trades)
     return plan
 
 
-def freeze(scope, routes, trades, request, *, check):
+def freeze(scope, routes, trades, request, *, check, shared=None):
     cap = request["cap_pct"]
     _require(type(cap) in (int, float) and 0 < cap <= 1 and all(0 < float(r["risk_pct"]) <= min(cap, .5) for r in routes),
              "O teto de carteira deve cobrir cada risco individual e respeitar o limite de 1% do estudo.")
@@ -270,6 +290,8 @@ def freeze(scope, routes, trades, request, *, check):
                   study_contract="position_reserves_v1", basis=scope, request=request,
                   variant="plus", deadlines_us=dict(bar=100000,tick=10000),
                   economic_approval=False, activation_authorized=False)
+    if shared is not None:
+        policy["shared"] = shared
     policy["identity"] = digest(policy)
     policy["study"] = _study(policy, trades, check)
     policy["plan_sha256"] = digest(policy)
@@ -335,12 +357,16 @@ def summary(plan):
                     conditions=plan["index"]["conditions"], groups=len(plan["index"]["groups"]), counts=dict(counts),
                     digest=digest(plan["index"]), events=len(ultra.EVENTS), max_owners=ultra.MAX_OWNERS,
                     executable=False, economic_approval=False, activation_authorized=False)
-    return dict(id=plan["plan_sha256"], study=plan["study"], currency=plan["basis"]["currency"],
+    from ..composition.ultra_groups import count
+    shared = {"shared": plan["shared"]} if "shared" in plan else {}
+    return dict(id=plan["plan_sha256"], study=plan["study"], currency=plan["basis"]["currency"], **shared,
                 symbol=plan["symbol"], timeframe=plan["timeframe"], cap_pct=plan["cap_pct"],
                 start_msc=plan["start_msc"], end_msc=plan["end_msc"],
-                conditions=plan["index"]["conditions"], groups=len(plan["index"]["groups"]),
-                routes=[{k:item[k] for k in ("priority", "strategy", "risk_pct", "origin", "package", "revision",
-                                             "comparison", "candidate", "magic")} for item in plan["routes"]],
+                conditions=sum(map(count, plan["routes"])), groups=len(plan["index"]["groups"]),
+                routes=[dict({k:item[k] for k in ("priority", "strategy", "risk_pct", "origin", "package", "revision",
+                                                   "comparison", "candidate", "magic")},
+                             **({"members": count(item), "set_hash": digest(item["pool"])} if "pool" in item else {}))
+                        for item in plan["routes"]],
                 economic_approval=False, activation_authorized=False)
 
 

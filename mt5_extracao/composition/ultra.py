@@ -19,6 +19,10 @@ def index(routes, symbol, timeframe):
         owners.add(route["magic"])
         entry = digest(dict(strategy=route["strategy"], parameters=route["parameters"],
                             orientation=route["orientation"], source=route["source"], units=route["units"]))
+        if "pool" in route:
+            from .ultra_groups import validate
+            validate(route)
+            entry = digest([entry, route["pool"]])
         condition = digest([entry, route["operations"]])
         if condition in conditions:
             raise ValueError("Duas revisões repetem a mesma condição e a mesma gestão operacional.")
@@ -88,4 +92,6 @@ class DecisionIndex:
 def slot_name(route):
     """Uma estratégia pode ter várias revisões válidas no mesmo tempo."""
     name = route["strategy"] + ":" + route["timeframe"]
+    if "pool" in route:
+        return name + ":grupo-" + digest(route["pool"])[:24]
     return name + ":" + route["origin"] if "origin" in route else name

@@ -34,6 +34,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Catálogo completo de condições** O catálogo preserva a ordem dos participantes, o conjunto de evidências e o despacho total por evento. Ver [Catálogo do Ultra](INTEGRIDADE_BACKTESTS_PLUS.md#p3--catálogo-de-condições-por-ativo-e-tempo).
 
+**P3 · Gatilhos com orçamento compartilhado** A composição recompõe todas as origens antes da geração e exige a conferência de todas as decisões do grupo. Ver [Agrupar gatilhos](INTEGRIDADE_BACKTESTS_PLUS.md#p3--agrupar-gatilhos-de-entrada).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

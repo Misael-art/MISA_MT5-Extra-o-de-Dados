@@ -15,7 +15,7 @@ _WIDTHS = {"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK":
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
            "PRESET":5,"INPUTS":3,"RAW":14,"RATE":8,"PACKAGE":3,"PERFORMANCE":11,"BUDGET":12,
-           "MARGIN":5,"POLICY":6,"IGNORED":5}
+           "MARGIN":5,"POLICY":6,"IGNORED":5,"POOL":7}
 
 
 def _records(journal, decisions, management_order, poll):

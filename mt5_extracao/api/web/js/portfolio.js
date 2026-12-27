@@ -9,6 +9,23 @@ const refusal = {
   week_left: "Saldo da semana", peak_left: "Limite até o drawdown", daily: "Perda diária", weekly: "Perda semanal", drawdown: "Queda máxima", day_left: "Orçamento restante do dia",
 };
 
+function grouped(view, show) {
+  const cap = h("input", { type:"number", min:"0.01", max:"1", step:"0.01", value:"1",
+    "aria-label":"Teto da carteira de condições agrupadas em porcentagem" });
+  return h("details", {class:"section"},
+    h("summary", {}, "Projetar o catálogo com risco compartilhado"),
+    h("p", {}, "BB/RSI e Squeeze podem reunir várias entradas quando o motor, a saída, o risco e os demais parâmetros coincidem. " +
+      "Os outros participantes mantêm orçamentos próprios. São necessários de 2 a "+view.max_owners+" responsáveis ao todo."),
+    h("p", {class:"hint"}, "O primeiro de cada grupo na grade define a prioridade do grupo. A primeira condição ativa tem precedência. " +
+      "Uma proposta por grupo e barra, sem trocar de método depois de uma recusa. A composição usa todas as condições deste catálogo."),
+    h("div", {class:"toolbar"},
+      h("label", {class:"chip"}, "Teto da carteira agrupada (%)",cap),
+      assessmentButton("Agrupar e medir a carteira", () => {
+        if (!cap.checkValidity() || !Number.isFinite(cap.valueAsNumber)) throw new Error("Revise o teto de risco.");
+        return {action:"ultra_grouped",catalogue:view.id,cap_pct:cap.valueAsNumber};
+      }, show)));
+}
+
 function projection(view, show) {
   if (view.variant === "catalogue") return h("section", { class:"section" },
     h("h4", {}, "Catálogo Ultra · "+view.symbol+" "+view.timeframe+" · "+view.id.slice(0,12)),
@@ -22,7 +39,8 @@ function projection(view, show) {
     h("div",{class:"toolbar"},
       h("a",{class:"btn",href:BASE+"plans/"+view.id+"?download=true",download:""},"Baixar catálogo de condições"),
       assessmentButton("Reconferir catálogo",{action:"ultra_verify",plan:view.id},show)),
-    view.verified && h("p",{class:"notice"},"Origens, revisões e índice do catálogo reconferidos."));
+    view.verified && h("p",{class:"notice"},"Origens, revisões e índice do catálogo reconferidos."),
+    (view.counts.bb_rsi > 1 || view.counts.squeeze > 1) ? grouped(view, show) : null);
   const { full, marginal } = view.study;
   const money = n => fmt.num(n / 100) + " " + view.currency;
   const decline = Object.entries(full.blocked).map(([name, n]) => (refusal[name] || name) + " · " + n).join(" / ");
@@ -31,6 +49,10 @@ function projection(view, show) {
     h("p", { class: "hint" }, view.conditions + " condições · " + view.groups + " cálculos de sinal · teto " +
       fmt.num(+view.cap_pct) + "% · " + full.n + " entradas admitidas de " + view.study.source_trades +
       " · " + full.overlap + " durante outra posição · pico de " + full.peak + " posições"),
+    view.shared ? h("p", {class:"notice"}, view.shared.owners+" responsáveis pelo risco · "+
+      (view.shared.all_entries-view.shared.unique)+" entradas individuais sobrepostas na mesma barra e grupo. " +
+      "A contribuição é medida por responsável. Só o Tester conjunto observa a sequência efetiva. ",
+      h("a",{href:BASE+"plans/"+view.shared.catalogue+"?download=true",download:""},"Baixar catálogo original")) : null,
     h("p", {}, "Líquido projetado " + money(full.net_cents) + " · Margem bruta estimada no pico " +
       money(full.peak_margin_cents)),
     h("p", { class: "hint" }, "Recusas · " + (decline || "Nenhuma")),
@@ -38,7 +60,8 @@ function projection(view, show) {
       { label: "Prioridade", value: r => r.priority + 1 },
       { label: "Estratégia", value: r => r.strategy },
       { label: "Identificador MT5", value: r => r.magic },
-      { label: "Pacote", value: r => r.package.slice(0, 12) + " · v" + r.revision },
+      { label: "Pacote", value: r => r.members ? r.members+" condições · "+r.set_hash.slice(0,12) :
+          r.package.slice(0, 12) + " · v" + r.revision },
       { label: "Risco", value: r => fmt.num(+r.risk_pct) + "%" },
       { label: "Admitidas", value: r => full.accepted_by_owner[r.priority] || 0 },
       { label: "Sem a rota", value: r => money(marginal[r.priority].without.net_cents) },

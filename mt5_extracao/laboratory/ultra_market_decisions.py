@@ -17,6 +17,7 @@ def reference(db,plan,*,check):
         raise ValueError("As barras diferem da revisão individual do Tester.")
     bars = source.bars
     keys,rules = {},{}
+    groups = {}
     for group in plan["index"]["groups"]:
         flags = None
         for action in group["actions"]:
@@ -32,6 +33,12 @@ def reference(db,plan,*,check):
                             r.trailing_atr or 0, r.max_bars or 0, int(r.eod_exit))
             if flags is None:
                 signals = adapter.signals(bars)
+                route = plan["routes"][action["priority"]]
+                if "pool" in route:
+                    from .ultra_group_decisions import pooled
+                    pool = route["pool"]
+                    values = pooled(pool, route["parameters"], bars, signals, check=check)
+                    groups[magic] = (values, [row[1] for row in pool["members"]])
                 bits = np.zeros(len(bars),dtype=np.uint8)
                 values = {}
                 for pos,label in enumerate(("entry_long","entry_short","exit_long","exit_short")):
@@ -45,12 +52,19 @@ def reference(db,plan,*,check):
             keys[magic] = flags
     columns = ("open","high","low","close","tick_volume","real_volume","spread")
     return Decisions([tester_history.epoch(t) for t in bars.time],bars[list(columns)].to_numpy(),keys,
-                     rules,source.spec.tick, [str(route["magic"]) for route in plan["routes"]])
+                     rules,source.spec.tick, [str(route["magic"]) for route in plan["routes"]], groups=groups)
 
 
 class Decisions:
     """Mantém uma barra em trânsito. Falhas só contam com a primeira divergência para diagnóstico."""
-    def __init__(self,times,rates,keys,rules,tick,order):
+    def __init__(self,times,rates,keys,rules,tick,order, *, groups=None):
+        self.groups = groups or {}
+        self.selection = None
+        self.group_checks = Counter()
+        self.conflicts = Counter()
+        self.ranked = Counter()
+        self.candidate = {}
+        self.attempted = Counter()
         self.times,self.rates,self.keys,self.rules,self.tick = times,rates,keys,rules,tick
         self.order = order
         self.index = {value:i for i,value in enumerate(times)}
@@ -94,6 +108,28 @@ class Decisions:
                for k,(a,b) in enumerate(zip(actual,expected))):
             self._fault("rate_data",at=stamp,expected=[float(x) for x in expected],observed=list(row[1:]))
 
+    def _group(self, magic, stamp, index):
+        observed, self.selection = self.selection, None
+        self.candidate.pop(magic, None)
+        if magic not in self.groups:
+            if observed:
+                self._fault("unexpected_pool", owner=magic, closed=stamp)
+            return
+        table, names = self.groups[magic]
+        if not observed or observed[:2] != (magic, stamp):
+            self._fault("missing_pool", owner=magic, closed=stamp)
+            return
+        expected = (0,0,0,0,-1) if index is None else tuple(map(int, table[index]))
+        if observed[2:] != expected:
+            self._fault("pool", owner=magic, closed=stamp, expected=list(expected), actual=list(observed[2:]))
+            return
+        self.group_checks[magic] += 1
+        a,b,c,d,winner = expected
+        if winner >= 0:
+            self.conflicts[magic] += a+b+c+d-1
+            self.ranked[names[winner]] += 1
+            self.candidate[magic] = names[winner]
+
     def _decision(self, row):
         magic,msc,bar,closed,*values=row
         stamp,start,at = int(msc),int(bar),int(closed)
@@ -115,6 +151,7 @@ class Decisions:
             return
         self.last_event=stamp
         index = self.index.get(at)
+        self._group(magic, at, index)
         bits,levels=self.keys[magic]
         previous=self.last.get(magic)
         self.last[magic]=start
@@ -144,6 +181,10 @@ class Decisions:
     def consume(self,kind,row):
         if kind=="RATE":
             self._rate(row)
+        elif kind=="POOL":
+            if self.raw is not None or self.selection is not None:
+                self._fault("duplicate_pool")
+            self.selection = (row[0], *map(int,row[1:]))
         elif kind=="RAW":
             if self.raw is not None:
                 self._fault("duplicate_raw")
@@ -160,6 +201,12 @@ class Decisions:
                 key=row[0],row[1],int(row[2])
                 if key not in self.pending:
                     self._fault("unplanned_entry",key=key)
+                if row[0] in self.groups:
+                    current = self.candidate.get(row[0])
+                    if current is None:
+                        self._fault("group_ownership", owner=row[0], msc=row[1])
+                    else:
+                        self.attempted[current] += 1
                 self.pending.discard(key)
             elif kind=="RULES":
                 expected=self.rules.get(row[0])
@@ -171,9 +218,13 @@ class Decisions:
 
     def finish(self):
         self._flush()
+        if self.selection is not None or any(self.group_checks[k] != self.decisions[k] for k in self.groups):
+            self._fault("group_coverage")
         if self.raw or self.coverage!=len(self.times)-1 or set(self.last)!=set(self.keys) or any(
                 t!=self.times[-1] for t in self.last.values()):
             self._fault("coverage")
         return dict(first=self.first,failures=dict(self.reasons),bars=sum(self.decisions.values()),
                     rates=self.rate_count,matched_times=self.coverage,proposals=self.proposals,
-                    explicitly_ignored=dict(self.ignored),complete=not self.reasons)
+                    explicitly_ignored=dict(self.ignored), complete=not self.reasons,
+                    **(dict(pool_bars=dict(self.group_checks), lower_priority=dict(self.conflicts),
+                             selected=dict(self.ranked), entry_decisions=dict(self.attempted)) if self.groups else {}))
