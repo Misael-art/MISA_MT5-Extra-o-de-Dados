@@ -73,6 +73,30 @@ def verify_selection(env, monkeypatch):
         with db.engine.connect() as conn:
             assert len(journal.accesses(conn, [p["context"]["roles"][forward.ROLE[phase]]])) == 1
     assert not set(ids[key]).intersection(ids[other])
+    from mt5_extracao.experiments.forward_group import Qualifications
+    from sqlalchemy import event
+    reads = []
+    def track(conn, cursor, sql, parameters, context, many):
+        if "FROM _strategy_verdicts WHERE id" in sql:
+            reads.append(sql)
+    event.listen(db.engine, "before_cursor_execute", track)
+    evidence = Qualifications(db, pid, current["group"]["signature"], lambda:None)
+    try:
+        for _ in range(3):
+            for k in (key,other):
+                frozen, = store.load_run_summaries(db,run_id=k)
+                assert evidence.holdout(db,frozen)==ids[k][-1]
+        assert len(reads)==3
+        with pytest.raises(ValueError):
+            evidence.holdout(db,dict(frozen,params={"wrong":1}))
+        evidence.finish()
+        assert len(reads)==6
+        with pytest.raises(ValueError):
+            evidence.holdout(db,frozen)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", track)
+    evidence = Qualifications(db, pid, current["group"]["signature"], lambda:None)
+    assert evidence.holdout(db,record)==ids[other][-1]
     with db.engine.begin() as conn:
         row = conn.execute(text("SELECT payload_json FROM _strategy_verdicts WHERE id=:id"), dict(id=ids[key][1])).scalar_one()
         doc = json.loads(row)
@@ -81,6 +105,8 @@ def verify_selection(env, monkeypatch):
                      dict(m=json.dumps(doc), id=ids[key][1]))
     with pytest.raises(ValueError):
         forward.qualified(db, record)
+    with pytest.raises(ValueError):
+        evidence.finish()
 
 
 def test_discarded_members_cannot_reenter_or_reopen_reservation(env, monkeypatch):

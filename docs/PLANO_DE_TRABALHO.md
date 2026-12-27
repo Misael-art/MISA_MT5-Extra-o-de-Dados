@@ -26,6 +26,7 @@
 | P3 | Revisão inicial e retomada explícita do lote Python | Retomada de planos do Plus, mantendo os resultados registrados e as interrupções fora das falhas. |
 | P3 | Catálogo completo de condições | Índice de pesquisa com até 4.096 condições. Carteira nativa com no máximo 32 orçamentos. |
 | P3 | Gatilhos com orçamento compartilhado | Agrupar alterações da entrada quando risco, saída e demais termos coincidem. Aprovação técnica continua a exigir passe em conjunto. |
+| P3 | Conferência dos pareceres em grupo | Consultas de até 64 revisões por vez. Conferência integral no início e no encerramento. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026

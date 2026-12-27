@@ -36,6 +36,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Gatilhos com orçamento compartilhado** A composição recompõe todas as origens antes da geração e exige a conferência de todas as decisões do grupo. Ver [Agrupar gatilhos](INTEGRIDADE_BACKTESTS_PLUS.md#p3--agrupar-gatilhos-de-entrada).
 
+**P3 · Conferência dos pareceres em grupo** A leitura é paginada e a correspondência de cada parecer vale somente para a composição corrente. Ver [Conferência de pareceres](INTEGRIDADE_BACKTESTS_PLUS.md#p3--conferência-de-pareceres-por-composição).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

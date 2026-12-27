@@ -208,7 +208,7 @@ def _window(db, p, step):
     return snap, window
 
 
-def _score(db, p, trial, base, step, guard, start, original=None, origin=None, issued=None):
+def _score(db, p, trial, base, step, guard, start, original=None, origin=None, issued=None, *, references=None):
     d, role = p["definition"], ROLE[step]
     pid = p["protocol_id"]
     policy = session_statistics.Protocol(**d["criteria"]["policy"])
@@ -225,9 +225,24 @@ def _score(db, p, trial, base, step, guard, start, original=None, origin=None, i
         original = trial.run(start_index=0, snapshot=snap, check=guard.check)
         origin = original if base is trial else base.run(start_index=0, snapshot=snap, check=guard.check)
     from mt5_extracao.robots.backtest import receipt
+    verification = receipt(original)
+    reference_receipt = verification if base is trial else receipt(origin)
     pair = run_validation.pair(trial, policy, baseline=original, start_index=0, snapshot=snap, check=guard.check)
-    reference = (pair if base is trial else run_validation.pair(
-        base, policy, baseline=origin, start_index=0, snapshot=snap, check=guard.check))
+    # O controle é sempre recalculado. Sua estatística adversa e as réplicas só são compartilhadas
+    # após verificar o recibo integral, no mesmo protocolo e na mesma etapa.
+    key = pid, step, snap.manifest_id, base.subject
+    cached = references.get(key) if references is not None else None
+    if cached is not None and cached[0] != reference_receipt:
+        raise ValueError("O controle produziu recibos diferentes dentro da mesma etapa.")
+    if trial is base:
+        reference = pair
+    elif cached is not None:
+        reference = cached[1]
+    else:
+        reference = run_validation.pair(
+            base, policy, baseline=origin, start_index=0, snapshot=snap, check=guard.check)
+    if references is not None and cached is None:
+        references[key] = reference_receipt, reference
     if not original.floating_equity.index.equals(origin.floating_equity.index):
         raise ValueError("Referência e candidato não têm as mesmas observações de mercado.")
     effect = None
@@ -237,7 +252,7 @@ def _score(db, p, trial, base, step, guard, start, original=None, origin=None, i
         if len(a) and len(a) == len(b):
             effect = session_statistics.bootstrap(a-b, policy, check=guard.check)
     return dict(version=1, protocol=pid, step=step, role=role, selection=start, passed=pair["passed"],
-                   manifest=snap.manifest_id, verification=receipt(original), reference_receipt=receipt(origin),
+                   manifest=snap.manifest_id, verification=verification, reference_receipt=reference_receipt,
                    statistics=pair, reference=reference, difference=effect, activation_authorized=False,
                    approved=False, selection_rule="frozen_absolute_criteria_v1")
 

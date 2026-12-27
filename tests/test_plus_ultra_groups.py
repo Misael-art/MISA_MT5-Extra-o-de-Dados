@@ -183,7 +183,7 @@ def fake_group(db, monkeypatch, pid):
     monkeypatch.setattr(portfolio,"options",lambda db,run:dict(items=members,roster=signature))
     monkeypatch.setattr(portfolio.datasets,"load",lambda db,m:SimpleNamespace(spec=1))
     monkeypatch.setattr(portfolio.tester_history,"terms",lambda spec:scope["terms"])
-    monkeypatch.setattr(portfolio,"_route",lambda db,robots,item,i,check:(routes[i],scope,{}))
+    monkeypatch.setattr(portfolio,"_route",lambda db,robots,item,i,check,*,qualifications:(routes[i],scope,{}))
     monkeypatch.setattr(portfolio,"book_rows",lambda i,*args:[_trade(i,t=i+1,end=8,money=-11 if not i else 200)])
     doc = portfolio._archive(scope,routes,request)
     return portfolio.save(db, doc), routes
