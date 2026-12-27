@@ -126,7 +126,8 @@ def _grid(key: str) -> List[dict]:
 class _SignalCache:
     """Sinais calculados uma vez por combinação de parâmetros (eles não olham o futuro)."""
 
-    def __init__(self, df, key, base_params):
+    def __init__(self, df, key, base_params, observation_timeframe):
+        self.clock = observation_timeframe
         self.df, self.key, self.base = df, key, dict(base_params or {})
         self._cache = {}
 
@@ -143,12 +144,12 @@ def _run_slice(cache, params, spec, config, start, end, warmup):
     strategy, signals = cache.get(params)
     first = max(0, start - warmup)
     return run_backtest(cache.df.iloc[first:end], strategy, spec, config, start_index=start - first,
-                        signals=signals.iloc[first:end])
+                        signals=signals.iloc[first:end], decision_timeframe=cache.clock)
 
 
 def walk_forward(df: pd.DataFrame, key: str, spec: Optional[SymbolSpec] = None,
                  config: Optional[BacktestConfig] = None, criteria: Optional[Criteria] = None,
-                 base_params: Optional[dict] = None) -> dict:
+                 base_params: Optional[dict] = None, *, observation_timeframe=None) -> dict:
     criteria = criteria or Criteria()
     config = config or BacktestConfig()
     df = df.reset_index(drop=True)
@@ -159,7 +160,7 @@ def walk_forward(df: pd.DataFrame, key: str, spec: Optional[SymbolSpec] = None,
     if size < 50:
         raise ValueError(f"Poucos dados para o walk-forward: {n} barras (mínimo {parts * 50}). "
                          "Extraia um período maior ou use um timeframe menor.")
-    cache = _SignalCache(df, key, base_params)
+    cache = _SignalCache(df, key, base_params, observation_timeframe)
     windows, oos_trades = [], []
     for w in range(criteria.n_windows):
         is_start, is_end = w * size, (w + criteria.is_parts) * size
@@ -190,27 +191,50 @@ def walk_forward(df: pd.DataFrame, key: str, spec: Optional[SymbolSpec] = None,
 
 def robustness(df: pd.DataFrame, key: str, spec: Optional[SymbolSpec] = None,
                config: Optional[BacktestConfig] = None, params: Optional[dict] = None,
-               min_pf: float = 1.0) -> dict:
+               min_pf: float = 1.0, *, observation_timeframe=None) -> dict:
     base = {**get_strategy(key).default_params, **(params or {})}
-    variants = []
-    for name, value in base.items():
-        if not isinstance(value, (int, float)) or isinstance(value, bool) or value == 0:
-            continue
-        for factor in (0.8, 1.2):
-            if isinstance(value, int):
-                new = int(round(value * factor))
-                if new == value:
-                    new = value + (1 if factor > 1 else -1)
-                new = max(1, new)
-            else:
-                new = value * factor
-            r = run_backtest(df, get_strategy(key, **{**base, name: new}), spec, config)
-            variants.append({"param": name, "value": new, "factor": factor,
-                             "profit_factor": r.metrics["profit_factor"], "trades": r.metrics["trades"],
-                             "profit_factor_status": r.metrics["profit_factor_status"]})
+    variants, omitted = [], []
+    from mt5_extracao import timeframes
+
+    def evaluate(name, new, factor):
+        try:
+            alternative = get_strategy(key, **{**base, name: new})
+            r = run_backtest(df, alternative, spec, config, decision_timeframe=observation_timeframe)
+        except ValueError as exc:
+            omitted.append(dict(param=name, value=new, reason=str(exc)))
+            return
+        variants.append({"param": name, "value": new, "factor": factor,
+                         "profit_factor": r.metrics["profit_factor"], "trades": r.metrics["trades"],
+                         "profit_factor_status": r.metrics["profit_factor_status"]})
+
+    if key == "super_atr_cross":
+        for mode in ("immediate", "persistent", "exit_only"):
+            if mode != base.get("confirmation", "immediate"):
+                evaluate("confirmation", mode, None)
+    else:
+        for name, value in base.items():
+            if (not isinstance(value, (int, float)) or isinstance(value, bool) or value == 0
+                    or name in ("volume_source", "warmup_bars")):
+                continue
+            for factor in (0.8, 1.2):
+                if isinstance(value, int):
+                    step = 1
+                    if name == "range_minutes" and observation_timeframe:
+                        step = timeframes.parse(observation_timeframe).minutes
+                    new = int(round(value * factor / step)) * step
+                    if new == value:
+                        new = value + (step if factor > 1 else -step)
+                    new = max(step, new)
+                    if key == "madrid" and name == "trail_line":
+                        new = min(10, new)
+                    if new == value:
+                        continue
+                else:
+                    new = value * factor
+                evaluate(name, new, factor)
     ok = [v for v in variants if profit_factor.passes(v["profit_factor"], min_pf)]
-    return {"variants": variants, "share_ok": len(ok) / len(variants) if variants else 0.0,
-            "robust": bool(variants) and len(ok) == len(variants)}
+    return {"variants": variants, "omitted": omitted, "share_ok": len(ok) / len(variants) if variants else 0.0,
+            "robust": bool(variants) and not omitted and len(ok) == len(variants)}
 
 
 def monte_carlo(trades: List[Trade], runs: int = 1000, percentile: float = 95.0, seed: int = 42) -> dict:
@@ -239,14 +263,16 @@ def _num(x: float, digits: int = 2) -> str:
 
 def validate(df: pd.DataFrame, key: str, spec: Optional[SymbolSpec] = None,
              config: Optional[BacktestConfig] = None, criteria: Optional[Criteria] = None,
-             params: Optional[dict] = None) -> dict:
+             params: Optional[dict] = None, *, observation_timeframe=None) -> dict:
     """Veredito do Filtro C com cada critério explicado em português."""
     criteria = criteria or Criteria()
     config = config or BacktestConfig()
     df = df.reset_index(drop=True)
-    wf = walk_forward(df, key, spec, config, criteria, params)
-    full = run_backtest(df, get_strategy(key, **(params or {})), spec, config)
-    rob = robustness(df, key, spec, config, params, criteria.robustness_min_pf)
+    clock = {} if observation_timeframe is None else {"observation_timeframe": observation_timeframe}
+    decision = {} if observation_timeframe is None else {"decision_timeframe": observation_timeframe}
+    wf = walk_forward(df, key, spec, config, criteria, params, **clock)
+    full = run_backtest(df, get_strategy(key, **(params or {})), spec, config, **decision)
+    rob = robustness(df, key, spec, config, params, criteria.robustness_min_pf, **clock)
     mc = monte_carlo(wf["oos_trades"], criteria.mc_runs, criteria.mc_percentile, criteria.seed)
     oos = wf["oos_metrics"]
     pf_oos = oos["profit_factor"]
@@ -263,7 +289,8 @@ def validate(df: pd.DataFrame, key: str, spec: Optional[SymbolSpec] = None,
         {"name": "Janelas walk-forward positivas", "value": wf["positive_windows"],
          "threshold": criteria.min_positive_windows, "passed": wf["positive_windows"] > criteria.min_positive_windows,
          "text": f"{_pct(wf['positive_windows'])} das janelas com lucro (mínimo > {_pct(criteria.min_positive_windows)})"},
-        {"name": "Robustez (parâmetros ±20%)", "value": rob["share_ok"], "threshold": 1.0, "passed": rob["robust"],
+        {"name": "Robustez (confirmação)" if key == "super_atr_cross" else "Robustez (parâmetros ±20%)",
+         "value": rob["share_ok"], "threshold": 1.0, "passed": rob["robust"],
          "text": f"{_pct(rob['share_ok'])} das variações de parâmetro com PF > {_num(criteria.robustness_min_pf)}"},
         {"name": f"Drawdown Monte Carlo (p{criteria.mc_percentile:g})", "value": mc["dd_percentile"],
          "threshold": criteria.max_drawdown,
@@ -307,8 +334,11 @@ def _json_default(obj):
 
 def save_validation(db, symbol: str, timeframe: str, verdict: dict) -> None:
     from sqlalchemy import text
-    with db.engine.begin() as conn:
+    from mt5_extracao.experiments.store import transaction
+    from .verdicts import snapshot_index
+    with transaction(db) as conn:
         conn.execute(text(_CREATE))
+        snapshot_index(conn, symbol, timeframe, verdict["strategy"])
         conn.execute(text(
             "INSERT INTO _strategy_validation (symbol, timeframe, strategy, approved, status, profit_factor_oos, "
             "trades_oos, positive_windows, robust, mc_dd, params_json, result_json, data_start, data_end, created_at) "
@@ -328,6 +358,7 @@ def save_validation(db, symbol: str, timeframe: str, verdict: dict) -> None:
              "r": json.dumps(verdict, default=_json_default, ensure_ascii=False, allow_nan=False),
              "ds": verdict["data_start"], "de": verdict["data_end"],
              "c": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+        snapshot_index(conn, symbol, timeframe, verdict["strategy"])
 
 
 def load_validations(db, symbols: Optional[List[str]] = None, timeframe: Optional[str] = None,

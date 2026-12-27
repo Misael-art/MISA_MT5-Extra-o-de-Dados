@@ -712,6 +712,15 @@ def run_batch(db, config, robots, symbols, timeframes, start=None, end=None, pre
     failed = False
     try:
         options = dict(directives=directives, context=context) if directives is not None else {}
+        if (context or {}).get("forward"):
+            from mt5_extracao.experiments import forward_plan
+            if (resume and not batch_id) or not directives:
+                raise ValueError("A procura de um protocolo novo exige todas as alternativas.")
+            protocol = forward_plan.register(db, config, directives=directives, context=context, guard=budget)
+            context["provenance"] = dict(forward_protocol=protocol["protocol_id"])
+            manifest = protocol["definition"]["roles"]["train"]["data_manifest_id"]
+            options["manifest_ids"] = {budget_mod.job_key(d["robot"], d["symbol"], d["target"],
+                                      d.get("variant")): manifest for d in directives}
         plan = budget.prepare(jobs, start=start, end=end, preset=preset, resume_latest=resume and batch_id is None, **options)
         if watch:
             watch.prepared(budget)

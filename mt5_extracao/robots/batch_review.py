@@ -18,7 +18,12 @@ def normalize(body):
         raise ValueError("Escolha período, volume do VWAP e exigência financeira válidos.")
     if mode != "custom" and (body.get("date_from") or body.get("date_to")):
         raise ValueError("Datas editadas exigem o modo Personalizado.")
-    return dict(period_mode=mode, vwap=volume, strict=body.get("strict", False), **operational.normalize(body))
+    result = dict(period_mode=mode, vwap=volume, strict=body.get("strict", False), **operational.normalize(body))
+    if "forward" in body:
+        from mt5_extracao.experiments.forward_plan import dates
+        dates(body["forward"])
+        result["forward"] = dict(body["forward"])
+    return result
 
 
 def common_bounds(matrix):
@@ -113,12 +118,16 @@ def plan(config, db, matrix, request, start, end):
     code = backtest._execution_code_digest()
     signature = eligibility.digest([request, matrix, rows, skipped, trade_from, code, limits, eligibility.currency(config)])
     counts = Counter(r["reason"] or "eligible" for r in rows)
-    return dict(details=rows, method_exclusions=skipped, base_count=len(matrix), review_id=signature, cost_limits=limits, trade_from=trade_from,
+    result = dict(details=rows, method_exclusions=skipped, base_count=len(matrix), review_id=signature, cost_limits=limits, trade_from=trade_from,
                 begin=start.isoformat() if start else None, finish=end.isoformat() if end else None,
                 counts=dict(counts), requested=len(rows), eligible=counts["eligible"],
                 excluded=len(rows)-counts["eligible"], exploratory=sum(r["eligible"] and r["exploratory"] for r in rows),
                 planned_bars=sum(r["window"]["rows"] for r in rows if r["eligible"]),
                 sources=len(windows), code=code)
+    if "forward" in request:
+        from mt5_extracao.experiments import forward_plan
+        forward_plan.review(config, db, result, request, start, end)
+    return result
 
 
 def _reject_common(row):
@@ -137,7 +146,8 @@ def directives(review):
 
 
 def context(review):
-    return dict(workflow="plus-batch-v2", review_id=review["review_id"], begin=review["begin"],
+    return dict(**({"forward": review["forward"]} if review.get("forward") else {}),
+                workflow="plus-batch-v2", review_id=review["review_id"], begin=review["begin"],
                 finish=review["finish"], code=review["code"], counts=review["counts"],
                 method_exclusions=review["method_exclusions"],
                 exclusions=[{k: row[k] for k in ("robot", "symbol", "target", "variant", "reason", "reasons")}

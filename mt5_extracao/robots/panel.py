@@ -170,9 +170,9 @@ tr.sel td { background: var(--none-bg); }
   var M = JSON.parse(document.getElementById("data").textContent);
   var LIVE = __LIVE__ && location.protocol !== "file:";
   var KEY = (location.search.match(/[?&]k=([^&#]+)/) || [])[1] || "";
-  var ICON = {"aprovado": "✓", "promissor": "↗", "reprovado": "×", "negativo": "▼", "poucas operações": "…", "não confiável": "⚠", "sem teste": "○", "sem base": "–"};
-  var CLS = {"aprovado": "st-aprovado", "promissor": "st-promissor", "reprovado": "st-reprovado", "negativo": "st-negativo", "poucas operações": "st-poucas", "não confiável": "st-poucas"};
-  var ORDER = ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável", "sem teste", "sem base"];
+  var ICON = {"aprovado": "✓", "promissor": "↗", "reprovado": "×", "negativo": "▼", "poucas operações": "…", "não confiável": "⚠", "exploratório": "◇", "sem teste": "○", "sem base": "–"};
+  var CLS = {"aprovado": "st-aprovado", "promissor": "st-promissor", "reprovado": "st-reprovado", "negativo": "st-negativo", "poucas operações": "st-poucas", "não confiável": "st-poucas", "exploratório": "st-poucas"};
+  var ORDER = ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável", "exploratório", "sem teste", "sem base"];
   var state = {view: "asset", robot: "", metric: "return_pct", search: ""};
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, attrs, children) {
@@ -294,12 +294,12 @@ tr.sel td { background: var(--none-bg); }
     all.appendChild(el("h2", {text: "Todos os robôs e estratégias"}));
     all.appendChild(el("p", {"class": "hint", text: "Quantas combinações de ativo e timeframe cada um tem em cada situação. Clique em uma linha para escolher."}));
     var head = el("tr", {}, [el("th", {text: "Robô"}), el("th", {text: "Tipo"}), el("th", {"class": "num", text: "Testadas"})]);
-    ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável"].forEach(function (s) { head.appendChild(el("th", {"class": "num", text: ICON[s] + " " + s})); });
+    ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável", "exploratório"].forEach(function (s) { head.appendChild(el("th", {"class": "num", text: ICON[s] + " " + s})); });
     var body = el("tbody");
     M.robots.forEach(function (r) {
       var n = count(r.key), row = el("tr", {"class": "pick" + (r.key === state.robot ? " sel" : ""), tabindex: "0"},
         [el("td", {}, [el("b", {text: r.name})]), el("td", {text: r.kind_label}), el("td", {"class": "num", text: String(n.total)})]);
-      ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável"].forEach(function (s) { row.appendChild(el("td", {"class": "num", text: n[s] ? String(n[s]) : "·"})); });
+      ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável", "exploratório"].forEach(function (s) { row.appendChild(el("td", {"class": "num", text: n[s] ? String(n[s]) : "·"})); });
       function choose() { state.robot = r.key; $("robot").value = r.key; render(); if (LIVE) buttons(); }
       row.addEventListener("click", choose);
       row.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } });

@@ -24,6 +24,14 @@ def test_batch_dates_review_confirmation_and_reopen(chrome_plus):
     page.text("1 combinação")
     assert page.js("""document.querySelector('[aria-label="Data inicial do lote"]').value""") == "2025-01-06"
     assert page.js("""document.querySelector('[aria-label="Data final do lote"]').value""") == "2025-01-08"
+    page.click("Separar confirmação e reserva")
+    page.text("Dias de embargo")
+    assert page.js("""document.querySelector('[aria-label="Exigir evidência financeira completa"]').checked &&
+        document.querySelector('[aria-label="Exigir evidência financeira completa"]').disabled &&
+        !document.querySelector('[aria-label="Pular combinações já testadas"]').checked &&
+        document.querySelector('[aria-label="Período do lote"]').value === 'custom'""")
+    page.click("Separar confirmação e reserva")
+    assert page.js("""document.querySelector('[aria-label="Data final do lote"]').value""") == "2025-01-08"
     page.click("Exigir evidência financeira completa")
     page.click("Revisar lote")
     page.text("0 de 1 na fila")
@@ -45,6 +53,12 @@ def test_batch_dates_review_confirmation_and_reopen(chrome_plus):
     page.js("document.querySelector('.run-book .method-description summary').click()")
     wait_for("regra no livro", lambda: page.js("document.querySelector('.run-book').innerText.includes('EMA(20) cruza acima')"))
     page.capture("livro-operacoes")
+    page.click("Reprodução e robustez por ensaio")
+    page.click("Verificar reprodução e robustez")
+    page.text("Reprodução conferida.")
+    page.text("Bonferroni para 1")
+    page.text("Adverso")
+    page.capture("livro-diagnostico")
     page.click("Fechar livro")
     page.route("dados")
     page.text("Histórico de barras do MT5")

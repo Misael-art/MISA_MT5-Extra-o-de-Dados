@@ -102,7 +102,20 @@ def test_validate_and_status_point_to_the_next_action(env, capsys):
     validate = next(a for a in state["next_actions"] if a["id"] == "validar")
     assert validate["command"] == "mt5x validate --symbols AAA,BBB --tf D1 --strategies all"
 
-    payload = run(capsys, env + ["validate", "--symbols", "BBB", "--tf", "D1", "--strategies", "donchian"])
+    args = env + ["validate", "--symbols", "BBB", "--tf", "D1", "--strategies", "donchian"]
+    blocked = run(capsys, args)
+    denied = blocked["data"]["verdicts"][0]
+    assert blocked["exit_code"] == cli.EXIT_FAIL and denied["scope"] == "blocked"
+    assert not denied["approved"] and "contrato" in denied["checks"][0]["text"].lower()
+    assert not denied["checks"][0]["passed"] and denied["activation_authorized"] is False
+    assert run(capsys, env + ["status"])["data"]["validations"]["total"] == 0
+
+    db = DatabaseManager(db_path=str(Path(env[1]).parent / "db.sqlite"))
+    db.save_symbol_spec("BBB", dict(point=.01, digits=2, tick_size=.01, tick_value=1., volume_min=1.,
+                        volume_step=1., volume_max=100., contract_size=100., spread=1., currency_profit="BRL"),
+                        source="synthetic_test")
+    payload = run(capsys, args)
+    assert payload["ok"] and payload["data"]["verdicts"][0]["scope"] == "walk_forward_screen"
     verdict = payload["data"]["verdicts"][0]
     assert verdict["symbol"] == "BBB" and isinstance(verdict["approved"], bool) and verdict["checks"]
     assert run(capsys, env + ["status"])["data"]["validations"]["total"] == 1

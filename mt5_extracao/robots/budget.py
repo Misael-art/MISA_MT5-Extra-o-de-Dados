@@ -172,7 +172,8 @@ def retained_artifacts(db, batch_id=None, *, check=lambda: None):
 
 class Budget:
     def __init__(self, db=None, config=None, *, limits=None, sample=None, clock=time.monotonic, batch_id=None,
-                 validate_run=None):
+                 validate_run=None, check_cancel=None):
+        self._check_cancel = check_cancel
         self.db, self.config = db, config
         self._validate_run = validate_run
         self.limits = limits or Limits.from_config(config)
@@ -208,6 +209,8 @@ class Budget:
 
     def check(self, *, path=None, reserve_bytes=0):
         with self._lock:
+            if self._check_cancel:
+                self._check_cancel()
             if self._stop.is_set():
                 raise Interrupted(self.reason)
             if self._write_guard is not None:
@@ -553,6 +556,9 @@ class JobBudget:
                     data_manifest_id=entry.get("data_manifest_id"))
 
     def validate_run(self, run):
+        entry = next((e for e in self.parent._plan["jobs"] if e["key"] == self.key), None)
+        if entry and entry.get("directive", {}).get("variant"):
+            run["metrics"]["method_variant"] = entry["directive"]["variant"]
         if self.parent._validate_run is not None:
             self.parent._validate_run(self.key, run)
 

@@ -9,7 +9,7 @@ from typing import List
 
 import pandas as pd
 
-from . import AVOID, REGISTRY
+from . import AVOID, BACKTEST_REGISTRY
 from mt5_extracao import profit_factor
 
 CSS = """
@@ -73,25 +73,27 @@ def _matrix(rows: List[dict], validations: pd.DataFrame) -> str:
         return ("<p class='muted'>Nenhuma validação gravada para este timeframe. Rode "
                 "<code>mt5x validate --symbols ... --tf ...</code> (ou o menu Estratégias → Validar) "
                 "para preencher esta matriz.</p>")
-    symbols = [r["symbol"] for r in rows] or sorted(set(validations["symbol"]))
-    head = "".join(f"<th>{_e(REGISTRY[k].info.name)}</th>" for k in REGISTRY)
+    symbols = list(dict.fromkeys([r["symbol"] for r in rows] + sorted(set(validations["symbol"]))))
+    head = "".join(f"<th>{_e(BACKTEST_REGISTRY[k].info.name)}</th>" for k in BACKTEST_REGISTRY)
     out = [f"<table><tr><th>Ativo</th>{head}</tr>"]
     for symbol in symbols:
         cells = []
-        for key in REGISTRY:
+        for key in BACKTEST_REGISTRY:
             hit = validations[(validations["symbol"] == symbol) & (validations["strategy"] == key)]
             if hit.empty:
                 cells.append("<td class='none'>não validada</td>")
                 continue
             v = hit.iloc[0]
             cls, label = ("ok", "✅ aprovada") if bool(v["approved"]) else ("bad", "❌ reprovada")
+            if str(v["status"]).startswith("Exploratório"):
+                cls, label = "warn", "Exploratório · " + ("❌ reprovada" if "reprovada" in str(v["status"]) else "sem aprovação")
             pf, trades = v["profit_factor_oos"], int(v["trades_oos"])
             detail = (f"PF {profit_factor.text(pf)} · {trades} op. · DD p95 {_num(v['mc_dd'] * 100, 1)}%"
                       if trades else "sem operações fora da amostra")
             cells.append(f"<td title='{_e(v['status'])}'><span class='badge {cls}'>{label}</span><br>"
                          f"<small>{detail}</small></td>")
         out.append(f"<tr><td><b>{_e(symbol)}</b></td>{''.join(cells)}</tr>")
-    out.append("</table><p class='muted'>Passe o mouse sobre uma célula para ver os motivos. "
+    out.append("</table><p class='muted'>Triagem histórica, sem aprovação de um ensaio do livro. Super ATR usa a série M1. Passe o mouse sobre uma célula para ver os motivos. "
                "PF = profit factor fora da amostra; op. = operações fora da amostra; "
                "DD p95 = drawdown máximo no percentil 95 do Monte Carlo.</p>")
     return "".join(out)
@@ -100,7 +102,7 @@ def _matrix(rows: List[dict], validations: pd.DataFrame) -> str:
 def _strategies_table() -> str:
     out = ["<table><tr><th>Estratégia</th><th>Regime</th><th>Acerto típico</th><th>Risco:retorno</th>"
            "<th>Complexidade</th><th>Timeframes</th><th>Mercados</th></tr>"]
-    for cls in REGISTRY.values():
+    for cls in BACKTEST_REGISTRY.values():
         i = cls.info
         out.append(f"<tr><td><b>{_e(i.name)}</b><br><small>{_e(i.summary)}</small></td><td>{_e(i.regime)}</td>"
                    f"<td>{_e(i.win_rate)}</td><td>{_e(i.reward_risk)}</td><td>{_e(i.complexity)}</td>"
@@ -114,7 +116,7 @@ def render_report(rows: List[dict], validations: pd.DataFrame, tf, missing: List
     valid = sum(1 for r in rows if r["valid"])
     missing_html = ""
     if missing:
-        missing_html = (f"<p class='notice'>Sem dados em {tf.name} para: {_e(', '.join(missing))}. "
+        missing_html = (f"<p class='notice'>A triagem direta em {tf.name} não encontrou barras para {_e(', '.join(missing))}. "
                         f"Extraia com <code>mt5x extract --symbols {_e(','.join(missing))} --tf {tf.name} "
                         "--from 2020-01-01</code>.</p>")
     avoid = "".join(f"<li><b>{_e(n)}</b>: {_e(why)}</li>" for n, why in AVOID)

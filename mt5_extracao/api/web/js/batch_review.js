@@ -1,3 +1,4 @@
+import { windows } from "./forward.js";
 import { h, table, fmt, clear } from "./core.js";
 import { coverageText, qualityText } from "./series.js";
 
@@ -152,7 +153,7 @@ export function batchReview(data, confirm, back) {
   }
   draw();
   const limit = data.cost_limits;
-  return [h("h3", {}, "Revisão do lote · Backtests locais"),
+  return [h("h3", {}, "Revisão do lote · Backtests locais"), windows(data.forward),
     h("p", { role: "status" }, h("strong", {}, data.eligible + " de " + data.requested + " na fila"),
       " · " + data.excluded + " fora da fila · uso exploratório em " + data.exploratory + " · " +
       fmt.int(data.planned_bars) + " barras previstas · " + (data.request.resume ? "reuso se idêntico" : "recalcular")),

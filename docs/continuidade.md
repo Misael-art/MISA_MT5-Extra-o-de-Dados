@@ -4,6 +4,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P1 · Métodos** depende de #605. A revisão local oferece 13 hipóteses adicionais, filtra as incompatíveis por adaptador e preserva a referência por robô. Conferir abertura e retomada com parâmetros e fichas nos três caminhos. O recibo com sinais, operações, preenchimentos e curvas é requisito para reproduzir o resultado. As medições de causalidade não qualificam a reserva estatística nem o Tester.
 
+**P1 · Validação** depende de #606 (`25e386b2726b`). Os antigos pareceres na matriz por ativo e tempo não comprovavam a avaliação da execução mostrada. O livro distingue reprodução, diagnóstico e protocolo com janelas registradas. Para conferir, usar as provas de ensaio, reserva, interrupção e exposição em [integridade](INTEGRIDADE_BACKTESTS_PLUS.md). Preservar o diário, o livro e os manifestos em qualquer restauração. Uma atualização do motor pode exigir novo ensaio. A prova sintética não confirma nenhum padrão de mercado.
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

@@ -1108,8 +1108,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except studies_mod.StudyError as error:
             return _study_error(error)
         asked = job["request"]
-        ctx.events.add("validacao", f"Filtro C pedido: {asked['timeframe']} · {len(asked['symbols'])} ativo(s) × "
-                                    f"{len(asked['strategies'])} estratégia(s).")
+        if "action" in asked:
+            ctx.events.add("validacao", f"Solicitada conferência de ensaio · {asked['action']}.")
+        else:
+            ctx.events.add("validacao", f"Filtro C pedido: {asked['timeframe']} · {len(asked['symbols'])} ativo(s) × "
+                                        f"{len(asked['strategies'])} estratégia(s).")
         return JSONResponse(job, status_code=202)
 
     @app.get("/api/validation/jobs/{job_id}")
@@ -2084,6 +2087,11 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         if result is None:
             return JSONResponse({"error": "Resultado individual ausente."}, status_code=404)
         return result
+
+    @app.get("/api/backtests/book")
+    def backtest_books(offset: int = Query(0, ge=0, le=10000000)):
+        from . import run_book
+        return _with_db(run_book.history, offset)
 
     @app.get("/api/backtests/book/{run_id}")
     def backtest_book(run_id: str, offset: int = Query(0, ge=0, le=10000000)):

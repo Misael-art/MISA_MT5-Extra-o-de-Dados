@@ -17,8 +17,6 @@ log = logging.getLogger(__name__)
 
 MAX_JOBS = 8
 MAX_SYMBOLS = 200
-VERDICT_KEYS = ("symbol", "strategy", "approved", "status", "params", "checks", "oos_metrics", "monte_carlo",
-                "data_start", "data_end", "bars")         # os mesmos campos de ``mt5x --json validate``
 
 
 def _jsonable(value):
@@ -35,7 +33,7 @@ def _tf(timeframe):
     return tf
 
 
-def _symbols(db, tf, symbols) -> List[str]:
+def _symbols(db, tf, symbols, keys=None) -> List[str]:
     """Como ``_research_symbols`` da CLI: lista explícita ou todos os símbolos com dados no timeframe."""
     from mt5_extracao.strategies import research
     if isinstance(symbols, str):
@@ -45,7 +43,7 @@ def _symbols(db, tf, symbols) -> List[str]:
         raise StudyError("parametro_invalido", f"No máximo {MAX_SYMBOLS} símbolos por pedido.")
     if chosen:
         return list(dict.fromkeys(chosen))
-    found = research.symbols_with_data(db, tf)
+    found = research.validation_symbols(db, tf, keys) if keys else research.symbols_with_data(db, tf)
     if not found:
         raise StudyError("sem_dados", f"Nenhum símbolo com dados em {tf.name}. Extraia dados primeiro.", 404)
     return found
@@ -57,7 +55,10 @@ def _keys(strategies) -> List[str]:
     if not isinstance(text, str):
         raise StudyError("parametro_invalido", "Estratégias inválidas.")
     try:
-        return parse_keys(text)
+        keys = list(dict.fromkeys(parse_keys(text, include_pairs=True)))
+        if not keys:
+            raise ValueError("Selecione uma estratégia.")
+        return keys
     except (KeyError, ValueError) as error:
         raise StudyError("parametro_invalido", str(error).strip("\"'"))
 
@@ -65,13 +66,13 @@ def _keys(strategies) -> List[str]:
 def options(db, timeframe: str = "") -> dict:
     """Estratégias do REGISTRY, timeframes principais e símbolos com dados no timeframe pedido."""
     from mt5_extracao import timeframes
-    from mt5_extracao.strategies import REGISTRY, research
+    from mt5_extracao.strategies import BACKTEST_REGISTRY, research
     tf = _tf(timeframe) if timeframe else None
     return {"timeframes": [t.name for t in timeframes.MAIN],
             "strategies": [{"key": key, "name": cls.info.name, "regime": cls.info.regime,
                             "timeframes": list(cls.info.timeframes), "summary": cls.info.summary}
-                           for key, cls in REGISTRY.items()],
-            "symbols": research.symbols_with_data(db, tf) if tf else []}
+                           for key, cls in BACKTEST_REGISTRY.items()],
+            "symbols": research.validation_symbols(db, tf, BACKTEST_REGISTRY) if tf else []}
 
 
 def screen(config, db, timeframe: str, symbols=None) -> dict:
@@ -105,7 +106,8 @@ def report(config, db, timeframe: str, symbols=None) -> dict:
     """``mt5x report`` sem gravar em exports/: o HTML vai como download."""
     from mt5_extracao.strategies import research
     tf = _tf(timeframe)
-    html, _rows, missing = research.report_html(db, _symbols(db, tf, symbols), tf, config)
+    from mt5_extracao.strategies import BACKTEST_REGISTRY
+    html, _rows, missing = research.report_html(db, _symbols(db, tf, symbols, BACKTEST_REGISTRY), tf, config)
     return {"html": html, "missing": missing, "filename": f"relatorio_estrategias_{tf.name}_{time.strftime('%Y%m%d_%H%M')}.html"}
 
 
@@ -125,17 +127,23 @@ class ValidationJobs:
         db = ctx.db
         if db is None:
             raise StudyError("base_indisponivel", ctx.db_error or "Base indisponível.", 503)
-        tf = _tf(body.get("timeframe"))
-        symbols = _symbols(db, tf, body.get("symbols"))
-        keys = _keys(body.get("strategies"))
-        request = {"timeframe": tf.name, "symbols": symbols, "strategies": keys}
+        if "action" in body:
+            from .run_assessments import parse
+            request = parse(body)
+            tf, total = None, 1
+        else:
+            tf = _tf(body.get("timeframe"))
+            keys = _keys(body.get("strategies"))
+            symbols = _symbols(db, tf, body.get("symbols"), keys)
+            request = {"timeframe": tf.name, "symbols": symbols, "strategies": keys}
+            total = len(symbols) * len(keys)
         with self._lock:
             busy = next((j for j in self._jobs.values() if j["state"] in ("na_fila", "executando")), None)
             if busy is not None:
                 raise StudyError("validacao_em_andamento", "Já há uma validação em andamento; aguarde ou cancele-a.", 409)
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "request": request,
                    "created": time.monotonic(), "cancel": threading.Event(), "current": 0,
-                   "total": len(symbols) * len(keys), "result": None, "error": None}
+                   "total": total, "result": None, "error": None}
             self._jobs[job["job_id"]] = job
             finished = [k for k, v in sorted(self._jobs.items(), key=lambda kv: kv[1]["created"])
                         if v["state"] not in ("na_fila", "executando")]
@@ -162,23 +170,34 @@ class ValidationJobs:
             db = ctx.db
             if db is None:
                 raise StudyError("base_indisponivel", ctx.db_error or "Base indisponível.", 503)
-            found, missing = research.run_validation(db, request["symbols"], tf, request["strategies"], ctx.config,
-                                                     progress=progress)
-            job["result"] = _jsonable({"timeframe": tf.name, "approved": sum(1 for v in found if v["approved"]),
-                                       "missing": missing,
-                                       "verdicts": [{k: v.get(k) for k in VERDICT_KEYS} for v in found]})
+            if "action" in request:
+                from .run_assessments import execute
+                def check():
+                    if job["cancel"].is_set():
+                        raise Cancelled("Conferência interrompida. Consulte as evidências já gravadas.")
+                job["result"] = _jsonable(execute(ctx, request, check=check, progress=progress))
+                job["current"] = 1
+            else:
+                found, missing = research.run_validation(db, request["symbols"], tf, request["strategies"], ctx.config,
+                                                         progress=progress)
+                job["result"] = _jsonable({"timeframe": tf.name, "approved": sum(1 for v in found if v["approved"]),
+                                           "missing": missing,
+                                           "verdicts": [research.public_verdict(v) for v in found]})
             job["state"] = "concluido"
         except Cancelled as error:
             job.update(state="cancelado", error={"state": "cancelado", "message": str(error)})
         except StudyError as error:
             job.update(state="erro", error=error.payload())
+        except ValueError as error:
+            job.update(state="erro", error={"state": "incompativel", "message": str(error)})
         except Exception as error:                       # falha inesperada não derruba a API
             log.exception("Validação do Filtro C falhou")
             job.update(state="erro", error={"state": "falha", "message": str(error)})
         job["elapsed_s"] = round(time.monotonic() - started, 3)
         if job["state"] != "concluido":
             job["stage"] = job["state"]
-        ctx.events.add("validacao", f"Filtro C {request['timeframe']}: {job['state']} "
+        task = request.get("action") or f"Filtro C {request['timeframe']}"
+        ctx.events.add("validacao", f"{task}: {job['state']} "
                                     f"({job['current']}/{job['total']} combinação(ões), {job['elapsed_s']} s).")
 
     def get(self, job_id: str) -> Optional[dict]:
