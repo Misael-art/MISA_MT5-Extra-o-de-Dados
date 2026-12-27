@@ -67,6 +67,7 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
     """
     from mt5_extracao import resample, timeframes
     from mt5_extracao.strategies.validation import load_validations
+    from .saved_evidence import financial_status
     runs = store.load_run_summaries(db)
     robots = catalog.load_catalog(config, db, summary_runs=runs) if robots is None else list(robots)
     by_key = {r.key: r for r in robots}
@@ -134,6 +135,7 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
             "robot": run["robot_key"], "symbol": run["symbol"], "timeframe": run["timeframe"],
             "run_id": run["run_id"], "verdict_id": (verdict or {}).get("id"),
             "source": run["source"], "variant": m.get("method_variant"),
+            "financial_status": financial_status(m, run["source"]),
             "source_timeframe": m.get("source_timeframe") or (run["timeframe"] if m.get("method") else None),
             "method": m.get("method"), "limitations": (m.get("financial_evidence") or {}).get("limitations"),
             "status": EXPLORATORY if robot.kind == catalog.PYTHON and m.get("exploratory") else

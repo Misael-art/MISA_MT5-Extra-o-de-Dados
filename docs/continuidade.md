@@ -50,6 +50,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Leitura do catálogo e fichas de robô** A consulta dos catálogos evita carregar curvas financeiras e confere o PF das baterias citadas. Ver [Leitura do catálogo](INTEGRIDADE_BACKTESTS_PLUS.md#p3--leitura-do-catálogo-e-fichas-de-robô).
 
+**P3 · Indicação da evidência no histórico** Coluna de retorno e histórico informam os limites das premissas registradas. Ver [Indicação da evidência](INTEGRIDADE_BACKTESTS_PLUS.md#p3--indicação-da-evidência-no-histórico).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

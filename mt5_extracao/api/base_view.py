@@ -80,10 +80,13 @@ def extras(db) -> dict:
     """As colunas que pedem leitura da base: volume médio diário e o resultado dos robôs por série."""
     from mt5_extracao import asset_table, resample
     from mt5_extracao.robots import store
+    from mt5_extracao.robots.saved_evidence import displayed_returns
     inventory = db.data_inventory()
+    latest = {}
+    cells = asset_table.profit_cells(store.load_run_summaries(db), latest=latest)
     return {"inventory": inventory, "quality": quality_summary(db), "built": resample.origins(db),
             "volumes": asset_table.volumes(db, inventory),
-            "cells": asset_table.profit_cells(store.load_run_summaries(db))}
+            "cells": cells, "evidence": displayed_returns(cells, latest)}
 
 
 def rows(db, extra: dict, sort: Optional[str] = None, reverse: bool = False, selected=()) -> dict:
@@ -104,6 +107,7 @@ def rows(db, extra: dict, sort: Optional[str] = None, reverse: bool = False, sel
         name = names.get(item["timeframe"])
         out.append({**coverage(item), "timeframe_name": name, "quality": extra["quality"].get(row.key),
                     "built_from": extra["built"].get((item["symbol"], name)),
+                    "return_evidence": extra.get("evidence", {}).get((item["symbol"], name)),
                     "favorite": bool(row.favorite),
                     "volume": row.volume, "profit": row.profit, "fresh": row.fresh, "benchmark": row.benchmark,
                     "details": row.details, "selected": bool(row.selected), "texts": list(asset_table.display(row))})

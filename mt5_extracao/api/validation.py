@@ -191,6 +191,7 @@ class ValidationJobs:
                 job["result"] = _jsonable({"timeframe": tf.name, "approved": sum(1 for v in found if v["approved"]),
                                            "missing": missing,
                                            "verdicts": [research.public_verdict(v) for v in found]})
+            ctx.invalidate_results()
             job["state"] = "concluido"
         except Cancelled as error:
             job.update(state="cancelado", error={"state": "cancelado", "message": str(error)})

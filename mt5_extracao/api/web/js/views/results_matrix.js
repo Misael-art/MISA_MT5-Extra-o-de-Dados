@@ -41,6 +41,7 @@ export function renderResultsMatrix(container) {
   function showCell(c) {
     clear(detailBox, h("h3", { class: "section" }, `${c.symbol} · ${c.timeframe} · ${c.status}`),
       h("p", { class: "hint muted" }, data.statuses[c.status] || ""),
+      c.financial_status && h("p", {class:c.financial_status.limited ? "warn" : "hint"}, c.financial_status.label),
       h("dl", { class: "kv" },
         h("dt", {}, "Operações"), h("dd", {}, `${c.trades} · acerto ${pct(c.win_rate)}`),
         h("dt", {}, "Profit factor"), h("dd", {}, c.profit_factor === null ? `— (${c.profit_factor_note || c.profit_factor_status})` : num(c.profit_factor)),
@@ -67,6 +68,7 @@ export function renderResultsMatrix(container) {
       { label: "Situação", value: (c) => c.status }, { label: "PF", num: true, value: (c) => num(c.profit_factor) },
       { label: "Retorno", num: true, value: (c) => pct(c.return_pct) }, { label: "Operações", num: true, value: (c) => c.trades },
       { label: "Origem", value: (c) => c.origin },
+      { label: "Premissas", wrap:true, value:c => c.financial_status?.label || "—" },
     ], items, { empty: "Nenhuma combinação aprovada ou promissora (lucro com 30 ou mais operações) para este robô." }));
   }
 

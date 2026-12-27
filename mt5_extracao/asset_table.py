@@ -153,7 +153,7 @@ def add_run(cells: dict, run: dict) -> None:
         _metric_number(m.get("net_profit")), _metric_number(m.get("return_pct")))
 
 
-def profit_cells(runs: List[dict]) -> dict:
+def profit_cells(runs: List[dict], *, latest=None) -> dict:
     """
     {(ativo, timeframe): {robô: (lucro líquido, retorno)}} com o backtest MAIS RECENTE de cada robô (não o melhor).
     `runs` vem de store.load_runs, o mais recente primeiro; execuções auxiliares (bateria, paridade) não entram.
@@ -162,7 +162,20 @@ def profit_cells(runs: List[dict]) -> dict:
     for run in reversed(runs):
         if run["source"] not in catalog.HIDDEN_RUN_SOURCES:
             add_run(cells, run)
+            if latest is not None:
+                latest.setdefault((run["symbol"], run["timeframe"]), {})[run["robot_key"]] = run
     return cells
+
+
+def profit_leaders(results: dict):
+    """O retorno da célula e as chaves exatas que o determinam, inclusive empates."""
+    available = {key: (net, ret) for key, (net, ret) in results.items() if net is not None and ret is not None}
+    if not available:
+        return None, []
+    winners = {key: ret for key, (net, ret) in available.items() if net > 0}
+    pool = winners or {key: ret for key, (_, ret) in available.items()}
+    best = max(pool.values())
+    return best if winners else min(0.0, best), [key for key, value in pool.items() if value == best]
 
 
 def profit_of(cells: dict, symbol: str, timeframe_name: Optional[str] = None) -> Optional[float]:
@@ -170,13 +183,10 @@ def profit_of(cells: dict, symbol: str, timeframe_name: Optional[str] = None) ->
     None: nenhum resultado com métricas disponíveis no ativo (ou naquele timeframe). Senão, o maior retorno
     entre os robôs com lucro positivo, ou negativo/zero quando nenhum resultado conhecido teve lucro.
     """
-    results = [value for (sym, tf), robots in cells.items() for value in robots.values()
-               if sym == symbol and timeframe_name in (None, tf)]
-    results = [(net, ret) for net, ret in results if net is not None and ret is not None]
-    if not results:
-        return None
-    winners = [ret for net, ret in results if net > 0]
-    return max(winners) if winners else min(0.0, max(ret for _, ret in results))
+    if timeframe_name is not None:
+        return profit_leaders(cells.get((symbol, timeframe_name), {}))[0]
+    return profit_leaders({(tf, key): value for (sym, tf), robots in cells.items() if sym == symbol
+                           for key, value in robots.items()})[0]
 
 
 def fmt_profit(value: Optional[float]) -> str:

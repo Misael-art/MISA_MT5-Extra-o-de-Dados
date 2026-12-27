@@ -163,6 +163,7 @@ class CampaignRuns:
             while not batch.join(.25):
                 if job["cancel"].is_set():
                     batch.cancel()
+            ctx.invalidate_results()
             plan = sdk.inspect_backtest_scope(db, job["batch_id"])
             # Mesmo objeto de `robots backtest-plan-run --json` (data).
             job["result"] = _jsonable(dict(backtest_plan=plan, batch_id=batch.batch_id, error=batch.error,

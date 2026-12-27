@@ -541,6 +541,7 @@ class BacktestBatches(LocalBatchHistory):
             except Exception as error:
                 log.exception("Falha ao encerrar o monitor do lote")
                 terminal, issue = "erro", {"state": "falha", "message": str(error)}
+        ctx.invalidate_results()
         # Só disponibilizar o resultado terminal quando o monitor e o cronômetro fecharem.
         with self._lock:
             job.update(elapsed_s=round(time.monotonic() - started, 3), stage=terminal, error=issue, state=terminal)

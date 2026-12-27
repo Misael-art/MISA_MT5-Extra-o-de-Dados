@@ -557,7 +557,7 @@ export function render(main) {
           { label: "Operações", num: true, value: (b) => (b.run ? fmt.int(b.run.metrics.trades) : "—") },
           { label: "Acerto", num: true, value: (b) => (b.run ? pct(b.run.metrics.win_rate) : "—") },
           { label: "PF", num: true, value: (b) => (b.run ? num(b.run.metrics.profit_factor) : "—") },
-          { label: "Resultado", num: true, value: (b) => (b.run ? pct(b.run.metrics.return_pct) : "—"), cls: (b) => (b.run ? fmt.signClass(b.run.metrics.return_pct) : "") },
+          { label: "Resultado", num: true, value: (b) => (b.run ? pct(b.run.metrics.return_pct) : "—"), cls: (b) => (b.run && !b.financial_status?.limited ? fmt.signClass(b.run.metrics.return_pct) : "") },
           { label: "Queda máx.", num: true, value: (b) => (b.run ? pct(b.run.metrics.max_drawdown_pct) : "—") },
           { label: "Livro", value: b => bookButton(b.run) },
           { label: "Situação", wrap: true, value: (b) => (b.run ? outcomeLabel(b) : b.interrupted ? `Interrompido · ${b.error}` : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],

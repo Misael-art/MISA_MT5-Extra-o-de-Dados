@@ -45,7 +45,9 @@ def _run_view(run):
     from mt5_extracao.analytics.data_eligibility import summary as data_quality_summary
     from mt5_extracao.composition.presentation import recorded_summary
     m = run["metrics"]
+    from mt5_extracao.robots.saved_evidence import financial_status
     notes = list(recorded_summary(run))
+    notes.append(financial_status(m, run.get("source", "backtest"))["label"])
     scope = m.get("backtest_scope")
     batch_id = None
     if isinstance(scope, dict) and scope.get("forward_protocol"):
@@ -60,8 +62,8 @@ def _run_view(run):
                 notes.append(f"Plano {batch_id} · janela solicitada {scope['start']} a {scope['end']}")
     if m.get("skipped_min_lot"):
         notes.append(f"{m['skipped_min_lot']} sinal(is) ignorado(s): lote para o risco abaixo do mínimo.")
-    if not m.get("spec_known", True):
-        notes.append("Especificação do contrato ausente: valores em dinheiro são aproximados (mt5x specs).")
+    if m.get("spec_known") is False:
+        notes.append("Reveja o contrato e repita o teste. Atualizar a base preserva os valores históricos.")
     notes.append(data_quality_summary(m.get("data_quality")))
     if m.get("trades", 0) < 30:
         notes.append("Poucas operações: o resultado diz pouco. Use um período maior e a validação.")

@@ -2,7 +2,7 @@ import { h, api, clear, errorBox, fmt, table } from "./core.js";
 import { entryModes } from "./entry_modes.js";
 import { clockText } from "./periods.js";
 import { methodDetail } from "./batch_review.js";
-import { vetoReasons } from "./contracts.js";
+import { vetoReasons, sideLabel } from "./contracts.js";
 import { portfolioPanel } from "./portfolio.js";
 import { candidatePanel } from "./candidates.js";
 import { forwardPanel } from "./forward.js";
@@ -37,7 +37,7 @@ export function openBook(id) {
     chart?.dispose();
     dialog.remove();
   }, { once: true });
-  const side = row => row.direction > 0 ? "Compra" : "Venda";
+  const side = row => sideLabel(row.direction);
   async function load(offset) {
     const ticket = ++revision;
     clear(rows, "Conferindo o livro salvo…");
@@ -49,9 +49,10 @@ export function openBook(id) {
         heading.textContent = "Livro do backtest · " + data.symbol + " " + data.timeframe + " · " + data.robot;
         chart = data.equity?.length ? equityChart(data.equity) : null;
         clear(summary,
-          h("p", { class: "hint" }, "Execução " + id + " · " + (m.exploratory ? "Exploratório" : "Consulte a validação")),
+          h("p", { class: data.financial_status.limited ? "warn" : "hint" },
+            "Execução " + id + " · " + data.financial_status.label),
           h("p", {}, (m.entry_signals ?? "—") + " sinais · " + (m.entry_attempts ?? "—") + " tentativas · " +
-            m.trades + " operações · " + Object.values(m.entry_vetoes || {}).reduce((a,b) => a+b, 0) + " vetos" +
+            (m.trades ?? "—") + " operações · " + (data.veto_count ?? "—") + " vetos" +
             (m.delayed_day_exits ? " · " + m.delayed_day_exits + " saídas diárias atrasadas por falta de cotação" : "")),
           data.clock && h("p", {class:"hint"}, "Relógio do ensaio · " + clockText(data.clock)),
           data.offline_derivation && h("p", {class:"hint"}, "Montagem de " + data.offline_derivation.source +
@@ -87,13 +88,13 @@ export function openBook(id) {
           { label: "Motivo da saída", wrap: true, value: t => t.exit_reason },
           { label: "Resultado", num: true, value: t => fmt.signed(t.pnl) }], data.trades,
           { empty: "Sem operações nesta página.", maxHeight: "24rem" }),
-        h("h3", {}, "Vetos registrados · " + data.total_vetoes),
+        h("h3", {}, "Vetos registrados · " + (data.total_vetoes ?? "—")),
         table([{ label: "Horário", value: t => fmt.dateTime(t.at) }, { label: "Lado", value: side },
           { label: "Motivo", value: t => vetoReasons[t.reason] || t.reason },
           { label: "Entrada", value: t => t.entry ?? "—" }, { label: "Lado de saída", value: t => t.close_side ?? "—" },
           { label: "Stop", value: t => t.stop ?? "—" }, { label: "Margem", value: t => t.margin ?? "—" },
           { label: "Disponível", value: t => t.available ?? "—" }], data.vetoes,
-          { empty: "Sem vetos nesta página.", maxHeight: "18rem" }));
+          { empty: data.veto_count == null ? "Lista de vetos indisponível." : "Sem vetos nesta página.", maxHeight: "18rem" }));
     } catch (e) {
       if (ticket === revision) clear(rows, errorBox(e));
     }
@@ -124,6 +125,8 @@ export function bookHistory(anchor = null) {
           { label: "Gravado em", value: r => fmt.dateTime(r.created_at) },
           { label: "Robô", value: r => r.robot_key }, { label: "Série", value: r => r.symbol + " " + r.timeframe },
           { label: "Método", value: r => r.variant || "Sem ficha" },
+          { label: "Premissas", value: r => r.financial_status.label, wrap: true,
+            cls: r => r.financial_status.limited ? "warn" : "" },
           { label: "Período", value: r => fmt.isoDate(r.data_start)+" a "+fmt.isoDate(r.data_end) },
           { label: "Protocolo", value: r => r.protocol?.slice(0, 12) || "—" },
           { label: "Detalhes", value: r => bookButton(r) }], data.items,

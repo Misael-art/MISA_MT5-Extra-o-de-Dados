@@ -221,7 +221,8 @@ tr.sel td { background: var(--none-bg); }
     var rows = [["Situação", ICON[cell.status] + " " + cell.status], ["Resultado", pct(cell.return_pct) + " (" + num(cell.net_profit, 2) + ")"],
       ["Profit factor", num(cell.profit_factor, 2)], ["Operações", String(cell.trades)], ["Acerto", num(cell.win_rate * 100, 1) + "%"],
       ["Queda máxima", num(cell.max_drawdown_pct * 100, 1) + "%"], ["Período testado", cell.period], ["Testado em", cell.tested_at],
-      ["Origem do número", cell.origin], ["Veredito", cell.verdict || "ainda sem bateria nem validação"]];
+      ["Origem do número", cell.origin], ["Premissas", (cell.financial_status || {}).label || "—"],
+      ["Veredito", cell.verdict || "ainda sem bateria nem validação"]];
     if (cell.run_id) rows.push(["Ensaio", cell.run_id]);
     if (cell.source_timeframe) rows.push(["Fonte", cell.source_timeframe]);
     if (cell.variant) rows.push(["Método", cell.variant]);
@@ -329,7 +330,7 @@ tr.sel td { background: var(--none-bg); }
       rows.forEach(function (c) {
         var tr = el("tr", {"class": "pick", tabindex: "0"}, [el("td", {}, [el("b", {text: c.symbol})]), el("td", {text: c.timeframe}), el("td", {}, [pill(c.status)]),
           el("td", {"class": "num", text: pct(c.return_pct)}), el("td", {"class": "num", text: num(c.profit_factor, 2)}), el("td", {"class": "num", text: String(c.trades)}),
-          el("td", {"class": "num", text: num(c.max_drawdown_pct * 100, 1) + "%"}), el("td", {text: c.origin})]);
+          el("td", {"class": "num", text: num(c.max_drawdown_pct * 100, 1) + "%"}), el("td", {text: c.origin + (c.financial_status ? " · " + c.financial_status.label : "")})]);
         tr.addEventListener("click", function () { showDetail(c); });
         tr.addEventListener("keydown", function (e) { if (e.key === "Enter") showDetail(c); });
         b.appendChild(tr);
