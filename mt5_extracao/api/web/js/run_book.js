@@ -29,7 +29,14 @@ export function openBook(id) {
   document.body.append(dialog);
   dialog.showModal();
   window.addEventListener("hashchange", closeOnNavigation);
-  let chart, revision = 0;
+  let chart, revision = 0, readVersion;
+  function reloadRequired(message) {
+    chart?.dispose();
+    chart = null;
+    readVersion = null;
+    clear(summary);
+    clear(rows, message, h("button", { onclick: () => load(0) }, "Conferir livro novamente"));
+  }
   function closeOnNavigation() { dialog.close(); }
   dialog.addEventListener("close", () => {
     ++revision;
@@ -44,8 +51,13 @@ export function openBook(id) {
     try {
       const data = await api("/api/backtests/book/" + encodeURIComponent(id) + "?offset=" + offset);
       if (ticket !== revision || !dialog.open) return;
+      if (!data.read_version || (summary.childElementCount && data.read_version !== readVersion)) {
+        reloadRequired(h("p", { class: "warn" }, "O livro ou a origem mudou durante a leitura. Confira a primeira página novamente."));
+        return;
+      }
       const m = data.totals;
       if (!offset && !summary.childElementCount) {
+        readVersion = data.read_version;
         heading.textContent = "Livro do backtest · " + data.symbol + " " + data.timeframe + " · " + data.robot;
         chart = data.equity?.length ? equityChart(data.equity) : null;
         clear(summary,
@@ -96,7 +108,7 @@ export function openBook(id) {
           { label: "Disponível", value: t => t.available ?? "—" }], data.vetoes,
           { empty: data.veto_count == null ? "Lista de vetos indisponível." : "Sem vetos nesta página.", maxHeight: "18rem" }));
     } catch (e) {
-      if (ticket === revision) clear(rows, errorBox(e));
+      if (ticket === revision && dialog.open) reloadRequired(errorBox(e));
     }
   }
   load(0);

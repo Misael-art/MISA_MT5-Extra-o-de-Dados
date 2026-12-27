@@ -623,3 +623,13 @@ Ao abrir o livro ou consultar a trajetória, o Plus verifica primeiro a estrutur
 A tela indica quais campos ainda não existiam. Não se atribui à estratégia um padrão ou um tipo de gestão que ela não registrou. Essa compatibilidade vale apenas para consulta. A gravação, a reprodução para validação e a geração de candidatos continuam exigindo correspondência integral. Os parâmetros do instrumento e os custos precisam ser comprovados na época do ensaio.
 
 Para repetir, use `tests/test_plus_ledger_versions.py` e as variantes de navegador e PostgreSQL. Os testes cobrem as duas ampliações da tabela, alterações de dados e de estrutura, preferência pela assinatura integral, manutenção do registro de origem e mudança durante uma consulta.
+
+## P3 · Paginação e integridade na consulta do livro
+
+Cada nova página do livro confere os lançamentos, a referência de origem e a trajetória. O resumo usa as métricas e os dados necessários para conferir o fator de lucro. A página inicial também lê o gráfico reduzido. As consultas de tela deixam as séries de avaliação completas para os caminhos próprios de auditoria e reprodução.
+
+Para evitar a decodificação repetida, cada instância da API possui um leitor ligado à base. O leitor usa o mesmo limite do lote, de até quatro revisões e estimativa total de 32 MiB de quadros e manifestos decodificados. Os arquivos com ticks, livro de ofertas ou fatos de indicadores ficam fora da retenção. O leitor relê o manifesto e os blocos persistidos a cada uso e confere o conteúdo antes de aceitar uma revisão já decodificada. Os resultados e os pareceres permanecem fora do leitor.
+
+Ao trocar de página, a tela compara a identificação da leitura, que inclui o ensaio, os parâmetros, as métricas, as operações e a trajetória. Se algum deles mudar, oculta o resumo e as ações anteriores. Use **Conferir livro novamente** para iniciar do começo e examinar os avisos. O identificador é um controle de consistência para a navegação. Não serve para aprovar um preset.
+
+Reproduza com `tests/test_plus_book_reader.py` e as versões de navegador e PostgreSQL. Os casos conferem as colunas consultadas, a mudança de banco, a concorrência, a paginação e a detecção de alteração em bloco, referência, manifesto, trajetória e operação.

@@ -148,11 +148,13 @@ def _historical_ledger(conn, run_id, part, expected):
     return None, ()
 
 
-def load(db, run_id, *, review=False):
+def load(db, run_id, *, review=False, reader=None):
     """Somente a consulta pode reconhecer colunas nulas posteriores à gravação."""
     if not inspect(db.engine).has_table(TABLE):
         return None
-    snapshot = datasets.for_run(db, run_id)
+    if reader is not None and not review:
+        raise ValueError("O leitor compartilhado é exclusivo da consulta.")
+    snapshot = datasets.for_run(db, run_id, reader=reader) if reader is not None else datasets.for_run(db, run_id)
     manifest = snapshot.manifest_id if snapshot is not None else None
     with db.consistent_read() as conn:
         part = ledger.load(db, run_id=run_id, connection=conn)

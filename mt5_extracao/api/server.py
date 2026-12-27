@@ -2159,10 +2159,12 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         from . import run_book
         return _with_db(run_book.history, offset, series_of)
 
+    from .run_book import BookReader
+    book_reader = BookReader()
+
     @app.get("/api/backtests/book/{run_id}")
     def backtest_book(run_id: str, offset: int = Query(0, ge=0, le=10000000)):
-        from . import run_book
-        return _with_db(run_book.book, run_id, offset)
+        return _with_db(book_reader, run_id, offset)
 
     @app.get("/api/backtests/ultra/attempts/{plan}")
     def ultra_attempts(plan: str):

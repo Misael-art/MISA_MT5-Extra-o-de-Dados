@@ -58,6 +58,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Campos do livro de operações** A consulta reconhece a estrutura histórica da operação e confere novamente as colunas atuais. A interpretação histórica não se aplica aos caminhos de promoção. Ver [Campos do livro de operações](INTEGRIDADE_BACKTESTS_PLUS.md#p3--campos-do-livro-de-operações).
 
+**P3 · Paginação e integridade na consulta do livro** O leitor confere o conteúdo dos blocos a cada acesso e isola as bases. Ver [Paginação do livro](INTEGRIDADE_BACKTESTS_PLUS.md#p3--paginação-e-integridade-na-consulta-do-livro).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 
