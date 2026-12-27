@@ -14,6 +14,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P1 · Comparar modos nas mesmas entradas** Modos condicionais na API e CLI com a referência, as curvas, as duas direções e os custos do ensaio. [Procedimento](INTEGRIDADE_BACKTESTS_PLUS.md#comparar-modos-nas-mesmas-entradas).
 
+**P1 · Conferência das barras montadas** Rever a cobertura e a prova da montagem por janela em SQLite e PostgreSQL. Ver [Conferência das barras montadas](INTEGRIDADE_BACKTESTS_PLUS.md#conferência-das-barras-montadas).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

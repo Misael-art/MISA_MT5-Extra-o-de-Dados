@@ -73,7 +73,9 @@ def options(config, db) -> dict:
                    study_costs=dict(account_currency=eligibility.currency(config),
                                     slippage_points=settings.slippage_points,
                                     commission_per_lot=settings.commission_per_lot))
-    return {"series": series, "coverage": coverage, "operational": methods, "clock": db.time_context(),
+    from mt5_extracao.robots import batch_review
+    return {"series": series, "coverage": coverage, "mountable": batch_review.mountable(inventory),
+            "operational": methods, "clock": db.time_context(),
             "robots": robots, "tester": tester, "tester_excluded": omitted,
             "timeframes": [t.name for t in timeframes.MAIN]}
 

@@ -287,7 +287,9 @@ export function render(main) {
       ...pairs.flatMap((r) => nativeTfs.has(r.source_timeframe) ? r.timeframes : []),
     ])];
     const symbolBoxes = symbols.map((s) => ({ value: s, el: h("input", { type: "checkbox", "aria-label": s }) }));
-    const tfBoxes = tfs.map((t) => ({ value: t, el: h("input", { type: "checkbox", "aria-label": `TF ${t}` }) }));
+    const extraTfs = [...new Set((options.mountable || []).map(item=>item.target))].filter(t=>!tfs.includes(t));
+    const sourceDates = h("p", {class:"hint"});
+    const tfBoxes = [...tfs, ...extraTfs].map((t) => ({ value: t, el: h("input", { type: "checkbox", "aria-label": `TF ${t}` }) }));
     const from = h("input", { type: "date", "aria-label": "Data inicial do lote" });
     const to = h("input", { type: "date", "aria-label": "Data final do lote" });
     const resume = h("input", { type: "checkbox", "aria-label": "Pular combinações já testadas" });
@@ -317,7 +319,22 @@ export function render(main) {
       if (Object.keys(customParams).some(key => !selected.some(r => r.key === key))) resetCustom();
       const sources = new Set(selected.flatMap(r => chosen(tfBoxes).map(b => r.source_timeframe || b.value)));
       if (!selected.length) chosen(tfBoxes).forEach(b => sources.add(b.value));
-      dates.sync(options.coverage.filter(r => chosen(symbolBoxes).some(b => b.value === r.symbol) && sources.has(r.timeframe)));
+      const symbols = new Set(chosen(symbolBoxes).map(b=>b.value));
+      const available = options.coverage.filter(r=>symbols.has(r.symbol) && r.rows);
+      const used = new Map();
+      const missing = new Set();
+      for (const row of options.mountable || []) {
+        if (!symbols.has(row.symbol) || !sources.has(row.target)) continue;
+        if (!used.has(row.symbol)) used.set(row.symbol,new Set());
+        used.get(row.symbol).add(row.source);
+        missing.add(row.symbol+" "+row.source+" → "+row.target);
+      }
+      dates.sync(available.filter(r=>sources.has(r.timeframe) || used.get(r.symbol)?.has(r.timeframe)));
+      sourceDates.hidden=!missing.size;
+      sourceDates.textContent=missing.size ? "Séries a montar · "+[...missing].slice(0,6).join(" · ")+
+        (missing.size > 6 ? " e mais "+(missing.size-6) : "")+
+        (dates.select.value==="full" ? ". As datas incluem as origens. Confira os blocos completos após a montagem." :
+          ". O período do teste não cria séries automaticamente.") : "";
       const n = chosen(robotBoxes).length * chosen(symbolBoxes).length * chosen(tfBoxes).length;
       const invalidate = changed && !sending && reviewed.childElementCount > 0;
       if (invalidate) { ++receipt; clear(reviewed); }
@@ -361,7 +378,10 @@ export function render(main) {
         h("a", { href: "#/robos" }, "Conferir catálogo de robôs")),
       h("h3", {}, "Ativos"), checks(symbolBoxes, (b) => b.value),
       contractControls(() => chosen(symbolBoxes).map(b => b.value), () => update()),
-      h("h3", {}, "Timeframes"), checks(tfBoxes, (b) => b.value),
+      h("h3", {}, "Timeframes"), checks(tfBoxes.slice(0,tfs.length), (b) => b.value),
+      extraTfs.length > 0 && h("details", {}, h("summary", {}, "Outros períodos por montagem local"),
+        checks(tfBoxes.slice(tfs.length), b=>b.value)),
+      sourceDates,
       h("div", { class: "toolbar wrap" }, dates.controls, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to), dates.hint),
       forward.element, custom, picker.panel,
       h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "VWAP", vwap),
@@ -413,12 +433,61 @@ export function render(main) {
         const confirm = h("button", { class: "primary", disabled: !data.eligible,
           onclick: () => start(ticket, { ...request, matrix, review_id }, confirm) }, "Confirmar execução");
         const back = h("button", { onclick: () => { ++receipt; clear(reviewed); go.focus(); } }, "Voltar à seleção");
-        clear(reviewed, ...batchReview(data, confirm, back));
+        clear(reviewed, ...batchReview(data, confirm, back, requests => derive(ticket, requests)));
         revealReview(reviewed);
       } catch (e) {
         if (alive && ticket === receipt) clear(reviewed, errorBox(e));
       } finally {
         if (ticket === receipt) go.disabled = false;
+      }
+    }
+    async function derive(ticket, requests) {
+      if (sending || ticket !== receipt || !alive || !requests.length) return;
+      sending = go.disabled = true;
+      ++receipt;
+      const summary = h("div", {role:"status"});
+      const results = h("ul");
+      const record = h("div", {class:"derive-results"}, summary, results);
+      let count = 0, stopSoon = false;
+      const pause = h("button", {onclick:()=>{stopSoon=true;pause.disabled=true;}}, "Parar após esta série");
+      clear(reviewed, record, pause);
+      revealReview(reviewed);
+      try {
+        for (const body of requests) {
+          if (!alive || stopSoon) break;
+          const name = body.symbols[0]+" "+body.base+" → "+body.targets[0];
+          summary.textContent = "Montando " + name + " · " + count + " de " + requests.length + " concluídas";
+          const response = await api("/api/data/resample", {method:"POST", body});
+          if (!response.resampled?.length) {
+            results.append(h("li", {class:"warn"}, name+" · "+(response.failed?.[0]?.error || "Não foi montada.")));
+            continue;
+          }
+          count++;
+          results.append(h("li", {}, name+" · "+fmt.int(response.resampled[0].bars)+" barras"));
+        }
+      } catch (error) {
+        results.append(h("li", {}, errorBox(error)));
+      } finally {
+        if (alive) {
+          summary.textContent = count + " de " + requests.length + " séries criadas. " +
+            (stopSoon ? "Montagem interrompida a pedido." : "Confira a nova revisão.");
+          try {
+            const fresh = await api("/api/backtests/options");
+            options.coverage = fresh.coverage;
+            options.mountable = fresh.mountable;
+            options.series = fresh.series;
+          } catch (error) {
+            results.append(h("li", {}, "Atualize a página para reler as datas. ", errorBox(error)));
+          }
+          sending = false;
+          update(false);
+          if (alive && !go.disabled) {
+            await review();
+            if (alive && reviewed.childElementCount) reviewed.prepend(record);
+          } else if (alive) {
+            pause.remove();
+          }
+        }
       }
     }
     async function start(ticket, body, confirm) {
