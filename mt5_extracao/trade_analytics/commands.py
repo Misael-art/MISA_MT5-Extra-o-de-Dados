@@ -218,18 +218,47 @@ def compare_data(db, config, run_id, modes=None, preset=None) -> dict:
     rows = ledger.load(db, run_id=run_id)
     if rows.empty:
         raise ValueError(f"run {run_id} não está no livro (veja mt5x trades runs)")
+    if not rows["completeness"].eq(ledger.COMPLETE).all():
+        raise ValueError("Comparação exige entradas e direções completas. Relatórios de saída continuam disponíveis.")
+    if any(rows[column].nunique(dropna=False) != 1 for column in ("source","symbol","timeframe","robot_key")):
+        raise ValueError("Origem, ativo, robô ou período misturados no livro. Confira as entradas da execução.")
     robot = None
     try:
-        robot = catalog.get_robot(catalog.load_catalog(config, db), str(rows["robot_key"].iloc[0]))
+        robot = catalog.get_robot(catalog.load_catalog(config, db, summary_runs=[]), str(rows["robot_key"].iloc[0]))
     except Exception:
         robot = None
-    table = runner.compare(db, config, run_id, list(modes or []) or None, robot=robot, preset=preset)
+    from mt5_extracao.trade_analytics.execution import modes as registry
+    allowed, reason, blocked = runner.comparison_options(
+        db, run_id, registry.available(robot, preset), robot_key=rows["robot_key"].iloc[0])
+    wanted = list(modes or registry.exit_modes())
+    if not allowed:
+        raise ValueError(reason)
+    if len(wanted) != len(set(wanted)):
+        raise ValueError("Marque cada modo uma única vez.")
+    for key in wanted:
+        if key not in allowed:
+            raise ValueError(blocked.get(key) or f"Modo {key} indisponível para este robô ou preset.")
+    table = runner.compare(db, config, run_id, wanted, robot=robot, preset=preset)
     result = {}
     for key, item in table.items():
         result[key] = {"name": item["name"], "metrics": item["metrics"], "study_only": item.get("study_only", False),
                        "triggers": (item.get("sequence") or {}).get("triggers"),
-                       "safety_notes": item.get("safety_notes")}
-    return {"run": run_id, "modes": result}
+                       "safety_notes": item.get("safety_notes"), "additions": item.get("adds"),
+                       "capped": item.get("capped"), "max_volume": item.get("max_volume"),
+                       "parameters": registry.MODES[key].params}
+        calculated = item.get("result")
+        count = int(item["metrics"]["n"])
+        result[key]["coverage"] = dict(total=len(rows), used=count, skipped=len(rows)-count,
+                                        approximate=calculated.approximate if calculated is not None else None)
+        if calculated is not None:
+            result[key]["sides"] = {}
+            for direction, side in ((1, "buy"), (-1, "sell")):
+                net = [t.pnl for t in item["result"].trades if t.direction == direction]
+                result[key]["sides"][side] = dict(n=len(net), net=sum(net))
+    return {"run": run_id, "modes": result, "binding": table[wanted[0]].get("binding"),
+            "study_only": True, "activation_authorized": False,
+            "scope": "Simulações independentes nas entradas originais. Novas oportunidades, margem conjunta e "
+                     "sobreposições exigem o backtest completo e a carteira. Sem exportação ou ativação."}
 
 
 def _lens_args(args):

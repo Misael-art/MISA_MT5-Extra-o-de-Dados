@@ -84,12 +84,19 @@ def qualification(config, db, run_id: str, preset: str = None) -> dict:
                                     for item in db.data_inventory()):
         return {**result, "reason": "Sem série local nem referência congelada para comparar. Recupere as barras de origem."}
     try:
-        robot = catalog.get_robot(catalog.load_catalog(config, db), row["robot_key"] or "")
+        robot = catalog.get_robot(catalog.load_catalog(config, db, summary_runs=[]), row["robot_key"] or "")
     except Exception:
         robot = None
-    return {**result, "allowed_modes": list(registry.available(robot, preset)),
-            "reason": ("Referência congelada conferida." if snapshot is not None else "Série local disponível; origem histórica não congelada.")
-                      + " O serviço confere barras, fluxos e modo ao calcular."}
+    from mt5_extracao.trade_analytics.execution import runner
+    available = registry.available(robot, preset)
+    allowed, reason, blocked = runner.comparison_options(db, run_id, available, robot_key=row["robot_key"])
+    for key in registry.MODES:
+        if key not in available:
+            blocked[key] = "O robô e o preset precisam declarar suporte ao dimensionamento sequencial."
+    if allowed:
+        source = "Referência congelada conferida. " if snapshot else "Série local sem origem histórica congelada. "
+        reason = source + reason
+    return {**result, "allowed_modes": allowed, "blocked": blocked, "reason": reason}
 
 
 def import_runs(db, body) -> dict:
@@ -179,7 +186,8 @@ def modes() -> dict:
     """Modos de execução conhecidos (os de saída são o padrão de ``trades compare``)."""
     from mt5_extracao.trade_analytics.execution import modes as registry
     exits = set(registry.exit_modes())
-    return {"modes": [{"key": key, "name": mode.name, "exit": key in exits, "sequence": key in registry.SEQUENCE}
+    return {"modes": [{"key": key, "name": mode.name, "exit": key in exits, "sequence": key in registry.SEQUENCE,
+                       "kind": mode.kind, "help": mode.help, "parameters": mode.params}
                       for key, mode in registry.MODES.items()]}
 
 

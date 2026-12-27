@@ -1,4 +1,5 @@
 import { h, api, clear, errorBox, fmt, table } from "./core.js";
+import { entryModes } from "./entry_modes.js";
 import { clockText } from "./periods.js";
 import { methodDetail } from "./batch_review.js";
 import { vetoReasons } from "./contracts.js";
@@ -54,6 +55,7 @@ export function openBook(id) {
           data.clock && h("p", {class:"hint"}, "Relógio do ensaio · " + clockText(data.clock)),
           data.issues.map(msg => h("p", { class: "warn" }, msg)),
           data.costs && Object.keys(data.method).length ? methodDetail(data) : null,
+          entryModes(data),
           forwardPanel(data, () => { chart?.dispose(); clear(summary); return load(0); }),
           evidencePanel(data),
           candidatePanel(data),

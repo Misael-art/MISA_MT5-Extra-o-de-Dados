@@ -397,6 +397,9 @@ def test_ledger_empty_partial_complete_and_import_failure(chrome_plus):
     assert page.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Comparar modos').disabled")
     ctx.db.save_ohlcv_data("EURUSD","5 minutos",_bars(800))
     robot=catalog.get_robot(catalog.load_catalog(None,ctx.db),"python:donchian")
+    ctx.db.save_symbol_spec("EURUSD", dict(point=.01, digits=2, tick_size=.01, tick_value=1., volume_min=1.,
+                                      volume_step=1., volume_max=100., contract_size=100., spread=1.,
+                                      currency_profit="BRL"), source="synthetic_test")
     run=backtest.run_python(ctx.db,None,robot,"EURUSD","M5")
     assert run["metrics"]["trades"]>0
     page.click("Importar backtests gravados")
@@ -405,4 +408,10 @@ def test_ledger_empty_partial_complete_and_import_failure(chrome_plus):
     wait_for("modos compatíveis",lambda:page.js("![...document.querySelectorAll('button')].find(b=>b.textContent==='Comparar modos').disabled"))
     assert page.js("[...document.querySelectorAll('label')].filter(l=>l.textContent.toLowerCase().includes('martingale')&&l.querySelector('input[type=checkbox]')).every(l=>l.querySelector('input').disabled)")
     page.capture("livro-completo")
+    page.click("Limpar modos")
+    assert page.js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Comparar modos').disabled")
+    page.click("Marcar todos os modos compatíveis")
+    page.click("Comparar modos")
+    page.text("Referência reproduzida")
+    page.text("Gradiente direcional")
     assert not page.errors
