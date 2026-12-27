@@ -10,6 +10,7 @@ import subprocess
 import threading
 import tempfile
 import time
+from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
@@ -156,6 +157,84 @@ def _chrome_port(browser, port_file):
     return int(info[0])
 
 
+def _chrome_tab(browser, port, *, target=None, opener=urlopen):
+    """A porta publicada pode aceitar a conexão antes de responder à lista de abas."""
+    deadline = time.monotonic() + 10
+    transient = (TimeoutError, ConnectionRefusedError, ConnectionResetError)
+
+    def tabs():
+        code = browser.poll()
+        if code is not None:
+            pytest.fail(f"Chrome encerrou ao abrir a aba (código {code}).")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        try:
+            with opener(f"http://127.0.0.1:{port}/json/list", timeout=min(3, remaining)) as response:
+                pages = [tab for tab in json.load(response) if tab["type"] == "page"]
+        except URLError as error:
+            if not isinstance(error.reason, transient):
+                raise
+            return None
+        except transient:
+            return None
+        if time.monotonic() <= deadline:
+            return next((tab for tab in pages if target is None or tab["id"] == target), None)
+        return None
+
+    return wait_for("aba do Plus" if target is None else "segunda aba", tabs)
+
+
+def test_chrome_tab_waits_only_for_transient_startup_errors(monkeypatch):
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    browser = SimpleNamespace(poll=lambda: None)
+    calls = []
+    states = iter((TimeoutError(), URLError(ConnectionRefusedError()), ConnectionResetError(),
+                   b'[{"type":"worker"}]', b'[{"type":"page","id":"found"}]'))
+
+    def opening(url, *, timeout):
+        calls.append((url, timeout))
+        reply = next(states)
+        if isinstance(reply, Exception):
+            raise reply
+        return BytesIO(reply)
+
+    assert _chrome_tab(browser, 12345, opener=opening)["id"] == "found"
+    assert len(calls) == 5
+    replies = iter((b'[{"type":"page","id":"first"}]',
+                    b'[{"type":"page","id":"first"},{"type":"page","id":"second"}]'))
+    assert _chrome_tab(browser, 12345, target="second",
+                       opener=lambda *a, **kw: BytesIO(next(replies)))["id"] == "second"
+    assert all(url == "http://127.0.0.1:12345/json/list" and 0 < seconds <= 3 for url, seconds in calls)
+    with pytest.raises(json.JSONDecodeError):
+        _chrome_tab(browser, 1, opener=lambda *a, **kw: BytesIO(b"{"))
+
+    def invalid(*args, **kwargs):
+        raise URLError("permanent")
+
+    with pytest.raises(URLError):
+        _chrome_tab(browser, 1, opener=invalid)
+    browser.poll = lambda: 7
+    with pytest.raises(pytest.fail.Exception, match="código 7"):
+        _chrome_tab(browser, 1, opener=invalid)
+
+    browser.poll = lambda: None
+    attempts = []
+    clock = [0.]
+    monkeypatch.setitem(wait_for.__globals__, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def timeout_each(url, *, timeout):
+        attempts.append(timeout)
+        clock[0] += timeout
+        raise TimeoutError()
+
+    with pytest.raises(pytest.fail.Exception, match="aba do Plus"):
+        _chrome_tab(browser, 1, opener=timeout_each)
+    assert attempts == [3, 3, 3, 1]
+
+
 def _chrome_summary(log, port_file):
     stage = "perfil ausente" if not port_file.parent.is_dir() else (
         "porta incompleta" if port_file.exists() else "sem arquivo de porta")
@@ -250,11 +329,11 @@ def chrome_plus(tmp_path, request):
         except pytest.fail.Exception as error:
             pytest.fail(f"{error} · {_chrome_summary(tmp_path / 'chrome.log', port_file)}")
 
-        def tabs():
-            with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=3) as response:
-                return [tab for tab in json.load(response) if tab["type"] == "page"]
-
-        page = Page(stack, wait_for("aba do Plus", tabs)[0])
+        try:
+            tab = _chrome_tab(browser, port)
+        except pytest.fail.Exception as error:
+            pytest.fail(f"{error} · {_chrome_summary(tmp_path / 'chrome.log', port_file)}")
+        page = Page(stack, tab)
         # O encerramento pelo CDP deixa o Chrome concluir a escrita do perfil
         # antes de remover a pasta. terminate fica como salvaguarda do ExitStack.
         def close_profile():
@@ -272,7 +351,7 @@ def chrome_plus(tmp_path, request):
 
         def another_tab():
             target = page.call("Target.createTarget", url="about:blank")["targetId"]
-            tab = wait_for("segunda aba", lambda: next((t for t in tabs() if t["id"] == target), None))
+            tab = _chrome_tab(browser, port, target=target)
             other = Page(stack, tab)
             other.evidence = page.evidence
             other.call("Page.navigate", url=guard.origins()[0] + "/")
