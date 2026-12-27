@@ -169,6 +169,8 @@ def load(db, run_id, *, expected_subject=None, shared=None):
     verdict = eligibility.check(financial_context(ctx), eligibility.frozen(snap), strategy, target, settings=settings,
                                 rules=adapter.rules() if adapter else None, composition=metrics.get("composition"))
     eligibility.require(verdict)
+    if metrics["data_quality"].get("quote_check") != verdict["quote_check"]:
+        raise ValueError("A conferência da grade de cotações difere da execução.")
     if metrics.get("financial_evidence") != verdict["financial"] or metrics.get("method") != verdict["method"]:
         raise ValueError("Ficha ou evidência financeira diverge da referência original.")
     return Frozen(record, signature, snap, settings, strategy, target, source, adapter, index, verdict)

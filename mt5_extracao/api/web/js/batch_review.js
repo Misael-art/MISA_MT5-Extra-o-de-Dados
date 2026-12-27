@@ -248,6 +248,21 @@ function missingSeries(data, submit) {
     h("div", {class:"toolbar wrap"}, h("label", {class:"check"}, approve, "Autorizo criar as séries selecionadas"), make));
 }
 
+function quoteQuality(proof, quality) {
+  const status = proof?.state;
+  let label = "Grade da janela não comprovada";
+  if (status === "verified") label = "Grade conferida · " + fmt.int(proof.expected) + " aberturas";
+  if (status === "continuous") label = "Intervalo contínuo na janela";
+  if (status === "mismatch") label = fmt.int(proof.unaccounted) + " sem barra · " + fmt.int(proof.outside) + " fora da grade";
+  if (status === "unresolved") label = fmt.int(proof.unaccounted) + " intervalos sem barra · " +
+      fmt.int(proof.outside) + " fora do alinhamento";
+  return h("div", {class:["continuous","verified"].includes(status) ? "" : "warn"}, label,
+    h("details", {class:"hint"}, h("summary", {}, "Relatório da série"), qualityText({quality}),
+      proof?.document_sha256 && h("div", {}, "Documento · " + proof.document_sha256.slice(0,12)),
+      h("div", {}, status === "verified" ? "Conferência pelo boletim histórico. Aberturas verificadas no recorte." :
+        "O relatório de blocos abrange a série. O intervalo da janela, sozinho, não certifica o calendário da fonte.")));
+}
+
 export function batchReview(data, confirm, back, prepare = null) {
   const { details, matrix, quality } = data;
   const body = h("div", { class: "batch-grid" }), note = h("span", { role: "status" });
@@ -272,7 +287,7 @@ export function batchReview(data, confirm, back, prepare = null) {
       { label: "Método e risco", wrap: true, value: methodButton },
       { label: "Barras e período no servidor", value: r => r.window.rows ?
         h("div", {}, fmt.int(r.window.rows) + " barras", h("div", {}, coverageText(r.window))) : "Sem barras" },
-      { label: "Qualidade", value: r => r.window.rows ? qualityText({ quality: quality[matrix[r.index].coverage?.key] }) : "Indisponível" },
+      { label: "Qualidade", value: r => r.window.rows ? quoteQuality(r.quote_check,quality[matrix[r.index].coverage?.key]) : "Indisponível" },
       { label: "Situação", wrap: true, value: statusDetail }
     ], rows.slice(start, start + size), { maxHeight: "26rem" }));
   }

@@ -76,7 +76,8 @@ class Window:
     error: str = ""
 
 
-def _measure(symbol, source, table, bars, spec, quality, server, clock, offset):
+def _measure(symbol, source, table, bars, spec, quality, server, clock, offset, *, start=None, end=None):
+    from mt5_extracao.analytics import quote_sessions
     times = pd.DatetimeIndex(bars.time)
     window = Window(symbol, source, dict(rows=len(times), start=str(times[0]), end=str(times[-1]), table=table),
                     content(bars, spec, server, clock, offset, quality), quality, spec, server, clock)
@@ -85,7 +86,8 @@ def _measure(symbol, source, table, bars, spec, quality, server, clock, offset):
                  tick_positive="tick_volume" in bars and bool((bars.tick_volume > 0).any()),
                  zero_spread=int((bars.spread == 0).sum()) if "spread" in bars else None,
                  ascending=times.is_monotonic_increasing and times.is_unique, complete={},
-                 times=times, sessions={})
+                 times=times, sessions={}, quote_check=quote_sessions.review(
+                     times, source.minutes, spec, start=start, end=end))
     if source is timeframes.Timeframe.M1:
         facts["aligned"] = (times == times.floor("min")).all() and bool((times.to_series().diff() == pd.Timedelta(minutes=1)).any())
         facts["positive"] = bool((bars.low > 0).all())
@@ -123,7 +125,7 @@ def read(db, symbol, source, start=None, end=None):
         quality = data_eligibility.assess(bars, bar_minutes=source.minutes or 1440, symbol=symbol, timeframe=source.name,
                                           evidence=datasets._evidence_items(evidence), derived=derived)
         return _measure(symbol, source, table, bars, spec, quality, server,
-                        db.time_context()["offset_state"], db.broker_utc_offset)
+                        db.time_context()["offset_state"], db.broker_utc_offset, start=start, end=end)
     except (TypeError, ValueError, ArithmeticError, KeyError) as exc:
         empty.error = "Confira os dados, o contrato e o relógio da série. " + str(exc)
         return empty
@@ -133,7 +135,7 @@ def frozen(snapshot):
     m = snapshot.manifest
     return _measure(m["symbol"], timeframes.parse(m["timeframe"]), None, snapshot.bars, snapshot.spec,
                     snapshot.quality, m["source"].get("server"), m["time"].get("offset_state"),
-                    m["time"].get("broker_utc_offset_hours"))
+                    m["time"].get("broker_utc_offset_hours"), **m["selection"])
 
 
 def _quantity(rules, spec):
@@ -215,7 +217,7 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
                 reject("alignment", "O Super ATR exige sobreposição de blocos completos e positivos em M1.")
         if not facts["ascending"]:
             reject("chronology", "A série precisa de horários únicos e crescentes.")
-        quality = data_eligibility.evaluate(window.quality, required)
+        quality = data_eligibility.evaluate(window.quality, required, quote_check=facts["quote_check"])
         limits.extend(quality["limitations"])
         proof = window.quality.get("offline_derivation")
         for reason in quality["reasons"]:
@@ -249,7 +251,8 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
                 limitations=list(dict.fromkeys(limits)), minimum=floor, warmup_end=warmed, volume=volume,
                 first_real=(window.facts or {}).get("first_real") if volume == "auto" else None,
                 financial=finance, exploratory=bool(limits or issues), fingerprint=window.fingerprint,
-                window=window.coverage, params=params, source=source.name, target=target.name, symbol=window.symbol,
+                window=window.coverage, quote_check=(window.facts or {}).get("quote_check"),
+                params=params, source=source.name, target=target.name, symbol=window.symbol,
                 strategy=strategy.key, rules=asdict(rules), costs=asdict(settings),
                 **({"offline_derivation":window.quality["offline_derivation"]}
                    if (window.quality or {}).get("offline_derivation") else {}))

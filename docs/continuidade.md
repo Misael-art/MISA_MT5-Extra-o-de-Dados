@@ -20,6 +20,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P2 · Grade e validação em grupo** A escolha individual continua disponível. A escolha em grupo compartilha a revisão dos dados e mantém uma referência, uma decisão e uma cadeia de avaliações por hipótese. Ver [Grade de hipóteses](INTEGRIDADE_BACKTESTS_PLUS.md#p2--grade-de-hipóteses-e-seleção-em-grupo).
 
+**P2 · Grade de cotação por janela** O mesmo serviço compara a grade na revisão e no manifesto congelado. Ver [Grade de cotação](INTEGRIDADE_BACKTESTS_PLUS.md#p2--grade-de-cotação-por-janela).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

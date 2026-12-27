@@ -55,6 +55,7 @@ def _run(chrome_plus):
         ["Confirmação","2025-02-03 00:00:00","2025-03-05 23:00:00","31","744"],
         ["Reserva","2025-03-07 00:00:00","2025-04-10 23:00:00","35","840"],
     ]
+    page.text("Intervalo contínuo na janela")
     page.capture("janelas-pesquisa")
     page.click("Confirmar execução")
     _await(page, "Concluído · 2/2 · lote")

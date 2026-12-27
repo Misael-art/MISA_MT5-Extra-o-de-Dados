@@ -44,10 +44,12 @@ def bulletin(symbol="Q"):
                 measured_until="2024-12-20T00:00:00Z", ticks=3000, days=10))
 
 
-def prepare(ctx, symbol="Q"):
+def prepare(ctx, symbol="Q", *, select=None):
     db = ctx.db
     ctx.config["STRATEGY"] = dict(account_currency="USD", slippage_points="1", commission_per_lot="2")
     bars = _bars(102*24, freq="h", start="2025-01-01")
+    if select is not None:
+        bars = select(bars).reset_index(drop=True)
     for col in ("open", "high", "low", "close"):
         bars[col] = (bars[col]/1000+1).round(5)
     assert db.save_ohlcv_data(symbol, "1 hora", bars, source=dict(provider="fixture", server="Fake-Demo"))

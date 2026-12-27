@@ -17,6 +17,25 @@ function withCharges(template) {
   download({ ...template, execution_profile:{ ...template.execution_profile, charges } });
 }
 
+function withSchedule(template, charges) {
+  const quote_schedule = {clock:"server", document_sha256:null,
+    week:{mon:[],tue:[],wed:[],thu:[],fri:[],sat:[],sun:[]}, exceptions:{}};
+  const note = {...template,execution_profile:{...template.execution_profile,quote_schedule}};
+  if (charges) withCharges(note);
+  else download(note);
+}
+
+function schedule(grid) {
+  if (!grid) return null;
+  const week = {mon:"Segunda",tue:"Terça",wed:"Quarta",thu:"Quinta",fri:"Sexta",sat:"Sábado",sun:"Domingo"};
+  return h("details", {}, h("summary", {}, "Grade documentada de cotação · " +
+      Object.keys(grid.exceptions).length + " exceções"),
+    h("p", {class:"hint"}, "Relógio do servidor · fim exclusivo · documento " + grid.document_sha256.slice(0,16)),
+    table([{label:"Dia", value:r=>week[r[0]]||r[0]},
+           {label:"Cotação", value:r=>r[1].map(v=>v.join(" a ")).join(" · ") || "Fechado"}],
+          [...Object.entries(grid.week), ...Object.entries(grid.exceptions).sort()], {maxHeight:"210px"}));
+}
+
 function reviewedTerms(data) {
   const spec = data.specification, terms = data.execution_profile, charges = terms.charges;
   const rows = ["buy", "sell"].map(key => ({ ...terms.reference[key], key }));
@@ -38,6 +57,7 @@ function reviewedTerms(data) {
     ], rows),
     h("p", {class:"hint"}, "Conhecido em " + data.documented_at + " · alavancagem 1 para " + terms.leverage +
       " · spread de " + fmt.int(data.spread_profile.ticks) + " ticks em " + data.spread_profile.days + " dias."),
+    schedule(terms.quote_schedule),
     !terms.margin_rates.fixed && h("p", {class:"warn"}, "Margem variável. As referências só permitem estimativa exploratória."),
     h("p", {class:"hint"}, charges ? "Extrato declarado · " + data.currency + " " + unit(charges.commission_per_lot) +
       " por lote por lado · deslizamento " + unit(charges.slippage_points) + " pts." :
@@ -130,10 +150,17 @@ export function historicalTerms(selection, changed) {
         data.server ? h("div", {class:"toolbar wrap"},
           h("button", { onclick: () => download(data.template) }, "Baixar modelo em branco"),
           h("button", { onclick: () => withCharges(data.template) }, "Baixar modelo com extrato de custos"),
+          h("button", { onclick: () => withSchedule(data.template, false) }, "Baixar modelo com grade de cotação"),
+          h("button", { onclick: () => withSchedule(data.template, true) }, "Baixar modelo com grade e extrato"),
           h("label", {}, "Conferir boletim ", input)) :
           h("p", { class:"warn" }, "Confirme a origem da base antes de importar o boletim."),
         h("p", {class:"hint"}, "Para documentar comissão ou deslizamento zero, inclua no modelo com extrato o SHA-256 e as linhas das duas operações anteriores ao boletim. " +
           "Em cada negócio, indique a hora com fuso, volume, preço cotado do lado executável, preço realizado, comissão com sinal e taxa extra."),
+        h("details", {class:"hint"}, h("summary", {}, "Como preencher a grade de cotação"),
+          h("p", {}, 'Em quote_schedule, informe o SHA-256 do documento e a semana de cotação do servidor. Use ["09:00","12:00"] ' +
+            'para cada intervalo. O fim é exclusivo. Divida à meia-noite e use 24:00 para o fim do dia. ' +
+            'Em exceptions uma data AAAA-MM-DD substitui o dia inteiro. Use [] para um fechamento.'),
+          h("p", {}, "A grade confere aberturas de barra. Não preenche falhas nem concede permissão de negociação.")),
         h("p", {class:"hint"}, "Uma declaração local não autentica a fonte nem altera a especificação atual. " +
           "A confirmação só acrescenta a revisão ao histórico. Preserve o documento original."),
         review);

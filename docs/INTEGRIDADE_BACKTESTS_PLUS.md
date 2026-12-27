@@ -251,3 +251,39 @@ Com alfa de 5%, o piso é o maior entre a configuração, 2.000 e 40 vezes a qua
 até o limite de 100.000 reamostragens. O livro mostra o menor valor ajustado atingível. Acima de
 5.000 hipóteses o protocolo permanece indisponível com esses parâmetros. Mesmo nas famílias menores,
 a resolução numérica sozinha não demonstra precisão estatística nem robustez fora da amostra.
+
+## P2 · Grade de cotação por janela
+
+Em **Contratos e custos**, abra **Vigência documentada do contrato**. Baixe o modelo com
+grade de cotação ou o modelo com grade e extrato. Registre os horários do documento que
+valia no período e já era conhecido à época. A [sessão de cotação](https://www.mql5.com/en/docs/marketinformation/symbolinfosessionquote)
+e a [sessão de negociação](https://www.mql5.com/en/docs/marketinformation/symbolinfosessiontrade)
+são consultas separadas no MQL5. O horário de entrada de uma estratégia é um terceiro conceito.
+
+O campo opcional `execution_profile.quote_schedule` tem quatro partes.
+
+- `clock` recebe `server`. O calendário usa a data civil da base com fuso comprovado.
+- `document_sha256` identifica o boletim em 64 caracteres hexadecimais minúsculos.
+  O responsável pela declaração conserva o original. A aplicação verifica o formato e
+  vincula o conteúdo da declaração à revisão. Não autentica o documento externo.
+- `week` traz as sete listas de intervalos de segunda a domingo nas chaves `mon`, `tue`,
+  `wed`, `thu`, `fri`, `sat` e `sun`. Uma lista vazia significa fechado. Um dia com pausa pode
+  ser representado por `[["09:00","12:00"],["13:00","17:30"]]`. O fim é exclusivo.
+  Divida horários noturnos à meia-noite. O fim do dia admite `24:00`.
+- `exceptions` substitui o dia inteiro pela data do servidor. Uma data em formato
+  `AAAA-MM-DD` associada a uma lista vazia fecha aquele dia. Sem exceções use `{}`.
+
+**Conferência.** Para períodos que dividem o dia, confira a abertura em cada intervalo da
+grade que intersecta a sessão de cotação. Dois trechos no mesmo bloco contam uma vez.
+A revisão usa os limites pedidos. Em **Base completa por série** observa da primeira à última
+abertura armazenada. Não há geração de barras, interpolação ou descarte de preços.
+A cobertura sem grade distingue uma sequência contínua da presença de intervalos sem barra.
+Aberturas faltantes, fora da grade, sem explicação documental ou em resolução sem suporte
+impedem a avaliação estrita. A revisão exploratória conserva os avisos. Nem uma sequência sem
+falhas aparentes nem uma grade local comprovam a existência de todos os ticks da fonte.
+
+O relatório bruto por blocos continua visível. Uma lacuna intradiária heurística é considerada
+uma pausa justificada somente quando a janela inteira coincide com a grade documentada
+e vigente. A verificação se repete no manifesto congelado. Compare datas da revisão com
+o livro do ensaio. Para reproduzir em uma base de testes, execute `tests/test_plus_quote_sessions.py`
+e as jornadas de boletim e confirmação. Há uma prova com o mesmo serviço em PostgreSQL.
