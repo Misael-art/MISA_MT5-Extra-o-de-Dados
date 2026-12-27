@@ -1,5 +1,19 @@
 # Plano de trabalho detalhado
 
+**Registro de continuidade** · [Estado das frentes locais e critérios de retomada](repasse/REGISTRO_FRENTES_MT5X.md). Este ramo preserva trabalho em curso. A prévia do Plus e os critérios de integração estão indicados no registro.
+
+## Acesso à aba Robôs com fonte ampliada
+
+O cenário de 900×620 com fonte ampliada mantém o acesso ao corpo da aba pelo
+teclado. Quando as ações do cabeçalho excedem uma linha, elas ocupam duas
+colunas enquanto houver largura para ambas. Os painéis roláveis oferecem
+Home, End, Page Up e Page Down com foco no gráfico de rolagem.
+
+O teste do menu do Inventário verifica as coordenadas de abertura, aciona os
+comandos Tk e confere a seleção do diálogo. A abertura nativa que aguarda
+interação fica fora da bancada automatizada. O teste do relatório de presets
+lê o JSON em UTF-8, como gravado pelo exportador.
+
 ## LAB-MULTI — Laboratório e presets multimercado
 
 Escopo e aceites no [roadmap multimercado](ROADMAP.md#laboratório-e-presets-multimercado--06122026).
@@ -32,6 +46,26 @@ por Expert, símbolo e timeframe. Rompimento falho e reteste ainda exigem
 implementação e aceite como sinais nativos. Contas netting e de bolsa exigem
 validação específica de titularidade, margem e especificação. Os resultados do
 EURUSD ficam vinculados ao símbolo e à fita da campanha.
+
+### Contexto causal por operação
+
+Em **Estratégias → Evidências do Laboratório**, compare ocorrências e amostra
+válida por padrão entre Procura e Validação. O retorno e o reteste usam o
+canal anterior ao rompimento. Cada entrada usa o candle fechado imediatamente
+anterior, construído com todos os minutos do timeframe da instância. Uma lacuna
+entre candles invalida a sequência de rompimento e reteste. O volume relativo
+de ticks e o volume real usam separadamente a mediana das últimas observações
+do mesmo horário em até 30 dias, exigindo pelo menos cinco amostras válidas.
+
+Para auditar a seleção por operação, use um arquivo de saída novo.
+
+```sh
+./run.sh --cli laboratory multimarket-study --symbol EURUSD --matrix a647ffeb107d9e67 --out contexto-eurusd.json
+```
+
+O JSON inclui a origem, a etapa, o timeframe, a abertura da operação e o
+horário em que seu candle de contexto fechou, quando disponível. O relatório
+exclui a Reserva e pode ser verificado pelo SHA-256 do conteúdo canônico.
 
 <a id="gradientes-execucao-e-aceites"></a>
 
@@ -130,7 +164,7 @@ neste host.
 
 | ID | Leitura | O que fica em aberto |
 |---|---|---|
-| EST-LAB-01 | No máximo uma entrada nova por família armada e por direção. A precedência é ordem declarada no perfil, congelada antes da corrida. | Contar a sobreposição que `portfolio_exposure` e a soma de livros já conseguem mostrar. A contagem não autoriza o filtro. |
+| EST-LAB-01 | No máximo uma entrada nova por família armada e por direção. A precedência é ordem declarada no perfil, congelada antes da corrida. | Contagem em `combo_book.family_admission` desde 06/12/2026. O teste focado não rodou neste host. O filtro continua hipótese. |
 | EST-LAB-02 | Publicar a fração do MFE ainda presente no fechamento. A saída por devolução, com números declarados no perfil, é hipótese à parte. | Outro agente pode preferir o breakeven que o replay Ultra já nomeia. |
 | EST-LAB-03 | A pausa `pause_days` já está na régua e na soma de livros em Python. | Conferir o Strategy Tester nativo. Nenhum Expert novo entra por esta linha. |
 
@@ -584,6 +618,11 @@ paridade iCCI têm gates próprios.
 E14-CALC-01 em validação: HADOUKEN PR85/569718c,169 testes portáveis em lotes,
 compilação MetaEditor/Wine0/0 e25 testes App de pin/referência congelada aprovados.
 Pin App em reconciliação na PR313; prévia e aceites nativos têm gates próprios.
+
+No monitor CLI do App, a consulta exige a conta e o servidor registrados e
+filtra ativo e magic. O caixa dos fills inclui comissão e taxa de entradas e
+saídas observadas. Os resultados de saída continuam explícitos por fill. A
+indisponibilidade de histórico ou posições é informada separadamente.
 
 **Atualização de 03/11/2026:** a composição de desenvolvimento reconciliada é
 App E14 `0993ae7`/PR279, HADOUKEN `d4d389e`/PR84 e Safety `27b8599`/PR11.
@@ -4580,6 +4619,21 @@ permite fixar a guia e medir preços, pontos, percentual e quantidade de candles
 usa a especificação gravada e os lotes escolhidos. A árvore administra marcadores, texto, níveis e
 Fibonacci. A barra flutuante guarda favoritos na sessão da aba. O menu Imagem e backup salva ou copia
 o PNG e exporta ou importa o JSON de estudos do ativo.
+
+**Tela cheia e comparação por operação.** Os gráficos do painel vivo mantêm ferramentas acessíveis
+na janela expandida. A linha de preço mostra duração, gain/loss, extremos antes da saída, tempo até
+cada extremo e cruzamentos da entrada para a operação escolhida. As faixas alinham os valores à saída
+e mostram médias de referência da Procura e Validação, com a amostra de cada métrica. A Reserva fica
+fora da referência. O diagnóstico complementa o livro com minutos completos, Bid ou Ask estimado e
+mudanças de lado nos fechamentos M1. O cálculo detalhado só é solicitado ao ativar a comparação.
+
+**Marcações manuais e calendário na linha do tempo.** Texto ancorado suporta edição
+e conserva o rascunho durante renderizações do painel. Setas direcionais e linhas
+verticais são estudos administrados pela árvore e pelo backup JSON. Tipos de entrada
+e de saída podem ser selecionados no preço. A entrada usa lado, padrão e método
+registrado no comparativo quando a identidade coincide. A saída usa o motivo do
+livro. As faixas de calendário usam horas, dias, semanas do mês e meses do ano
+do servidor. A faixa de horas é disponível no agrupamento H1/H4.
 
 **Perfil diário da fita.** `ultra_market.Coverage` passou a guardar, por dia do relógio do servidor, os ticks
 executáveis e o histograma do spread (`daily`: ticks, média, mediana e p90 em ticks) e aponta os dias anômalos

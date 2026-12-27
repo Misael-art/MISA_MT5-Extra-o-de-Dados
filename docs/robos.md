@@ -156,7 +156,13 @@ aprovada com o mesmo preset, conta **de demonstração** conectada e PARAR TUDO 
 real, o programa recusa. Com tudo certo, repita com `--close-terminal`: o programa fecha o MetaTrader 5 e o abre de
 novo com o robô no gráfico, na mesma conta.
 
-`mt5x robots monitor <robô>` mostra as posições abertas, as que estão sem stop e o resultado desde o início.
+`mt5x robots monitor <robô>` consulta a conta e o servidor registrados no início
+da sessão e filtra o ativo e o magic do robô. Mostra posições abertas, posições
+sem stop, fills de saída e caixa dos fills registrados desde o início. O caixa
+soma lucro, swap, comissão e taxa de cada fill de entrada ou saída no recorte.
+Uma saída parcial conta como fill. Lançamentos avulsos da conta ficam fora
+deste recorte. Se o MT5 não devolver posições ou histórico, o grupo afetado
+aparece como indisponível. Com `--watch`, a conta é revalidada a cada consulta.
 Com `--watch`, ele fica acompanhando e mostra um aviso do sistema (pop-up) a cada operação do robô, a cada posição
 sem stop e se a leitura do MetaTrader 5 cair. Ctrl+C encerra só o acompanhamento, não o robô.
 

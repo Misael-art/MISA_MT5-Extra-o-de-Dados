@@ -171,6 +171,12 @@ def add_parser(sub):
     presets.add_argument("--experimental-marginal", action="store_true",
                          help="compara a carteira experimental com e sem cada rota de amostra reduzida")
     presets.set_defaults(func=run)
+    multimarket = actions.add_parser("multimarket-study", help="exporta contexto causal da Procura e Validação por operação")
+    multimarket.add_argument("--symbol", required=True)
+    multimarket.add_argument("--matrix", help="matriz congelada, ou a origem do painel quando omitida")
+    multimarket.add_argument("--robot", help="chave do Expert para consultar métodos")
+    multimarket.add_argument("--out", required=True, type=Path, help="arquivo JSON novo")
+    multimarket.set_defaults(func=run)
     champions = actions.add_parser("champion-portfolio",
                                    help="passe nativo da carteira de campeões no Strategy Tester (DEMO, fita da janela comum)")
     champions.add_argument("--matrix", help="identificador da matriz completa")
@@ -548,6 +554,28 @@ def run(args, ctx):
                        experimental_marginal=args.experimental_marginal)
         if args.out:
             campaign_presets.write(args.out, result)
+    elif args.laboratory_action == "multimarket-study":
+        from ..robots import catalog, operational_methods
+        from . import campaign_presets, multimarket_study, strategy_board
+        output = args.out.expanduser()
+        if output.exists():
+            raise ValueError("Escolha um arquivo novo para exportar o contexto multimercado.")
+        entry = strategy_board.compute(ctx.db, ctx.config, args.symbol, matrix_id=args.matrix)
+        if entry["state"] != "pronto":
+            raise ValueError(entry["note"])
+        comparison = entry["group"]["comparison"]
+        key = args.robot or comparison["default_robot"]
+        if args.robot and key not in comparison["robots"]:
+            raise ValueError("O Expert informado não faz parte da campanha selecionada.")
+        robots = {robot.key: robot for robot in catalog.load_catalog(ctx.config, ctx.db)}
+        study = multimarket_study.build(
+            ctx.db, entry, key, lambda ident: operational_methods.profile(robots[ident]) if ident in robots else None,
+            include_observations=True)
+        try:
+            campaign_presets.write(output, study)
+        except FileExistsError as error:
+            raise ValueError("Escolha um arquivo novo para exportar o contexto multimercado.") from error
+        result = dict(path=str(output), study_sha256=study["sha256"], observations=len(study["observations"]))
     elif args.laboratory_action == "trajectory-prepare":
         from . import trajectory_study
         result = trajectory_study.prepare(args.training_pass, args.training, args.evaluation, args.out, rule=args.rule,

@@ -538,13 +538,17 @@ class UIManager:
             self._header_layout_job = None
             return
         self._header_layout_key = key
-        one_row = sum(widths) + 8 * (len(widths) - 1) <= available
+        # Quando falta pouco para uma única linha, duas colunas preservam a
+        # altura da página sem encurtar os rótulos nem ocultar ações.
+        gap = 8
+        full_width = sum(widths) + gap * (len(widths) - 1)
+        paired_width = max(widths[::2]) + max(widths[1::2]) + gap
+        columns = len(widths) if full_width <= available else 2 if paired_width <= available else 1
         for index, button in enumerate(self.header_action_buttons):
-            button.grid(row=0 if one_row else index, column=index if one_row else 0,
-                        sticky="e", padx=(8 if one_row and index else 0, 0),
-                        pady=(4 if not one_row and index else 0, 0))
-        actions_width = sum(widths) + 8 * (len(widths) - 1) if one_row else max(widths)
-        same_row = brand_width + connection_width + actions_width + 24 <= available
+            row, column = divmod(index, columns)
+            button.grid(row=row, column=column, sticky="e", padx=(gap if column else 0, 0),
+                        pady=(4 if row else 0, 0))
+        same_row = columns == len(widths) and brand_width + connection_width + full_width + 24 <= available
         connection_below = brand_width + connection_width + 12 > available
         self.mt5_status_value.configure(
             wraplength=max(1, available - self.mt5_status_dot.winfo_reqwidth() - 18) if connection_below else 0)
@@ -556,7 +560,7 @@ class UIManager:
                                   column=2 if same_row else 0, columnspan=1 if same_row else 2,
                                   sticky="e", padx=(12 if same_row else 0, 0),
                                   pady=(0 if same_row else 4, 0))
-        caption_fits = (same_row and brand_width + connection_width + actions_width +
+        caption_fits = (same_row and brand_width + connection_width + full_width +
                         self.caption_label.winfo_reqwidth() + 36 <= available)
         if caption_fits:
             self.caption_label.pack(side=tk.LEFT, padx=(12, 0), pady=(6, 0))

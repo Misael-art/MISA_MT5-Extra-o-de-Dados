@@ -32,11 +32,13 @@ resultado. Este registro não altera o runtime.
 
 Avaliação não definitiva de filtro e de saída:
 [ESTUDO_LAB_FILTRO_20261206](ESTUDO_LAB_FILTRO_20261206.md).
-EST-LAB-01 (uma admissão por família e por direção), EST-LAB-02 (fração do
-MFE ainda presente no fechamento, com a saída por devolução como hipótese
-separada) e EST-LAB-03 (a pausa do Expert já está na régua). Outro agente
-pode explorar as mesmas funções. Este registro não altera o runtime e não
-desloca a fila P0 de 13/11/2026.
+EST-LAB-01 (uma admissão por família e por direção; a contagem está em
+`combo_book.family_admission` e o filtro continua hipótese), EST-LAB-02
+(fração do MFE ainda presente no fechamento, com a saída por devolução como
+hipótese separada) e EST-LAB-03 (a pausa do Expert já está na régua). Outro
+agente pode explorar as mesmas funções. A contagem não recusa entrada. O
+teste focado dela não foi executado neste host. Este registro não desloca
+a fila P0 de 13/11/2026.
 
 ## Extensão Fase 18 — relações e aderência dos setups
 

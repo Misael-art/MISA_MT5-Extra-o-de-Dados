@@ -1,0 +1,248 @@
+  var CU_OPERATION_FIELDS = {
+    duration_min: {label: "Duração", unit: "minutes"},
+    pnl: {label: "Gain / Loss", unit: "money"},
+    pre_mfe: {label: "Máximo positivo antes da saída", unit: "price"},
+    pre_mae: {label: "Máximo negativo antes da saída", unit: "price"},
+    mfe_min: {label: "Tempo até o máximo positivo", unit: "minutes"},
+    mae_min: {label: "Tempo até o máximo negativo", unit: "minutes"},
+    entry_crosses: {label: "Cruzamentos da entrada", unit: "count"}
+  };
+  var CU_OPERATION_KEYS = Object.keys(CU_OPERATION_FIELDS);
+  var CU_OPERATION_FIELDS_ON = new Set(CU_OPERATION_KEYS);
+  var CU_OPERATION_INDEX = new WeakMap();
+
+  function cuOperationKey(op) { return op.run_id + "/" + op.seq; }
+
+  function cuOperationIndex(D) {
+    var cached = CU_OPERATION_INDEX.get(D);
+    if (cached) return cached;
+    var byKey = new Map(), byCandle = new Map(), rows = {};
+    CU_OPERATION_KEYS.forEach(function (key) { rows[key] = new Map(); });
+    D.operations.forEach(function (op) {
+      byKey.set(cuOperationKey(op), op);
+      new Set([op.entry, op.exit]).forEach(function (index) {
+        if (index == null) return;
+        if (!byCandle.has(index)) byCandle.set(index, []);
+        byCandle.get(index).push(op);
+      });
+      CU_OPERATION_KEYS.forEach(function (key) {
+        var value = op[key];
+        if (!Number.isFinite(value)) return;
+        var candles = rows[key], group = candles.get(op.exit);
+        if (group) {
+          group.low = Math.min(group.low, value); group.high = Math.max(group.high, value);
+          group.sum += value; group.n++;
+        } else candles.set(op.exit, {low: value, high: value, sum: value, n: 1});
+      });
+    });
+    cached = {byKey: byKey, byCandle: byCandle, rows: rows};
+    CU_OPERATION_INDEX.set(D, cached);
+    return cached;
+  }
+
+  function cuOperationUnit(key, D) {
+    var unit = CU_OPERATION_FIELDS[key].unit;
+    if (unit === "price") return (D.chart_contract || {}).point ? "pontos" : "preço";
+    if (unit === "minutes") return "min";
+    if (unit === "money") return D.currency && D.currency !== "Moeda não declarada" ? D.currency : "moeda do livro";
+    return "vezes";
+  }
+
+  function cuOperationValue(key, value, D, average) {
+    if (value == null) return "—";
+    var unit = cuOperationUnit(key, D);
+    var point = (D.chart_contract || {}).point;
+    if (unit === "pontos") value /= point;
+    if (unit === "preço") return cuPriceText(value, D);
+    return cuShow(value, unit === "vezes" && !average ? 0 : unit === "min" || unit === "pontos" ? 1 : 2) + " " + unit;
+  }
+
+  function cuOperationRows(D, view, first, end) {
+    if (!CU.tradeMetrics || !D.operation_references) return [];
+    var data = cuOperationIndex(D), selected = data.byKey.get(view.operation);
+    return CU_OPERATION_KEYS.filter(function (key) { return CU_OPERATION_FIELDS_ON.has(key); }).map(function (key) {
+      var groups = [], values = [];
+      for (var i = first; i < end; i++) {
+        var group = data.rows[key].get(i);
+        if (!group) continue;
+        groups.push([i, group]);
+        values.push(group.low, group.high);
+      }
+      var reference = D.operation_references[key];
+      if (reference.mean != null) values.push(reference.mean);
+      if (key === "pnl") values.push(0);
+      return {key: "operation-" + key, label: CU_OPERATION_FIELDS[key].label, unit: cuOperationUnit(key, D),
+        groups: groups, values: values, metric: key, reference: reference, selected: selected, height: 75};
+    });
+  }
+
+  function cuDrawOperationRow(ink, row, D, x, y, left, plot, first, end) {
+    var trend = "", extremes = "", marks = "";
+    row.groups.forEach(function ([i, group]) {
+      var cx = x(i).toFixed(2), middle = y(group.sum / group.n).toFixed(2);
+      extremes += "M" + cx + " " + y(group.low).toFixed(2) + "V" + y(group.high).toFixed(2);
+      marks += "M" + (Number(cx) - 2) + " " + middle + "h4";
+      trend += (trend ? "L" : "M") + cx + " " + middle;
+    });
+    cuSvg(ink, "path", {d: extremes, fill: "none", stroke: "var(--muted)", opacity: .52});
+    cuSvg(ink, "path", {d: trend, fill: "none", stroke: "var(--text)", opacity: .48});
+    cuSvg(ink, "path", {d: marks, fill: "none", stroke: "var(--text)", "stroke-width": 1.6});
+    var mean = row.reference.mean;
+    if (mean != null) {
+      cuSvg(ink, "line", {x1: left, x2: left + plot, y1: y(mean), y2: y(mean), stroke: "var(--accent)",
+        "stroke-dasharray": "5 4", "data-cu-average": row.metric});
+    }
+    var op = row.selected;
+    if (op && op.exit >= first && op.exit < end && Number.isFinite(op[row.metric])) {
+      cuSvg(ink, "circle", {cx: x(op.exit), cy: y(op[row.metric]), r: 4.5, fill: cuColor(op.pnl),
+        stroke: "var(--surface)", "data-cu-operation-point": row.metric});
+    }
+  }
+
+  function cuOperationStats(op, D) {
+    var nodes = [];
+    CU_OPERATION_KEYS.forEach(function (key) {
+      if (!CU_OPERATION_FIELDS_ON.has(key)) return;
+      var ref = D.operation_references[key], value = op && op[key];
+      var formatted = cuOperationValue(key, value, D, false);
+      if (op && value != null && key === "pnl") formatted = (value > 0 ? "Gain " : value < 0 ? "Loss " : "Zero ") + formatted;
+      if (op && value != null && (key === "mfe_min" || key === "mae_min")) {
+        formatted = cuShow(value - .5, 1) + " – " + cuShow(value + .5, 1) + " min";
+      }
+      if (op && value != null && (key === "pre_mfe" || key === "pre_mae")) {
+        var spec = D.chart_contract || {};
+        if (spec.tick_size && spec.tick_value && spec.currency && op.lots > 0) {
+          formatted += " · ≈ " + cuShow(value / spec.tick_size * spec.tick_value * op.lots) + " " + spec.currency;
+        }
+      }
+      nodes.push(el("span", {"class": "cu-operation-readout", "data-cu-operation-readout": key}, [
+        el("strong", {text: CU_OPERATION_FIELDS[key].label + " "}), formatted + " × média " +
+        cuOperationValue(key, ref.mean, D, true) + " (n=" + ref.n + ")"
+      ]));
+    });
+    var ref = D.operation_references.pnl;
+    if (CU_OPERATION_FIELDS_ON.has("pnl") && ref.n) nodes.push(el("small", {
+      text: "Referência · " + cuShow(100 * ref.gains / ref.n, 1) + "% gains · " + cuShow(100 * ref.losses / ref.n, 1) +
+        "% losses · " + (ref.n - ref.gains - ref.losses) + " zeradas"
+    }));
+    return nodes;
+  }
+
+  function cuOperationControls(D, view, draw) {
+    var details = el("details", {"class": "cu-operation-controls"}, [el("summary", {text: "Comparar operações no preço"})]);
+    details.open = CU.tradeMetrics;
+    var current = el("div", {"class": "cu-operation-current"});
+    var readout = el("div", {"class": "cu-operation-current", role: "status"});
+    var select = el("select", {"aria-label": "Operação do candle"});
+    var data = D.operation_references ? cuOperationIndex(D) : null;
+    var byRun = new Map(D.selected_instances.map(function (run) { return [run.key, run]; }));
+    details.appendChild(cuButton(CU.tradeMetrics ? "Desativar comparação" : "Ativar comparação", function () {
+      CU.tradeMetrics = !CU.tradeMetrics;
+      cuReload(true);
+    }, CU.tradeMetrics));
+    var noChange = {node: details, choose: function () {}};
+    if (!data) return noChange;
+    var fields = el("fieldset", {}, [el("legend", {text: "Métricas e linhas da média"})]);
+    CU_OPERATION_KEYS.forEach(function (key) {
+      var field = el("input", {type: "checkbox", "data-cu-metric": key});
+      field.checked = CU_OPERATION_FIELDS_ON.has(key);
+      field.addEventListener("change", function () {
+        if (field.checked) CU_OPERATION_FIELDS_ON.add(key); else CU_OPERATION_FIELDS_ON.delete(key);
+        read(); draw();
+      });
+      fields.appendChild(el("label", {}, [field, CU_OPERATION_FIELDS[key].label]));
+    });
+
+    function read() {
+      var op = data.byKey.get(view.operation), source = op && op.path_side;
+      var message = op && source ? (op.path_bars + " candles M1 · " + (source === "bid" ? "Bid" : "Ask estimado") +
+        (op.entry_time ? " · Fechou " + cuDate(op.exit_time) : "")) : "Trajetória M1 indisponível para a operação.";
+      readout.replaceChildren(...cuOperationStats(op, D), el("small", {text: message}));
+    }
+    function choose(index) {
+      var list = data.byCandle.get(index) || [];
+      if (!list.some(function (op) { return cuOperationKey(op) === view.operation; })) {
+        view.operation = list.length ? cuOperationKey(list[0]) : "";
+      }
+      view.operationCandle = index;
+      select.replaceChildren(...(list.length ? list.map(function (op) {
+        var run = byRun.get(op.run_id) || {};
+        return el("option", {value: cuOperationKey(op), text: (run.label || op.run_id.slice(0, 12)) + " " + (run.timeframe || "") +
+          " · #" + op.seq + " · " + cuDate(op.exit_time) + " · " + cuShow(op.pnl)});
+      }) : [el("option", {text: "Nenhuma operação neste candle", value: ""})]));
+      select.value = view.operation;
+      select.disabled = !list.length;
+      read();
+    }
+    select.addEventListener("change", function () { view.operation = select.value; read(); draw(); });
+    var candle = view.operationCandle;
+    if (candle == null) {
+      var first = D.operations.find(function (op) { return op.exit >= view.start && op.exit < view.start + view.length; });
+      candle = first ? first.exit : Math.floor(view.start);
+    }
+    choose(candle);
+    current.append(el("label", {}, ["Operação do candle ", select]),
+      el("small", {text: "Fixe a guia em um candle para escolher entre as operações que passaram por ele na entrada ou na saída."}));
+    details.append(fields, current, readout, el("p", {"class": "hint", text:
+      "Linha tracejada: média das operações abertas e fechadas na mesma etapa de Procura ou Validação. " +
+      "A Reserva fica fora da média. Traço fino: média por candle de saída. Haste: mínimo e máximo no candle. " +
+      "Os extremos usam minutos completos antes da saída e o tempo aparece como intervalo. " +
+      "Os cruzamentos contam mudanças de lado nos fechamentos M1, sem contar toques nem ligar lacunas."}));
+    return {node: details, choose: choose};
+  }
+
+  function cuDrawOperationPrice(layer, D, view, x, y, first, end, right) {
+    if (!CU.tradeMetrics || !D.operation_references || !view.operation || !CU_OPERATION_FIELDS_ON.size) return;
+    var op = cuOperationIndex(D).byKey.get(view.operation);
+    if (!op || op.entry == null || op.entry_price == null || op.exit < first || op.entry >= end) return;
+    var ink = cuSvg(layer, "g", {"data-cu-operation-overlay": "", "pointer-events": "none"});
+    var interval = {H1: 3600000, H4: 14400000, D1: 86400000}[D.timeframe];
+    function at(iso, i) {
+      var fraction = (Date.parse(iso + "Z") - Date.parse(D.times[i] + "Z")) / interval;
+      return x(i - .5 + cuClamp(fraction, 0, 1));
+    }
+    var start = at(op.entry_time, op.entry), finish = at(op.exit_time, op.exit);
+    var py = y(op.entry_price), color = cuColor(op.pnl);
+    function legend(cx, cy, color, label) {
+      var nearRight = cx + label.length * 6 > right;
+      cuSvg(ink, "text", {x: cx + (nearRight ? -5 : 5), y: cy - 4, fill: color,
+        "text-anchor": nearRight ? "end" : "start", "font-size": 11}, label);
+    }
+    function segment(a, b, level, color, label) {
+      var line = cuSvg(ink, "line", {x1: a, x2: b, y1: level, y2: level, stroke: color,
+        "stroke-width": 1.6, "stroke-dasharray": "5 3"});
+      cuSvg(line, "title", {}, label);
+      legend(Math.max(a, b), level, color, label);
+    }
+    if (CU_OPERATION_FIELDS_ON.has("pnl") && op.exit_price != null) {
+      cuSvg(ink, "line", {x1: start, x2: finish, y1: py, y2: y(op.exit_price),
+        stroke: color, "stroke-width": 2});
+      cuSvg(ink, "circle", {cx: finish, cy: y(op.exit_price), r: 4, fill: color, stroke: "var(--surface)"});
+      legend(finish, y(op.exit_price) - 2, color, (op.pnl > 0 ? "Gain " : op.pnl < 0 ? "Loss " : "Zero ") + cuShow(op.pnl));
+    }
+    if (CU_OPERATION_FIELDS_ON.has("duration_min") || CU_OPERATION_FIELDS_ON.has("entry_crosses")) {
+      var lines = [];
+      if (CU_OPERATION_FIELDS_ON.has("duration_min")) lines.push(cuOperationValue("duration_min", op.duration_min, D, false));
+      if (CU_OPERATION_FIELDS_ON.has("entry_crosses")) {
+        lines.push(op.entry_crosses == null ? "Cruzamentos —" : op.entry_crosses + " cruzamentos");
+      }
+      segment(start, finish, py, "var(--text)", lines.join(" · "));
+    }
+    [["pre_mfe", "mfe_min", CU_COLORS.gain], ["pre_mae", "mae_min", CU_COLORS.loss]].forEach(function ([key, timing, tone]) {
+      var showExtreme = CU_OPERATION_FIELDS_ON.has(key), showTime = CU_OPERATION_FIELDS_ON.has(timing);
+      if (!(showExtreme || showTime) || !Number.isFinite(op[key]) || op[key] === 0) return;
+      var price = op.entry_price + op.direction * op[key], point = finish;
+      var label = showExtreme ? cuOperationValue(key, op[key], D, false) : "";
+      if (Number.isFinite(op[timing])) {
+        var time = new Date(Date.parse(op.entry_time + "Z") + op[timing] * 60000).toISOString().slice(0, -1);
+        var i = cuStudyIndex(D, time);
+        if (i >= 0) {
+          point = at(time, i);
+          cuSvg(ink, "line", {x1: point, x2: point, y1: py, y2: y(price), stroke: tone, "stroke-dasharray": "3 3"});
+          cuSvg(ink, "circle", {cx: point, cy: y(price), r: 3, fill: tone});
+        }
+        if (showTime) label += (label ? " · " : "") + cuShow(op[timing] - .5, 1) + "–" + cuShow(op[timing] + .5, 1) + " min";
+      }
+      segment(start, point, y(price), tone, label);
+    });
+  }

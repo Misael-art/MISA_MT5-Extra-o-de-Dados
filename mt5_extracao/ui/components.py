@@ -682,11 +682,17 @@ class ScrollableContent(ttk.Frame):
         self.canvas.bind("<Configure>", self._canvas_changed, add="+")
         self.canvas.bind("<Prior>", lambda event: self._page(-1))
         self.canvas.bind("<Next>", lambda event: self._page(1))
+        self.canvas.bind("<Home>", lambda event: self._edge(0))
+        self.canvas.bind("<End>", lambda event: self._edge(1))
         self._apply_theme()
         theme.on_change(self._apply_theme)
 
     def _page(self, direction):
         self.canvas.yview_scroll(direction, "pages")
+        return "break"
+
+    def _edge(self, fraction):
+        self.canvas.yview_moveto(fraction)
         return "break"
 
     def _apply_theme(self):

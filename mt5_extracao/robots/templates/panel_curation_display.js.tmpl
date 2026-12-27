@@ -1,0 +1,145 @@
+  var CU_CALENDAR = {
+    hour: "Horas do dia", day: "Dias do mês", week: "Semanas do mês", month: "Meses do ano"
+  };
+  var CU_MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+  var CU_TRADE_MARKS = {entry: "Entrada", exit: "Saída"};
+
+  function cuChartDisplay(D, hasPrice, draw) {
+    var settings = CU_WORKSPACE;
+    var display = el("details", {"class": "cu-chart-display"}, [
+      el("summary", {text: "Exibir tipos de operação e calendário"})
+    ]);
+    display.open = settings.displayOpen;
+    display.addEventListener("toggle", function () { settings.displayOpen = display.open; });
+    function fieldset(title) { return el("fieldset", {}, [el("legend", {text: title})]); }
+    function box(group, attrs, text, action) {
+      var input = el("input", {type: "checkbox", ...attrs});
+      input.addEventListener("change", function () { action(input.checked); draw(); });
+      group.appendChild(el("label", {}, [input, text]));
+      return input;
+    }
+    var calendar = fieldset("Calendário · horário do servidor");
+    Object.entries(CU_CALENDAR).forEach(function ([key, label]) {
+      var unavailable = key === "hour" && D.timeframe === "D1";
+      box(calendar, {"data-cu-calendar-choice": key, ...(unavailable ? {disabled: ""} : {})},
+        label, function (checked) {
+          if (checked) settings.calendar.add(key); else settings.calendar.delete(key);
+        }).checked = !unavailable && settings.calendar.has(key);
+    });
+    display.appendChild(calendar);
+    if (D.timeframe === "D1") display.appendChild(el("small", {text: "As horas do dia estão disponíveis em H1 e H4."}));
+    if (!hasPrice) {
+      display.appendChild(el("p", {"class": "hint", text: "Exiba a faixa Preço para marcar os tipos de entrada e saída."}));
+      return display;
+    }
+    Object.entries(CU_TRADE_MARKS).forEach(function ([side, label]) {
+      var group = fieldset("Tipos de " + label.toLowerCase());
+      var kinds = [...new Set(D.operations.filter(function (op) { return op[side] != null; })
+        .map(function (op) { return op[side + "_kind"]; }).filter(Boolean))].sort(function (a, b) {
+          return a.localeCompare(b, "pt-BR");
+        });
+      var choice = settings.tradeTypes[side], inputs = [];
+      function update() {
+        var count = 0;
+        inputs.forEach(function ([kind, input]) {
+          input.checked = choice.all || choice.values.has(kind);
+          count += Number(input.checked);
+        });
+        all.checked = !!inputs.length && count === inputs.length;
+        all.indeterminate = count > 0 && count < inputs.length;
+      }
+      var all = box(group, {"data-cu-trade-all": side, ...(kinds.length ? {} : {disabled: ""})},
+        "Todas as " + label.toLowerCase() + "s", function (checked) {
+          choice.all = checked; choice.values.clear(); update();
+        });
+      kinds.forEach(function (kind) {
+        var input = box(group, {"data-cu-trade-choice": side}, kind, function (checked) {
+          if (choice.all) { choice.values = new Set(kinds); choice.all = false; }
+          if (checked) choice.values.add(kind); else choice.values.delete(kind);
+          update();
+        });
+        inputs.push([kind, input]);
+      });
+      if (!kinds.length) group.appendChild(el("small", {text: "Sem registros nesta seleção."}));
+      update();
+      display.appendChild(group);
+    });
+    display.appendChild(el("small", {text: "Triângulo · entrada. Losango · saída. Passe sobre a marca ou fixe o candle para ler o tipo."}));
+    return display;
+  }
+
+  function cuCalendarRows(D) {
+    return Object.entries(CU_CALENDAR).filter(function ([key]) {
+      return CU_WORKSPACE.calendar.has(key) && (key !== "hour" || D.timeframe !== "D1");
+    }).map(function ([key, label]) { return {key: "calendar-" + key, calendar: key, label: label, height: 29}; });
+  }
+
+  function cuCalendarPeriod(time, key) {
+    var day = time.slice(0, 10), month = day.slice(0, 7), number = Number(day.slice(8));
+    if (key === "hour") return [time.slice(0, 13), time.slice(11, 13) + "h"];
+    if (key === "day") return [day, day.slice(8) + "/" + day.slice(5, 7)];
+    if (key === "month") return [month, CU_MONTHS[Number(month.slice(5)) - 1] + " " + month.slice(0, 4)];
+    var week = Math.ceil(number / 7);
+    return [month + "/" + week, "Sem. " + week + " · " + CU_MONTHS[Number(month.slice(5)) - 1]];
+  }
+
+  function cuDrawCalendar(layer, ink, D, row, x, step, left, right, top, first, end) {
+    layer.setAttribute("data-cu-calendar", row.calendar);
+    cuSvg(layer, "text", {x: left - 5, y: top + 18, "font-size": 9, "text-anchor": "end", fill: "var(--text)"}, row.label);
+    var previous, tickPath = "", nextLabel = left;
+    for (var i = first; i < end; i++) {
+      var [key, label] = cuCalendarPeriod(D.times[i], row.calendar);
+      if (key === previous) continue;
+      previous = key;
+      var boundary = Math.max(left, x(i) - step / 2);
+      tickPath += "M" + boundary.toFixed(2) + " " + top + "v" + row.height;
+      var width = label.length * 6 + 8;
+      if (boundary < nextLabel || boundary + width > right) continue;
+      cuSvg(ink, "text", {x: boundary + 4, y: top + 19, "font-size": 11, fill: "var(--text)"}, label);
+      nextLabel = boundary + width;
+    }
+    cuSvg(ink, "path", {d: tickPath, fill: "none", stroke: "var(--muted)", opacity: .45});
+  }
+
+  function cuTradeTypeSelected(side, op) {
+    var choice = CU_WORKSPACE.tradeTypes[side];
+    return choice.all || choice.values.has(op[side + "_kind"]);
+  }
+
+  function cuMarkedTradeTypes(D, first, end) {
+    var active = Object.keys(CU_TRADE_MARKS).filter(function (side) {
+      var choice = CU_WORKSPACE.tradeTypes[side];
+      return choice.all || choice.values.size;
+    });
+    var candles = new Map();
+    if (!active.length) return candles;
+    D.operations.forEach(function (op) {
+      active.forEach(function (side) {
+        var i = op[side], price = op[side + "_price"], kind = op[side + "_kind"];
+        if (i == null || i < first || i >= end || !kind || !cuTradeTypeSelected(side, op)) return;
+        if (!candles.has(i)) candles.set(i, new Map());
+        var marks = candles.get(i), key = [side, price, kind].join("/");
+        if (!marks.has(key)) marks.set(key, {side: side, price: price, kind: kind, n: 0});
+        marks.get(key).n++;
+      });
+    });
+    return candles;
+  }
+
+  function cuTradeMarkLabel(mark) {
+    return CU_TRADE_MARKS[mark.side] + " · " + mark.kind + (mark.n > 1 ? " ×" + mark.n : "");
+  }
+
+  function cuDrawTradeTypes(ink, candles, x, price) {
+    candles.forEach(function (marks, i) {
+      marks.forEach(function (mark) {
+        if (!Number.isFinite(mark.price)) return;
+        var isEntry = mark.side === "entry", at = x(i) + (isEntry ? -4 : 4), yy = price.y(mark.price);
+        var d = isEntry ? "M0 -5l5 8h-10Z" : "M0 -5l5 5l-5 5l-5 -5Z";
+        var node = cuSvg(ink, "path", {d: d, transform: "translate(" + at + " " + yy + ")",
+          fill: isEntry ? "var(--accent)" : "var(--cu-upper)", stroke: "var(--surface)", "stroke-width": 1,
+          "data-cu-trade-marker": mark.side});
+        cuSvg(node, "title", {}, cuTradeMarkLabel(mark));
+      });
+    });
+  }

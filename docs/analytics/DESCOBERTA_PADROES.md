@@ -1,5 +1,9 @@
 # Descoberta e validação de padrões — estudo e roteiro de implementação
 
+Para transformar observações do gráfico em hipóteses e comparar métodos,
+consulte a [metodologia de pesquisa de estratégias](../pesquisa/METODOLOGIA_PESQUISA_ESTRATEGIAS.md).
+O protocolo estatístico da seção 6 orienta a validação dessas hipóteses.
+
 Data: 02/11/2026. Revisão 1. **T13.4-P00: entrega documental.**
 O proprietário pediu primeiro o estudo e o roadmap para execução por outro
 agente. Não há motor novo implementado, varredura financeira, padrão aprovado

@@ -69,6 +69,68 @@ def disarm(signals, *, allowed):
 
 
 @dataclass(frozen=True)
+class AdmissionCount:
+    """Contagem da barra fechada. Não escolhe chave e não recusa entrada."""
+
+    regime: str
+    armed: tuple[str, ...]
+    long_keys: tuple[str, ...]
+    short_keys: tuple[str, ...]
+    long_count: int
+    short_count: int
+    opened_together: int | None = None
+    max_open_positions: int | None = None
+    blocked_by_cap: int | None = None
+
+
+def family_admission(bars, signals, *, window, trend_min, compression_max, book=None):
+    """Conta, na última linha de cada série, quem da família armada pede entrada.
+
+    A ordem é a da família declarada. A soma de livros, quando o chamador já
+    a tem, só acompanha a contagem: `opened_together`, `max_open_positions` e
+    `blocked_by_cap`. Esta função não altera os sinais e não envia ordem.
+    """
+    if not isinstance(signals, dict):
+        raise ValueError("Os sinais da barra fechada vêm por chave.")
+    regime = classify_regime(bars, window=window, trend_min=trend_min,
+                             compression_max=compression_max)
+    family = FAMILIES.get(regime, ())
+    long_keys, short_keys = [], []
+    for key in family:
+        frame = signals.get(key)
+        if frame is None:
+            continue
+        long_flag, short_flag = _entry_flags(frame, key)
+        if long_flag:
+            long_keys.append(key)
+        if short_flag:
+            short_keys.append(key)
+    together = peak = blocked = None
+    if book is not None:
+        if not isinstance(book, dict):
+            raise ValueError("A soma de livros informa juntas, pico e bloqueio.")
+        together = _non_negative_int(book.get("opened_together"), "Entradas juntas")
+        peak = _non_negative_int(book.get("max_open_positions"), "Pico de posições")
+        blocked = _non_negative_int(book.get("blocked_by_cap"), "Bloqueio por teto")
+    return AdmissionCount(regime, tuple(family), tuple(long_keys), tuple(short_keys),
+                          len(long_keys), len(short_keys), together, peak, blocked)
+
+
+def _entry_flags(frame, key):
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError(f"A barra fechada de {key} não tem sinal.")
+    if "entry_long" not in frame.columns or "entry_short" not in frame.columns:
+        raise ValueError(f"A chave {key} não declara entrada na barra fechada.")
+    return _flag(frame["entry_long"].iloc[-1], key), _flag(frame["entry_short"].iloc[-1], key)
+
+
+def _flag(value, key):
+    if value is True or value is False or type(value).__name__ == "bool_":
+        return bool(value)
+    raise ValueError(f"A entrada de {key} na barra fechada é verdadeiro ou falso.")
+
+
+@dataclass(frozen=True)
 class CostDecision:
     allow: bool
     hour: int

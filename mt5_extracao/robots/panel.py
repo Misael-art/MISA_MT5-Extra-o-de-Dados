@@ -166,8 +166,33 @@ tr.cu-hit td { font-weight: 600; background: color-mix(in srgb, var(--accent) 10
 .cu-study-tree li { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin: 5px 0; }
 .cu-study-tree li > span { flex: 1; min-width: 130px; overflow-wrap: anywhere; }
 .cu-study-editor { padding: 6px 16px; }
+.cu-study-editor form { border: 1px solid var(--line); border-radius: 7px; padding: 9px; max-width: 460px; }
+.cu-study-editor .btn { margin-right: 5px; }
 .cu-study-editor textarea { display: block; width: min(100%, 440px); box-sizing: border-box; margin: 5px 0; font: inherit; }
 .cu-chart-lot { width: 70px; }
+.panel-chart { min-width: 0; }
+.panel-chart-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 5px 8px; }
+.panel-chart-tools { display: none; align-items: center; gap: 6px; flex-wrap: wrap; margin-right: auto; }
+.panel-chart-expanded { position: fixed; inset: 0; z-index: 100; overflow: auto; box-sizing: border-box;
+  background: var(--surface); color: var(--text); padding: 0 clamp(8px, 2vw, 24px) 12px; }
+.panel-chart-expanded > .panel-chart-actions { position: sticky; top: 0; background: var(--surface); z-index: 4; }
+.panel-chart-expanded .panel-chart-tools { display: flex; }
+.panel-chart-expanded .panel-chart-hand { cursor: grab; touch-action: none; }
+.panel-screen-open { overflow: hidden; }
+.panel-chart-expanded .cu-chart-canvas { max-height: 75vh; overflow: auto; }
+.panel-chart-expanded .cu-chart-toolbar { position: sticky; top: 43px; z-index: 3; background: var(--surface); }
+.panel-chart-expanded .cu-study-favorites { top: 84px; }
+.panel-chart-expanded .cu-scatter { max-height: 82vh; }
+.cu-operation-controls, .cu-chart-display { margin: 5px 16px 9px; }
+.cu-operation-controls summary, .cu-chart-display summary { cursor: pointer; }
+.cu-operation-controls fieldset, .cu-chart-display fieldset { display: flex; flex-wrap: wrap; gap: 5px 13px;
+  border: 0; margin: 6px 0; padding: 0; min-width: 0; }
+.cu-operation-controls label, .cu-chart-display label { display: inline-flex; align-items: center; gap: 4px; }
+.cu-chart-display small { color: var(--muted); }
+.cu-operation-current { display: flex; flex-wrap: wrap; gap: 5px 12px; padding: 6px 0; }
+.cu-operation-current select { max-width: 100%; background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.cu-operation-readout { margin: 5px 0; font-variant-numeric: tabular-nums; color: var(--muted); }
 .cu-scatter { display: block; cursor: crosshair; touch-action: none; }
 .cu-grid, .cu-analysis { --cu-upper: #c27914; --cu-lower: #1395b7; }
 .cu-readout { min-height: 4.5em; }
@@ -350,6 +375,9 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
   __STRATEGIES_JS__
   __CURATION_JS__
   __CURATION_WORKSPACE_JS__
+  __CURATION_OPERATIONS_JS__
+  __CURATION_DISPLAY_JS__
+  __PANEL_FULLSCREEN_JS__
 
   function showDetail(cell) {
     var box = $("detail");
@@ -485,8 +513,9 @@ td.sb-preset { max-width: 340px; overflow: hidden; text-overflow: ellipsis; whit
     $("robot").parentElement.hidden = $("metric").parentElement.hidden = state.view === "macro" || study;
     $("search").parentElement.hidden = study;
     document.querySelector(".legend").hidden = study;
-    if (!M.robots.length) { root.appendChild(el("div", {"class": "card blank", text: "Nenhum robô no catálogo."})); return; }
-    ({macro: renderMacro, asset: renderAsset, robot: renderRobot, strategies: renderStrategies, curation: renderCuration}[state.view])(root);
+    if (!M.robots.length) root.appendChild(el("div", {"class": "card blank", text: "Nenhum robô no catálogo."}));
+    else ({macro: renderMacro, asset: renderAsset, robot: renderRobot, strategies: renderStrategies, curation: renderCuration}[state.view])(root);
+    panelSyncChart();
     try { history.replaceState(null, "", "#" + state.view + "/" + encodeURIComponent(state.robot) + "/" + state.metric); } catch (e) { /* arquivo local */ }
   }
 
@@ -667,8 +696,13 @@ def render(matrix: dict, live: bool = False) -> str:
     strategies = (folder / "panel_strategies.js.tmpl").read_text(encoding="utf-8")
     curation = (folder / "panel_curation.js.tmpl").read_text(encoding="utf-8")
     workspace = (folder / "panel_curation_workspace.js.tmpl").read_text(encoding="utf-8")
+    operations = (folder / "panel_curation_operations.js.tmpl").read_text(encoding="utf-8")
+    display = (folder / "panel_curation_display.js.tmpl").read_text(encoding="utf-8")
+    fullscreen = (folder / "panel_fullscreen.js.tmpl").read_text(encoding="utf-8")
     return _TEMPLATE.replace("__MACRO_JS__", macro).replace("__STRATEGIES_JS__", strategies).replace(
         "__CURATION_JS__", curation).replace("__CURATION_WORKSPACE_JS__", workspace).replace(
+        "__CURATION_OPERATIONS_JS__", operations).replace("__CURATION_DISPLAY_JS__", display).replace(
+        "__PANEL_FULLSCREEN_JS__", fullscreen).replace(
         "__LIVE__", "true" if live else "false").replace("__DATA__", data)
 
 

@@ -3,6 +3,31 @@ import pytest
 from tests.test_ui_main_window import ui, _set_ui_scaling
 
 
+def test_large_header_actions_wrap_into_two_rows_before_stacking(ui, request):
+    from tkinter import ttk
+
+    previous_scaling = float(ui.root.tk.call("tk", "scaling"))
+    request.addfinalizer(lambda: ui.root.tk.call("tk", "scaling", previous_scaling))
+    _set_ui_scaling(ui, 2.0)
+    ui.theme.set_scale(1.5)
+    buttons = ui.header_action_buttons
+    if len(buttons) == 3:
+        buttons.insert(0, ttk.Button(ui._header_actions, text="Iniciar MT5 como administrador"))
+    # Garante uma largura entre o requisito de duas colunas e o de uma linha,
+    # mesmo quando as métricas de fonte nativas do runner são diferentes.
+    ui.root.update_idletasks()
+    widths = [button.winfo_reqwidth() for button in buttons]
+    pair = max(widths[::2]) + max(widths[1::2]) + 8
+    full = sum(widths) + 8 * (len(widths) - 1)
+    ui.root.geometry(f"{(pair + full) // 2 + 28}x620+0+0")
+    ui.pump(.3)
+    assert pair <= ui.main_header.winfo_width() < full
+    assert [(b.grid_info()["row"], b.grid_info()["column"]) for b in buttons] == [(0, 0), (0, 1), (1, 0), (1, 1)]
+    for button in buttons:
+        assert button.winfo_viewable()
+        assert button.winfo_rootx() + button.winfo_width() <= ui.main_header.winfo_rootx() + ui.main_header.winfo_width()
+
+
 def test_maximum_supported_reading_scale_keeps_body_reachable(ui, request):
     previous_scaling = float(ui.root.tk.call("tk", "scaling"))
     request.addfinalizer(lambda: ui.root.tk.call("tk", "scaling", previous_scaling))
@@ -12,12 +37,18 @@ def test_maximum_supported_reading_scale_keeps_body_reachable(ui, request):
     ui.robots_panel.select("python:donchian")
     ui.root.geometry("900x620+0+0")
     ui.pump(.3)
-    page = getattr(ui.robots_panel, "page_viewport", None)
-    if page is not None:
-        page.canvas.focus_force()
-        for _ in range(12):
-            page.canvas.event_generate("<Next>")
-            ui.pump(.02)
+    page = ui.robots_panel.page_viewport.canvas
+    page.focus_force()
+    ui.pump(.05)
+    page.event_generate("<Home>")
+    ui.pump(.05)
+    initial = page.yview()
+    page.event_generate("<Next>")
+    ui.pump(.05)
+    assert page.yview()[0] > initial[0]
+    page.event_generate("<End>")
+    ui.pump(.05)
+    assert page.yview()[1] >= .999
     viewport = ui.robots_panel.body_canvas
     bounds = []
     node = viewport
@@ -27,6 +58,9 @@ def test_maximum_supported_reading_scale_keeps_body_reachable(ui, request):
     assert viewport.winfo_viewable(), bounds
     assert max(y for name, mapped, y, h, req in bounds) < min(y+h for name, mapped, y, h, req in bounds), bounds
     assert ui.robots_panel.detail.robot.key == "python:donchian"
+    page.event_generate("<Home>")
+    ui.pump(.05)
+    assert page.yview()[0] == initial[0] == 0
 
 
 @pytest.mark.timeout(60)
