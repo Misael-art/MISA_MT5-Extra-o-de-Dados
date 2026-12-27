@@ -88,7 +88,7 @@ def profile(raw):
         return {}
     if isinstance(raw, str):
         raw = json.loads(raw)
-    if not isinstance(raw, dict) or not _FIELDS <= set(raw) <= _FIELDS | {'charges', 'margin_rates'}:
+    if not isinstance(raw, dict) or not _FIELDS <= set(raw) <= _FIELDS | {'charges', 'margin_rates', 'quote_schedule'}:
         raise ValueError("Perfil de execução incompleto. Atualize o contrato.")
     from mt5_extracao.analytics.instruments import utc
     utc(raw["observed_at"])
@@ -108,6 +108,11 @@ def profile(raw):
                 or (rates["fixed"] and not all(_positive(rates[k]) for k in _SIDES))
                 or (not rates["fixed"] and any(rates[k] is not None for k in _SIDES))):
             raise ValueError("Informe a moeda base e as duas taxas de margem fixa, ou indique margem variável.")
+    if "quote_schedule" in raw:
+        from mt5_extracao.analytics.quote_sessions import validate
+        if raw["source"] != "documented":
+            raise ValueError("A grade de cotação precisa do boletim histórico.")
+        validate(raw["quote_schedule"])
     if "charges" in raw:
         _documented_charges(raw, raw["charges"])
     refs = raw["reference"]

@@ -16,6 +16,8 @@
 
 **P2 · Grade e validação em grupo** No lote, inclua os eixos declarados pelos robôs. No livro, mantenha uma alternativa ou congele um conjunto antes de abrir a confirmação. A reserva continua com um acesso único para a seleção inteira.
 
+**P2 · Grade de cotação por janela** O lote confere as aberturas da série no período solicitado. O histórico de contrato aceita a semana de cotação, as pausas e as exceções documentadas.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

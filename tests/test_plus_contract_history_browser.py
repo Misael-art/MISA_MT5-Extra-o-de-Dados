@@ -9,7 +9,8 @@ from tests.test_plus_contract_history import prepare, bulletin
 
 
 @pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
-def test_review_and_record_past_contract(chrome_plus):
+@pytest.mark.parametrize("with_sessions", [False,True])
+def test_review_and_record_past_contract(chrome_plus,with_sessions):
     page, ctx = chrome_plus
     prepare(ctx, "BOLETIM")
     page.route("backtests")
@@ -25,7 +26,14 @@ def test_review_and_record_past_contract(chrome_plus):
     })()""")
     page.click("Vigência documentada do contrato")
     page.text("Baixar modelo em branco")
-    doc = json.dumps(bulletin("BOLETIM"))
+    note = bulletin("BOLETIM")
+    page.text("Baixar modelo com grade de cotação")
+    if with_sessions:
+        from tests.test_plus_quote_sessions import schedule
+        calendar = schedule()
+        calendar["exceptions"] = {"2025-01-31":[["08:00","15:00"]],"2025-02-01":[]}
+        note["execution_profile"]["quote_schedule"]=calendar
+    doc = json.dumps(note)
     assert page.js("""(() => {
         const input = document.querySelector('input[aria-label="Boletim histórico em JSON"]');
         const transfer = new DataTransfer();
@@ -43,6 +51,13 @@ def test_review_and_record_past_contract(chrome_plus):
     assert page.js("""[...document.querySelectorAll('button')].some(
         n => n.innerText.trim() === 'Registrar vigência local' && n.disabled)""")
     assert instruments.history(ctx.db,"BOLETIM").empty
+    if with_sessions:
+        page.click("Grade documentada de cotação")
+        page.text("2 exceções")
+        page.text("08:00 a 15:00")
+        page.text("Fechado")
+        page.js("""[...document.querySelectorAll("summary")].find(n=>n.textContent.startsWith("Grade documentada")).scrollIntoView()""")
+        page.capture("grade-cotacao")
     page.click("Conferi a vigência")
     page.js("""document.querySelector('input[aria-label="Boletim histórico em JSON"]').scrollIntoView({block:'center'})""")
     page.capture("vigencia")

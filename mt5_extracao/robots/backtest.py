@@ -208,8 +208,12 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
     from mt5_extracao.strategies.base import REQUIRED_COLUMNS
     required = data_eligibility.requirements({"source_id": "bars", "required_columns": getattr(strategy, "required_columns", REQUIRED_COLUMNS)})
     required = sorted(set(required) | {"ohlcv"})  # O motor também usa OHLC para abertura/stop/alvo.
+    import pandas as pd
+    from mt5_extracao.analytics import quote_sessions
     data_quality = snapshot.quality
-    data_quality["eligibility"] = data_eligibility.evaluate(data_quality, required)
+    grid = quote_sessions.review(pd.DatetimeIndex(df.time), source_tf.minutes, spec, **snapshot.manifest["selection"])
+    data_quality["quote_check"] = grid
+    data_quality["eligibility"] = data_eligibility.evaluate(data_quality, required, quote_check=grid)
     data_quality["data_manifest_id"] = snapshot.manifest_id
     if not data_quality["eligibility"]["eligible"]:
         raise ValueError("Dados incompatíveis com a estratégia: " + " ".join(data_quality["eligibility"]["reasons"]))
@@ -224,7 +228,6 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
         settings = dataclasses.replace(settings, real_spread=False)
     start_index = 0
     if trade_from is not None:
-        import pandas as pd
         start_index = int((pd.to_datetime(df["time"]) < pd.Timestamp(trade_from)).sum())
         if start_index >= len(df):
             raise ValueError(f"Não há barras a partir de {trade_from} no período pedido.")

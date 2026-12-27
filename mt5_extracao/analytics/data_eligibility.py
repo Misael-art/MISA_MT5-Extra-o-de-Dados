@@ -298,7 +298,7 @@ def assess(bars, *, bar_minutes=1, ticks=None, book=None, evidence=(), derived=N
             "coverage_basis": "captured_values_not_complete_venue_history", "source_certification": "not_independent"}
 
 
-def evaluate(report, required=("ohlcv",)):
+def evaluate(report, required=("ohlcv",), *, quote_check=None):
     if not required or isinstance(required, str):
         raise ValueError("Informe uma lista explícita de famílias exigidas pelo consumidor.")
     blocked, limitations = [], []
@@ -321,8 +321,17 @@ def evaluate(report, required=("ohlcv",)):
         else:
             limitations.append(message(derivation))
     diagnostic = report.get("ohlcv_diagnostic")
-    if "ohlcv" in required and diagnostic and diagnostic["gaps"]["count"]:
-        limitations.append("Há lacunas no diagnóstico intradiário; não se afirma continuidade da série.")
+    if "ohlcv" in required:
+        if quote_check is not None:
+            from .quote_sessions import limitation
+            reason = limitation(quote_check)
+            if reason:
+                limitations.append(reason)
+        # O relatório bruto registra a heurística intradiária original inclusive nos intervalos
+        # de fechamento. Só uma conferência documental integral explica essas pausas.
+        if (diagnostic and diagnostic["gaps"]["count"] and
+                (not quote_check or quote_check["state"] != "verified")):
+            limitations.append("Há lacunas no diagnóstico intradiário; não se afirma continuidade da série.")
     if "ohlcv" in required and report.get("source_duplicate_bars_reported"):
         limitations.append("A coleta continha barras duplicadas; a normalização não comprova qualidade da fonte original.")
     return {"version": VERSION, "required": sorted(set(required)), "eligible": not blocked,
