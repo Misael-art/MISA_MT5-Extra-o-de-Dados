@@ -18,6 +18,7 @@
 | P2 | Campanha e carteira histórica | Reconciliação de matriz, relatório e diário por posição. Conferência histórica sem nova execução. |
 | P2 | Grade e validação em grupo | Variação isolada dos eixos declarados, grade e vereditos com a mesma correção por família. |
 | P2 | Grade de cotação por janela | Distinguir pausas documentadas, intervalos sem explicação e preços fora do calendário. Sem interpolação. |
+| P2 | Carteira por ativo e tempo | Projeção de contribuições e composição por identificadores. Um orçamento por participante, até 32 por carteira. |
 | P3 | Medição de lote, latência, retomada e escala do processamento | Pendente |
 
 <a id="mt5-plus-ux"></a>

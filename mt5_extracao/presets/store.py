@@ -60,6 +60,12 @@ class StoredPreset:
                          value["composition"]["context"]["symbol"],value["composition"]["context"]["timeframe"],
                          self.identity,value["config_hash"],orientation=value["composition"]["orientation"]["mode"])
 
+    @property
+    def package_hash(self):
+        """Identidade arquivada. A execução ainda exige reabrir o pacote com o robô correspondente."""
+        from .compiler import PresetPackage
+        return PresetPackage(self._manifest_json, self.set_bytes).package_hash
+
     def package(self,robot):
         """Reabre para execução só com o contrato/fonte compatíveis; leitura acima preserva o snapshot antigo."""
         return load_package(self._manifest_json,self.set_bytes,robot)

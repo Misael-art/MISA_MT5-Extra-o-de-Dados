@@ -1,0 +1,70 @@
+"""A interface não permite confundir estudo, carteira reproduzida e execução de um teste."""
+import pytest
+
+from mt5_extracao.experiments import forward
+from mt5_extracao.experiments.schema import digest
+from mt5_extracao.laboratory import champion_portfolio as portfolio
+from mt5_extracao.robots import store
+from tests.test_mt5_plus_simulation_browser import chrome_plus
+from tests.test_plus_forward_group_browser import _run, _await
+from tests.test_plus_portfolio import _route, _trade
+
+
+def _study(chrome_plus, monkeypatch):
+    page, ctx = _run(chrome_plus)
+    page.click("Ver livro")
+    page.click("Compor Ultra")
+    page.text("Selecione a grade em conjunto")
+    assert not page.js("document.querySelector('.run-book').innerText.includes('Congelar e medir')")
+    records = store.load_run_summaries(ctx.db)
+    keys = sorted(r["run_id"] for r in records)
+    pid, = set(map(forward._scope, records))
+    proposals = [_route(i) for i in range(2)]
+    for row, key in zip(proposals, keys):
+        row.update(origin=key)
+    choices = [{**{k: row[k] for k in ("candidate","package","comparison")}, "run": row["origin"]} for row in proposals]
+    signature = digest(choices)
+    def options(db, key):
+        assert key in keys
+        return dict(items=[dict(row, robot="python:synthetic", label=f"Controle {n}", manual=f"Manual {n}",
+                                 revision=1, ready=True) for n, row in enumerate(choices)],
+                    signature=signature, max_owners=2, activation_authorized=False)
+    monkeypatch.setattr(portfolio, "options", options)
+    def compose(db, robots, request, *, guard, progress, collected=None):
+        assert request["participants"] == choices and request["signature"] == signature
+        assert request["run_id"] in keys and request["cap_pct"] == 1.
+        scope = dict(protocol=pid, symbol="TEST", timeframe="H1", start_msc=0, end_msc=100, deposit_cents=1000000,
+                     terms=dict(leverage=100,server="Tester-QA"), currency="USD")
+        return portfolio.freeze(scope, proposals, [_trade(0),_trade(1)], request, check=guard.check)
+    monkeypatch.setattr(portfolio, "compose", compose)
+    page.click("Atualizar revisões")
+    page.text("Manual 0")
+    page.js("""document.querySelector('[aria-label="Incluir python:synthetic Controle 1"]').click()""")
+    page.click("Congelar e medir contribuições")
+    page.text("Escolha entre 2 e 2")
+    page.js("""document.querySelector('[aria-label="Incluir python:synthetic Controle 1"]').click()""")
+    page.click("Congelar e medir contribuições")
+    _await(page, "Ultra de pesquisa")
+    page.text("2 condições · 2 cálculos")
+    return page, ctx, pid
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_book_access_signatures_and_download_in_demo_only(chrome_plus, monkeypatch):
+    page, ctx, pid = _study(chrome_plus,monkeypatch)
+    plan, = portfolio.recent(ctx.db, pid)
+    key = plan["plan_sha256"]
+    page.click("Reproduzir composição")
+    _await(page,"Todas as origens e contribuições foram reproduzidas.")
+    response = page.call("Runtime.evaluate", awaitPromise=True, returnByValue=True, expression="""(async()=>{
+      const a=[...document.querySelectorAll('.run-book a[download]')].find(a=>a.textContent.includes('Baixar composição'));
+      const r=await fetch(a.href,{cache:"no-store"});
+      return r.ok && r.headers.get("Content-Disposition").startsWith("attachment") && await r.json();
+    })()""")
+    assert response["result"]["value"] == portfolio.read(ctx.db, key)
+    page.click("Atualizar revisões")
+    page.click("Abrir "+key[:12])
+    page.text("Margem bruta estimada")
+    assert not page.js("document.querySelector('.run-book').innerText.includes('foram reproduzidas')")
+    page.js("""[...document.querySelectorAll('.run-book h4')].find(e=>e.innerText.startsWith('Ultra')).scrollIntoView()""")
+    page.capture("carteira-contrafactual")
