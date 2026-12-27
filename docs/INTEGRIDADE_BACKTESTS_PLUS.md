@@ -427,6 +427,18 @@ Execute `python -m pytest -q tests/test_plus_batch_environment.py tests/test_plu
 
 Na verificação local, passaram 297 testes de regressão, 7 de navegador e 5 de PostgreSQL isolado. O diagnóstico offline teve 16 itens em ordem, dois avisos e nenhuma falha.
 
+### Identidade dos itens pendentes na retomada
+
+Uma interrupção mudava a busca de resultados para os itens que ainda não tinham sido admitidos. A retomada explícita podia recalcular um caso já coberto pela opção de reaproveitamento. Na busca pelo último plano, um novo resultado de outro lote podia entrar em conflito com uma reserva já feita.
+
+O Plus preserva o que já foi concluído pelo próprio lote. Mantém o identificador reservado a cada tentativa. Para itens ainda sem reserva, a retomada explícita usa a escolha gravada na revisão. A busca verifica a identidade de execução e a série congelada, mesmo após atualização da base.
+
+Com **Pular o que já foi testado** desligado, uma combinação nova segue para cálculo. Com a opção ligada, só cabe reaproveitar o resultado de uma execução compatível. Falhas e interrupções com reserva continuam vinculadas ao identificador que o lote já criou. A confirmação de uma pesquisa com reserva de dados segue o protocolo próprio.
+
+Execute `python -m pytest -q tests/test_plus_batch_pending_reuse.py tests/test_plus_batch_retry.py tests/test_execution_cache_identity.py`. Os casos cobrem mudança das barras antes e depois da revisão, execução com e sem reuso, reabertura em outra sessão e resultado concorrente gravado depois da falha.
+
+Dos seis cenários iniciais, três reproduziram o problema antes da mudança. Após o reparo, passaram os 59 testes dirigidos de fila, reserva e identidade em Linux. O diagnóstico de desenvolvimento registrou 16 verificações positivas, dois avisos e nenhuma falha. A primeira passagem ampliada foi interrompida por pressão de memória após 207 aprovações. Ela ficou fora da contagem. A descrição da revisão acompanha as verificações complementares.
+
 ## P3 · Catálogo de condições por ativo e tempo
 
 As revisões de um grupo têm dois usos no livro, em **Compor Ultra**.

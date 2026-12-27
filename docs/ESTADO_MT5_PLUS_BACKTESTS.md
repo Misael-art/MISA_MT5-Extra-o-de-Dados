@@ -2,7 +2,7 @@
 
 **Situação para uso** · A prévia permite investigar dados, reproduzir simulações locais e revisar regras. Nenhum resultado desta entrega habilita negociação. O caminho completo até uma carteira operando no terminal ainda exige homologação.
 
-Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a verificação de retomada posterior à [revisão #639](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/639). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
+Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a verificação de retomada posterior à [revisão #640](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/640). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
 
 [Roteiro de reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · [Plano e aceite por etapa](PLANO_DE_TRABALHO.md#plus-integridade) · [Validação de instalação e Windows](validacao_instaladores.md)
 
@@ -66,8 +66,17 @@ A revisão de um item dessa matriz precisa identificar o serviço, a rota, o cam
 | P3 | [#619](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/619) a [#625](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/625) | Tempos, retomada, índices de condições, decisão simultânea e verificação de trajetórias. |
 | P3 | [#626](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/626) a [#631](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/631) | Datas nas telas, revisão, histórico, matriz, catálogo e premissas visíveis. |
 | P3 | [#632](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/632) a [#635](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/635) | Suíte em processos sucessivos, leitura das avaliações de qualidade v1 e v2, composição histórica dos livros e paginação. |
+| Registro | [#636](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/636) | Situação, critérios de confiança e limites da integração. |
+| P0 | [#639](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/639) | Tratar a igualdade de preços no tick de liquidação e no reprocessamento. |
+| P0 | [#640](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/640) e revisão seguinte | Exigir o ambiente numérico no plano e manter a escolha de reuso ao retomar. |
+
+**Linha operacional separada** · O registro [#637](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/637) preserva 51 arquivos. A revisão [#638](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/638) trata a leitura de booleanos do NumPy na admissão por família. As duas derivam de [#435](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/435) e não fazem parte da sequência acima. Os critérios de migração continuam valendo para a incorporação de cada ação.
+
+Antes de integrar a linha operacional, reproduza as [cinco falhas em Windows](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/actions/runs/52167922101/job/161315919696). Verifique o teste das proteções do modo de estudo, as dimensões de tempo e a recuperação da comparação no Laboratório e a seleção e o foco no painel Tk. Confira separadamente a tarefa de Windows da revisão que pretende usar. Os controles de uma linha não cobrem as alterações da outra.
 
 ## Evidência reproduzível e limites
+
+**[Identidade dos itens pendentes na retomada](INTEGRIDADE_BACKTESTS_PLUS.md#identidade-dos-itens-pendentes-na-retomada)** · Ao retomar uma fila interrompida, os itens concluídos e as reservas conservam seus identificadores. Os ainda não iniciados seguem a opção de reaproveitamento da revisão e exigem correspondência na série congelada. Dos seis cenários iniciais, três reproduziram o problema antes da mudança. Após o reparo, passaram os 59 testes dirigidos de fila, reserva e identidade em Linux. O diagnóstico de desenvolvimento registrou 16 verificações positivas, dois avisos e nenhuma falha. A primeira passagem ampliada foi interrompida por pressão de memória após 207 aprovações. Ela ficou fora da contagem. A descrição da revisão acompanha as verificações complementares.
 
 **[Ambiente numérico de uma revisão](INTEGRIDADE_BACKTESTS_PLUS.md#ambiente-numérico-de-uma-revisão)** · O ambiente do Python e das bibliotecas numéricas passou a integrar a revisão e a retomada. O aplicativo bloqueia a continuação de uma fila com versões diferentes ou sem registro de ambiente. Refaça a revisão com as versões em uso. Na verificação local, passaram 297 testes de regressão, 7 de navegador e 5 de PostgreSQL isolado. O diagnóstico offline teve 16 itens em ordem, dois avisos e nenhuma falha.
 
