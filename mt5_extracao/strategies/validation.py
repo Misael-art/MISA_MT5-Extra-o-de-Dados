@@ -268,11 +268,11 @@ def validate(df: pd.DataFrame, key: str, spec: Optional[SymbolSpec] = None,
     criteria = criteria or Criteria()
     config = config or BacktestConfig()
     df = df.reset_index(drop=True)
-    wf = walk_forward(df, key, spec, config, criteria, params, observation_timeframe=observation_timeframe)
-    full = run_backtest(df, get_strategy(key, **(params or {})), spec, config,
-                        decision_timeframe=observation_timeframe)
-    rob = robustness(df, key, spec, config, params, criteria.robustness_min_pf,
-                     observation_timeframe=observation_timeframe)
+    clock = {} if observation_timeframe is None else {"observation_timeframe": observation_timeframe}
+    decision = {} if observation_timeframe is None else {"decision_timeframe": observation_timeframe}
+    wf = walk_forward(df, key, spec, config, criteria, params, **clock)
+    full = run_backtest(df, get_strategy(key, **(params or {})), spec, config, **decision)
+    rob = robustness(df, key, spec, config, params, criteria.robustness_min_pf, **clock)
     mc = monte_carlo(wf["oos_trades"], criteria.mc_runs, criteria.mc_percentile, criteria.seed)
     oos = wf["oos_metrics"]
     pf_oos = oos["profit_factor"]

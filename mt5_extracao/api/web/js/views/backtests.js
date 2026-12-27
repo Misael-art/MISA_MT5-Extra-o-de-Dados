@@ -6,9 +6,9 @@ import { batchReview, methodDetail, operationalPicker, statusDetail } from "../b
 import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
 // backtest" do Tk, ação Backtest do painel e mt5x robots backtest em lote) e as estratégias (mt5x strategies).
-// Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração. Nada aqui envia ordem.
+// O Tester nativo só é iniciado por confirmação no livro e usa sessão isolada de pesquisa.
 import { equityChart } from "../result_charts.js";
-import { api, card, clear, errorBox, fmt, h, soonCard, table, toast, viewHeader } from "../core.js";
+import { api, card, clear, errorBox, fmt, h, table, toast, viewHeader } from "../core.js";
 
 const num = (v, d = 2) => (v === null || v === undefined || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d).replace(".", ","));
 const pct = (v) => (v === null || v === undefined ? "—" : `${num(Number(v) * 100, 1)}%`);
@@ -38,7 +38,7 @@ export function render(main) {
   let chart, refresh = 0, selection = 0, offset = 0;
   const batchBox = h("div");
   const infoBox = h("div");
-  clear(main, viewHeader("Backtests", "Backtest de uma estratégia num ativo, lote de robôs Python em várias séries e o guia das estratégias, pelos mesmos serviços da CLI. Robôs MQL5 rodam no Strategy Tester do MT5 Extração."),
+  clear(main, viewHeader("Backtests", "Backtest de uma estratégia num ativo, lote de robôs Python em várias séries e o guia das estratégias, pelos mesmos serviços da CLI. O livro compara revisões compatíveis no Tester DEMO."),
     h("section", { class: "card", id:"individual-prepare" }, h("h2", {}, "Backtest de estratégia"), h("p", { class: "hint" }, "O mesmo de mt5x backtest: uma estratégia num ativo e TF, com parâmetros e período opcionais."), strategyBox),
     h("section", { class: "card section", id: "individual-history" }, h("h2", {}, "Resultados individuais"),
       h("p", { class: "hint" }, "Estratégias e robôs Python. Ao reabrir o Plus, o teste interrompido recomeça com a série salva. Uma pausa manual aguarda Retomar."), archive, opened),
@@ -46,9 +46,8 @@ export function render(main) {
       h("p", { class: "hint" }, "O mesmo de mt5x robots backtest em lote e da ação Backtest do painel: cada robô em cada série, um teste por vez, com checkpoint. Os resultados ficam gravados e aparecem em Robôs, na matriz de resultados e no Dossiê."), batchBox),
     bookHistory(),
     h("section", { class: "card section" }, h("h2", {}, "Estratégias"), h("p", { class: "hint" }, "O mesmo de mt5x strategies (no Tk, Ajuda › Sobre as estratégias)."), infoBox),
-    h("div", { class: "grid two section" },
-      soonCard("Strategy Tester (MQL5)", "Backtest e replay nativos no MT5 com perfil privado e retomada por checkpoint.", "F9"),
-      soonCard("Paridade Python × MT5", "Diferenças explicadas por causa medida (INV-4).", "F9")));
+    card("Paridade Python × MT5",
+      h("p", { class: "hint" }, "No livro da execução local, abra Preset de pesquisa e paridade no Tester. Gere a revisão e confira o Expert compatível. Compare o teste e o replay DEMO para localizar a primeira divergência de histórico, sinal ou execução.")));
 
   Promise.all([api("/api/backtests/strategies"), api("/api/backtests/options")]).then(([info, options]) => {
     if (!alive) return;
@@ -353,9 +352,12 @@ export function render(main) {
       h("h3", {}, "Robôs locais · " + robotBoxes.length + " disponíveis em Python"),
       h("div", { class: "toolbar" }, h("button", { onclick: () => setAll(true) }, "Selecionar todos os robôs"), h("button", { onclick: () => setAll(false) }, "Limpar seleção")),
       robotBoxes.length ? checks(robotBoxes, (b) => b.robot.name) : h("p", { class: "notice" }, "Nenhum robô no catálogo. Importe um em Robôs."),
-      h("details", {}, h("summary", {}, "Strategy Tester · MQL5"),
+      h("details", {}, h("summary", {}, "Strategy Tester · MQL5 · " + (options.tester || []).length + " perfis compatíveis"),
         h("p", { class: "hint" }, "Somente estratégias com perfil nativo compatível podem rodar no Tester. Painéis e guardiões não entram no lote Python."),
-        (options.tester || []).map(r => h("p", {}, r.name + " · " + r.reason)),
+        h("p", { class: "hint" }, "Para testar em DEMO, abra o livro de uma execução e gere a revisão candidata. O pacote ainda precisa representar o método e os custos usados."),
+        (options.tester || []).map(r => h("p", {}, (names["python:"+r.strategy] || r.strategy) + " → " + r.name + " · " + r.reason)),
+        options.tester_excluded > 0 && h("p", { class: "hint" }, options.tester_excluded + " arquivo(s) sem perfil testável nesta biblioteca. ",
+          h("a", { href: "#/laboratorio?destino=compor" }, "Conferir os motivos em Compor")),
         h("a", { href: "#/robos" }, "Conferir catálogo de robôs")),
       h("h3", {}, "Ativos"), checks(symbolBoxes, (b) => b.value),
       contractControls(() => chosen(symbolBoxes).map(b => b.value), () => update()),

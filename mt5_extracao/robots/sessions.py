@@ -242,7 +242,7 @@ def prepare(config, robot, directory, symbol, *, require_source=True, check=None
 
 def telemetry_source(robot, filename, account=None, trades_filename=None, lease_filename=None, common_namespace=None,
                      input_receipt=None, chart_control=None, runtime_binding=None, session_control=None,
-                     control_queue_once=False):
+                     control_queue_once=False, rates_window=None):
     """Preserva timers da estratégia; em conta, cria heartbeat próprio quando ela não usa timer.
 
     `session_control` (id da sessão) acrescenta o canal de pausa/liquidação por arquivo de `session_control`.
@@ -268,6 +268,11 @@ def telemetry_source(robot, filename, account=None, trades_filename=None, lease_
     if not events or not init:
         raise ValueError("Não foi possível instrumentar os eventos deste Expert; seu código original foi preservado.")
     definitions = "#define OnInit MT5X_OnInit\n" + "\n".join(f"#define {name} MT5X_{name}" for name, _, _ in events)
+    if rates_window is not None:
+        from ..composition import shared_native
+        if robot.key in shared_native.PROFILES:
+            shared_native.require_robot(robot)
+            definitions = "#define HDK_STRATEGY_OBSERVE_ENTRIES\n" + definitions
     undefs = "#undef OnInit\n" + "\n".join(f"#undef {name}" for name, _, _ in events)
     tester = bool(re.search(r"\bdouble\s+OnTester\s*\(", source_graph))
     deinit = bool(re.search(r"\bvoid\s+OnDeinit\s*\(", source_graph))
@@ -379,9 +384,16 @@ long MT5X_CommonFind(const string filter,string &name,const int flags=0) {{
     if deinit or own_timer:
         wrappers += f"\nvoid OnDeinit(const int reason) {{ " + ("EventKillTimer(); " if own_timer else "") + (f"if({guard}) MT5X_OnDeinit(reason); " if deinit else "") + "}"
     observer = ""
+    rates_action = ""
+    if rates_window is not None:
+        from . import tester_history
+        if account is not None or not trades_filename or input_receipt is None:
+            raise ValueError("A captura histórica exige Tester, recibo e observador de negócios.")
+        receipt_source += "\n" + tester_history.source(input_receipt["session_id"], *rates_window)
+        rates_action = 'if(!MT5X_CaptureRates()) Print("MT5X_COVERAGE_INCOMPLETE"); '
     if trades_filename:
         observer = (Path(__file__).parent / "templates" / "session_export.mqh.tmpl").read_text(encoding="utf-8")
-        wrappers += f'\ndouble OnTester() {{ double result={"MT5X_OnTester()" if tester else "0"}; MT5X_Export("{trades_filename}",{magic_expr}); return result; }}'
+        wrappers += f'\ndouble OnTester() {{ double result={"MT5X_OnTester()" if tester else "0"}; MT5X_Export("{trades_filename}",{magic_expr}); {rates_action}return result; }}'
     lease_code += receipt_source + control_code
     # Atualização de estado limitada a ~4Hz de parede, sem importar o relógio histórico.
     source = f'''{common_code}
@@ -492,6 +504,10 @@ class Session:
         self.finished = None
         self.telemetry_file = f"mt5x_session_{self.id}.txt"
         self.trades_file = f"mt5x_session_{self.id}_trades.csv"
+        self.rates_file = f"mt5x_session_{self.id}_rates.csv"
+        self.rates_window = None
+        self.tester_history = None
+        self.compilation_receipt = None
         self.input_receipt_file = f"mt5x_session_{self.id}_inputs.csv"
         self.lease_file = f"mt5x_session_{self.id}_lease.txt"
         self.report = self.directory / "relatorio.json"
@@ -505,8 +521,10 @@ class Session:
         retain = getattr(control, "retain_artifacts", None)
         if retain is not None:
             common = mt5_tools.common_files_dir(self.config)
-            files = [str((common / name).absolute()) for name in
-                     (self.telemetry_file, self.trades_file, self.input_receipt_file, self.lease_file)] if common is not None else []
+            names = [self.telemetry_file, self.trades_file, self.input_receipt_file, self.lease_file]
+            if getattr(self, "rates_window", None) is not None:
+                names.append(self.rates_file)
+            files = [str((common / name).absolute()) for name in names] if common is not None else []
             retain(files=files, directories=[str(self.directory.absolute())])
 
     @property
@@ -782,10 +800,13 @@ class Session:
                                           input_receipt=({"filename": self.input_receipt_file, "session_id": self.id,
                                                           "fields": self.input_fields} if self.input_fields is not None else None),
                                           chart_control=self.id if self.chart_control else None,
-                                          runtime_binding=runtime,
+                                          runtime_binding=runtime, rates_window=self.rates_window,
                                           session_control=(self.id if self.mode == "play" or
                                                            (self.native_options or {}).get("session_control") else None),
                                           control_queue_once=self.mode != "play"), encoding="utf-8")
+        if self.rates_window is not None:
+            from . import tester_history
+            before = tester_history.compilation(self, wrapper, compiled=False)
         result = mt5_tools.compile_source(wrapper, mt5_tools.find_metaeditor(self.child_config),
                                           mt5_tools.wine_prefix(self.child_config),
                                           run=(self.native_options.get("run") if self.native_options is not None and self.native_options.get("run") is not None else
@@ -793,6 +814,11 @@ class Session:
         if not result.ok:
             raise RuntimeError(result.summary)
         self.expert_wrapper = wrapper
+        if self.rates_window is not None:
+            current = tester_history.compilation(self, wrapper)
+            if result.warnings or any(current[k] != v for k, v in before.items()):
+                raise ValueError("Aviso de compilação ou alteração do observador no MetaEditor. Confira a sessão.")
+            self.compilation_receipt = current
         if runtime is not None:
             if result.warnings:
                 raise RuntimeError("Vínculo exige compilação sem avisos; revise o log desta sessão.")
@@ -969,6 +995,15 @@ class Session:
                 self._stop_owned()
                 if self.input_fields is not None:
                     self._verify_input_receipt(common)
+                    if self.rates_window is not None and common is not None:
+                        from . import tester_history
+                        source = common / self.rates_file
+                        if source.is_file() and not source.is_symlink():
+                            saved = self.directory / "tester_rates.csv"
+                            _copy_file(source, saved, check=self._check_cancel)
+                            self.tester_history = tester_history.read(
+                                saved, ident=self.id, symbol=self.symbol, timeframe=self.timeframe,
+                                start=self.rates_window[0], end=self.rates_window[1], check=self._check_cancel)
             self.state = "completed"
         except Cancelled as error:
             if self.child_config is not None:

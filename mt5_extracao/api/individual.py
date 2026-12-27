@@ -210,7 +210,7 @@ def register_strategy(db, config, ident, *, check):
         if run is None:
             run = backtest.run_python(db, config, robot, symbol, tf.name, params=data["params"],
                                       control=guard.admit(key), data_manifest_id=entry["data_manifest_id"],
-                                      exploratory=view["exploratory"])
+                                      exploratory=view["exploratory"], reviewed_content=identity.get("reviewed_content"))
         else:
             compare(key, run)
         failed = False

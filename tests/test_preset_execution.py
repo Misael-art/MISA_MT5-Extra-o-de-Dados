@@ -2,6 +2,7 @@
 import calendar
 import configparser
 from datetime import datetime
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import uuid
@@ -63,6 +64,7 @@ class FakeSession:
              native_profile_isolated=True,native_detail_capture="observer",artifact_directory=str(self.directory),
              tester_model="cada tick",currency="USD",data_quality={"real_tick_coverage_status":"not_reported"})
         if self.fault=="cash":metrics["cash_reconciled"]=False
+        if self.fault=="reported_cash":metrics["native_cash_result"]=2.01
         if self.fault=="stop":metrics["entries_without_stop"]=1
         self.record=dict(run_id=ctx["control"].run_id if ctx.get("control") is not None else uuid.uuid4().hex,robot_key=self.robot.key,source="strategy tester",symbol=self.symbol,
              timeframe=self.timeframe,data_start="2026-10-14 00:00:00",data_end="2026-10-15 00:00:00",bars=0,
@@ -209,6 +211,10 @@ def test_exported_set_and_ini_are_exactly_loaded_then_native_contracts_reopen_wi
     assert proof["tester_capture"]["matches_exported_set"] and proof["actual_mode"]==dict(tester=True,visual=False,demo=True)
     assert proof["functional_native_activity"] and not proof["functional_cycle"]
     assert not proof["allows_live"] and not proof["statistical_approval"] and not proof["cache_eligible"]
+    source=proof["app_source"]
+    assert source["schema"]=="mt5x-app-source/v1" and source["changed_during_run"] is False
+    assert source["files"]["mt5_extracao/presets/execution.py"]==execution.content_sha256(Path(execution.__file__).read_bytes())
+    assert "mt5_extracao/presets/compiler.py" in source["files"] and source["digest"]==execution.source_digest(source["files"])
     assert execution.load_evidence(p.db)==[proof]
     assert (run.session.directory/"preset_tester.ini").is_file()
     assert p.config.getfloat("STRATEGY","initial_equity")==9000
@@ -272,3 +278,101 @@ def test_replay_difference_records_first_divergence_without_widening_tolerance(p
     assert different.status=="native_divergence",different.error
     assert different.evidence["cash_reconciled"] and not different.evidence["functional_cycle"]
     assert different.evidence["first_difference"]==dict(section="ledger",index=0,field="exit_price",expected=102.0,observed=103.0)
+
+
+def test_matching_trades_can_have_a_different_native_cash_receipt(prepared, monkeypatch):
+    first = job(prepared).run()
+    assert first.status == "reconciled_backtest"
+    monkeypatch.setattr(FakeSession, "fault", "reported_cash")
+    replay = job(prepared, "replay").run()
+    assert replay.status == "native_divergence", replay.error
+    assert replay.evidence["first_difference"] == dict(
+        section="cash", field="native_cash_result", expected=2.0, observed=2.01)
+    assert replay.evidence["ledger"] == first.evidence["ledger"]
+    assert not replay.evidence["functional_cycle"]
+
+
+def test_app_source_identity_ignores_line_endings_and_foreign_modules_but_not_code(tmp_path):
+    """BD21–22: o recibo nativo identifica o código que executou, igual no Linux (LF) e no Windows (CRLF)."""
+    import types
+    identities = []
+    for host, newline in (("linux", b"\n"), ("windows", b"\r\n")):
+        root = tmp_path / host
+        (root / "mt5_extracao" / "presets").mkdir(parents=True)
+        code = root / "mt5_extracao" / "presets" / "execution.py"
+        code.write_bytes(newline.join([b"x = 1", b"y = 2", b""]))
+        (root / "mt5_extracao" / "__init__.py").write_bytes(b"")
+        modules = {"mt5_extracao": types.SimpleNamespace(__file__=str(root / "mt5_extracao" / "__init__.py")),
+                   "mt5_extracao.presets.execution": types.SimpleNamespace(__file__=str(code)),
+                   "mt5_extracao.nativo": types.SimpleNamespace(__file__=str(root / "x.pyd")),
+                   "outro": types.SimpleNamespace(__file__=str(code))}
+        identities.append((execution.app_source_identity(modules, root=root), modules, code))
+    (linux, _, _), (windows, modules, code) = identities
+    assert linux == windows and set(linux["files"]) == {"mt5_extracao/__init__.py", "mt5_extracao/presets/execution.py"}
+    # O mesmo resumo a partir do conteúdo publicado (como `git show <commit>:<caminho>` entrega).
+    published = {"mt5_extracao/__init__.py": execution.content_sha256(b""),
+                 "mt5_extracao/presets/execution.py": execution.content_sha256(b"x = 1\ny = 2\n")}
+    assert execution.source_digest(published) == linux["digest"]
+    unchanged_time = code.stat()
+    code.write_bytes(b"x = 1\r\ny = 3\r\n")
+    os.utime(code, ns=(unchanged_time.st_atime_ns, unchanged_time.st_mtime_ns))
+    assert code.stat().st_mtime_ns == unchanged_time.st_mtime_ns
+    assert execution.app_source_identity(modules, root=tmp_path / "windows")["digest"] != linux["digest"]
+
+@pytest.mark.parametrize("fault",["","changed_source","changed_expert","changed_owner","leverage","binary","replaced","wrapper","stale"])
+def test_research_binds_launch_to_instance_files_and_tester_contract(prepared, fault):
+    import shutil
+    p=prepared
+    seen=[]
+    def check():
+        seen.append(1)
+        if fault=="changed_owner":
+            raise ValueError("Conta alterada")
+    terms=dict(currency="USD",leverage=100)
+    run=execution.PresetExecution(p.db,p.config,p.robot,p.exported["manifest_path"],root=p.root,
+                                  recheck=check,tester_terms=terms)
+    session=run.session
+    for item in mt5_tools.install_plan(session.robot,session.directory):
+        item.target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(item.source,item.target)
+
+    session._runtime_source_hashes = lambda:NativeSession._runtime_source_hashes(session)
+    session.expert_wrapper = session.directory/"MQL5"/"Experts"/"Research.mq5"
+    session.expert_wrapper.write_text("fake observer")
+    from mt5_extracao.robots import tester_history as capture
+    file = session.expert_wrapper.with_suffix(".ex5")
+    before = capture.compilation(session,session.expert_wrapper,compiled=False)
+    file.write_bytes(b"fake")
+    session.compilation_receipt = capture.compilation(session,session.expert_wrapper)
+    assert all(before[k] == session.compilation_receipt[k] for k in before)
+    with pytest.raises(ValueError,match="limpa"):
+        capture.compilation(session,session.expert_wrapper,compiled=False)
+    if fault=="binary":
+        file.unlink()
+    if fault=="changed_source":
+        item.target.write_bytes(b"changed")
+    if fault=="replaced":
+        file.write_bytes(b"unrelated")
+    if fault=="stale":
+        session.compilation_receipt=None
+    if fault=="wrapper":
+        session.expert_wrapper.write_text("alterado",encoding="utf-8")
+    filename=mt5_tools.write_tester_set(session.directory,"launch",session.native_options["params"])
+    ini=mt5_tools.tester_ini("Other" if fault=="changed_expert" else "Research",session.symbol,session.timeframe,
+        datetime(2026,10,14),datetime(2026,10,15),100000,"trial",session.native_options["model"],filename,
+        visual=False,port=9701,currency="USD",leverage=50 if fault=="leverage" else 100)
+    (session.directory/"launch.ini").write_bytes(ini.encode("utf-16"))
+    def launch():
+        return run._run_command('terminal64.exe /config:"launch.ini"',session.directory,None,30)
+    if fault:
+        with pytest.raises(ValueError):
+            launch()
+        assert not session.commands
+    else:
+        assert launch().returncode == 0
+        assert len(session.commands)==1 and seen == [1]
+        assert run.tester_capture["terms"]==terms
+        assert run.tester_capture["artifacts"]==execution._tester_artifacts(session,run.package)
+        session.expert_wrapper.with_suffix(".ex5").write_bytes(b"changed")
+        with pytest.raises(ValueError,match="compila"):
+            execution._tester_artifacts(session,run.package)

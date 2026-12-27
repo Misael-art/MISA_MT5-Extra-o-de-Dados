@@ -22,6 +22,41 @@ def composition():
     return base_composition("s09_reference",symbol="EURUSD",timeframe="M5",risk_fraction=.005)
 
 
+def test_consensus_shared_api_revision_has_separate_identity_and_keeps_recovery_frozen(robot,monkeypatch):
+    robot.version=native.CONSENSUS_API_ROBOT_VERSION
+    robot.inputs=[mql.MqlInput(name,kind,"0") for name,kind in native.CONSENSUS_API_INPUT_TYPES.items()]
+    monkeypatch.setattr(native,"CONSENSUS_API_APPROVED_FINGERPRINT",catalog.fingerprint(robot))
+    result=native.S09NativeAdapter(composition(),robot).describe("s09_shared_api")
+    assert result["profile_version"]==17 and result["runtime_binding_required"]
+    assert result["hadouken_revision"]==native.CONSENSUS_API_HADOUKEN_REVISION
+    assert native.CONSENSUS_API_ROBOT_VERSION=="2.16" and native.RECOVERY_ROBOT_VERSION=="2.14"
+    assert native.RECOVERY_APPROVED_FINGERPRINT=="9a6b5b468cd4d7c3"
+    assert not result["operational_acceptance"]
+
+
+def test_presentation_shared_api_preserves_previous_versions_and_uses_own_fingerprint(robot,monkeypatch):
+    robot.version=native.PRESENTATION_API_ROBOT_VERSION
+    robot.inputs=[mql.MqlInput(name,kind,"0") for name,kind in native.PRESENTATION_API_INPUT_TYPES.items()]
+    monkeypatch.setattr(native,"PRESENTATION_API_APPROVED_FINGERPRINT",catalog.fingerprint(robot))
+    result=native.S09NativeAdapter(composition(),robot).describe("s09_presentation_api")
+    assert result["profile_version"]==18 and result["runtime_binding_required"]
+    assert result["hadouken_revision"]==native.PRESENTATION_API_HADOUKEN_REVISION
+    assert native.PRESENTATION_API_ROBOT_VERSION=="2.17" and native.CONSENSUS_API_ROBOT_VERSION=="2.16"
+    assert native.CONSENSUS_API_APPROVED_FINGERPRINT=="a9379fff9788159b"
+    assert not result["operational_acceptance"]
+
+
+def test_corrected_panel_keeps_s09_inputs_with_a_new_source_identity(robot, monkeypatch):
+    robot.version = native.PANEL_SCOPE_FIX_ROBOT_VERSION
+    robot.inputs = [mql.MqlInput(name, kind, "0") for name, kind in native.PRESENTATION_API_INPUT_TYPES.items()]
+    robot.missing_includes = ["Canvas/Canvas.mqh"]
+    monkeypatch.setattr(native, "PANEL_SCOPE_FIX_FINGERPRINT", catalog.fingerprint(robot))
+    result = native.S09NativeAdapter(composition(), robot).describe("panel_scope_fix")
+    assert result["profile_version"] == 19
+    assert result["hadouken_revision"] == native.PANEL_SCOPE_FIX_HADOUKEN_REVISION
+    assert set(result["expected_native_inputs"]) == set(native.PRESENTATION_API_INPUT_TYPES)
+
+
 def test_defaults_map_every_input_and_percent_conversion_without_changing_composition(robot):
     comp=native.default_composition(robot,symbol="EURUSD",timeframe="M5")
     before=comp.to_json();out=native.S09NativeAdapter(comp,robot).describe("manual_01")
@@ -174,6 +209,34 @@ def test_postfill_audit_source_has_own_version_and_binding(protection_robot,monk
     assert out["hadouken_revision"]==native.POSTFILL_AUDIT_HADOUKEN_REVISION
     assert out["parameters"]["InpTargetMode"]=="3"
     assert out["runtime_binding_required"] and not out["operational_acceptance"]
+
+
+
+def test_recovery_profile_is_distinct_and_preserves_frozen_identity_and_strict_gate(protection_robot,monkeypatch):
+    frozen=(native.POSTFILL_AUDIT_ROBOT_VERSION,native.POSTFILL_AUDIT_APPROVED_FINGERPRINT,
+            native.POSTFILL_AUDIT_HADOUKEN_REVISION)
+    protection_robot.version=native.RECOVERY_ROBOT_VERSION
+    with pytest.raises(ValueError,match="fonte/versão/fingerprint"):
+        native.runtime_binding_required(protection_robot)
+    monkeypatch.setattr(native,"RECOVERY_APPROVED_FINGERPRINT",catalog.fingerprint(protection_robot))
+    comp=Composition(managed_composition())
+    out=native.S09NativeAdapter(comp,protection_robot).describe("recovery")
+    assert out["profile_version"]==16 and out["runtime_binding_required"]
+    assert native.runtime_binding_required(protection_robot)
+    assert out["hadouken_revision"]==native.RECOVERY_HADOUKEN_REVISION
+    assert out["modality"]=="native_tester_demo_only" and not out["operational_acceptance"]
+    recovery=out["execution_recovery"]
+    assert recovery["intent_before_effect"] and recovery["result_requires_reconciliation"]
+    assert not recovery["automatic_resend"] and "after restart" in recovery["same_bar_after_close"]
+    assert frozen==("2.13","134eb770360afaf6","51358a16c1685cd79f4ffec0c8da464b72e10f5a")
+    # O fingerprint de2.14 nunca concede suporte ao rótulo histórico2.13.
+    protection_robot.version=native.POSTFILL_AUDIT_ROBOT_VERSION
+    with pytest.raises(ValueError,match="fonte/versão/fingerprint"):
+        native.S09NativeAdapter(comp,protection_robot)
+    protection_robot.version=native.RECOVERY_ROBOT_VERSION
+    protection_robot.inputs.pop()
+    with pytest.raises(ValueError,match="fonte/versão/fingerprint"):
+        native.runtime_binding_required(protection_robot)
 
 
 def test_common_protection_maps_all_inputs_and_declares_units_cadence_and_inactive_paths(protection_robot):

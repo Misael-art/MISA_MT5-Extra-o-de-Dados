@@ -188,3 +188,21 @@ def test_crossed_quotes_do_not_become_negative_costs():
     from tests.test_real_costs import ticks
     with pytest.raises(ValueError, match="cruzada"):
         specs.spread_profile(ticks([("2026-07-23 00:00:00", 1.14108, -1)]), .00001)
+
+
+def test_closed_entry_bar_differs_from_stop_after_twelve_more_minutes():
+    # Preços e capital sintéticos. O fim forçado da primeira janela não é um stop.
+    rows = [[1.2, 1.20001, 1.2, 1.2], [1.2, 1.20007, 1.19994, 1.19997]]
+    rows.extend([[1.19997, 1.20009, 1.19996, 1.2]]*11)
+    rows.append([1.2, 1.20017, 1.19998, 1.20012])
+    data = bars(rows, start="2025-01-06 09:00", freq="min", spread=3)
+    signal = Manual(short=[0], stop={0:1.20015499})
+    cfg = BacktestConfig(initial_equity=90000)
+    early, = run_backtest(data.iloc[:2].copy(), signal, contract(), cfg).trades
+    full, = run_backtest(data, signal, contract(), cfg).trades
+    assert early.entry_price == full.entry_price == 1.2
+    assert early.volume == full.volume == 60.
+    assert early.exit_reason == "fim dos dados" and early.pnl == pytest.approx(0.)
+    assert full.stop_price == full.exit_price == pytest.approx(1.20015)
+    assert full.exit_time == data.time.iloc[13] and full.exit_reason == "stop"
+    assert full.pnl == pytest.approx(-900.)

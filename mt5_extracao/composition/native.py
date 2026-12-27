@@ -130,6 +130,32 @@ POSTFILL_AUDIT_APPROVED_FINGERPRINT="134eb770360afaf6"
 POSTFILL_AUDIT_HADOUKEN_REVISION="51358a16c1685cd79f4ffec0c8da464b72e10f5a"
 POSTFILL_AUDIT_INPUT_TYPES=POSTFILL_INPUT_TYPES
 
+# E14-EXEC: identidade nova após correções de métricas/escopo/recuperação.
+# Aprovação de fonte para pacote Tester DEMO; aceite operacional continua falso.
+RECOVERY_ROBOT_VERSION="2.14"
+RECOVERY_APPROVED_FINGERPRINT="9a6b5b468cd4d7c3"
+RECOVERY_HADOUKEN_REVISION="95af71ab5a3411bffe8a9c90845cf6d3a10e4a4d"
+RECOVERY_INPUT_TYPES=POSTFILL_AUDIT_INPUT_TYPES
+
+# API compartilhada de SL absoluto/TP0 é opt-in do Triplo; S09 mantém seus padrões.
+CONSENSUS_API_ROBOT_VERSION="2.16"
+CONSENSUS_API_APPROVED_FINGERPRINT="a9379fff9788159b"
+CONSENSUS_API_HADOUKEN_REVISION="42793107df40118080936e63196ad152f2bfb930"
+CONSENSUS_API_INPUT_TYPES=RECOVERY_INPUT_TYPES
+PRESENTATION_API_ROBOT_VERSION="2.17"
+PRESENTATION_API_APPROVED_FINGERPRINT="d59b9d01b8cde747"
+PRESENTATION_API_HADOUKEN_REVISION="566c8e32278141f5ee9476176a0cb384ba4edc25"
+PRESENTATION_API_INPUT_TYPES=CONSENSUS_API_INPUT_TYPES
+PANEL_SCOPE_FIX_ROBOT_VERSION="2.18"
+PANEL_SCOPE_FIX_FINGERPRINT="9b713160bbc64ac7"
+PANEL_SCOPE_FIX_HADOUKEN_REVISION="d3dd3a5e9a680d0c97d58cf160c60c4e58e88a3f"
+
+# Mesmos inputs. A alteração no guard de volume residual muda toda a identidade de origem.
+# Os recibos da versão anterior não se aplicam a esses arquivos de pesquisa do Tester.
+RESIDUAL_HADOUKEN_REVISION="b7158d2240f551cc411bde07e1297e83fded3e2c"
+RESIDUAL_FINGERPRINT="83c3d57ee905e017"
+
+
 def _require_robot(robot):
     actual = {item.name: item.type for item in robot.inputs}
     profiles = {ROBOT_VERSION: (APPROVED_FINGERPRINT, INPUT_TYPES, 1, HADOUKEN_REVISION),
@@ -145,12 +171,20 @@ def _require_robot(robot):
                 RUNTIME_ROBOT_VERSION:(RUNTIME_APPROVED_FINGERPRINT,RUNTIME_INPUT_TYPES,11,RUNTIME_HADOUKEN_REVISION),
                 PROTECTION_ROBOT_VERSION:(PROTECTION_APPROVED_FINGERPRINT,PROTECTION_INPUT_TYPES,13,PROTECTION_HADOUKEN_REVISION),
                 POSTFILL_ROBOT_VERSION:(POSTFILL_APPROVED_FINGERPRINT,POSTFILL_INPUT_TYPES,14,POSTFILL_HADOUKEN_REVISION),
-                POSTFILL_AUDIT_ROBOT_VERSION:(POSTFILL_AUDIT_APPROVED_FINGERPRINT,POSTFILL_AUDIT_INPUT_TYPES,15,POSTFILL_AUDIT_HADOUKEN_REVISION)}
+                POSTFILL_AUDIT_ROBOT_VERSION:(POSTFILL_AUDIT_APPROVED_FINGERPRINT,POSTFILL_AUDIT_INPUT_TYPES,15,POSTFILL_AUDIT_HADOUKEN_REVISION),
+                RECOVERY_ROBOT_VERSION:(RECOVERY_APPROVED_FINGERPRINT,RECOVERY_INPUT_TYPES,16,RECOVERY_HADOUKEN_REVISION),
+                CONSENSUS_API_ROBOT_VERSION:(CONSENSUS_API_APPROVED_FINGERPRINT,CONSENSUS_API_INPUT_TYPES,17,CONSENSUS_API_HADOUKEN_REVISION),
+                PRESENTATION_API_ROBOT_VERSION:(PRESENTATION_API_APPROVED_FINGERPRINT,PRESENTATION_API_INPUT_TYPES,18,PRESENTATION_API_HADOUKEN_REVISION),
+                PANEL_SCOPE_FIX_ROBOT_VERSION:(PANEL_SCOPE_FIX_FINGERPRINT,PRESENTATION_API_INPUT_TYPES,19,PANEL_SCOPE_FIX_HADOUKEN_REVISION)}
     profile = profiles.get(robot.version)
+    fingerprint = catalog.fingerprint(robot) if profile and robot.key==ROBOT_KEY and robot.has_source else None
+    if robot.version == PANEL_SCOPE_FIX_ROBOT_VERSION and fingerprint == RESIDUAL_FINGERPRINT:
+        profile = (RESIDUAL_FINGERPRINT, PRESENTATION_API_INPUT_TYPES, 20, RESIDUAL_HADOUKEN_REVISION)
+    standard_includes = PANEL_STANDARD_INCLUDES if profile and profile[2] >= 10 else set()
     if (robot.kind != catalog.MQL5 or not robot.has_source or robot.key != ROBOT_KEY or profile is None
-            or catalog.fingerprint(robot) != profile[0] or actual != profile[1]
+            or fingerprint != profile[0] or actual != profile[1]
             or len(robot.inputs) != len(profile[1])
-            or set(robot.missing_includes) - (PANEL_STANDARD_INCLUDES if robot.version in (PANEL_ROBOT_VERSION,RUNTIME_ROBOT_VERSION,PROTECTION_ROBOT_VERSION,POSTFILL_ROBOT_VERSION,POSTFILL_AUDIT_ROBOT_VERSION) else set())):
+            or set(robot.missing_includes) - standard_includes):
         raise ValueError("Perfil S09 exige fonte/versão/fingerprint HADOUKEN aprovados e todos os inputs conhecidos; "
                          "atualize a biblioteca pela revisão indicada, sem substituir arquivos do usuário.")
     if profile[3] is None:
@@ -160,7 +194,7 @@ def _require_robot(robot):
 
 def runtime_binding_required(robot):
     """A mesma autoridade do mapper recusa execução avulsa do perfil vinculado."""
-    if robot.key!=ROBOT_KEY or robot.version not in (RUNTIME_ROBOT_VERSION,PROTECTION_ROBOT_VERSION,POSTFILL_ROBOT_VERSION,POSTFILL_AUDIT_ROBOT_VERSION):
+    if robot.key!=ROBOT_KEY or robot.version not in (RUNTIME_ROBOT_VERSION,PROTECTION_ROBOT_VERSION,POSTFILL_ROBOT_VERSION,POSTFILL_AUDIT_ROBOT_VERSION,RECOVERY_ROBOT_VERSION,CONSENSUS_API_ROBOT_VERSION,PRESENTATION_API_ROBOT_VERSION,PANEL_SCOPE_FIX_ROBOT_VERSION):
         return False
     _require_robot(robot)
     return True
@@ -168,6 +202,9 @@ def runtime_binding_required(robot):
 
 def default_composition(robot, *, symbol, timeframe):
     """Defaults efetivos do perfil nativo; não é persistência do preset Default."""
+    from . import shared_native
+    if robot.key in shared_native.PROFILES:
+        return shared_native.default_composition(robot,symbol=symbol,timeframe=timeframe)
     if robot.key=="mql5:hdk_pullback_nativo":
         from .pullback_native import default_composition as pullback_default
         return pullback_default(robot,symbol=symbol,timeframe=timeframe)
@@ -346,6 +383,15 @@ class S09NativeAdapter:
                 if data["profit_exit"]["mode"]=="postfill_r_v1":
                     description["protection_rules"]["target_r"]="actual initial R from owned weighted entry fills and original fill SL; planned-R TP remains at broker until a confirmed change"
                     description["protection_rules"]["precedence"]="account risk, session exit, temporal exit, postfill R target, closed opposite signal, confirmed partial and partial-BE, common trailing/trigger-BE"
+        if profile_version>=16:
+            description["execution_recovery"]={
+                "authority":"bound portfolio journal and existing executor",
+                "intent_before_effect":True,"automatic_resend":False,
+                "result_requires_reconciliation":True,
+                "same_bar_after_close":"refuse entry or reversal after any own close intent since bar confirmation, including after restart",
+                "next_bar":"new signal, reconciliation, risk and margin evaluation required",
+                "unbound_consumer":"research in Strategy Tester DEMO only",
+                "source_qualification":"reviewed source identity; native replay and physical acceptance pending"}
         return description
 
 
@@ -448,6 +494,9 @@ def _description(composition,robot,data,values,bindings,inactive,preset_id,finge
 
 
 def native_adapter(composition,robot):
+    from . import shared_native
+    if robot.key in shared_native.PROFILES:
+        return shared_native.SharedNativeAdapter(composition,robot)
     if robot.key=="mql5:hdk_pullback_nativo":
         from .pullback_native import PullbackNativeAdapter
         return PullbackNativeAdapter(composition,robot)

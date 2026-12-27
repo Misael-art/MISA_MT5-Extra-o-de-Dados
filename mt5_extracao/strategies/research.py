@@ -130,7 +130,10 @@ def run_validation(db, symbols, tf, keys, config=None, progress: Progress = None
                                          else "Exploratório · " + verdict["status"])
                     verdict["approved"] = False
             except ValueError as e:
-                verdicts.append({"symbol": symbol, "strategy": key, "approved": False, "status": f"⚠ {e}"})
+                verdicts.append({"symbol": symbol, "strategy": key, "approved": False, "status": f"⚠ {e}",
+                                 "scope": "blocked", "activation_authorized": False,
+                                 "checks": [{"name": "Pré-requisitos da avaliação", "passed": False,
+                                             "text": str(e), "value": None, "threshold": None}]})
                 continue
             validation.save_validation(db, symbol, tf.name, verdict)
             verdicts.append({"symbol": symbol, **verdict})

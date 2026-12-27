@@ -775,7 +775,13 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     @app.get("/api/presets/robots")
     def preset_robots():
-        return _preset_call(lambda config, db: {"items": presets_mod.robots(config, db)})
+        from mt5_extracao.robots import mt5_tools
+        from mt5_extracao.strategies import research
+        return _preset_call(lambda config, db: {
+            "items": presets_mod.robots(config, db),
+            "initial_equity": research.backtest_config(config).initial_equity,
+            "tester_models": mt5_tools.TESTER_MODELS, "default_model": mt5_tools.DEFAULT_TESTER_MODEL,
+        })
 
     @app.get("/api/presets/list")
     def preset_list(robot: str = Query(..., min_length=1, max_length=256),
@@ -847,8 +853,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/presets/{preset_id}/evidence")
     def preset_evidence(preset_id: str, robot: str = Query(..., max_length=200), revision: Optional[int] = Query(None, ge=1),
                         start: str = Query("", max_length=10), end: str = Query("", max_length=10),
-                        deposit: Optional[float] = Query(None)):
-        return _preset_call(presets_mod.evidence, robot, preset_id, revision, start=start, end=end, deposit=deposit)
+                        deposit: Optional[float] = Query(None), model: str = Query("0", max_length=1)):
+        return _preset_call(presets_mod.evidence, robot, preset_id, revision, start=start, end=end, deposit=deposit, model=model)
 
     @app.get("/api/presets/compare")
     def preset_compare(robot: str = Query(..., max_length=200), a: str = Query(..., max_length=64),
@@ -859,8 +865,8 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     @app.get("/api/presets/{preset_id}/package.zip")
     def preset_package(preset_id: str, robot: str = Query(..., max_length=200), revision: Optional[int] = Query(None, ge=1),
                        start: str = Query("", max_length=10), end: str = Query("", max_length=10),
-                       deposit: Optional[float] = Query(None)):
-        result = _preset_call(presets_mod.package_zip, robot, preset_id, revision, start=start, end=end, deposit=deposit)
+                       deposit: Optional[float] = Query(None), model: str = Query("0", max_length=1)):
+        result = _preset_call(presets_mod.package_zip, robot, preset_id, revision, start=start, end=end, deposit=deposit, model=model)
         if not isinstance(result, dict):
             return result
         return Response(result["bytes"], media_type="application/zip",
@@ -2097,6 +2103,33 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def backtest_book(run_id: str, offset: int = Query(0, ge=0, le=10000000)):
         from . import run_book
         return _with_db(run_book.book, run_id, offset)
+
+    @app.get("/api/backtests/candidates/{run_id}")
+    def research_candidate(run_id: str):
+        from . import candidate_view
+        return _preset_call(candidate_view.overview, run_id)
+
+    @app.get("/api/backtests/candidates/{run_id}/file")
+    def research_document(run_id: str, comparison: str = Query("", max_length=64)):
+        from . import candidate_view
+        result = _with_db(candidate_view.export, run_id, comparison)
+        if not isinstance(result, dict):
+            return result
+        return Response(result["data"], media_type="application/json",
+                        headers={"Content-Disposition": f'attachment; filename="{result["filename"]}"'})
+
+    @app.post("/api/backtests/tester")
+    async def research_tester(request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        try:
+            job = await run_in_threadpool(validation_jobs.submit, ctx, body, native=True)
+        except studies_mod.StudyError as error:
+            return _study_error(error)
+        ctx.events.add("validacao", "Solicitada sessão exclusiva de pesquisa no Tester DEMO.")
+        return JSONResponse(job, status_code=202)
 
     @app.post("/api/backtests/review")
     async def backtest_batch_review(request: Request):

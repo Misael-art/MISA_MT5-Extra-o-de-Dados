@@ -58,22 +58,47 @@ def options(config, db) -> dict:
     inventory = db.data_inventory()
     series = [{"symbol": s["symbol"], "timeframe": names.get(s["timeframe"], s["timeframe"]), "rows": s["rows"]}
               for s in inventory]
+    library = catalog.load_catalog(config, db, summary_runs=[])
+    tester, omitted = _compatible_experts(library)
     robots = [{"key": r.key, "name": r.name, "kind": r.kind, "python": r.kind == catalog.PYTHON,
                **({"source_timeframe": r.backtest_source_timeframe, "timeframes": list(r.timeframes)}
                   if r.backtest_source_timeframe else {})}
-              for r in catalog.load_catalog(config, db)]
+              for r in library if r.kind == catalog.PYTHON]
     coverage = [{**s, "start": str(item["start"]) if item.get("start") else None,
                  "end": str(item["end"]) if item.get("end") else None} for s, item in zip(series, inventory)]
-    return {"series": series, "coverage": coverage, "operational": operational.catalog(), "clock": db.time_context(),
-            "robots": [r for r in robots if r["python"]],
-            "tester": [{"name": r["name"], "key": r["key"], "reason": "MQL5 · exige perfil do Tester"}
-                       for r in robots if not r["python"] and r["key"] in _native_keys()],
+    from mt5_extracao.strategies import research
+    from mt5_extracao.robots import eligibility
+    settings = research.backtest_config(config)
+    methods = dict(operational.catalog(), configured_risk_pct=settings.risk_per_trade*100,
+                   study_costs=dict(account_currency=eligibility.currency(config),
+                                    slippage_points=settings.slippage_points,
+                                    commission_per_lot=settings.commission_per_lot))
+    return {"series": series, "coverage": coverage, "operational": methods, "clock": db.time_context(),
+            "robots": robots, "tester": tester, "tester_excluded": omitted,
             "timeframes": [t.name for t in timeframes.MAIN]}
 
 
-def _native_keys():
-    from mt5_extracao.presets import NATIVE_PRESET_KEYS
-    return NATIVE_PRESET_KEYS
+def _compatible_experts(library):
+    """Só oferecer uma correspondência após conferir o fonte e os inputs, mesmo com chave conhecida."""
+    from mt5_extracao.robots import catalog
+    from mt5_extracao.composition.profiles import native_adapter_profile
+    from mt5_extracao.presets import STRATEGY_EXPERT
+    by_robot = {v:k for k,v in STRATEGY_EXPERT.items()}
+    ready, omitted = [], 0
+    for robot in library:
+        if robot.kind != catalog.MQL5:
+            continue
+        if robot.key not in by_robot:
+            omitted += 1
+            continue
+        try:
+            fingerprint, _, level, _ = native_adapter_profile(robot)
+        except (OSError, ValueError):
+            omitted += 1
+            continue
+        ready.append(dict(name=robot.name, key=robot.key, strategy=by_robot[robot.key],
+                          reason=f"perfil {level} · {robot.version} · {fingerprint}"))
+    return ready, omitted
 
 
 def _params(raw) -> dict:
@@ -237,6 +262,7 @@ def strategy_backtest(config, db, body) -> dict:
                                   observation_timeframe=source_tf.name)
             response = _strategy_result(result, df, spec, strategy, symbol, tf, source_tf)
             identity = backtest._python_execution_identity(snapshot, strategy, settings,
+                                                           reviewed_content=frozen["fingerprint"],
                                                            currency=eligibility.currency(config))
             response["view"].update(individual_id=guard.batch_id, execution_identity=identity,
                                     execution_receipt=backtest.receipt(result), exploratory=frozen["exploratory"])
@@ -304,7 +330,7 @@ class BacktestBatches:
         db = ctx.db
         if db is None:
             raise StudyError("base_indisponivel", ctx.db_error or "Base indisponível.", 503)
-        items = catalog.load_catalog(ctx.config, db)
+        items = catalog.load_catalog(ctx.config, db, summary_runs=[])
         keys = [str(k) for k in (body.get("robots") or []) if str(k).strip()]
         try:
             robots = [catalog.get_robot(items, key) for key in dict.fromkeys(keys)]
@@ -316,7 +342,7 @@ class BacktestBatches:
             raise StudyError("parametro_invalido", "Escolha ao menos um robô, um ativo e um timeframe.", 400)
         mql5 = [r.name for r in robots if r.kind != catalog.PYTHON]
         if mql5:
-            raise StudyError("tester_no_mt5_extracao", "Robôs MQL5 rodam no Strategy Tester, que segue no MT5 Extração: "
+            raise StudyError("tester_no_mt5_extracao", "Robôs MQL5 exigem o Strategy Tester. Confira no livro a correspondência do Expert DEMO para "
                                                        + ", ".join(mql5) + ".", 409)
         total = len(robots) * len(symbols) * len(tfs)
         if total > MAX_BATCH:
@@ -380,7 +406,8 @@ class BacktestBatches:
             if "matrix" in body and body["matrix"] != self._matrix(db, robots, symbols, tfs):
                 raise StudyError("cobertura_alterada", "A base ou o robô mudou. Revise o lote novamente.", 409)
             review = self.review(ctx, body)
-            if ("review_id" in body or "matrix" in body or request["methods"] or request["strategy_params"] or request.get("forward")) and body.get("review_id") != review["review_id"]:
+            if ("review_id" in body or "matrix" in body or request["methods"] or request["strategy_params"] or request.get("forward")
+                    or "study_risk_pct" in request or "study_costs" in request) and body.get("review_id") != review["review_id"]:
                 raise StudyError("revisao_alterada", "Dados, custos ou método mudaram. Revise o lote novamente.", 409)
             directives = list(batch_review.directives(review))
             context = batch_review.context(review)
@@ -393,7 +420,11 @@ class BacktestBatches:
         with self._lock:
             if any(j["state"] in ("na_fila", "executando") for j in self._jobs.values()):
                 raise StudyError("lote_em_andamento", "Já há um lote de backtests em andamento; aguarde ou cancele-o.", 409)
-            budget = Budget(db, ctx.config, batch_id=recovery_id)
+            try:
+                local_config = batch_review.research_config(ctx.config, context)
+            except ValueError as error:
+                raise _refuse(error)
+            budget = Budget(db, local_config, batch_id=recovery_id)
             job = {"job_id": secrets.token_hex(8), "state": "na_fila", "stage": "na_fila", "request": request,
                    "created": time.monotonic(), "budget": budget, "batch_id": budget.batch_id, "current": 0,
                    "total": total, "lines": [], "result": None, "error": None}
@@ -443,7 +474,7 @@ class BacktestBatches:
             job["lines"].append(line)
 
         try:
-            results = backtest.run_batch(ctx.db, ctx.config, robots, symbols, tfs, start, end, None,
+            results = backtest.run_batch(ctx.db, budget.config, robots, symbols, tfs, start, end, None,
                                          resume=job["request"]["resume"], progress=progress, budget=budget, watch=watch,
                                          batch_id=budget.batch_id if budget.explicit_id else None, compact=True,
                                          selected=selection, directives=directives, context=job["context"])

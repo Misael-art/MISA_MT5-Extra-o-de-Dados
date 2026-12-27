@@ -36,7 +36,7 @@ from mt5_extracao.robots.scaffold import create as new_robot
 from mt5_extracao.strategies import Strategy, StrategyInfo, get_strategy
 from mt5_extracao.strategies.backtester import BacktestConfig, run_backtest as _run_backtest
 from mt5_extracao.strategies.declared import DeclaredStrategy, SignalSpec
-from mt5_extracao.strategies.validation import validate as validate_strategy
+from mt5_extracao.strategies.validation import validate as _validate_strategy
 
 
 def load_catalog(config=None, db=None) -> list[Robot]:
@@ -63,6 +63,11 @@ def run_backtest(df, strategy, spec=None, config=None, start_index=0, signals=No
     """
     return _run_backtest(df, strategy, spec, config, start_index, signals, cashflows,
                          check, observation_timeframe)
+
+
+def validate_strategy(df, key, spec=None, config=None, criteria=None, params=None):
+    """Contrato do SDK 1. A triagem por série usa o relógio explícito no serviço."""
+    return _validate_strategy(df, key, spec, config, criteria, params)
 
 
 API_VERSION = 1

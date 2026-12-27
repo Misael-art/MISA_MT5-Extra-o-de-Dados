@@ -2,12 +2,23 @@
 from collections import Counter
 from dataclasses import asdict
 from datetime import datetime, timedelta
+import re
 
 from sqlalchemy import inspect, text
 
 from mt5_extracao import resample, timeframes
 from mt5_extracao.strategies import get_strategy, research
 from . import backtest, budget, eligibility, operational
+
+
+def _costs(item):
+    values = ("commission_per_lot", "slippage_points")
+    if (not isinstance(item, dict) or set(item) != {"account_currency", *values}
+            or not isinstance(item["account_currency"], str)
+            or not re.fullmatch("[A-Z]{3,12}", item["account_currency"])
+            or any(type(item[k]) not in (int, float) or not 0 <= item[k] <= 1_000_000 for k in values)):
+        raise ValueError("Declare moeda em maiúsculas, comissão por lote e lado e slippage em pontos de 0 a 1 milhão.")
+    return dict(account_currency=item["account_currency"], **{k:float(item[k]) for k in values})
 
 
 def normalize(body):
@@ -19,11 +30,41 @@ def normalize(body):
     if mode != "custom" and (body.get("date_from") or body.get("date_to")):
         raise ValueError("Datas editadas exigem o modo Personalizado.")
     result = dict(period_mode=mode, vwap=volume, strict=body.get("strict", False), **operational.normalize(body))
+    if "study_costs" in body:
+        result["study_costs"] = _costs(body["study_costs"])
+    if "study_risk_pct" in body:
+        risk = body["study_risk_pct"]
+        if type(risk) not in (int, float) or not 0 < risk <= .5:
+            raise ValueError("Escolha risco de pesquisa positivo de até 0,5% por operação.")
+        result["study_risk_pct"] = float(risk)
     if "forward" in body:
         from mt5_extracao.experiments.forward_plan import dates
         dates(body["forward"])
         result["forward"] = dict(body["forward"])
     return result
+
+
+def research_config(config, request):
+    """Premissas explícitas do lote. Preserva a configuração usada pela conta e pelas outras filas."""
+    import configparser
+    changes = _costs(request["study_costs"]) if "study_costs" in request else {}
+    if "study_risk_pct" in request:
+        value = request["study_risk_pct"]
+        if type(value) not in (int, float) or not 0 < value <= .5:
+            raise ValueError("Risco de pesquisa inválido.")
+        current = research.backtest_config(config).risk_per_trade
+        if not value / 100 <= current:
+            raise ValueError("O risco do ensaio só pode reduzir o limite configurado.")
+        changes["risk_per_trade"] = value / 100
+    if not changes:
+        return config
+    local = configparser.ConfigParser(interpolation=None)
+    if config is not None:
+        local.read_dict({k:dict(config[k]) for k in config.sections()})
+    if not local.has_section("STRATEGY"):
+        local.add_section("STRATEGY")
+    local["STRATEGY"].update({k:str(v) for k,v in changes.items()})
+    return local
 
 
 def common_bounds(matrix):
@@ -70,6 +111,7 @@ def _variants(robot, request):
 
 def plan(config, db, matrix, request, start, end):
     """As recusas pertencem à revisão. Só combinações elegíveis são entregues ao orçamento."""
+    config = research_config(config, request)
     common = request["period_mode"] == "common"
     if common:
         start, end = common_bounds(matrix)
@@ -124,6 +166,9 @@ def plan(config, db, matrix, request, start, end):
                 excluded=len(rows)-counts["eligible"], exploratory=sum(r["eligible"] and r["exploratory"] for r in rows),
                 planned_bars=sum(r["window"]["rows"] for r in rows if r["eligible"]),
                 sources=len(windows), code=code)
+    for field in ("study_risk_pct", "study_costs"):
+        if field in request:
+            result[field] = request[field]
     if "forward" in request:
         from mt5_extracao.experiments import forward_plan
         forward_plan.review(config, db, result, request, start, end)
@@ -147,6 +192,7 @@ def directives(review):
 
 def context(review):
     return dict(**({"forward": review["forward"]} if review.get("forward") else {}),
+                **{k:review[k] for k in ("study_risk_pct", "study_costs") if k in review},
                 workflow="plus-batch-v2", review_id=review["review_id"], begin=review["begin"],
                 finish=review["finish"], code=review["code"], counts=review["counts"],
                 method_exclusions=review["method_exclusions"],

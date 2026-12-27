@@ -194,7 +194,8 @@ def evaluate(db, config, run_id, pid, step, *, guard):
                 window.symbol != expectation["symbol"] or window.source.name != expectation["source"]):
             raise ValueError("Os dados da etapa divergem da janela declarada.")
         for item in (trial, base):
-            proof = eligibility.check(config, window, item.strategy, item.target, settings=item.settings,
+            context = frozen.financial_context(item.record["metrics"]["comparison_context"])
+            proof = eligibility.check(context, window, item.strategy, item.target, settings=item.settings,
                         composition=item.record["metrics"].get("composition"),
                         rules=item.adapter.rules() if item.adapter else None, strict=True)
             eligibility.require(proof)

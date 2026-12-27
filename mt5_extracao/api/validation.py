@@ -3,7 +3,8 @@
 Triagem (Filtros A e B) e relatório só leem. A validação (Filtro C: walk-forward, robustez ±20 % e Monte Carlo)
 grava o veredito em ``_strategy_validation`` exatamente como ``mt5x validate`` e o diálogo do Tk; roda em segundo
 plano, uma por vez, e o cancelamento vale entre combinações (as já validadas ficam gravadas, como na CLI
-interrompida). Nada aqui executa o MT5, aplica preset ou envia ordem.
+interrompida). O executor também recebe validações por ensaio e a solicitação exclusiva do
+Tester DEMO pela rota específica, sem ativar presets ou enviar ordens a contas.
 """
 import logging
 import secrets
@@ -124,12 +125,16 @@ class ValidationJobs:
         self._lock = threading.Lock()
         self._jobs: dict = {}
 
-    def submit(self, ctx, body) -> dict:
+    def submit(self, ctx, body, *, native=False) -> dict:
         body = body if isinstance(body, dict) else {}
         db = ctx.db
         if db is None:
             raise StudyError("base_indisponivel", ctx.db_error or "Base indisponível.", 503)
-        if "action" in body:
+        if native:
+            from .candidate_view import parse
+            request = parse(body, native=True)
+            tf, total = None, 1
+        elif "action" in body:
             from .run_assessments import parse
             request = parse(body)
             tf, total = None, 1
@@ -219,6 +224,8 @@ class ValidationJobs:
     @staticmethod
     def public(job: dict) -> dict:
         data = {k: job.get(k) for k in ("job_id", "state", "stage", "request", "current", "total", "elapsed_s", "error")}
+        if "document" in data["request"]:
+            data["request"] = {k:v for k,v in data["request"].items() if k != "document"}
         if job["state"] == "concluido":
             data["result"] = job["result"]
         return data

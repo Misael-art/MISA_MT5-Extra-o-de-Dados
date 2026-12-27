@@ -2,6 +2,7 @@
 // Abrir cria o Default imutável do perfil efetivo (como o Tk). Manual: editar por grupos, conferir (Composition + adaptador
 // nativo, como a prévia do Tk), Salvar revisão, Salvar como Manual, Renomear e Importar Manual. Nada aqui executa o MT5,
 // aplica preset em conta ou envia ordem; Backtest e Replay nativos seguem no MT5 Extração.
+import { periods } from "../periods.js";
 import { parameter } from "./method_fields.js";
 import { api, clear, confirmDialog, h, table } from "../core.js";
 
@@ -25,7 +26,7 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
   const useContext=h("button",{disabled:true,onclick:()=>{
     const key=context?.symbol+"|"+context?.timeframe;
     if(!key||![...seriesSel.options].some(o=>o.value===key))return;
-    if(seriesSel.value!==key){seriesSel.value=key;invalidate();}
+    if(seriesSel.value!==key){seriesSel.value=key;invalidate();syncPeriod();}
     renderContext();
   }},"Usar contexto do estudo");
   let context=null;
@@ -37,6 +38,25 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
   const start = h("input", { type: "date", "aria-label": "Início do teste" });
   const end = h("input", { type: "date", "aria-label": "Fim do teste" });
   const deposit = h("input", { type: "number", min: "1", step: "100", placeholder: "Depósito", "aria-label": "Depósito simulado", style: "width:120px" });
+  const model = h("select", { "aria-label": "Modelo do Tester", onchange: updatePackageLink });
+  let rows = [];
+  const dates = periods(start, end, "Período do pacote", updatePackageLink);
+  const draft = h("input", { type: "checkbox", "aria-label": "Exportar sem alterar contexto" });
+  const hint = h("p", { class: "hint muted", role: "status" });
+  const restore = h("button", { hidden: true, onclick: () => {
+    if (!shown?.test_context) return;
+    dates.select.value = "custom";
+    start.value = shown.test_context.start;
+    end.value = shiftDay(shown.test_context.end, -1);
+    model.value = shown.test_context.model;
+    deposit.value = String(shown.test_context.deposit);
+    draft.checked = false;
+    syncPeriod();
+  }}, "Usar contexto gravado");
+  function syncPeriod() {
+    dates.sync(rows.filter(r => r.symbol + "|" + r.timeframe_name === seriesSel.value));
+    updatePackageLink();
+  }
   const packageLink = h("a", { class: "btn", hidden: true, download: "" }, "Baixar pacote (.set + manifesto)");
   const importInput = h("input", { type: "file", accept: ".zip", "aria-label": "Pacote Manual (.zip)", hidden: true });
   const importButton = h("button", { disabled: true, onclick: () => importInput.click() }, "Importar Manual…");
@@ -47,9 +67,13 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
     h("p", { class: "hint muted" }, "Default é o padrão do código para o perfil aprovado do Expert, imutável; Manual é uma cópia nomeada com revisões. Abrir consulta somente os presets já gravados. Se faltar o Default efetivo, Criar Default exige uma confirmação separada. Compare antes de aplicar; o pacote é o mesmo de Exportar pacote do MT5 Extração. Backtest e replay nativos seguem no MT5 Extração (exigem o terminal)."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Expert", robotSel), h("label", { class: "chip" }, "Ativo / TF", seriesSel), openButton, importButton, importInput),
     h("div",{class:"toolbar"},transfer,useContext),eligibility, status, createButton, listBox, compareBox, detailBox,
-    h("div", { class: "toolbar section" }, h("strong", {}, "Pacote do preset em detalhe:"), h("label", { class: "chip" }, "Início", start),
-      h("label", { class: "chip" }, "Fim", end), h("label", { class: "chip" }, "Depósito", deposit), packageLink, evidenceButton),
-    h("p", { class: "hint muted" }, "Sem datas e depósito, o pacote sai como rascunho de teste (Default mantém a janela gravada, se houver). Datas ISO e depósito positivo vão para o contexto de teste do manifesto; não alteram conta. Consultar resultados salvos lê a prova nativa já gravada desta revisão e contexto, sem executar."),
+    h("div", { class: "toolbar section" }, h("strong", {}, "Pacote do preset em detalhe"), dates.controls, h("label", { class: "chip" }, "Início", start),
+      h("label", { class: "chip" }, "Até (inclusive)", end), h("label", { class: "chip" }, "Depósito", deposit),
+      h("label", { class: "chip" }, "Modelo", model), restore),
+    dates.hint,
+    h("div", { class: "toolbar" }, h("label", { class: "chip" }, draft, " Exportar sem novo contexto"), packageLink, evidenceButton),
+    hint,
+    h("p", { class: "hint muted" }, "O depósito inicial vem da configuração de pesquisa. A exportação não altera a revisão nem a conta. Consultar resultados salvos lê a prova desta revisão e contexto, sem executar."),
     evidenceBox));
 
   let robots = [], items = [], opened = null, shown = null, compareA = null, compareB = null, alive = true;
@@ -278,13 +302,27 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
     return panel;
   }
 
+  // Dias do servidor, sem aplicar o fuso do navegador. No Tester, o fim é exclusivo.
+  function shiftDay(day, offset) {
+    const d = new Date(day + "T00:00:00Z");
+    if (!Number.isFinite(d.getTime())) return "";
+    d.setUTCDate(d.getUTCDate() + offset);
+    return d.getUTCFullYear() > 0 && d.getUTCFullYear() <= 9999 ? d.toISOString().slice(0, 10) : "";
+  }
+
+  function packageParams() {
+    const params = { robot: opened.robot, revision: String(shown.revision) };
+    if (draft.checked) return params;
+    const until = shiftDay(end.value, 1);
+    if (!model.value || !start.value || !until || start.value >= until || !(deposit.valueAsNumber > 0)) return null;
+    return { ...params, start: start.value, end: until, deposit: deposit.value, model: model.value };
+  }
+
   async function consult() {
     if (!shown || !opened) return;
     const ticket = ++evidenceRead;
-    const params = { robot: opened.robot, revision: String(shown.revision) };
-    if (start.value) params.start = start.value;
-    if (end.value) params.end = end.value;
-    if (deposit.value) params.deposit = deposit.value;
+    const params = packageParams();
+    if (!params || evidenceButton.disabled) return;
     try {
       const r = await api(`/api/presets/${encodeURIComponent(shown.preset_id)}/evidence?${new URLSearchParams(params)}`);
       if (!alive || ticket !== evidenceRead) return;
@@ -335,26 +373,36 @@ export function renderCompose(container, inventoryRequest, manifestRequest) {
     ++evidenceRead;
     clear(evidenceBox);
     packageLink.removeAttribute("href");
-    packageLink.hidden = !shown; evidenceButton.hidden = !shown;
-    if (!shown || !opened) return;
-    const params = { robot: opened.robot, revision: String(shown.revision) };
-    if (start.value) params.start = start.value;
-    if (end.value) params.end = end.value;
-    if (deposit.value) params.deposit = deposit.value;
+    const params = shown && opened ? packageParams() : null;
+    packageLink.hidden = !params;
+    evidenceButton.hidden = !shown;
+    evidenceButton.disabled = !!shown?.source_compatible && (!params || draft.checked);
+    restore.hidden = !shown?.test_context;
+    for (const field of [start, end, deposit, model, dates.select]) field.disabled = draft.checked;
+    hint.textContent = draft.checked ? "A exportação mantém o contexto já gravado, se houver. Sem contexto, o pacote sai como rascunho." :
+      !shown ? "Abra uma revisão para exportar." :
+      !params ? "Informe início, último dia inclusive e depósito positivo para consultar ou exportar." :
+      "No Tester, o fim exclusivo é " + params.end + " para incluir o último dia escolhido.";
+    if (!params) return;
     packageLink.href = `/api/presets/${encodeURIComponent(shown.preset_id)}/package.zip?${new URLSearchParams(params)}`;
   }
-  [start, end, deposit].forEach(el => el.addEventListener("input", updatePackageLink));
+  deposit.addEventListener("input", updatePackageLink);
+  draft.addEventListener("change", updatePackageLink);
+  seriesSel.addEventListener("change", syncPeriod);
   [robotSel, seriesSel].forEach(el => el.addEventListener("change",()=>{invalidate();renderContext();}));
   robotSel.addEventListener("change", renderEligibility);
 
   Promise.all([api("/api/presets/robots"), inventoryRequest]).then(([cat, inv]) => {
     if (!alive) return;
     robots = cat.items || [];
+    clear(model, Object.entries(cat.tester_models).map(([value, label]) => h("option", { value }, label)));
+    model.value = cat.default_model;
     clear(robotSel, robots.length ? robots.map((r) => h("option", { value: r.key }, `${r.name} (${r.key})${r.eligible ? "" : " · fora do perfil"}`))
       : h("option", { value: "" }, "Nenhum Expert MQL5 na biblioteca ([ROBOTS] library_dirs)"));
-    const rows = (inv.items || []).filter((r) => r.timeframe_name);
+    if (!deposit.value && cat.initial_equity > 0) deposit.value = String(cat.initial_equity);
+    rows = (inv.items || []).filter((r) => r.timeframe_name);
     clear(seriesSel, rows.length ? rows.map((r) => h("option", { value: `${r.symbol}|${r.timeframe_name}` }, `${r.symbol} · ${r.timeframe_name}`)) : h("option", { value: "" }, "Nenhuma série gravada"));
-    renderEligibility();renderContext();
+    syncPeriod();renderEligibility();renderContext();
   }).catch((error) => { status.textContent = `Catálogo indisponível: ${error.message}`; });
   const cleanup=()=>{alive=false;};
   cleanup.context=value=>{context=value;renderContext();};

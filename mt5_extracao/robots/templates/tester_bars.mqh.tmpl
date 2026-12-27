@@ -1,0 +1,76 @@
+// Referência somente do Tester DEMO. O limite final do período do MT5 é exclusivo.
+bool MT5X_CaptureRates()
+{
+   if(!MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO) return false;
+   const datetime first=(datetime)@FIRST@, stop=(datetime)@STOP@;
+   int f=FileOpen("mt5x_session_@SESSION@_rates.csv",FILE_WRITE|FILE_CSV|FILE_UNICODE|FILE_COMMON,';');
+   if(f==INVALID_HANDLE) return false;
+   bool ok=FileWrite(f,"rates-v2","@SESSION@",_Symbol,StringSubstr(EnumToString(_Period),7),
+                     IntegerToString((long)first),IntegerToString((long)stop),IntegerToString(_Digits))>0;
+   long total=0;
+   MqlRates rows[];
+   const int span=7*86400;
+   for(datetime at=first;ok && at<stop;at+=span)
+   {
+      datetime until=(at+span<stop ? at+span : stop)-1;
+      ResetLastError();
+      int n=CopyRates(_Symbol,_Period,at,until,rows);
+      if(n<0) { ok=false; break; }
+      for(int j=0;ok && j<n;j++)
+      {
+         ok=FileWrite(f,IntegerToString((long)rows[j].time),DoubleToString(rows[j].open,_Digits),
+                      DoubleToString(rows[j].high,_Digits),DoubleToString(rows[j].low,_Digits),
+                      DoubleToString(rows[j].close,_Digits),IntegerToString(rows[j].tick_volume),
+                      IntegerToString(rows[j].spread),IntegerToString(rows[j].real_volume))>0;
+         total++;
+      }
+   }
+   if(ok && total>0) ok=FileWrite(f,"end",IntegerToString(total))>0;
+   if(ok) ok=FileWrite(f,"terms",AccountInfoString(ACCOUNT_CURRENCY),
+      IntegerToString(AccountInfoInteger(ACCOUNT_LEVERAGE)),AccountInfoString(ACCOUNT_SERVER),
+      DoubleToString(_Point,12),DoubleToString(SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE),12),
+      DoubleToString(SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_VALUE),12),
+      DoubleToString(SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN),12),
+      DoubleToString(SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP),12),
+      DoubleToString(SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MAX),12),
+      DoubleToString(SymbolInfoDouble(_Symbol,SYMBOL_TRADE_CONTRACT_SIZE),12),
+      IntegerToString(SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL)),
+      IntegerToString(SymbolInfoInteger(_Symbol,SYMBOL_TRADE_FREEZE_LEVEL)),
+      IntegerToString(SymbolInfoInteger(_Symbol,SYMBOL_TRADE_CALC_MODE)))>0;
+   long trades=0;
+   if(ok) ok=HistorySelect(0,TimeCurrent());
+   const int count=HistoryDealsTotal();
+   for(int index=0;ok && index<count;index++)
+   {
+      ulong ticket=HistoryDealGetTicket(index);
+      if(ticket==0) {ok=false; break;}
+      const long type=HistoryDealGetInteger(ticket,DEAL_TYPE);
+      if(type!=DEAL_TYPE_BUY && type!=DEAL_TYPE_SELL) continue;
+      if(HistoryDealGetString(ticket,DEAL_SYMBOL)!=_Symbol) {ok=false; break;}
+      // Somente no Tester. Registrar o primeiro tick da barra sem tirar a hora real do deal.
+      const long atMS=HistoryDealGetInteger(ticket,DEAL_TIME_MSC);
+      int shift=iBarShift(_Symbol,_Period,(datetime)(atMS/1000),false);
+      datetime bar=shift<0 ? 0 : iTime(_Symbol,_Period,shift);
+      MqlTick opening[2];
+      int copied=bar>0 ? CopyTicks(_Symbol,opening,COPY_TICKS_ALL,(ulong)bar*1000,2) : 0;
+      long firstMS=0;
+      if(copied>0 && opening[0].time_msc>=(long)bar*1000 && opening[0].time_msc<=atMS &&
+         (copied==1 || opening[1].time_msc>opening[0].time_msc)) firstMS=opening[0].time_msc;
+      ok=FileWrite(f,"fill",IntegerToString(HistoryDealGetInteger(ticket,DEAL_POSITION_ID)),
+                   IntegerToString((long)ticket),IntegerToString(HistoryDealGetInteger(ticket,DEAL_ORDER)),
+                   IntegerToString(atMS),
+                   IntegerToString(HistoryDealGetInteger(ticket,DEAL_ENTRY)),IntegerToString(type),
+                   DoubleToString(HistoryDealGetDouble(ticket,DEAL_VOLUME),12),
+                   DoubleToString(HistoryDealGetDouble(ticket,DEAL_PRICE),_Digits),
+                   DoubleToString(HistoryDealGetDouble(ticket,DEAL_PROFIT),12),
+                   DoubleToString(HistoryDealGetDouble(ticket,DEAL_COMMISSION),12),
+                   DoubleToString(HistoryDealGetDouble(ticket,DEAL_SWAP),12),
+                   DoubleToString(HistoryDealGetDouble(ticket,DEAL_FEE),12),
+                   IntegerToString((long)bar), IntegerToString(firstMS))>0;
+      trades++;
+   }
+   if(ok) ok=FileWrite(f,"verified",IntegerToString(trades))>0;
+   FileFlush(f);
+   FileClose(f);
+   return ok && total>0;
+}

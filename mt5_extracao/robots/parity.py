@@ -363,10 +363,10 @@ def parse_strategy_events(text: str) -> dict:
     return events
 
 
-def _link(entry_minute, direction, position_id, events):
+def _link(entry_minute, direction, position_id, events, *, observed_phases=False):
     """Cadeia decisão → sinal do host (order) → posição. Tempo sozinho é só candidato."""
     from datetime import timezone
-    decisions = [d for d in events.get("decision", []) if _minute(d["decision"]) == entry_minute]
+    decisions = events["by_minute"].get(entry_minute, [])
     compatible = [d for d in decisions if d.get("side") == str(direction) and d.get("eligible") == "1"]
     if not decisions:
         return "missing", None, "sem decisão no minuto de entrada"
@@ -375,10 +375,12 @@ def _link(entry_minute, direction, position_id, events):
     if len(compatible) > 1:
         return "ambiguous", None, "mais de uma decisão compatível no mesmo minuto e origem"
     decision = compatible[0]
-    bar_start = int(entry_minute.replace(tzinfo=timezone.utc).timestamp()) - 300
-    signals = [s for s in events.get("signal", []) if s.get("event_at") == str(bar_start)
-               and s.get("direction") == str(direction) and s.get("opened") == "1"]
-    if len(signals) == 1 and position_id and signals[0].get("order") == str(position_id):
+    bar_start = (decision.get("confirmed_bar") if observed_phases else
+                 int(entry_minute.replace(tzinfo=timezone.utc).timestamp()) - 300)
+    signals = events["opened"].get((str(bar_start), str(direction)), [])
+    if observed_phases and len(signals) == 1 and position_id and signals[0].get("linked_position") == str(position_id):
+        return "confirmed", decision, "ordem, deal, direção e evento da abertura verificados no observador"
+    if not observed_phases and len(signals) == 1 and position_id and signals[0].get("order") == str(position_id):
         return "confirmed", decision, "decisão, sinal do host (order) e position_id coincidem"
     if len(signals) > 1:
         return "ambiguous", decision, "mais de um sinal aberto do host para a mesma barra"
@@ -387,7 +389,8 @@ def _link(entry_minute, direction, position_id, events):
 
 def reconcile_trades(python_trades: List[dict], native_rows: List[dict], native_decisions: Optional[List[dict]] = None,
                      *, host_closes: Optional[dict] = None, events: Optional[dict] = None,
-                     python_costs: Optional[dict] = None, tolerances: Optional[dict] = None) -> dict:
+                     python_costs: Optional[dict] = None, tolerances: Optional[dict] = None,
+                     observed_phases: bool = False) -> dict:
     """Um para um por (minuto de entrada, direção), sem sobrescrever colisões.
 
     Compara sinal, proteção, execução e resultado financeiro em grupos separados, com unidade e tolerância
@@ -398,11 +401,20 @@ def reconcile_trades(python_trades: List[dict], native_rows: List[dict], native_
     if events is None:
         events = {"decision": list(native_decisions or []), "signal": []}
 
+    by_minute, opened = {}, {}
+    for d in events.get("decision", []):
+        by_minute.setdefault(_minute(d["decision"]), []).append(d)
+    for s in events.get("signal", []):
+        if s.get("opened") == "1":
+            opened.setdefault((s.get("event_at"), s.get("direction")), []).append(s)
+    events = dict(by_minute=by_minute, opened=opened)
+
     def key_python(t):
         return _minute(str(t["entry_time"])), 1 if t["direction"] > 0 else -1
 
     def key_native(r):
-        return _minute(r["entry_time"]), 1 if r["direction"].lower() in ("buy", "long", "1") else -1
+        instant = r.get("entry_time_opening", r["entry_time"]) if observed_phases else r["entry_time"]
+        return _minute(instant), 1 if r["direction"].lower() in ("buy", "long", "1") else -1
 
     groups_p, groups_n = {}, {}
     for t in python_trades:
@@ -418,13 +430,14 @@ def reconcile_trades(python_trades: List[dict], native_rows: List[dict], native_
             n = right[i] if i < len(right) else None
             if p is None or n is None:
                 side = only_native if p is None else only_python
-                link = _link(key[0], key[1], n.get("position_id"), events) if n is not None else None
+                link = _link(key[0], key[1], n.get("position_id"), events, observed_phases=observed_phases) if n is not None else None
                 side.append(dict(entry=str(key[0]), direction=key[1], reason=(n or p).get("exit_reason"),
                                  position_id=(n or {}).get("position_id"), link=link[0] if link else None))
                 continue
+            costs = p["costs"] if observed_phases else (python_costs or {})
             python_values = dict(sl=p.get("stop_price"), tp=p.get("target_price"), entry_price=p.get("entry_price"),
                                  exit_price=p.get("exit_price"), volume=p.get("volume"), result=p.get("pnl"),
-                                 **{k: (python_costs or {}).get(k) for k in ("commission", "swap", "fee")})
+                                 **{k: costs.get(k) for k in ("commission", "swap", "fee")})
             comparisons, flags = {}, []
             for group, fields in FIELD_GROUPS.items():
                 for field, unit in fields:
@@ -445,18 +458,31 @@ def reconcile_trades(python_trades: List[dict], native_rows: List[dict], native_
             if native_reason != p["exit_reason"]:
                 flags.append("exit_reason:different")
             exit_delta = (_minute(n["time"]) - _minute(str(p["exit_time"]))).total_seconds() / 60
-            if exit_delta:
-                flags.append("exit_minute:different")
-            link, decision, link_note = _link(key[0], key[1], n.get("position_id"), events)
+            clock_ok = not exit_delta
+            if observed_phases:
+                from .tester_history import epoch
+                first, last = p["observations"][0], p["observations"][-1]
+                a, b, ms = epoch(last["start_time"]), epoch(last["end_time"]), epoch(n["time"])
+                if last["phase"] == "open" and "time_opening" in n:
+                    ms = epoch(n["time_opening"])
+                clock_ok = (a <= ms < b) if b > a else (ms == a)
+                if epoch(n.get("entry_time_opening", n["entry_time"])) != epoch(first["start_time"]):
+                    flags.append("entry_time:different")
+            if not clock_ok:
+                flags.append("exit_time:different" if observed_phases else "exit_minute:different")
+            link, decision, link_note = _link(key[0], key[1], n.get("position_id"), events, observed_phases=observed_phases)
             groups_state = {g: all(c["state"] == "equal" for c in comparisons.values() if c["group"] == g)
                             for g in FIELD_GROUPS}
-            groups_state["execution"] = groups_state["execution"] and native_reason == p["exit_reason"] and not exit_delta
+            groups_state["execution"] = groups_state["execution"] and native_reason == p["exit_reason"] and clock_ok and "entry_time:different" not in flags
             rows.append(dict(entry=str(key[0]), direction=key[1], position_id=n.get("position_id"),
                              link=link, link_note=link_note, decision=decision,
                              native_reason=native_reason, native_reason_source=reason_source,
                              python_reason=p["exit_reason"], exit_delta_min=exit_delta,
                              comparisons=comparisons, groups=groups_state, flags=flags,
                              identical=not flags and link == "confirmed"))
+            if observed_phases:
+                rows[-1]["native_times"] = {k:n[k] for k in ("entry_time", "time", "entry_time_opening", "time_opening")
+                                             if k in n}
     summary = dict(
         python=len(python_trades), native=len(native_rows), paired=len(rows), collisions=collisions,
         only_python=len(only_python), only_native=len(only_native), tolerances=tol,

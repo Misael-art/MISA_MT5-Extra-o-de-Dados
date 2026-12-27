@@ -1,7 +1,7 @@
 import { api, clear, h, fmt, table, errorBox } from "./core.js";
 
 // Mesmo executor de validação, um pedido de cada vez. Fechar a vista interrompe somente a leitura.
-export function assessmentButton(label, request, success) {
+export function assessmentButton(label, request, success, endpoint = "/api/validation/jobs") {
   const status = h("span", { class: "hint", role: "status" });
   const control = h("button", { onclick: start }, label);
   const stop = h("button", { hidden: true, onclick: cancel }, "Interromper");
@@ -12,9 +12,9 @@ export function assessmentButton(label, request, success) {
     control.disabled = true;
     clear(status, "Aguarde…");
     try {
-      const body = typeof request === "function" ? request() : request;
+      const body = typeof request === "function" ? await request() : request;
       if (!body) { clear(status); return; }
-      job = await api("/api/validation/jobs", { method: "POST", body });
+      job = await api(endpoint, { method: "POST", body });
       while (job.state === "na_fila" || job.state === "executando") {
         stop.hidden = false;
         clear(status, job.stage);

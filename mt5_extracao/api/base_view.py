@@ -161,7 +161,7 @@ class Batteries:
         series = [inventory[k] for k in dict.fromkeys(keys)] if not recovery_id else []
         if "coverage" in body and body["coverage"] != _jsonable([coverage(item) for item in series]):
             raise StudyError("cobertura_alterada", "A base mudou. Atualize a lista e revise as séries novamente.", 409)
-        items = catalog.load_catalog(ctx.config, db)
+        items = catalog.load_catalog(ctx.config, db, summary_runs=[])
         try:
             robots = [catalog.get_robot(items, str(key)) for key in dict.fromkeys(body.get("robots") or [])]
         except ValueError as error:
@@ -196,6 +196,8 @@ class Batteries:
                 from .backtests_view import _dates
                 request = dict(series=keys, robots=[r.key for r in robots], date_from=body.get("date_from") or None,
                                date_to=body.get("date_to") or None, **batch_review.normalize(body))
+                if "forward" in request:
+                    raise ValueError("A confirmação cronológica exige o protocolo em Backtests.")
                 start, end = _dates(body)
                 if start and end and start > end:
                     raise ValueError("A data final deve ser igual ou posterior à inicial.")
@@ -204,7 +206,8 @@ class Batteries:
                 raise StudyError("revisao_invalida", str(exc)) from exc
             if review_only:
                 return dict(**plan, matrix=matrix, quality=quality_summary(db), request=request)
-            if ("review_id" in body or "coverage" in body or request["methods"] or request["strategy_params"]) and body.get("review_id") != plan["review_id"]:
+            if ("review_id" in body or "coverage" in body or request["methods"] or request["strategy_params"]
+                    or "study_risk_pct" in request or "study_costs" in request) and body.get("review_id") != plan["review_id"]:
                 raise StudyError("revisao_alterada", "A bateria mudou. Revise a seleção e os contratos novamente.", 409)
             directives = list(batch_review.directives(plan))
             context = dict(batch_review.context(plan), workflow="plus-base-v2")
@@ -226,7 +229,11 @@ class Batteries:
             from .backtest_resume import Resume
             limits = runner.limits_from_config(ctx.config)
             limits["max_workers"] = 1
-            batch = runner.BatchRunner(db, ctx.config, jobs, batch_id=recovery_id,
+            try:
+                local_config = batch_review.research_config(ctx.config, context)
+            except ValueError as exc:
+                raise StudyError("revisao_invalida", str(exc)) from exc
+            batch = runner.BatchRunner(db, local_config, jobs, batch_id=recovery_id,
                                        governor=runner.ResourceGovernor(**limits),
                                        prepare_options={"context": context, "directives": directives, **bounds},
                                        on_event=lambda event: self._event(ctx, job, event, on_finish))

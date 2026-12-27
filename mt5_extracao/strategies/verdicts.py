@@ -76,3 +76,30 @@ def record(db, frozen, kind, result):
         conn.execute(text(DDL))
         return insert(conn, kind, r["symbol"], r["timeframe"], frozen.strategy.key,
                       result, run_id=r["run_id"], subject=frozen.subject)
+
+
+
+def summaries(db, kinds, run_ids):
+    """Último parecer de cada tipo por run. Não reter todos os livros no monitor."""
+    if not kinds or not run_ids or not inspect(db.engine).has_table("_strategy_verdicts"):
+        return {}
+    from sqlalchemy import bindparam
+    query = text(
+        "SELECT v.* FROM _strategy_verdicts v JOIN ("
+        "SELECT id, ROW_NUMBER() OVER (PARTITION BY run_id,kind ORDER BY created_at DESC,id DESC) rn "
+        "FROM _strategy_verdicts WHERE kind IN :kinds AND run_id IN :runs) pick "
+        "ON pick.id=v.id WHERE pick.rn=1"
+    ).bindparams(bindparam("kinds", expanding=True), bindparam("runs", expanding=True))
+    wanted = sorted(set(run_ids))
+    result = {}
+    with db.engine.connect() as conn:
+        for start in range(0, len(wanted), 300):
+            records = conn.execution_options(stream_results=True).execute(
+                query, dict(kinds=tuple(kinds), runs=wanted[start:start+300]))
+            for row in records.mappings():
+                item = _record(row)
+                summary = {key:item[key] for key in ("kind", "created_at", "subject", "id")}
+                if item["kind"] == "parity":
+                    summary["portfolio_eligible"] = item["payload"]["portfolio_eligible"] is True
+                result.setdefault(item["run_id"], {})[item["kind"]] = summary
+    return result

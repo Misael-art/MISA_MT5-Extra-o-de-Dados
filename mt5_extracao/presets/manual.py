@@ -202,6 +202,14 @@ def export_package(db,robot,preset_id,*,revision=None,test_context=None):
 
 def export_preset(db,robot,preset_id,directory,*,revision=None,test_context=None):
     package=export_package(db,robot,preset_id,revision=revision,test_context=test_context)
+    return publish_named(package,directory)
+
+
+def publish_named(package,directory):
+    """Publica um par já compilado e nomeado sem cadastrar ou ativar a revisão."""
+    if (package.manifest["identity"]["category"] not in ("Manual", "Default") or
+            package.manifest["parameters_file"] == "parameters.set"):
+        raise ValueError("O pacote precisa de nome canônico de Manual ou Default.")
     base=Path(directory).expanduser().resolve()
     folder=base/package.execution_hash[:16]
     if folder.is_symlink():

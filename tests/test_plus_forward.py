@@ -177,3 +177,25 @@ def test_original_budget_and_access_journal_are_required(env):
     result = evaluate(client, "forward", step="select", **request)
     assert result["state"] == "erro" and "Acesso não previsto" in result["error"]["message"]
     assert not verdicts.latest(ctx.db, run_id=request["run_id"])
+
+def test_evaluations_use_research_currency_and_return_only_this_book(env, monkeypatch):
+    client, ctx = env()
+    observed(ctx)
+    ctx.config["STRATEGY"]["account_currency"] = ""
+    conditions = dict(account_currency="USD", commission_per_lot=2, slippage_points=1)
+    request = launch(client, ctx, dict(REQUEST, study_risk_pct=.5, study_costs=conditions))
+    def scorer(*args, **kwargs):
+        return dict(passed=True, baseline=dict(checks=dict(sample=True)), adverse=dict(checks=dict(sample=True)))
+    monkeypatch.setattr(run_validation, "pair", scorer)
+    for step in ("select", "confirm"):
+        job = evaluate(client, "forward", step=step, **request)
+        assert job["state"] == "concluido", job
+    for run in store.load_run_summaries(ctx.db):
+        book = client.get("/api/backtests/book/"+run["run_id"]).json()
+        items = [row for row in book["evidence"] if row["kind"] == "forward"]
+        if run["run_id"] == request["run_id"]:
+            assert [item["payload"]["step"] for item in items] == ["select", "confirm"]
+            assert [item["id"] for item in items] == book["forward"]["evidence_ids"]
+        else:
+            assert not items
+    assert ctx.config.get("STRATEGY", "account_currency") == ""
