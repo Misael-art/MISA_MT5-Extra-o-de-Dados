@@ -838,12 +838,13 @@ def _robots_backtest_batch(args, ctx, items):
     _data(batch_id=budget.batch_id, batch_status="interrupted" if partial else "failed" if failed else "completed",
           reason=budget.reason, remaining=remaining, resources=budget.measurements)
     label = "Lote interrompido" if partial else "Lote com falhas" if failed else "Lote concluído"
-    _print(f"\n{label}: {tested} testado(s), {skipped} pulado(s), {remaining} pendente(s), {failed} sem "
-           "teste. Veja o conjunto com: mt5x panel")
+    totals = f"{tested} testado(s), {skipped} pulado(s), {failed} sem teste"
+    if remaining:
+        totals += f", {remaining} pendente(s)"
+    _print(f"\n{label}: {totals}. Veja o conjunto com: mt5x panel")
     _notify(ctx, "Lote de backtests interrompido" if partial else "Lote de backtests com falhas" if failed
             else "Lote de backtests concluído",
-            f"{tested} testado(s), {skipped} pulado(s), {remaining} pendente(s), {failed} sem teste",
-            "aviso" if failed else None)
+            totals, "aviso" if failed else None)
     return EXIT_FAIL if failed or partial else EXIT_OK
 
 
