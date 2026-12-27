@@ -170,9 +170,9 @@ tr.sel td { background: var(--none-bg); }
   var M = JSON.parse(document.getElementById("data").textContent);
   var LIVE = __LIVE__ && location.protocol !== "file:";
   var KEY = (location.search.match(/[?&]k=([^&#]+)/) || [])[1] || "";
-  var ICON = {"aprovado": "✓", "promissor": "↗", "reprovado": "×", "negativo": "▼", "poucas operações": "…", "não confiável": "⚠", "exploratório": "◇", "sem teste": "○", "sem base": "–"};
+  var ICON = {"aprovado": "✓", "promissor": "↗", "reprovado": "×", "negativo": "▼", "poucas operações": "…", "não confiável": "⚠", "exploratório": "◇", "sem teste": "○", "sem base": "–", "incompatível": "×"};
   var CLS = {"aprovado": "st-aprovado", "promissor": "st-promissor", "reprovado": "st-reprovado", "negativo": "st-negativo", "poucas operações": "st-poucas", "não confiável": "st-poucas", "exploratório": "st-poucas"};
-  var ORDER = ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável", "exploratório", "sem teste", "sem base"];
+  var ORDER = ["aprovado", "promissor", "reprovado", "negativo", "poucas operações", "não confiável", "exploratório", "sem teste", "sem base", "incompatível"];
   var state = {view: "asset", robot: "", metric: "return_pct", search: ""};
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, attrs, children) {
@@ -207,7 +207,9 @@ tr.sel td { background: var(--none-bg); }
   function statusOf(robot, symbol, tf) {
     var c = cells[robot + "|" + symbol + "|" + tf];
     if (c) return c.status;
-    return (M.inventory[symbol] || {})[tf] ? "sem teste" : "sem base";
+    var meta = robotOf(robot) || {};
+    if (meta.source_timeframe && meta.targets.indexOf(tf) < 0) return "incompatível";
+    return (M.inventory[symbol] || {})[meta.source_timeframe || tf] ? "sem teste" : "sem base";
   }
   function pill(status) { return el("span", {"class": "pill " + (CLS[status] || "")}, [ICON[status] + " " + status]); }
 
@@ -220,6 +222,9 @@ tr.sel td { background: var(--none-bg); }
       ["Profit factor", num(cell.profit_factor, 2)], ["Operações", String(cell.trades)], ["Acerto", num(cell.win_rate * 100, 1) + "%"],
       ["Queda máxima", num(cell.max_drawdown_pct * 100, 1) + "%"], ["Período testado", cell.period], ["Testado em", cell.tested_at],
       ["Origem do número", cell.origin], ["Veredito", cell.verdict || "ainda sem bateria nem validação"]];
+    if (cell.run_id) rows.push(["Ensaio", cell.run_id]);
+    if (cell.source_timeframe) rows.push(["Fonte", cell.source_timeframe]);
+    if (cell.variant) rows.push(["Método", cell.variant]);
     if (cell.preset) rows.push(["Preset", cell.preset]);
     if (cell.profit_factor_note) rows.push(["Qualidade do PF", cell.profit_factor_note]);
     var dl = el("dl");
@@ -268,7 +273,9 @@ tr.sel td { background: var(--none-bg); }
           b.addEventListener("click", function () { showDetail(c); });
           td.appendChild(b);
         } else {
-          var note = status === "sem teste" && inv[tf] && inv[tf].built_from ? " (base montada de " + inv[tf].built_from + ")" : "";
+          var source = (robotOf(state.robot) || {}).source_timeframe || tf;
+          var note = source === tf ? "" : " Fonte " + source + ".";
+          if (status === "sem teste" && inv[source] && inv[source].built_from) note += " Montada de " + inv[source].built_from + ".";
           td.appendChild(el("div", {"class": "cell empty" + (status === "sem base" ? " nodata" : ""), title: M.statuses[status] + note,
             text: ICON[status] + " " + status}));
         }
@@ -435,7 +442,7 @@ tr.sel td { background: var(--none-bg); }
   function missing() {
     var symbols = {}, tfs = {};
     M.symbols.forEach(function (s) { M.timeframes.forEach(function (tf) {
-      if ((M.inventory[s] || {})[tf] && !cells[state.robot + "|" + s + "|" + tf]) { symbols[s] = 1; tfs[tf] = 1; }
+      if (statusOf(state.robot, s, tf) === "sem teste") { symbols[s] = 1; tfs[tf] = 1; }
     }); });
     return {symbols: Object.keys(symbols), tfs: Object.keys(tfs)};
   }

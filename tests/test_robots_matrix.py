@@ -53,7 +53,7 @@ def test_inventory_timeframes_and_what_is_missing(env):
     assert matrix.cell_status(m, robots[0].key, "GBPUSD", "M15") == matrix.NO_DATA
     assert set(m["statuses"]) == {matrix.APPROVED, matrix.REJECTED, matrix.PROMISING, matrix.FEW_TRADES,
                                   matrix.NEGATIVE, matrix.UNRELIABLE, matrix.UNTESTED, matrix.NO_DATA,
-                                  matrix.EXPLORATORY}
+                                  matrix.EXPLORATORY, matrix.INCOMPATIBLE}
 
 
 def test_undefined_pf_does_not_keep_projected_approval(env):

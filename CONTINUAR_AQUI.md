@@ -42,6 +42,8 @@
 
 **P3 · Motivos de exclusão na revisão** Em Dados ou Backtests, confira os vetos por motivo principal antes de confirmar a fila.
 
+**P3 · Fonte e histórico da matriz** Na Matriz de resultados, confira a série que alimenta cada robô. Clique em um ensaio para ver a ficha e consultar as variantes gravadas.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),
