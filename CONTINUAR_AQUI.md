@@ -52,6 +52,8 @@
 
 **P3 · Leitura da qualidade histórica** Os históricos das duas linhas são conferidos conforme a versão em que foram gravados. Um contrato ausente continua marcado como ausente.
 
+**P3 · Campos do livro de operações** Os livros anteriores a duas ampliações da tabela podem ser consultados quando os novos campos estão nulos e os dados de origem conferem. A tela indica os limites dessa leitura.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

@@ -20,12 +20,12 @@ def query(db, run_id, *, seq=None, as_of=None, unit="money", thresholds=(), ages
     if seq is not None and (isinstance(seq, bool) or not isinstance(seq, Integral) or seq < 0):
         raise ValueError("Seq deve ser um inteiro não negativo do ledger.")
     seq = int(seq) if seq is not None else None
-    record = store.load(db, run_id)
+    record = store.load(db, run_id, review=True)
     snapshot = datasets.for_run(db, run_id)
     frames = {}
     with db.consistent_read() as conn:
         part = ledger.load(db, run_id=run_id, connection=conn)
-        if record is not None and cache._frame_digest(part) != record["ledger_sha256"]:
+        if record is not None and cache._frame_digest(part) != record["ledger_review"]["current_sha256"]:
             raise ValueError("Ledger mudou durante a consulta; repita a leitura do contexto atual.")
         if unit != "money" and snapshot is None:
             for symbol, tf in set(zip(part.symbol, part.timeframe)):
