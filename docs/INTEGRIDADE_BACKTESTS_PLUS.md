@@ -108,3 +108,54 @@ O perfil observado tem até 900 segundos para [compilar o grafo instrumentado no
 
 - Em Linux com prefixo Wine e tela de QA exclusivos, recompilamos no MetaEditor os 11 perfis instrumentados com o conjunto de referências compatível com `b7158d2`. Todos geraram binário, sem erro nem aviso. Uma compilação de referência por perfil teve mediana de 33,50 s e intervalo de 32,64 a 45,58 s. Abertura de ambiente e sincronização ficam fora desse cronômetro. A prova cobre as entradas e o artefato de compilação. O passe e a conciliação dos negócios continuam independentes.
 - A leitura incremental da evidência foi comparada com `3ceaeb62dfb6` em 480 decisões sintéticas de VWAP, com 1.500 barras de cinco minutos por janela e uma barra nova por evento. Duas repetições de cada lado em processos separados produziram recibos idênticos. A mediana de tempo passou de 18,56 a 17,53 s. O maior RSS foi 126.724 KiB antes e 121.456 KiB depois. Essa comparação mede somente a verificação do diário. Não determina a latência de um Expert.
+
+## Vigência documentada de contrato
+
+Em **Dados** ou **Backtests**, marque um ativo e abra **Contratos e custos dos ativos selecionados › Vigência documentada do contrato**. A base precisa identificar o servidor. Consultar o histórico e conferir um arquivo não grava o contrato. A leitura automática do MT5 continua limitada à observação de hoje.
+
+1. Baixe o modelo em branco da seleção. Complete com a especificação histórica e o boletim do servidor da época. Use um rótulo sem dados pessoais e JSON UTF-8 de até 64 KiB. Conserve o documento original e a fonte independente.
+2. Use instantes ISO com fuso explícito. `valid_from` é inclusivo, `valid_to` é exclusivo. `known_at` indica quando a informação passou a estar disponível. `observed_at` e o último instante da calibração não podem ser posteriores ao conhecimento. O relógio das barras e o deslocamento da base devem ser os corretos.
+3. Preserve valores na unidade original do servidor. Preço e variação de referência em unidades de cotação, volume em lotes, lucro, perda em módulo e margem em moeda da conta. Informe as duas direções separadamente. O teste monetário reconcilia variação e valor por tick. A margem de referência precisa vir do documento. A apresentação do boletim pelo usuário não autentica a origem desses valores.
+4. Informe a medição por ticks de todos os 24 horários do servidor, em pontos. `hours` usa o spread médio e `open` o da abertura. Registre período, número de dias e ticks. Mantenha comissão, slippage e moeda também nas premissas do ensaio. Sem comprovação ou com método de cálculo fora da cobertura, trate o resultado como exploratório.
+5. Confira a prévia, SHA-256, origem e vigência. Só a confirmação acrescenta uma revisão a `_instrument_facts`. Alterar o arquivo ou o histórico exige nova prévia. O mesmo documento é idempotente. Para corrigir, preserve o início e informe o novo instante de conhecimento. Nenhuma leitura sobrescreve o cache atual nem recalcula um ensaio antigo.
+6. Revise o lote novamente. A seleção segue o histórico conhecido em cada barra. Revisão tardia, série com vigência parcial ou especificações diferentes no mesmo ensaio não recebem comprovação financeira uniforme. Separe janelas de contrato homogêneo antes de reservar dados inéditos.
+
+### Relógio no ensaio
+
+Quando o servidor gravou as barras no próprio relógio e o fuso da base está vazio, a ficha do lote e a bateria de Dados oferecem **Declarar o fuso da pesquisa neste lote**. Informe servidor menos UTC em horas, em passos de 15 minutos, e o identificador do documento. Atestar somente se o valor valer para todas as séries, dias, etapas e embargos. Se o servidor mudou de horário, separe os períodos. Um deslocamento atual não serve de prova para o passado.
+
+A revisão identifica o fuso efetivo e o lote conserva a declaração. Só essa leitura de pesquisa no mesmo banco fica com o offset informado. O livro mostra o valor da execução. A declaração não converte as cotações originais nem ajusta a conta, a SIM ou o arquivo de configuração. Bases UTC ou com zona sazonal não admitem essa substituição. Use lote com um único robô para personalizar premissas do individual.
+
+### Verificação
+
+Use `tests/test_plus_contract_history.py`, `tests/test_plus_contract_history_browser.py`, `tests/test_backtest_contract.py` e `tests/test_plus_forward.py`. Os boletins artificiais desses testes servem apenas à bancada isolada.
+
+### Extrato anterior de custos fixos
+
+O modelo opcional com extrato acrescenta `execution_profile.charges`. Identifique o documento por
+`report_sha256`, sem enviá-lo ao servidor. Informe comissão por lote e por lado na moeda do boletim e
+deslizamento fixo em pontos, ambos não negativos. Para as entradas e saídas de uma compra e uma venda
+anteriores à observação financeira, forneça o número de linha, a data ISO com fuso, o lote, a cotação
+executável (ask ao comprar, bid ao vender), o preço realizado, a comissão com o sinal do extrato e a taxa.
+
+A prova é uma declaração local. A conferência não autentica o emissor nem demonstra que quatro negócios
+representam a distribuição dos custos. O modelo confere ordem, datas, lote, precisão, sentido do deslizamento
+e custo em cada negócio. Tarifa adicional, lotes fracionados fora da grade, comissão variável, parcial ou
+divergência com os valores do lote exigem outro modelo ou mantêm o estudo exploratório. Só a presença
+dessa conferência, em um contrato de vigência histórica aplicável, permite considerar um zero declarado.
+O cenário adverso ainda acrescenta ao menos um tick de deslizamento. A conferência precisa ser repetida
+pelos negócios efetivamente registrados nos dois passes do Tester.
+
+### Margem dos dois lados
+
+Em `execution_profile.margin_rates`, declare a moeda base em `base`. Para modelo linear, informe
+`fixed` verdadeiro e os multiplicadores do documento em `buy` e `sell`. Por exemplo, 115% usa 1,15
+(`1.15` no JSON). Em [Forex direto](https://www.mql5.com/en/docs/constants/environment_state/marketinfoconstants)
+a verificação usa tamanho do contrato, volume, alavancagem quando aplicável, preço da referência e a
+[taxa de cada lado](https://www.metatrader5.com/en/terminal/help/trading_advanced/margin_forex).
+A tolerância é um centésimo da moeda. A vigência exige moeda de margem igual à base do par e lucro
+na moeda de depósito para validar esse método. Os demais modos conservam a referência como estimativa.
+
+Para taxas flutuantes indique `fixed` falso e os dois multiplicadores nulos. Uma única referência por lado
+não permite inferir faixas de volume, descontos de hedge, carteira ou conversão cruzada. Taxas variáveis ou
+ausentes deixam o estudo exploratório. As margens do Tester e o recibo da carteira precisam de conferência própria.

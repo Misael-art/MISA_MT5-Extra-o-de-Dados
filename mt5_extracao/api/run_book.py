@@ -66,6 +66,7 @@ def book(db, run_id, offset=0):
                     evidence=evidence, subject=signature, forward=plan,
                     method=sheet, params=record.get("params"), equity=record.get("equity") if offset == 0 else None,
                     identity=m.get("execution_identity"), receipt=m.get("execution_receipt"),
+                    clock=(m.get("comparison_context") or {}).get("clock"),
                     costs=(m.get("comparison_context") or {}).get("settings"), financial=m.get("financial_evidence"),
                     totals={k: m.get(k) for k in ("entry_signals", "entry_attempts", "entry_vetoes", "trades",
                                                    "net_profit", "currency", "delayed_day_exits", "exploratory")},

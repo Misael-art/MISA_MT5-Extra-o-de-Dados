@@ -11,6 +11,7 @@
 | P1 | Métodos comparáveis, causalidade e rastreabilidade da decisão | Controles e variantes no Plus, ficha e livro por execução. Bancada Python com o motor existente. Paridade nativa tratada na etapa seguinte. |
 | P1 | Confirmação estatística por execução | Protocolo cronológico por lote com registro prévio, escolha única, vereditos imutáveis, reamostragem por blocos e custo adverso. Diagnóstico histórico sem autorização de uso. |
 | P1 | Revisão candidata e paridade | Exportação e reprodução de ensaio, conferência por sinal e negócio com Tester e replay isolados, admissão com reserva. Prova no terminal e Windows físico pendentes. |
+| P1 | Vigência documentada de contrato | Histórico e declaração explícita com conferência prévia. Nenhuma inferência de contrato passado pela observação atual. |
 | P2 | Revalidação conjunta, Ultra e conciliação da carteira no Tester | Pendente |
 | P3 | Medição de lote, latência, retomada e escala do processamento | Pendente |
 

@@ -1446,6 +1446,22 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         except studies_mod.StudyError as error:
             return _study_error(error)
 
+    @app.get("/api/data/contracts/history")
+    def contract_history(symbol: str = Query(..., min_length=1, max_length=128)):
+        from . import instrument_history
+        return _preset_call(instrument_history.catalogue, symbol)
+
+    @app.post("/api/data/contracts/history")
+    async def contract_history_review(request: Request):
+        from . import instrument_history
+        data = await _body(request)
+        result = await run_in_threadpool(_preset_call, instrument_history.save, data)
+        if isinstance(result, dict) and data.get("attested") and result["revision"]:
+            _forget_base_extras()
+            ctx.events.add("minha base", "Vigência documentada conferida para " + result["symbol"] + ".")
+        return result
+
+
     @app.post("/api/data/contracts")
     async def data_contracts(request: Request):
         from .contracts_view import update

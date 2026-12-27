@@ -8,6 +8,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P1 · Preset e paridade** depende de #607 (`3ceaeb62dfb6`). O livro publica uma revisão de pesquisa e aceita somente a reimportação do ensaio da mesma base. Os dois passes precisam de confirmação por sessão DEMO. A comparação preserva as diferenças de dados, sinais e negócios e só considera uma reserva vinculada à mesma execução. Consulte [o roteiro](INTEGRIDADE_BACKTESTS_PLUS.md) antes de interpretar a marca de elegibilidade. A equivalência do Super ATR triplo com o cruzamento não foi demonstrada. Preservar o bloqueio.
 
+**P1 · Vigência documentada de contrato** A tela acrescenta boletins revisados ao histórico oficial de instrumentos. Prova de servidor, janela, medições e referências de ambos os lados. Correções tardias e evidências fracionadas mantêm os limites do ensaio. Ver roteiro em [Integridade no Plus](INTEGRIDADE_BACKTESTS_PLUS.md#vigência-documentada-de-contrato).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

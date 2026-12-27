@@ -1,4 +1,5 @@
 import { h, api, clear, errorBox, fmt, table } from "./core.js";
+import { clockText } from "./periods.js";
 import { methodDetail } from "./batch_review.js";
 import { vetoReasons } from "./contracts.js";
 import { candidatePanel } from "./candidates.js";
@@ -50,6 +51,7 @@ export function openBook(id) {
           h("p", {}, (m.entry_signals ?? "—") + " sinais · " + (m.entry_attempts ?? "—") + " tentativas · " +
             m.trades + " operações · " + Object.values(m.entry_vetoes || {}).reduce((a,b) => a+b, 0) + " vetos" +
             (m.delayed_day_exits ? " · " + m.delayed_day_exits + " saídas diárias atrasadas por falta de cotação" : "")),
+          data.clock && h("p", {class:"hint"}, "Relógio do ensaio · " + clockText(data.clock)),
           data.issues.map(msg => h("p", { class: "warn" }, msg)),
           data.costs && Object.keys(data.method).length ? methodDetail(data) : null,
           forwardPanel(data, () => { chart?.dispose(); clear(summary); return load(0); }),
