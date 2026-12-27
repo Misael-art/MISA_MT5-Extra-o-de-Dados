@@ -23,6 +23,7 @@ from . import portfolio_attribution as attribution
 from .ultra_catalog import MARKET_NATIVE
 
 SCHEMA = "mt5x-carteira-campeoes/1"
+CATALOGUE = "mt5x-ultra-catalogue/1"
 MAGIC_BASE = 9701901
 TABLE = "_plus_ultra_plans"
 DDL = """CREATE TABLE IF NOT EXISTS _plus_ultra_plans (
@@ -67,6 +68,26 @@ def _cohort(db, run_id):
     return state, [row for row in group["entries"] if row["passed"]]
 
 
+def _roster(rows):
+    return [{k: row[k] for k in ("run", "candidate", "comparison", "package")} for row in rows if row["ready"]]
+
+
+def _archive(scope, routes, request):
+    """Todas as condições do grupo. O catálogo não distribui os limites de risco de um plano."""
+    symbol, tf = scope["symbol"], scope["timeframe"]
+    idx = ultra.index(routes, symbol, tf)
+    view = ultra.DecisionIndex([idx])
+    keys = view.signals(symbol, tf)
+    expected = list(range(len(routes)))
+    _require(all(view.dispatch(symbol, tf, event, reversed(keys)) == expected for event in ultra.EVENTS),
+             "O despacho simultâneo omitiu ou repetiu condições.")
+    archive = dict(schema=CATALOGUE, source="plus:"+scope["protocol"], variant="catalogue", symbol=symbol,
+                   timeframe=tf, index=idx, routes=routes, request=request, basis=scope, executable=False,
+                   economic_approval=False, activation_authorized=False)
+    archive["plan_sha256"] = digest(archive)
+    return archive
+
+
 def options(db, run_id):
     try:
         state, members = _cohort(db, run_id)
@@ -83,7 +104,7 @@ def options(db, run_id):
             item["reason"] = str(exc)
         items.append(item)
     return dict(items=items, message="" if items else "Nenhuma hipótese atendeu às três etapas.",
-                signature=state["group"]["signature"], max_owners=ultra.MAX_OWNERS,
+                signature=state["group"]["signature"], max_owners=ultra.MAX_OWNERS, roster=digest(_roster(items)),
                 activation_authorized=False)
 
 
@@ -189,14 +210,26 @@ def _study(plan, trades, check):
 
 def compose(db, robots, request, *, guard, progress, collected=None):
     state, survivors = _cohort(db, request["run_id"])
-    picks = request["participants"]
+    catalogue = request.get("action") == "ultra_catalogue"
+    if catalogue:
+        from ..robots.operational import MAX_VARIANTS
+        _require(collected is None, "Um catálogo não é uma carteira executável.")
+        choices = options(db, request["run_id"])
+        picks = _roster(choices["items"])
+        _require(digest(picks) == request["roster"], "As revisões disponíveis mudaram. Atualize a seleção.")
+        limit = MAX_VARIANTS
+    else:
+        picks = request["participants"]
+        limit = ultra.MAX_OWNERS
     selected = [row["run"] for row in picks]
+    chosen = set(selected)
     _require(state["group"]["signature"] == request["signature"] and
-             selected == [row["run"] for row in survivors if row["run"] in selected] and
-             2 <= len(picks) <= ultra.MAX_OWNERS and len(set(selected)) == len(picks),
+             selected == [row["run"] for row in survivors if row["run"] in chosen] and
+             2 <= len(picks) <= limit and len(chosen) == len(picks),
              "Grupo alterado, duplicado ou fora da precedência da grade.")
     # Uma reprodução, o estudo completo e um estudo sem cada participante.
-    _require(not guard.limits.max_jobs or guard.limits.max_jobs >= 2*len(picks)+1,
+    required = len(picks) if catalogue else 2*len(picks)+1
+    _require(not guard.limits.max_jobs or guard.limits.max_jobs >= required,
              "Aumente o orçamento para conferir todas as origens e contribuições.")
     routes, trades, scope, snap = [], [], None, None
     for i, item in enumerate(picks):
@@ -209,9 +242,15 @@ def compose(db, robots, request, *, guard, progress, collected=None):
         _require(scope == basis and scope["protocol"] == state["id"]
                  and scope["terms"] == tester_history.terms(snap.spec),
                  "As rotas precisam da mesma série, tempos, contrato, moeda, janela e custos.")
-        trades.extend(book_rows(i, proof, snap.spec, scope["settings"]))
+        if not catalogue:
+            trades.extend(book_rows(i, proof, snap.spec, scope["settings"]))
         routes.append(route)
         del proof
+    if catalogue:
+        guard.check()
+        _require(options(db, request["run_id"]).get("roster") == request["roster"],
+                 "A seleção mudou durante a conferência.")
+        return _archive(scope, routes, request)
     plan = freeze(scope, routes, trades, request, check=guard.check)
     if collected is not None:
         collected.extend(trades)
@@ -239,7 +278,11 @@ def freeze(scope, routes, trades, request, *, check):
 
 def _read(raw, ident):
     plan = json.loads(raw)
-    _require(plan.get("schema") == SCHEMA and plan["plan_sha256"] == ident and
+    same_kind = (plan.get("schema") == SCHEMA and plan.get("variant") == "plus" and
+                 2 <= len(plan["routes"]) <= ultra.MAX_OWNERS and plan.get("study") or
+                 plan.get("schema") == CATALOGUE and plan.get("variant") == "catalogue" and
+                 plan.get("executable") is False and plan["request"]["action"] == "ultra_catalogue")
+    _require(same_kind and plan["plan_sha256"] == ident and
              digest({k:v for k,v in plan.items() if k != "plan_sha256"}) == ident
              and plan["activation_authorized"] is False and plan["economic_approval"] is False
              and plan["index"] == ultra.index(plan["routes"], plan["symbol"], plan["timeframe"]),
@@ -263,13 +306,16 @@ def save(db, plan):
     return ident
 
 
-def read(db, ident):
+def read(db, ident, *, include_catalogue=False):
     if re.fullmatch("[0-9a-f]{64}", ident) and inspect(db.engine).has_table(TABLE):
         with db.engine.connect() as conn:
             raw = conn.execute(text("SELECT payload_json FROM _plus_ultra_plans WHERE plan_sha256=:i"),
                                dict(i=ident)).scalar_one_or_none()
         if raw:
-            return _read(raw, ident)
+            plan = _read(raw, ident)
+            _require(include_catalogue or plan["schema"] == SCHEMA,
+                     "O catálogo de condições não reserva orçamento de risco. Selecione uma carteira para o Tester.")
+            return plan
     raise ValueError("Carteira não encontrada na base do ensaio.")
 
 
@@ -283,6 +329,12 @@ def recent(db, protocol):
 
 
 def summary(plan):
+    if plan["schema"] == CATALOGUE:
+        counts = Counter(r["strategy"] for r in plan["routes"])
+        return dict(id=plan["plan_sha256"], variant=plan["variant"], symbol=plan["symbol"], timeframe=plan["timeframe"],
+                    conditions=plan["index"]["conditions"], groups=len(plan["index"]["groups"]), counts=dict(counts),
+                    digest=digest(plan["index"]), events=len(ultra.EVENTS), max_owners=ultra.MAX_OWNERS,
+                    executable=False, economic_approval=False, activation_authorized=False)
     return dict(id=plan["plan_sha256"], study=plan["study"], currency=plan["basis"]["currency"],
                 symbol=plan["symbol"], timeframe=plan["timeframe"], cap_pct=plan["cap_pct"],
                 start_msc=plan["start_msc"], end_msc=plan["end_msc"],
@@ -292,8 +344,8 @@ def summary(plan):
                 economic_approval=False, activation_authorized=False)
 
 
-def reproduce(db, robots, ident, *, guard, progress, collected=None):
-    plan = read(db, ident)
+def reproduce(db, robots, ident, *, guard, progress, collected=None, include_catalogue=False):
+    plan = read(db, ident, include_catalogue=include_catalogue)
     rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress, collected=collected)
     _require(encoded(plan) == encoded(rebuilt), "O estudo ou a carteira mudou. Preserve a revisão anterior.")
     return plan

@@ -10,6 +10,19 @@ const refusal = {
 };
 
 function projection(view, show) {
+  if (view.variant === "catalogue") return h("section", { class:"section" },
+    h("h4", {}, "Catálogo Ultra · "+view.symbol+" "+view.timeframe+" · "+view.id.slice(0,12)),
+    h("p", {}, fmt.int(view.conditions)+" condições em "+fmt.int(view.groups)+" definições de sinal · "+
+      view.events+" eventos conferidos em ordem de prioridade"),
+    table([{label:"Estratégia",value:r=>r[0]}, {label:"Condições",num:true,value:r=>fmt.int(r[1])}],
+      Object.entries(view.counts)),
+    h("p", {class:"hint"}, "A conferência acionou todas as condições ao mesmo tempo no índice de pesquisa. " +
+      "O catálogo não envia ordens nem simula o resultado conjunto. Escolha até "+view.max_owners+
+      " participantes para criar uma carteira e medir o Expert no Tester."),
+    h("div",{class:"toolbar"},
+      h("a",{class:"btn",href:BASE+"plans/"+view.id+"?download=true",download:""},"Baixar catálogo de condições"),
+      assessmentButton("Reconferir catálogo",{action:"ultra_verify",plan:view.id},show)),
+    view.verified && h("p",{class:"notice"},"Origens, revisões e índice do catálogo reconferidos."));
   const { full, marginal } = view.study;
   const money = n => fmt.num(n / 100) + " " + view.currency;
   const decline = Object.entries(full.blocked).map(([name, n]) => (refusal[name] || name) + " · " + n).join(" / ");
@@ -56,7 +69,7 @@ export function portfolioPanel(book) {
       if (mine !== revision || !section.isConnected) return;
       const result = h("section", { "aria-live": "polite" });
       const ready = data.items.filter(row => row.ready);
-      const fields = new Map();
+      const selected = new Set(ready.length <= data.max_owners ? ready.map(row=>row.run) : []);
       const cap = h("input", { type: "number", min: "0.01", max: "1", step: "0.01", value: "1",
         "aria-label": "Teto de risco da carteira em porcentagem" });
       const show = row => clear(result, projection(row, show));
@@ -69,21 +82,36 @@ export function portfolioPanel(book) {
           if (token === read) show(doc);
         } catch (error) { if (token === read) clear(result, errorBox(error)); }
       }
-      const list = data.items.length ? table([
-        { label: "Incluir", value: row => {
-          if (!row.ready) return "—";
-          const box = h("input", { type: "checkbox", checked: ready.length <= data.max_owners,
-            "aria-label": "Incluir " + row.robot + " " + row.label });
-          fields.set(row.run, box);
-          return box;
-        } },
-        { label: "Estratégia", value: row => row.robot.replace("python:", "") },
-        { label: "Método", value: row => row.label },
-        { label: "Origem", value: row => row.run.slice(0, 12) },
-        { label: "Revisão Manual", value: row => row.ready ? row.manual + " · v" + row.revision : row.reason },
-      ], data.items) : null;
+      const list = h("div");
+      function renderPage(start) {
+        const total = data.items.length;
+        if (!total) return;
+        const amount=h("span",{class:"hint"});
+        const count = () => { amount.textContent = selected.size+" de "+data.max_owners+" participantes da carteira"; };
+        count();
+        const rows = table([
+          { label:"Incluir", value:r=>{
+            if (!r.ready) return "—";
+            const box = h("input", { type:"checkbox", checked:selected.has(r.run),
+              "aria-label":"Incluir "+r.robot+" "+r.label,
+              onchange:()=>{ if(box.checked) selected.add(r.run); else selected.delete(r.run); count(); } });
+            return box;
+          }},
+          { label:"Estratégia", value:r=>r.robot.replace("python:","") },
+          { label:"Método", value:r=>r.label },
+          { label:"Origem", value:r=>r.run.slice(0,12) },
+          { label:"Revisão Manual", value:r=>r.ready?r.manual+" · v"+r.revision:r.reason }
+        ],data.items.slice(start,start+50));
+        clear(list,
+          h("div",{class:"toolbar"},amount,total>50 ? [
+            h("button",{disabled:start===0,onclick:()=>renderPage(start-50)},"Anteriores da carteira"),
+            h("span",{},(start+1)+" a "+Math.min(total,start+50)+" de "+total),
+            h("button",{disabled:start+50>=total,onclick:()=>renderPage(start+50)},"Próximas da carteira")
+          ] : null),rows);
+      }
+      renderPage(0);
       const request = () => {
-        const participants = ready.filter(r => fields.get(r.run).checked).map(({ run, candidate, comparison, package: hash }) =>
+        const participants = ready.filter(r => selected.has(r.run)).map(({ run, candidate, comparison, package: hash }) =>
           ({ run, candidate, comparison, package: hash }));
         if (participants.length < 2 || participants.length > data.max_owners) {
           throw new Error("Escolha entre 2 e " + data.max_owners + " participantes.");
@@ -94,7 +122,15 @@ export function portfolioPanel(book) {
       clear(content,
         h("p", { class: "hint" }, "Uma grade congelada, um ativo e um tempo. A prioridade segue a ordem registrada na grade. " +
           "Gere e reimporte cada revisão, confirme teste e replay no Tester e salve o Manual verificado. Sem ativação de conta."),
-        data.message ? h("p", { class: "notice" }, data.message) : null, list,
+        data.message ? h("p", { class: "notice" }, data.message) : null,
+        ready.length >= 2 ? h("div", {class:"section"},
+          h("p", {}, "Catálogo completo · "+ready.length+" revisões verificáveis de "+data.items.length+
+            " hipóteses que passaram a reserva. O catálogo inclui todas as revisões prontas, independentemente da marcação da carteira."),
+          assessmentButton("Reunir todas as condições prontas",
+            { action:"ultra_catalogue", run_id:book.run_id, signature:data.signature, roster:data.roster }, refresh),
+          h("p",{class:"hint"},"Carteira para o Tester · marque de 2 a "+data.max_owners+
+            " participantes na mesma disputa por margem. O limite é do controle de risco nativo.")) : null,
+        list,
         data.items.length && ready.length < 2 ? h("p", { class:"warn" }, "Faltam ao menos duas revisões compatíveis.") : null,
         ready.length >= 2 ? h("div", { class: "toolbar" },
           h("label", { class: "chip" }, "Teto de risco da carteira (%)", cap),
