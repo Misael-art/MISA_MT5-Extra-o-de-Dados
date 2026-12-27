@@ -16,11 +16,11 @@ def _fail():
     raise ValueError("S10: contexto/janela/decisão ausente ou divergente da variante Python; preserve o diário e confira a primeira diferença.")
 
 
-def validate(directory, params, signals):
+def validate(directory, params, signals, *, check=lambda: None):
     text=read_journal(directory)
     decisions=[];digest=hashlib.sha256();strategy=get_strategy("stoch_ema9",**params)
     by_event={};count=0
-    for row,window in windows(text,_fail):
+    for row,window in windows(text,_fail,check=check):
         count+=1
         frame=pd.DataFrame(window,columns=["at","open","high","low","close"])
         frame["time"]=pd.to_datetime(frame["at"],unit="s")

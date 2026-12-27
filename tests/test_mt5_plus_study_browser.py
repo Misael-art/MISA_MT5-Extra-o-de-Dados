@@ -204,7 +204,19 @@ def test_preset_evidence_is_tied_to_dates_and_deposit(chrome_plus, tmp_path, mon
     page, ctx = chrome_plus
     _preset_setup(page, ctx, tmp_path, monkeypatch)
     _open_or_create(page)
-    wait_for("pacote inicial", lambda: _package(page))
+    from urllib.parse import parse_qs, urlsplit
+    from mt5_extracao.strategies import research
+    initial = wait_for("pacote inicial", lambda: _package(page))
+    args = parse_qs(urlsplit(initial).query)
+    assert args["model"] == ["4"]
+    assert args["start"] == ["2025-01-06"] and args["end"] == ["2025-01-08"]
+    assert float(args["deposit"][0]) == research.backtest_config(ctx.config).initial_equity
+    assert page.js("document.querySelector('[aria-label=\"Fim do teste\"]').value") == "2025-01-07"
+    draft = """document.querySelector('[aria-label="Exportar sem alterar contexto"]').click()"""
+    page.js(draft)
+    assert not {"start", "end", "deposit", "model"}.intersection(parse_qs(urlsplit(_package(page)).query))
+    page.js(draft)
+    assert _package(page) == initial
 
     def set_field(label, value):
         page.js(f"""(() => {{
@@ -213,6 +225,10 @@ def test_preset_evidence_is_tied_to_dates_and_deposit(chrome_plus, tmp_path, mon
           control.dispatchEvent(new Event('input', {{bubbles:true}}));
         }})()""")
 
+    set_field("Início do teste", "2025-02-01")
+    assert not _package(page)
+    set_field("Fim do teste", "2025-02-01")
+    assert "end=2025-02-02" in _package(page)
     set_field("Início do teste", "2025-01-01")
     set_field("Fim do teste", "2025-02-01")
     set_field("Depósito simulado", 10000)

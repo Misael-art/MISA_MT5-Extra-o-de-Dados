@@ -622,6 +622,16 @@ def test_compose_presets_open_detail_compare_and_package_like_the_tk(env, monkey
     assert names[written["set_path"].name] == written["set_path"].read_bytes()
     assert names[written["manifest_path"].name] == written["manifest_path"].read_bytes()
     assert client.get(f"/api/presets/{made.identity.id}/package.zip", params=dict(params, deposit=-1)).status_code == 422
+    measured = dict(params, model="4")
+    packet = manual.export_package(ctx.db, robot, made.identity.id, revision=made.identity.revision,
+                                  test_context=TestContext("2025-01-01", "2025-02-01", deposit=10000.0, model="4"))
+    with zipfile.ZipFile(io.BytesIO(client.get(f"/api/presets/{made.identity.id}/package.zip", params=measured).content)) as result:
+        manifest = next(result.read(name) for name in result.namelist() if name.endswith(".manifest.json"))
+        assert manifest == packet.to_json().encode("utf-8")
+    evidence = client.get(f"/api/presets/{made.identity.id}/evidence", params=measured).json()
+    assert packet.execution_hash[:16] in evidence["basis"]
+    for route in ("evidence", "package.zip"):
+        assert client.get(f"/api/presets/{made.identity.id}/{route}",params=dict(params,model="3")).status_code == 422
     assert client.get("/api/presets/nao-existe", params={"robot": robot.key}).status_code == 404
     assert client.get("/api/presets/robots").status_code == 200
     monkeypatch.setattr(catalog, "load_catalog", lambda config=None, db=None, *, summary_runs=None: [])

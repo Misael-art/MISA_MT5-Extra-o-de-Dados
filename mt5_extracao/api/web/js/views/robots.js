@@ -67,7 +67,7 @@ export function render(main, { store }) {
       h("div", {class:"toolbar"}, h("label", {}, "Buscar no catálogo ", search), h("label",{},"Tipo ",type),h("label",{},"Estágio ",stage),h("label",{},"Compatibilidade ",compatible)), body), detail,
     h("div", { class: "grid two section" },
       soonCard("Robôs em operação no terminal", "Cartões por implantação com estado, sinal de vida, posição, resultado do dia e só as ações válidas para o estado (MP-ROB-13).", "F8"),
-      soonCard("Strategy Tester, bateria completa, presets e PLAY DEMO", "Backtest, replay e bateria completa (--deep) no Tester, criar preset e PLAY com as mesmas travas do MT5 Extração (MP-PAR-05). A bateria de segurança sobre o backtest gravado já está no detalhe do robô.", "F8/F9")));
+      soonCard("Bateria completa e PLAY DEMO", "A bateria de segurança está no detalhe do robô. Para conferir uma revisão no Tester DEMO, abra o livro do ensaio Python em Backtests.", "F8/F9")));
   let inventory = [];
   let equityView = null;
   let openRequest = 0;
@@ -83,7 +83,7 @@ export function render(main, { store }) {
 
   function testContext(r){
     if(!r.has_source)return {key:"no-source",label:"Sem código-fonte · verificar requisitos"};
-    if(!r.key.startsWith("python:"))return {key:"native",label:"Tester nativo · não disponível no Plus"};
+    if(!r.key.startsWith("python:"))return {key:"native",label:"MQL5 · conferir perfil em Compor"};
     if(!inventory.some(x=>x.rows>0&&(!r.backtest_source_timeframe||x.timeframe_name===r.backtest_source_timeframe)))
       return {key:"missing",label:`Sem série local${r.backtest_source_timeframe?" "+r.backtest_source_timeframe:""}`};
     return {key:"local",label:"Python · base local disponível; teste exploratório"};
@@ -191,7 +191,7 @@ export function render(main, { store }) {
         r.path ? h("p", { class: "hint muted mono" }, `${r.path}${r.files > 1 ? ` · ${r.files} arquivo(s): fonte, includes e presets` : ""}`) : null,
         liveView?.panel,
         h("h3", { class: "section" }, "Testes"),
-        r.can_backtest_here ? backtestForm(r, runBox) : h("p", { class: "hint" }, "Robô MQL5: backtest e replay rodam no Strategy Tester do MT5, em sessão própria; seguem no MT5 Extração (mt5x robots backtest)."),
+        r.can_backtest_here ? backtestForm(r, runBox) : h("p", { class: "hint" }, "Robô MQL5. Para conferir teste e replay de uma revisão compatível no Tester DEMO, use o livro em ", h("a", {href:"#/backtests"}, "Backtests"), "."),
         runBox,
         r.results.length ? table([{ label: "Ativo", value: (v) => v.symbol }, { label: "TF", value: (v) => v.timeframe }, { label: "Validação", value: (v) => (v.approved ? "✓ aprovada" : "✕ reprovada") },
           { label: "PF", num: true, value: (v) => num(v.profit_factor) }, { label: "Operações", num: true, value: (v) => fmt.int(v.trades) }, { label: "DD", num: true, value: (v) => pct(v.max_drawdown) }], r.results) : null,

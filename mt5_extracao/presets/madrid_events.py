@@ -15,11 +15,11 @@ def _fail():
     raise ValueError("Madrid: contexto/janela/decisão divergente; preserve o diário e confira a primeira diferença.")
 
 
-def validate(directory, params, signals):
+def validate(directory, params, signals, *, check=lambda: None):
     strategy = get_strategy("madrid", **params)
     digest = hashlib.sha256()
     by_event, decisions = {}, []
-    for row, window in windows(read_journal(directory), _fail):
+    for row, window in windows(read_journal(directory), _fail, check=check):
         frame = pd.DataFrame(window, columns=["at", "open", "high", "low", "close"])
         # O callback bruto antecede o filtro de lado do SL no motor nativo.
         out = pd.DataFrame(index=frame.index)

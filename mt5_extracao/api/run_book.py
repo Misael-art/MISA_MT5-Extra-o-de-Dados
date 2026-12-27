@@ -32,7 +32,7 @@ def book(db, run_id, offset=0):
     evidence = []
     if not offset and signature:
         try:
-            evidence = [item for item in verdicts.latest(db, run_id=run_id, limit=12) if item["subject"] == signature]
+            evidence = [item for item in verdicts.latest(db, run_id=run_id, kind="diagnostic", limit=1) if item["subject"] == signature]
         except ValueError as exc:
             issues.append(str(exc))
     plan = None
@@ -40,6 +40,12 @@ def book(db, run_id, offset=0):
         from mt5_extracao.experiments import forward
         try:
             plan = forward.state(db, record)
+            if plan:
+                for ident in plan["evidence_ids"]:
+                    item = verdicts.get(db, ident)
+                    if (item["kind"] == "forward" and item["subject"] == signature and
+                            item["run_id"] == run_id and item["payload"]["protocol"] == plan["id"]):
+                        evidence.append(item)
         except ValueError as error:
             issues.append(str(error))
     sheet = m.get("method") or {}

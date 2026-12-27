@@ -93,9 +93,7 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
             "kind": "bateria de segurança" + ("" if current else " (o código mudou depois: não vale mais)")}
     from mt5_extracao.strategies import verdicts as history
     from mt5_extracao.experiments.frozen import subject
-    diagnostic = {}
-    for item in history.latest(db, kind="diagnostic", limit=None):
-        diagnostic.setdefault(item["run_id"], item)
+    summaries = history.summaries(db, ("diagnostic", "parity"), [run["run_id"] for run in runs])
     validations = load_validations(db)
     for row in (validations.itertuples() if validations is not None and len(validations) else ()):
         key = f"{catalog.PYTHON}:{row.strategy}"
@@ -116,10 +114,16 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
         if robot.kind == catalog.MQL5 and verdict and (
                 verdict["run_id"] != run["run_id"] or verdict["preset"] != (run["params"].get("preset") or "")):
             verdict = {"approved": None, "when": verdict["when"], "kind": "bateria histórica, sem vínculo"}
-        proof = diagnostic.get(run["run_id"]) if robot.kind == catalog.PYTHON else None
+        reviews = summaries.get(run["run_id"], {}) if robot.kind == catalog.PYTHON else {}
+        proof = reviews.get("diagnostic")
         if proof and proof["subject"] == subject(run):
             verdict = {"approved": None, "when": proof["created_at"][:16], "kind": "diagnóstico reproduzido",
                        "id": proof["id"]}
+        comparison = reviews.get("parity")
+        if comparison and comparison["subject"] == subject(run):
+            label = ("paridade e reserva verificadas para estudo de carteira" if comparison["portfolio_eligible"]
+                     and not m.get("exploratory") else "comparação sem qualificação para carteira")
+            verdict = {"approved": None, "when": comparison["created_at"][:16], "kind": label, "id": comparison["id"]}
         if verdict and verdict["approved"] is not None and profit_factor.finite(m.get("profit_factor")) is None:
             verdict = {**verdict, "approved": False, "kind": verdict["kind"] + "; PF indefinido neste backtest"}
         origin = PYTHON_ORIGIN if robot.kind == catalog.PYTHON else \

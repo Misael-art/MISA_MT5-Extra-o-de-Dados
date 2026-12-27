@@ -123,6 +123,14 @@ class Frozen:
         return result
 
 
+def financial_context(context):
+    """Premissas imutáveis do ensaio. A redeclaração da moeda fica restrita à pesquisa."""
+    import configparser
+    config = configparser.ConfigParser(interpolation=None)
+    config["STRATEGY"] = {"account_currency": context.get("currency") or ""}
+    return config
+
+
 def load(db, run_id, *, expected_subject=None):
     records = runs.load_runs(db, run_id=run_id)
     if not records or not subject(records[0]):
@@ -151,14 +159,12 @@ def load(db, run_id, *, expected_subject=None):
         raise ValueError("Ativo, resolução ou período diferentes do manifesto.")
     identity = backtest._python_execution_identity(
         snap, strategy, settings, trade_from=ctx["trade_from"], currency=ctx.get("currency") or "",
-        real_spread=settings.real_spread, composition=adapter.composition if adapter else None)
+        real_spread=settings.real_spread, composition=adapter.composition if adapter else None,
+        reviewed_content=metrics["execution_identity"].get("reviewed_content"))
     if identity != metrics["execution_identity"]:
         raise ValueError("Código, ambiente, série ou ajustes diferentes da execução original.")
     index = int((data.time < pd.Timestamp(ctx["trade_from"])).sum()) if ctx["trade_from"] else 0
-    import configparser
-    config = configparser.ConfigParser()
-    config["STRATEGY"] = {"account_currency": ctx.get("currency") or ""}
-    verdict = eligibility.check(config, eligibility.frozen(snap), strategy, target, settings=settings,
+    verdict = eligibility.check(financial_context(ctx), eligibility.frozen(snap), strategy, target, settings=settings,
                                 rules=adapter.rules() if adapter else None, composition=metrics.get("composition"))
     eligibility.require(verdict)
     if metrics.get("financial_evidence") != verdict["financial"] or metrics.get("method") != verdict["method"]:

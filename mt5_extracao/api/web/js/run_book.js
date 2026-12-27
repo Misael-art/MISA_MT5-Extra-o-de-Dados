@@ -1,6 +1,7 @@
 import { h, api, clear, errorBox, fmt, table } from "./core.js";
 import { methodDetail } from "./batch_review.js";
 import { vetoReasons } from "./contracts.js";
+import { candidatePanel } from "./candidates.js";
 import { forwardPanel } from "./forward.js";
 import { evidencePanel, assessmentButton } from "./run_evidence.js";
 import { equityChart } from "./result_charts.js";
@@ -53,6 +54,7 @@ export function openBook(id) {
           data.costs && Object.keys(data.method).length ? methodDetail(data) : null,
           forwardPanel(data, () => { chart?.dispose(); clear(summary); return load(0); }),
           evidencePanel(data),
+          candidatePanel(data),
           h("details", {}, h("summary", {}, "Identidade dos dados e do cálculo"),
             h("p", {}, "Série · " + (data.data_manifest_id || "sem referência")),
             h("p", {}, "Cálculo · " + (data.identity?.digest || "sem identidade")),

@@ -38,7 +38,22 @@ def test_batch_dates_review_confirmation_and_reopen(chrome_plus):
     assert page.js("""[...document.querySelectorAll('button')].some(b=>b.innerText==='Confirmar execução'&&b.disabled)""")
     page.click("Exigir evidência financeira completa")
     page.text("Seleção alterada")
+    page.click("Declarar moeda e custos neste lote")
+    assert page.js("""(()=>{
+      const inputs = {"Moeda da simulação":"brl","Comissão por lote e por lado":"0.8","Slippage em pontos":"1"};
+      for(const [name, value] of Object.entries(inputs)){
+        const field=document.querySelector('[aria-label="'+name+'"]');
+        if(!field||!field.offsetWidth) return false;
+        field.value=value;
+        field.dispatchEvent(new Event("input",{bubbles:true}));
+      }
+      return true;
+    })()""")
+    page.click("Reduzir o risco neste lote")
+    assert page.js("""document.querySelector('[aria-label="Risco por operação no ensaio em porcentagem"]').valueAsNumber""") == .5
     page.click("Revisar lote")
+    page.text("Risco deste ensaio")
+    page.text("Premissas do lote · BRL")
     page.text("1 de 1 na fila")
     assert page.js("""[...document.querySelectorAll('.batch-grid th')].length === 6 &&
          [...document.querySelectorAll('.batch-grid th')].every(t=>t.clientWidth >= 85 && t.clientHeight < 90)""")
@@ -59,6 +74,25 @@ def test_batch_dates_review_confirmation_and_reopen(chrome_plus):
     page.text("Bonferroni para 1")
     page.text("Adverso")
     page.capture("livro-diagnostico")
+    page.click("Preset de pesquisa e paridade no Tester")
+    page.click("Gerar revisão candidata")
+    page.text("Exportar revisão JSON")
+    doc = page.call("Runtime.evaluate", awaitPromise=True, returnByValue=True, expression="""(async()=>{
+      const a=document.querySelector('.research-candidate a[download]');
+      const response=await fetch(a.href,{cache:"no-store"});
+      if(!response.ok || !response.headers.get('Content-Disposition')?.startsWith('attachment')) return false;
+      const data=await response.blob(), transfer=new DataTransfer();
+      transfer.items.add(new File([data],'pesquisa.json',{type:'application/json'}));
+      const file=document.querySelector('.research-candidate input[type=file]');
+      file.files=transfer.files;
+      return data.size>0;
+    })()""")
+    assert doc["result"]["value"] is True
+    page.click("Reimportar e reproduzir")
+    page.text("Reprodução conferida após reimportar")
+    page.js("document.querySelector('.research-candidate').scrollIntoView({block:'center'})")
+    assert not page.js("document.body.innerText.includes('Executar teste no Tester')")
+    page.capture("livro-candidato")
     page.click("Fechar livro")
     page.route("dados")
     page.text("Histórico de barras do MT5")

@@ -13,6 +13,9 @@ def parse(body):
                     for k in ("protocol_id", "run_id"))):
             raise StudyError("parametro_invalido", "Confirme a etapa e a referência do protocolo.")
         return dict(body)
+    from .candidate_view import ACTIONS, parse as candidate_request
+    if action in ACTIONS:
+        return candidate_request(body)
     if action not in ("register_strategy", "diagnose"):
         raise StudyError("parametro_invalido", "Escolha uma ação de validação existente.")
     field = "individual_id" if action == "register_strategy" else "run_id"
@@ -43,6 +46,7 @@ def execute(ctx, request, *, check, progress):
                 raise ValueError("A reprodução e o cenário adverso exigem orçamento para dois cálculos.")
             progress("Conferindo livro e curvas e recalculando com custos adversos…")
             return run_validation.diagnose(ctx.db, ctx.config, request["run_id"], check=guard.check)
-        raise ValueError("Ação de validação desconhecida.")
+        from . import candidate_view
+        return candidate_view.execute(ctx, request, guard=guard, progress=progress, check=check)
     except budget.Interrupted as error:
         raise StudyError("orcamento_esgotado", str(error), 409) from error

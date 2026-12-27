@@ -6,6 +6,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P1 · Validação** depende de #606 (`25e386b2726b`). Os antigos pareceres na matriz por ativo e tempo não comprovavam a avaliação da execução mostrada. O livro distingue reprodução, diagnóstico e protocolo com janelas registradas. Para conferir, usar as provas de ensaio, reserva, interrupção e exposição em [integridade](INTEGRIDADE_BACKTESTS_PLUS.md). Preservar o diário, o livro e os manifestos em qualquer restauração. Uma atualização do motor pode exigir novo ensaio. A prova sintética não confirma nenhum padrão de mercado.
 
+**P1 · Preset e paridade** depende de #607 (`3ceaeb62dfb6`). O livro publica uma revisão de pesquisa e aceita somente a reimportação do ensaio da mesma base. Os dois passes precisam de confirmação por sessão DEMO. A comparação preserva as diferenças de dados, sinais e negócios e só considera uma reserva vinculada à mesma execução. Consulte [o roteiro](INTEGRIDADE_BACKTESTS_PLUS.md) antes de interpretar a marca de elegibilidade. A equivalência do Super ATR triplo com o cruzamento não foi demonstrada. Preservar o bloqueio.
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

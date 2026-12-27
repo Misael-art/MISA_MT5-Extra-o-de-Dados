@@ -170,15 +170,15 @@ def compare(config, db, robot_key: str, left: tuple, right: tuple) -> dict:
 
 
 def package_zip(config, db, robot_key: str, preset_id: str, revision: Optional[int], *, start: str = "",
-                end: str = "", deposit: Optional[float] = None) -> dict:
+                end: str = "", deposit: Optional[float] = None, model: str = "0") -> dict:
     """"Exportar pacote" do Tk como download: .set (UTF-16) e manifesto, os mesmos bytes de export_preset."""
     from mt5_extracao.presets import manual
     from mt5_extracao.presets.compiler import TestContext
     robot = _robot(config, db, robot_key)
     context = None
-    if start or end or deposit is not None:
+    if start or end or deposit is not None or model != "0":
         try:
-            context = TestContext(start, end, deposit=float(deposit) if deposit is not None else -1.0, model="0")
+            context = TestContext(start, end, deposit=float(deposit) if deposit is not None else -1.0, model=model)
         except (ValueError, TypeError) as error:
             raise StudyError("parametro_invalido", str(error))
     try:
@@ -338,7 +338,7 @@ def import_package(config, db, robot_key: str, package_b64) -> dict:
     return _after(config, db, robot, item)
 
 
-def evidence(config, db, robot_key: str, preset_id: str, revision, *, start="", end="", deposit=None) -> dict:
+def evidence(config, db, robot_key: str, preset_id: str, revision, *, start="", end="", deposit=None, model="0") -> dict:
     """"Consultar resultados salvos" do Tk: prova nativa gravada desta revisão/contexto e métricas do run, sem executar."""
     from mt5_extracao.presets import execution
     from mt5_extracao.presets.compiler import TestContext, compile_package
@@ -356,7 +356,7 @@ def evidence(config, db, robot_key: str, preset_id: str, revision, *, start="", 
         basis = "revisão/fonte anterior (o contexto de teste da tela não filtra esta consulta)"
     else:
         try:
-            context = TestContext(start, end, deposit=float(deposit), model="0")
+            context = TestContext(start, end, deposit=float(deposit), model=model)
             package = compile_package(current.composition, robot, current.identity, context, canonical_filename=True)
         except (TypeError, ValueError) as error:
             raise StudyError("parametro_invalido", f"Informe início, fim e depósito do teste: {error}")

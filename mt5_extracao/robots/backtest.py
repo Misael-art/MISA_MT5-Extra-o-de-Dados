@@ -81,7 +81,7 @@ def _execution_code_digest():
 
 
 def _python_execution_identity(snapshot, strategy, settings, *, source="backtest", trade_from=None,
-                               real_spread=True, cashflows=None, composition=None, currency=""):
+                               real_spread=True, cashflows=None, composition=None, currency="", reviewed_content=None):
     """Identidade do motor existente; não cria protocolo estatístico nem outro cache."""
     import hashlib
     import json
@@ -91,10 +91,21 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
     import pandas as pd
     from mt5_extracao.strategies import BACKTEST_REGISTRY
     unknown = {"version": 1, "cache_eligible": False, "status": "unqualified"}
-    if (type(strategy) is not BACKTEST_REGISTRY.get(getattr(strategy, "key", None)) or set(vars(strategy)) - {"params"} or
+    if (type(strategy) is not BACKTEST_REGISTRY.get(getattr(strategy, "key", None)) or
             cashflows is not None or source != "backtest"):
         return dict(unknown, reason="custom_execution_without_reusable_contract")
     try:
+        # S09 e Estocástico derivam aquecimento. O VWAP deriva colunas do tipo de volume.
+        # Uma composição avulsa não basta para autorizar o reuso dessas instâncias.
+        derived = set(vars(strategy)) - {"params"}
+        binding = {}
+        if derived:
+            from .eligibility import snapshot_content
+            if (not reviewed_content or derived - {"min_bars", "required_columns"} or
+                    vars(strategy) != vars(type(strategy)(**strategy.params)) or
+                    reviewed_content != snapshot_content(snapshot)):
+                return dict(unknown, reason="custom_execution_without_reusable_contract")
+            binding = {"reviewed_content": reviewed_content}
         code = _execution_code_digest()
         inputs = dict(version=1, code=code, data=snapshot.manifest_id, currency=currency,
                       strategy=dict(key=strategy.key, params=strategy.params, rules=asdict(strategy.exit_rules()),
@@ -102,17 +113,19 @@ def _python_execution_identity(snapshot, strategy, settings, *, source="backtest
                       settings=asdict(settings), trade_from=str(trade_from) if trade_from is not None else None,
                       real_spread_requested=bool(real_spread), source=source,
                       runtime=dict(python=platform.python_version(), pandas=pd.__version__, numpy=np.__version__))
+        inputs.update(binding)
         if composition is not None:
             inputs["composition"] = composition.to_dict()
         raw = json.dumps(inputs, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     except (OSError, TypeError, ValueError):
         return dict(unknown, reason="execution_identity_unavailable")
     return dict(version=1, cache_eligible=True, status="frozen_reference", data_manifest_id=snapshot.manifest_id,
-                code_sha256=code, digest=hashlib.sha256(raw.encode()).hexdigest())
+                code_sha256=code, digest=hashlib.sha256(raw.encode()).hexdigest(), **binding)
 
 
 def directive_options(directive):
-    values = dict(trade_from=directive.get("trade_from"), exploratory=directive["exploratory"])
+    values = dict(trade_from=directive.get("trade_from"), exploratory=directive["exploratory"],
+                  reviewed_content=directive.get("fingerprint"))
     if directive.get("composition"):
         values["composition"] = directive["composition"]
     else:
@@ -139,7 +152,7 @@ def receipt(result):
 def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=None,
                params: Optional[dict] = None, strategy=None, source: str = "backtest", trade_from=None,
                real_spread: bool = True, cashflows=None, data_manifest_id=None, control=None,
-               composition=None, exploratory=False) -> dict:
+               composition=None, exploratory=False, reviewed_content=None) -> dict:
     """
     Roda e grava o backtest de uma estratégia Python. `timeframe` é o rótulo da base (ex.: '1 dia').
     `strategy` permite passar a estratégia já montada (ex.: uma DeclaredStrategy), em vez de buscá-la pela chave
@@ -230,6 +243,7 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
                    data_manifest_id=snapshot.manifest_id, data_provenance_status="frozen_reference",
                    data_quality=data_quality,
                    execution_identity=_python_execution_identity(snapshot, strategy, settings, source=source, currency=account_currency,
+                                                                 reviewed_content=reviewed_content,
                                                                  trade_from=trade_from, real_spread=real_spread, cashflows=cashflows,
                                                                  **({"composition": composition} if composition is not None else {})),
                    instrument_context=dict(spec.provenance),
@@ -545,7 +559,8 @@ def run_mql5(db, config, robot, symbol: str, timeframe: str, start=None, end=Non
             raise ValueError("Já existe um CSV para esta sessão. Use uma sessão nova; o arquivo foi preservado.")
     ini = mt5_tools.tester_ini(mt5_tools.expert_name(compiled, data), symbol, tf.name, start, end, deposit, name,
                                model, parameters, **({"visual": visual} if visual is not None else {}),
-                               **({"port": tester_port} if tester_port is not None else {}))
+                               **({"port": tester_port} if tester_port is not None else {}),
+                               **(getattr(owner, "tester_terms", None) or {}))
     if control is not None:
         control.check(path=data, reserve_bytes=len(ini.encode("utf-16")))
     report = mt5_tools.run_tester(config, data, ini, name, run, is_running=is_running, run_id=artifact_id)
@@ -666,6 +681,7 @@ def already_tested(db, robot, symbol: str, timeframe_name: str, preset: Optional
             settings = BaseAdapter(composition).backtest_config(settings)
         from .eligibility import currency
         expected = _python_execution_identity(snapshot, strategy, settings, currency=currency(config),
+                                              reviewed_content=directive.get("fingerprint"),
                                               composition=composition, trade_from=directive.get("trade_from"))
     except (ValueError, OSError, KeyError):
         return None

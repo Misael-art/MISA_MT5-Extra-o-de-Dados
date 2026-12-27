@@ -29,6 +29,11 @@ def _same_price(native,display,digits):
     return _same_quote(native,display,digits) and (native==display or round(display,digits)==display)
 
 
+def _same_volume(native,exported):
+    # Deal nativo × texto do CSV: o double vizinho (4.6899999999999995 × "4.69") é o mesmo lote.
+    return abs(native-exported)<=8*max(math.ulp(native),math.ulp(exported))
+
+
 def _history_fields(tail):
     pairs=[part.split('=',1) for part in tail.split()]
     if not pairs:return {}
@@ -52,7 +57,7 @@ def _history_fields(tail):
 
 
 def read_events(directory,plan,signals,sizing,ledger):
-    text='\n'.join(mql.read_text(p) for p in (Path(directory)/'Tester').glob('Agent-*/logs/*.log'))
+    text='\n'.join(mql.read_text(p) for p in sorted((Path(directory)/'Tester').glob('Agent-*/logs/*.log')))
     if "S09_PARTIAL_ANCHOR missing" in text:raise ValueError("Âncora da parcial ausente; preserve identidade/risco antes de retomar.")
     deals=[];partials=[]
     for m in DEAL.finditer(text):
@@ -82,7 +87,7 @@ def read_events(directory,plan,signals,sizing,ledger):
         net=sum((sum((Decimal(str(d[k])) for k in ('profit','commission','swap','fee')),Decimal(0)) for d in rows),Decimal(0))
         price=sum((Decimal(str(d['price']))*Decimal(str(d['volume'])) for d in exits),Decimal(0))/total
         quantum=Decimal(10)**(-opened['digits'])
-        if (total!=Decimal(str(opened['volume'])) or opened['volume']!=expected['volume']
+        if (total!=Decimal(str(opened['volume'])) or not _same_volume(opened['volume'],expected['volume'])
                 or opened['volume']!=signal['filled_volume'] or Decimal(str(expected['pnl']))!=net
                 or not (_same_price(opened['price'],expected['entry_price'],opened['digits']) if 'entry_tp' in opened else opened['price']==expected['entry_price'])
                 or abs(price-Decimal(str(expected['exit_price'])))>quantum/2):
@@ -139,3 +144,19 @@ def read_events(directory,plan,signals,sizing,ledger):
 def semantic(rows):
     # Tickets do Tester variam; vínculo real é conferido antes da comparação semântica.
     return [{k:v for k,v in row.items() if k not in ('position','deal')} for row in rows]
+
+
+def semantic_deals(rows):
+    """Compara os vínculos entre fills, ordens e posições dentro de cada run."""
+    positions = {}
+    orders = {}
+    output = []
+    for row in rows:
+        normalized = {key: value for key, value in row.items() if key != 'deal'}
+        for key in ('position', 'order_position'):
+            if normalized.get(key):
+                normalized[key] = positions.setdefault(row[key], len(positions) + 1)
+        if normalized.get('order'):
+            normalized['order'] = orders.setdefault(row['order'], len(orders) + 1)
+        output.append(normalized)
+    return output

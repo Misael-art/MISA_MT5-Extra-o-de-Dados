@@ -16,7 +16,7 @@ def _fail():
     raise ValueError("VWAP: contexto, volumes/fonte ou decisão ausente/divergente; preserve o diário e confira a primeira diferença.")
 
 
-def validate(directory, params, signals):
+def validate(directory, params, signals, *, check=lambda: None):
     text=read_journal(directory)
     volume_contexts=[]
     for match in strict_events(text,"HDK_VWAP_CONTEXT",_CONTEXT):
@@ -33,18 +33,22 @@ def validate(directory, params, signals):
         if not 0<=real<=2**63-1 or not 0<=ticks<=2**63-1:_fail()
         volumes.setdefault(event,[]).append((at,real,ticks))
     if set(volumes)!={r[0] for r in volume_contexts if r[-1]}:_fail()
-    observed=list(windows(text,_fail))
-    if [r[0]["event_at"] for r in observed]!=[r[0] for r in volume_contexts]:_fail()
+    # Ler uma janela por vez. Não materializar 1.500 × número de decisões.
+    from itertools import zip_longest
+    observed=windows(text,_fail,check=check)
     volume_window=[];previous_source=0;decisions=[];by_event={};digest=hashlib.sha256();unavailable=0
-    for (row,window),volume_context in zip(observed,volume_contexts):
+    for item,volume_context in zip_longest(observed,volume_contexts):
+        if item is None or volume_context is None:_fail()
+        row,window=item
         event,available_at,requested,source,count,reset,available=volume_context
+        if row["event_at"]!=event:_fail()
         if count!=row["count"] or available_at>row["available_at"]:_fail()
         levels={key:0. for key in ("stop_long","stop_short","target_long","target_short","guard_long","guard_short")}
         long=short=False
         if not available:
             volume_window=[];previous_source=0;unavailable+=1
         else:
-            new=volumes[event]
+            new=volumes.pop(event)
             if reset:
                 if len(new)!=count:_fail()
                 volume_window=new
@@ -83,5 +87,5 @@ def validate(directory, params, signals):
         if (row is None or not row["long" if signal["direction"]==1 else "short"]
                 or signal["confirmed_at"]!=row["confirmed_at"] or signal["available_at"]<row["available_at"]):_fail()
     return {"strategy":"vwap_bands","reference":"Python variant on each observed native closed OHLC and volume window",
-            "contexts":len(observed),"unavailable_contexts":unavailable,"trace_sha256":digest.hexdigest(),"decisions":decisions,
+            "contexts":len(volume_contexts),"unavailable_contexts":unavailable,"trace_sha256":digest.hexdigest(),"decisions":decisions,
             "native_window_bars":1500,"external_parity":False,"source_qualified":False,"execution_levels_qualified":False}

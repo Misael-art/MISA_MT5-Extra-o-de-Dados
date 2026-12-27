@@ -10,7 +10,7 @@
 | P0 | Contrato, preço de liquidação, risco, período da base, elegibilidade comum, catálogo local e estado durável | Provas locais com banco privado sintético, API e navegador Linux. Aguardar conciliação nativa e Windows físico. |
 | P1 | Métodos comparáveis, causalidade e rastreabilidade da decisão | Controles e variantes no Plus, ficha e livro por execução. Bancada Python com o motor existente. Paridade nativa tratada na etapa seguinte. |
 | P1 | Confirmação estatística por execução | Protocolo cronológico por lote com registro prévio, escolha única, vereditos imutáveis, reamostragem por blocos e custo adverso. Diagnóstico histórico sem autorização de uso. |
-| P1 | Revisão candidata e paridade | Pendente |
+| P1 | Revisão candidata e paridade | Exportação e reprodução de ensaio, conferência por sinal e negócio com Tester e replay isolados, admissão com reserva. Prova no terminal e Windows físico pendentes. |
 | P2 | Revalidação conjunta, Ultra e conciliação da carteira no Tester | Pendente |
 | P3 | Medição de lote, latência, retomada e escala do processamento | Pendente |
 

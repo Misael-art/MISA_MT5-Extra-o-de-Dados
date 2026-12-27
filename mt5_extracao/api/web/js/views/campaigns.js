@@ -41,7 +41,7 @@ export function renderCampaigns(container, inventoryRequest) {
   const savedBox = h("div");
   clear(container, h("section", { class: "card", "aria-label": "Campanhas" },
     h("h2", {}, "Validar e comparar · Campanhas por ativos × TFs", h("span", { class: "right" }, "robots.backtest_scope · mesmos serviços de mt5x robots backtest-plan")),
-    h("p", { class: "hint muted" }, "Preparar congela um snapshot por ativo × TF elegível e grava o plano pendente, sem executar. Executar confere o plano (código, capital, custos e dados) e retoma pelo checkpoint: o que já foi gravado não é recalculado. Comparar mostra a matriz do lote com as métricas gravadas, sem escolher melhor run. Robôs Python rodam aqui; o Tester nativo segue no MT5 Extração."),
+    h("p", { class: "hint muted" }, "Preparar congela um snapshot por ativo × TF elegível e grava o plano pendente, sem executar. Executar confere o plano (código, capital, custos e dados) e retoma pelo checkpoint: o que já foi gravado não é recalculado. Comparar mostra a matriz do lote com as métricas gravadas, sem escolher melhor run. A campanha executa robôs Python. Para conferir um ensaio com um Expert compatível, use o livro em Backtests."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Robô", robotSel), h("label", { class: "chip" }, "Ativos", symbols), symbolList,
       h("label", { class: "chip" }, allSymbols, " Todos da base"), h("label", { class: "chip" }, "TFs", scope), dates.controls,
       h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), prepareButton, methods), dates.hint,
@@ -112,7 +112,7 @@ export function renderCampaigns(container, inventoryRequest) {
     runButton.hidden = !p.eligible || !executable || done >= p.eligible;
     runButton.textContent = done ? `Retomar plano (${done}/${p.eligible} gravado(s))` : "Executar plano";
     compareButton.hidden = false;
-    if (!executable) status.textContent = "Plano nativo: a prévia e a comparação ficam aqui; executar no Tester segue no MT5 Extração.";
+    if (!executable) status.textContent = "Plano nativo disponível para consulta. Para comparar um ensaio Python com o Tester DEMO, abra o livro em Backtests.";
   }
 
   async function prepare() {

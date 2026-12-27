@@ -20,13 +20,39 @@ export function operationalPicker(catalog, changed) {
   const options = h("details", {}, h("summary", {}, "Escolher métodos individualmente"),
     h("div", { class: "methods-list" }, choices.map(x => h("label", { class: "check" }, x.input, x.name))),
     h("p", { class: "hint" }, catalog.scope));
+  const ceiling = Math.min(.5, catalog.configured_risk_pct ?? .5);
+  const risk = h("input", { type: "number", min: .000001, max: ceiling, step: "any", value: ceiling,
+    "aria-label": "Risco por operação no ensaio em porcentagem", oninput: () => changed(), disabled: true });
+  const limited = h("input", { type: "checkbox", "aria-label": "Reduzir o risco neste lote",
+    onchange: () => { risk.disabled = !limited.checked; changed(); } });
+  const costs = catalog.study_costs || {};
+  const currency = h("input", { type:"text", maxlength:12, required:true, pattern:"[A-Za-z]{3,12}",
+    "aria-label":"Moeda da simulação", value:costs.account_currency || "", oninput:() => changed() });
+  const money = (label, value) => h("input", { type:"number", min:0, max:1000000, required:true,
+    step:"any", value:value ?? "", "aria-label":label, oninput:() => changed() });
+  const fee = money("Comissão por lote e por lado", costs.commission_per_lot);
+  const slip = money("Slippage em pontos", costs.slippage_points);
+  const costFields = h("div", { class:"toolbar wrap", hidden:true },
+    h("label", {class:"method-field"}, "Moeda da simulação", currency),
+    h("label", {class:"method-field"}, "Comissão por lote e por lado", fee),
+    h("label", {class:"method-field"}, "Slippage em pontos", slip));
+  const declare = h("input", { type:"checkbox", "aria-label":"Declarar moeda e custos neste lote",
+    onchange:() => { costFields.hidden = !declare.checked; changed(); } });
   const panel = h("section", { class: "method-picker", "aria-label": "Métodos operacionais" },
     h("h3", {}, "Métodos operacionais"),
     h("p", { class: "hint" }, "A regra original é a referência. Cada alternativa muda um componente por vez nas mesmas barras. As compatibilidades e o total aparecem na revisão."),
     h("div", { class: "toolbar wrap" },
       h("button", { onclick: () => select(true) }, "Testar todos os métodos compatíveis"),
       h("button", { onclick: () => select(false) }, "Somente a referência"), count),
-    options, settings);
+    options, settings,
+    h("div", { class: "toolbar wrap" },
+      h("label", { class: "chip" }, limited, " Reduzir o risco neste lote"),
+      h("label", { class: "method-field" }, "Risco por operação (%)", risk)),
+    h("p", { class: "hint" }, "Configuração atual " + fmt.num(catalog.configured_risk_pct, 4) +
+      "%. Os perfis nativos de pesquisa aceitam até 0,5%. A redução vale para todas as referências e alternativas por risco. Robôs de lote fixo preservam a regra própria."),
+    h("label", { class: "chip" }, declare, " Declarar moeda e custos neste lote"),
+    costFields,
+    h("p",{class:"hint"},"Use os valores do contrato. A declaração se aplica a todos os ativos deste lote e não verifica tarifas. Valores zero mantêm o ensaio exploratório."));
   function refresh(notify = true) {
     const active = choices.filter(c => c.input.checked);
     const keys = new Set(active.flatMap(c => c.fields));
@@ -48,7 +74,20 @@ export function operationalPicker(catalog, changed) {
       invalid.input.focus();
       throw new Error("Confira o campo " + catalog.fields[invalid.key].label + ".");
     }
-    return { methods: choices.filter(c => c.input.checked).map(c => c.id),
+    if (limited.checked && (!risk.validity.valid || !(risk.valueAsNumber > 0))) {
+      risk.focus();
+      throw new Error("Escolha risco positivo de até " + fmt.num(ceiling, 4) + "%.");
+    }
+    if (declare.checked) {
+      const wrong = [currency, fee, slip].find(input => !input.validity.valid);
+      if (wrong) {
+        wrong.focus();
+        throw new Error("Confira o campo " + wrong.getAttribute("aria-label") + ".");
+      }
+    }
+    const study_costs = declare.checked && {account_currency:currency.value.toUpperCase(),
+      commission_per_lot:fee.valueAsNumber, slippage_points:slip.valueAsNumber};
+    return { ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
       method_values: Object.fromEntries(used.map(f => [f.key, f.input.valueAsNumber])) };
   }
   refresh(false);
@@ -157,6 +196,11 @@ export function batchReview(data, confirm, back) {
     h("p", { role: "status" }, h("strong", {}, data.eligible + " de " + data.requested + " na fila"),
       " · " + data.excluded + " fora da fila · uso exploratório em " + data.exploratory + " · " +
       fmt.int(data.planned_bars) + " barras previstas · " + (data.request.resume ? "reuso se idêntico" : "recalcular")),
+    data.study_costs && h("p", { class:"notice" }, "Premissas do lote · " + data.study_costs.account_currency +
+      " · comissão por lote e por lado " + fmt.num(data.study_costs.commission_per_lot,8) +
+      " · slippage " + fmt.num(data.study_costs.slippage_points,8) + " pontos."),
+    data.study_risk_pct && h("p", { class:"notice" }, "Risco deste ensaio · " + fmt.num(data.study_risk_pct, 6) +
+      "% por operação nas estratégias de risco proporcional."),
     data.request.methods?.length > 0 && h("p", { class: "hint" }, "Combinações de origem " + data.base_count +
       " · Referências e variações distintas " + data.requested + " · Fontes " + data.sources + " · Confira o orçamento abaixo."),
     incompatibilities(data),

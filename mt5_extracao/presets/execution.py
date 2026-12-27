@@ -26,6 +26,41 @@ from .protocol import strict_events
 from .manual import _publish
 
 _EVIDENCE_LOCK=threading.Lock()
+
+
+def content_sha256(data):
+    """sha256 do conteúdo com CRLF→LF: o mesmo no Windows, no Linux e no blob publicado."""
+    return hashlib.sha256(data.replace(b"\r\n",b"\n")).hexdigest()
+
+
+def source_digest(hashes):
+    """sha256 do mapa canônico {caminho posix: content_sha256}."""
+    return hashlib.sha256(canonical_json(hashes).encode("utf-8")).hexdigest()
+
+
+def app_source_identity(modules=None,root=None):
+    """Código do App carregado no processo que executou a sessão (BD21–22), sem Git e sem depender do EOL.
+
+    Cada arquivo dos módulos mt5_extracao carregados entra com content_sha256; o revisor confere arquivo a
+    arquivo contra `git show <commit>:<caminho>` de um commit publicado. Texto livre como "WIP equivalente"
+    não prova a fonte; este mapa prova."""
+    import sys
+    base=Path(root) if root is not None else Path(__file__).resolve().parents[2]
+    hashes={}
+    for name,module in sorted((dict(sys.modules) if modules is None else modules).items()):
+        origin=getattr(module,"__file__",None)
+        if not (name=="mt5_extracao" or name.startswith("mt5_extracao.")) or not origin or not str(origin).endswith(".py"):
+            continue
+        path=Path(origin).resolve()
+        try:
+            relative=path.relative_to(base.resolve()).as_posix()
+        except ValueError:
+            relative=path.as_posix()
+        hashes[relative]=content_sha256(path.read_bytes())
+    return dict(schema="mt5x-app-source/v1",scope="módulos mt5_extracao carregados",normalization="CRLF->LF",
+                files=hashes,digest=source_digest(hashes))
+
+
 _EVIDENCE="""CREATE TABLE IF NOT EXISTS _preset_native_runs (
  run_id TEXT PRIMARY KEY, execution_hash TEXT NOT NULL, mode TEXT NOT NULL,
  status TEXT NOT NULL,evidence_json TEXT NOT NULL,created_at TEXT NOT NULL)"""
@@ -38,7 +73,7 @@ _SIZING=re.compile(r"S09_SIZING event_at=(\d+) lot_mode=([01]) requested_volume=
 
 def native_sizing(directory,signals,expected):
     rows=[]
-    for path in (Path(directory)/"Tester").glob("Agent-*/logs/*.log"):
+    for path in sorted((Path(directory)/"Tester").glob("Agent-*/logs/*.log")):
         for match in _SIZING.finditer(mql.read_text(path)):
             at,mode,*numbers=match.groups()
             values=[None if i in (4,5) and v=="unavailable" else float(v) for i,v in enumerate(numbers)]
@@ -87,7 +122,7 @@ def native_signals(directory, *, marker="S09_SIGNAL"):
     if marker not in ("S09_SIGNAL", "HDK_STRATEGY_SIGNAL"):
         raise ValueError("Contrato de sinal nativo desconhecido.")
     pattern=_SIGNAL if marker=="S09_SIGNAL" else re.compile(_SIGNAL.pattern.replace("S09_SIGNAL", marker))
-    paths=list((Path(directory)/"Tester").glob("Agent-*/logs/*.log"))
+    paths=sorted((Path(directory)/"Tester").glob("Agent-*/logs/*.log"))
     result=[]
     for path in paths:
         for match in strict_events(mql.read_text(path),marker,pattern):
@@ -113,7 +148,7 @@ def native_signals(directory, *, marker="S09_SIGNAL"):
 
 def native_mode(directory,session_id):
     markers=[]
-    for path in (Path(directory)/"Tester").glob("Agent-*/logs/*.log"):
+    for path in sorted((Path(directory)/"Tester").glob("Agent-*/logs/*.log")):
         markers.extend(re.findall(r"MT5X_NATIVE_MODE session="+re.escape(session_id)+r" tester=([01]) visual=([01]) demo=([01])",
                                   mql.read_text(path)))
     if len(markers)!=1 or markers[0][0]!="1" or markers[0][2]!="1":
@@ -125,11 +160,49 @@ def _semantic_signals(signals):
     return [{key:value for key,value in row.items() if key not in ("order_ticket","deal_ticket")} for row in signals]
 
 
+def _event_clock(section, row, field, signal_times):
+    """Relógio broker do evento. O livro tem resolução de segundo."""
+    if section == "ledger":
+        stamp = row.get("exit_time" if field in {"exit_time", "exit_price", "exit_reason", "pnl"} else "entry_time")
+        if isinstance(stamp, str):
+            try:
+                return calendar.timegm(datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").timetuple()), 1, 0
+            except ValueError:
+                pass
+        return None
+    milliseconds = row.get("at_msc")
+    if type(milliseconds) is int and milliseconds >= 0:
+        seconds, within_second = divmod(milliseconds, 1000)
+        return seconds, 0, within_second
+    seconds = row.get("available_at", row.get("at"))
+    if section == "sizing":
+        seconds = signal_times.get(row.get("event_at"))
+    return (seconds, 0, 0) if type(seconds) is int and seconds >= 0 else None
+
+
+def _section_differences(section, expected, actual, old_signals, new_signals):
+    for index, (old, new) in enumerate(zip(expected, actual)):
+        if old == new:
+            continue
+        for field in sorted(set(old) | set(new)):
+            if old.get(field) != new.get(field):
+                clocks = (_event_clock(section, old, field, old_signals),
+                          _event_clock(section, new, field, new_signals))
+                yield min((clock for clock in clocks if clock is not None), default=(math.inf, 0, 0)), dict(
+                    section=section, index=index, field=field, expected=old.get(field), observed=new.get(field))
+    if len(expected) != len(actual):
+        index = min(len(expected), len(actual))
+        extra, times = (expected, old_signals) if len(expected) > len(actual) else (actual, new_signals)
+        clock = _event_clock(section, extra[index], "count", times)
+        yield clock or (math.inf, 0, 0), dict(section=section, field="count", expected=len(expected), observed=len(actual))
+
+
 def first_difference(reference,rows,signals,sizing=None,partials=None,deals=None,temporal=None,channel=None,atr=None,session=None,cooldown=None,protection=None):
+    """Localiza a primeira divergência datada, com fallback para recibos sem relógio."""
     sections=[("ledger",reference["ledger"],rows),("signals",_semantic_signals(reference["signals"]),_semantic_signals(signals))]
     if sizing is not None:sections.append(("sizing",reference.get("sizing",[]),sizing))
     if partials is not None:sections.append(("partials",partial_events.semantic(reference.get("partials",[])),partial_events.semantic(partials)))
-    if deals is not None:sections.append(("deals",partial_events.semantic(reference.get("deals",[])),partial_events.semantic(deals)))
+    if deals is not None:sections.append(("deals",partial_events.semantic_deals(reference.get("deals",[])),partial_events.semantic_deals(deals)))
     if temporal is not None:sections.append(("temporal_events",partial_events.semantic(reference.get("temporal_events",[])),partial_events.semantic(temporal)))
     if atr is not None:sections.append(("atr_observations",partial_events.semantic(reference.get("atr_observations",[])),partial_events.semantic(atr)))
     if session is not None:sections.append(("session_events",reference.get("session_events",[]),session))
@@ -138,19 +211,29 @@ def first_difference(reference,rows,signals,sizing=None,partials=None,deals=None
         from .protection_events import semantic
         sections.append(("protection_events",semantic(reference.get("protection_events",[])),semantic(protection)))
     if channel is not None:sections.append(("channel_observations",partial_events.semantic(reference.get("channel_observations",[])),partial_events.semantic(channel)))
-    for section,expected,actual in sections:
-        if len(expected)!=len(actual):
-            return dict(section=section,field="count",expected=len(expected),observed=len(actual))
-        for index,(old,new) in enumerate(zip(expected,actual)):
-            for field in sorted(set(old)|set(new)):
-                if old.get(field)!=new.get(field):
-                    return dict(section=section,index=index,field=field,expected=old.get(field),observed=new.get(field))
+    old_signals = {row.get("event_at"): row.get("available_at") for row in reference["signals"]}
+    new_signals = {row.get("event_at"): row.get("available_at") for row in signals}
+    differences = (difference for section, expected, actual in sections
+                   for difference in _section_differences(section, expected, actual, old_signals, new_signals))
+    return min(differences, key=lambda difference: difference[0], default=(None, None))[1]
+
+
+def cash_difference(reference, observed):
+    for field in ("currency", "net_profit", "native_cash_result"):
+        if reference.get(field) != observed.get(field):
+            return dict(section="cash", field=field, expected=reference.get(field), observed=observed.get(field))
     return None
 
 
 def _epoch(value):
     # Mesmo relógio nativo de barra/TimeCurrent; não presumir timezone local do host.
     return calendar.timegm(value.to_pydatetime().timetuple())
+
+
+def _same_volume(native,exported):
+    # O deal nativo pode usar o double vizinho do texto do CSV (4.6899999999999995 × "4.69");
+    # mesma tolerância de representação dos verificadores, não uma faixa de lote.
+    return math.isfinite(native) and math.isfinite(exported) and abs(native-exported)<=8*max(math.ulp(native),math.ulp(exported))
 
 
 def _ledger_rows(db,record,signals, *, target_required=True):
@@ -160,14 +243,20 @@ def _ledger_rows(db,record,signals, *, target_required=True):
     filled=[s for s in signals if s["opened"]]
     if len(filled)!=len(frame):
         raise ValueError("Entradas do diário não correspondem às posições encerradas; confira sinais/fechamento final.")
+    matched = {}
+    for item in filled:
+        key = item["direction"], item["available_at"]
+        matched.setdefault(key, []).append(item["filled_volume"])
     output=[]
     for row in frame.itertuples():
+        if not target_required and (row.target_price is None or row.target_price!=row.target_price):
+            row=row._replace(target_price=0.)
         numbers=[row.entry_price,row.exit_price,row.stop_price,row.target_price,row.volume,row.pnl]
         if not all(value is not None and math.isfinite(value) for value in numbers) or min(numbers[:3])<=0 or row.volume<=0 or row.target_price<0 or (target_required and row.target_price==0):
             raise ValueError("Livro sem preços, volume ou SL/TP nativos completos; não aprovar por preenchimento presumido.")
-        matches=[s for s in filled if s["direction"]==row.direction and s["available_at"]==_epoch(row.entry_time)
-                 and s["filled_volume"]==row.volume]
-        if len(matches)!=1 or row.exit_time<row.entry_time:
+        key = row.direction, _epoch(row.entry_time)
+        amounts = matched.pop(key, [])
+        if len(amounts)!=1 or not _same_volume(amounts[0],row.volume) or row.exit_time<row.entry_time:
             raise ValueError("Posição não corresponde a uma entrada disponível após confirmação; confira relógio/volume e diário.")
         stop_valid=row.stop_price<row.entry_price if row.direction==1 else row.stop_price>row.entry_price
         target_valid=(not target_required and row.target_price==0) or (row.target_price>row.entry_price if row.direction==1 else 0<row.target_price<row.entry_price)
@@ -183,13 +272,63 @@ def _ledger_rows(db,record,signals, *, target_required=True):
     return output
 
 
-def load_evidence(db,*,execution_hash=None):
+def _tester_artifacts(job, package):
+    """Mesmos artefatos na compilação, antes do lançamento e no encerramento."""
+    from mt5_extracao.robots import tester_history
+    current = tester_history.compilation(job, job.expert_wrapper)
+    if current != getattr(job, "compilation_receipt", None):
+        raise ValueError("Fontes, modelos ou binário diferentes da compilação observada.")
+    return dict(current, package=package.package_hash)
+
+
+def _costs(job, ledger_rows):
+    """Religa a exportação por entrada e IDs, sem distribuir custo total entre posições."""
+    from mt5_extracao.robots import parity
+    raw = Path(job.record["metrics"]["trades_csv"])
+    if raw.name != job.trades_file or not raw.is_file() or raw.is_symlink():
+        raise ValueError("Falta o arquivo de operações do observador desta sessão.")
+    entries, seen, output = {}, set(), []
+    for row in parity.read_trade_export(raw):
+        key = row["entry_time"].replace(".", "-"), row["direction"]
+        if key in entries or row["position_id"] in seen:
+            raise ValueError("O observador contém posições repetidas ou ambíguas.")
+        seen.add(row["position_id"])
+        entries[key] = row
+    for trade in ledger_rows:
+        row = entries.pop((trade["entry_time"], "buy" if trade["direction"] > 0 else "sell"), None)
+        if (not row or row["time"].replace(".", "-") != trade["exit_time"] or
+                row["currency"] != job.record["metrics"]["currency"] or
+                float(row["volume"]) != trade["volume"] or float(row["result"]) != trade["pnl"]):
+            raise ValueError("A exportação de custos não corresponde ao livro.")
+        costs = {k:float(row[k]) for k in ("fee", "swap", "commission")}
+        if not all(math.isfinite(v) for v in costs.values()):
+            raise ValueError("Custo nativo não finito.")
+        output.append(dict(costs, **{k:row[k] for k in ("entry_order", "entry_deal", "exit_deal", "position_id")}))
+    if entries:
+        raise ValueError("Sobram custos sem posição.")
+    return output
+
+
+def load_evidence(db,*,execution_hash=None,package_hash=None,limit=None):
     if not inspect(db.engine).has_table("_preset_native_runs"):
         return []
     with db.engine.connect() as conn:
         query="SELECT evidence_json FROM _preset_native_runs";params={}
         if execution_hash is not None:query+=" WHERE execution_hash=:hash";params["hash"]=execution_hash
-        return [json.loads(row[0]) for row in conn.execute(text(query+" ORDER BY created_at DESC,run_id DESC"),params)]
+        if package_hash is not None:
+            if execution_hash is None or not re.fullmatch("[a-f0-9]{64}", package_hash):
+                raise ValueError("Consulte o pacote e a execução exatos.")
+            field = ("CAST(evidence_json AS json)->>'package_hash'" if conn.dialect.name == "postgresql"
+                     else "json_extract(evidence_json,'$.package_hash')")
+            query += f" AND {field}=:package"
+            params["package"] = package_hash
+        query += " ORDER BY created_at DESC,run_id DESC"
+        if limit is not None:
+            if type(limit) is not int or not 1 <= limit <= 100:
+                raise ValueError("Tamanho de consulta de evidência inválido.")
+            query += " LIMIT :limit"
+            params["limit"] = limit
+        return [json.loads(row[0]) for row in conn.execute(text(query),params)]
 
 
 def _save_evidence(db,evidence):
@@ -208,7 +347,8 @@ def _save_evidence(db,evidence):
 
 
 class PresetExecution:
-    def __init__(self,db,config,robot,manifest_path,*,mode="backtest",root=None,control=None,actor="preset-app"):
+    def __init__(self,db,config,robot,manifest_path,*,mode="backtest",root=None,control=None,actor="preset-app", owned_budget=None,
+                 tester_terms=None, recheck=None, reference_bars=None):
         if mode not in ("backtest","replay"):
             raise ValueError("Preset inicial permite somente backtest/replay no Tester DEMO; ao vivo indisponível.")
         self.db,self.robot,self.manifest_path,self.mode=db,robot,Path(manifest_path),mode
@@ -233,9 +373,20 @@ class PresetExecution:
         self.session=sessions.Session(db,child,selected_robot,scope["symbol"],scope["timeframe"],preset=identity["id"],mode=mode,
              start=datetime.fromisoformat(context["start"]),end=datetime.fromisoformat(context["end"]),root=root,native_options=options,
              input_receipt_fields=native["receipt_fields"],expected_native_inputs=native["expected_native_inputs"],**binding_options)
+        if tester_terms is not None and (set(tester_terms) != {"currency", "leverage"}
+                or not all(tester_terms.values())):
+            raise ValueError("Moeda e alavancagem obrigatórias na conferência de paridade.")
+        self.recheck = recheck
+        self.reference_bars = reference_bars
+        self.session.tester_terms = dict(tester_terms) if tester_terms else None
+        if tester_terms or native.get("observation") == "HDK_STRATEGY_OBSERVE_ENTRIES":
+            self.session.rates_window = (datetime.fromisoformat(context["start"]), datetime.fromisoformat(context["end"]))
         self.tester_capture=None
         self.session.native_options["run"]=self._run_command
         self.status="created";self.error="";self.evidence=None;self.started=False
+        if owned_budget is not None and (control is not None or owned_budget.db is not db):
+            raise ValueError("A sessão exige um único orçamento da mesma base.")
+        self._prepared_budget=owned_budget
         self._owned_budget=None;self._owned_control=None
 
     def _admit_budget(self):
@@ -243,7 +394,7 @@ class PresetExecution:
         # criado na thread de execução e nunca durante a edição do preset.
         if self.session.native_options.get("control") is not None:return
         context=self.package.manifest["test_context"];scope=self.package.manifest["composition"]["context"]
-        self._owned_budget=budget.Budget(self.db,self.session.config)
+        self._owned_budget=self._prepared_budget or budget.Budget(self.db,self.session.config)
         jobs=self._owned_budget.prepare([(self.session.robot,scope["symbol"],scope["timeframe"])],
             start=datetime.fromisoformat(context["start"]),end=datetime.fromisoformat(context["end"]),
             preset=self.session.preset,execution=dict(mode="preset_package",session_mode=self.mode,
@@ -292,10 +443,29 @@ class PresetExecution:
                     or ini.getboolean("Tester","Visual")!=(self.mode=="replay")
                     or ini.get("Tester","UseRemote")!="0" or ini.get("Tester","UseCloud")!="0"):
                 raise ValueError("INI/arquivo realmente enviado ao Tester diverge do pacote; preserve os arquivos e revise o mapeamento.")
+            terms=self.session.tester_terms
+            if terms and (ini.get("Tester","Currency",fallback="")!=terms["currency"]
+                          or ini.get("Tester","Leverage",fallback="")!="1:"+str(terms["leverage"])
+                          or ini.get("Tester","UseLocal")!="1" or ini.get("Tester","Optimization")!="0"
+                          or ini.get("Tester","ForwardMode")!="0" or ini.get("Tester","ShutdownTerminal")!="1"):
+                raise ValueError("As condições da conta, isolamento ou janela do Tester divergiram da solicitação.")
             _publish(self.session.directory/"preset_tester.ini",source.read_bytes())
             self.tester_capture={"parameters_file":filename,"parameters_sha256":hashlib.sha256(parameter_path.read_bytes()).hexdigest(),
                                  "ini_sha256":hashlib.sha256(source.read_bytes()).hexdigest(),"matches_exported_set":True}
-        return self.session._run_command(command,cwd,prefix,timeout,compiling="/compile:" in command.lower())
+            if terms:
+                if self.recheck:
+                    self.recheck()
+                artifacts = _tester_artifacts(self.session,self.package)
+                selected = sessions.mt5_tools.expert_name(self.session.expert_wrapper,self.session.directory)
+                if ini.get("Tester","Expert") != selected:
+                    raise ValueError("O Expert na configuração difere do binário desta sessão.")
+                self.tester_capture.update(terms=dict(terms),artifacts=artifacts)
+        compiling = "/compile:" in command.lower()
+        # O observador de histórico recompila o grafo completo. A sessão continua
+        # consultando cancelamento e orçamento enquanto aguarda o MetaEditor.
+        if compiling and self.session.tester_terms and timeout == sessions.mt5_tools.COMPILE_TIMEOUT:
+            timeout = 900
+        return self.session._run_command(command,cwd,prefix,timeout,compiling=compiling)
 
     def cancel(self):
         self.session.cancel()
@@ -309,6 +479,7 @@ class PresetExecution:
                 raise ValueError("Pacote mudou desde a seleção; reabra-o antes de iniciar a sessão.")
             self.session._check_cancel()
             self._admit_budget()
+            app_source=app_source_identity()
             called_session=True
             self.session.run()
             if self.session.state!="completed":
@@ -318,6 +489,9 @@ class PresetExecution:
             if isinstance(control,budget.JobBudget) and self.session.record.get("run_id")!=control.run_id:
                 raise ValueError("Run nativo difere da tentativa admitida no orçamento; preserve ambos sem aprovar o resultado.")
             proof=self._proof()
+            final_source=app_source_identity()
+            proof["app_source"]=dict(final_source,changed_during_run=any(
+                final_source["files"].get(path)!=sha for path,sha in app_source["files"].items()))
             if isinstance(control,budget.JobBudget):
                 from dataclasses import asdict
                 proof["resource_budget"]=dict(batch_id=control.parent.batch_id,job_key=control.key,
@@ -363,9 +537,14 @@ class PresetExecution:
         vwap=native["profile_id"]=="hadouken.vwap_bands"
         madrid=native["profile_id"]=="hadouken.madrid"
         ha_hilo=native["profile_id"]=="hadouken.ha_hilo"
-        signals=native_signals(job.directory,marker="HDK_STRATEGY_SIGNAL" if stoch or vwap or madrid or ha_hilo else "S09_SIGNAL")
+        shared=native.get("observation")=="HDK_STRATEGY_OBSERVE_ENTRIES"
+        signals=native_signals(job.directory,marker="HDK_STRATEGY_SIGNAL" if stoch or vwap or madrid or ha_hilo or shared else "S09_SIGNAL")
         sizing=native_sizing(job.directory,signals,native["expected_native_inputs"]) if native["profile_version"]>=2 else None
-        rows=_ledger_rows(self.db,job.record,signals,target_required=not ha_hilo and (not stoch or package["composition"]["strategy"]["params"]["target_points"]>0))
+        without_target = (ha_hilo or (shared and native["profile_id"]!="hadouken.orb") or
+                          (stoch and not package["composition"]["strategy"]["params"]["target_points"]))
+        rows=_ledger_rows(self.db,job.record,signals,target_required=not without_target)
+        if shared and without_target and any(row["target_price"] for row in rows):
+            raise ValueError("O livro do Tester registrou alvo ausente na regra do Expert.")
         if stoch and package["composition"]["strategy"]["params"]["target_points"]==0 and any(row["target_price"]!=0 for row in rows):
             raise ValueError("S10: alvo desabilitado no preset, mas o livro informa TP; preserve a divergência.")
         if ha_hilo and any(row["target_price"]!=0 for row in rows):
@@ -377,21 +556,24 @@ class PresetExecution:
         if native["profile_version"]>=3:
             partials,deals=partial_events.read_events(job.directory,package["composition"]["partial_exit_plan"],signals,sizing,rows)
         strategy_reference=None
+        if shared:
+            from .strategy_context import observations
+            strategy_reference=observations(job.directory,signals,check=job._check_cancel)
         if native["profile_id"]=="hadouken.pullback":
             from .pullback_events import validate
             strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals,rows)
         if stoch:
             from .stoch_events import validate
-            strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals)
+            strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals,check=job._check_cancel)
         if vwap:
             from .vwap_events import validate
-            strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals)
+            strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals,check=job._check_cancel)
         if madrid:
             from .madrid_events import validate
-            strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals)
+            strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals,check=job._check_cancel)
         if ha_hilo:
             from .ha_hilo_events import validate
-            strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals)
+            strategy_reference=validate(job.directory,package["composition"]["strategy"]["params"],signals,check=job._check_cancel)
         temporal=None;channel=[] if native["profile_version"]>=6 else None;atr=[] if native["profile_version"]>=7 else None
         if native["profile_version"]>=4:
             from .temporal_events import read_events
@@ -412,11 +594,18 @@ class PresetExecution:
         if active and m.get("entries")!=trades:
             raise ValueError("Entradas e posições encerradas não conciliam; conferir última posição e respostas antes de aceitar.")
         status=("reconciled_"+self.mode) if active else "contract_only"
-        prior=next((p for p in load_evidence(self.db,execution_hash=self.package.execution_hash)
-                    if p["mode"]=="backtest" and p["status"]=="reconciled_backtest"),None) if self.mode=="replay" else None
+        prior = None
+        if self.mode == "replay":
+            selected = dict(execution_hash=self.package.execution_hash)
+            if self.session.tester_terms:
+                selected.update(package_hash=self.package.package_hash, limit=1)
+            prior = next((p for p in load_evidence(self.db, **selected)
+                          if p["mode"]=="backtest" and p["status"]=="reconciled_backtest"), None)
         difference=first_difference(prior,rows,signals,sizing,partials,deals,temporal,channel,atr,session,cooldown,protection) if prior is not None else None
-        if (stoch or vwap or madrid or ha_hilo) and prior is not None and difference is None and prior.get("strategy_reference")!=strategy_reference:
+        if (stoch or vwap or madrid or ha_hilo or shared) and prior is not None and difference is None and prior.get("strategy_reference")!=strategy_reference:
             difference=dict(section="strategy_reference",field="observed_context",expected=prior.get("strategy_reference"),observed=strategy_reference)
+        if prior is not None and difference is None:
+            difference=cash_difference(prior,m)
         match=None if prior is None else difference is None
         if match is False:status="native_divergence"
         report=getattr(job,"report",job.directory/"relatorio.json")
@@ -433,6 +622,22 @@ class PresetExecution:
             functional_native_activity=active,functional_cycle=(active and self.mode=="replay" and match is True),
             allows_live=False,statistical_approval=False,cache_eligible=False,history_revision="unavailable",
             created_at=datetime.now(timezone.utc).isoformat())
+        history = getattr(job, "tester_history", None)
+        if self.session.tester_terms and (not self.tester_capture or
+                self.tester_capture.get("artifacts") != _tester_artifacts(self.session,self.package)):
+            raise ValueError("Binário, wrapper ou fontes divergentes ao encerrar o Tester.")
+        if self.session.tester_terms and not history:
+            raise ValueError("Sessão encerrada sem extrato de barras e negócios do Tester. Preserve os artefatos.")
+        if history:
+            proof["history_revision"] = history["revision"]
+            proof["tester_terms"] = history["terms"]
+            proof["tester_fills"] = history["fills"]
+            proof["position_costs"] = _costs(job, rows)
+            if self.reference_bars is not None:
+                from mt5_extracao.robots import tester_history
+                proof["first_bar_difference"] = tester_history.first_difference(
+                    self.reference_bars, job.directory/"tester_rates.csv", history["revision"]["digits"],
+                    check=job._check_cancel)
         if sizing is not None:proof["sizing"]=sizing
         if protection is not None:
             from .protection_events import acceptance
