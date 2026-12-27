@@ -54,6 +54,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P3 · Suíte completa em processos sucessivos** Verificação da coleta e execução sequencial da suíte em processos separados. Ver [Suíte completa](INTEGRIDADE_BACKTESTS_PLUS.md#p3--suíte-completa-em-processos-sucessivos).
 
+**P3 · Leitura da qualidade histórica** O leitor reconstitui as avaliações v1 e v2 sem alterar as capturas v1. Ver [Leitura da qualidade histórica](INTEGRIDADE_BACKTESTS_PLUS.md#p3--leitura-da-qualidade-histórica).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

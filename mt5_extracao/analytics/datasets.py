@@ -950,9 +950,12 @@ def _validated(bundle):
                 if role in frames and ("symbol" not in frames[role] or any(frames[role].symbol != manifest["symbol"])):
                     raise ValueError("família de outro ativo")
             tf = timeframes.parse(manifest["timeframe"])
-            quality = data_eligibility.assess(bars, bar_minutes=tf.minutes or 1440, ticks=frames.get("ticks"),
-                         book=frames.get("book"), evidence=_evidence_items(frames["acquisition_evidence"]), derived=frames["derived_bars"], symbol=manifest["symbol"], timeframe=tf.name)
-            if quality != manifest["derivation"].get("data_quality"):
+            recorded = manifest["derivation"]["data_quality"]
+            quality = data_eligibility.assess(
+                bars, bar_minutes=tf.minutes or 1440, ticks=frames.get("ticks"), book=frames.get("book"),
+                evidence=_evidence_items(frames["acquisition_evidence"]), derived=frames["derived_bars"],
+                symbol=manifest["symbol"], timeframe=tf.name, version=recorded["version"])
+            if _json(quality) != _json(recorded):
                 raise ValueError("qualidade divergente dos dados capturados")
         if version == FEATURE_VERSION:
             _validate_features(manifest, frames)
