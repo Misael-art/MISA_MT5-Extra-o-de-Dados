@@ -96,6 +96,8 @@ controle no navegador ([especificação](docs/propostas/MT5_PLUS_ESPECIFICACAO.m
 e não abre o terminal sozinho. Não é somente leitura: “Sincronizar histórico da conta” grava os deals na base local
 (tabela aditiva `_mt5p_account_deals`).
 
+[Confira o que já foi validado, o grau de confiança e as pendências do backtest e do Ultra](docs/ESTADO_MT5_PLUS_BACKTESTS.md).
+
 ```
 run.bat        # Windows
 ./run.sh       # Linux

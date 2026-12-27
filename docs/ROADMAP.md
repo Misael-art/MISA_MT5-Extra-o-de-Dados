@@ -5,6 +5,10 @@ O [arquivo do Tkinter e o parecer por fase](repasse/MT5_PLUS_PARECER_20261215.md
 o congelamento do cliente legado. As referências anteriores a melhorias de tela no Tk são históricas.
 A retirada permanece condicionada a D9.
 
+## MT5 Plus · Pesquisa, backtests e carteira · dezembro de 2026
+
+[Estado das fases e grau de confiança](ESTADO_MT5_PLUS_BACKTESTS.md) · [Critérios de aceite do fluxo de pesquisa](INTEGRIDADE_BACKTESTS_PLUS.md). As revisões #605 a #635 ampliam a prévia do Plus. Leia os registros mais antigos no contexto de suas versões. O confronto no terminal, a confirmação em dados inéditos e a avaliação conjunta da carteira continuam pendentes.
+
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · experiência e interpretação dos resultados · 20/12/2026
 

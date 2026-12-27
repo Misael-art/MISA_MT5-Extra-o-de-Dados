@@ -3,7 +3,7 @@
 <a id="plus-integridade"></a>
 ## MT5 Plus · integridade do backtest e da evidência
 
-[Guia de uso e reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · linha de trabalho a partir de UX-13 (`f6d23cadaecc`). A prévia permanece sem negociação.
+[Estado e grau de confiança](ESTADO_MT5_PLUS_BACKTESTS.md) · [Guia de uso e reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · linha de trabalho a partir de UX-13 (`f6d23cadaecc`). A prévia permanece sem negociação.
 
 | Ordem | Entrega | Aceite |
 |---|---|---|
@@ -38,6 +38,7 @@
 | P3 | Leitura da qualidade histórica | Leitura conjunta v1 e v2 sob validação das métricas de origem. |
 | P3 | Campos do livro de operações | Leitura histórica de 22 e 23 colunas, com detecção de uma alteração posterior. |
 | P3 | Paginação e integridade na consulta do livro | Consulta delimitada por banco e bloqueio de troca de versão durante a paginação. |
+| P3 | Estado e documentação de validação | [Critérios e evidências](ESTADO_MT5_PLUS_BACKTESTS.md). Homologação do terminal e da carteira ainda em aberto. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026
