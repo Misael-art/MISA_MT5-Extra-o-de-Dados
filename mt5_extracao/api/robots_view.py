@@ -27,7 +27,7 @@ def _jsonable(value):
 
 def _catalog(config, db):
     from mt5_extracao.robots import catalog
-    return catalog.load_catalog(config, db)          # lido na hora: estágio e resultados mudam com cada teste
+    return catalog.overview(config, db)          # lido na hora: estágio e resultados mudam com cada teste
 
 
 def _robot(config, db, key: str):
@@ -47,11 +47,17 @@ def _run_view(run):
     m = run["metrics"]
     notes = list(recorded_summary(run))
     scope = m.get("backtest_scope")
-    if scope:
+    batch_id = None
+    if isinstance(scope, dict) and scope.get("forward_protocol"):
+        notes.append(f"Estudo cronológico · protocolo {scope['forward_protocol']}")
+    elif isinstance(scope, dict) and isinstance(scope.get("preset_identity"), dict):
         identity = scope["preset_identity"]
-        notes.append(f"Preset {identity.get('label') or identity['id']} · revisão {identity['revision'] or 'por conteúdo'} · "
-                     f"hash {identity['content_hash']}")
-        notes.append(f"Plano {scope['batch_id']} · janela solicitada {scope['start']} a {scope['end']}")
+        if identity.get("id") and identity.get("content_hash"):
+            notes.append(f"Preset {identity.get('label') or identity['id']} · revisão "
+                         f"{identity.get('revision') or 'por conteúdo'} · hash {identity['content_hash']}")
+            if scope.get("batch_id") and "start" in scope and "end" in scope:
+                batch_id = scope["batch_id"]
+                notes.append(f"Plano {batch_id} · janela solicitada {scope['start']} a {scope['end']}")
     if m.get("skipped_min_lot"):
         notes.append(f"{m['skipped_min_lot']} sinal(is) ignorado(s): lote para o risco abaixo do mínimo.")
     if not m.get("spec_known", True):
@@ -60,10 +66,11 @@ def _run_view(run):
     if m.get("trades", 0) < 30:
         notes.append("Poucas operações: o resultado diz pouco. Use um período maior e a validação.")
     return {**{k: v for k, v in run.items() if k != "trades"}, "notes": notes,
-            "batch_id": scope.get("batch_id") if isinstance(scope, dict) else None}
+            "batch_id": batch_id}
 
 
 def detail(config, db, key: str, preset: str = "") -> dict:
+    from mt5_extracao.robots import store
     robot = _robot(config, db, key)
     if preset and preset not in robot.presets:
         raise StudyError("preset_ausente", f"Preset '{preset}' não existe neste robô.", 404)
@@ -74,6 +81,8 @@ def detail(config, db, key: str, preset: str = "") -> dict:
         shown = robot.display_value(item, values.get(item.name))
         inputs.append({"group": item.group or "", "name": item.name, "value": shown, "comment": item.comment,
                        "changed": shown.split(" (")[0] != robot.display_value(item).split(" (")[0]})
+    selected = [r["run_id"] for r in robot.runs[:20]]
+    runs = store.load_run_summaries(db, robot=robot.key, run_ids=selected, with_chart=True) if selected else []
     return _jsonable({
         "key": robot.key, "name": robot.name, "kind": robot.kind, "kind_label": robot.kind_label,
         "version": robot.version, "regime": robot.regime, "timeframes": list(robot.timeframes),
@@ -82,7 +91,7 @@ def detail(config, db, key: str, preset: str = "") -> dict:
         "presets": list(robot.presets), "preset": preset or None,
         "risk": {"level": rating.level, "summary": rating.summary},
         "inputs": inputs, "results": robot.results, "checks": robot.checks[:10],
-        "runs": [_run_view(r) for r in robot.runs[:20]],
+        "runs": [_run_view(r) for r in runs], "run_count": len(robot.runs),
         "can_backtest_here": robot.kind == "python",
         "backtest_source_timeframe": robot.backtest_source_timeframe,
         "periods": [label for label, _ in PERIODS]})

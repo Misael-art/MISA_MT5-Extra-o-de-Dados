@@ -44,6 +44,8 @@
 
 **P3 · Fonte e histórico da matriz** Na Matriz de resultados, confira a série que alimenta cada robô. Clique em um ensaio para ver a ficha e consultar as variantes gravadas.
 
+**P3 · Leitura do catálogo e fichas de robô** No detalhe de Robôs, confira as últimas 20 execuções e a identificação de estudo ou plano. Para ensaios anteriores, use a matriz.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

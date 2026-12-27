@@ -125,10 +125,13 @@ def import_existing_runs(db, include_hidden: bool = False) -> dict:
     from mt5_extracao.robots import store
     known = {r["run_id"] for r in ledger.runs(db)}
     done = {"runs": 0, "trades": 0, "skipped": 0}
-    for run in store.load_runs(db):
+    pending = []
+    for run in store.run_headers(db):
         if run["run_id"] in known or (_hidden(run) and not include_hidden):
             done["skipped"] += 1
-            continue
+        else:
+            pending.append(run["run_id"])
+    for run in store.import_records(db, pending):
         trades = [{"exit_time": t[0], "pnl": float(t[1]), "volume": float(t[2]) if len(t) > 2 else None}
                   for t in run.get("trades") or []]
         done["trades"] += ledger.save_trades(db, run["run_id"], trades, robot_key=run["robot_key"],

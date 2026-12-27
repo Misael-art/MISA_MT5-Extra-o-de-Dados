@@ -108,7 +108,7 @@ def build_context(db, obsolete_days: int, selected: Iterable[str] = (), now: Opt
     except Exception as e:
         log.warning(f"Favoritos e benchmarks não lidos: {e}")
     try:
-        for run in store.load_runs(db):        # todas as execuções: robôs, parâmetros e datas
+        for run in store.load_run_summaries(db):        # todas as execuções: robôs, parâmetros e datas
             symbol = run["symbol"]
             ctx.tested[symbol] = ctx.tested.get(symbol, 0) + 1
             net = float((run.get("metrics") or {}).get("net_profit", 0) or 0)

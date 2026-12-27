@@ -42,7 +42,7 @@ def portfolio(config, db, gateway) -> dict:
         limit = config.getfloat("ROBOTS", "max_account_risk_pct", fallback=0.0)
         groups = config.get("ROBOTS", "account_exposure_groups", fallback="")
         try:
-            data = core.snapshot(_Bridge(gateway), catalog.load_catalog(config, db), limit, groups)
+            data = core.snapshot(_Bridge(gateway), catalog.overview(config, db), limit, groups)
         except (RuntimeError, ValueError) as error:
             return {"available": False, "source": "bridge", "portfolio": None, "message": str(error)}
         # A API não recalcula o risco. Usa a mesma fração e o mesmo limite da leitura oficial.

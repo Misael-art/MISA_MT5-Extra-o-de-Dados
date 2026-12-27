@@ -335,11 +335,7 @@ def generate_robot(db, *, robot_key, as_of, run_id=None, fixture_label=None):
     data.pop("integrity", None)
     if chosen is not None and context_error is not None:
         data["errors"] = [context_error]
-    raw_checks = store.load_checks(db, robot_key, runs=[])
-    referenced = {c.get("run_id") for c in raw_checks if c.get("run_id")}
-    # Projeção de PF das baterias exige as métricas das execuções que elas citam; só essas são carregadas.
-    cited = [r for run in referenced for r in store.load_runs(db, robot_key, run_id=run)]
-    checks = [c for c in store.load_checks(db, robot_key, runs=cited) if _within_cut(c.get("created_at"), cut)]
+    checks = [c for c in store.load_checks(db, robot_key) if _within_cut(c.get("created_at"), cut)]
     identity = {"mode": "robot", "robot_key": robot_key, "robot_name": record.get("name"), "kind": record.get("kind"),
                 "stage": record.get("stage"), "fingerprint": (checks[0].get("fingerprint") or None) if checks else None,
                 "run_id": chosen["run_id"] if chosen else None, "run_selection": rule if chosen else "no_run_at_cut",

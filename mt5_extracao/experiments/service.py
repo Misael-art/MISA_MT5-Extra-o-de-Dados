@@ -204,7 +204,8 @@ def _evaluate(db, request_id, *, config=None, budget=None):
         # Depois de admitido, o pedido retoma a própria reserva; cache alheio
         # não pode trocar o run_id do journal nem do checkpoint existente.
         if payload["use_cache"] and identity.get("cache_eligible") and job_key not in parent._jobs:
-            found = next((r for r in runs.load_runs(db, robot.key) if r["metrics"].get("execution_identity") == identity), None)
+            records = runs.load_run_summaries(db, robot=robot.key, reuse_digest=identity["digest"])
+            found = next((r for r in records if r["metrics"].get("execution_identity") == identity), None)
             if found is not None:
                 parent.check()
                 with store.transaction(db) as conn:

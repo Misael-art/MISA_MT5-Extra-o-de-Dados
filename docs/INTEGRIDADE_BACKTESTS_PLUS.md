@@ -581,3 +581,10 @@ A célula preenchida representa a gravação mais recente do robô, ativo e temp
 - Na aba Backtests, **Livros de backtests locais e validações** conserva a visão geral. O HTML baixado da matriz é uma fotografia com a identificação da célula. A consulta dos livros requer acesso ao serviço local.
 
 Para conferir o fluxo use `tests/test_plus_matrix_history.py`, `tests/test_plus_matrix_history_pg.py` e `tests/test_plus_matrix_history_browser.py`. A prova inclui inserção entre páginas, dois métodos do mesmo robô, fonte ausente e ativos com tempos diferentes.
+## P3 · Leitura do catálogo e fichas de robô
+
+A lista em **Robôs** conta todas as execuções visíveis de cada robô. A ficha informa quantas estão na tela e mostra as 20 mais recentes com gráfico reduzido. Para ver as anteriores, use o histórico do robô, ativo e período em **Laboratório › Validar e comparar › Matriz de resultados**. Um estudo cronológico identifica o protocolo. A comparação de um lote de presets aparece apenas com identificação da revisão e da janela do plano. O serviço de comparação ainda valida o plano e o recibo completo.
+
+Os catálogos de seleção, a consulta da carteira, o Dossiê e a busca de presets usam cabeçalhos. No carregamento de baterias, o sistema busca os resumos citados em grupos de até 100 e confere o fator de lucro a partir do livro, inclusive em baterias antigas. A seleção de uma bateria abre os dados completos de um ensaio. A recuperação de operações antigas no Laboratório consulta grupos de até 32 execuções ausentes no livro. Na retomada de experimentos, a consulta de uma execução reutilizável usa o índice e o recibo de integridade. O gráfico de apresentação fica fora desse recibo.
+
+Os testes `test_plus_catalog_summary{,_pg,_browser}.py` em `tests` registram as consultas SQL, confrontam ordem, gráfico e bateria com a leitura integral e conferem no navegador a distinção entre protocolo e revisão. A leitura integral continua disponível para o ensaio selecionado. As interfaces legadas de catálogo completo da CLI e do SDK preservam seus contratos.

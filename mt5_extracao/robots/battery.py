@@ -566,14 +566,19 @@ def run_battery(db, config, robot, robots=(), preset: Optional[str] = None, deep
     (só MQL5), repete o Strategy Tester para medir "fora da amostra" e robustez; o MT5 precisa estar fechado.
     """
     from . import backtest
-    runs = [r for r in store.load_runs(db, robot.key) if r["source"] not in catalog.HIDDEN_RUN_SOURCES]
+    runs = [r for r in store.run_headers(db, robot.key) if r["source"] not in catalog.HIDDEN_RUN_SOURCES]
     if symbol:                                 # com vários ativos testados, a pessoa escolhe qual é avaliado
         chosen = [r for r in runs if r["symbol"].lower() == symbol.lower()]
         if not chosen and runs:
             raise ValueError(f"Não há backtest de {robot.name} em {symbol}. Testados: " +
                              ", ".join(sorted({r['symbol'] for r in runs})) + ".")
         runs = chosen
-    run = runs[0] if runs else None
+    run = None
+    if runs:
+        found = store.load_runs(db, robot.key, run_id=runs[0]["run_id"])
+        if not found:
+            raise ValueError("A execução selecionada saiu da base. Atualize o histórico e repita a bateria.")
+        run = found[0]
     report = Report(robot.key, preset or "", run_id=run["run_id"] if run else "", check_id=uuid.uuid4().hex,
                     symbol=run["symbol"] if run else "", timeframe=run["timeframe"] if run else "",
                     created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f"))

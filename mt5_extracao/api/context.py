@@ -328,7 +328,7 @@ class ApiContext:
     def robots(self) -> dict:
         def load():
             from mt5_extracao.robots import catalog
-            robots = catalog.load_catalog(self.config, self.db)
+            robots = catalog.overview(self.config, self.db)
             return [{"key": r.key, "name": r.name, "kind": r.kind_label, "stage": r.stage_label,
                      "version": r.version, "timeframes": list(r.timeframes), "markets": r.markets,
                      "regime": r.regime, "risk": getattr(r.risk, "level", str(r.risk)),

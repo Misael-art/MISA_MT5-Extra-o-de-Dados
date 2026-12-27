@@ -361,6 +361,15 @@ def load_catalog(config=None, db=None, *, summary_runs=None) -> List[Robot]:
     return list(robots.values())
 
 
+def overview(config=None, db=None) -> List[Robot]:
+    """Catálogo para seleção e contagens, com cabeçalhos no campo runs.
+
+    Quem exibe números por execução usa load_run_summaries e quem necessita
+    do dossiê financeiro integral consulta load_runs por identificador.
+    """
+    return load_catalog(config, db, summary_runs=store.run_headers(db))
+
+
 def attach_validations(robots: List[Robot], validations) -> None:
     """
     Liga às estratégias Python os vereditos já gravados por 'mt5x validate' (Filtro C), o melhor primeiro:

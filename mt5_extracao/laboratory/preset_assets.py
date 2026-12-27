@@ -112,7 +112,7 @@ def compare(db, robot_key):
     if not key:
         return dict(empty, status="empty", reason="Escolha um robô na lente por robô.",
                     notice="A comparação de preset não dispara backtest.", title="")
-    runs = store.load_runs(db, key) if db is not None else []
+    runs = store.load_run_summaries(db, robot=key, with_chart=True)
     if not runs:
         return dict(empty, status="empty",
                     reason="Nenhuma execução gravada deste robô. A tela não dispara backtest.",
@@ -122,7 +122,7 @@ def compare(db, robot_key):
     latest = {}
     for run in runs:
         slot = (run.get("symbol"), run.get("timeframe"))
-        latest.setdefault(slot, run)  # load_runs já vem do mais recente para o mais antigo
+        latest.setdefault(slot, run)  # do mais recente para o mais antigo
         body_hash, why = _body(run)
         curve, curve_reason = _curve(run)
         row = _run_row(run, body_hash, curve, curve_reason)
