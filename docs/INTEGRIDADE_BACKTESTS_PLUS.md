@@ -433,11 +433,19 @@ Uma interrupção mudava a busca de resultados para os itens que ainda não tinh
 
 O Plus preserva o que já foi concluído pelo próprio lote. Mantém o identificador reservado a cada tentativa. Para itens ainda sem reserva, a retomada explícita usa a escolha gravada na revisão. A busca verifica a identidade de execução e a série congelada, mesmo após atualização da base.
 
-Com **Pular o que já foi testado** desligado, uma combinação nova segue para cálculo. Com a opção ligada, só cabe reaproveitar o resultado de uma execução compatível. Falhas e interrupções com reserva continuam vinculadas ao identificador que o lote já criou. A confirmação de uma pesquisa com reserva de dados segue o protocolo próprio.
+A opção **Reusar execuções idênticas** corresponde à antiga **Pular o que já foi testado**. Quando está desmarcada, uma combinação nova segue para cálculo. Quando está marcada, o Plus só reaproveita o resultado compatível com a série, o código, o ambiente e as regras da revisão. Ao retomar, os itens já concluídos pelo lote conservam os identificadores em ambos os casos. Uma tentativa com reserva mantém o identificador que recebeu. A confirmação de um protocolo de pesquisa continua sujeita às regras de acesso ao período reservado.
 
 Execute `python -m pytest -q tests/test_plus_batch_pending_reuse.py tests/test_plus_batch_retry.py tests/test_execution_cache_identity.py`. Os casos cobrem mudança das barras antes e depois da revisão, execução com e sem reuso, reabertura em outra sessão e resultado concorrente gravado depois da falha.
 
 Dos seis cenários iniciais, três reproduziram o problema antes da mudança. Após o reparo, passaram os 59 testes dirigidos de fila, reserva e identidade em Linux. O diagnóstico de desenvolvimento registrou 16 verificações positivas, dois avisos e nenhuma falha. A primeira passagem ampliada foi interrompida por pressão de memória após 207 aprovações. Ela ficou fora da contagem. A descrição da revisão acompanha as verificações complementares.
+
+#### Conferência de um lote interrompido
+
+1. Em uma base de teste, salve a referência antes de pedir as variantes. Guarde os identificadores da referência e os da nova revisão. Anote a origem, os contratos, as janelas, os parâmetros e as versões numéricas.
+2. Interrompa pelo monitor depois de pelo menos uma gravação. Guarde os identificadores concluídos e a quantidade de pendentes. Reabra a aplicação e confirme a retomada do plano original sem editar a seleção.
+3. Para cada tentativa, confira se a soma de cálculos novos, resultados reutilizados, falhas e pendências coincide com o total admitido. As exclusões ficam na revisão. O total reutilizado da última tentativa inclui os livros preservados das anteriores. Conte cada identificador apenas uma vez ao consolidar o lote.
+4. Compare a ordem e os identificadores no monitor, no histórico paginado e na matriz. Na mesma base, uma nova consulta deve abrir o mesmo livro. Para testar o recálculo, prepare outra base só com as mesmas entradas. Confira sinais, vetos, operações, custos e curvas por barra. Nessa segunda base, espere identificadores próprios.
+5. Registre o tempo do executor e o p95 das consultas de progresso por tentativa. A coincidência entre recálculos no mesmo motor não comprova a execução no Tester nem a generalização do preset.
 
 ## P3 · Catálogo de condições por ativo e tempo
 

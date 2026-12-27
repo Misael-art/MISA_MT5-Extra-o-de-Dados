@@ -2,7 +2,7 @@
 
 **Situação para uso** · A prévia permite investigar dados, reproduzir simulações locais e revisar regras. Nenhum resultado desta entrega habilita negociação. O caminho completo até uma carteira operando no terminal ainda exige homologação.
 
-Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a verificação de retomada posterior à [revisão #640](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/640). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
+Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a [revisão #641](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/641). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
 
 [Roteiro de reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · [Plano e aceite por etapa](PLANO_DE_TRABALHO.md#plus-integridade) · [Validação de instalação e Windows](validacao_instaladores.md)
 
@@ -52,6 +52,8 @@ A **matriz de migração** registra 551 ações distintas da interface anterior,
 
 O verificador conferiu as 551 ações da união das duas interfaces. Nenhum teste citado por nome ficou sem referência. Em 37 das 195 ações com evidência, o verificador não extraiu um nome de teste. É necessário reler os registros dessas jornadas antes de atribuir cobertura automatizada.
 
+Das 37 ações com evidência sem nome de teste extraído, 27 pertencem ao Laboratório, quatro a Configurações, quatro a Dados e duas a Robôs. Entre as 13 ações de Backtests ainda pendentes estão a seleção de todos os ativos e tempos deriváveis, os planos e o histórico de campanhas da linha operacional, a consulta da carteira, o cancelamento, o fechamento e a rolagem. Selecionar todos os robôs locais e comparar todos os métodos compatíveis resolve outras duas escolhas do lote. Confirme o escopo de ativos e tempos na revisão.
+
 A revisão de um item dessa matriz precisa identificar o serviço, a rota, o caminho percorrido na tela e a evidência da jornada. A abertura de um livro de cálculos locais, por exemplo, não demonstra a importação de um plano de campanha da outra linha.
 
 [Fases e critérios](propostas/MT5_PLUS_ESPECIFICACAO.md) · [Inventário das ações](../tests/fixtures/mt5_plus_parity.json) · [Parecer de 15 de dezembro](repasse/MT5_PLUS_PARECER_20261215.md) · [Experiência no Plus](PLANO_DE_TRABALHO.md#mt5-plus-ux)
@@ -68,7 +70,7 @@ A revisão de um item dessa matriz precisa identificar o serviço, a rota, o cam
 | P3 | [#632](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/632) a [#635](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/635) | Suíte em processos sucessivos, leitura das avaliações de qualidade v1 e v2, composição histórica dos livros e paginação. |
 | Registro | [#636](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/636) | Situação, critérios de confiança e limites da integração. |
 | P0 | [#639](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/639) | Tratar a igualdade de preços no tick de liquidação e no reprocessamento. |
-| P0 | [#640](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/640) e revisão seguinte | Exigir o ambiente numérico no plano e manter a escolha de reuso ao retomar. |
+| P0 | [#640](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/640) e [#641](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/641) | Exigir o ambiente numérico no plano e manter a escolha de reuso ao retomar. |
 
 **Linha operacional separada** · O registro [#637](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/637) preserva 51 arquivos. A revisão [#638](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/638) trata a leitura de booleanos do NumPy na admissão por família. As duas derivam de [#435](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/435) e não fazem parte da sequência acima. Os critérios de migração continuam valendo para a incorporação de cada ação.
 
