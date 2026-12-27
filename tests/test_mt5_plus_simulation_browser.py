@@ -157,7 +157,7 @@ def _chrome_port(browser, port_file):
     return int(info[0])
 
 
-def _chrome_tab(browser, port, *, opener=urlopen):
+def _chrome_tab(browser, port, *, target=None, opener=urlopen):
     """A porta publicada pode aceitar a conexão antes de responder à lista de abas."""
     deadline = time.monotonic() + 10
     transient = (TimeoutError, ConnectionRefusedError, ConnectionResetError)
@@ -178,9 +178,11 @@ def _chrome_tab(browser, port, *, opener=urlopen):
             return None
         except transient:
             return None
-        return pages[0] if pages and time.monotonic() <= deadline else None
+        if time.monotonic() <= deadline:
+            return next((tab for tab in pages if target is None or tab["id"] == target), None)
+        return None
 
-    return wait_for("aba do Plus", tabs)
+    return wait_for("aba do Plus" if target is None else "segunda aba", tabs)
 
 
 def test_chrome_tab_waits_only_for_transient_startup_errors(monkeypatch):
@@ -201,6 +203,10 @@ def test_chrome_tab_waits_only_for_transient_startup_errors(monkeypatch):
 
     assert _chrome_tab(browser, 12345, opener=opening)["id"] == "found"
     assert len(calls) == 5
+    replies = iter((b'[{"type":"page","id":"first"}]',
+                    b'[{"type":"page","id":"first"},{"type":"page","id":"second"}]'))
+    assert _chrome_tab(browser, 12345, target="second",
+                       opener=lambda *a, **kw: BytesIO(next(replies)))["id"] == "second"
     assert all(url == "http://127.0.0.1:12345/json/list" and 0 < seconds <= 3 for url, seconds in calls)
     with pytest.raises(json.JSONDecodeError):
         _chrome_tab(browser, 1, opener=lambda *a, **kw: BytesIO(b"{"))
@@ -345,7 +351,7 @@ def chrome_plus(tmp_path, request):
 
         def another_tab():
             target = page.call("Target.createTarget", url="about:blank")["targetId"]
-            tab = wait_for("segunda aba", lambda: next((t for t in tabs() if t["id"] == target), None))
+            tab = _chrome_tab(browser, port, target=target)
             other = Page(stack, tab)
             other.evidence = page.evidence
             other.call("Page.navigate", url=guard.origins()[0] + "/")
