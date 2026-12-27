@@ -667,11 +667,11 @@ def cmd_schedule(args, ctx):
 
 # --- estratégias ------------------------------------------------------------------------
 
-def _research_symbols(args, ctx, tf):
+def _research_symbols(args, ctx, tf, *, keys=None):
     from mt5_extracao.strategies import research
     if getattr(args, "symbols", None):
         return _parse_symbols(args.symbols)
-    symbols = research.symbols_with_data(ctx.db, tf)
+    symbols = research.validation_symbols(ctx.db, tf, keys) if keys else research.symbols_with_data(ctx.db, tf)
     if not symbols:
         raise ValueError(f"nenhum símbolo com dados em {tf.name}. Informe --symbols ou extraia dados antes.")
     return symbols
@@ -1732,8 +1732,8 @@ def cmd_backtest(args, ctx):
 def cmd_validate(args, ctx):
     from mt5_extracao.strategies import parse_keys, research
     tf = _parse_tf(args.tf)
-    keys = parse_keys(args.strategies)
-    symbols = _research_symbols(args, ctx, tf)
+    keys = list(dict.fromkeys(parse_keys(args.strategies, include_pairs=True)))
+    symbols = _research_symbols(args, ctx, tf, keys=keys)
     verdicts, missing = research.run_validation(ctx.db, symbols, tf, keys, ctx.config,
                                                 progress=_print if args.verbose_progress else None)
     if missing:
@@ -1744,9 +1744,10 @@ def cmd_validate(args, ctx):
     _data(timeframe=tf.name, approved=approved, missing=missing, verdicts=[
         {k: v.get(k) for k in ("symbol", "strategy", "approved", "status", "params", "checks", "oos_metrics",
                                "monte_carlo", "data_start", "data_end", "bars")} for v in verdicts])
+    recorded = sum(1 for v in verdicts if v.get("evidence"))
     _print(f"\n{approved} de {len(verdicts)} combinação(ões) aprovada(s) no Filtro C. "
-           "Resultados gravados; veja 'mt5x report'.")
-    return EXIT_OK if verdicts else EXIT_FAIL
+           f"{recorded} resultado(s) gravado(s) e {len(verdicts)-recorded} sem avaliação.")
+    return EXIT_OK if recorded else EXIT_FAIL
 
 
 def cmd_screen(args, ctx):
@@ -1767,10 +1768,11 @@ def cmd_screen(args, ctx):
 def cmd_report(args, ctx):
     from mt5_extracao.strategies import parse_keys, research
     tf = _parse_tf(args.tf)
-    symbols = _research_symbols(args, ctx, tf)
+    keys = parse_keys(args.strategies if args.validate else "", include_pairs=True)
+    symbols = _research_symbols(args, ctx, tf, keys=keys)
     if args.validate:
         _print("Validando estratégias (pode levar alguns minutos)...")
-        research.run_validation(ctx.db, symbols, tf, parse_keys(args.strategies), ctx.config, progress=_print)
+        research.run_validation(ctx.db, symbols, tf, list(dict.fromkeys(keys)), ctx.config, progress=_print)
     path, rows, missing = research.build_report(ctx.db, symbols, tf, ctx.config, args.out)
     if missing:
         _err(research.missing_message(missing, tf))

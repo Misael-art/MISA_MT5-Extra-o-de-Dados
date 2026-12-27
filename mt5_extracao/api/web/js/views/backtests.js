@@ -26,7 +26,8 @@ const chips = (m) => h("div", { class: "toolbar" },
     ["Expectativa (R)", num(m.expectancy_r)], ["Resultado", `${num(m.net_profit)} (${pct(m.return_pct)})`], ["Queda máxima", pct(m.max_drawdown_pct)]]
     .map(([k, v]) => h("span", { class: "chip" }, `${k} ${v}`)));
 
-import { bookButton } from "../run_book.js";
+import { forwardInputs } from "../forward.js";
+import { bookButton, registerButton, bookHistory } from "../run_book.js";
 
 export function render(main) {
   let alive = true, compare = null;
@@ -43,6 +44,7 @@ export function render(main) {
       h("p", { class: "hint" }, "Estratégias e robôs Python. Ao reabrir o Plus, o teste interrompido recomeça com a série salva. Uma pausa manual aguarda Retomar."), archive, opened),
     h("section", { class: "card section" }, h("h2", {}, "Lote de backtests (robôs × ativos × TFs)"),
       h("p", { class: "hint" }, "O mesmo de mt5x robots backtest em lote e da ação Backtest do painel: cada robô em cada série, um teste por vez, com checkpoint. Os resultados ficam gravados e aparecem em Robôs, na matriz de resultados e no Dossiê."), batchBox),
+    bookHistory(),
     h("section", { class: "card section" }, h("h2", {}, "Estratégias"), h("p", { class: "hint" }, "O mesmo de mt5x strategies (no Tk, Ajuda › Sobre as estratégias)."), infoBox),
     h("div", { class: "grid two section" },
       soonCard("Strategy Tester (MQL5)", "Backtest e replay nativos no MT5 com perfil privado e retomada por checkpoint.", "F9"),
@@ -202,6 +204,7 @@ export function render(main) {
     clear(result, h("p", { class: "notice" }, r.view.evidence?.state === "documented" && !r.view.exploratory ? "Contrato documentado · validação pendente" :
       "Exploratório · sem aprovação financeira"), chips(r.metrics), entryAudit(r.metrics), equityView?.element,
       exits ? h("p", { class: "hint" }, `Saídas: ${exits}`) : null,
+      registerButton(r.view),
       h("ul", { class: "hint muted" }, r.view.notes.map((n) => h("li", {}, n))),
       h("div", { class: "toolbar" }, h("button", { onclick: () => saveText(`operacoes_${r.strategy}_${r.symbol}_${r.timeframe}.csv`, r.view.trades_csv) }, "Baixar operações (CSV)"),
         h("span", { class: "hint" }, r.view.trades_total > r.view.trades.length ? `Últimas ${r.view.trades.length} de ${fmt.int(r.view.trades_total)} operações abaixo; o CSV tem todas.` : `${fmt.int(r.view.trades_total)} operação(ões).`)),
@@ -295,6 +298,7 @@ export function render(main) {
         .map(([value, name]) => h("option", { value }, name)));
     const dates = periods(from, to, "Período do lote", () => update(), { multiple: true });
     const picker = operationalPicker(options.operational, () => update());
+    const forward = forwardInputs(dates, from, to, resume, strict, () => update());
     const custom = h("div", { class: "hint" });
     let customParams = {};
     function resetCustom() {
@@ -309,6 +313,7 @@ export function render(main) {
     const progress = h("div");
     const chosen = (boxes) => boxes.filter((b) => b.el.checked && !b.el.disabled);
     const update = (changed = true) => {
+      if (changed?.target) forward.invalidate();
       const selected = chosen(robotBoxes).map(b => b.robot);
       if (Object.keys(customParams).some(key => !selected.some(r => r.key === key))) resetCustom();
       const sources = new Set(selected.flatMap(r => chosen(tfBoxes).map(b => r.source_timeframe || b.value)));
@@ -325,6 +330,7 @@ export function render(main) {
     const setAll = (value) => { for (const b of robotBoxes) if (!b.el.disabled) b.el.checked = value; update(); };
     for (const b of [...robotBoxes, ...symbolBoxes, ...tfBoxes]) b.el.addEventListener("change", update);
     compare = (request, params) => {
+      forward.reset();
       const key = "python:" + request.strategy;
       robotBoxes.forEach(b => { b.el.checked = b.robot.key === key; });
       symbolBoxes.forEach(b => { b.el.checked = b.value === request.symbol; });
@@ -355,7 +361,7 @@ export function render(main) {
       contractControls(() => chosen(symbolBoxes).map(b => b.value), () => update()),
       h("h3", {}, "Timeframes"), checks(tfBoxes, (b) => b.value),
       h("div", { class: "toolbar wrap" }, dates.controls, h("label", { class: "chip" }, "De", from), h("label", { class: "chip" }, "Até", to), dates.hint),
-      custom, picker.panel,
+      forward.element, custom, picker.panel,
       h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "VWAP", vwap),
         h("label", { class: "chip" }, strict, " Exigir evidência financeira completa"),
         h("label", { class: "chip" }, resume, " Reusar execuções idênticas"), go, stop),
@@ -399,7 +405,7 @@ export function render(main) {
           robots: chosen(robotBoxes).map(b => b.robot.key), symbols: chosen(symbolBoxes).map(b => b.value),
           timeframes: chosen(tfBoxes).map(b => b.value), ...dates.body(),
           vwap: vwap.value, strict: strict.checked, resume: resume.checked,
-          strategy_params: customParams, ...picker.body() } });
+          strategy_params: customParams, ...picker.body(), ...forward.body() } });
         if (!alive || ticket !== receipt) return;
         const { request, matrix, review_id } = data;
         const confirm = h("button", { class: "primary", disabled: !data.eligible,

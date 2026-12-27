@@ -6,8 +6,7 @@ Matriz de resultados: ativo x timeframe x robô, para ver o conjunto de uma vez 
     positives(m, "mql5:meurobo")    # onde esse robô teve resultado positivo, do melhor para o pior
 
 Três regras para a matriz não enganar (docs/PLANO_DE_TRABALHO.md, "Painel macro de resultados"):
-1. "Positivo" não é "aprovado": APPROVED só para quem passou na bateria (robô MQL5) ou na validação (estratégia
-   Python) naquele ativo e timeframe.
+1. A bateria MQL5 só vale para o run, código e preset examinados. O diagnóstico Python não aprova o ensaio.
 2. Com menos de MIN_TRADES operações a célula é FEW_TRADES, qualquer que seja o lucro. E um backtest Python de
    ativo sem especificação de contrato é UNRELIABLE: os valores em dinheiro não valem (visto no host: profit
    factor 0,00 em GBPUSD só por falta da especificação).
@@ -24,6 +23,7 @@ from mt5_extracao import profit_factor
 MIN_TRADES = 30
 APPROVED, REJECTED, PROMISING, FEW_TRADES, NEGATIVE = "aprovado", "reprovado", "promissor", "poucas operações", "negativo"
 UNRELIABLE = "não confiável"
+EXPLORATORY = "exploratório"
 UNTESTED, NO_DATA = "sem teste", "sem base"
 STATUS_LABELS = {
     APPROVED: "Passou na bateria de segurança (robô MQL5) ou na validação (estratégia Python) neste ativo e timeframe",
@@ -33,6 +33,7 @@ STATUS_LABELS = {
     NEGATIVE: "Perdeu dinheiro no teste",
     UNRELIABLE: "Backtest Python de um ativo sem especificação de contrato: lote e valores são aproximados. Rode "
                 "'mt5x specs --symbols <ativo>' e teste de novo",
+    EXPLORATORY: "Histórico ou contrato com limitações. Este resultado não habilita promoção.",
     UNTESTED: "Há barras na base, mas este robô ainda não foi testado aqui",
     NO_DATA: "Não há barras deste ativo neste timeframe na base",
 }
@@ -79,22 +80,28 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
             "bars": item["rows"], "start": str(item["start"])[:10], "end": str(item["end"])[:10],
             "built_from": built.get((item["symbol"], tf.name), "")}
 
-    # veredito por (robô, ativo, timeframe): a bateria mais recente (MQL5) ou a validação (Python)
+    # Python exige o ensaio exato. A projeção por tripla só informa o histórico do Filtro C.
     verdicts: Dict[tuple, dict] = {}
     for check in reversed(store.load_checks(db, runs=runs)):      # da mais antiga para a mais recente: a última vence
         robot = by_key.get(check["robot_key"])
-        if robot is None or not check.get("symbol"):
+        if robot is None or robot.kind == catalog.PYTHON or not check.get("symbol"):
             continue
-        current = not check.get("fingerprint") or check["fingerprint"] == catalog.fingerprint(robot)
+        current = bool(check.get("fingerprint")) and check["fingerprint"] == catalog.fingerprint(robot)
         verdicts[(check["robot_key"], check["symbol"], check.get("timeframe", ""))] = {
             "approved": bool(check["approved"]) and current, "when": check["created_at"][:16],
+            "run_id": check["run_id"], "preset": check.get("preset") or "", "id": check["check_id"],
             "kind": "bateria de segurança" + ("" if current else " (o código mudou depois: não vale mais)")}
+    from mt5_extracao.strategies import verdicts as history
+    from mt5_extracao.experiments.frozen import subject
+    diagnostic = {}
+    for item in history.latest(db, kind="diagnostic", limit=None):
+        diagnostic.setdefault(item["run_id"], item)
     validations = load_validations(db)
     for row in (validations.itertuples() if validations is not None and len(validations) else ()):
         key = f"{catalog.PYTHON}:{row.strategy}"
         if key in by_key:
-            verdicts[(key, row.symbol, row.timeframe)] = {"approved": bool(row.approved), "when": str(row.created_at)[:16],
-                                                          "kind": "validação fora da amostra"}
+            verdicts[(key, row.symbol, row.timeframe)] = {"approved": None, "when": str(row.created_at)[:16],
+                                                          "kind": "validação fora da amostra histórica, sem vínculo"}
 
     cells, seen = [], set()
     for run in runs:                                             # mais recentes primeiro
@@ -106,13 +113,23 @@ def build(db, config=None, robots: Optional[List] = None) -> dict:
         m = run["metrics"]
         trades, net = int(m.get("trades", 0)), float(m.get("net_profit", 0.0))
         verdict = verdicts.get(combo)
-        if verdict and profit_factor.finite(m.get("profit_factor")) is None:
+        if robot.kind == catalog.MQL5 and verdict and (
+                verdict["run_id"] != run["run_id"] or verdict["preset"] != (run["params"].get("preset") or "")):
+            verdict = {"approved": None, "when": verdict["when"], "kind": "bateria histórica, sem vínculo"}
+        proof = diagnostic.get(run["run_id"]) if robot.kind == catalog.PYTHON else None
+        if proof and proof["subject"] == subject(run):
+            verdict = {"approved": None, "when": proof["created_at"][:16], "kind": "diagnóstico reproduzido",
+                       "id": proof["id"]}
+        if verdict and verdict["approved"] is not None and profit_factor.finite(m.get("profit_factor")) is None:
             verdict = {**verdict, "approved": False, "kind": verdict["kind"] + "; PF indefinido neste backtest"}
         origin = PYTHON_ORIGIN if robot.kind == catalog.PYTHON else \
             "Strategy Tester, " + str(m.get("tester_model") or "modelo não registrado")
         cells.append({
             "robot": run["robot_key"], "symbol": run["symbol"], "timeframe": run["timeframe"],
-            "status": _status(net, trades, verdict["approved"] if verdict else None,
+            "run_id": run["run_id"], "verdict_id": (verdict or {}).get("id"),
+            "method": m.get("method"), "limitations": (m.get("financial_evidence") or {}).get("limitations"),
+            "status": EXPLORATORY if robot.kind == catalog.PYTHON and m.get("exploratory") else
+                      _status(net, trades, verdict["approved"] if verdict else None,
                               reliable=robot.kind != catalog.PYTHON or bool(m.get("spec_known", True))),
             "trades": trades, "win_rate": float(m.get("win_rate", 0.0)),
             "profit_factor": profit_factor.finite(m.get("profit_factor")),

@@ -60,6 +60,14 @@ def _value(value):
     raise ValueError(f"Tipo de dado não suportado pelo snapshot: {type(value).__name__}; revise a origem.")
 
 
+def _specification(row):
+    # A tabela MT5 guarda JSON, mas o boletim histórico contém o mesmo perfil
+    # já decodificado. O manifesto aceita só escalares e os marcadores de _value.
+    from mt5_extracao.strategies.contract import profile
+    return {key: _json(profile(value)) if key == "execution_profile" and isinstance(value, dict)
+            else _value(value) for key, value in row.items()}
+
+
 def _restore(value):
     if not isinstance(value, dict):
         return value
@@ -676,7 +684,7 @@ def capture(db, symbol, timeframe, start=None, end=None, *, source=None, familie
                 "time": {"storage_basis": db.time_basis, "consumer_basis": "broker",
                          "broker_utc_offset_hours": db.broker_utc_offset,
                          "offset_state": db.time_context()["offset_state"] if hasattr(db, "time_context") else "declared"},
-                "specification": {key: _value(value) for key, value in spec.items()} if spec else None,
+                "specification": _specification(spec) if spec else None,
                 "derivation": {"ohlcv_reader": 1, "economic_calendar_merge": 1,
                                "session_free_metadata": "omitted_input_hash_retained",
                                "instrument_context": instrument_context,
@@ -919,7 +927,7 @@ def _validated(bundle):
                 raise ValueError("vigência do instrumento divergente do histórico")
             if context["specification_status"] == "known":
                 fact = instruments.specification(frames["instrument_history"], _snapshot_first_utc(bars, manifest["time"]))
-                expected = {k: _value(v) for k, v in dict(fact["payload"], symbol=manifest["symbol"]).items()}
+                expected = _specification(dict(fact["payload"], symbol=manifest["symbol"]))
                 if manifest["specification"] != expected:
                     raise ValueError("propriedades divergentes da vigência declarada")
         if version >= 3:

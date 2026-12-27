@@ -31,7 +31,7 @@ export function renderValidate(container) {
   const verdictBox = h("div");
   clear(container, h("section", { class: "card", "aria-label": "Validar e comparar" },
     h("h2", {}, "Validar e comparar · Triagem A/B/C", h("span", { class: "right" }, "strategies.research · mesmos serviços de mt5x screen/validate/report")),
-    h("p", { class: "hint muted" }, "Filtro A: o ativo é operável (histórico, liquidez, custo, especificação). Filtro B: regime agora, estratégia sugerida e score de oportunidade. Filtro C: walk-forward fora da amostra, robustez dos parâmetros (±20%) e drawdown de Monte Carlo; grava o veredito na base, como mt5x validate, e a triagem passa a citá-lo. Pesquisa com dados gravados: não é recomendação nem envia ordem."),
+    h("p", { class: "hint muted" }, "A triagem examina qualidade, custo, contexto e janelas cronológicas. O Filtro C recalibra parâmetros no histórico. O Super ATR usa barras M1 e mantém o lote fixo para comparar confirmações. A triagem não aprova um backtest individual. Para conferir uma execução, abra seu livro em Backtests."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Timeframe", tfSel), h("label", { class: "chip" }, "Símbolos", symbolsInput), symbolList,
       screenButton, validateButton, stopButton, progress, reportLink),
     h("div",{class:"toolbar"},transfer,useContext),
@@ -170,6 +170,10 @@ export function renderValidate(container) {
       const mc = r.monte_carlo || {};
       clear(verdictBox, h("h3", { class: "section" }, `${d.symbol} · ${nameOf(d.strategy)} · ${d.timeframe}`),
         h("p", { class: d.approved ? "hint muted" : "notice" }, d.status),
+        h("p", { class: "hint" }, r.evidence ? "Triagem histórica · fonte " + r.evidence.source +
+          " · manifesto " + r.evidence.manifest.slice(0, 12) + " · código " +
+          (r.evidence.defaults.code_sha256?.slice(0, 12) || "sem assinatura") : "Parecer histórico sem vínculo de execução."),
+        (r.evidence?.limitations || []).map(t => h("p", { class: "warn" }, t)),
         table([
           { label: "Critério", value: (c) => c.name }, { label: "", value: (c) => (c.passed ? "✅" : "❌"), cls: (c) => (c.passed ? "" : "bad") },
           { label: "Leitura", wrap: true, value: (c) => c.text },

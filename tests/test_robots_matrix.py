@@ -31,8 +31,10 @@ def run(db, robot, symbol, tf, net, trades=60, pf=1.5, source="strategy tester",
 
 
 def check(db, robot, symbol, tf, approved, when="2026-01-02 10:00:00", fingerprint=None):
+    last = next(row for row in store.load_run_summaries(db, symbol=symbol, timeframe=tf)
+                if row["robot_key"] == robot.key)
     store.save_check(db, {"check_id": uuid.uuid4().hex, "robot_key": robot.key, "preset": "", "approved": approved,
-                          "allows_real": approved, "static_status": "", "statistical_status": "", "run_id": "",
+                          "allows_real": approved, "static_status": "", "statistical_status": "", "run_id": last["run_id"],
                           "items": [], "created_at": when, "symbol": symbol, "timeframe": tf,
                           "fingerprint": catalog.fingerprint(robot) if fingerprint is None else fingerprint})
 
@@ -50,7 +52,8 @@ def test_inventory_timeframes_and_what_is_missing(env):
     assert matrix.cell_status(m, robots[0].key, "EURUSD", "H1") == matrix.UNTESTED
     assert matrix.cell_status(m, robots[0].key, "GBPUSD", "M15") == matrix.NO_DATA
     assert set(m["statuses"]) == {matrix.APPROVED, matrix.REJECTED, matrix.PROMISING, matrix.FEW_TRADES,
-                                  matrix.NEGATIVE, matrix.UNRELIABLE, matrix.UNTESTED, matrix.NO_DATA}
+                                  matrix.NEGATIVE, matrix.UNRELIABLE, matrix.UNTESTED, matrix.NO_DATA,
+                                  matrix.EXPLORATORY}
 
 
 def test_undefined_pf_does_not_keep_projected_approval(env):
@@ -139,7 +142,7 @@ def test_most_recent_run_wins_and_auxiliary_runs_are_ignored(env):
     assert len(m["cells"]) == 1 and m["cells"][0]["net_profit"] == -300 and m["cells"][0]["status"] == matrix.NEGATIVE
 
 
-def test_python_strategy_uses_the_saved_validation(env):
+def test_a_screen_on_another_window_cannot_approve_a_python_run(env):
     db, robots = env
     donchian = robots[1]
     run(db, donchian, "EURUSD", "H1", net=500, source="backtest")
@@ -151,7 +154,8 @@ def test_python_strategy_uses_the_saved_validation(env):
         "robustness": {"robust": True}, "monte_carlo": {"dd_percentile": 0.1},
         "data_start": "2020-01-01", "data_end": "2024-01-01"})
     approved = cell(matrix.build(db, None, robots), donchian, "EURUSD", "H1")
-    assert approved["status"] == matrix.APPROVED and approved["verdict"].startswith("validação fora da amostra")
+    assert approved["status"] == matrix.PROMISING and approved["verdict_id"] is None
+    assert "histórica, sem vínculo" in approved["verdict"]
 
 
 def test_positives_is_the_robot_view(env):
@@ -205,3 +209,17 @@ def test_light_catalog_and_matrix_keep_ledger_factor_without_loading_curves(env,
         assert store.load_checks(db, runs=lean)[0]["approved"] == (pf is not None)
     finally:
         event.remove(db.engine, "before_cursor_execute", capture)
+
+
+def test_new_run_does_not_inherit_an_approval_even_with_same_market_or_source(env):
+    db, robots = env
+    mql, py = robots[:2]
+    for robot in (mql, py):
+        run(db, robot, "EURUSD", "H1", net=100, source="strategy tester" if robot == mql else "backtest")
+        check(db, robot, "EURUSD", "H1", True)
+    run(db, mql, "EURUSD", "H1", net=200, when="2026-01-03 10:00:00")
+    data = matrix.build(db, None, robots)
+    for robot in (mql, py):
+        row = cell(data, robot, "EURUSD", "H1")
+        assert row["status"] == matrix.PROMISING and row["verdict_id"] is None
+    assert "sem vínculo" in cell(data, mql, "EURUSD", "H1")["verdict"]

@@ -42,13 +42,13 @@ def get_strategy(key: str, **params) -> Strategy:
     return cls(**params)
 
 
-def parse_keys(text: str):
+def parse_keys(text: str, *, include_pairs=False):
     """'all' / 'todas' / vazio -> todas; senão lista separada por vírgula (validada)."""
     if not text or text.strip().lower() in ("all", "todas"):
-        return list(REGISTRY)
+        return list(BACKTEST_REGISTRY if include_pairs else REGISTRY)
     keys = [k.strip().lower() for k in text.split(",") if k.strip()]
     for k in keys:
-        if k in BACKTEST_REGISTRY and k not in REGISTRY:
+        if not include_pairs and k in BACKTEST_REGISTRY and k not in REGISTRY:
             raise ValueError(f"Use Backtests para {k}; este robô exige dois timeframes e lote fixo.")
         get_strategy(k)
     return keys

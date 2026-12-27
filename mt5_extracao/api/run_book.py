@@ -7,6 +7,8 @@ PAGE = 50
 def book(db, run_id, offset=0):
     from mt5_extracao.cli import _jsonable
     from mt5_extracao.robots import store
+    from mt5_extracao.strategies import verdicts
+    from mt5_extracao.experiments.frozen import subject
     from mt5_extracao.trade_analytics import ledger
     from mt5_extracao.trade_analytics.trajectories import store as observations
     records = store.load_runs(db, run_id=run_id)
@@ -26,6 +28,20 @@ def book(db, run_id, offset=0):
     if not trajectory or trajectory.get("producer_identity") != m.get("execution_identity"):
         issues.append("Trajetória completa e vínculo com a execução não comprovados.")
         trajectory = None
+    signature = subject(record)
+    evidence = []
+    if not offset and signature:
+        try:
+            evidence = [item for item in verdicts.latest(db, run_id=run_id, limit=12) if item["subject"] == signature]
+        except ValueError as exc:
+            issues.append(str(exc))
+    plan = None
+    if not offset and signature:
+        from mt5_extracao.experiments import forward
+        try:
+            plan = forward.state(db, record)
+        except ValueError as error:
+            issues.append(str(error))
     sheet = m.get("method") or {}
     if not sheet:
         issues.append("Sem ficha congelada. As regras atuais não serão atribuídas a este resultado.")
@@ -41,6 +57,7 @@ def book(db, run_id, offset=0):
         issues.append("Só existe uma amostra dos vetos. A contagem completa consta no resumo.")
     return _jsonable(dict(run_id=run_id, robot=record["robot_key"], symbol=record["symbol"],
                     timeframe=record["timeframe"], data_manifest_id=record.get("data_manifest_id"),
+                    evidence=evidence, subject=signature, forward=plan,
                     method=sheet, params=record.get("params"), equity=record.get("equity") if offset == 0 else None,
                     identity=m.get("execution_identity"), receipt=m.get("execution_receipt"),
                     costs=(m.get("comparison_context") or {}).get("settings"), financial=m.get("financial_evidence"),
@@ -49,3 +66,22 @@ def book(db, run_id, offset=0):
                     issues=issues, trades=trades, vetoes=vetoes[offset:offset+PAGE], offset=offset,
                     page_size=PAGE, total_trades=len(rows), total_vetoes=len(vetoes),
                     more=offset+PAGE < max(len(rows), len(vetoes))))
+
+def history(db, offset=0):
+    """Histórico paginado por ensaio. A matriz corrente pode ocultar variantes anteriores."""
+    import json
+    from sqlalchemy import inspect, text
+    size, items = 25, []
+    if inspect(db.engine).has_table("_robot_runs"):
+        with db.engine.connect() as conn:
+            rows = conn.execute(text("SELECT run_id,robot_key,source,symbol,timeframe,data_start,data_end,created_at,"
+                                "metrics_json FROM _robot_runs WHERE source='backtest' AND robot_key LIKE 'python:%' "
+                                "ORDER BY created_at DESC,run_id DESC LIMIT :n OFFSET :o"),
+                                dict(n=size+1, o=offset)).mappings()
+            for row in rows:
+                item = dict(row)
+                metrics = json.loads(item.pop("metrics_json"))
+                item["protocol"] = (metrics.get("backtest_scope") or {}).get("forward_protocol")
+                item["variant"] = metrics.get("method_variant") or ("Ver ficha" if metrics.get("method") else None)
+                items.append(item)
+    return dict(items=items[:size], size=size, offset=offset, more=len(items)>size)

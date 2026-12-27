@@ -74,7 +74,14 @@ def test_screen_uses_all_symbols_with_data(env, capsys):
 
 def test_validate_and_report(env, tmp_path, capsys):
     args, db = env
-    assert cli.main(args + ["validate", "--symbols", "BBB", "--tf", "D1", "--strategies", "donchian"]) == 0
+    request = ["validate", "--symbols", "BBB", "--tf", "D1", "--strategies", "donchian"]
+    assert cli.main(args + request) == cli.EXIT_FAIL
+    blocked = capsys.readouterr().out
+    assert "0 resultado(s) gravado(s) e 1 sem avaliação" in blocked and "contrato" in blocked.lower()
+    db.save_symbol_spec("BBB", dict(point=.01, digits=2, tick_size=.01, tick_value=1., volume_min=1.,
+                        volume_step=1., volume_max=100., contract_size=100., spread=1., currency_profit="BRL"),
+                        source="synthetic_test")
+    assert cli.main(args + request) == 0
     out = capsys.readouterr().out
     assert "BBB" in out and "donchian" in out and "combinação" in out
     report = tmp_path / "rel.html"

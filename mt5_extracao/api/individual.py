@@ -171,3 +171,49 @@ class Individuals:
                 return {"state": "running"}
             if ident in self.errors:
                 return {"state": "failed", "error": self.errors[ident]}
+
+
+def register_strategy(db, config, ident, *, check):
+    """Publica só após reproduzir a decisão salva. O checkpoint fixa um único ID de livro."""
+    from mt5_extracao import timeframes
+    from mt5_extracao.robots import catalog, backtest
+    from mt5_extracao.experiments.schema import digest
+    data = _saved(db, ident)
+    view = (data or {}).get("view") or {}
+    identity = view.get("execution_identity") or {}
+    if (view.get("individual_id") != ident or not identity.get("cache_eligible")
+            or not view.get("execution_receipt") or view.get("data_manifest_id") != identity["data_manifest_id"]):
+        raise ValueError("Resultado sem recibo reproduzível. Refaça a execução individual.")
+    robot = catalog.get_robot(catalog.python_robots(config), "python:" + data["strategy"])
+    tf, symbol = timeframes.parse(data["timeframe"]), data["symbol"]
+    key = budget.job_key(robot.key, symbol, tf)
+    batch_id = digest(dict(workflow="register-strategy-v1", individual=ident))[:32]
+
+    def compare(job_key, run):
+        check()
+        m = run["metrics"]
+        if (job_key != key or m["execution_identity"] != identity
+                or m["execution_receipt"] != view["execution_receipt"]
+                or m["method"] != view["method"] or m["financial_evidence"] != view["evidence"]
+                or run["params"] != data["params"] or run["bars"] != data["bars"]
+                or any(m.get(k) != data["metrics"].get(k) for k in ("trades", "net_profit", "entry_vetoes"))):
+            raise ValueError("O resultado não reproduz a simulação individual. Confira versão, série e ajustes.")
+
+    guard = budget.Budget(db, config, batch_id=batch_id, validate_run=compare, check_cancel=check)
+    failed = True
+    try:
+        entry, = guard.prepare([(robot, symbol, tf.name)], manifest_ids={key: view["data_manifest_id"]},
+                               context=dict(workflow="plus-register-v1", individual=ident, identity=identity))
+        if entry.get("preparation_error"):
+            raise ValueError(entry["preparation_error"])
+        run = guard.recovered(key)
+        if run is None:
+            run = backtest.run_python(db, config, robot, symbol, tf.name, params=data["params"],
+                                      control=guard.admit(key), data_manifest_id=entry["data_manifest_id"],
+                                      exploratory=view["exploratory"])
+        else:
+            compare(key, run)
+        failed = False
+        return {"run_id": run["run_id"], "individual_id": ident}
+    finally:
+        guard.finish(failed=failed)

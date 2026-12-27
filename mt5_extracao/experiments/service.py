@@ -63,10 +63,17 @@ def _mapping(composition, executor="base_v1"):
     return get_strategy(value["strategy"]["key"], **value["strategy"]["params"])
 
 
+def _general_protocol(db, pid):
+    protocol = store.protocol(db, pid)
+    if (protocol["definition"].get("objective") or {}).get("id") == "plus_frozen_forward":
+        raise ValueError("Reserva vinculada a um ensaio. Use a próxima etapa no livro de backtests.")
+    return protocol
+
+
 def request(db, protocol_id, key, composition, *, role="train", origin="manual", purpose="evaluation",
             use_cache=True, discard_reason="", config=None, executor="base_v1"):
     token(key, "Chave do pedido")
-    p = store.protocol(db, protocol_id)
+    p = _general_protocol(db, protocol_id)
     if p['definition'].get('type') == 'laboratory_associations_v1':
         raise ValueError('Este protocolo avalia associações; use laboratory protocol-evaluate, sem executor de estratégias.')
     if p['definition'].get('type') == 'pattern_campaign_v1':
@@ -102,7 +109,7 @@ def request(db, protocol_id, key, composition, *, role="train", origin="manual",
 
 def holdout_access(db, protocol_id, key, *, role="holdout", purpose="evaluation"):
     token(key, "Chave de acesso")
-    p = store.protocol(db, protocol_id)
+    p = _general_protocol(db, protocol_id)
     if role not in p["context"]["roles"] or purpose not in ("evaluation", "tuning"):
         raise ValueError("Acesso exige papel registrado e finalidade evaluation/tuning.")
     with store.transaction(db) as conn:
@@ -145,7 +152,7 @@ def _evaluate(db, request_id, *, config=None, budget=None):
     item = store.request(db, request_id)
     if item["state"] in ("rejected", "discarded"):
         return dict(request=item, ledger_qualified=False, statistical_approval=False, qualified_final_holdout=False)
-    p, payload = store.protocol(db, item["protocol_id"]), item["payload"]
+    p, payload = _general_protocol(db, item["protocol_id"]), item["payload"]
     # A transação de acesso termina ANTES do cálculo, busca em cache ou entrega.
     with store.transaction(db) as conn:
         store.access(conn, item["protocol_id"], payload["role"], p["context"]["roles"][payload["role"]],
@@ -246,7 +253,7 @@ def _evaluate(db, request_id, *, config=None, budget=None):
 
 def evaluate(db, request_id, *, config=None, budget=None):
     item = store.request(db, request_id)
-    if store.protocol(db, item["protocol_id"])["definition"].get("type") == "pattern_campaign_v1":
+    if _general_protocol(db, item["protocol_id"])["definition"].get("type") == "pattern_campaign_v1":
         raise ValueError("Tentativa de padrão exige avaliação T13.4; executor de composição não pode consumi-la.")
     try:
         return _evaluate(db, request_id, config=config, budget=budget)

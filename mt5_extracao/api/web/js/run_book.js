@@ -1,11 +1,19 @@
 import { h, api, clear, errorBox, fmt, table } from "./core.js";
 import { methodDetail } from "./batch_review.js";
 import { vetoReasons } from "./contracts.js";
+import { forwardPanel } from "./forward.js";
+import { evidencePanel, assessmentButton } from "./run_evidence.js";
 import { equityChart } from "./result_charts.js";
 
 export function bookButton(run) {
   if (!run?.run_id || run.source !== "backtest") return null;
   return h("button", { onclick: () => openBook(run.run_id) }, "Ver livro");
+}
+
+export function registerButton(view) {
+  if (!view?.individual_id || !view.execution_identity?.cache_eligible) return null;
+  return assessmentButton("Registrar no livro", { action: "register_strategy", individual_id: view.individual_id },
+    result => openBook(result.run_id));
 }
 
 export function openBook(id) {
@@ -43,6 +51,8 @@ export function openBook(id) {
             (m.delayed_day_exits ? " · " + m.delayed_day_exits + " saídas diárias atrasadas por falta de cotação" : "")),
           data.issues.map(msg => h("p", { class: "warn" }, msg)),
           data.costs && Object.keys(data.method).length ? methodDetail(data) : null,
+          forwardPanel(data, () => { chart?.dispose(); clear(summary); return load(0); }),
+          evidencePanel(data),
           h("details", {}, h("summary", {}, "Identidade dos dados e do cálculo"),
             h("p", {}, "Série · " + (data.data_manifest_id || "sem referência")),
             h("p", {}, "Cálculo · " + (data.identity?.digest || "sem identidade")),
@@ -78,4 +88,33 @@ export function openBook(id) {
     }
   }
   load(0);
+}
+
+export function bookHistory() {
+  const content = h("div");
+  const section = h("details", { class: "card section" },
+    h("summary", {}, "Livros de backtests locais e validações"), content);
+  let revision = 0;
+  async function page(offset = 0) {
+    const ticket = ++revision;
+    clear(content, "Carregando os ensaios…");
+    try {
+      const data = await api("/api/backtests/book?offset=" + offset);
+      if (revision !== ticket || !section.open) return;
+      clear(content, h("div", { class: "toolbar" },
+        h("button", { disabled: !offset, onclick: () => page(offset - data.size) }, "Mais recentes"),
+        h("button", { disabled: !data.more, onclick: () => page(offset + data.size) }, "Mais antigos"),
+        h("button", { onclick: () => page(0) }, "Atualizar livros")),
+        table([{ label: "Ensaio", value: r => r.run_id.slice(0,12) },
+          { label: "Gravado em", value: r => fmt.dateTime(r.created_at) },
+          { label: "Robô", value: r => r.robot_key }, { label: "Série", value: r => r.symbol + " " + r.timeframe },
+          { label: "Método", value: r => r.variant || "Sem ficha" },
+          { label: "Período", value: r => fmt.isoDate(r.data_start)+" a "+fmt.isoDate(r.data_end) },
+          { label: "Protocolo", value: r => r.protocol?.slice(0, 12) || "—" },
+          { label: "Detalhes", value: r => bookButton(r) }], data.items,
+          { empty: "Sem execuções registradas no livro.", maxHeight: "25rem" }));
+    } catch (e) { if (ticket === revision) clear(content, errorBox(e)); }
+  }
+  section.addEventListener("toggle", () => { if (section.open) page(); });
+  return section;
 }

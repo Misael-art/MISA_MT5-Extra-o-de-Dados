@@ -78,25 +78,64 @@ def run_screen(db, symbols, tf, config=None, progress: Progress = None):
     return rows, missing
 
 
+def validation_symbols(db, tf, keys):
+    from .super_atr_cross import PAIRS, SuperAtrCross
+    sources = {tf for key in keys if key != SuperAtrCross.key}
+    if SuperAtrCross.key in keys and tf in PAIRS:
+        sources.add(SuperAtrCross.source_timeframe)
+    return sorted({s for source in sources for s in symbols_with_data(db, source)})
+
+
 def run_validation(db, symbols, tf, keys, config=None, progress: Progress = None):
-    """Valida cada estratégia × símbolo, grava em _strategy_validation e devolve os vereditos."""
-    data, missing = load_data(db, symbols, tf, progress=progress)
+    """Triagem cronológica com recalibração. Jamais promove uma execução do livro."""
+    from dataclasses import asdict
+    from mt5_extracao.analytics import datasets
+    from mt5_extracao.robots import backtest, eligibility
+    from .super_atr_cross import resolve_backtest
     bt, crit = backtest_config(config), criteria(config)
-    verdicts = []
-    for symbol, df in data.items():
-        spec = specs.load_spec(db, symbol)
+    verdicts, missing = [], []
+    for symbol in symbols:
+        sources, found = {}, False
         for key in keys:
             if progress:
                 progress(f"Validando {get_strategy(key).info.name} em {symbol} {tf.name}...")
             try:
-                verdict = validation.validate(df, key, spec, bt, crit)
+                strategy, source = resolve_backtest(get_strategy(key), tf)
+                if source not in sources:
+                    try:
+                        snap = datasets.capture(db, symbol, source.name)
+                        sources[source] = (snap, eligibility.frozen(snap))
+                    except ValueError as exc:
+                        sources[source] = str(exc)
+                if isinstance(sources[source], str):
+                    raise ValueError(sources[source])
+                snapshot, window = sources[source]
+                if snapshot.bars.empty:
+                    raise ValueError(missing_message([symbol], source))
+                found = True
+                proof = eligibility.check(config, window, strategy, tf, settings=bt)
+                eligibility.require(proof)
+                identity = backtest._python_execution_identity(
+                    snapshot, strategy, bt, currency=eligibility.currency(config))
+                verdict = validation.validate(snapshot.bars, key, snapshot.spec, bt, crit, strategy.params,
+                                              observation_timeframe=source.name)
+                verdict.update(
+                    scope="walk_forward_screen", activation_authorized=False,
+                    evidence=dict(version=1, manifest=snapshot.manifest_id, strategy=key, symbol=symbol,
+                                  timeframe=tf.name, source=source.name, criteria=asdict(crit),
+                                  defaults=identity, settings=asdict(bt), contract=proof["financial"],
+                                  limitations=proof["limitations"]))
+                if proof["exploratory"] or not identity.get("cache_eligible"):
+                    verdict["status"] = ("Exploratório · critérios históricos atendidos, sem aprovação" if verdict["approved"]
+                                         else "Exploratório · " + verdict["status"])
+                    verdict["approved"] = False
             except ValueError as e:
                 verdicts.append({"symbol": symbol, "strategy": key, "approved": False, "status": f"⚠ {e}"})
                 continue
-            if not spec.known:
-                verdict["status"] += " (especificação ausente: rode 'mt5x specs')"
             validation.save_validation(db, symbol, tf.name, verdict)
             verdicts.append({"symbol": symbol, **verdict})
+        if sources and not found:
+            missing.append(symbol)
     return verdicts, missing
 
 
