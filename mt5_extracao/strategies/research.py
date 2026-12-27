@@ -86,6 +86,13 @@ def validation_symbols(db, tf, keys):
     return sorted({s for source in sources for s in symbols_with_data(db, source)})
 
 
+def public_verdict(verdict: dict) -> dict:
+    """A CLI e o Plus distinguem triagem e bloqueio sem publicar o manifesto completo."""
+    keys = ("symbol", "strategy", "approved", "status", "params", "checks", "oos_metrics",
+            "monte_carlo", "data_start", "data_end", "bars", "scope", "activation_authorized")
+    return {key: verdict.get(key) for key in keys}
+
+
 def run_validation(db, symbols, tf, keys, config=None, progress: Progress = None):
     """Triagem cronológica com recalibração. Jamais promove uma execução do livro."""
     from dataclasses import asdict
@@ -130,7 +137,10 @@ def run_validation(db, symbols, tf, keys, config=None, progress: Progress = None
                                          else "Exploratório · " + verdict["status"])
                     verdict["approved"] = False
             except ValueError as e:
-                verdicts.append({"symbol": symbol, "strategy": key, "approved": False, "status": f"⚠ {e}"})
+                verdicts.append({"symbol": symbol, "strategy": key, "approved": False, "status": f"⚠ {e}",
+                                 "scope": "blocked", "activation_authorized": False,
+                                 "checks": [{"name": "Pré-requisitos da avaliação", "passed": False,
+                                             "text": str(e), "value": None, "threshold": None}]})
                 continue
             validation.save_validation(db, symbol, tf.name, verdict)
             verdicts.append({"symbol": symbol, **verdict})

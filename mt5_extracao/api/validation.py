@@ -17,8 +17,6 @@ log = logging.getLogger(__name__)
 
 MAX_JOBS = 8
 MAX_SYMBOLS = 200
-VERDICT_KEYS = ("symbol", "strategy", "approved", "status", "params", "checks", "oos_metrics", "monte_carlo",
-                "data_start", "data_end", "bars")         # os mesmos campos de ``mt5x --json validate``
 
 
 def _jsonable(value):
@@ -184,7 +182,7 @@ class ValidationJobs:
                                                          progress=progress)
                 job["result"] = _jsonable({"timeframe": tf.name, "approved": sum(1 for v in found if v["approved"]),
                                            "missing": missing,
-                                           "verdicts": [{k: v.get(k) for k in VERDICT_KEYS} for v in found]})
+                                           "verdicts": [research.public_verdict(v) for v in found]})
             job["state"] = "concluido"
         except Cancelled as error:
             job.update(state="cancelado", error={"state": "cancelado", "message": str(error)})
