@@ -34,6 +34,7 @@
 | P3 | Fonte e histórico da matriz | A matriz localiza a fonte e os livros de cada variante. |
 | P3 | Leitura do catálogo e fichas de robô | O catálogo abre as fichas recentes sem carregar todas as curvas de conta. |
 | P3 | Indicação da evidência no histórico | Os avisos financeiros acompanham a execução de origem. |
+| P3 | Suíte completa em processos sucessivos | A verificação integral isola o consumo de memória dos grupos da suíte. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026
