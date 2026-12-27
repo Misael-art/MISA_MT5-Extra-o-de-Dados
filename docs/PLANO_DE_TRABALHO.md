@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**Registro de continuidade** · [Estado das frentes locais e critérios de retomada](repasse/REGISTRO_FRENTES_MT5X.md). Este ramo preserva trabalho em curso. A prévia do Plus e os critérios de integração estão indicados no registro.
+
 ## Acesso à aba Robôs com fonte ampliada
 
 O cenário de 900×620 com fonte ampliada mantém o acesso ao corpo da aba pelo

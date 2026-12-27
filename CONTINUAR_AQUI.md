@@ -1,5 +1,7 @@
 # Retomar MT5X em um host limpo
 
+**Registro de continuidade** · [Estado das frentes locais e critérios de retomada](docs/repasse/REGISTRO_FRENTES_MT5X.md). Este ramo preserva trabalho em curso. A prévia do Plus e os critérios de integração estão indicados no registro.
+
 ## 07/12/2026 — Regressões do Inventário e dos presets no Windows
 
 O teste do Inventário aciona os comandos reais do menu por código e confere
