@@ -79,8 +79,16 @@ Em 06/12/2026 a contagem está em `combo_book.family_admission`. Ela lê a
 última linha de cada série, conserva a ordem da família declarada e, se o
 chamador já trouxer a soma de livros, copia `opened_together`,
 `max_open_positions` e `blocked_by_cap`. Não apaga entrada e não envia
-ordem. O filtro de uma admissão continua hipótese. O teste
-`tests/test_family_admission.py` ainda não foi executado neste host.
+ordem. O filtro de uma admissão continua hipótese.
+Em 27/12/2026 a verificação encontrou duas falhas na leitura dos sinais.
+No NumPy 2.3.5 o escalar booleano tem o nome de tipo `bool`. Comparar o
+nome com `bool_` rejeitava sinais reais e aceitava classes sem relação com
+eles. A contagem passou a verificar `bool` e `numpy.bool_` pelo tipo.
+Os 24 casos de `tests/test_family_admission.py` e os seis casos de
+`tests/test_combo_agents.py` passaram em Linux. As verificações incluem
+as duas direções, colunas anuláveis e valores inválidos. A contagem depende
+de séries alinhadas na mesma barra fechada. A comparação financeira entre
+a regra de uma admissão e o livro sem o filtro ainda está pendente.
 
 A hipótese é um filtro sobre o livro já armado. Ela não acrescenta chave em
 `SIGNALS`, não cria Expert e não muda `MARKET_NATIVE`.

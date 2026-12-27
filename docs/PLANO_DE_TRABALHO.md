@@ -159,12 +159,12 @@ e na [seção do roadmap](ROADMAP.md#estudo-do-laboratório--filtro-e-saída--06
 Nada desta seção altera runtime, schema, contrato nem resultado. Não é fila
 de implementação. Outro agente pode ler as mesmas funções e registrar outra
 oportunidade. A fila P0 de 13/11/2026 continua na frente. O lucro de um
-backtest fica fora da escolha. O teste focado do combo permanece pendente
-neste host.
+backtest fica fora da escolha. A contagem e os agentes do combo foram
+verificados em Linux em 27/12/2026.
 
 | ID | Leitura | O que fica em aberto |
 |---|---|---|
-| EST-LAB-01 | No máximo uma entrada nova por família armada e por direção. A precedência é ordem declarada no perfil, congelada antes da corrida. | Contagem em `combo_book.family_admission` desde 06/12/2026. O teste focado não rodou neste host. O filtro continua hipótese. |
+| EST-LAB-01 | No máximo uma entrada nova por família armada e por direção. A precedência é ordem declarada no perfil, congelada antes da corrida. | Contagem em `combo_book.family_admission` desde 06/12/2026. Os 24 testes de contagem e seis de agentes passaram em Linux após a correção da leitura de booleanos do NumPy. O filtro continua hipótese. |
 | EST-LAB-02 | Publicar a fração do MFE ainda presente no fechamento. A saída por devolução, com números declarados no perfil, é hipótese à parte. | Outro agente pode preferir o breakeven que o replay Ultra já nomeia. |
 | EST-LAB-03 | A pausa `pause_days` já está na régua e na soma de livros em Python. | Conferir o Strategy Tester nativo. Nenhum Expert novo entra por esta linha. |
 

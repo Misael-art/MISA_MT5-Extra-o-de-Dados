@@ -1,6 +1,6 @@
 """EST-LAB-01: a contagem da família descreve a barra e não recusa entrada."""
+import numpy as np
 import pandas as pd
-
 import pytest
 
 from mt5_extracao import combo_book
@@ -70,3 +70,29 @@ def test_count_does_not_send_orders():
     source = (combo_book.__file__)
     text = open(source, encoding="utf-8").read()
     assert "order_send" not in text and "OrderSend" not in text
+
+
+@pytest.mark.parametrize("dtype", [object, bool, "boolean"])
+@pytest.mark.parametrize("buy", [True, False])
+def test_last_bar_uses_only_real_booleans(dtype, buy):
+    frame = pd.DataFrame(
+        {"entry_long": [not buy, buy], "entry_short": [buy, not buy]}, dtype=dtype)
+    before = frame.copy()
+    count = combo_book.family_admission(
+        _trend(), {"ema_atr": frame}, **combo_book.DECLARED_REGIME)
+    assert count.long_keys == (("ema_atr",) if buy else ())
+    assert count.short_keys == (() if buy else ("ema_atr",))
+    pd.testing.assert_frame_equal(frame, before)
+
+
+@pytest.mark.parametrize("column", ["entry_long", "entry_short"])
+@pytest.mark.parametrize("invalid", [
+    0, 1, "False", None, float("nan"), pd.NA, type("bool_", (), {})(),
+])
+def test_invalid_flag_is_never_treated_as_a_direction(column, invalid):
+    frame = pd.DataFrame(
+        {"entry_long": [np.bool_(False)], "entry_short": [np.bool_(True)]}, dtype=object)
+    frame.at[0, column] = invalid
+    with pytest.raises(ValueError, match="entrada de madrid"):
+        combo_book.family_admission(
+            _trend(), {"madrid": frame}, **combo_book.DECLARED_REGIME)

@@ -10,6 +10,7 @@ posterior, com evidência da tríade, ligar estas saídas.
 import math
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from . import instrument_dossier
@@ -125,7 +126,7 @@ def _entry_flags(frame, key):
 
 
 def _flag(value, key):
-    if value is True or value is False or type(value).__name__ == "bool_":
+    if isinstance(value, (bool, np.bool_)):
         return bool(value)
     raise ValueError(f"A entrada de {key} na barra fechada é verdadeiro ou falso.")
 
