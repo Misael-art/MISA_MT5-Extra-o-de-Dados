@@ -31,6 +31,18 @@ O monitor conta os trabalhos admitidos. As exclusões continuam no resumo. Falha
 - `tests/test_plus_backtest_browser.py` usa um navegador com perfil descartável e uma base temporária. Confere datas, seleção integral de robôs, exigência financeira, revisão, confirmação e reabertura.
 - Repetir no ambiente gerenciado com `.venv/bin/python -m pytest -q` e os caminhos acima. Para os testes de navegador, indique o executável já instalado em `MT5_PLUS_TEST_BROWSER`. A suíte cria e encerra a própria sessão.
 
+### Igualdade de preços e níveis em contratos observados
+
+A soma de uma cotação com o spread pode cair no número de ponto flutuante imediatamente anterior ou posterior ao preço decimal do stop. A diferença já bastava para aceitar uma distância nula ou adiar um toque no nível. O backtest e a reavaliação de saídas do Laboratório agora usam a mesma conversão nas cotações de abertura, máxima, mínima e fechamento, do lado de liquidação da posição.
+
+O motor calcula o tick mais próximo pela fração decimal do contrato. Só corrige a representação se a diferença estiver dentro de quatro espaçamentos do número de ponto flutuante, com teto de 1/16 do tick. A vizinhança depende da escala do preço. Não se aplica o teto como tolerância fixa. As frações genuínas do spread continuam nos preços calculados. As séries de origem e as entradas usadas para produzir os sinais ficam intactas.
+
+Para conferir, execute `python -m pytest -q tests/test_backtest_quote_grid.py tests/test_backtest_contract.py tests/test_trade_resim.py` no ambiente do repositório. Os testes geram barras nos limites de compra e venda, preços a um tick de distância, spread fracionário, viradas de dia, lacunas antes de uma ordem temporal e empate entre stop e alvo. Com uma distância mínima declarada igual a zero, o stop inicial ainda precisa estar estritamente no lado correto. Um toque exato conta como toque.
+
+Recalcule simulações anteriores afetadas. A identidade do motor mudou e os identificadores antigos seguem disponíveis para consulta. Para uma comparação auditável, fixe a série, o contrato, a janela e as premissas. Confira a igualdade das assinaturas dos sinais e reconstrua o preço de liquidação em ticks inteiros quando as cotações e o spread estiverem nessa grade. Registre diferenças por operação, inclusive as que reduzem o saldo. A soma de um livro pode estar correta mesmo quando um toque foi registrado tarde demais.
+
+A verificação em Linux cobriu 387 testes de regressão, 7 no navegador e 7 no PostgreSQL isolado, todos aprovados. O diagnóstico de desenvolvimento teve 16 itens em ordem, dois avisos e nenhuma falha. O confronto com o terminal continua pendente.
+
 ## Comparar métodos sem misturar condições
 
 Em **Backtests**, selecione uma estratégia e escolha **Comparar métodos no lote**. O lote recebe símbolo, tempo, período e parâmetros do formulário revisado. Também é possível começar por **Dados** ou encaminhar uma seleção de **Campanhas** para um novo lote. O plano de campanha anterior permanece intacto.

@@ -2,7 +2,7 @@
 
 **Situação para uso** · A prévia permite investigar dados, reproduzir simulações locais e revisar regras. Nenhum resultado desta entrega habilita negociação. O caminho completo até uma carteira operando no terminal ainda exige homologação.
 
-Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até o [código 11e649b1b5dc](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/commit/11e649b1b5dce2c5580d7bf1f24b5a60eb05a2b6). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
+Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a correção dos preços na grade do ativo, posterior à [revisão de documentação #636](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/636). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
 
 [Roteiro de reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · [Plano e aceite por etapa](PLANO_DE_TRABALHO.md#plus-integridade) · [Validação de instalação e Windows](validacao_instaladores.md)
 
@@ -68,6 +68,8 @@ A revisão de um item dessa matriz precisa identificar o serviço, a rota, o cam
 | P3 | [#632](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/632) a [#635](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/635) | Suíte em processos sucessivos, leitura das avaliações de qualidade v1 e v2, composição histórica dos livros e paginação. |
 
 ## Evidência reproduzível e limites
+
+**Preços de execução** · [O ensaio de fronteiras](INTEGRIDADE_BACKTESTS_PLUS.md#igualdade-de-preços-e-níveis-em-contratos-observados) demonstrou que um resíduo decimal podia permitir um stop a distância nula ou adiar uma saída em ambas as direções. Os dois motores usam o mesmo tratamento na grade declarada. Recalcule qualquer simulação anterior que possa ter sido afetada. A verificação em Linux cobriu 387 testes de regressão, 7 no navegador e 7 no PostgreSQL isolado, todos aprovados. O diagnóstico de desenvolvimento teve 16 itens em ordem, dois avisos e nenhuma falha. O confronto com o terminal continua pendente.
 
 **Leitura da qualidade (#633)** · A compatibilidade entre versões foi examinada em Linux com 250 testes de regressão, 2 em PostgreSQL isolado e 11 no navegador. As referências históricas puderam ser conferidas em leitura. O diagnóstico em modo de desenvolvimento registrou 16 verificações positivas, dois avisos e nenhuma falha. Os avisos dizem respeito ao módulo opcional pandas-ta e à integração nativa fora do diagnóstico offline.
 

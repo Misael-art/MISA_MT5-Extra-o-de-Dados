@@ -2,7 +2,7 @@
 
 ## MT5 Plus · Fila de retomada
 
-[Estado da prévia, limites e próxima verificação](docs/ESTADO_MT5_PLUS_BACKTESTS.md). O código de referência da revisão #635 é `11e649b1b5dc`. A validação técnica local não qualifica uma estratégia para operação.
+[Estado da prévia, limites e próxima verificação](docs/ESTADO_MT5_PLUS_BACKTESTS.md). A [revisão de documentação #636](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/636) foi seguida pela correção de [igualdade entre preços e níveis](docs/INTEGRIDADE_BACKTESTS_PLUS.md#igualdade-de-preços-e-níveis-em-contratos-observados). Recalcule os resultados de versões anteriores antes de comparar saídas. A validação técnica local não qualifica uma estratégia para operação.
 
 **Integridade dos backtests.** Acompanhar o [quadro](docs/PLANO_DE_TRABALHO.md#plus-integridade) e as [provas por etapa](docs/INTEGRIDADE_BACKTESTS_PLUS.md) a partir de UX-13. Repetir em base de QA separada, com o launcher do Plus. Preservar o histórico anterior como diagnóstico. Conferir a janela, a origem, o perfil financeiro e a identidade da execução antes de usar evidências. Não habilitar negociação na prévia. Em P1, comparar a referência com uma mudança por vez. Verificar no livro os vetos e o recibo de execução antes de avaliar uma revisão candidata. Na confirmação, conferir os vereditos pelo ID do ensaio. Uma abertura interrompida consome a janela. Não reclassificar histórico visto como reserva. Para conferir o preset, exportar e reimportar a revisão pelo livro. Exigir dois passes exclusivos do Tester DEMO e aprovação do protocolo exato antes de salvar um Manual verificado.
 

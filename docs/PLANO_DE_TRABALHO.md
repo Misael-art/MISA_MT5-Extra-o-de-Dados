@@ -39,6 +39,7 @@
 | P3 | Campos do livro de operações | Leitura histórica de 22 e 23 colunas, com detecção de uma alteração posterior. |
 | P3 | Paginação e integridade na consulta do livro | Consulta delimitada por banco e bloqueio de troca de versão durante a paginação. |
 | P3 | Estado e documentação de validação | [Critérios e evidências](ESTADO_MT5_PLUS_BACKTESTS.md). Homologação do terminal e da carteira ainda em aberto. |
+| P0 | [Igualdade no tick de liquidação](INTEGRIDADE_BACKTESTS_PLUS.md#igualdade-de-preços-e-níveis-em-contratos-observados) | Comparação de stop e alvo no backtest e na reavaliação. A verificação em Linux cobriu 387 testes de regressão, 7 no navegador e 7 no PostgreSQL isolado, todos aprovados. O diagnóstico de desenvolvimento teve 16 itens em ordem, dois avisos e nenhuma falha. O confronto com o terminal continua pendente. |
 
 <a id="mt5-plus-ux"></a>
 ## MT5 Plus · acompanhamento da auditoria de experiência de 20/12/2026
