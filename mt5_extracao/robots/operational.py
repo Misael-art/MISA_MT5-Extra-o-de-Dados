@@ -43,6 +43,69 @@ _METHODS = {
 }
 
 
+def declared_axes():
+    """Grade nativa da estratégia já registrada. A comparação não cria produto cartesiano."""
+    return {f"python:{key}": dict(name=strategy.info.name, fields={
+             field:dict(values=list(values), unit=STRATEGY_PARAMETERS[key][field].unit,
+                        kind=STRATEGY_PARAMETERS[key][field].kind, current=strategy.default_params[field])
+             for field,values in strategy.param_grid.items()})
+            for key,strategy in BACKTEST_REGISTRY.items() if strategy.param_grid}
+
+
+def _grid(body):
+    raw = body["parameter_grid"]
+    if not isinstance(raw,dict) or set(raw) != {"registered","extra"} or type(raw["registered"]) is not bool:
+        raise ValueError("Escolha os eixos de pesquisa do catálogo.")
+    extra = raw["extra"]
+    catalog = declared_axes()
+    selected = {r for r in body.get("robots") or () if isinstance(r,str)}
+    if (not isinstance(extra,list) or not extra and not raw["registered"] or
+            not selected.intersection(catalog)):
+        raise ValueError("Escolha pelo menos um robô com grade declarada.")
+    limit = 0
+    entries, seen = [], set()
+    for item in extra:
+        if (not isinstance(item,dict) or set(item) != {"robot","field","values"} or
+                not isinstance(item["robot"],str) or item["robot"] not in selected or
+                not isinstance(item["field"],str) or item["field"] not in catalog.get(item["robot"],{}).get("fields",{})
+                or not isinstance(item["values"],list) or not item["values"]):
+            raise ValueError("Os novos valores precisam de um parâmetro do robô selecionado na grade.")
+        robot, name = item["robot"], item["field"]
+        field = STRATEGY_PARAMETERS[robot.split(":",1)[1]][name]
+        control = body.get("strategy_params",{}).get(robot,{}).get(name,catalog[robot]["fields"][name]["current"])
+        limit += len(item["values"])
+        if limit >= MAX_VARIANTS:
+            raise ValueError(f"A referência e os valores adicionais excedem {MAX_VARIANTS} variações.")
+        for v in item["values"]:
+            if (not field.accepts(v) or
+                    (robot == "python:orb" and name == "range_minutes" and (int(v)!=v or v>1440))):
+                raise ValueError(f"Valor incompatível com {name} ou minuto fora do dia.")
+            if (v == control or (robot,name,v) in seen or raw["registered"] and
+                    v in catalog[robot]["fields"][name]["values"]):
+                raise ValueError(f"Valor de {name} repetido na referência ou na grade.")
+            seen.add((robot,name,v))
+        entries.append(dict(robot=robot,field=name,values=list(item["values"])))
+    return dict(registered=raw["registered"],extra=entries)
+
+
+def _axis_variants(strategy, grid, prefix):
+    if not grid:
+        return
+    definition = strategy.param_grid
+    name = "python:"+strategy.key
+    for field,registered in definition.items():
+        values = list(registered) if grid["registered"] else []
+        for item in grid["extra"]:
+            if item["robot"]==name and item["field"]==field:
+                values.extend(item["values"])
+        for v in values:
+            if v == strategy.params[field]:
+                continue
+            item = get_strategy(strategy.key,**{**strategy.params,field:v})
+            label = f"{field} = {v}"
+            yield Variant("parameter", f"{prefix} · {label}" if prefix else label, item)
+
+
 def catalog():
     from mt5_extracao.trade_analytics.execution import modes as registry
     routes = [
@@ -69,7 +132,7 @@ def catalog():
     return dict(routes=routes, methods=[dict(id=k, name=label, fields=fields) for k, (label, fields) in _METHODS.items()],
                 fields={k: dict(label=label, value=default, min=lo, max=hi, step=step)
                         for k, (label, default, lo, hi, step) in _FIELDS.items()},
-                cap=MAX_VARIANTS,
+                cap=MAX_VARIANTS, axes=declared_axes(),
                 scope="Entrada a mercado na abertura seguinte ao sinal, em compra ou venda. Veja as condições na "
                       "ficha. No livro, compare saídas e gradientes nas mesmas entradas, só para pesquisa. "
                       "Ordens de entrada limitadas, stop e stop-limit ainda não têm adaptador neste percurso.")
@@ -113,7 +176,8 @@ def normalize(body):
         if key == "vwap_bands" and "volume_source" in values and body.get("vwap", "auto") != "auto":
             raise ValueError("Escolha o volume do VWAP em apenas um campo.")
         result[robot] = dict(values)
-    return {"methods": methods, "method_values": clean, "strategy_params": result}
+    return {"methods": methods, "method_values": clean, "strategy_params": result,
+            **({"parameter_grid":_grid(body)} if "parameter_grid" in body else {})}
 
 
 @dataclass(frozen=True)
@@ -184,7 +248,9 @@ def _incompatible(mode, robot, tf):
 def variants(robot, prefix, symbol, tf, settings, request, exclusions):
     """Cada variante é montada novamente a partir do controle. Nunca encadear alterações."""
     methods, p = request.get("methods", []), request.get("method_values", {})
-    yield Variant("reference", prefix or ("Referência" if methods else None), robot)
+    grid=request.get("parameter_grid")
+    yield Variant("reference", prefix or ("Referência" if methods or grid else None), robot)
+    yield from _axis_variants(robot,grid,prefix)
     for mode in methods:
         name = _METHODS[mode][0]
         label = f"{prefix} · {name}" if prefix else name

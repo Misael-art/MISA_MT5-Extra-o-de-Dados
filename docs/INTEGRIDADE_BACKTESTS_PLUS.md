@@ -232,3 +232,22 @@ Reprodução em base sintética isolada, sem abrir o terminal
 A prova condicional `tests/test_plus_archive_pg.py` usa apenas o schema de QA descartável do PostgreSQL. Para o fluxo na tela, execute `tests/test_plus_archive_browser.py` com o navegador de testes. Os dois verificam dados sintéticos e não exigem uma conta.
 
 A conciliação separa preços, horário, volume, ordem e marcas de evento. Quando o recibo contém as máscaras de divergência, o total precisa coincidir com a quantidade de registros afetados. Consulte os campos da [estrutura MqlTick](https://www.mql5.com/en/docs/constants/structures/mqltick) e a distinção entre modos de [CopyTicks](https://www.mql5.com/en/docs/series/copyticks). Campos repetidos podem acompanhar uma alteração em outro campo. Um bit sem semântica documentada continua registrado e impede afirmar que as duas fitas são iguais.
+
+## P2 · Grade de hipóteses e seleção em grupo
+
+1. Marque as estratégias em **Backtests**. Abra **Comparar parâmetros de entrada e saída das estratégias**. Use os valores registrados pelos robôs ou indique outros valores para um eixo já cadastrado. O valor de controle vem da configuração efetiva da estratégia. Um ensaio muda um parâmetro ou um método operacional por vez. A seleção dos dois tipos de comparação não gera o produto cartesiano. As restrições da estratégia, do instrumento e do tempo de decisão permanecem válidas.
+2. Antes da procura, separe a confirmação e a reserva. Valores incompatíveis, repetidos ou fora da faixa precisam de revisão. O número de combinações deve respeitar a capacidade da pesquisa e o orçamento de trabalhos. O piso de hipóteses inclui controles e tentativas observadas. Informe também os testes externos da mesma família.
+3. Concluído o lote de procura, abra **Ver livro**. Uma alternativa é manter só o ensaio aberto. Para estudar um grupo, escolha **Marcar toda a grade** ou selecione manualmente as demais hipóteses. A navegação mostra até 50 linhas de cada vez. Mudar a seleção desmarca a declaração. O ensaio aberto faz parte do grupo. O servidor descarta os itens fora da escolha e preserva a precedência registrada no plano.
+4. Confirme a escolha uma vez. O protocolo verifica a origem, o método, o controle e o custo de cada ensaio. Os testes de cada etapa adotam as mesmas janelas e a mesma correção para a família inteira. O grupo tem acesso único por etapa. Cada parecer tem o seu identificador e remete à escolha inicial, ao manifesto e à avaliação anterior.
+5. Abra o livro de uma hipótese que continua elegível para confirmar o grupo. Revise depois a lista antes de abrir a reserva. Uma hipótese que perdeu os critérios não volta à etapa seguinte. O acesso é registrado antes do cálculo. Se houver interrupção após abrir a janela, um resultado parcial não qualifica um participante. Uma nova pesquisa precisa de dados ainda inéditos.
+6. Para seguir até a carteira, as três etapas precisam ter sido concluídas por pelo menos dois participantes compatíveis. Cumprir esses critérios deixa pendentes a reprodução dos presets, o Tester, o replay e a medição conjunta.
+
+**Custo da avaliação.** O orçamento considera até quatro cálculos por alternativa na seleção e seis na confirmação ou reserva, incluindo a reprodução da origem e da referência. Ao marcar o grupo, confira o máximo por etapa. O serviço recusa antes de congelar se a próxima etapa puder exigir mais do que o teto registrado. O critério de Bonferroni usa a família original mesmo quando há poucos sobreviventes. Com muitos candidatos, o total de sorteios aumenta para permitir resolução suficiente. O serviço recusa uma família que ultrapasse a resolução disponível. A aprovação por hipótese não constitui uma segunda reserva para avaliar a carteira.
+
+Na bancada descartável, use `tests/test_plus_research_grid.py`, `tests/test_plus_forward_group.py`, `tests/test_plus_forward.py` e as jornadas de navegador de grade e grupo. Os cenários positivos de controle injetam critérios artificiais. A jornada de navegador verifica a interrupção da sequência por amostra insuficiente.
+
+O diagnóstico retrospectivo e o protocolo prospectivo dimensionam a reamostragem antes da apuração.
+Com alfa de 5%, o piso é o maior entre a configuração, 2.000 e 40 vezes a quantidade de hipóteses,
+até o limite de 100.000 reamostragens. O livro mostra o menor valor ajustado atingível. Acima de
+5.000 hipóteses o protocolo permanece indisponível com esses parâmetros. Mesmo nas famílias menores,
+a resolução numérica sozinha não demonstra precisão estatística nem robustez fora da amostra.

@@ -60,10 +60,15 @@ export function displayStatistics(result) {
     { label: "IC " + fmt.pct(1 - criteria.alpha, 0) + " da média diária", value: interval },
     { label: "p ajustado", num: true, value: r => fmt.num(r.block.p_adjusted, 5) },
   ], rows),
+  h("p", { class: criteria.family > criteria.alpha * (criteria.draws + 1) ? "warn" : "hint" },
+    "Menor p ajustado possível com esta família · " +
+    fmt.num(Math.min(1,criteria.family / (criteria.draws + 1)), 6) +
+    (criteria.family > criteria.alpha * (criteria.draws + 1) ?
+      ". Mesmo sem excedências, a quantidade de sorteios não permite concluir significância." : ".")),
   rows.map(item => h("p", { class: item.passed ? "hint" : "warn" },
     item.name + " · " + (item.passed ? "critérios atendidos" : "critérios pendentes em " + failures(item).join(", ")))),
   h("p", { class: "hint" }, "Mínimo de " + criteria.min_trades + " operações e " + criteria.min_by_side +
-    " por direção, " + criteria.min_sessions + " dias, " + criteria.min_active_sessions + " ativos. PF acima de " +
+    " por direção, " + criteria.min_sessions + " dias, " + criteria.min_active_sessions + " dias com entradas. PF acima de " +
     fmt.num(criteria.min_pf) + " e queda máxima de " + fmt.pct(criteria.max_drawdown) + "."),
   h("p", { class: "hint" }, "Blocos de " + criteria.block_length + " dias observados no servidor, incluindo dias sem operação. " +
     fmt.int(criteria.draws) + " sorteios quando houver amostra. Bonferroni para " + criteria.family + " hipóteses. " +

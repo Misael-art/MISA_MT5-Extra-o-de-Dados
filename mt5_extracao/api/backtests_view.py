@@ -409,7 +409,8 @@ class BacktestBatches:
                 raise StudyError("cobertura_alterada", "A base ou o robô mudou. Revise o lote novamente.", 409)
             review = self.review(ctx, body)
             if ("review_id" in body or "matrix" in body or request["methods"] or request["strategy_params"] or request.get("forward")
-                    or "study_risk_pct" in request or "study_costs" in request or "study_clock" in request) and body.get("review_id") != review["review_id"]:
+                    or "study_risk_pct" in request or "study_costs" in request or "study_clock" in request
+                    or "parameter_grid" in request) and body.get("review_id") != review["review_id"]:
                 raise StudyError("revisao_alterada", "Dados, custos ou método mudaram. Revise o lote novamente.", 409)
             directives = list(batch_review.directives(review))
             context = batch_review.context(review)

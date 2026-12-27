@@ -94,10 +94,11 @@ def ensure_schema(db):
                           "history_json TEXT NOT NULL, PRIMARY KEY (batch_id, job_key))"))
 
 
-def checkpoint(db, batch_id):
-    if not inspect(db.engine).has_table("_robot_batch_queue"):
+def checkpoint(db, batch_id, *, connection=None):
+    from contextlib import nullcontext
+    if not inspect(db.engine if connection is None else connection).has_table("_robot_batch_queue"):
         return None
-    with db.engine.connect() as conn:
+    with (db.engine.connect() if connection is None else nullcontext(connection)) as conn:
         row = conn.execute(text("SELECT * FROM _robot_batch_queue WHERE batch_id=:b"), {"b": batch_id}).mappings().first()
         if row is None:
             return None

@@ -18,6 +18,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P2 · Campanha e carteira histórica** A assinatura anterior ao enriquecimento da matriz, os pares (lote, trabalho), os passes, o proprietário e a primeira divergência ficam disponíveis no Laboratório. A carteira reconstitui a ordem do estudo e concilia custos e participantes. Ver [Conferência histórica](INTEGRIDADE_BACKTESTS_PLUS.md#p2--conferência-de-campanha-e-carteira-histórica).
 
+**P2 · Grade e validação em grupo** A escolha individual continua disponível. A escolha em grupo compartilha a revisão dos dados e mantém uma referência, uma decisão e uma cadeia de avaliações por hipótese. Ver [Grade de hipóteses](INTEGRIDADE_BACKTESTS_PLUS.md#p2--grade-de-hipóteses-e-seleção-em-grupo).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

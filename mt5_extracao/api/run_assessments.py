@@ -7,7 +7,22 @@ from .studies import StudyError
 def parse(body):
     action = body.get("action")
     if action == "forward":
-        if (set(body) != {"action", "step", "run_id", "protocol_id", "acknowledge"} or
+        fields = {"action", "step", "run_id", "protocol_id", "acknowledge"}
+        if "members" in body:
+            from mt5_extracao.robots.operational import MAX_VARIANTS
+            values = body["members"]
+            if (body.get("step") != "select" or not isinstance(values, list) or
+                    not 1 <= len(values) < MAX_VARIANTS or
+                    any(not isinstance(k, str) or not re.fullmatch("[a-f0-9]{32,64}", k) for k in values) or
+                    len(values) != len(set(values)) or body.get("run_id") in values):
+                raise StudyError("parametro_invalido", "Escolha somente outras hipóteses da mesma procura.")
+            fields.add("members")
+        if "group" in body:
+            if (body.get("step") not in ("confirm", "holdout") or not isinstance(body["group"], str)
+                    or not re.fullmatch("[a-f0-9]{64}", body["group"])):
+                raise StudyError("parametro_invalido", "Consulte a assinatura atual do grupo.")
+            fields.add("group")
+        if (set(body) != fields or
                 body["step"] not in ("select", "confirm", "holdout") or body["acknowledge"] is not True or
                 any(not isinstance(body[k], str) or not re.fullmatch(r"[a-f0-9]{32,64}", body[k])
                     for k in ("protocol_id", "run_id"))):
@@ -39,6 +54,9 @@ def execute(ctx, request, *, check, progress):
         if request["action"] == "forward":
             from mt5_extracao.experiments import forward
             progress("Conferindo a seleção e as janelas registradas…")
+            if "group" in request or "members" in request:
+                from mt5_extracao.experiments import forward_group
+                return forward_group.evaluate(ctx.db, request, guard=guard, progress=progress)
             return forward.evaluate(ctx.db, ctx.config, request["run_id"], request["protocol_id"],
                                     request["step"], guard=guard)
         if request["action"] == "diagnose":

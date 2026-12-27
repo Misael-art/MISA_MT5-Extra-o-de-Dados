@@ -173,8 +173,12 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
     rules = rules or strategy.exit_rules()
     required = sorted(set(data_eligibility.requirements(dict(source_id="bars",
                       required_columns=strategy.required_columns))) | {"ohlcv"})
+    from mt5_extracao.composition.registry import STRATEGY_PARAMETERS
     minimum = int(strategy.min_bars)
     indicator = max(int(params[k]) for k in ("fast", "slow", "trend")) if strategy.key == "ema_atr" else 0
+    for field, prop in STRATEGY_PARAMETERS.get(strategy.key, {}).items():
+        if field in strategy.param_grid and prop.unit == "bar":
+            indicator = max(indicator, int(params[field]))
     if composition and composition["conditional_policy"]["mode"] == "temporal_atr_v1":
         from mt5_extracao.strategies.temporal_atr import ATR_SEED_BARS
         indicator = max(indicator, ATR_SEED_BARS)

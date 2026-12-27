@@ -131,7 +131,7 @@ def financial_context(context):
     return config
 
 
-def load(db, run_id, *, expected_subject=None):
+def load(db, run_id, *, expected_subject=None, shared=None):
     records = runs.load_runs(db, run_id=run_id)
     if not records or not subject(records[0]):
         raise ValueError("O ensaio precisa de série e recibo Python congelados. Refaça o backtest local.")
@@ -151,7 +151,9 @@ def load(db, run_id, *, expected_subject=None):
     if adapter and (adapter.strategy().params != strategy.params or adapter.strategy().key != key or
                     adapter.backtest_config(settings) != settings):
         raise ValueError("A composição não corresponde aos parâmetros ou risco da execução.")
-    snap = datasets.load(db, record["data_manifest_id"])
+    snap = datasets.load(db, record["data_manifest_id"]) if shared is None else shared
+    if snap.manifest_id != record["data_manifest_id"]:
+        raise ValueError("O manifesto da hipótese é diferente da série compartilhada.")
     data = snap.bars
     if (record["symbol"] != snap.manifest["symbol"] or source.name != snap.manifest["timeframe"]
             or len(data) != record["bars"] or str(data.time.iloc[0]) != record["data_start"]

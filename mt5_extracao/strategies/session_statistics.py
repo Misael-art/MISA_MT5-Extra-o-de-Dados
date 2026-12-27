@@ -44,8 +44,10 @@ class Protocol:
     def for_config(cls, config, family=1):
         from .research import criteria
         c = criteria(config)
+        # Mesma resolução antes de observar o resultado, na procura e no diagnóstico histórico.
+        minimum = min(100000, int(2 * family / cls.alpha))
         return cls(min_trades=c.min_trades, min_pf=c.min_profit_factor, max_drawdown=c.max_drawdown,
-                   draws=max(2000, c.mc_runs), seed=c.seed, family=family)
+                   draws=max(2000, c.mc_runs, minimum), seed=c.seed, family=family)
 
 
 def bootstrap(values, policy, *, check=None):
