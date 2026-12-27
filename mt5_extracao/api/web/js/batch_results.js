@@ -94,6 +94,9 @@ export function retryJob(activeJob, resume) {
 }
 
 export function outcomeLabel(row) {
+  if (row.financial_status?.limited) {
+    return (row.skipped ? "Reutilizado · " : "") + row.financial_status.label;
+  }
   const label = row.exploratory ? "Exploratório" : "Validar";
   if (row.skipped) return "Reutilizado · " + label;
   return row.exploratory ? label : "Calculado · validar";

@@ -588,3 +588,13 @@ A lista em **Robôs** conta todas as execuções visíveis de cada robô. A fich
 Os catálogos de seleção, a consulta da carteira, o Dossiê e a busca de presets usam cabeçalhos. No carregamento de baterias, o sistema busca os resumos citados em grupos de até 100 e confere o fator de lucro a partir do livro, inclusive em baterias antigas. A seleção de uma bateria abre os dados completos de um ensaio. A recuperação de operações antigas no Laboratório consulta grupos de até 32 execuções ausentes no livro. Na retomada de experimentos, a consulta de uma execução reutilizável usa o índice e o recibo de integridade. O gráfico de apresentação fica fora desse recibo.
 
 Os testes `test_plus_catalog_summary{,_pg,_browser}.py` em `tests` registram as consultas SQL, confrontam ordem, gráfico e bateria com a leitura integral e conferem no navegador a distinção entre protocolo e revisão. A leitura integral continua disponível para o ensaio selecionado. As interfaces legadas de catálogo completo da CLI e do SDK preservam seus contratos.
+## P3 · Indicação da evidência no histórico
+
+O livro, o histórico, a tabela de lote, a ficha do robô e a matriz informam as premissas da execução salva. Em **Dados › Volume, robô e benchmark**, confira **Retorno observado**. A coluna conserva o cálculo anterior e usa o resultado mais recente de cada robô para o ativo e o tempo. O aviso corresponde ao retorno mostrado. Em empate, vale a restrição mais forte entre os resultados que produziram o valor. Passe o ponteiro sobre o retorno para identificar as execuções.
+
+- **Não confiável · contrato ausente** indica um ensaio que declarou ausência de contrato. Atualizar o cadastro preserva o histórico. Revise a janela e execute de novo para obter um novo cálculo.
+- **Histórico · premissas não comprovadas** indica falta de recibo das premissas financeiras. Registros de outras origens têm indicação própria.
+- **Exploratório** mantém as restrições registradas. **Contrato documentado** ainda exige consultar a validação científica, a comparação nativa e os limites de carteira antes de qualquer promoção.
+- **— vetos** indica uma contagem indisponível. **0 vetos** exige uma contagem registrada e nula. Uma operação parcial sem direção mostra **Não registrado** e fica sem regra de compra ou venda atribuída.
+
+A conclusão de um lote local invalida a leitura anterior de **Dados** e **Robôs**. Uma leitura iniciada antes da conclusão fica impedida de repor o resultado antigo no cache. Para conferir os estados, use `tests/test_plus_saved_warnings.py` e as variantes `_pg` e `_browser`. Os testes cobrem empates, encerramento de lote, leitura simultânea, atualização posterior de cadastro, indicação no livro e preservação de registros parciais.

@@ -46,6 +46,8 @@
 
 **P3 · Leitura do catálogo e fichas de robô** No detalhe de Robôs, confira as últimas 20 execuções e a identificação de estudo ou plano. Para ensaios anteriores, use a matriz.
 
+**P3 · Indicação da evidência no histórico** Consulte as premissas de cada execução na matriz, no livro e em Dados. Uma atualização do contrato conserva a classificação do histórico.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

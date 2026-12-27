@@ -1456,8 +1456,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return JSONResponse(job, status_code=202)
 
     def _forget_base_extras():
-        with ctx._cache_lock:
-            ctx._cache.pop("base_extras", None)
+        ctx.invalidate_results()
 
     @app.get("/api/data/base")
     def data_base(sort: str = Query("", max_length=40), reverse: bool = False, selected: str = Query("", max_length=20000),
@@ -1984,6 +1983,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         body = await _body(request)
         result = await run_in_threadpool(_preset_call, robots_mod.battery, key, body)
         if isinstance(result, dict):
+            ctx.invalidate_results()
             report = result["battery"]
             ctx.events.add("robos", f"Bateria de segurança de {key}: {'aprovada' if report['approved'] else 'reprovada'}.",
                            "INFO" if report["approved"] else "WARNING")
@@ -2007,8 +2007,7 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                                              _preset_call, *args, ident=ident, restart=restart)
         if isinstance(result, dict):
             if robot:
-                with ctx._cache_lock:
-                    ctx._cache.pop("robots", None)
+                ctx.invalidate_results()
             run = result["run"] if robot else result
             ctx.events.add("robos" if robot else "backtest",
                            f"Backtest {key or run['strategy']} em {run['symbol']} {run['timeframe']}: "

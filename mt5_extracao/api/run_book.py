@@ -1,4 +1,5 @@
 """Leitura paginada do livro canônico. Nada é estimado a partir de um resultado antigo."""
+from mt5_extracao.robots.saved_evidence import financial_status, veto_count
 from .studies import StudyError
 
 PAGE = 50
@@ -51,19 +52,28 @@ def book(db, run_id, offset=0):
     sheet = m.get("method") or {}
     if not sheet:
         issues.append("Sem ficha congelada. As regras atuais não serão atribuídas a este resultado.")
-    trades = rows.iloc[offset:offset+PAGE].to_dict("records")
+    page = rows.iloc[offset:offset+PAGE]
+    trades = page.astype(object).where(page.notna(), None).to_dict("records")
     for trade in trades:
-        side = "Compra" if trade["direction"] == 1 else "Venda"
-        trade["entry_reason"] = sheet.get(side)
+        side = {1: "Compra", -1: "Venda"}.get(trade["direction"])
+        trade["entry_reason"] = sheet.get(side) if side else None
+    if not rows["direction"].isin([1, -1]).all():
+        issues.append("Há operações sem lado registrado no livro.")
     vetoes = ((trajectory or {}).get("observations", {}).get("entry_vetoes")
               if trajectory else None)
     if vetoes is None:
-        vetoes = m.get("entry_veto_examples", [])
-    if len(vetoes) != sum(m.get("entry_vetoes", {}).values()):
+        vetoes = m.get("entry_veto_examples") or []
+    count = veto_count(m)
+    if count is None:
+        issues.append("Contagem de vetos indisponível para este ensaio.")
+    elif len(vetoes) < count:
         issues.append("Só existe uma amostra dos vetos. A contagem completa consta no resumo.")
+    elif len(vetoes) > count:
+        issues.append("A lista de vetos excede a contagem do resumo.")
     return _jsonable(dict(run_id=run_id, robot=record["robot_key"], symbol=record["symbol"],
                     timeframe=record["timeframe"], data_manifest_id=record.get("data_manifest_id"),
-                    evidence=evidence, subject=signature, forward=plan,
+                    evidence=evidence, subject=signature, forward=plan, veto_count=count,
+                    financial_status=financial_status(m),
                     method=sheet, params=record.get("params"), equity=record.get("equity") if offset == 0 else None,
                     identity=m.get("execution_identity"), receipt=m.get("execution_receipt"),
                     clock=(m.get("comparison_context") or {}).get("clock"),
@@ -72,7 +82,7 @@ def book(db, run_id, offset=0):
                     totals={k: m.get(k) for k in ("entry_signals", "entry_attempts", "entry_vetoes", "trades",
                                                    "net_profit", "currency", "delayed_day_exits", "exploratory")},
                     issues=issues, trades=trades, vetoes=vetoes[offset:offset+PAGE], offset=offset,
-                    page_size=PAGE, total_trades=len(rows), total_vetoes=len(vetoes),
+                    page_size=PAGE, total_trades=len(rows), total_vetoes=len(vetoes) if vetoes or count is not None else None,
                     more=offset+PAGE < max(len(rows), len(vetoes))))
 
 def history(db, offset=0, series_of=None):
@@ -103,7 +113,9 @@ def history(db, offset=0, series_of=None):
             for row in rows:
                 item = dict(row)
                 metrics = json.loads(item.pop("metrics_json"))
-                item["protocol"] = (metrics.get("backtest_scope") or {}).get("forward_protocol")
+                item["financial_status"] = financial_status(metrics)
+                scope = metrics.get("backtest_scope")
+                item["protocol"] = scope.get("forward_protocol") if isinstance(scope, dict) else None
                 item["variant"] = metrics.get("method_variant") or ("Ver ficha" if metrics.get("method") else None)
                 items.append(item)
     return dict(items=items[:size], size=size, offset=offset, more=len(items)>size)

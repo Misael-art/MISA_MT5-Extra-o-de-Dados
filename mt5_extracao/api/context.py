@@ -101,6 +101,7 @@ class ApiContext:
         self.started = time.time()
         self.log_dir = Path(log_dir) if log_dir else None
         self._cache = {}
+        self._results_revision = 0
         self.instance_probes = threading.BoundedSemaphore(2)
         self._cache_lock = threading.Lock()
 
@@ -132,15 +133,25 @@ class ApiContext:
                 self._db_error = None
         return self.db
 
+    def invalidate_results(self):
+        """Evita publicar dados anteriores ao encerramento de um teste."""
+        with self._cache_lock:
+            self._results_revision += 1
+            for key in ("robots", "base_extras"):
+                self._cache.pop(key, None)
+
     def cached(self, key, seconds, producer):
         now = time.monotonic()
         with self._cache_lock:
+            revision = self._results_revision
             hit = self._cache.get(key)
             if hit and now - hit[0] < seconds:
                 return hit[1]
         value = producer()
         with self._cache_lock:
-            self._cache[key] = (now, value)
+            # Um produtor anterior ao encerramento pode acabar depois da invalidação.
+            if key not in ("robots", "base_extras") or revision == self._results_revision:
+                self._cache[key] = (now, value)
         return value
 
     # --- saúde e aparência ------------------------------------------------------------------------------

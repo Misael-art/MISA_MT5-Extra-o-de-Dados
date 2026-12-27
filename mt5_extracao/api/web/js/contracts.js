@@ -49,16 +49,23 @@ export const vetoReasons = {
   expired_day: "Sinal expirou na virada do dia", session: "Fora da sessão ou limite diário", cooldown: "Intervalo entre entradas"
 };
 
+export function sideLabel(value) {
+  return value === 1 ? "Compra" : value === -1 ? "Venda" : "Não registrado";
+}
+
 export function entryAudit(m) {
   if (m?.entry_attempts == null) return null;
+  const counts = m.entry_vetoes;
+  const known = counts && typeof counts === "object" && !Array.isArray(counts) &&
+    Object.values(counts).every(n => Number.isInteger(n) && n >= 0);
   return h("details", { class: "section" },
     h("summary", {}, (m.entry_signals != null ? m.entry_signals + " sinais · " : "") + m.entry_attempts + " tentativas de entrada · " + m.trades + " operações · " +
-      (Object.entries(m.entry_vetoes).map(([k, n]) => n + " " + (vetoReasons[k] || k)).join(" · ") || "sem vetos")),
-    h("p", { class: "hint" }, "Amostra dos primeiros 64 vetos no relógio da série. A contagem inclui todos."),
-    table([{ label: "Abertura", value: r => r.at }, { label: "Lado", value: r => r.direction > 0 ? "Compra" : "Venda" },
+      (known ? Object.entries(counts).map(([k, n]) => n + " " + (vetoReasons[k] || k)).join(" · ") || "sem vetos" : "vetos não registrados")),
+    h("p", { class: "hint" }, known ? "Amostra dos primeiros 64 vetos no relógio da série. A contagem inclui todos." : "Contagem de vetos indisponível."),
+    table([{ label: "Abertura", value: r => r.at }, { label: "Lado", value: r => sideLabel(r.direction) },
       { label: "Motivo", value: r => vetoReasons[r.reason] || r.reason }, { label: "Entrada", value: r => r.entry },
       { label: "Cotação de saída", value: r => r.close_side }, { label: "Stop", value: r => r.stop },
       { label: "Alvo", value: r => r.target }, { label: "Lotes", value: r => r.volume },
       { label: "Margem", value: r => r.margin }, { label: "Custo", value: r => r.cost },
-      { label: "Disponível", value: r => r.available }], m.entry_veto_examples || [], { maxHeight: "270px", empty: "Sem recusas." }));
+      { label: "Disponível", value: r => r.available }], m.entry_veto_examples || [], { maxHeight: "270px", empty: known ? "Sem recusas." : "Lista de vetos indisponível." }));
 }

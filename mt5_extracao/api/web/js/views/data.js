@@ -153,7 +153,7 @@ export function render(main) {
     syncSeriesActions();
     revealReview(extractionSymbol);
   }
-  const LEGEND = "Volume: média diária dos últimos 30 dias de dados da base (real quando a corretora informa, senão de ticks). Robô Lucrativo: maior retorno entre os robôs cujo backtest mais recente na série deu lucro; lucro em um teste não é aprovação. Status da Base: pela data da última barra gravada; não certifica integridade ou cobertura. Favoritos ficam sempre no topo.";
+  const LEGEND = "O volume usa a média diária dos últimos 30 dias, real ou de ticks. O retorno considera o último teste de cada robô na série e mostra o maior retorno entre os que deram lucro. Em empate, o aviso indica a maior restrição. Esse valor não comprova aprovação. O status indica a data da última barra. Favoritos ficam no topo.";
   const SORTABLE = new Set(["★", "Ativo", "Volume", "Robô Lucrativo", "Status da Base", "Benchmark", "Detalhes na Base", "Seleção"]);
   const visible = () => {
     const q = filter.value.trim().toUpperCase();
@@ -177,6 +177,8 @@ export function render(main) {
   }
   function rowOf(r) {
     const [star, , volume, profit, status] = r.texts;
+    const evidence = r.return_evidence;
+    const sources = evidence?.runs.map(v => v.robot + " · " + v.run_id).join("\n");
     return h("tr", { class: checked.has(r.key) ? "marked" : "" },
       h("td", {}, h("input", { type: "checkbox", checked: checked.has(r.key), "aria-label": `Marcar ${seriesName(r)}`,
         onchange: (e) => {
@@ -191,7 +193,8 @@ export function render(main) {
       h("td", {}, actions(r)),
       extraColumns.checked && [
         h("td", { class: "num" }, volume),
-        h("td", { class: r.profit > 0 ? "good" : "" }, profit),
+        h("td", { title: sources || "" }, evidence?.limited ? profit.replace(/^(🟢|🔴|⚪) /, "") : profit,
+          evidence && h("div", { class: evidence.limited ? "warn" : "muted" }, evidence.label)),
         h("td", {}, r.benchmark || "—", " ", h("button", { class: "link", "aria-label": `Benchmark de ${r.symbol}`, onclick: () => editBenchmark(r) }, "editar"))]);
   }
   function markVisible(value) {
@@ -645,9 +648,9 @@ export function render(main) {
         { label:"Ativo", value:x=>x.symbol }, { label:"TF", value:x=>x.timeframe },
         { label:"Operações", num:true, value:x=>x.run ? fmt.int(x.run.metrics.trades) : "—" },
         { label:"Lucro líquido", num:true, value:x=>x.run ? fmt.signed(x.run.metrics.net_profit) : "—",
-          cls:x=>x.run ? fmt.signClass(x.run.metrics.net_profit) : "" },
+          cls:x=>x.run && !x.financial_status?.limited ? fmt.signClass(x.run.metrics.net_profit) : "" },
         { label:"Retorno", num:true, value:x=>x.run ? fmt.pct(x.run.metrics.return_pct) : "—",
-          cls:x=>x.run ? fmt.signClass(x.run.metrics.return_pct) : "" },
+          cls:x=>x.run && !x.financial_status?.limited ? fmt.signClass(x.run.metrics.return_pct) : "" },
         { label:"Fator de lucro", num:true, value:x=>x.run ? fmt.num(x.run.metrics.profit_factor) : "—" },
         { label:"Livro", value:x=>bookButton(x.run) },
         { label:"Situação", wrap:true, value:x=> x.run ?
@@ -876,7 +879,7 @@ export function render(main) {
     const rows = visible();
     const cols = [["Seleção", "Seleção"], ["★", "★"], ["Ativo / TF", "Ativo"], ["Cobertura", "Detalhes na Base"],
       ["Status da Base", "Status da Base"], ["Ações", null]];
-    if (extraColumns.checked) cols.push(["Volume", "Volume"], ["Robô Lucrativo", "Robô Lucrativo"], ["Benchmark", "Benchmark"]);
+    if (extraColumns.checked) cols.push(["Volume", "Volume"], ["Retorno observado", "Robô Lucrativo"], ["Benchmark", "Benchmark"]);
     const s = base.summary;
     clear(body, h("div", { class: "inventory-summary" },
       h("span", {}, `${s.symbols} ativo(s) · ${s.series} série(s) · ${fmt.int(s.bars)} barras${rows.length !== items.length ? ` · ${rows.length} visível(is) no filtro` : ""} · ${base.time_basis === "utc" ? "UTC" : "hora do servidor"}`),

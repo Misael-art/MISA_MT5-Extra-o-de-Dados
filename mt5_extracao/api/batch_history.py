@@ -41,6 +41,7 @@ class LocalBatchHistory:
         if not limit:
             return data
         from collections import Counter
+        from mt5_extracao.robots.saved_evidence import financial_status
         view = {k: v for k, v in data.items() if k not in ("lines", "request", "result")}
         view["lines"] = data.get("lines", [])[-8:]
         if not data.get("result"):
@@ -62,6 +63,8 @@ class LocalBatchHistory:
             compact = dict(row)
             run = row.get("run")
             if run:
+                compact["financial_status"] = financial_status(
+                    run["metrics"], run["source"], planned=row.get("exploratory", False))
                 metrics = {k: run["metrics"].get(k) for k in
                            ("trades", "win_rate", "profit_factor", "profit_factor_status", "return_pct",
                             "max_drawdown_pct", "max_floating_drawdown_pct", "net_profit")}
