@@ -1,18 +1,19 @@
 // Arquivo local, lido pela API autenticada. Não usar as rotas do Tester ou do diário SIM.
-import { clear, fmt, h, table } from "../core.js";
+import { api, clear, fmt, h, table } from "../core.js";
+import { differences } from "../portfolio_difference.js";
 
 function stamp(ms) {
   const d = new Date(ms).toISOString();
   return d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4) + "  " + d.slice(11, 19);
 }
 
-export function ultraReplay() {
+export function ultraReplay(archivedId = "") {
   const file = h("input", { type: "file", accept: ".json", "aria-label": "Recibo Ultra" });
   const message = h("p", { role: "status", class: "hint" }, "Abra o receipt.json de uma carteira de campeões conciliada. O Plus confere os dados localmente.");
   const body = h("div");
   const panel = h("details", { class: "card ultra-history" },
     h("summary", {}, "Ultra · Reproduzir carteira do Tester"),
-    h("div", { class: "toolbar" }, file, message), body);
+    h("div", { class: "toolbar" }, archivedId ? null : file, message), body);
   let timer, generation = 0;
   const pause = () => { clearInterval(timer); timer = null; };
   panel.ontoggle = () => { if (!panel.open) pause(); };
@@ -97,7 +98,7 @@ export function ultraReplay() {
     clear(body,
       h("div", { class: "toolbar" }, h("strong", {}, stamp(data.start).slice(0, 10) + " a " + stamp(data.end - 1).slice(0, 10)),
         "Relógio do Tester · histórico experimental", h("span", { class: "spacer" }), save),
-      metrics, lanes, graph, label, cursor,
+      differences(data, money), metrics, lanes, graph, label, cursor,
       h("details", {}, h("summary", {}, "Conferir módulos e resultado final por estratégia"),
         h("p", { class:"hint" }, "Queda máxima do saldo realizado · " + money.format(data.cash_dd/100) +
           " · Passos indicam volume da posição. O risco em aberto e o drawdown flutuante exigem a série patrimonial."),
@@ -113,6 +114,13 @@ export function ultraReplay() {
         h("button", { onclick: () => seek(last) }, "Conferir encerramento")),
       h("p", { class: "hint" }, "Reprodução por negócio. O saldo inclui custos do recibo. A conferência interna não atesta a origem do arquivo nem aprova a estratégia. Sem envio ao MT5."));
     show(0);
+  }
+  if (archivedId) {
+    panel.open = true;
+    clear(message, "Conferindo programa, recibo, diário, relatório, custos e livros na base…");
+    api("/api/campaigns/archive/passes/" + encodeURIComponent(archivedId))
+      .then(data => { if (panel.isConnected) draw(data); })
+      .catch(error => clear(message, error.message));
   }
   return panel;
 }

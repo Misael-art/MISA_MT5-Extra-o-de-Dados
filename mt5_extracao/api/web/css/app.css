@@ -803,3 +803,9 @@ dialog.method-sheet { width: min(94vw, 56rem); max-width: 94vw; max-height: 90vh
 .mode-choices > div { padding: .6rem; background: var(--page); border-radius: var(--radius-sm); }
 .mode-choices .hint { margin: .3rem 0 0; }
 .mode-choices label { align-items: flex-start; white-space: normal; }
+
+.campaign-archive button[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
+.campaign-archive td.wrap { min-width: 15rem; }
+.campaign-archive .archive-ids { min-width: 7.5rem; max-width: 15rem; white-space: normal; overflow-wrap: anywhere; }
+.campaign-archive .archive-ids > summary { white-space: nowrap; }
+.campaign-archive .ultra-history .table-wrap + .table-wrap { margin-top: var(--gap); }

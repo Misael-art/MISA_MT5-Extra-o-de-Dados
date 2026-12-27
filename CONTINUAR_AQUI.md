@@ -12,6 +12,8 @@
 
 **P1 · Conferência das barras montadas** Revisar lote recalcula os blocos de origem. Em caso de divergência, abra a série em Dados e repare da origem para o destino.
 
+**P2 · Campanha e carteira histórica** Abra Laboratório → Validar e comparar → Campanhas → Histórico nativo. As verificações de leitura identificam os passes que precisam de atenção e conciliam os cenários com artefatos preservados. Nenhuma repetição automática de teste.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

@@ -4,6 +4,8 @@
 // MT5 Extração). Nada aqui envia ordem.
 import { api, clear, confirmDialog, h, table } from "../core.js";
 
+import { campaignArchive } from "../archive.js";
+
 const STATE = { completed: "Concluído", pending: "Pendente", running: "Executando", failed: "Falha", interrupted: "Interrompido",
   excluded: "Excluído", missing_result: "Resultado ausente", inconsistent: "Vínculo divergente",
   executando: "Executando", concluido: "Concluído", falhou: "Falha", interrompido: "Interrompido" };
@@ -46,7 +48,7 @@ export function renderCampaigns(container, inventoryRequest) {
       h("label", { class: "chip" }, allSymbols, " Todos da base"), h("label", { class: "chip" }, "TFs", scope), dates.controls,
       h("label", { class: "chip" }, "De", start), h("label", { class: "chip" }, "Até", end), prepareButton, methods), dates.hint,
     h("div", { class: "toolbar" }, runButton, stopButton, progress, compareButton), status, planBox, compareBox,
-    h("details", { class: "section" }, h("summary", {}, "Planos salvos"), savedBox)));
+    h("details", { class: "section" }, h("summary", {}, "Planos salvos"), savedBox), campaignArchive()));
 
   let alive = true, robots = [], plan = null, job = null, timer = null;
   const robotOf = (key) => robots.find((r) => r.key === key);

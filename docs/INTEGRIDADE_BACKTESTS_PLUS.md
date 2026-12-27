@@ -207,3 +207,28 @@ Antes de aceitar uma montagem offline no lote, a revisão recalcula as barras us
 Ao encontrar uma divergência, siga **Conferir** para localizar o primeiro horário e **Remontar** para abrir o par de períodos sem iniciar gravação. Se a origem estiver ausente ou incompleta, primeiro obtenha as barras que faltam. Para uma cadeia M1 → M5 → M15, repare M5 antes de M15. Um legado com uma barra parcial não é apagado por uma montagem de blocos completos. É possível usar uma janela que exclua aquela barra. A verificação detecta também blocos que se completaram em lacunas internas depois de uma correção. A extensão antes da primeira e depois da última barra alvo e as interrupções de sessão exigem inspeção própria. O modo de derivação por calendário do Laboratório tem registros próprios e permanece separado.
 
 A triagem geral da base na tela e a saída JSON da linha de comando exibem o mesmo escopo. Tanto o bloqueio por pré-requisitos (`blocked`) como a avaliação cronológica com recalibração (`walk_forward_screen`) mantêm `activation_authorized=false`. Consulte o livro da execução para a avaliação da configuração fixa.
+
+## P2 · Conferência de campanha e carteira histórica
+
+No **Laboratório**, em **Validar e comparar → Campanhas**, abra **Histórico nativo · Matrizes e carteiras do Tester**. Selecione a matriz e use os filtros para conferir os planos em lotes de 50. Diferencie cálculo próprio, reuso comprovado, resultado incompatível, ausência de cálculo, interrupção e tentativa sem conclusão conhecida. A identificação combina lote e chave do trabalho. Duas estratégias podem ter o mesmo rótulo de configuração.
+
+Em cada linha, expanda o motivo para ver a ação de conferência. **Baixar pendências da matriz** reúne os casos sem resultado comprovado em todas as páginas, inclusive os que ainda não começaram. O arquivo identifica o lote, a chave do trabalho, os horários e a ação indicada. O arquivo é uma lista para conferência e não uma fila executável. Nenhum perfil de terminal é aberto ou alterado.
+
+O serviço consulta a assinatura da matriz, o plano, o registro de propriedade e o resultado que cada combinação aponta. O identificador de boot no Linux só comprova o fim de um proprietário de outro boot quando a máquina, o escopo e a cronologia permitem. Dúvida mantém a posse protegida. A consulta não inicia nenhuma sessão, fecha processos ou reescreve o diário. Depois de corrigir a causa de uma falha, revise dados, pacote e orçamento antes de retomar pelo executor original.
+
+Em **Passes de carteira**, abra **Conciliar** ou **Ver conclusão**. Confira o identificador do plano, do preset, do binário e da fita. A leitura usa os arquivos preservados da execução, os livros vinculados e o relatório da plataforma. Um arquivo de replay avulso permite visualizar sua própria série. O vínculo de custos e posições precisa dos artefatos originais.
+
+- O estudo é refeito na ordem registrada, com os volumes observados no teste de cada participante. A regra de exposição histórica tem de reproduzir quantidade, vitórias e saldo registrado. Sem seleção inequívoca, a atribuição detalhada permanece bloqueada.
+- As entradas coincidem por participante, sentido e segundo no relógio do servidor. A comparação separa as ausentes, os efeitos brutos de quantidade e resultado unitário, comissão, taxas e swap. Valor por unidade inclui a mudança de saída e o arredondamento aos centavos. Ausência de recibo de custo impede atribuir a diferença a um encargo específico.
+- O diário precisa concordar com os eventos, contagens, pedidos, entradas e preenchimentos do relatório. A recusa no mesmo segundo é evidência temporal. Não implica que aceitar a entrada produziria o resultado do ensaio isolado. Exposição concorrente altera decisões posteriores.
+- Compare também sobreposição, pico de posições, margem, menor folga, eventos dos ticks e os limites do contrato. O líquido reconciliado e o aceite técnico legado não servem como autorização econômica nem operacional.
+
+Reprodução em base sintética isolada, sem abrir o terminal
+
+```sh
+.venv/bin/python -m pytest -q tests/test_plus_archive.py tests/test_process_owner_boot.py tests/test_batch_budget.py
+```
+
+A prova condicional `tests/test_plus_archive_pg.py` usa apenas o schema de QA descartável do PostgreSQL. Para o fluxo na tela, execute `tests/test_plus_archive_browser.py` com o navegador de testes. Os dois verificam dados sintéticos e não exigem uma conta.
+
+A conciliação separa preços, horário, volume, ordem e marcas de evento. Quando o recibo contém as máscaras de divergência, o total precisa coincidir com a quantidade de registros afetados. Consulte os campos da [estrutura MqlTick](https://www.mql5.com/en/docs/constants/structures/mqltick) e a distinção entre modos de [CopyTicks](https://www.mql5.com/en/docs/series/copyticks). Campos repetidos podem acompanhar uma alteração em outro campo. Um bit sem semântica documentada continua registrado e impede afirmar que as duas fitas são iguais.

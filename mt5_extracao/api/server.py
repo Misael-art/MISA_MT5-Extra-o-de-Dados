@@ -1213,6 +1213,33 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
     def campaign_plans():
         return _with_db(campaigns_mod.plans)
 
+    @app.get("/api/campaigns/archive/matrices")
+    def campaign_matrices():
+        from .archived_campaigns import review
+        return _with_db(review)
+
+    @app.get("/api/campaigns/archive/matrices/{ident}")
+    def campaign_matrix(ident: str, offset: int = Query(0, ge=0, le=10000000),
+                        state: str = Query("attention", max_length=40)):
+        from .archived_campaigns import review
+        return _with_db(review, ident, offset, state)
+
+    @app.get("/api/campaigns/archive/matrices/{ident}/pending")
+    def campaign_pending(ident: str):
+        from .archived_campaigns import tasks
+        data = _with_db(tasks, ident)
+        if isinstance(data, dict):
+            return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="pendencias-de-campanha.json"'})
+        return data
+
+    @app.get("/api/campaigns/archive/passes/{ident}")
+    def campaign_pass(ident: str, positions: bool = False):
+        from .archived_portfolios import compare
+        data = _preset_call(compare, ident, positions=positions)
+        if positions and isinstance(data, dict):
+            return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="carteira-por-posicao.json"'})
+        return data
+
     @app.get("/api/campaigns/robots")
     def campaign_robots():
         return _preset_call(campaigns_mod.robots)
