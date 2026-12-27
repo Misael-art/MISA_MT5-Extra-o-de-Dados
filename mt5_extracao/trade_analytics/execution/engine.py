@@ -107,9 +107,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         from mt5_extracao.trade_analytics.trajectories.observations import Journal
         journal = Journal(times, observation_timeframe, "resimulation_model")
     flows = cashflow_values(cashflows, times)
-    o, h, l, c = (data[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
     from mt5_extracao import timeframes
-    from mt5_extracao.strategies.backtester import _signal_price
+    from mt5_extracao.strategies.backtester import _signal_price, execution_quotes
     clock = timeframes.parse(execution_timeframe) if execution_timeframe else None
     if execution_timeframe and clock is None:
         raise ValueError("Tempo de execução inválido para comparar.")
@@ -124,6 +123,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         return distance > 0 and distance + spec.tick * 1e-9 >= min_change
 
     spr, spr_open, spr_close = execution_spreads(data, spec, cfg, bar_minutes=bar_minutes)
+    o, h, l, c, ask_open, ask_high, ask_low, ask_close = execution_quotes(data, spec, spr, spr_open, spr_close)
     slip = cfg.slippage_points * spec.point
     ppu = spec.money_per_price_unit
     days = times.dt.normalize().to_numpy()
@@ -187,9 +187,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
             grid = bool(spacing and spacing > 0)
         sign = -1 if policy.grid_direction == "contra" else 1
 
-        def fill_exit(bid_price, spread, market=True):
-            price = bid_price + (spread if d < 0 else 0.0)
-            return price - d * slip if market else price
+        def fill_exit(bid, ask):
+            return (ask if d < 0 else bid) - d * slip
 
         def close_part(vol, price, i, kind="partial", phase="intrabar"):
             # fecha `vol` lotes, do mais antigo para o mais novo (com gradiente há vários preços de entrada)
@@ -280,26 +279,26 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         pending_temporal=None
         for i in range(i0, n):
             if policy.eod_exit and i > i0 and days[i] != days[i - 1]:
-                op = o[i] + (spr_open[i] if d < 0 else 0)
+                op = ask_open[i] if d < 0 else o[i]
                 crossed = (op - pos["stop"]) * d <= 0
                 reached = target is not None and (op - target) * d >= 0
                 kind = pos["kind"] if crossed else "target" if reached else "eod_gap"
-                close_all(i, op if reached and not crossed else fill_exit(o[i], spr_open[i]), kind, "open")
+                close_all(i, op if reached and not crossed else fill_exit(o[i], ask_open[i]), kind, "open")
                 closed = True
                 break
             if pending_temporal:
-                op=o[i]+(spr_open[i] if d<0 else 0)
+                op=ask_open[i] if d < 0 else o[i]
                 stop_gap=op<=pos["stop"] if d>0 else op>=pos["stop"]
                 target_gap=target is not None and (op>=target if d>0 else op<=target)
                 reason=pos["kind"] if stop_gap else "target" if target_gap else pending_temporal
                 temporal_trace.append(dict(event="execution",cycle_seq=len(out),available_at=times.iloc[i].isoformat(),requested=pending_temporal,reason=reason))
-                close_all(i,op if target_gap and not stop_gap else fill_exit(o[i],spr_open[i]),reason,"open");closed=True;break
+                close_all(i,op if target_gap and not stop_gap else fill_exit(o[i],ask_open[i]),reason,"open");closed=True;break
             if policy.keep_original_exits and i == exit_orig and reason_orig in _OPEN_EXITS and i > i0:
                 kind=next(k for k,v in EXIT_REASONS.items() if v==reason_orig)
-                close_all(i, fill_exit(o[i], spr_open[i]), kind,"open")
+                close_all(i, fill_exit(o[i], ask_open[i]), kind,"open")
                 closed = True
                 break
-            lo, hi, op = (l[i], h[i], o[i]) if d > 0 else (l[i] + spr[i], h[i] + spr[i], o[i] + spr_open[i])
+            lo, hi, op = (l[i], h[i], o[i]) if d > 0 else (ask_low[i], ask_high[i], ask_open[i])
             lo, hi = min(lo, op), max(hi, op)
             if grid and sign < 0:
                 add_levels(i, lo, hi, op)       # contra: assume o pior caso (o nível enche antes do stop)
@@ -346,26 +345,26 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 new = candidate if new is None else (max(new, candidate) if d > 0 else min(new, candidate))
             if new is not None:
                 new = price_level(new)
-                mark = c[i] + (spr_close[i] if d < 0 else 0)
+                mark = ask_close[i] if d < 0 else c[i]
                 if (new - pos["stop"]) * d > 0 and level_ok((mark - new) * d):
                     pos["stop"], pos["kind"] = new, "trailing"
             if policy.max_bars and i - i0 + 1 >= policy.max_bars:
-                close_all(i, fill_exit(c[i], spr_close[i]), "time")
+                close_all(i, fill_exit(c[i], ask_close[i]), "time")
                 closed = True
                 break
             if policy.eod_exit and last_of_day[i]:
-                close_all(i, fill_exit(c[i], spr_close[i]), "eod")
+                close_all(i, fill_exit(c[i], ask_close[i]), "eod")
                 closed = True
                 break
             if policy.keep_original_exits and i == exit_orig and reason_orig in _CLOSE_EXITS:
                 kind = next(k for k, v in EXIT_REASONS.items() if v == reason_orig)
-                close_all(i, fill_exit(c[i], spr_close[i]), kind)
+                close_all(i, fill_exit(c[i], ask_close[i]), kind)
                 closed = True
                 break
             if temporal is not None and temporal.enabled:
                 available=bar_end_in_source(times.iloc[i],observation_timeframe)
                 age=source_age_ms(times.iloc[i0],available)
-                mark=c[i]+(spr_close[i] if d<0 else 0)
+                mark = ask_close[i] if d < 0 else c[i]
                 net=pos["pnl"]+sum((mark-price)*d*ppu*vol for price,vol,opened in pos["lots"])
                 if cfg.swap:net+=sum(spec.swap_money(d,vol,times.iloc[opened],times.iloc[i]) for price,vol,opened in pos["lots"])
                 decision,er_context=decide(temporal,age,float(net),er_values,i,direction=d,opened_index=i0)
@@ -374,7 +373,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                     temporal_trace.append(dict(event="decision",cycle_seq=len(out),available_at=available.isoformat(),opened_at=times.iloc[i0].isoformat(),age_ms=age,net_observed=float(net),reason=decision,**er_context))
             if i < n - 1:
                 balances[i] += pos["pnl"]
-                mark = c[i] + (spr_close[i] if d < 0 else 0)
+                mark = ask_close[i] if d < 0 else c[i]
                 floating[i] += pos["pnl"]
                 marked_pnl = pos["pnl"]
                 for price, vol, opened in pos["lots"]:
@@ -389,7 +388,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                     journal.record(len(out), i, "mark", "close", pos["remaining"], pos["pnl"],
                                    source_seq=getattr(t, "seq", None), net_pnl=marked_pnl, direction=d)
         if not closed:
-            close_all(n - 1, fill_exit(c[n - 1], spr_close[n - 1]), "end")
+            close_all(n - 1, fill_exit(c[n - 1], ask_close[n - 1]), "end")
     closed_balance = cfg.initial_equity + np.cumsum(closed_changes[:-1]) + np.cumsum(flows)
     balances += closed_balance
     floating += closed_balance

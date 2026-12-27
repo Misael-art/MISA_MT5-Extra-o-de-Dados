@@ -224,6 +224,32 @@ def execution_spreads(data: pd.DataFrame, spec: "SymbolSpec", cfg: "BacktestConf
     return spr, spr_open, spr_close
 
 
+def execution_quotes(data, spec, spr, spr_open, spr_close):
+    """BID e ASK por barra no mesmo valor decimal dos níveis negociáveis.
+
+    Só corrige ruído de representação junto de um tick. Não arredonda
+    uma fração real do spread calibrado nem muda as barras dos sinais.
+    """
+    o, h, l, c = (data[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
+    quotes = (o, h, l, c, o + spr_open, h + spr, l + spr, c + spr_close)
+    if not spec.execution_profile:
+        return quotes
+
+    tick = spec.tick
+    # Dividir os inteiros da fração decimal evita que multiplicar pelo
+    # próprio tick binário recrie o resíduo que estamos retirando.
+    numerator, denominator = Decimal(str(tick)).as_integer_ratio()
+
+    def canonical(price):
+        nearest = np.rint(price / tick) * numerator / denominator
+        # Até quatro espaçamentos do float na escala da cotação.
+        # O teto mantém a tolerância bem abaixo de um tick negociável.
+        tolerance = np.minimum(4 * np.abs(np.spacing(nearest)), tick / 16)
+        return np.where(np.abs(price - nearest) <= tolerance, nearest, price)
+
+    return tuple(canonical(p) for p in quotes)
+
+
 def _fixed_point_distance(points, spec, *, label):
     """Conversão de unidade de preço; o lote/PnL continuam no serviço existente."""
     if points is None:
@@ -359,7 +385,6 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         _signal_point_distance(0, spec)  # também exige tick/point conhecidos para o alvo absoluto
     n = len(data)
 
-    o, h, l, c = (data[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
     times = pd.to_datetime(data["time"])
     session_trace, session_counts = [], {}
     cooldown_trace, last_close_msc = [], 0
@@ -395,6 +420,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     spr, spr_open, spr_close = execution_spreads(data, spec, cfg, bar_minutes=bar_minutes)
     if any(not np.isfinite(x).all() or (x < 0).any() for x in (spr, spr_open, spr_close)):
         raise ValueError("Spread inválido. Revise pontos, barras e calibração antes de testar.")
+    o, h, l, c, ask_open, ask_high, ask_low, ask_close = execution_quotes(data, spec, spr, spr_open, spr_close)
     slip = cfg.slippage_points * spec.point
     ppu = spec.money_per_price_unit
     days = times.dt.normalize().to_numpy()
@@ -445,9 +471,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     balances = np.full(n, cfg.initial_equity, dtype=float)
     floating = np.full(n, cfg.initial_equity, dtype=float)
 
-    def fill_exit(d, bid_price, spread, market=True):
-        price = bid_price + (spread if d < 0 else 0.0)   # venda a descoberto recompra no ask
-        return price - d * slip if market else price
+    def fill_exit(d, bid, ask):
+        return (ask if d < 0 else bid) - d * slip
 
     def close_part(volume, price, i, kind="partial", phase="intrabar"):
         if spec.execution_profile:
@@ -495,25 +520,25 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                 pending_entry = 0
             if pos is not None:
                 d = pos["dir"]
-                op = o[i] + (spr_open[i] if d < 0 else 0)
+                op = ask_open[i] if d < 0 else o[i]
                 crossed = pos["stop"] is not None and (op-pos["stop"])*d <= 0
                 reached = pos["target"] is not None and (op-pos["target"])*d >= 0
                 reason = pos["stop_kind"] if crossed else "target" if reached else "eod_gap"
                 delayed_days += 1
-                close_all(i, op if reached and not crossed else fill_exit(d, o[i], spr_open[i]), reason, "open")
+                close_all(i, op if reached and not crossed else fill_exit(d, o[i], ask_open[i]), reason, "open")
             pending_exit = False
         # Nova decisão do fechamento anterior só atua na próxima abertura.
         # SL/TP já atravessados no gap precedem a ordem temporal; high/low futuros não entram.
         if pos is not None and pos.get("pending_temporal"):
-            d=pos["dir"];op=o[i]+(spr_open[i] if d<0 else 0)
+            d=pos["dir"];op=ask_open[i] if d < 0 else o[i]
             stop_gap=op<=pos["stop"] if d>0 else op>=pos["stop"]
             target_gap=pos["target"] is not None and (op>=pos["target"] if d>0 else op<=pos["target"])
             reason=pos["stop_kind"] if stop_gap else "target" if target_gap else pos["pending_temporal"]
             temporal_trace.append(dict(event="execution",cycle_seq=len(trades),available_at=times.iloc[i].isoformat(),requested=pos["pending_temporal"],reason=reason))
-            close_all(i,op if target_gap and not stop_gap else fill_exit(d,o[i],spr_open[i]),reason,"open")
+            close_all(i,op if target_gap and not stop_gap else fill_exit(d,o[i],ask_open[i]),reason,"open")
         # 1) saída por sinal pendente, na abertura
         if pos is not None and pending_exit:
-            close_all(i, fill_exit(pos["dir"], o[i], spr_open[i]), "signal")
+            close_all(i, fill_exit(pos["dir"], o[i], ask_open[i]), "signal")
         pending_exit = False
 
         # 2) entrada pendente, na abertura
@@ -539,7 +564,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                 pending_entry = 0
         if pos is None and pending_entry:
             d, s = pending_entry, i - 1
-            entry = o[i] + spr_open[i] + slip if d > 0 else o[i] - slip
+            entry = ask_open[i] + slip if d > 0 else o[i] - slip
             if spec.execution_profile:
                 entry = _signal_price(entry, spec.tick)
                 if not math.isfinite(entry):
@@ -559,7 +584,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                                      or abs(c[s]-reference) > reference_distance)
                 if fixed_target is None and rules.target_r is None:
                     signal_target = _signal_price(reference + d * reference_distance, spec.tick)
-            stop_side = o[i] + (spr_open[i] if d < 0 else 0)
+            stop_side = ask_open[i] if d < 0 else o[i]
             # A recompra de uma venda é no ASK e a liquidação de uma compra é no BID,
             # qualquer que seja a origem do SL (inclusive ATR ou distância do fill).
             if spec.execution_profile and not signal_only:
@@ -633,7 +658,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         if pos is not None:
             d = pos["dir"]
             # preços do lado que fecha a posição: compra fecha no bid, venda no ask
-            lo, hi, op = (l[i], h[i], o[i]) if d > 0 else (l[i] + spr[i], h[i] + spr[i], o[i] + spr_open[i])
+            lo, hi, op = (l[i], h[i], o[i]) if d > 0 else (ask_low[i], ask_high[i], ask_open[i])
             # A primeira cotação do período também pertence aos extremos executáveis.
             lo, hi = min(lo, op), max(hi, op)
             stop_hit = pos["stop"] is not None and (lo <= pos["stop"] if d > 0 else hi >= pos["stop"])
@@ -672,11 +697,11 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                 new = c[i] - d * rules.trailing_atr * atr[i]
                 if spec.execution_profile:
                     new = _signal_price(new, spec.tick)
-                mark = c[i] + (spr_close[i] if d < 0 else 0)
+                mark = ask_close[i] if d < 0 else c[i]
                 if (new-pos["stop"])*d > 0 and level_ok((mark-new)*d, min_change):
                     pos["stop"], pos["stop_kind"] = new, "trailing"
             if stepped is not None:
-                mark = c[i] + (spr_close[i] if d < 0 else 0)
+                mark = ask_close[i] if d < 0 else c[i]
                 favorable = (mark - pos["entry"]) * d / spec.tick
                 trigger, distance, step = stepped
                 if math.isfinite(favorable) and favorable + 1e-9 >= trigger:
@@ -691,7 +716,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
             if rules.move_guard_from_signal_stop:
                 raw = stop_long[i] if d > 0 else stop_short[i]
                 guard = _signal_stop_price(raw, d, stop_offset, spec.tick)
-                current, mark = pos["stop"], c[i] + (spr_close[i] if d < 0 else 0)
+                current, mark = pos["stop"], ask_close[i] if d < 0 else c[i]
                 # Avaliado APÓS ATR/BE e os toques intrabar. Só protege barras seguintes.
                 # Recusa local mantém SL/TP/volume; não simula aceite do executor/broker.
                 if (np.isfinite(guard) and np.isfinite(current) and 0 < current < np.finfo(float).max
@@ -699,15 +724,15 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                         and level_ok((mark-guard)*d, min_change) and (guard-current)*d > 0):
                     pos["stop"], pos["stop_kind"] = guard, "trailing"
             if rules.max_bars and i - pos["i"] + 1 >= rules.max_bars:
-                close_all(i, fill_exit(d, c[i], spr_close[i]), "time")
+                close_all(i, fill_exit(d, c[i], ask_close[i]), "time")
             elif rules.eod_exit and last_of_day[i]:
-                close_all(i, fill_exit(d, c[i], spr_close[i]), "eod")
+                close_all(i, fill_exit(d, c[i], ask_close[i]), "eod")
             elif (exit_long[i] if d > 0 else exit_short[i]):
                 pending_exit = True
             if pos is not None and not pending_exit and temporal is not None and temporal.enabled:
                 available=bar_end_in_source(times.iloc[i],observation_timeframe)
                 age=source_age_ms(times.iloc[pos["i"]],available)
-                mark=c[i]+(spr_close[i] if d<0 else 0)
+                mark = ask_close[i] if d < 0 else c[i]
                 net=pos["pnl"]+(mark-pos["entry"])*d*ppu*pos["remaining"]
                 if cfg.swap:net+=spec.swap_money(d,pos["remaining"],times.iloc[pos["i"]],times.iloc[i])
                 decision,er_context=decide(temporal,age,float(net),er_values,i,direction=d,opened_index=pos["i"])
@@ -727,7 +752,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         floating[i] = equity
         if pos is not None:
             balances[i] += pos["pnl"]
-            mark = c[i] + (spr_close[i] if pos["dir"] < 0 else 0)
+            mark = ask_close[i] if pos["dir"] < 0 else c[i]
             marked = (mark - pos["entry"]) * pos["dir"] * ppu * pos["remaining"]
             floating[i] = balances[i] + marked
             marked_pnl = pos["pnl"] + marked
@@ -743,7 +768,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         floating[i] += cash_total
 
     if pos is not None:
-        close_all(n - 1, fill_exit(pos["dir"], c[n - 1], spr_close[n - 1]), "end")
+        close_all(n - 1, fill_exit(pos["dir"], c[n - 1], ask_close[n - 1]), "end")
         balances[-1] = floating[-1] = equity + cash_total
 
     eq_times = [times.iloc[0]] + [t.exit_time for t in trades] if n else []
