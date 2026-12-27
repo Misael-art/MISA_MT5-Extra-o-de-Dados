@@ -25,15 +25,17 @@ export class ApiError extends Error {
 }
 
 export async function api(path, { method = "GET", body, signal } = {}) {
-  if (method === "POST" && /^\/api\/(backtests\/(strategy|batches)|robots\/[^/]+\/backtest|data\/battery|campaigns\/runs)$/.test(path.split("?")[0])) {
-    window.dispatchEvent(new Event("backtest-request"));
-  }
+  const watchBacktest = method === "POST" && /^\/api\/(backtests\/(strategy|batches)|robots\/[^/]+\/backtest|data\/battery|campaigns\/runs)$/.test(path.split("?")[0]);
+  if (watchBacktest) window.dispatchEvent(new Event("backtest-request"));
   const response = await fetch(path, {
     method, credentials: "same-origin", cache: "no-store", signal,
     headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new ApiError(response.status, data);
+  // O preparo pode levar mais que o primeiro ciclo de consulta. Sondar também
+  // após o aceite da fila, inclusive quando o cadastro do trabalho ainda está em curso.
+  if (watchBacktest) window.dispatchEvent(new Event("backtest-request"));
   return data;
 }
 

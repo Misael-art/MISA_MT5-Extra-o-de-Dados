@@ -78,6 +78,17 @@ CREATE TABLE IF NOT EXISTS _robot_runs (
 """
 _RUN_COLUMNS = ("run_id", "robot_key", "source", "symbol", "timeframe", "data_start", "data_end", "bars",
                 "params_json", "metrics_json", "equity_json", "created_at")
+_SEARCH_COLUMNS = ("execution_digest", "summary_sha256")
+_SUMMARY_COLUMNS = tuple(c for c in _RUN_COLUMNS if c != "equity_json") + ("trades_json",)
+
+
+def _summary_digest(row):
+    """Confere os bytes consultados na retomada. Curvas e trajetória têm conferência própria."""
+    import hashlib
+    values = [row[k] for k in _SUMMARY_COLUMNS]
+    return hashlib.sha256(json.dumps(values, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
 _VALUATION_COLUMNS = ("account_balance_json", "floating_equity_json", "valuation_json",
                       "performance_equity_json", "account_cashflows_json")
 
@@ -88,14 +99,19 @@ _VALUATION_COLUMNS = ("account_balance_json", "floating_equity_json", "valuation
 _SCHEMA_LOCK = threading.Lock()
 
 
-def save_run(db, run: dict, *, control=None) -> None:
+def save_run(db, run: dict, *, control=None, book=None) -> None:
     """Grava um backtest: métricas e curva de capital (já reduzida a poucos pontos)."""
     from contextlib import nullcontext
     with (control.publication() if control is not None else nullcontext()), _SCHEMA_LOCK:
-        _save_run(db, run, control)
+        if book is not None:
+            from mt5_extracao.trade_analytics import ledger
+            from mt5_extracao.trade_analytics.trajectories import store as observations
+            ledger.ensure_table(db)
+            observations._ensure(db)
+        _save_run(db, run, control, book)
 
 
-def _save_run(db, run: dict, control=None) -> None:
+def _save_run(db, run: dict, control=None, book=None) -> None:
     from sqlalchemy import text
     if control is not None:
         control.check()
@@ -103,34 +119,52 @@ def _save_run(db, run: dict, control=None) -> None:
         provenance = getattr(control, "provenance", lambda: None)()
         if provenance is not None:
             run["metrics"]["backtest_scope"] = provenance
-    row = {"run_id": run["run_id"], "robot_key": run["robot_key"], "source": run["source"],
-           "symbol": run["symbol"], "timeframe": run["timeframe"], "data_start": run["data_start"],
-           "data_end": run["data_end"], "bars": int(run["bars"]),
-           "params_json": json.dumps(run.get("params", {}), ensure_ascii=False),
-           "metrics_json": json.dumps(run["metrics"], ensure_ascii=False),
-           "equity_json": json.dumps(run["equity"]), "created_at": run["created_at"],
-           "trades_json": json.dumps(run.get("trades", [])),
-           "account_balance_json": json.dumps(run.get("account_balance"), allow_nan=False),
-           "floating_equity_json": json.dumps(run.get("floating_equity"), allow_nan=False),
-           "performance_equity_json": json.dumps(run.get("performance_equity"), allow_nan=False),
-           "account_cashflows_json": json.dumps(run.get("account_cashflows"), allow_nan=False),
-           "valuation_json": json.dumps(run.get("valuation"), ensure_ascii=False, allow_nan=False)}
+    from .timings import phase
+    with phase("encode"):
+        row = {"run_id": run["run_id"], "robot_key": run["robot_key"], "source": run["source"],
+               "symbol": run["symbol"], "timeframe": run["timeframe"], "data_start": run["data_start"],
+               "data_end": run["data_end"], "bars": int(run["bars"]),
+               "params_json": json.dumps(run.get("params", {}), ensure_ascii=False),
+               "metrics_json": json.dumps(run["metrics"], ensure_ascii=False),
+               "equity_json": json.dumps(run["equity"]), "created_at": run["created_at"],
+               "trades_json": json.dumps(run.get("trades", [])),
+               "account_balance_json": json.dumps(run.get("account_balance"), allow_nan=False, separators=(",", ":")),
+               "floating_equity_json": json.dumps(run.get("floating_equity"), allow_nan=False, separators=(",", ":")),
+               "performance_equity_json": json.dumps(run.get("performance_equity"), allow_nan=False, separators=(",", ":")),
+               "account_cashflows_json": json.dumps(run.get("account_cashflows"), allow_nan=False, separators=(",", ":")),
+               "valuation_json": json.dumps(run.get("valuation"), ensure_ascii=False, allow_nan=False)}
     with db.engine.begin() as conn:
         conn.execute(text(_CREATE_RUNS))
         if not _has_trades_column(conn):          # base criada antes da T8.6: coluna nova, nada é apagado
             conn.execute(text("ALTER TABLE _robot_runs ADD COLUMN trades_json TEXT"))
         from sqlalchemy import inspect
         existing = {c["name"] for c in inspect(conn).get_columns("_robot_runs")}
-        for column in _VALUATION_COLUMNS:
+        for column in _VALUATION_COLUMNS + _SEARCH_COLUMNS:
             if column not in existing:
                 conn.execute(text(f"ALTER TABLE _robot_runs ADD COLUMN {column} TEXT"))
-        columns = _RUN_COLUMNS + ("trades_json",) + _VALUATION_COLUMNS
+        # A procura exata não lê as operações de todas as variações desse robô.
+        # Não atribuir identidade a registros anteriores ao índice.
+        conn.execute(text("CREATE INDEX IF NOT EXISTS _robot_runs_execution ON _robot_runs "
+                          "(execution_digest,created_at,run_id) WHERE execution_digest IS NOT NULL"))
+        identity = run["metrics"].get("execution_identity") or {}
+        row["execution_digest"] = (identity.get("digest") if run["source"] == "backtest" and
+                                   identity.get("cache_eligible") is True and identity.get("version") == 1 else None)
+        row["summary_sha256"] = _summary_digest(row)
+        columns = _RUN_COLUMNS + ("trades_json",) + _VALUATION_COLUMNS + _SEARCH_COLUMNS
         conn.execute(text(f"INSERT INTO _robot_runs ({', '.join(columns)}) "
                           f"VALUES ({', '.join(':' + c for c in columns)})"), row)
         manifest_id = run["metrics"].get("data_manifest_id")
         if manifest_id is not None:
             from mt5_extracao.analytics import datasets
             datasets.bind(db, run["run_id"], manifest_id, connection=conn)
+        if book is not None:
+            from mt5_extracao.trade_analytics import importers
+            snapshot, result = book
+            with phase("ledger"):
+                count = importers.record_python_run(db, run, result.trades, trajectory=result.trajectory,
+                                                    publication=(conn, snapshot))
+                if count != len(result.trades):
+                    raise ValueError("O livro diverge das operações. O ensaio não foi publicado.")
         if control is not None:
             control.result("completed", conn=conn)
 
@@ -188,7 +222,22 @@ def _read_metrics(row, trades):
     return metrics
 
 
-def load_run_summaries(db, *, robot=None, symbol=None, timeframe=None, run_id=None) -> list:
+def available_runs(db, ids):
+    """Somente os identificadores presentes. Não materializa livro ou curvas para contar resultados."""
+    from sqlalchemy import bindparam, inspect, text
+    items = list(dict.fromkeys(key for key in ids if key))
+    if not items or not inspect(db.engine).has_table("_robot_runs"):
+        return set()
+    sql = text("SELECT run_id FROM _robot_runs WHERE run_id IN :keys").bindparams(bindparam("keys", expanding=True))
+    found = set()
+    with db.engine.connect() as conn:
+        for start in range(0, len(items), 256):
+            found.update(conn.execute(sql, {"keys": items[start:start+256]}).scalars())
+    return found
+
+
+def load_run_summaries(db, *, robot=None, symbol=None, timeframe=None, run_id=None, with_trades=False,
+                       run_ids=None, reuse_digest=None) -> list:
     """Leitura para catálogo, status e matriz. Não serve como recibo de execução.
 
     Processa o livro linha a linha para conferir PF, sem carregar curvas, saldos
@@ -200,16 +249,45 @@ def load_run_summaries(db, *, robot=None, symbol=None, timeframe=None, run_id=No
     items = []
     with db.engine.connect() as conn:
         columns = [name for name in _RUN_COLUMNS if name != "equity_json"]
-        if _has_trades_column(conn):
+        available = {c["name"] for c in inspect(conn).get_columns("_robot_runs")}
+        if "trades_json" in available:
             columns.append("trades_json")
+        verify = reuse_digest is not None or with_trades
+        if verify:
+            if not set(_SUMMARY_COLUMNS + _SEARCH_COLUMNS) <= available:
+                return []
+            columns.extend(_SEARCH_COLUMNS)
         filters = {k: v for k, v in dict(robot_key=robot, symbol=symbol, timeframe=timeframe, run_id=run_id).items()
                    if v is not None}
         where = " WHERE " + " AND ".join(f"{k} = :{k}" for k in filters) if filters else ""
-        sql = f"SELECT {', '.join(columns)} FROM _robot_runs{where} ORDER BY created_at DESC, run_id DESC"
-        rows = conn.execution_options(yield_per=32).execute(text(sql), filters)
+        if reuse_digest is not None:
+            filters["digest"] = reuse_digest
+            where += (" AND" if where else " WHERE") + " execution_digest = :digest"
+        if run_ids is not None:
+            where += (" AND" if where else " WHERE") + " run_id IN :keys"
+        limit = " LIMIT 1" if reuse_digest is not None else ""
+        statement = text(f"SELECT {', '.join(columns)} FROM _robot_runs{where} ORDER BY created_at DESC, run_id DESC{limit}")
+        if run_ids is not None:
+            from sqlalchemy import bindparam
+            statement = statement.bindparams(bindparam("keys", expanding=True))
+            filters["keys"] = list(run_ids)
+        rows = conn.execution_options(yield_per=32).execute(statement, filters)
         for record in rows.mappings():
             row = dict(record)
-            row["metrics"] = _read_metrics(row, json.loads(row.pop("trades_json", None) or "[]"))
+            if verify:
+                stored = row.pop("summary_sha256")
+                indexed = row.pop("execution_digest")
+                if not stored or _summary_digest(row) != stored:
+                    if reuse_digest is not None:
+                        return []
+                    raise ValueError("Resumo do checkpoint alterado. Confira o livro antes de retomar.")
+            trades = json.loads(row.pop("trades_json", None) or "[]")
+            row["metrics"] = _read_metrics(row, trades)
+            if verify and indexed is not None and indexed != row["metrics"].get("execution_identity", {}).get("digest"):
+                raise ValueError("Identidade do índice diverge do ensaio. Confira o histórico da execução.")
+            if with_trades:
+                row["trades"] = trades
+                row["data_manifest_id"] = row["metrics"].get("data_manifest_id")
             row["params"] = json.loads(row.pop("params_json") or "{}")
             items.append(row)
     return items

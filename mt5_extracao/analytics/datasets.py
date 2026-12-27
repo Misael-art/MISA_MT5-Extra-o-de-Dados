@@ -1016,6 +1016,47 @@ def _bundle(db, manifest_id):
     return {"format": f"mt5x.dataset.v{manifest['schema_version']}", "manifest_id": manifest_id, "manifest": manifest, "blocks": blocks}
 
 
+class BatchReader:
+    """Decodificação compartilhada só entre robôs do mesmo lote sequencial.
+
+    Guarda no máximo quatro revisões e limita a soma das estimativas de bytes
+    dos quadros e manifestos. Cada uso relê e confere os blocos persistidos.
+    As propriedades públicas de Snapshot já devolvem cópias independentes.
+    """
+    def __init__(self, db, limit=32*1024**2):
+        self.db, self.limit = db, limit
+        self._items = {}
+
+    def remember(self, snapshot):
+        frames = snapshot._frames
+        if any(name in frames for name in ("ticks", "book", "feature_history")):
+            return
+        size = len(_json(snapshot._manifest).encode()) + sum(
+            int(frame.memory_usage(index=True, deep=True).sum()) for frame in frames.values())
+        if size > self.limit:
+            return
+        self._items.pop(snapshot.manifest_id, None)
+        while len(self._items) >= 4 or sum(n for _, n in self._items.values()) + size > self.limit:
+            del self._items[next(iter(self._items))]
+        self._items[snapshot.manifest_id] = (snapshot, size)
+
+    def load(self, db, manifest_id):
+        if self.db is not db:
+            raise ValueError("Lote de outra base de dados.")
+        item = self._items.pop(manifest_id, None)
+        if item is None:
+            snapshot = load(db, manifest_id)
+            self.remember(snapshot)
+            return snapshot
+        bundle = _bundle(db, manifest_id)
+        saved = item[0]
+        if (_hash(_json(bundle["manifest"])) != manifest_id or _hash(_json(saved._manifest)) != manifest_id or
+                any(_hash(block) != digest for digest, block in bundle["blocks"].items())):
+            raise ValueError("Snapshot sem integridade. Recupere o manifesto e seus blocos.")
+        self._items[manifest_id] = item
+        return saved
+
+
 def load(db, manifest_id):
     return _validated(_bundle(db, manifest_id))
 

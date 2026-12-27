@@ -16,6 +16,80 @@ const STATE = { na_fila: "Na fila", executando: "Executando", concluido: "Conclu
 
 
 
+const phaseNames = {
+  prepare: "Preparo", capture: "Captura de dados", reuse: "Retomada e busca", identity: "Conferência de identidade",
+  open_data: "Leitura da revisão", calculate: "Cálculo", receipt: "Recibo e assinaturas", paths: "Curvas",
+  encode: "Serialização", persist: "Persistência", ledger: "Livro e trajetória",
+  notify: "Aviso de conclusão", coordination: "Demais etapas"
+};
+
+function timingView(timing) {
+  if (!timing?.phases) return null;
+  const rows = Object.entries(timing.phases);
+  return h("details", {}, h("summary", {}, "Desempenho da última tentativa · " +
+    fmt.num(timing.seconds, 2) + " s · " + fmt.int(timing.calculated_bars) + " barras calculadas · " +
+    fmt.num(timing.bars_per_second, 1) + " barras/s"),
+    h("p", {class:"hint"}, "Tempo do executor, sem somar etapas internas duas vezes. O tempo da revisão e a resposta da tela ficam fora desta medida."),
+    table([
+      {label:"Etapa", value:([k]) => phaseNames[k] || k},
+      {label:"Chamadas", num:true, value:([, m]) => fmt.int(m.calls)},
+      {label:"Total (s)", num:true, value:([, m]) => fmt.num(m.seconds, 3)},
+      {label:"Mediana (ms)", num:true, value:([, m]) => fmt.num(m.median_ms, 2)},
+      {label:"p95 (ms)", num:true, value:([, m]) => fmt.num(m.p95_ms, 2)}
+    ], rows));
+}
+
+function batchPage(columns, job, options, current) {
+  const base = "/api/backtests/batches";
+  const rows = job.result.batch;
+  const size = job.result.limit || 50;
+  const count = job.result.result_count ?? rows.length;
+  if (count <= size) return table(columns, rows, options);
+  const body = h("div");
+  const note = h("span", {role:"status"});
+  const warning = h("div", {"aria-live":"polite"});
+  const prev = h("button", {onclick: () => move(start-size)}, "Anteriores");
+  const next = h("button", {onclick: () => move(start+size)}, "Próximos");
+  let start;
+  const draw = data => {
+    start = data.offset;
+    note.textContent = (start+1) + " a " + Math.min(start+size, count) + " de " + count;
+    clear(body, table(columns, data.batch, options));
+    prev.disabled = !start;
+    next.disabled = start+size >= count;
+  };
+  async function move(value) {
+    if (!current()) return;
+    const params = "?limit=" + size + "&offset=" + value;
+    prev.disabled = next.disabled = true;
+    clear(warning, "Conferindo a página…");
+    try {
+      const data = job.job_id ? await api(base+"/"+job.job_id+params) : (await api(base+params)).latest;
+      if (!current()) return;
+      if (!data || data.batch_id !== job.batch_id || data.state !== job.state ||
+          data.result?.result_count !== count || data.result.offset !== value) {
+        throw new Error("O lote mudou. Reabra Backtests para conferir o resultado atual.");
+      }
+      draw(data.result);
+      clear(warning);
+    } catch (error) {
+      prev.disabled = !start;
+      next.disabled = start+size >= count;
+      clear(warning, errorBox(error));
+    }
+  }
+  draw(job.result);
+  return h("div", {}, h("div", {class:"toolbar"}, prev, note, next), warning, body);
+}
+
+function excludedSummary(result) {
+  const examples = Object.entries(result?.exclusion_counts || {});
+  if (!examples.length) return null;
+  return h("details", {}, h("summary", {}, "Exclusões por motivo principal"),
+    h("p", {class:"hint"}, "O primeiro motivo conta uma vez por hipótese. Um exemplo de cada grupo aparece abaixo."),
+    h("ul", {}, examples.map(([key,n]) => h("li",{}, fmt.int(n) + " · " + result.exclusion_examples[key]))));
+}
+
 function saveText(filename, text) {
   const link = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" })), download: filename });
   document.body.append(link); link.click(); link.remove();
@@ -409,7 +483,7 @@ export function render(main) {
       reveal(batchBox, "start");
     }
     update();
-    api("/api/backtests/batches").then(({ latest }) => {
+    api("/api/backtests/batches?limit=50").then(({ latest }) => {
       if (!alive || job || sending || !latest) return;
       job = latest;
       drawJob();
@@ -514,7 +588,7 @@ export function render(main) {
     async function poll() {
       const id = job.job_id;
       try {
-        const fresh = await api(`/api/backtests/batches/${id}`);
+        const fresh = await api(`/api/backtests/batches/${id}?limit=50`);
         if (!alive || job.job_id !== id) return;
         job = fresh;
       } catch (e) {
@@ -531,6 +605,7 @@ export function render(main) {
       if (active && alive) timer = setTimeout(poll, 700);
     }
     function drawJob() {
+      const activeJob = job;
       const r = job.result;
       clear(progress,
         h("p", { class: job.state === "erro" ? "notice bad" : "hint" },
@@ -539,7 +614,9 @@ export function render(main) {
         job.excluded ? h("p", { class: "hint" }, job.excluded + " fora da fila de " + job.requested + " pedidos.") : null,
         r ? h("p", { class: "hint" }, `Calculados ${r.summary.tested} · Exploratórios ${r.exploratory || 0} · Reutilizados ${r.summary.skipped} · Falhas ${r.summary.failed} · Pendentes ${r.remaining}. ` +
           (r.batch_status === "interrupted" ? `Retome pela CLI: mt5x robots backtest … --batch-id ${r.batch_id}` : "Veja o conjunto em Laboratório › Matriz de resultados.")) : null,
-        r ? table([
+        excludedSummary(r),
+        timingView(r?.resources?.timing),
+        r ? batchPage([
           { label: "Robô", value: (b) => [names[b.robot] || b.robot, b.variant].filter(Boolean).join(" · ") }, { label: "Ativo", value: (b) => b.symbol }, { label: "TF", value: (b) => b.timeframe },
           { label: "Operações", num: true, value: (b) => (b.run ? fmt.int(b.run.metrics.trades) : "—") },
           { label: "Acerto", num: true, value: (b) => (b.run ? pct(b.run.metrics.win_rate) : "—") },
@@ -548,7 +625,7 @@ export function render(main) {
           { label: "Queda máx.", num: true, value: (b) => (b.run ? pct(b.run.metrics.max_drawdown_pct) : "—") },
           { label: "Livro", value: b => bookButton(b.run) },
           { label: "Situação", wrap: true, value: (b) => (b.run ? (b.skipped ? "Reutilizado" : b.exploratory ? "Exploratório" : "Calculado · validar") : `não testado: ${b.error}`), cls: (b) => (b.run ? "" : "warn") }],
-          r.batch, { maxHeight: "420px" })
+          job, { maxHeight: "420px" }, () => alive && job === activeJob)
           : h("ul", { class: "hint muted" }, job.lines.slice(-8).map((l) => h("li", {}, l))));
     }
   }

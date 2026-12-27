@@ -22,6 +22,8 @@
 
 **P2 · Ultra no Tester DEMO** No livro da carteira, prepare a fita e o arquivo do Expert. Cada passe em DEMO exige confirmação. Uma tentativa consumida só admite releitura dos arquivos após o encerramento do processo.
 
+**P3 · Tempos, livro e retomada de lotes** No lote, abra Desempenho da última tentativa. Confira no monitor a latência durante a execução e use Em curso para localizar a página do trabalho atual.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

@@ -95,7 +95,8 @@ def _row(trade, seq: int, base: dict) -> dict:
 
 
 def save_trades(db, run_id: str, trades: Iterable, robot_key: Optional[str] = None, symbol: Optional[str] = None,
-                timeframe: Optional[str] = None, source: str = "python", params_hash: Optional[str] = None) -> int:
+                timeframe: Optional[str] = None, source: str = "python", params_hash: Optional[str] = None,
+                *, connection=None) -> int:
     """
     Grava as operações do run (substitui as que o run já tinha: gravar de novo não duplica). Devolve quantas.
     """
@@ -106,10 +107,11 @@ def save_trades(db, run_id: str, trades: Iterable, robot_key: Optional[str] = No
     rows = [_row(trade, seq, base) for seq, trade in enumerate(trades)]
     for row in rows:
         row["run_id"] = run_id          # o run manda: uma operação não pode cair em outro run
-    ensure_table(db)
+    if connection is None:
+        ensure_table(db)
     names = list(COLUMNS)
     insert = text(f"INSERT INTO {TABLE} ({', '.join(names)}) VALUES ({', '.join(':' + n for n in names)})")
-    with db.engine.begin() as conn:
+    with (db.engine.begin() if connection is None else nullcontext(connection)) as conn:
         conn.execute(text(f"DELETE FROM {TABLE} WHERE run_id = :r"), {"r": run_id})
         if rows:
             conn.execute(insert, rows)

@@ -26,6 +26,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P2 · Ultra no Tester DEMO** A carteira usa Session, lease e orçamento já existentes. A tentativa protege a sessão e registra o vínculo de mercado, o arquivo para o Expert, a execução, as divergências e a conferência após interrupção. Ver [Teste conjunto em DEMO](INTEGRIDADE_BACKTESTS_PLUS.md#p2--teste-conjunto-do-ultra-em-demo).
 
+**P3 · Tempos, livro e retomada de lotes** Publicação transacional do livro e do item, leitura compartilhada da revisão conferida, monitor e resultados paginados. Ver [Tempos e retomada](INTEGRIDADE_BACKTESTS_PLUS.md#p3--tempos-livro-e-retomada-de-lotes).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

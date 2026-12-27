@@ -72,8 +72,9 @@ def _reconcile(part, payload, source, clock, conn):
             # Comparar as duas projeções binárias conserva a precisão do schema.
             return struct.pack("!f", value) == struct.pack("!f", stored) or value == stored == 0
         return math.isclose(value, stored, rel_tol=1e-12, abs_tol=1e-9)
+    by_seq = part.set_index("seq", verify_integrity=True) if not part.empty else None
     for unit in units:
-        row = part[part.seq == unit["identity"]["seq"]].iloc[0]
+        row = by_seq.loc[unit["identity"]["seq"]]
         events = unit["points"]
         first, last = events[0], events[-1]
         if (unit["right_censored"] or not matches(unit["final_net_pnl"], row.pnl, "pnl") or
@@ -87,12 +88,22 @@ def _reconcile(part, payload, source, clock, conn):
             raise ValueError("Observações não conciliam com entrada, saída e resultado do ledger.")
 
 
-def save(db, run_id, payload, *, source, clock=None, producer_identity=None):
+def save(db, run_id, payload, *, source, clock=None, producer_identity=None, publication=None):
     """Acrescenta uma versão sem alterar o livro. Repetir o mesmo conteúdo é idempotente."""
-    snapshot = datasets.for_run(db, run_id)
+    from contextlib import nullcontext
+    if publication is None:
+        snapshot = datasets.for_run(db, run_id)
+        _ensure(db)
+        transaction = db.engine.begin()
+    else:
+        connection, snapshot = publication
+        bound = connection.execute(text("SELECT manifest_id FROM _dataset_references WHERE run_id=:r"),
+                                   {"r": run_id}).scalar_one_or_none()
+        if not bound or bound != snapshot.manifest_id:
+            raise ValueError("A trajetória exige o mesmo manifesto vinculado na publicação do run.")
+        transaction = nullcontext(connection)
     declared, clock_origin = _clock(snapshot, clock)
-    _ensure(db)
-    with db.engine.begin() as conn:
+    with transaction as conn:
         part = ledger.load(db, run_id=run_id, connection=conn)
         _reconcile(part, payload, source, declared, conn)
         fingerprint = cache._frame_digest(part)
