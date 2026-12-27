@@ -12,6 +12,8 @@ A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formul�
 
 **P1 · Histórico de ticks** Fila comum, blocos horários com prova de sequência, cancelamento e recuperação. [Procedimento](INTEGRIDADE_BACKTESTS_PLUS.md#histórico-de-ticks).
 
+**P1 · Comparar modos nas mesmas entradas** Modos condicionais na API e CLI com a referência, as curvas, as duas direções e os custos do ensaio. [Procedimento](INTEGRIDADE_BACKTESTS_PLUS.md#comparar-modos-nas-mesmas-entradas).
+
 <a id="experiencia-plus"></a>
 ## Experiência do MT5 Plus · desde 21/12/2026
 

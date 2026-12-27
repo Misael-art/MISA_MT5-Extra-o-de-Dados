@@ -790,3 +790,16 @@ dialog.method-sheet { width: min(94vw, 56rem); max-width: 94vw; max-height: 90vh
 .method-sheet .sheet-fields { display: grid; gap: .55rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
 .method-sheet .sheet-fields p { margin: 0; padding: .7rem; background: var(--page); border-radius: var(--radius-sm); overflow-wrap: anywhere; line-height: 1.45; }
 .method-sheet strong { color: var(--accent); }
+
+.method-routes table { table-layout: fixed; min-width: 46rem; }
+.method-routes th:first-child { width: 15%; }
+.method-routes th:nth-child(2) { width: 20%; }
+.method-routes td.wrap { min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
+.method-routes td:first-child { font-weight: 600; color: var(--ink2); }
+.run-book .mode-choices {
+  display: grid; gap: .6rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%,21rem),1fr));
+  margin-block: .8rem;
+}
+.mode-choices > div { padding: .6rem; background: var(--page); border-radius: var(--radius-sm); }
+.mode-choices .hint { margin: .3rem 0 0; }
+.mode-choices label { align-items: flex-start; white-space: normal; }

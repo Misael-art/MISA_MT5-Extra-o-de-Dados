@@ -53,7 +53,7 @@ export function operationalPicker(catalog, changed, clock) {
     h("p", { class: "hint" }, "Prazos corridos em múltiplos do período nominal. Para o ATR, a base é a metade do teto, respeitada a idade mínima. Dias úteis somam 31. A sessão das 9h às 17h usa 540 e 1020 minutos."));
   const options = h("details", {}, h("summary", {}, "Escolher métodos individualmente"),
     h("div", { class: "methods-list" }, choices.map(x => h("label", { class: "check" }, x.input, x.name))),
-    h("p", { class: "hint" }, catalog.scope));
+    h("p", { class: "hint" }, "A revisão indica em quais robôs cada escolha pode ser usada."));
   const ceiling = Math.min(.5, catalog.configured_risk_pct ?? .5);
   const risk = h("input", { type: "number", min: .000001, max: ceiling, step: "any", value: ceiling,
     "aria-label": "Risco por operação no ensaio em porcentagem", oninput: () => changed(), disabled: true });
@@ -74,6 +74,14 @@ export function operationalPicker(catalog, changed, clock) {
     onchange:() => { costFields.hidden = !declare.checked; changed(); } });
   const panel = h("section", { class: "method-picker", "aria-label": "Métodos operacionais" },
     h("h3", {}, "Métodos operacionais"),
+    h("p", { class: "hint" }, catalog.scope),
+    h("details", { class: "method-routes" }, h("summary", {}, "Onde testar cada método de compra, venda e gestão"),
+      table([
+        { label:"Onde", wrap:true, value:r=>r.place },
+        { label:"Componente", wrap:true, value:r=>r.component },
+        { label:"Como testar", wrap:true, value:r=>r.action },
+        { label:"Condições", wrap:true, value:r=>r.note }
+      ], catalog.routes || [], { maxHeight:"26rem" })),
     h("p", { class: "hint" }, "A regra original é a referência. Cada alternativa muda um componente por vez nas mesmas barras. As compatibilidades e o total aparecem na revisão."),
     h("div", { class: "toolbar wrap" },
       h("button", { onclick: () => select(true) }, "Testar todos os métodos compatíveis"),

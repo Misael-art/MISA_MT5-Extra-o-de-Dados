@@ -14,6 +14,9 @@ def setup(tmp_path):
     db = DatabaseManager(db_path=str(tmp_path / "b.db"))
     db.save_ohlcv_data("BBB", "15 minutos", random_walk(3000, seed=4, vol=0.6, freq="15min", spread=10))
     robot = next(r for r in robots.load_catalog(None, db) if r.key == "python:donchian")
+    db.save_symbol_spec("BBB", dict(point=.01, digits=2, tick_size=.01, tick_value=1., volume_min=1.,
+                                      volume_step=1., volume_max=100., contract_size=100., spread=1.,
+                                      currency_profit="BRL"), source="synthetic_test")
     run = backtest.run_python(db, None, robot, "BBB", "M15")
     cfg = tmp_path / "config.ini"
     cfg.write_text(f"[DATABASE]\ntype = sqlite\npath = {db.db_path}\n", encoding="utf-8")

@@ -44,12 +44,35 @@ _METHODS = {
 
 
 def catalog():
-    return dict(methods=[dict(id=k, name=label, fields=fields) for k, (label, fields) in _METHODS.items()],
+    from mt5_extracao.trade_analytics.execution import modes as registry
+    routes = [
+        dict(place="Estratégia", component="Compra e venda", action="Barra fechada e execução a mercado na abertura seguinte.",
+             note="A revisão de cada método mostra a fórmula, os níveis e o horário do sinal."),
+        dict(place="Lote", component="Saídas, proteção e filtros", action=f"{len(_METHODS)} alternativas diante da referência.",
+             note="Uma mudança por vez. A revisão exclui alterações incompatíveis com a estratégia ou o período."),
+        dict(place="Lote", component="Risco e volume", action="Reduzir o risco do lote ou manter o padrão da estratégia.",
+             note="O Super ATR conserva volume fixo e saída por sinal. Confira no livro os vetos e o lote realizado."),
+        dict(place="Livro", component="Saídas nas mesmas entradas",
+             action=", ".join(m.name for m in registry.exit_modes().values()),
+             note="Reproduz o controle antes de simular as alternativas sobre as posições originais."),
+        dict(place="Livro", component="Adições à posição",
+             action=", ".join(m.name for k,m in registry.MODES.items() if m.kind == registry.SIZING and k not in registry.SEQUENCE),
+             note="Só estudo. Não combina gradiente com parcial ou prazo e não simula margem conjunta."),
+        dict(place="Performance", component="Dimensionamento sequencial",
+             action=", ".join(registry.MODES[k].name for k in registry.SEQUENCE),
+             note="Só estudo quando o robô e o preset declaram suporte. O lote Python não usa essa progressão."),
+        dict(place="Indisponível", component="Entrada pendente", action="Limite, stop e stop-limit.",
+             note="A simulação manual do gráfico não qualifica o motor automático para essas ordens."),
+        dict(place="Tester DEMO", component="Expert e preset",
+             action="Consultar os perfis reconhecidos e conferir os negócios no Tester e no replay.",
+             note="Depende de confirmação em sessão isolada. Um estudo no livro não aprova a execução nativa.")]
+    return dict(routes=routes, methods=[dict(id=k, name=label, fields=fields) for k, (label, fields) in _METHODS.items()],
                 fields={k: dict(label=label, value=default, min=lo, max=hi, step=step)
                         for k, (label, default, lo, hi, step) in _FIELDS.items()},
                 cap=MAX_VARIANTS,
-                scope="Entrada a mercado na abertura seguinte. Ordens pendentes, stop-limit, grades e "
-                      "outros métodos exclusivos do Tester exigem adaptador e equivalência próprios.")
+                scope="Entrada a mercado na abertura seguinte ao sinal, em compra ou venda. Veja as condições na "
+                      "ficha. No livro, compare saídas e gradientes nas mesmas entradas, só para pesquisa. "
+                      "Ordens de entrada limitadas, stop e stop-limit ainda não têm adaptador neste percurso.")
 
 
 def normalize(body):

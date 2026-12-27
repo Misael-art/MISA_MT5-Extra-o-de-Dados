@@ -1,3 +1,4 @@
+import { comparisonNotice } from "../entry_modes.js";
 import { connectionPath, selectTab, tabChoice } from "../destination.js";
 import { detachableCurve } from "../reading_layout.js";
 import { dailyExplorer, eventCursor, resultFormat } from "../observations.js";
@@ -1084,12 +1085,20 @@ function ledgerTab(root) {
     };
     const trajectory=h("button",{onclick:()=>go("/api/trades/trajectory",{run:pick.value,unit:unit.value,thresholds:numbers(thresholds.value),as_of:asOf.value.trim()||null},drawTrajectory)},"Trajetória");
     const compare=h("button",{onclick:()=>go("/api/trades/compare",{run:pick.value,modes:modeBoxes.filter(([k,box])=>box.checked&&allowed.has(k)).map(([k])=>k),preset:preset.value.trim()||null},drawCompare)},"Comparar modos");
+    function choose(flag) {
+      for(const [key,box] of modeBoxes)box.checked=flag&&allowed.has(key);
+      clear(out);refreshAvailability();
+    }
+    const allModes=h("button",{onclick:()=>choose(true)},"Marcar todos os modos compatíveis");
+    const clearModes=h("button",{onclick:()=>choose(false)},"Limpar modos");
     const availability=h("p",{class:"hint",role:"status"});
     let reviewGeneration=0, allowed=new Set(), pending=false, reviewMessage="", calculating=false;
     const refreshAvailability=()=>{
       const r=runs.runs.find(x=>x.run_id===pick.value);
+      pick.disabled=preset.disabled=calculating;
       trajectory.disabled=!r||calculating;
-      for(const [key,box] of modeBoxes){box.disabled=pending||!allowed.has(key);if(!pending&&!allowed.has(key))box.checked=false;}
+      allModes.disabled=clearModes.disabled=pending||calculating||!allowed.size;
+      for(const [key,box] of modeBoxes){box.disabled=pending||calculating||!allowed.has(key);if(!pending&&!allowed.has(key))box.checked=false;}
       compare.disabled=calculating||pending||!allowed.size||!modeBoxes.some(([key,box])=>box.checked&&allowed.has(key));
       availability.textContent=!r?"Selecione uma execução.":`Origem: ${r.source} · ${r.completeness}. ${pending?"Conferindo pré-requisitos…":reviewMessage}`;
     };
@@ -1105,16 +1114,17 @@ function ledgerTab(root) {
       pending=false;refreshAvailability();
     };
     pick.addEventListener("change",()=>{clear(out);qualify();});
-    preset.addEventListener("change",qualify);
-    for(const [,box] of modeBoxes)box.addEventListener("change",refreshAvailability);
+    preset.addEventListener("change",()=>{clear(out);qualify();});
+    for(const [,box] of modeBoxes)box.addEventListener("change",()=>{clear(out);refreshAvailability();});
     qualify();
     clear(runBox, h("section", { class: "card" }, h("h2", {}, "Run: trajetória e modos de execução"),
       h("p", { class: "hint" }, "O mesmo de mt5x trades trajectory --run e mt5x trades compare --run. A comparação re-simula o run gravado sobre as mesmas entradas, sem gravar."),
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Run", pick)),
       h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Unidade", unit), thresholds, asOf,
         trajectory),
-      h("div", { class: "toolbar" }, modeBoxes.map(([, box, label]) => h("label", { class: "check" }, box, label)), preset,
-        compare),
+      h("div", { class: "toolbar" }, modeBoxes.map(([key, box, label]) =>
+        h("label", { class: "check", title: modes.find(m=>m.key===key)?.help }, box, label)), preset),
+      h("div", { class: "toolbar" }, allModes, clearModes, compare),
       availability,status,out));
 
     function drawTrajectory(t) {
@@ -1132,7 +1142,7 @@ function ledgerTab(root) {
     }
     function drawCompare(c) {
       const items = Object.values(c.modes);
-      clear(out, table(metricsColumns({ label: "Modo", value: (x) => x.name + (x.study_only ? " (só estudo)" : "") }),
+      clear(out, comparisonNotice(c), table(metricsColumns({ label: "Modo", value: (x) => x.name + (x.study_only ? " (só estudo)" : "") }),
         items.map((m) => ({ name: m.name, study_only: m.study_only, ...m.metrics }))),
         items.some((m) => (m.safety_notes || []).length)
           ? h("ul", { class: "notice warn" }, items.flatMap((m) => (m.safety_notes || []).map((n) => h("li", {}, `${m.name}: ${n}`)))) : null);

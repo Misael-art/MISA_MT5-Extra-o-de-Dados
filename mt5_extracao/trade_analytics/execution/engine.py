@@ -96,7 +96,7 @@ def _bar_index(times: pd.Series, when) -> Optional[int]:
 
 def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: BacktestConfig,
              policy: ExitPolicy, atr: Optional[pd.Series] = None, cashflows=None,
-             observation_timeframe=None) -> SimResult:
+             observation_timeframe=None, *, execution_timeframe=None) -> SimResult:
     """Re-simula cada operação (independentes: o motor não abre posição nova, só gere as que o run abriu)."""
     from mt5_extracao.analytics.instruments import require_supported_spec
     require_supported_spec(spec)
@@ -108,11 +108,29 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         journal = Journal(times, observation_timeframe, "resimulation_model")
     flows = cashflow_values(cashflows, times)
     o, h, l, c = (data[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
-    spr, spr_open, spr_close = execution_spreads(data, spec, cfg)
+    from mt5_extracao import timeframes
+    from mt5_extracao.strategies.backtester import _signal_price
+    clock = timeframes.parse(execution_timeframe) if execution_timeframe else None
+    if execution_timeframe and clock is None:
+        raise ValueError("Tempo de execução inválido para comparar.")
+    bar_minutes = clock.minutes if clock else None
+    min_change = max(spec.execution_profile.get("stops_level") or 0,
+                     spec.execution_profile.get("freeze_level") or 0) * spec.point
+
+    def price_level(value):
+        return _signal_price(value, spec.tick) if spec.execution_profile else value
+
+    def level_ok(distance):
+        return distance > 0 and distance + spec.tick * 1e-9 >= min_change
+
+    spr, spr_open, spr_close = execution_spreads(data, spec, cfg, bar_minutes=bar_minutes)
     slip = cfg.slippage_points * spec.point
     ppu = spec.money_per_price_unit
     days = times.dt.normalize().to_numpy()
-    last_of_day = np.append(days[1:] != days[:-1], True) if len(days) else np.array([], dtype=bool)
+    if bar_minutes:
+        last_of_day = (times + pd.Timedelta(minutes=bar_minutes)).dt.normalize().to_numpy() != days
+    else:
+        last_of_day = np.append(days[1:] != days[:-1], True) if len(days) else np.array([], dtype=bool)
     atr_v = np.asarray(atr, dtype=float) if atr is not None else np.full(len(data), np.nan)
     temporal=policy.temporal;temporal_trace=[]
     from mt5_extracao.strategies.temporal_er import observation_values,decide
@@ -133,22 +151,23 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
 
     for t in trades.sort_values("entry_time").itertuples(index=False):
         d = int(t.direction) if t.direction in (1, -1) else 0
-        if not d or pd.isna(t.entry_time) or t.stop_price is None or pd.isna(t.stop_price) or not n:
+        if (not d or pd.isna(t.entry_time) or not n or
+                any(pd.isna(v) or not np.isfinite(float(v)) for v in (t.entry_price,t.stop_price,t.volume))):
             skipped += 1
             continue
         i0 = _bar_index(times, t.entry_time)
         if i0 is None:
             skipped += 1
             continue
-        if times.iloc[i0] != pd.Timestamp(t.entry_time):
-            approximate += 1
         entry, stop, volume = float(t.entry_price), float(t.stop_price), float(t.volume)
         risk_px = (entry - stop) * d
         if not np.isfinite(risk_px) or risk_px <= 0 or volume <= 0:
             skipped += 1
             continue
+        if times.iloc[i0] != pd.Timestamp(t.entry_time):
+            approximate += 1
         if policy.target_r is not None:
-            target = entry + d * policy.target_r * risk_px
+            target = price_level(entry + d * policy.target_r * risk_px)
         elif policy.use_original_target and t.target_price is not None and not pd.isna(t.target_price):
             target = float(t.target_price)
         else:
@@ -197,13 +216,21 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
             nonlocal adds, capped
             while pos["next_level"] <= policy.grid_levels:
                 k = pos["next_level"]
-                level = entry + d * sign * k * spacing
+                level = price_level(entry + d * sign * k * spacing)
+                if clock and ((level - pos["stop"]) * d <= 0 or
+                              (target is not None and (target - level) * d <= 0)):
+                    capped += policy.grid_levels - k + 1
+                    pos["next_level"] = policy.grid_levels + 1
+                    break
                 touched = ((lo <= level) if d > 0 else (hi >= level)) if sign < 0 else \
                     ((hi >= level) if d > 0 else (lo <= level))
                 if not touched:
                     break
                 lot = volume * policy.grid_lot_factor
-                if policy.grid_max_volume and pos["remaining"] + lot > policy.grid_max_volume + 1e-12:
+                if (policy.grid_max_volume and pos["remaining"] + lot > policy.grid_max_volume + 1e-12 or
+                        clock and (lot < spec.volume_min - 1e-12 or lot > spec.volume_max + 1e-12 or
+                                   abs(lot / spec.volume_step - round(lot / spec.volume_step)) > 1e-8 or
+                                   (op - pos["stop"]) * d <= 0 or target is not None and (op-target)*d >= 0)):
                     capped += policy.grid_levels - k + 1
                     pos["next_level"] = policy.grid_levels + 1
                     break
@@ -211,7 +238,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 gapped = (op < level) if (d > 0) == (sign < 0) else (op > level)
                 price = op if gapped else level
                 # os níveis são medidos no lado que fecha a posição (bid na compra, ask na venda); entrar é o outro lado
-                price = price + spr[i] if d > 0 else price - spr[i]
+                spread = spr_open[i] if gapped or op == level else spr[i]
+                price += d * (spread + (slip if clock and sign > 0 else 0))
                 previous = pos["lots"][-1][0]
                 pos["lots"].append([price, lot, i])
                 pos["remaining"] = round(pos["remaining"] + lot, 8)
@@ -251,6 +279,14 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                            source_seq=getattr(t, "seq", None), fill_price=entry, fill_volume=volume)
         pending_temporal=None
         for i in range(i0, n):
+            if policy.eod_exit and i > i0 and days[i] != days[i - 1]:
+                op = o[i] + (spr_open[i] if d < 0 else 0)
+                crossed = (op - pos["stop"]) * d <= 0
+                reached = target is not None and (op - target) * d >= 0
+                kind = pos["kind"] if crossed else "target" if reached else "eod_gap"
+                close_all(i, op if reached and not crossed else fill_exit(o[i], spr_open[i]), kind, "open")
+                closed = True
+                break
             if pending_temporal:
                 op=o[i]+(spr_open[i] if d<0 else 0)
                 stop_gap=op<=pos["stop"] if d>0 else op>=pos["stop"]
@@ -263,7 +299,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 close_all(i, fill_exit(o[i], spr_open[i]), kind,"open")
                 closed = True
                 break
-            lo, hi, op = (l[i], h[i], o[i]) if d > 0 else (l[i] + spr[i], h[i] + spr[i], o[i] + spr[i])
+            lo, hi, op = (l[i], h[i], o[i]) if d > 0 else (l[i] + spr[i], h[i] + spr[i], o[i] + spr_open[i])
+            lo, hi = min(lo, op), max(hi, op)
             if grid and sign < 0:
                 add_levels(i, lo, hi, op)       # contra: assume o pior caso (o nível enche antes do stop)
             if (lo <= pos["stop"]) if d > 0 else (hi >= pos["stop"]):
@@ -275,20 +312,22 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
             if grid and sign > 0:
                 add_levels(i, lo, hi, op)       # a favor: só depois de conferir que o stop não foi atingido
             if policy.partial_r and not pos["partial"] and not grid:
-                level = entry + d * policy.partial_r * risk_px
-                if (hi >= level) if d > 0 else (lo <= level):
+                level = price_level(entry + d * policy.partial_r * risk_px)
+                before_target = target is None or (target - level) * d > 0
+                if before_target and (level-entry)*d > 0 and (hi >= level if d > 0 else lo <= level):
                     step = spec.volume_step or spec.volume_min
                     part = math.floor(volume * policy.partial_fraction / step + 1e-9) * step
                     if part >= spec.volume_min and pos["remaining"] - part >= spec.volume_min - 1e-12:
                         pos["partial"] = True
                         close_part(part, max(op, level) if d > 0 else min(op, level), i,
                                    phase="open" if (op >= level if d > 0 else op <= level) else "intrabar")
-                        if policy.breakeven_after_partial:
+                        if policy.breakeven_after_partial and level_ok((level - entry) * d):
                             pos["stop"] = max(pos["stop"], entry) if d > 0 else min(pos["stop"], entry)
                             pos["kind"] = "breakeven"
             if policy.breakeven_r and not pos["be"]:
-                level = entry + d * policy.breakeven_r * risk_px
-                if (hi >= level) if d > 0 else (lo <= level):
+                level = price_level(entry + d * policy.breakeven_r * risk_px)
+                before_target = target is None or (target - level) * d > 0
+                if before_target and level_ok((level-entry)*d) and (hi >= level if d > 0 else lo <= level):
                     pos["be"] = True
                     if (entry > pos["stop"]) if d > 0 else (entry < pos["stop"]):
                         pos["stop"], pos["kind"] = entry, "breakeven"
@@ -305,8 +344,11 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 window = slice(i - policy.trailing_bars + 1, i + 1)
                 candidate = l[window].min() if d > 0 else h[window].max() + spr[i]
                 new = candidate if new is None else (max(new, candidate) if d > 0 else min(new, candidate))
-            if new is not None and ((new > pos["stop"]) if d > 0 else (new < pos["stop"])):
-                pos["stop"], pos["kind"] = new, "trailing"
+            if new is not None:
+                new = price_level(new)
+                mark = c[i] + (spr_close[i] if d < 0 else 0)
+                if (new - pos["stop"]) * d > 0 and level_ok((mark - new) * d):
+                    pos["stop"], pos["kind"] = new, "trailing"
             if policy.max_bars and i - i0 + 1 >= policy.max_bars:
                 close_all(i, fill_exit(c[i], spr_close[i]), "time")
                 closed = True

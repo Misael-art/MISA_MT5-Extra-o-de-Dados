@@ -8,6 +8,8 @@
 
 **P1 · Histórico de ticks** No modo de extração em Dados, selecione um ativo por vez, confira o período preenchido e confirme o espaço para a fita. A coleta não é automática.
 
+**P1 · Comparar modos nas mesmas entradas** Use o livro do backtest ou Performance. Conferir o controle antes de interpretar qualquer alternativa.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),

@@ -13,6 +13,7 @@
 | P1 | Revisão candidata e paridade | Exportação e reprodução de ensaio, conferência por sinal e negócio com Tester e replay isolados, admissão com reserva. Prova no terminal e Windows físico pendentes. |
 | P1 | Vigência documentada de contrato | Histórico e declaração explícita com conferência prévia. Nenhuma inferência de contrato passado pela observação atual. |
 | P1 | Histórico de ticks | Seleção vinculada à base, uma leitura por vez e conferência de cada minuto salvo. |
+| P1 | Comparar modos nas mesmas entradas | Reprodução do controle, trava de divergência e comparação condicionada a cada entrada. |
 | P2 | Revalidação conjunta, Ultra e conciliação da carteira no Tester | Pendente |
 | P3 | Medição de lote, latência, retomada e escala do processamento | Pendente |
 

@@ -54,6 +54,80 @@ def base_policy(robot_key: str, params: Optional[dict] = None) -> engine.ExitPol
     return engine.ExitPolicy()
 
 
+def comparison_options(db, run_id, available, *, robot_key=None):
+    """Usada pela consulta e pelo cálculo da API/CLI. O catálogo não autoriza substituir regras."""
+    from mt5_extracao.robots import store
+    rows = store.load_run_summaries(db, run_id=run_id)
+    if str(robot_key).startswith("python:") and (not rows or rows[0]["source"] != "backtest"
+                                                 or rows[0]["robot_key"] != robot_key):
+        reason = "Sem ensaio Python de origem. Use o livro do backtest para comparar."
+        return [], reason, {k: reason for k in available}
+    if not rows or rows[0]["source"] != "backtest" or not rows[0]["robot_key"].startswith("python:"):
+        return list(available), "Diagnóstico das entradas registradas.", {}
+    metrics = rows[0]["metrics"]
+    rules = metrics.get("rules") or {}
+    reason = ""
+    if not metrics.get("spec_known") or (metrics.get("financial_evidence") or {}).get("state") == "blocked":
+        reason = "Sem contrato utilizável neste ensaio. Atualize o ativo e repita o backtest."
+    elif not metrics.get("execution_receipt") or not metrics.get("comparison_context"):
+        reason = "Execução sem recibo das regras e custos. Refaça o backtest para comparar modos."
+    elif (metrics.get("comparison_context") or {}).get("external_cashflows") is not False:
+        reason = "Fluxos externos exigem o ensaio completo. A comparação usa entradas sem aportes."
+    elif rules.get("signal_only_lots") or metrics.get("source_timeframe"):
+        reason = "Saída só por sinal ou outra resolução exige o motor da estratégia. Compare as variantes no lote."
+    elif rules.get("move_guard_from_signal_stop"):
+        reason = "Proteção guiada pelo sinal exige os níveis por barra. Compare as variantes no lote."
+    elif rules.get("stepped_trailing"):
+        reason = "O stop em degraus pertence ao ensaio completo. Use o lote para comparar esta saída."
+    blocked = {}
+    if reason:
+        return [], reason, {k:reason for k in available}
+    temporal = rules.get("temporal") or {}
+    if temporal or rules.get("partial_r"):
+        blocked = {k:"Parcial ou prazo operacional exige ciclo sem gradiente." for k,mode in available.items()
+                   if mode.policy(engine.ExitPolicy()).grid_levels}
+    return ([k for k in available if k not in blocked],
+            "O cálculo exige reprodução do ensaio e da referência sobre as mesmas entradas.", blocked)
+
+
+def _frozen_inputs(db, record, run_id):
+    if (not record or record.get("run_id") != run_id or record["source"] != "backtest"
+            or not record["metrics"].get("spec_known")):
+        return None
+    metrics = record["metrics"]
+    if not metrics.get("execution_receipt") or (metrics.get("comparison_context") or {}).get("external_cashflows"):
+        return None
+    from mt5_extracao.experiments import frozen
+    trial = frozen.load(db, run_id, expected_subject=frozen.subject(record))
+    if trial.target != trial.source:
+        raise ValueError("O relógio da estratégia exige o ensaio completo. Use o lote.")
+    return trial
+
+
+def _reference(data, result):
+    """A comparação conserva as entradas. Falha da base retira as variantes da comparação."""
+    if result.skipped or result.approximate or len(data["trades"]) != len(result.trades):
+        raise ValueError("A referência não reproduziu todas as entradas, horários e preços do livro.")
+    import math
+    import numpy as np
+    import pandas as pd
+    source = data["trades"].sort_values("entry_time")
+    for i,(expected, observed) in enumerate(zip(source.itertuples(index=False),result.trades),1):
+        if (expected.direction != observed.direction or expected.exit_reason != observed.exit_reason or
+                pd.Timestamp(expected.entry_time) != observed.entry_time or
+                pd.Timestamp(expected.exit_time) != observed.exit_time or any(
+                    not math.isclose(getattr(expected,k),getattr(observed,k),rel_tol=0,abs_tol=tolerance)
+                    for k,tolerance in (("entry_price",1e-10),("exit_price",1e-10),("volume",1e-9),("pnl",.005)))):
+            raise ValueError(f"A referência diverge do livro na operação {i}. Use o backtest completo.")
+    if abs(sum(t.pnl for t in result.trades) - data["expected_net"]) > .005:
+        raise ValueError("A soma das operações difere do resultado de origem. Use o backtest completo.")
+    for name, values in data.get("expected_curves", {}).items():
+        played = getattr(result, name)
+        if (not np.array_equal(values.index.to_numpy(), played.index.to_numpy()) or
+                not np.allclose(values.to_numpy(), played.to_numpy(), rtol=0, atol=.005)):
+            raise ValueError(f"A referência diverge na curva {name}. Use o backtest completo.")
+
+
 def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
     """{"trades", "bars", "spec", "cfg", "atr", "robot_key", "symbol", "timeframe"} de um run do livro."""
     from mt5_extracao.strategies import indicators, research, specs
@@ -68,8 +142,11 @@ def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
     if tf is None:
         raise ValueError(f"Run {run_id} sem timeframe conhecido.")
     from mt5_extracao.analytics import datasets
-    record = _source_record(db, run_id, first.get("source"))
-    snapshot = datasets.for_run(db, run_id)
+    from mt5_extracao.robots import store
+    summaries = store.load_run_summaries(db, run_id=run_id)
+    trial = _frozen_inputs(db, summaries[0] if summaries else None, run_id)
+    record = trial.record if trial else _source_record(db, run_id, first.get("source"))
+    snapshot = trial.snapshot if trial else datasets.for_run(db, run_id)
     if snapshot is None and record is not None and record.get("data_manifest_id"):
         snapshot = datasets.for_run(db, record["run_id"])
     captured_current = snapshot is None and freeze_current
@@ -82,7 +159,28 @@ def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
         raise ValueError(f"Sem barras de {first['symbol']} {tf.label} na base: extraia o histórico antes de re-simular.")
     bars = bars.sort_values("time").reset_index(drop=True)
     atr = None
-    if str(first["robot_key"]).startswith("python:"):
+    policy = binding = None
+    cfg = trial.settings if trial else research.backtest_config(config)
+    if trial:
+        import pandas as pd
+        from dataclasses import asdict
+        bound = trial.reproduce(db)
+        # Depois de conferir cada campo persistido, usar a precisão integral da reprodução.
+        # A tabela de negócios do PostgreSQL legado pode usar REAL de quatro bytes.
+        trades = pd.DataFrame([dict(asdict(t), seq=i) for i,t in enumerate(bound.trades)])
+        if trades.empty:
+            raise ValueError("Sem negociações reproduzidas para comparar.")
+        rules = trial.adapter.rules() if trial.adapter else trial.strategy.exit_rules()
+        if rules.signal_only_lots or rules.stepped_trailing:
+            raise ValueError("Este método de saída exige o backtest completo da estratégia.")
+        policy = engine.ExitPolicy.from_rules(rules)
+        bars.attrs["bar_minutes"] = trial.source.minutes
+        signals = trial.adapter.signals(bars) if trial.adapter else trial.strategy.gerar_sinais(bars)
+        atr = signals["atr"]
+        binding = dict(subject=trial.subject, settings=asdict(cfg), parameters=trial.strategy.params,
+                       method=record["metrics"].get("method_variant") or {"id": "reference"}, manifest=trial.snapshot.manifest_id,
+                       currency=trial.evidence["financial"]["currency"], proof="frozen_ledger")
+    elif str(first["robot_key"]).startswith("python:"):
         from mt5_extracao.strategies import get_strategy
         try:
             atr = get_strategy(first["robot_key"].split(":", 1)[1]).gerar_sinais(bars)["atr"]
@@ -101,7 +199,10 @@ def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
             "data_provenance_status": "current_data_captured_for_resimulation" if captured_current else
                                       "frozen_reference" if snapshot is not None else "legacy_current_data",
             "data_quality": quality,
-            "cfg": research.backtest_config(config), "atr": atr, "robot_key": first["robot_key"],
+            "cfg": cfg, "base_policy":policy, "binding":binding, "atr": atr,
+            "expected_net":record["metrics"]["net_profit"] if trial else None,
+            "expected_curves":{key:getattr(bound, key) for key in
+                               ("account_balance", "floating_equity", "performance_equity")} if trial else {}, "robot_key": first["robot_key"],
             "symbol": first["symbol"], "timeframe": first["timeframe"], "cashflows": flows,
             "source_run_id": record["run_id"] if record else None,
             "cashflow_source": "recorded_run" if flows is not None else "legacy_unknown"}
@@ -110,18 +211,24 @@ def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
 def resimulate(db, config, run_id: str, policy: Optional[engine.ExitPolicy] = None, mode: str = "ponto_fixo",
                save: bool = False, data: Optional[dict] = None) -> engine.SimResult:
     data = data or inputs(db, config, run_id, freeze_current=save)
-    policy = policy or base_policy(data["robot_key"])
+    policy = policy or data.get("base_policy") or base_policy(data["robot_key"])
     quality = data.get("data_quality")
     if quality is not None and not quality["eligibility"]["eligible"]:
         raise ValueError("Dados incompatíveis com a re-simulação: " + " ".join(quality["eligibility"]["reasons"]))
     result = engine.simulate(data["trades"], data["bars"], data["spec"], data["cfg"], policy, data["atr"],
                              cashflows=data.get("cashflows"),
-                             observation_timeframe=data["timeframe"] if save else None)
+                             observation_timeframe=data["timeframe"] if save or (policy.temporal and policy.temporal.enabled) else None,
+                             execution_timeframe=data["timeframe"] if data.get("binding") else None)
     result.valuation["cashflow_source"] = data.get("cashflow_source", "unspecified")
     result.valuation["data_quality"] = quality
     if result.valuation["cashflow_source"] in ("legacy_unknown", "unspecified"):
         result.valuation["status"] = "limited"
     if save:
+        if data.get("binding"):
+            if result.skipped or result.approximate or len(result.trades) != len(data["trades"]):
+                raise ValueError("Re-simulação incompleta. Verifique as entradas e a cobertura das barras.")
+            if mode == "ponto_fixo" and policy == data["base_policy"]:
+                _reference(data, result)
         if data.get("data_manifest_id") is not None:
             from mt5_extracao.analytics import datasets
             datasets.bind(db, f"{run_id}#{mode}", data["data_manifest_id"])
@@ -159,7 +266,7 @@ def compare(db, config, run_id: str, modes_wanted=None, params: Optional[dict] =
     from mt5_extracao.trade_analytics import stats
     from mt5_extracao.trade_analytics.execution import modes as registry, sizing
     data = inputs(db, config, run_id, freeze_current=save)
-    base = base_policy(data["robot_key"])
+    base = data.get("base_policy") or base_policy(data["robot_key"])
     initial = data["cfg"].initial_equity
     allowed = registry.available(robot, preset)
     wanted = list(modes_wanted or registry.exit_modes())      # sem lista: os modos de saída (como na T16.7)
@@ -167,8 +274,16 @@ def compare(db, config, run_id: str, modes_wanted=None, params: Optional[dict] =
     if refused:
         raise ValueError(f"Modo(s) {', '.join(refused)} indisponível(is) para {data['robot_key']}: o robô não tem "
                          "parâmetro de martingale, ou o preset bloqueia preço médio.")
+    if data.get("binding"):
+        options, reason, blocked = comparison_options(db, run_id, allowed)
+        for k in wanted:
+            if k not in options:
+                raise ValueError(blocked.get(k) or reason)
     out = {}
     base_result = None
+    if data.get("binding"):
+        base_result = resimulate(db, config, run_id, base, "ponto_fixo", data=data)
+        _reference(data, base_result)
     for key in wanted:
         mode = registry.MODES[key]
         values = dict(mode.params, **(params or {}).get(key, {}))
@@ -197,7 +312,10 @@ def compare(db, config, run_id: str, modes_wanted=None, params: Optional[dict] =
                                    symbol=data["symbol"], timeframe=data["timeframe"], source=RESIM_PREFIX + key)
             continue
         policy = mode.policy(base, values)
-        result = resimulate(db, config, run_id, policy, key, save=save, data=data)
+        result = (base_result if key == "ponto_fixo" and base_result is not None and not save
+                  else resimulate(db, config, run_id, policy, key, save=save, data=data))
+        if data.get("binding") and (result.skipped or result.approximate or len(result.trades) != len(data["trades"])):
+            raise ValueError(f"{mode.name} não preservou todas as entradas. Use o lote para comparar.")
         if key == "ponto_fixo":
             base_result = result
         frame = _frame(result)
@@ -210,4 +328,7 @@ def compare(db, config, run_id: str, modes_wanted=None, params: Optional[dict] =
                     "valuation": result.valuation,
                     "adds": result.adds, "capped": result.capped, "max_volume": result.max_volume,
                     "frame": frame[["seq", "pnl", "entry_time", "exit_time"]].assign(run_id=run_id)}
+    if data.get("binding"):
+        for row in out.values():
+            row["binding"] = data["binding"]
     return out
