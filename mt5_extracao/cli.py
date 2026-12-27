@@ -1599,21 +1599,31 @@ def _robots_monitor(args, ctx, items):
         raise ValueError(f"{robot.name} nunca foi iniciado por aqui. Use: mt5x robots start {args.path} ...")
     if not str(state.get("magic", "")).isdigit():
         raise RuntimeError(f"{robot.name} não tem magic number: não dá para separar as operações dele.")
-    account = ctx.connector().account_summary()
+    connector = ctx.connector()
+
+    def check_account():
+        return live.require_monitor_account(state, connector.account_summary())
+
+    account = check_account()
     since = datetime.strptime(state["started_at"], "%Y-%m-%d %H:%M:%S")
-    numbers = live.status(mt5_connector.mt5, state["magic"], since)
+    numbers = live.status(mt5_connector.mt5, state["magic"], since, symbol=state["symbol"], check_account=check_account)
     killed = live.stop_active(ctx.config)
     _data(live=state, status=numbers, account=account, stop_active=killed)
     _print(f"{robot.name} em {state['symbol']} {state['timeframe']}, desde {state['started_at']}" +
            (f" (parado em {state['stopped_at']})" if state.get("stopped_at") else ""))
-    if account and str(account.get("login")) != str(state["account"]):
-        _print(f"  ! A conta conectada agora ({account.get('login')}) não é a do início ({state['account']}).")
-    _print(f"  Posições abertas: {numbers['open_positions']} ({_fmt_num(numbers['open_volume'])} lotes), "
-           f"resultado aberto {_fmt_num(numbers['open_profit'])}")
+    if numbers["positions_available"]:
+        _print(f"  Posições abertas: {numbers['open_positions']} ({_fmt_num(numbers['open_volume'])} lotes), "
+               f"resultado aberto {_fmt_num(numbers['open_profit'])}")
+    else:
+        _print("  Posições abertas: indisponíveis.")
     if numbers["positions_without_stop"]:
         _print(f"  ! {numbers['positions_without_stop']} posição(ões) sem stop.")
-    _print(f"  Operações fechadas: {numbers['closed_trades']} ({numbers['wins']} com lucro, {numbers['losses']} com "
-           f"perda), resultado {_fmt_num(numbers['closed_result'])}")
+    if numbers["history_available"]:
+        _print(f"  Fills de saída: {numbers['closed_trades']} ({numbers['wins']} com lucro, {numbers['losses']} com "
+               f"perda), resultado {_fmt_num(numbers['closed_result'])}")
+        _print(f"  Caixa dos fills no período (entradas e saídas): {_fmt_num(numbers['cash_result'])}")
+    else:
+        _print("  Histórico de fills: indisponível.")
     if killed:
         _print("  PARAR TUDO está ativo: os robôs com a camada de segurança não abrem novas operações.")
     if not args.watch:
@@ -1624,13 +1634,14 @@ def _robots_monitor(args, ctx, items):
     def emit(title, text, level):
         _print(f"{datetime.now():%H:%M:%S}  {title}: {text}")
         _notify(ctx, f"{robot.name}: {title}", text, level)
-    _print(f"\nAcompanhando {robot.name} a cada {args.interval:g} s (somente leitura). Um aviso por operação. "
+    _print(f"\nAcompanhando {robot.name} a cada {args.interval:g} s (somente leitura). Um aviso por fill. "
            "Ctrl+C para parar; isso não para o robô.")
     if not notify.enabled(ctx.config):
         _print("Os pop-ups estão desligados ([APP] notifications): os avisos aparecem só aqui e no log.")
     try:
         emitted = live.watch(mt5_connector.mt5, state["magic"], emit, since, args.interval, args.cycles,
-                             kill_active=lambda: live.stop_active(ctx.config))
+                             kill_active=lambda: live.stop_active(ctx.config), symbol=state["symbol"],
+                             check_account=check_account)
     except KeyboardInterrupt:
         _print("\nAcompanhamento encerrado. O robô continua como estava.")
         return EXIT_OK

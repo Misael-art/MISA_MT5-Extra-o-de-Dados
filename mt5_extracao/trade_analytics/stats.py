@@ -14,6 +14,9 @@ import pandas as pd
 from mt5_extracao import profit_factor
 
 MIN_TRADES = 30               # [TRADE_ANALYTICS] min_trades_cell
+# Versão das fórmulas de `metrics` (MT5 Plus §18.1.7). Mudança de fórmula muda a versão; resultado antigo não é
+# reescrito. `win_rate` = ganhadoras ÷ total é o contrato atual (D16 pendente).
+METRIC_VERSION = 1
 
 
 def metrics(pnl, initial_equity: float = 100_000.0, r=None) -> dict:

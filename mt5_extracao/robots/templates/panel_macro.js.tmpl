@@ -202,10 +202,11 @@
         num(value * 100, 2) + " p.p.",
       ]);
     }
-    section.appendChild(macroTable(["Tempo gráfico", "Capital igual por tempo gráfico", "Capital igual por gatilho"],
+    section.appendChild(panelChartFrame("macro-allocation", "Projeção por tempo gráfico",
+      macroTable(["Tempo gráfico", "Capital igual por tempo gráfico", "Capital igual por gatilho"],
       ultra.profiles.slice().sort(function (a, b) { return M.timeframes.indexOf(a.timeframe) - M.timeframes.indexOf(b.timeframe); })
         .map(function (row) { return [row.timeframe, bar(row.equal_timeframe_contribution, "var(--accent)"),
-          bar(row.equal_trigger_contribution, "var(--ok)")]; })));
+          bar(row.equal_trigger_contribution, "var(--ok)")]; }))));
     var capital = el("input", {type: "number", min: "0.01", step: "any", value: "10000", "aria-label": "Capital hipotético"});
     var projection = el("div");
     function update() {
