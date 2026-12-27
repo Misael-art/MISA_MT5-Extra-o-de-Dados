@@ -50,6 +50,8 @@
 
 **P3 · Suíte completa em processos sucessivos** Para conferir a coleta integral e a cobertura, use python scripts/pytest_ci.py no ambiente de desenvolvimento.
 
+**P3 · Leitura da qualidade histórica** Os históricos das duas linhas são conferidos conforme a versão em que foram gravados. Um contrato ausente continua marcado como ausente.
+
 ### Experiência do Plus · registro de 20/12/2026
 
 O agente designado pelo proprietário deve ler o [roadmap](docs/ROADMAP.md#mt5-plus-ux),
