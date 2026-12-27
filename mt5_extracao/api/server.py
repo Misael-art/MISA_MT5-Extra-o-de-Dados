@@ -2147,6 +2147,21 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         from . import run_book
         return _with_db(run_book.book, run_id, offset)
 
+    @app.get("/api/backtests/ultra/attempts/{plan}")
+    def ultra_attempts(plan: str):
+        from .ultra_view import attempts
+        return _with_db(attempts, plan)
+
+    @app.get("/api/backtests/ultra/files/{attempt}/{kind}")
+    def ultra_file(attempt: str,kind: str):
+        from .ultra_view import download
+        data = _preset_call(download, attempt, kind)
+        if not isinstance(data, bytes):
+            return data
+        return Response(data,media_type="application/json",
+                        headers={"Content-Disposition":f'attachment; filename="ultra-{kind}-{attempt}.json"'})
+
+
     @app.get("/api/backtests/ultra/groups/{run_id}")
     def ultra_cohort(run_id: str):
         from .ultra_view import options

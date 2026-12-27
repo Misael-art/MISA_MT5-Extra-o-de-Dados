@@ -330,10 +330,21 @@ def session_owner_key(db):
             identity = [backend, os.path.normcase(str(path)), info.st_dev, info.st_ino]
         elif backend == "postgresql":
             # Usuário/options distinguem namespaces/RLS; senha não faz parte da identidade.
-            if not url.host:
+            host, port = url.host, url.port or 5432
+            if not host:
+                # A conexão local por socket do psycopg identifica o diretório na query da URL.
+                # Não deduzir o dono de um endereço implícito, de vários hosts ou de outro serviço.
+                host = url.query.get("host")
+                provided = url.query.get("port", "")
+                if (not isinstance(host, str) or not Path(host).is_absolute() or "," in host
+                        or not isinstance(provided, str) or not provided.isascii() or not provided.isdecimal()
+                        or not 0 < int(provided) <= 65535 or not url.username or not url.database
+                        or url.port or set(url.query) - {"host", "port", "options"}):
+                    return None
+                port = int(provided)
+            elif {"host", "hostaddr", "port", "service", "dbname", "user"}.intersection(url.query):
                 return None
-            identity = [backend, url.host, url.port or 5432, url.database,
-                        url.username, url.query.get("options", "")]
+            identity = [backend, host, port, url.database, url.username, url.query.get("options", "")]
         else:
             return None
         return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -383,6 +394,10 @@ def _session_referenced(db, config, directory, protected=None):
     if any(path == resolved or path in resolved.parents or resolved in path.parents for path in directories):
         return True
     with db.engine.connect() as conn:
+        if (inspect(conn).has_table("_plus_ultra_attempts") and conn.execute(
+                text("SELECT 1 FROM _plus_ultra_attempts WHERE session_id=:id"),
+                dict(id=directory.name)).first()):
+            return True
         if inspect(conn).has_table("_robots"):
             for (raw,) in conn.execute(text("SELECT meta_json FROM _robots")):
                 try:
