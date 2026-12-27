@@ -38,6 +38,13 @@ if [[ "${1:-}" == "--cli" ]] && .venv/bin/python -m mt5_extracao.launch_policy "
     MT5X_LOCAL_ONLY=1 exec .venv/bin/python -m mt5_extracao.cli "$@"
 fi
 
+# MT5 Plus (prévia sem negociação): sobe a API local e abre o navegador. Não inicia a ponte nem o
+# terminal; conectar é ação explícita na própria janela.
+if [[ "${1:-}" == "--plus" ]]; then
+    shift
+    exec .venv/bin/python -m mt5_extracao.api "$@"
+fi
+
 # No Linux o MT5 roda no Wine: garante que a ponte esteja ativa
 export MT5X_BRIDGE_START_ERROR=""
 if [[ "${1:-}" != "--offline" ]]; then
