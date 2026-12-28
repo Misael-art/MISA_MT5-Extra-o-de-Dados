@@ -34,7 +34,7 @@ def _submit(client, review):
     return client.post(BATCH, json={**review["request"], "matrix": review["matrix"], "review_id": review["review_id"]})
 
 
-def test_72_no_contract_zero_financial_jobs_and_168_exclusive_reasons(env):
+def test_78_no_contract_zero_financial_jobs_and_182_exclusive_reasons(env):
     client, ctx = env()
     db = ctx.db
     for symbol, label, size, freq in (("A", "1 minuto", 1250, "min"), ("B", "5 minutos", 800, "5min"),
@@ -44,16 +44,16 @@ def test_72_no_contract_zero_financial_jobs_and_168_exclusive_reasons(env):
     body = dict(robots=["python:"+key for key in BACKTEST_REGISTRY], symbols=["A", "B"],
                 timeframes=["M1", "M3", "M5"])
     plan = _review(client, body)
-    assert plan["counts"] == dict(target=2, missing=46, volume=2, contract_required=8, contract=14)
-    assert plan["eligible"] == 0 and plan["excluded"] == 72
+    assert plan["counts"] == dict(target=2, missing=50, volume=2, contract_required=8, contract=16)
+    assert plan["eligible"] == 0 and plan["excluded"] == 78
     assert _submit(client, plan).status_code == 422
     all_targets = ["M1", "M5", "M15", "H1", "M30", "M10", "M3"]
     expanded = _review(client, {**body, "timeframes": all_targets})
-    assert expanded["counts"] == dict(target=2, missing=116, sample=10, volume=3, contract_required=15,
-                                      resolution=1, contract=21)
-    assert sum(expanded["counts"].values()) == 168 and not expanded["eligible"]
+    assert expanded["counts"] == dict(target=2, missing=126, sample=11, volume=3, contract_required=15,
+                                      resolution=1, contract=24)
+    assert sum(expanded["counts"].values()) == 182 and not expanded["eligible"]
     missing = [r for r in expanded["details"] if r["missing"]]
-    assert len(missing) == 117
+    assert len(missing) == 127
     assert all(not r["derive_from"] for r in missing if r["symbol"] == "B" and r["source"] == "M1")
     assert all(r["derive_from"] == "M1" for r in missing if r["symbol"] == "A" and r["source"] == "M5")
     assert set(inspect(db.engine).get_table_names()) == tables

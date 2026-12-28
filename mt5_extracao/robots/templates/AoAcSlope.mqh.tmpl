@@ -1,0 +1,109 @@
+// Inclinações em barras fechadas. A ordem de CopyRates é da mais antiga à mais recente.
+int g_ao_side=0, g_gap_side=0, g_ac_side=0, g_age=-1, g_turn=0;
+bool g_lines_done=false, g_ac_done=false;
+int g_closed=0;
+double g_wilder=0, g_previous_close=0;
+
+void ResetEpisode()
+{
+   g_ao_side=0;
+   g_gap_side=0;
+   g_ac_side=0;
+   g_age=-1;
+   g_turn=0;
+}
+
+int SlopeSign(const double value, const double epsilon)
+{
+   return value>epsilon ? 1 : (value < -epsilon ? -1 : 0);
+}
+
+int Cross(const int side, int &last)
+{
+   int event = (side*last<0) ? side : 0;
+   if(side!=0) last=side;
+   return event;
+}
+
+double MedianMean(const MqlRates &bars[], const int end, const int length)
+{
+   double sum=0, correction=0;
+   for(int i=end-length+1; i<=end; ++i)
+   {
+      double term=(bars[i].high+bars[i].low)*0.5-correction;
+      double total=sum+term;
+      correction=(total-sum)-term;
+      sum=total;
+   }
+   return sum/length;
+}
+
+int ClosedSlopeSignal()
+{
+   g_turn=0;
+   MqlRates bars[39];
+   int n=CopyRates(_Symbol, PERIOD_CURRENT, 1, 39, bars);
+   if(n<1 || bars[n-1].time<=0)
+   {
+      ResetEpisode();
+      g_closed=0;
+      return 0;
+   }
+   double high=bars[n-1].high, low=bars[n-1].low;
+   double tr=high-low;
+   if(g_closed>0) tr=MathMax(tr, MathMax(MathAbs(high-g_previous_close), MathAbs(low-g_previous_close)));
+   g_wilder=(g_closed==0) ? tr : g_wilder+(tr-g_wilder)/14.0;
+   g_previous_close=bars[n-1].close;
+   ++g_closed;
+   if(n!=39 || g_closed<39) { ResetEpisode(); return 0; }
+   for(int i=0; i<39; ++i)
+      if(bars[i].high<bars[i].low || (i>0 && bars[i].time-bars[i-1].time!=PeriodSeconds()))
+      { ResetEpisode(); return 0; }
+
+   double ao[6];
+   for(int i=0; i<6; ++i)
+      ao[i]=MedianMean(bars,33+i,5)-MedianMean(bars,33+i,34);
+   double slope=ao[5]-ao[4];
+   // ΔAO - ΔAC = ΔSMA5(AO). Os quatro termos internos se cancelam.
+   double gap=(ao[5]-ao[0])/5.0;
+   double eps=32.0*DBL_EPSILON*MathAbs(high);
+   int direction=SlopeSign(slope,eps);
+   g_turn=Cross(direction,g_ao_side);
+   int gap_cross=Cross(SlopeSign(gap,eps),g_gap_side);
+   int ac_cross=Cross(SlopeSign(slope-gap,eps),g_ac_side);
+   int lines=0, dashed=0;
+   if(g_turn!=0)
+   {
+      g_age=0;
+      g_lines_done=false;
+      g_ac_done=false;
+   }
+   else if(g_age>=0 && ++g_age<={{WAIT}} && direction!=0)
+   {
+      if(!g_lines_done && gap_cross==direction) { lines=direction; g_lines_done=true; }
+      if(!g_ac_done && ac_cross==direction) { dashed=direction; g_ac_done=true; }
+   }
+   if(g_turn!=0 || lines!=0 || dashed!=0)
+      PrintFormat("AO_AC %s initial=%d lines=%d ac_zero=%d",TimeToString(bars[38].time),g_turn,lines,dashed);
+   return InpEntryMode==0 ? g_turn : (InpEntryMode==1 ? lines : dashed);
+}
+
+// O sinal de saída é a virada da contínua, inclusive nos modos de espera.
+void ManageSlopeBar()
+{
+   int signal=Signal();
+   if(!InpResearchOrders || !MQLInfoInteger(MQL_TESTER)) return;
+   if(g_turn!=0)
+   {
+      for(int i=PositionsTotal()-1; i>=0; --i)
+      {
+         ulong ticket=PositionGetTicket(i);
+         if(ticket==0 || PositionGetInteger(POSITION_MAGIC)!=InpMagicNumber ||
+            PositionGetString(POSITION_SYMBOL)!=_Symbol) continue;
+         int side=PositionGetInteger(POSITION_TYPE)==POSITION_TYPE_BUY ? 1 : -1;
+         if(side!=g_turn && !g_exec.ClosePosition(ticket,"AO slope inverso")) return;
+      }
+   }
+   if(signal==0 || HasPosition()) return;
+   TryEnter(signal>0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
+}

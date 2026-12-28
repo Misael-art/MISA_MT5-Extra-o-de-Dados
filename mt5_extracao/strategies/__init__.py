@@ -6,6 +6,7 @@ Uso:
     sinais = get_strategy("donchian").gerar_sinais(df)
 """
 from .base import ExitRules, SIGNAL_COLUMNS, Strategy, StrategyInfo
+from .ao_ac_slope import AoAcSlope
 from .bb_rsi import BollingerRsiReversion
 from .donchian import DonchianTurtle
 from .ema_atr import EmaAtrTrend
@@ -20,7 +21,7 @@ from .ha_hilo import HaHiLo
 from .super_atr_cross import SuperAtrCross
 
 REGISTRY = {cls.key: cls for cls in (EmaAtrTrend, DonchianTurtle, BollingerRsiReversion,
-                                     OpeningRangeBreakout, PullbackMomentum, Squeeze, S09Reference, StochEma9, VwapBands, Madrid, HaHiLo)}
+                                     OpeningRangeBreakout, PullbackMomentum, Squeeze, S09Reference, StochEma9, VwapBands, Madrid, HaHiLo, AoAcSlope)}
 # Robôs que requerem mais de um timeframe têm um contrato de entrada próprio.
 BACKTEST_REGISTRY = {**REGISTRY, SuperAtrCross.key: SuperAtrCross}
 

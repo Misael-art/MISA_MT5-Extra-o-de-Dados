@@ -75,7 +75,7 @@ def test_super_atr_screen_and_run_share_the_two_clocks(env):
                         source="synthetic_test")
     options = client.get("/api/validation/options?timeframe=M5").json()
     assert "M" in options["symbols"]
-    assert len(options["strategies"]) == 12
+    assert len(options["strategies"]) == 13
     assert "M" not in research.symbols_with_data(db, tf)
     rows = samples(client, ctx, symbols=["M"], robots=["python:super_atr_cross"], methods=["exit_only"])
     assert len(rows) == 2

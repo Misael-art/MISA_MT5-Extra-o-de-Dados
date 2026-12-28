@@ -17,7 +17,7 @@ TEMPLATES = Path(__file__).parent / "templates"
 DEFAULT_SAFETY_VERSION = "1.4.0"
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{2,39}$")
 # blocos do modelo que quem desenvolve (ou a geração de código) preenche
-SECTIONS = ("PARAMETROS", "GLOBAIS", "INIT", "SINAL")
+SECTIONS = ("PARAMETROS", "GLOBAIS", "INIT", "SINAL", "PREINIT", "ATR_INIT", "ATR_READ", "BARRA")
 
 
 def render(template: str, **values) -> str:

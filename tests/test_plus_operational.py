@@ -16,9 +16,9 @@ def test_each_change_is_independent_and_compatible(env):
     all_robots = ["python:"+key for key in BACKTEST_REGISTRY]
     plan = _review(client, dict(BODY, robots=all_robots, methods="all"))
     methods = client.get("/api/backtests/options").json()["operational"]["methods"]
-    assert len(methods) == 13 and len(all_robots) == plan["base_count"] == 12
+    assert len(methods) == 13 and len(all_robots) == plan["base_count"] == 13
     assert len(plan["details"]) + len(plan["method_exclusions"]) == 14 * len(all_robots)
-    assert sum(row["method_id"] == "reference" for row in plan["details"]) == 12
+    assert sum(row["method_id"] == "reference" for row in plan["details"]) == 13
     assert {row["method_id"] for row in plan["details"]} == {"reference", *(m["id"] for m in methods)}
     for row in plan["details"]:
         assert all(row["method"][k] for k in ("Compra", "Venda", "Execução", "Stop", "Alvo", "Parcial", "Saída", "Lote"))

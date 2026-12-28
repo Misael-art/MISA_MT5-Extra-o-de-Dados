@@ -16,6 +16,17 @@ def signal_text(strategy):
         else:
             gate = f"Após {p['warmup_bars']} fechamentos válidos e positivos"
             stop = "Stop de pontos"
+    elif k == "ao_ac_slope":
+        from mt5_extracao.strategies.ao_ac_slope import WAIT
+        mode = p["entry_mode"]
+        gate = "Inclinações de uma barra do AO(5,34) contínuo e do AC(5,34,5) tracejado. 39 barras regulares."
+        buy, sell = "AO slope cruza zero para cima", "AO slope cruza zero para baixo"
+        if mode:
+            gate += (f" Após a virada do AO slope, só o primeiro cruzamento nas {WAIT} barras seguintes"
+                     " se o AO slope mantiver a direção.")
+            line = "AO slope cruza AC slope" if mode == 1 else "AC slope cruza zero"
+            buy, sell = line + " para cima com AO slope positivo", line + " para baixo com AO slope negativo"
+        exit_signal = "AO slope cruza zero no sentido oposto, sem esperar confirmação"
     elif k == "donchian":
         buy = f"Fecha acima da máxima das {p['entry_period']} barras anteriores"
         sell = f"Fecha abaixo da mínima das {p['entry_period']} barras anteriores"

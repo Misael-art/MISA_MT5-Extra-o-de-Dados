@@ -1,5 +1,9 @@
 # Retomar MT5X em um host limpo
 
+## MT5 Plus · Inclinações do AO e do AC
+
+[Regras, comparação e reprodução](docs/estrategias.md#aoac--inclinações) · Preservar as três entradas no mesmo corte. Estudo de desenvolvimento sem aprovação econômica. Repetir em amostra inédita com contrato histórico e comparar o diário do Tester em ambiente autorizado antes de considerar qualquer uso operacional.
+
 ## MT5 Plus · Fila de retomada
 
 [Estado da prévia, limites e próxima verificação](docs/ESTADO_MT5_PLUS_BACKTESTS.md). A [revisão de documentação #636](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/636) foi seguida pela correção de [igualdade entre preços e níveis](docs/INTEGRIDADE_BACKTESTS_PLUS.md#igualdade-de-preços-e-níveis-em-contratos-observados). Recalcule os resultados de versões anteriores antes de comparar saídas. A validação técnica local não qualifica uma estratégia para operação.

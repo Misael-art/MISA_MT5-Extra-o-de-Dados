@@ -21,7 +21,7 @@ def test_registered_axes_include_each_value_once_and_only_one_change(env):
     plan = _review(client,dict(BODY,robots=robots,methods=["fixed_r"],parameter_grid=REGISTERED))
     catalog = client.get("/api/backtests/options").json()["operational"]
     assert catalog["axes"] == operational.declared_axes()
-    assert len(catalog["axes"]) == 6
+    assert len(catalog["axes"]) == 7
     for robot in robots:
         rows = [r for r in plan["details"] if r["robot"]==robot]
         control, = [r["params"] for r in rows if r["method_id"] == "reference"]
