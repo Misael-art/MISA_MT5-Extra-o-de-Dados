@@ -884,6 +884,11 @@ Para reproduzir, use o roteiro de homologação acima, uma base de diagnóstico 
 
 **Aceite em aberto** · A carteira econômica depende de evidência histórica suficiente, revisões admissíveis e validação fora da amostra em períodos inéditos. A aprovação técnica requer eliminar os atrasos sem perder a persistência, comprovar equivalência bruta das fitas e validar os métodos ainda sem preenchimentos. Testes de falha em trânsito e Windows físico seguem separados. Nenhuma destas medições habilita uma conta.
 
+<a id="gradientes-ultra"></a>
+## Gradientes do UltraPreset no Strategy Tester DEMO
+
+O controle de duas posições corresponde à versão de posição única por responsável. Os resultados seguintes medem outro plano, com seis métodos e limites por ciclo. A contagem de condições do catálogo não equivale à quantidade de estratégias, ordens ou operações simultâneas.
+
 ### Gradientes P0 · Ciclo por responsável e identidade operacional
 
 O índice distingue regras de execução sobre o mesmo sinal. Uma condição simples conserva a regra de uma posição. Uma condição com Gradiente admite uma raiz e de uma a quatro adições. A reposição reserva ainda um retorno por adição, condicionado ao preenchimento correspondente. O máximo é nove tickets por ciclo. O agrupamento de sinais mantém separados contratos operacionais diferentes. Valores fracionários na contagem, pesos nulos, campos desconhecidos e dependências adulteradas são recusados.

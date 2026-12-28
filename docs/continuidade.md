@@ -1,6 +1,8 @@
 ## MT5 Plus · integridade dos backtests
 
-**UltraPreset em 28/12/2026** · [Revisão #643](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/643) sobre #642. [Ensaios privados, medidas e bloqueios](INTEGRIDADE_BACKTESTS_PLUS.md#desempenho-ultra). A dupla de referência reproduziu o trajeto das ordens. A divergência de flags está isolada. Continuar pela latência na liquidação e pelo pico fora das gravações. Conferir a projeção da fita em outra data e versão do MT5. O diagnóstico continua separado do livro de revisões e não aprova negociação.
+**[Gradientes P0 a P8](INTEGRIDADE_BACKTESTS_PLUS.md#gradientes-ultra)** · A revisão #643 inclui os ciclos multiordem no diagnóstico privado. Para reproduzir, use a seleção de referência ou restaure as variantes do recibo íntegro. A segunda opção confere novamente os parâmetros ao montar o pacote. Preserve a trava econômica, o veto a parciais combinadas e a comparação bruta da fita. A janela de 24/11 já foi observada.
+
+**Controle do UltraPreset sem grades em 28/12/2026** · [Revisão #643](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/643) sobre #642. [Ensaios privados, medidas e bloqueios](INTEGRIDADE_BACKTESTS_PLUS.md#desempenho-ultra). A dupla de referência reproduziu o trajeto das ordens. A divergência de flags está isolada. Continuar pela latência na liquidação e pelo pico fora das gravações. Conferir a projeção da fita em outra data e versão do MT5. O diagnóstico continua separado do livro de revisões e não aprova negociação.
 
 [Posição da entrega e próximos critérios de aceite](ESTADO_MT5_PLUS_BACKTESTS.md). A linha de código em `11e649b1b5dc` inclui as revisões #605 a #635. Consultar os controles pelo commit. A ocorrência de memória de #630 está preservada, com execução de testes por grupos a partir de #632.
 
