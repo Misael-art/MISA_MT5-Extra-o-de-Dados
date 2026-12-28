@@ -28,3 +28,16 @@ def test_every_filled_level_is_tracked_and_managed_only_by_ticket():
                   "s.closed=ultra_bar", "s.ticket[i]!=0","s.identifier[j]==id"):
         assert token in text
     assert "OrderSend" not in text and "PositionSelect(_Symbol)" not in text
+
+
+def test_host_includes_pending_budget_and_keeps_execution_guard():
+    from mt5_extracao.robots import ultra_market_portfolio as host
+    src=(native.TEMPLATE.parent/"UltraMarketPortfolio.mq5.tmpl").read_text(encoding="utf-8-sig")
+    merged=native.adapt_host(src,"guard.mqh",host._replace)
+    assert "UGPending" not in src and "UGPending(magic,leg,reserved" in merged
+    assert all(t in merged for t in ("own_loss","reserved+exposed+risk","gross+margin+held_margin",
+                                     "exec.EntryIntent(intent","risk.CheckEntry(","exec.OpenObserved(",
+                                     "guard.BudgetRoom(","if(!tracked)","POSITION_IDENTIFIER"))
+    assert merged.count("$includes")==1 and "OrderSend(" not in merged
+    with pytest.raises(ValueError):
+        native.adapt_host(src.replace("UltraFitLot","changed"),"guard.mqh",host._replace)

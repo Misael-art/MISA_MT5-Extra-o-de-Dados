@@ -917,3 +917,9 @@ Foram aprovados 22 testes. A reposição mostrou por que arredondar apenas o tot
 Cada nível registra o identificador permanente, ticket, direção, volume, preço e stop. A gestão verifica a posse antes de proteger ou fechar. O vetor acompanha um alvo coletivo virtual baseado na média ponderada executada, com stop físico em cada ticket. Quando uma perna sai, o ciclo cancela adições e encerra o restante por ticket. Não há repetição de entrada na mesma barra depois do encerramento. Uma posição desaparecida ou um retorno ambíguo impede prosseguir sem conciliação.
 
 Os 23 testes do contrato e dos componentes passaram. A gestão não autoriza misturar redução parcial com grade. O catálogo de mercado deste diagnóstico não oferece essa combinação. Uma execução com volume parcial inesperado é falha, nunca confirmação integral.
+
+### Gradientes P5 · Carteira conjunta no gerador do Tester
+
+O gerador modifica somente a cópia de cada motor que recebeu um contrato de grade válido. Cada adição passa pela conferência da cotação, titularidade de ticket, conciliação, limites, intenção e executor protegido. O teto de posições utiliza o tamanho da grade. Os demais participantes mantêm a regra de uma posição e contam o risco e a margem das grades pendentes. O plano limita a perda prevista a 1% do saldo e exige margem bruta mais perda planejada até 80% do menor entre saldo e patrimônio. O pico é amostrado inclusive entre ações no mesmo tick.
+
+A suíte local aprovou 81 casos. Na geração sem envio, 4.096 condições de nove estratégias formaram 14 responsáveis. O pacote contém 84 fontes e o documento tem 551.080 bytes. A fita importada tem 207.540 ticks. O controle recusou salvar esse ensaio como carteira qualificada.

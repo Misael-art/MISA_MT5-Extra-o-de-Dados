@@ -85,7 +85,7 @@ def _memo(group):
 """
 
 
-def _engine(source, index, timeframe, group):
+def _engine(source, index, timeframe, group, gradient=None):
     source = _load_bars(source, index, timeframe)
     patches = (
         ("   g_hdk_visual_ignored.Record(",
@@ -124,6 +124,8 @@ def _engine(source, index, timeframe, group):
     )
     for old, new in patches:
         source = _replace(source, old, new)
+    if gradient is not None:
+        source = ultra_gradients.adapt_engine(source,index,gradient,_replace)
     return re.sub(r"\bg_bars\b","ultra_shared",source)
 
 
@@ -504,7 +506,7 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
 }
 """
         self.write(observation, _qualified(obs, index))
-        engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index, timeframe, group)
+        engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index, timeframe, group, route.get("gradient"))
         self.write(engine, _qualified(self.includes(engine_text, _ENGINE, engine), index))
         slot = PurePosixPath(f"owner_{index}.mqh")
         derived = self.includes(source, origin, slot, engine)
@@ -631,7 +633,7 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
     slots = [sources.owner(i,row,which[i]) for i,row in enumerate(routes)]
     original = (_TEMPLATES / "UltraMarketPortfolio.mq5.tmpl").read_bytes()
     if multi:
-        _require(False,"Gerador de ciclos ainda não ligado à gestão do Tester.")
+        original = ultra_gradients.adapt_host(original.decode("utf-8-sig"),sources.header(_RISK),_replace).encode()
     closure = digest(dict(reference=sources.originals,generated=sources.files,host_template=sha256(original).hexdigest()))
     profile = dict(market=market, modules=slots, source_closure_sha256=closure,
                    canonical_files=sources.originals, portfolio_cap_pct=plan["cap_pct"])
@@ -656,8 +658,18 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
                 "{row["preset_sha256"]}","{row["inputs_sha256"]}")) return INIT_FAILED;
    UltraRules({row["magic"]},U{i}_g_rules.target_r,U{i}_g_rules.partial_r,U{i}_g_rules.partial_fraction,
               U{i}_g_rules.breakeven_after_partial,U{i}_g_rules.trailing_atr,U{i}_g_rules.max_bars,U{i}_g_rules.eod_exit);''')
-        ticks.append(f"   U{i}_OnTick();")
-        settlement.append(f'      UltraCloseOwned(U{i}_g_exec,{row["magic"]},"fim da fita");')
+        if "gradient_preset" in row:
+            ext = row["gradient_preset"]
+            init.append(ultra_gradients.configure(i,row["magic"],ext["method"]))
+            init.append(f'   ug[{i}].budget={ext["risk_bp"]};\n'
+                        f'   if(U{i}_g_rules.partial_r>0)return INIT_PARAMETERS_INCORRECT;')
+            ticks.append(f"   UGSync(ug[{i}],U{i}_g_exec,tick);\n   if(ultra_failed)return;\n"
+                         f"   U{i}_OnTick();\n   UGDrive(ug[{i}],U{i}_g_exec,owner_{i},U{i}_g_risk,tick);\n"
+                         "   if(ultra_failed)return;")
+            settlement.append(f'      UGFinish(ug[{i}],U{i}_g_exec,"fim da fita");')
+        else:
+            ticks.append(f"   U{i}_OnTick();")
+            settlement.append(f'      UltraCloseOwned(U{i}_g_exec,{row["magic"]},"fim da fita");')
     contract = market["specifications"]["current"]
     settings = plan["basis"]["settings"]
     limits = plan["deadlines_us"]
