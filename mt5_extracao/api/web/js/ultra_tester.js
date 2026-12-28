@@ -58,6 +58,23 @@ function measurements(result) {
         { label: "Diferença", value: r => money(r.delta || 0) }], delta.by_owner)));
 }
 
+function monitoring(data, day) {
+  const states = Object.entries(data.conditions);
+  const body = h("div");
+  function render(start) {
+    clear(body, table([{label:"Responsável.condição",value:r=>r[0]}, {label:"Estado",value:r=>r[1].state},
+      {label:"Janelas favoráveis seguidas",value:r=>r[1].consecutive}],states.slice(start,start+50)),
+      h("div",{class:"toolbar"},h("button",{disabled:start===0,onclick:()=>render(start-50)},"Anteriores"),
+        h("button",{disabled:start+50>=states.length,onclick:()=>render(start+50)},"Próximas")));
+  }
+  render(0);
+  return h("details",{},h("summary",{},"Monitoramento de pesquisa · "+data.state+" · "+data.windows+" janelas encerradas"),
+    data.technical && h("p",{class:"warn"},"Última tentativa · "+(names[data.technical]||data.technical)),
+    h("p",{},"Requalificação exige duas janelas favoráveis consecutivas. Suspensão se aplica à pesquisa. Nenhuma ordem é alterada."),
+    ...data.reservations.map(r=>h("p",{},day(r.start)+" até "+day(r.end)+" (exclusivo) · "+(r.evaluated?"avaliada":"pendente"))),
+    body);
+}
+
 function reserve(view) {
   const start = h("input",{type:"date"}), end = h("input",{type:"date"}), message = h("p");
   return h("details",{},h("summary",{},"Registrar validação futura"),
@@ -119,7 +136,7 @@ export function trialPanel(view) {
         h("p", { class: "hint" }, "A preparação congela os ticks locais e o código. Cada confirmação abre uma sessão única. " +
           "O passe volta à janela de procura para conferir a execução conjunta. Sem aprovação econômica ou negociação."),
         h("button", { onclick: () => refresh() }, "Atualizar tentativas"),
-        ticksLink, reserve(view),
+        ticksLink, reserve(view), status.monitoring && monitoring(status.monitoring,day),
         status.warning ? h("p", { class: "warn" }, status.warning) : null,
         estimate && h("div", {},
           h("p", {}, estimate.rows + " ticks · aproximadamente " + fmt.num(estimate.per_tape * 2 / 1048576) +

@@ -134,6 +134,8 @@ def attempts(db,key):
     try:
         plan=portfolio.read(db,key)
         history=ultra_attempts.recent(db,key)
+        from ..laboratory import ultra_forward
+        monitoring=ultra_forward.monitor(db,plan,history)
     except ValueError as exc:
         raise StudyError("carteira_incompativel",str(exc),409) from exc
     try:
@@ -141,7 +143,7 @@ def attempts(db,key):
         warning=None
     except ValueError as exc:
         estimate,warning=None,str(exc)
-    return dict(attempts=history,estimate=estimate,warning=warning,activation_authorized=False)
+    return dict(attempts=history,monitoring=monitoring,estimate=estimate,warning=warning,activation_authorized=False)
 
 
 def download(config,db,key,kind):

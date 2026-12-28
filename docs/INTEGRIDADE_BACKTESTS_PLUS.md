@@ -724,3 +724,7 @@ Em **Teste conjunto do Ultra em DEMO**, registre antes da coleta uma janela de 3
 ### P6 · Latência no Expert
 
 O Expert acumula dois histogramas fixos, com classes de 10 µs por tick e 100 µs por virada de barra. O diário registra classes ocupadas ao final. A tela apresenta limites superiores de p50, p95 e p99 ao lado dos máximos e atrasos. A conferência exige contagens, extremos e duração acumulada compatíveis. Passaram três testes de leitura sintética, incluindo estouro, classes inválidas e ausência de ticks comuns. A nova instrumentação exige preparar outro pacote. Latências físicas só serão conhecidas após passe no Tester DEMO da composição qualificada.
+
+### P7 · Monitoramento por condição
+
+A seção **Monitoramento de pesquisa** recalcula o estado ao consultar as tentativas. Usa as janelas prospectivas encerradas em ordem cronológica. Uma janela sem avaliação, falha estatística ou líquido negativo suspende a classificação. A recuperação exige duas janelas seguidas com critérios satisfeitos e contribuição realizada positiva. Uma janela sem operação interrompe a sequência. Uma falha técnica na última tentativa também suspende a carteira. Esses critérios conservadores são de pesquisa e não enviam ordens nem mudam o Manual. Três testes verificam perda, ausência de avaliação, requalificação e identificação da condição no grupo.

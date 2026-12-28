@@ -160,7 +160,7 @@ def test_only_one_verified_receipt_can_consume_a_future_window(env, monkeypatch)
     plan.pop("plan_sha256")
     plan["plan_sha256"]=digest(plan)
     key = portfolio.save(ctx.db,plan)
-    row = dict(entry_msc=record["start"],exit_msc=record["start"]+5,net=2,side=1)
+    row = dict(owner=0,entry_msc=record["start"],exit_msc=record["start"]+5,net=2,side=1)
     gap = dict(differences={},journal_verified=True,positions=[dict(native=row)])
     receipt = dict(preset=dict(policy=plan),status="portfolio_matches",attribution=gap)
     monkeypatch.setattr(f.ultra_attempts,"read",lambda db,a:dict(plan=key,state="verified",receipt=digest(a)))
@@ -171,3 +171,32 @@ def test_only_one_verified_receipt_can_consume_a_future_window(env, monkeypatch)
     assert first == f.assess(ctx.db,ctx.config,"a"*32,lambda:None) and not first["passed"]
     with pytest.raises(ValueError,match="outro resultado"):
         f.assess(ctx.db,ctx.config,"b"*32,lambda:None)
+
+
+def test_suspension_requires_two_new_windows_and_no_trading():
+    from mt5_extracao.laboratory.ultra_forward import trajectory
+    def status(*sequence):
+        return trajectory(sequence, ["1.1"])
+    def observation(n, passed=True):
+        return dict(passed=passed,conditions={"1.1":dict(n=abs(n),net_cents=n)})
+    win,loss = observation(2),observation(-1)
+    assert status(win)["state"]=="observando"
+    assert status(win,loss,win)["state"]=="suspensa"
+    assert status(win,None,win)["state"]=="suspensa"
+    assert status(win,observation(2,False))["state"]=="suspensa"
+    assert status(loss,win,observation(0),win)["state"]=="suspensa"
+    recovered = status(loss,win,win)
+    assert recovered["state"]=="requalificada para pesquisa"
+    assert not recovered["activation_authorized"] and not recovered["economic_approval"]
+
+
+def test_pooled_attribution_requires_original_condition(env, monkeypatch):
+    from mt5_extracao.laboratory.ultra_forward import condition_totals
+    _,ctx = env()
+    plan = portfolio.read(ctx.db,grouped(ctx,monkeypatch))
+    def pair(i):
+        return dict(study=dict(condition=i), native=dict(owner=0,net=-70))
+    totals = condition_totals(plan,[pair(2)])
+    assert totals["1.2"]==dict(n=1,net_cents=-70) and totals["1.1"]["n"]==0
+    with pytest.raises(ValueError,match="vínculo"):
+        condition_totals(plan,[pair(1)])

@@ -132,6 +132,7 @@ def assess(db, config, attempt, check):
     if not days or min(days)*DAY < reservation["start"] or max(days)*DAY >= reservation["end"]:
         raise ValueError("Manifesto fora da janela registrada.")
     result = statistics(plan, days, positions, session_statistics.Protocol(**reservation["policy"]), check)
+    result["conditions"] = condition_totals(plan, gap["positions"])
     result.update(attempt=attempt, receipt=item["receipt"], reservation=digest(reservation), design=reservation["design"],
                   original=reservation["plan"], plan=item["plan"], start=reservation["start"], end=reservation["end"])
     check()
@@ -142,4 +143,76 @@ def assess(db, config, attempt, check):
                     raise ValueError("A reserva já tem outro resultado. Preserve a primeira medição.")
                 return old
         store.event(conn,"ultra_assessed:"+digest(result),plan["basis"]["protocol"],scope,"ultra_assessed",result)
+    return result
+
+
+def condition_totals(plan, positions):
+    """Vínculo por dono e ordinal dentro do grupo, estável entre janelas."""
+    keys, by_owner = {}, {}
+    for i,route in enumerate(plan["routes"]):
+        members = route.get("pool",{}).get("members")
+        ids = [m[0] for m in members] if members else [None]
+        by_owner[i] = {value:f"{i+1}.{j+1}" for j,value in enumerate(ids)}
+        for key in by_owner[i].values():
+            keys[key] = dict(n=0, net_cents=0)
+    for pair in positions:
+        native = pair["native"]
+        owner = native["owner"]
+        lookup = by_owner[owner]
+        index = None if None in lookup else pair["study"]["condition"]
+        if index not in lookup:
+            raise ValueError("Condição sem vínculo com o participante.")
+        row = keys[lookup[index]]
+        row["n"] += 1
+        row["net_cents"] += native["net"]
+    return keys
+
+
+def trajectory(windows, identifiers):
+    """Cada classe é uma decisão de pesquisa. Sem envio ou mudança de preset ativo."""
+    states = {key:dict(state="observando", consecutive=0) for key in identifiers}
+    good, suspended = 0, False
+    for result in windows:
+        if result is None:
+            good = 0
+            suspended = True
+        elif result["passed"]:
+            good += 1
+            if good >= 2:
+                suspended = False
+        else:
+            good, suspended = 0, True
+        for key, state in states.items():
+            row = result and result["conditions"].get(key)
+            if not result or not result["passed"] or not row or row["net_cents"] < 0:
+                state.update(state="suspensa", consecutive=0)
+            elif not row["n"] or not row["net_cents"]:
+                state.update(state="suspensa" if state["state"]=="suspensa" else "sem amostra", consecutive=0)
+            else:
+                state["consecutive"] += 1
+                if state["consecutive"] >= 2:
+                    state["state"] = "requalificada para pesquisa"
+    counts = Counter(s["state"] for s in states.values())
+    status = ("suspensa" if suspended or counts["suspensa"] else
+              "requalificada para pesquisa" if good >= 2 and counts["requalificada para pesquisa"]==len(states)
+              else "observando")
+    return dict(state=status, conditions=states, counts=dict(counts), windows=len(windows),
+                economic_approval=False, activation_authorized=False)
+
+
+def monitor(db, plan, attempts):
+    scope, version = digest([plan["symbol"],plan["timeframe"]]), design(plan)
+    with db.engine.connect() as conn:
+        reservations = sorted((r for r in _events(conn,"ultra_reserve",scope) if r["design"]==version),
+                              key=lambda r:r["start"])
+        reports = {r["reservation"]:r for r in _events(conn,"ultra_assessed",scope) if r["design"]==version}
+    now = datetime.now(timezone.utc).timestamp()*1000
+    closed = [reports.get(digest(r)) for r in reservations if r["end"]+DAY <= now]
+    result = trajectory(closed, condition_totals(plan,[]))
+    last = next((a for a in attempts if a["state"] != "ready" and a["state"] != "preparing"), None)
+    if last and last["state"] != "verified":
+        result["state"] = "suspensa"
+        result["technical"] = last["state"]
+    result["reservations"] = [dict(start=r["start"],end=r["end"],evaluated=digest(r) in reports)
+                              for r in reservations]
     return result

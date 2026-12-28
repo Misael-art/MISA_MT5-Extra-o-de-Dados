@@ -383,6 +383,7 @@ def summary(plan):
 
 def reproduce(db, robots, ident, *, guard, progress, alternatives=None, collected=None, include_catalogue=False):
     plan = read(db, ident, include_catalogue=include_catalogue)
-    rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress, alternatives=alternatives, collected=collected)
+    rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress, collected=collected,
+                      **({"alternatives": alternatives} if alternatives is not None else {}))
     _require(encoded(plan) == encoded(rebuilt), "O estudo ou a carteira mudou. Preserve a revisão anterior.")
     return plan
