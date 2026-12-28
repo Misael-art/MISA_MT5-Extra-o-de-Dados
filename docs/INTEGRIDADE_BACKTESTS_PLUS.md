@@ -953,3 +953,9 @@ Após 43 testes aprovados, o Strategy Tester DEMO 6410 sob Linux/Wine concluiu o
 | HA HiLo | Reposição | 31 | 92 | 43 | 5 | 1 |
 
 As 791 entradas de grade correspondem a 296 raízes e 495 adições. As outras 11 entradas vieram das estratégias simples. Os três vetos de adição foram por orçamento. Os 185 movimentos de proteção da grade foram registrados no direcional e no reancorado. O saldo bruto aumentou US$ 1.064,01. No cenário de comissão assumida de US$ 3,25 por lote por lado, a variação passou a −US$ 977,09. Com um tick adverso por preenchimento foi −US$ 1.604,21. A redução máxima de patrimônio observada no Tester foi de 1,8932%. Os custos históricos seguem sem comprovação.
+
+### Gradientes P8 · Reconstrução das variantes pelo recibo
+
+O serviço `ultra_gradient.replay_selection(db, config, attempt)` lê a tentativa e o recibo original, confere a integridade do plano e restaura as variantes na ordem gravada. O resultado serve como argumento `gradients` de um novo diagnóstico. O próximo pacote volta a verificar as referências nativas e os parâmetros congelados. As 44 verificações locais passaram.
+
+O segundo perfil do Tester recebeu os métodos do recibo do primeiro passe completo. Antes da execução, o plano, o pacote e o manifesto coincidiram pelos três hashes. O histórico da tentativa que parou no piloto não foi usado como entrada.

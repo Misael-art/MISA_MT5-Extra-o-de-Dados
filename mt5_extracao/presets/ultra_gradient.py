@@ -53,3 +53,24 @@ def bind(owners, selection, magic_base):
             rows.append(dict(row,priority=len(rows),magic=magic_base+len(rows)))
     require(len(rows)<=32 and any("gradient" in row for row in rows))
     return rows
+
+
+def replay_selection(db, config, attempt):
+    """Recupera do recibo íntegro a seleção para repetir o diagnóstico, sem herdar o resultado."""
+    from ..robots import ultra_attempts
+
+    record=ultra_attempts.read(db,attempt)
+    require(record["state"]=="insufficient")
+    receipt=ultra_attempts.evidence(db,config,record)
+    policy=receipt["preset"]["policy"]
+    require(receipt["status"]==policy["purpose"]=="diagnostic_only" and "study" not in policy and
+            all(obj.get(key) is False for obj in (receipt,policy)
+                for key in ("activation_authorized","economic_approval")))
+    require(policy["plan_sha256"]==digest({k:v for k,v in policy.items() if k!="plan_sha256"}))
+    selection={}
+    for route in policy["routes"]:
+        check(route)
+        selection.setdefault(route["strategy"],[]).append(deepcopy(route.get("gradient_preset")))
+    variants={k:v for k,v in selection.items() if any(v)}
+    require(variants)
+    return variants

@@ -48,3 +48,26 @@ def test_same_signal_multiple_named_methods():
     owners=saved.bind([original()],{"ha_hilo":methods},700)
     assert len(set(map(ultra.slot_name,owners)))==6
     assert len(ultra.index(owners,"EURUSD","M5")["groups"])==1
+
+
+def test_repeat_uses_receipt_as_source_for_all_variants(monkeypatch):
+    from mt5_extracao.robots import ultra_attempts
+    from mt5_extracao.experiments.schema import digest
+    base=original()
+    methods=[None]+[dict(method=grid.plan(m,2,5,target_milli_r=500),risk_bp=5) for m in grid.MODES]
+    owners=saved.bind([base],{"ha_hilo":methods},700)
+    flags=dict(activation_authorized=False,economic_approval=False)
+    policy=dict(routes=owners,purpose="diagnostic_only",**flags)
+    policy["plan_sha256"]=digest(policy)
+    receipt=dict(status=policy["purpose"],preset=dict(policy=policy),**flags)
+    monkeypatch.setattr(ultra_attempts,"read",lambda db,key:dict(state="insufficient"))
+    monkeypatch.setattr(ultra_attempts,"evidence",lambda db,cfg,item:receipt)
+    selection=saved.replay_selection(None,None,"test")
+    assert saved.bind([base],selection,700)==owners
+    selection["ha_hilo"][1]["method"]["weights"][0]=7
+    assert owners[1]["gradient"]["weights"][0]==1
+    with pytest.raises(ValueError):
+        saved.bind([base],selection,700)
+    policy["routes"][1]["inputs"]["InpRiskPct"]="0.001"
+    with pytest.raises(ValueError):
+        saved.replay_selection(None,None,"test")
