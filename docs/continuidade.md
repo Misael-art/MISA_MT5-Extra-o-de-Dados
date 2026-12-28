@@ -1,5 +1,7 @@
 ## MT5 Plus · integridade dos backtests
 
+**UltraPreset em 28/12/2026** · [Revisão #643](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/643) sobre #642. [Ensaios privados, medidas e bloqueios](INTEGRIDADE_BACKTESTS_PLUS.md#desempenho-ultra). A dupla de referência reproduziu o trajeto das ordens. A divergência de flags está isolada. Continuar pela latência na liquidação e pelo pico fora das gravações. Conferir a projeção da fita em outra data e versão do MT5. O diagnóstico continua separado do livro de revisões e não aprova negociação.
+
 [Posição da entrega e próximos critérios de aceite](ESTADO_MT5_PLUS_BACKTESTS.md). A linha de código em `11e649b1b5dc` inclui as revisões #605 a #635. Consultar os controles pelo commit. A ocorrência de memória de #630 está preservada, com execução de testes por grupos a partir de #632.
 
 A frente [P0](PLANO_DE_TRABALHO.md#plus-integridade) parte do PR #604. O formulário de lote mostrava o catálogo completo, mas encaminhava somente Python. Séries ausentes entravam no orçamento e uma exceção ao desenhar os resultados deixava o contador na fase de execução. Contratos genéricos podiam produzir posições incompatíveis com a unidade do ativo. A correção compartilha a revisão com os fluxos locais, verifica a fotografia congelada e preserva o histórico. Conferir o [roteiro](INTEGRIDADE_BACKTESTS_PLUS.md) e o [checklist por ambiente](validacao_instaladores.md). As provas usam preços artificiais e terminal falso.

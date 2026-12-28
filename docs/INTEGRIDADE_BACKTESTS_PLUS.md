@@ -822,6 +822,11 @@ Na prévia, abra o livro de uma carteira qualificada, escolha **Teste conjunto d
 
 **Verificações** · Em Linux com Python 3.12, uma execução por vez sob Fôlego, até 2.450 MiB adicionais estimados de RAM e 3.400 MiB de disco, com reservas de 4 GiB e 10 GiB. Os seis lotes finais tiveram 29 testes de homologação e contratos, 66 de ciclo e reprodução, 5 de navegador, 32 operacionais, 61 de recibos, agrupamento e carteira e 5 de PostgreSQL isolado. Total de 198 aprovações. O lote intermediário de orçamento e lançamento tem sobreposição e ficou fora da soma. O diagnóstico de desenvolvimento offline registrou 16 itens OK, dois avisos e zero falhas. O módulo opcional pandas-ta está ausente e o diagnóstico offline não sonda o terminal. As provas do MT5 foram executadas à parte. Os testes têm avisos de dependências. Windows físico, falhas em trânsito e latência com carteira economicamente qualificada seguem pendentes.
 
+<a id="desempenho-ultra"></a>
+## UltraPreset · revisão de desempenho, dados e recuperação
+
+As seis etapas de homologação acima registram o ponto de partida. Os resultados atuais estão na comparação de dois novos passes da etapa 4 e na verificação de interrupção da etapa 5.
+
 ### Desempenho 1 · Compactação por barra com conferência de reservas
 
 Em 28/12/2026, no Strategy Tester DEMO 6410 sob Wine, repetimos o mesmo dia de EURUSD M5 com a grade de 4.096 condições, nove participantes e 207.540 ticks. Uma leitura independente pelo terminal em 24 blocos de uma hora reproduziu integralmente o SHA-256 original. O primeiro passe otimizado repetiu os 46 negócios, os 2.592 sinais e todas as trilhas de decisão e execução anteriores. A coleta interrompida após o encerramento foi recuperada sem reenvio. Os 58 testes específicos passaram.
@@ -870,3 +875,11 @@ O leitor recusa relatório ausente, vazio, substituído por link ou alterado ap�
 Em um sexto passe privado da revisão, o cancelamento foi solicitado pelo mecanismo da sessão durante a execução do Strategy Tester DEMO, com 1.064.960 dos 10.792.080 bytes gravados (20.480 de 207.540 ticks). O processo do perfil foi encerrado, sem relatório. A releitura emitiu a mensagem de relatório incompleto, retornou ao estado interrompido e preservou o identificador da sessão e o SHA da fita parcial. Não gravou resultado nem recibo. Na dupla completa, o teste complementar de interromper a coleta depois do encerramento recuperou a prova original.
 
 O ensaio cobre o cancelamento do perfil e a interrupção da coleta. Não houve desligamento físico, interrupção da rede do host nem envio de ordens a uma conta. Falha de rede com ordem em trânsito e Windows físico continuam sem homologação.
+
+### Verificação 6 · Estado da prévia e limites da qualificação
+
+**Verificações** · Em Linux, Python 3.12, com execução serial pelo Fôlego e medição de pressão, paginação, temperatura e capacidade, os seis lotes finais aprovaram 234 testes. Foram 53 de homologação, desempenho, recuperação e contratos, 66 de ciclo e reprodução, cinco no Brave, 32 operacionais, 73 de recibos, lançamento, grupos e carteira e cinco em PostgreSQL isolado. Os testes intermediários se sobrepõem e não entram na soma. Há avisos de dependências. O doctor de desenvolvimento offline registrou 16 itens OK, dois avisos e zero falhas. O módulo opcional pandas-ta está ausente e o diagnóstico offline não sonda o terminal. As execuções nativas foram feitas separadamente no MT5 build 6410 sob Wine. Os lotes reservaram até 2.450 MiB adicionais de RAM e 3.400 MiB de disco estimados, preservando 4 GiB de RAM e 10 GiB de disco.
+
+Para reproduzir, use o roteiro de homologação acima, uma base de diagnóstico separada e a mesma data no relógio do servidor. Compare `performance.journal`, `native_ticks.history`, `tick_audit` e os registros `STOPCHECK` com os recibos dos dois perfis. Numa tentativa adicional, cancele somente a própria sessão enquanto a fita estiver incompleta. A coleta posterior deve recusar a ausência do relatório sem relançar o terminal. A retomada de uma coleta com todos os arquivos íntegros continua disponível.
+
+**Aceite em aberto** · A carteira econômica depende de evidência histórica suficiente, revisões admissíveis e validação fora da amostra em períodos inéditos. A aprovação técnica requer eliminar os atrasos sem perder a persistência, comprovar equivalência bruta das fitas e validar os métodos ainda sem preenchimentos. Testes de falha em trânsito e Windows físico seguem separados. Nenhuma destas medições habilita uma conta.
