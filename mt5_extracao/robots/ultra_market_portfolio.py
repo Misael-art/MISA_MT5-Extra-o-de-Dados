@@ -301,6 +301,28 @@ def _compact_guard(source):
                       '      {reason="intenção fora da barra corrente";return false;}')
     # Reserva de capacidade, sem alterar contagem, ordenação ou formato do diário.
     source = _replace(source,'ArrayResize(names,count+1)!=count+1','ArrayResize(names,count+1,256)!=count+1')
+    # Separar validação, leitura, compactação, serialização e confirmação física.
+    source = _replace(source, "      if(!TransactionIdentity() || !JournalProjectionValid() || FileIsExist(",
+                      "      ulong t0=GetMicrosecondCount();\n"
+                      "      if(!TransactionIdentity() || !JournalProjectionValid() || FileIsExist(")
+    source = _replace(source, "      bool exists=FileIsExist(JournalFile(),FILE_COMMON);",
+                      "      ulong t1=GetMicrosecondCount();\n"
+                      "      bool exists=FileIsExist(JournalFile(),FILE_COMMON);")
+    source = _replace(source, "      if(!CompactJournal())return false;",
+                      "      ulong t2=GetMicrosecondCount();\n      if(!CompactJournal())return false;\n"
+                      "      ulong t3=GetMicrosecondCount();")
+    source = _replace(source,'      if(text==g_hdk_portfolio_journal)return true;',
+                      '      ulong t4=GetMicrosecondCount();\n      if(text==g_hdk_portfolio_journal)return true;')
+    source = _replace(source,'      g_hdk_portfolio_journal=text;return true;',"""
+      ulong t5=GetMicrosecondCount();
+      static int printed=0;
+      if(t5-t0>=10000 && printed<128)
+      {
+         PrintFormat("MT5X_ULTRA_SAVE|%I64d|%d|%I64u|%I64u|%I64u|%I64u|%I64u",
+                     (long)TimeCurrent(),StringLen(text),t1-t0,t2-t1,t3-t2,t4-t3,t5-t4);
+         printed++;
+      }
+      g_hdk_portfolio_journal=text;return true;""")
     for name,metric in (("LoadJournal","load"),("PersistJournal","save")):
         signature = "   static bool "+name+"()"
         source = _replace(source,signature,signature+"""
@@ -589,10 +611,14 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
     contract = market["specifications"]["current"]
     settings = plan["basis"]["settings"]
     limits = plan["deadlines_us"]
+    capture_history = plan.get("purpose")=="diagnostic_only"
+    if capture_history:
+        execution["history_tape"] = f"MT5XUltraHistory_{binding}.bin"
     template = Template(original.decode("utf-8-sig"))
     sources.write(PurePosixPath(destination.name), template.substitute(
         manifest=manifest["manifest_hash"], binding=binding, start=plan["start_msc"], timeframe=plan["timeframe"],
         end=plan["end_msc"], last=window["last_msc"], tick_count=window["ticks"],
+        history_read="UltraHistory();" if capture_history else "",
         closure=closure,safety=safety,cap=_number(plan["cap_pct"]),budgets=budgets,groups=len(groups),
         preset_sha=preset["preset_sha256"],preset_version=1,package_sha=fingerprint,package_length=len(document),
         point=_number(contract["point"]),tick=_number(contract["trade_tick_size"]),

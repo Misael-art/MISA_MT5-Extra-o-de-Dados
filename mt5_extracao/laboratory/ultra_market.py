@@ -143,12 +143,13 @@ def _represent(row):
     return {k:row[k].item() for k in FIELDS} if row is not None else None
 
 
-def compare_probe(source, tape, *, binding, agent_journal, manifest_hash, check=lambda:None):
+def compare_probe(source, tape, *, binding, agent_journal, manifest_hash, check=lambda:None, history=False):
     """Compara ordinal, horário, preços, volumes e todas as flags. Igualdade da cotação não aprova o passe."""
     source,tape = Path(source),Path(tape)
     manifest = verify(source,ident=manifest_hash,check=check)
-    markers = [line.partition(PROBE_MARKER)[2].split("|")
-               for line in agent_journal.splitlines() if PROBE_MARKER in line]
+    marker = "MT5X_ULTRA_HISTORY|" if history else PROBE_MARKER
+    markers = [line.partition(marker)[2].split("|")
+               for line in agent_journal.splitlines() if marker in line]
     _require(len(markers)==2 and len(markers[0])==6 and len(markers[1])==5
              and markers[0][:4] == ["BEGIN",manifest_hash,binding,manifest["symbol"]]
              and markers[1][:2] == ["END",binding],
@@ -160,12 +161,27 @@ def compare_probe(source, tape, *, binding, agent_journal, manifest_hash, check=
     _require(not remainder,"Gravação do Tester interrompida no meio de um tick.")
     differences,flags = Counter(),Counter()
     first,h,reference = None,sha256(),sha256()
+    projected,restored = sha256(),sha256()
+    # Hipótese restrita ao diagnóstico de flags do EURUSD. Nunca altera os bytes do teste.
+    profile = (manifest["symbol"]=="EURUSD" and manifest["source"]["mode"]=="demo" and
+               build=="6410" and mode=="2" and n==expected)
+    # No build observado o histórico relido conservou o prefixo e perdeu o bit
+    # apenas nos 131.072 últimos eventos. A hipótese é fixa, jamais ajustada pela saída.
+    start_projection = max(0, expected-131072) if history else 0
     with (source/"ticks.bin").open("rb") as left,tape.open("rb") as right:
         for offset in range(0,max(n,expected),CHUNK):
             check()
             a,b = left.read(CHUNK*TICK.itemsize),right.read(CHUNK*TICK.itemsize)
             h.update(b)
             reference.update(a)
+            if profile:
+                event = np.frombuffer(b,dtype=TICK).copy()
+                quote = np.frombuffer(a,dtype=TICK).copy()
+                start = max(0,start_projection-offset)
+                event["flags"][start:] |= quote["flags"][start:] & 0x400
+                quote["flags"][start:] &= 0xfffffbff
+                projected.update(quote.tobytes())
+                restored.update(event.tobytes())
             if a==b:
                 continue
             want,got = np.frombuffer(a,dtype=TICK),np.frombuffer(b,dtype=TICK)
@@ -192,10 +208,37 @@ def compare_probe(source, tape, *, binding, agent_journal, manifest_hash, check=
                              expected=_represent(want[position] if position<len(want) else None),
                              observed=_represent(got[position] if position<len(got) else None))
         _require(not left.read(1) and not right.read(1) and reference.hexdigest()==manifest["tick_sha256"])
-    complete = n==int(declared) and ended=="1" and failed=="0" and n>0
+    complete = n==expected==int(declared) and ended=="1" and failed=="0" and n>0
     status = "incomplete" if not complete else ("diverged" if first else "tick_stream_matches")
-    return dict(status=status,manifest_hash=manifest_hash,binding=binding,tape_sha256=h.hexdigest(),
+    report = dict(status=status,manifest_hash=manifest_hash,binding=binding,tape_sha256=h.hexdigest(),
                 terminal_build=int(build),account_margin_mode=int(mode),first_divergence=first,expected_ticks=expected,
                 observed_ticks=n,matching_prefix=first["ordinal"] if first else expected,passed_end=ended=="1",
                 mismatch_counts=dict(differences),changed_flag_bits=dict(flags),
                 quotes_exact=bool(complete and not set(differences).difference({"flags"})))
+    if (profile and complete and status=="diverged" and set(differences)=={"flags"} and
+            set(flags)=={"0x400"} and projected.digest()==h.digest() and restored.digest()==reference.digest()):
+        report["projection"] = dict(schema="eurusd_demo_6410_flag400_v1", removed=flags["0x400"],
+                                    from_ordinal=start_projection,
+                                    event_sha256=projected.hexdigest(), reconstructed_sha256=restored.hexdigest(),
+                                    raw_identical=False, economic_approval=False, activation_authorized=False)
+    return report
+
+
+def diagnose_history(events, history):
+    """Distingue divergência na leitura do histórico de uma diferença só na entrega OnTick."""
+    _require(all(events[k]==history[k] for k in
+                 ("binding","terminal_build","account_margin_mode","manifest_hash","expected_ticks")))
+    if history["status"]=="incomplete" or events["status"]=="incomplete":
+        result = "incomplete"
+    elif history["status"]=="tick_stream_matches":
+        result = "exact" if events["status"]=="tick_stream_matches" else "event_difference"
+    elif history["tape_sha256"]==events["tape_sha256"]:
+        result = "tester_history_difference"
+    else:
+        result = "multiple_differences"
+    # Não substituir nenhum dos estados brutos nem conceder promoção por esta conferência.
+    coverage = all(probe["quotes_exact"] and (probe["status"]=="tick_stream_matches" or
+                   probe.get("projection")) for probe in (events,history))
+    return dict(status=result, history=history["status"], history_sha256=history["tape_sha256"],
+                quotes_and_other_flags_exact=coverage,
+                event_projection=events.get("projection"), history_projection=history.get("projection"))

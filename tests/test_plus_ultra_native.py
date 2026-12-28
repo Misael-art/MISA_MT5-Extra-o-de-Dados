@@ -416,3 +416,71 @@ def test_no_common_tick_and_overflow_bin_are_not_interpolated():
     perf=dict(ticks=1,bars=1,tick_max_us=0,bar_max_us=987654,total_us=987654)
     hist=audit.latency([["1","1001","1"]],perf)
     assert hist["tick"]["samples"]==0 and hist["bar"]["p95_upper_us"]==987654
+
+
+def test_demo_history_and_event_projection_are_strict_and_separate(env,tmp_path):
+    _,ctx=env()
+    base = tmp_path/"original"
+    manifest,raw,_ = _capture(ctx,base)
+    data = np.frombuffer(raw,dtype=market.TICK).copy()
+    data["flags"][1:] |= 0x400
+    raw_history = data.tobytes()
+    (base/"ticks.bin").write_bytes(raw_history)
+    manifest.update(symbol="EURUSD",tick_sha256=sha256(raw_history).hexdigest())
+    del manifest["manifest_hash"]
+    key = digest(manifest)
+    (base/"manifest.json").write_text(json.dumps(dict(manifest,manifest_hash=key)))
+
+    def read(content, *, history=False, count=3, build=6410):
+        prefix = "MT5X_ULTRA_HISTORY|" if history else market.PROBE_MARKER
+        log = f"{prefix}BEGIN|{key}|ab|EURUSD|{build}|2\n{prefix}END|ab|{count}|1|0"
+        target=tmp_path/"read.bin"
+        target.write_bytes(content)
+        return market.compare_probe(base,target,binding="ab",agent_journal=log,manifest_hash=key,history=history)
+    exact = read(raw_history,history=True)
+    assert exact["status"]=="tick_stream_matches"
+    events = read(raw)
+    assert events["status"]=="diverged" and events["quotes_exact"]
+    proof = events["projection"]
+    assert proof["removed"]==2 and proof["reconstructed_sha256"]==exact["tape_sha256"]
+    assert not any(proof[k] for k in ("raw_identical","economic_approval","activation_authorized"))
+    assert market.diagnose_history(events,exact)["status"]=="event_difference"
+    copied = read(raw,history=True)
+    assert market.diagnose_history(events,copied)["status"]=="tester_history_difference"
+    assert market.diagnose_history(exact,exact)["status"]=="exact"
+    assert "projection" not in read(raw,build=6411)
+    short = read(raw[:104],count=2)
+    assert short["status"]=="incomplete" and not short["quotes_exact"]
+    assert market.diagnose_history(short,exact)["status"]=="incomplete"
+    with pytest.raises(ValueError):
+        market.diagnose_history(events,dict(exact,binding="different"))
+    for field,value in (("flags",0x402),("flags",3),("bid",100.01),("volume",1),("time_msc",1002)):
+        change = np.frombuffer(raw,dtype=market.TICK).copy()
+        change[field][0] = value
+        assert "projection" not in read(change.tobytes())
+    assert (base/"ticks.bin").read_bytes()==raw_history
+
+
+def test_tester_history_hypothesis_does_not_adapt_to_another_cutoff(tmp_path):
+    size=131077
+    data=np.zeros(size,dtype=market.TICK)
+    data["flags"]=0x486
+    data["time_msc"]=np.arange(size)
+    data["bid"]=1.11
+    data["ask"]=1.12
+    source=tmp_path/"source"
+    source.mkdir()
+    (source/"ticks.bin").write_bytes(data.tobytes())
+    doc=dict(schema=market.SCHEMA,coverage=dict(rows=size,executable=True),bytes=data.nbytes,
+             symbol="EURUSD",source=dict(mode="demo"),tick_sha256=sha256(data.tobytes()).hexdigest())
+    key=digest(doc)
+    (source/"manifest.json").write_text(json.dumps(dict(doc,manifest_hash=key)))
+    log=f"MT5X_ULTRA_HISTORY|BEGIN|{key}|ab|EURUSD|6410|2\nMT5X_ULTRA_HISTORY|END|ab|{size}|1|0"
+    out=tmp_path/"tester.bin"
+    def read():
+        out.write_bytes(data.tobytes())
+        return market.compare_probe(source,out,binding="ab",agent_journal=log,manifest_hash=key,history=True)
+    data["flags"][5:]=0x86
+    assert read()["projection"]["from_ordinal"]==5
+    data["flags"][4]=0x86
+    assert "projection" not in read()

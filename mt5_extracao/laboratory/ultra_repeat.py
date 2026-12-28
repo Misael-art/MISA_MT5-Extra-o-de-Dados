@@ -41,6 +41,8 @@ def _compare(left, right):
     a,b = left["comparison"],right["comparison"]
     differences = [key for key in ("build","ticks","owners","conditions","tape","orders","deals","peak",
                                     "costs","equity_cents","margin","quotes_exact","stream") if a[key]!=b[key]]
+    if a.get("tick_audit")!=b.get("tick_audit"):
+        differences.append("tick_audit")
     for group in ("trace","performance"):
         keys = set(a[group]) | set(b[group])
         if group=="performance":

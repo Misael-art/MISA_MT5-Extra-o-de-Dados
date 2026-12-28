@@ -69,7 +69,8 @@ def prepare(ctx,robots,plan,*,guard,progress):
     try:
         root=attempts.folder(db,config,state)
         root.mkdir(exist_ok=False,parents=True,mode=0o700)
-        guard.check(path=root,reserve_bytes=estimate["per_tape"]*2)
+        copies=3 if plan.get("purpose")=="diagnostic_only" else 2
+        guard.check(path=root,reserve_bytes=estimate["per_tape"]*copies)
         manifest=market.capture(db,plan,observed,root/"market",check=guard.check,progress=progress)
         _same_market(ctx,plan,manifest,owner)
         progress("Conferindo o motor de cada participante e gerando o Ultra de pesquisa…")
@@ -107,9 +108,12 @@ class PortfolioPass:
         require(common is not None,"Falta a pasta comum do Tester nesta instalação.")
         common_package=common/bundle["package_name"]
         common_tape=common/bundle["tape"]
-        require(not any(p.exists() or p.is_symlink() for p in (common_package,common_tape)),
+        outputs=[common_tape]
+        if "history_tape" in bundle:
+            outputs.append(common/bundle["history_tape"])
+        require(not any(p.exists() or p.is_symlink() for p in (common_package,*outputs)),
                 "Já há arquivos desta tentativa. Use a conferência, sem repetir o passe.")
-        check(path=common,reserve_bytes=self.state["bytes"]+bundle["package_size"])
+        check(path=common,reserve_bytes=self.state["bytes"]*len(outputs)+bundle["package_size"])
         _same_market(self.ctx,plan,self.manifest,self.owner)
         self.state=attempts.move(session.db,self.state,"compiling")
         self.progress("Compilando o Expert da carteira em perfil privado…")
@@ -160,7 +164,7 @@ class PortfolioPass:
             _same_market(self.ctx,plan,self.manifest,self.owner)
             _verify(target,bundle)
             require(_hash(installed)==binary and _hash(params_path)==self.state["set_sha256"]
-                    and _hash(common_package)==bundle["package_sha256"] and not common_tape.exists()
+                    and _hash(common_package)==bundle["package_sha256"] and not any(p.exists() or p.is_symlink() for p in outputs)
                     and _hash(archived)==self.state["ini"] and
                     _regular(directory/(key+".ini")).read_bytes()==_regular(archived).read_bytes()==ini.encode("utf-16"))
             return session._run_command(*args)
@@ -399,6 +403,16 @@ def diagnostic_readback(ctx, state, root, bundle, guard):
     source=mt5.read_log_text(html)
     quality=tester_report(source,"4")
     metrics=ultra_diagnostic.measure(dict(bundle,binary_sha256=state["binary"]),ticks,journal,quality,guard.check,common,root,source)
+    if "history_tape" in bundle:
+        history=_regular(common/bundle["history_tape"])
+        require(history.resolve().parent==common.resolve() and history!=tape)
+        proof=market.compare_probe(root/"market",history,binding=bundle["binding"],agent_journal=journal,
+                                   manifest_hash=bundle["manifest_hash"],check=guard.check,history=True)
+        require(_hash(history)==proof["tape_sha256"])
+        metrics["tick_audit"]=market.diagnose_history(ticks,proof)
+        ticks["history"]=proof
+        if proof["status"]!="tick_stream_matches":
+            metrics["issues"].append("history_stream")
     require(journal.unchanged() and _hash(html)==report_hash and _hash(tape)==ticks["tape_sha256"])
     receipt=dict(bundle,attempt=state["attempt"],session=state["session"],binary_sha256=state["binary"],
                  report_sha256=report_hash,journals=journal.hashes,status="diagnostic_only",

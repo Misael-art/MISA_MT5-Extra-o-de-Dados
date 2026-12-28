@@ -356,6 +356,40 @@ $init
    return INIT_SUCCEEDED;
 }
 
+bool UltraWriteTick(const int handle,const MqlTick &tick)
+{
+   return !(FileWriteLong(handle,tick.time_msc)!=8 || FileWriteDouble(handle,tick.bid)!=8 ||
+      FileWriteDouble(handle,tick.ask)!=8 || FileWriteDouble(handle,tick.last)!=8 ||
+      FileWriteLong(handle,(long)tick.volume)!=8 || FileWriteInteger(handle,(int)tick.flags,INT_VALUE)!=4 ||
+      FileWriteDouble(handle,tick.volume_real)!=8);
+}
+
+// Leitura posterior ao último evento. A série relida nunca alimenta as decisões do passe.
+void UltraHistory()
+{
+   string prefix="MT5X_ULTRA_HISTORY|";
+   PrintFormat("%sBEGIN|%s|%s|%s|%d|%d",prefix,UltraManifest,UltraBinding,_Symbol,
+               (int)TerminalInfoInteger(TERMINAL_BUILD),(int)AccountInfoInteger(ACCOUNT_MARGIN_MODE));
+   int handle=FileOpen("MT5XUltraHistory_"+UltraBinding+".bin",FILE_BIN|FILE_WRITE|FILE_COMMON);
+   MqlTick batch[];
+   long count=0;
+   bool ok=handle!=INVALID_HANDLE;
+   for(long start=UltraStart;ok && start<UltraEnd;start+=3600000)
+   {
+      long finish=start+3600000<UltraEnd ? start+3600000 : UltraEnd;
+      ResetLastError();
+      int n=CopyTicksRange(_Symbol,batch,COPY_TICKS_ALL,(ulong)start,(ulong)(finish-1));
+      ok=n>=0 && GetLastError()==0 && count+n<=UltraTickCount;
+      for(int i=0;ok && i<n;i++)
+      {
+         ok=batch[i].time_msc>=start && batch[i].time_msc<finish && UltraWriteTick(handle,batch[i]);
+         if(ok)count++;
+      }
+   }
+   if(handle!=INVALID_HANDLE){FileFlush(handle);FileClose(handle);}
+   PrintFormat("%sEND|%s|%I64d|%d|%d",prefix,UltraBinding,count,(int)ok,(int)(!ok));
+}
+
 void OnTick()
 {
    if(ultra_tape==INVALID_HANDLE || ultra_failed) return;
@@ -364,10 +398,7 @@ void OnTick()
    if(!SymbolInfoTick(_Symbol,tick)) {ultra_failed=true;return;}
    if(tick.time_msc<UltraStart || tick.time_msc>=UltraEnd) return;
    ultra_msc=tick.time_msc;
-   ultra_failed=FileWriteLong(ultra_tape,tick.time_msc)!=8 || FileWriteDouble(ultra_tape,tick.bid)!=8 ||
-      FileWriteDouble(ultra_tape,tick.ask)!=8 || FileWriteDouble(ultra_tape,tick.last)!=8 ||
-      FileWriteLong(ultra_tape,(long)tick.volume)!=8 || FileWriteInteger(ultra_tape,(int)tick.flags,INT_VALUE)!=4 ||
-      FileWriteDouble(ultra_tape,tick.volume_real)!=8;
+   ultra_failed=!UltraWriteTick(ultra_tape,tick);
    if(ultra_failed) return;
    if(++ultra_ticks%4096==0) FileFlush(ultra_tape);
    if(TimeCurrent()-ultra_heartbeat>=5)
@@ -448,6 +479,7 @@ double OnTester()
    PrintFormat("%sFINAL|%s|%.2f|%.2f|%d|%d|%d|%d|%d|%s|%s|%s",UltraPrefix,UltraBinding,
                AccountInfoDouble(ACCOUNT_BALANCE),AccountInfoDouble(ACCOUNT_EQUITY),PositionsTotal(),OrdersTotal(),
                ultra_peak,(int)settled,(int)audit,journal,checksum,reason);
+   $history_read
    ultra_completed=true;
    return AccountInfoDouble(ACCOUNT_BALANCE);
 }
