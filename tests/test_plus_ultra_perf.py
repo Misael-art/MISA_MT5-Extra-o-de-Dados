@@ -65,3 +65,24 @@ def test_projection_reuse_requires_file_identity_and_all_in_memory_values():
     load = gen._read_projection(source).split("static bool LoadJournal()")[1]
     assert load.index("ReadJournalFile(")<load.index("SameProjection(")<load.index("DecodeJournal(")
     assert load.index("JournalProjectionValid()")<load.index("RememberProjection(")
+
+
+def test_projection_write_reuse_preserves_gate_and_invalidation():
+    source = r'''      for(int i=0;i<64;i++)if(StringFind("0123456789abcdef",StringSubstr(value,i,1))<0)return false;
+      for(int i=0;i<count;i++)
+      {
+         string value=JournalNumber(GlobalVariableGet(names[i]));if(value=="")return "";
+         payload+=names[i]+"|"+value+"\n";
+      }
+      string checksum=Digest(payload);return checksum=="" ? "" : payload+"checksum="+checksum+"\n";
+      bool ok=MeasuredPersistJournal();
+      ulong t3=GetMicrosecondCount();
+      FileFlush(handle);FileClose(handle);'''
+    code=gen._write_projection(source)
+    assert "if(exists && SameProjection(previous))return true;" in code
+    assert 'if(!ok)ultra_journal_text="";' in code
+    assert "RememberProjection(payload,names,numbers)" in code
+    assert "JournalNumber(numbers[i])" in code and "Digest(payload)" in code
+    assert "FileFlush(handle);FileClose(handle);" in code
+    with pytest.raises(ValueError):
+        gen._write_projection(source.replace("Digest(payload)","obsolete(payload)"))

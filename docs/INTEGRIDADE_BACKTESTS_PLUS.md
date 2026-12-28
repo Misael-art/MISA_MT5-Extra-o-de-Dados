@@ -843,3 +843,22 @@ A conferência `eurusd_demo_6410_flag400_v1` reproduz cada SHA do Tester partind
 Na abertura do dia a compra a 1,09055 propôs stop em 1,09013, acima do bid de 1,08995. A checagem da plataforma recusava a solicitação com 10016. O Expert de carteira passa a comparar o preço de proteção arredondado ao tick com o bid para compra e com o ask para venda, em pontos inteiros, respeitando o mínimo do ativo. Não afasta o stop. Confere a cotação antes de calcular o lote e mantém OrderCheck e o guardião no caminho das ordens admissíveis. Cada veto por spread requer uma evidência STOPCHECK compatível com a direção, a distância e zero tentativas, ordem e negócio.
 
 No novo passe DEMO, houve uma recusa pelo bid e uma pelo ask. A primeira substituiu o erro 10016 e a outra passou a preceder um bloqueio por limite. Foram ainda 155 recusas por limite, quatro por margem e três por abertura além do stop. As 2.592 decisões, os 46 negócios, o caixa e a curva permaneceram iguais. A conferência reversível das leituras passou. A igualdade bruta e os prazos permaneceram reprovados. A suíte específica aprovou 70 casos.
+
+### Desempenho 4 · Reutilização de gravações idênticas e dupla conferência DEMO
+
+A cópia do guarda evita remontar o arquivo quando o conteúdo sob trava, a identidade e todos os valores continuam iguais após a compactação. A montagem usa memória pré-reservada e mantém a ordem, as conversões numéricas e os hashes. Uma falha invalida a projeção. Não se removeu a confirmação em disco, o arquivo pendente, a trava ou a reconciliação. A suíte específica aprovou 71 casos.
+
+| Medição do Expert | Original 1 | Original 2 | Otimizado 1 | Otimizado 2 |
+|---|---:|---:|---:|---:|
+| Soma dos ciclos em segundos | 176,65 | 170,54 | 12,51 | 15,69 |
+| Barras acima de 100 ms, de 288 | 136 | 134 | 24 | 25 |
+| Máximo por barra em ms | 13.499,11 | 12.988,24 | 353,79 | 424,63 |
+| Demais ticks acima de 10 ms, de 207.252 | 2 | 3 | 1 | 3 |
+| Máximo nos demais ticks em ms | 6.051,68 | 5.923,15 | 186,60 | 1.620,93 |
+| Limite superior do p99 dos demais ticks em µs | 450 | 400 | 350 | 420 |
+
+A soma do tempo dentro dos ciclos caiu 91,9% na dupla. A comparação inclui a liquidação e exclui compilação, preparação e coleta. Os limites seguem reprovados. No último tick os dois perfis gastaram cerca de 165 ms gravando o diário. O pico de 1.620,93 ms ocorreu sem leitura nem escrita do diário naquele ciclo. A causa precisa de medição adicional. A confirmação síncrona não deve ser retirada para melhorar o número.
+
+A dupla final usou dois perfis independentes do Strategy Tester DEMO, modelo 4, EURUSD M5 de 24/11/2026. Cada um produziu 207.540 ticks, 46 negócios, no máximo duas posições, 415.080 amostras de patrimônio e queda máxima de 2,43%. A leitura independente de M5 confirmou as 5.184 decisões dos dois passes. A carteira e as ordens repetiram a trajetória sem diferenças. Ambas as leituras internas confirmaram a projeção de flags em ambos os perfis. A aprovação estrita continua bloqueada por `deadline`, `tick_stream` e `history_stream`.
+
+O resultado antes do ajuste foi de US$ 1.459,58. Com comissão adicional estimada de US$ 1.207,74 restaram US$ 251,84. O cenário com um tick adverso por preenchimento perdeu US$ 119,76. As 4.096 condições são uma carga artificial distribuída entre nove participantes. EMA ATR, Squeeze e VWAP não tiveram preenchimentos. Repetir o mesmo dia não gera validação econômica nem fundamenta descartar permanentemente uma estratégia.

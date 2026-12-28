@@ -337,8 +337,45 @@ def _compact_guard(source):
    }
 
    static bool Measured"""+name+"()")
-    return source
+    return _write_projection(source)
 
+
+def _write_projection(source):
+    """Serializa uma vez cada projeção alterada e preserva a releitura sob trava."""
+    # Não abreviar a persistência se o arquivo, a identidade ou um único valor mudou.
+    source = _replace(source, "      ulong t3=GetMicrosecondCount();",
+                      "      if(exists && SameProjection(previous))return true;\n"
+                      "      ulong t3=GetMicrosecondCount();")
+    source = _replace(source,
+        '      for(int i=0;i<64;i++)if(StringFind("0123456789abcdef",StringSubstr(value,i,1))<0)return false;',
+        """      for(int i=0;i<64;i++)
+      {
+         ushort digit=StringGetCharacter(value,i);
+         if((digit<'0' || digit>'9') && (digit<'a' || digit>'f'))return false;
+      }""")
+    old = r'''      for(int i=0;i<count;i++)
+      {
+         string value=JournalNumber(GlobalVariableGet(names[i]));if(value=="")return "";
+         payload+=names[i]+"|"+value+"\n";
+      }
+      string checksum=Digest(payload);return checksum=="" ? "" : payload+"checksum="+checksum+"\n";'''
+    new = r'''      double numbers[];
+      if(ArrayResize(numbers,count)!=count || !StringReserve(payload,(uint)(count*96+192)))return "";
+      for(int i=0;i<count;i++)
+      {
+         if(!GlobalVariableGet(names[i],numbers[i]))return "";
+         string value=JournalNumber(numbers[i]);if(value=="")return "";
+         if(!StringAdd(payload,names[i]+"|"+value+"\n"))return "";
+      }
+      string checksum=Digest(payload);
+      if(checksum=="" || !StringAdd(payload,"checksum="+checksum+"\n"))return "";
+      // Somente a confirmação física publica a projeção para a próxima transação.
+      RememberProjection(payload,names,numbers);
+      return payload;'''
+    source = _replace(source,old,new)
+    source = _replace(source,'      bool ok=MeasuredPersistJournal();',
+                      '      bool ok=MeasuredPersistJournal();\n      if(!ok)ultra_journal_text="";')
+    return source
 
 
 _RISK = _NATIVE / "Safety/HDK_RiskGuard.mqh"
