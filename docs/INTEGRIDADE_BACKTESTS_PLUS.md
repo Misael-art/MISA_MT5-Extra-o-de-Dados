@@ -862,3 +862,11 @@ A soma do tempo dentro dos ciclos caiu 91,9% na dupla. A comparação inclui a l
 A dupla final usou dois perfis independentes do Strategy Tester DEMO, modelo 4, EURUSD M5 de 24/11/2026. Cada um produziu 207.540 ticks, 46 negócios, no máximo duas posições, 415.080 amostras de patrimônio e queda máxima de 2,43%. A leitura independente de M5 confirmou as 5.184 decisões dos dois passes. A carteira e as ordens repetiram a trajetória sem diferenças. Ambas as leituras internas confirmaram a projeção de flags em ambos os perfis. A aprovação estrita continua bloqueada por `deadline`, `tick_stream` e `history_stream`.
 
 O resultado antes do ajuste foi de US$ 1.459,58. Com comissão adicional estimada de US$ 1.207,74 restaram US$ 251,84. O cenário com um tick adverso por preenchimento perdeu US$ 119,76. As 4.096 condições são uma carga artificial distribuída entre nove participantes. EMA ATR, Squeeze e VWAP não tiveram preenchimentos. Repetir o mesmo dia não gera validação econômica nem fundamenta descartar permanentemente uma estratégia.
+
+### Recuperação 5 · Recusa de relatório incompleto durante o passe
+
+O leitor recusa relatório ausente, vazio, substituído por link ou alterado após a execução. Ao recuperar uma tentativa que perdeu o processo enquanto testava, registra a interrupção antes de voltar à coleta. Os cinco testes de lançamento e recuperação passaram. A validação não chama o lançador outra vez.
+
+Em um sexto passe privado da revisão, o cancelamento foi solicitado pelo mecanismo da sessão durante a execução do Strategy Tester DEMO, com 1.064.960 dos 10.792.080 bytes gravados (20.480 de 207.540 ticks). O processo do perfil foi encerrado, sem relatório. A releitura emitiu a mensagem de relatório incompleto, retornou ao estado interrompido e preservou o identificador da sessão e o SHA da fita parcial. Não gravou resultado nem recibo. Na dupla completa, o teste complementar de interromper a coleta depois do encerramento recuperou a prova original.
+
+O ensaio cobre o cancelamento do perfil e a interrupção da coleta. Não houve desligamento físico, interrupção da rede do host nem envio de ordens a uma conta. Falha de rede com ordem em trânsito e Windows físico continuam sem homologação.

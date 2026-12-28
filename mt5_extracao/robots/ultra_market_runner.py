@@ -205,6 +205,17 @@ class AgentLogs:
                 all(self.hashes[file.name]==_hash(file) for file in self.files))
 
 
+def _report_proof(path,expected=None):
+    """Uma interrupção pode deixar fita e log sem relatório final. Nunca relançar."""
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size>0,
+            "Passe sem relatório final íntegro. Preserve a sessão. A conferência não repete o teste.")
+    require(path.stat().st_size<=64*1024**2,"O relatório ultrapassa o limite de leitura. Preserve a sessão.")
+    result=_hash(path)
+    if expected is not None:
+        require(result==expected,"O relatório do Tester mudou após a execução. Preserve a tentativa.")
+    return result
+
+
 def _artifacts(ctx,item,root,bundle,check):
     data=_session_path(ctx.config,item["session"])
     require(data.is_dir() and not data.is_symlink())
@@ -223,11 +234,8 @@ def _artifacts(ctx,item,root,bundle,check):
     transient=data/(key+".ini")
     if transient.exists() or transient.is_symlink():
         require(_hash(transient)==item["ini"], "O arquivo temporário do Tester diverge da tentativa.")
-    html=_regular(data/(key+".htm"))
-    require(html.stat().st_size<=64*1024**2,"O relatório ultrapassa o limite de leitura. Preserve a sessão.")
-    report_sha=_hash(html)
-    if item.get("report_sha256"):
-        require(report_sha==item["report_sha256"])
+    html=data/(key+".htm")
+    report_sha=_report_proof(html,item.get("report_sha256"))
     journal=AgentLogs(data,item["port"],check)
     common=mt5.common_files_dir(private)
     require(common is not None)
@@ -442,7 +450,7 @@ def recover_diagnostic(ctx, robots, key, *, signature, guard):
         plan = json.loads(package.read_text(encoding="utf-8"))["policy"]
         require(plan.get("purpose")==PURPOSE and "study" not in plan)
         root, _, bundle = _load(db,config,state,plan,robots,guard)
-        if state["state"]=="collecting":
+        if state["state"] in ("testing","collecting"):
             state = attempts.interrupted(db,state)
         state = attempts.move(db,state,"collecting")
         try:
