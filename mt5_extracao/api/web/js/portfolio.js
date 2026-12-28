@@ -159,13 +159,20 @@ export function portfolioPanel(book) {
             " participantes na mesma disputa por margem. O limite é do controle de risco nativo.")) : null,
         list,
         data.items.length && ready.length < 2 ? h("p", { class:"warn" }, "Faltam ao menos duas revisões compatíveis.") : null,
-        ready.length >= 2 ? h("div", { class: "toolbar" },
+        data.items.length >= 2 ? h("div", { class: "toolbar" },
           h("label", { class: "chip" }, "Teto de risco da carteira (%)", cap),
-          assessmentButton("Congelar e medir contribuições", request, refresh)) : null,
+          ready.length >= 2 && assessmentButton("Congelar e medir contribuições", request, refresh),
+          assessmentButton("Preparar presets e compor toda a grade aprovada", () => ({
+            action:"ultra_auto", run_id:book.run_id, signature:data.signature, roster:data.roster, cap_pct:cap.valueAsNumber
+          }), refresh),
+          h("p",{class:"hint"},"Gera e reimporta os presets da reserva, salva os qualificados no Manual e mede a carteira. " +
+            "Requer os dois passes DEMO de cada participante. As marcações individuais não limitam esta ação.")) : null,
         h("div", { class: "toolbar wrap" }, h("button", { onclick: () => refresh() }, "Atualizar revisões"),
           data.saved.map(item => h("button", { onclick: () => load(item.plan_sha256) },
             "Abrir " + item.plan_sha256.slice(0, 12) + " · " + fmt.dateTime(item.created_at)))), result);
-      if (opened) show(opened);
+      if (opened?.incomplete) clear(result, h("p",{class:"warn"},"Carteira pendente. Confira os testes individuais e repita a preparação."),
+        ...opened.pending.map(r => h("p",{},r.run.slice(0,12)+" · "+r.reason)));
+      else if (opened) show(opened);
     } catch (error) { if (mine === revision) clear(content, errorBox(error)); }
   }
   section.ontoggle = () => { if (section.open) refresh(); };

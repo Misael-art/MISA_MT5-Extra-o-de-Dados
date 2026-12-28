@@ -76,6 +76,11 @@ def _pool(rows, catalogue):
                 constants=constants, axes=axes, fields=names)
 
 
+def shared(routes):
+    contracts = [_contract(row) for row in routes if row["strategy"] in _FIELDS]
+    return len(contracts) != len(set(contracts))
+
+
 def group(routes, catalogue, magic_base):
     """Preserva ordem da primeira ocorrência entre os responsáveis e da grade dentro de cada um."""
     _require(isinstance(catalogue, str) and re.fullmatch("[a-f0-9]{64}", catalogue))

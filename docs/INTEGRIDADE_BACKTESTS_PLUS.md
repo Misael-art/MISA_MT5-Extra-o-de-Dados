@@ -704,3 +704,7 @@ O Tester da carteira registra divergência se faltarem operações ou se mudarem
 ### P1 · Métodos do pacote
 
 Em Compor Ultra, abra a ficha de cada rota. Nos grupos, a ficha descreve o primeiro gatilho. A composição confere estratégia, direção e parâmetros contra o pacote. O diário precisa trazer os sete campos de gestão finitos. Passaram 15 testes locais cobrindo os nove perfis, a composição e as falhas de leitura de regras. A qualificação nativa permanece por revisão e por método. As variantes exclusivas do Python, inclusive entradas sem adaptador, não são promovidas.
+
+### P2 · Preparação automática
+
+No livro, após a reserva, escolha **Preparar presets e compor toda a grade aprovada**. O serviço gera e reimporta cada revisão pendente, verifica os passes existentes, salva o Manual qualificado e monta catálogo e carteira com o teto indicado. A operação preserva revisões concluídas se houver interrupção. Participante sem prova deixa a carteira pendente. Confira a mensagem por execução e repita após o teste e replay autorizados em DEMO. A seleção manual continua separada. Dois testes com dados de ensaio cobrem retomada, escopo e repetição.
