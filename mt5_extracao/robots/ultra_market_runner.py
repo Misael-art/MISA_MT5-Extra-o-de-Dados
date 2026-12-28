@@ -259,9 +259,15 @@ def _measure(ctx,plan,item,root,bundle,book,guard,progress):
         try:
             gap=portfolio_attribution.attribute(receipt,{},verified_rows=book)
             portfolio_journal.associate(receipt,gap,journal.splitlines())
+            gap["differences"]=portfolio_attribution.differences(gap)
             receipt["attribution"]=gap
+            if gap["differences"]:
+                issues.append("projection_mismatch")
         except (ValueError,KeyError,TypeError,ArithmeticError):
+            gap=None
             issues.append("portfolio_attribution")
+    elif plan["study"]["full"]["n"]:
+        issues.append("projection_mismatch")
     if issues:
         comparison["status"]="portfolio_diverged"
     receipt["status"]=comparison["status"]
@@ -274,7 +280,7 @@ def _measure(ctx,plan,item,root,bundle,book,guard,progress):
                 peak=comparison["peak"]["chronological"],cash=comparison["final"]["cash"],
                 currency=bundle["account_currency"],native_ticks=ticks,real_pct=quality["real_tick_fraction_reported"],
                 reservations=comparison["reservations"],attribution=None if not gap else
-                {k:gap[k] for k in ("study","native","delta","components","matched","study_only","native_only","by_owner")})
+                {k:gap[k] for k in ("study","native","delta","components","matched","study_only","native_only","by_owner","differences")})
     state="diverged" if issues else "verified" if receipt["status"]=="portfolio_matches" else "insufficient"
     key=digest(receipt)
     out=root/("receipt-"+key+".json")

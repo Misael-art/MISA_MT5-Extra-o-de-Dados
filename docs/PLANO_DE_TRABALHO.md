@@ -2,6 +2,8 @@
 
 <a id="plus-integridade"></a>
 ## MT5 Plus · integridade do backtest e da evidência
+**Ciclo de pesquisa Ultra P0 a P8** · [Implementação e evidências](INTEGRIDADE_BACKTESTS_PLUS.md#ciclo-ultra). Os números deste ciclo seguem a revisão de carteira de 28/12 e são independentes das entregas históricas abaixo.
+
 
 [Estado e grau de confiança](ESTADO_MT5_PLUS_BACKTESTS.md) · [Guia de uso e reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · linha de trabalho a partir de UX-13 (`f6d23cadaecc`). A prévia permanece sem negociação.
 

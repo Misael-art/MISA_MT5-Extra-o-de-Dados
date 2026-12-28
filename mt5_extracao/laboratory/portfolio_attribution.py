@@ -215,7 +215,7 @@ def _native(receipt):
         if deal["entry"]=="DEAL_ENTRY_IN":
             _require(pos not in positions, "Mais de uma entrada por posição. Não presumir a atribuição.")
             overlap += bool(positions)
-            positions[pos]=dict(owner=i,position=pos,side=side,entry=deal["msc"]//1000,steps=qty,
+            positions[pos]=dict(owner=i,position=pos,side=side,entry=deal["msc"]//1000,entry_msc=deal["msc"],steps=qty,
                                 remaining=qty,net=0,costs=Counter())
         _require(pos in positions, "Saída sem entrada conciliada.")
         current = positions[pos]
@@ -232,7 +232,7 @@ def _native(receipt):
         if not current["remaining"]:
             del positions[pos]
             closed.add(pos)
-            rows.append(dict(current, exit=deal["msc"]//1000))
+            rows.append(dict(current, exit=deal["msc"]//1000,exit_msc=deal["msc"]))
     _require(not positions and total == reported["final"]["cash"]-receipt["preset"]["policy"]["deposit_cents"],
              "Posições abertas ou caixa não conciliado.")
     return rows, overlap
@@ -280,6 +280,22 @@ def _pair(study, actual):
         _require(sum(parts.values())==delta, "Atribuição não fecha por posição.")
         detail.append(dict(owner=owner,at=at,side=side,status=mode,study=left,native=right,parts=parts,delta=delta))
     return detail,separated
+
+
+def differences(gap):
+    """Aceite do Plus por posição. Nem o saldo nem a soma de cada rota bastam."""
+    mismatches = Counter()
+    for row in gap["positions"]:
+        if row["status"] != "paired":
+            mismatches[row["status"]] += 1
+            continue
+        for field in ("entry_msc", "exit_msc", "steps", "costs", "net"):
+            if row["study"][field] != row["native"][field]:
+                mismatches[field] += 1
+    for field in ("peak", "overlap"):
+        if gap["study_"+field] != gap["native_"+field]:
+            mismatches[field] += 1
+    return dict(mismatches)
 
 
 def attribute(receipt, books, *, verified_rows=None):

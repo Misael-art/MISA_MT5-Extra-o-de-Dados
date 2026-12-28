@@ -693,3 +693,10 @@ Para evitar a decodificação repetida, cada instância da API possui um leitor 
 Ao trocar de página, a tela compara a identificação da leitura, que inclui o ensaio, os parâmetros, as métricas, as operações e a trajetória. Se algum deles mudar, oculta o resumo e as ações anteriores. Use **Conferir livro novamente** para iniciar do começo e examinar os avisos. O identificador é um controle de consistência para a navegação. Não serve para aprovar um preset.
 
 Reproduza com `tests/test_plus_book_reader.py` e as versões de navegador e PostgreSQL. Os casos conferem as colunas consultadas, a mudança de banco, a concorrência, a paginação e a detecção de alteração em bloco, referência, manifesto, trajetória e operação.
+
+<a id="ciclo-ultra"></a>
+## Ciclo de pesquisa do UltraPreset de 28/12/2026
+
+### P0 · Conciliação por posição
+
+O Tester da carteira registra divergência se faltarem operações ou se mudarem horário em milissegundos, volume, custos, líquido individual, pico ou sobreposição. A tela detalha as contagens. No teste de recuperação, um centavo a mais seguido de um a menos obtinha aceite indevido. Os seis casos de leitura passaram após a correção, inclusive troca de componentes do custo. Projeções continuam usando volumes individuais. Divergências de trajetória exigem novo passe controlado. Recibos históricos permanecem inalterados.

@@ -299,7 +299,8 @@ def test_mql_template_fail_closed_checks_and_package_hash():
         generator.package_bytes(packet)
 
 
-@pytest.mark.parametrize("defect, state", [("", "verified"), ("history", "diverged"), ("coverage", "diverged")])
+@pytest.mark.parametrize("defect, state", [("", "verified"), ("history", "diverged"), ("coverage", "diverged"),
+                                            ("offset", "diverged"), ("ms", "diverged"), ("cost", "diverged")])
 def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path, monkeypatch, defect, state):
     """A recuperação consome os artefatos, preserva a posição e jamais cria outra sessão."""
     _, ctx = env()
@@ -314,6 +315,13 @@ def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path,
     book = [dict(_trade(i, start*1000, end*1000, net), steps=1, side=1, entry=start, exit=end,
                  costs=dict(commission=-2,fee=0,swap=0)) for i,(start,end,net) in
             enumerate(((60,241,998),(180,242,-502)))]
+    if defect == "offset":
+        book[0]["net"] += 1
+        book[1]["net"] -= 1
+    if defect == "ms":
+        book[0]["exit_msc"] += 1
+    if defect == "cost":
+        book[0]["costs"].update(commission=-1, fee=-1)
     plan = bundle["preset"]["policy"]
     plan.update(variant="plus", study_contract="position_reserves_v1", margin_buffer_pct=20,
                 deposit_cents=100000, routes=routes, plan_sha256=PLAN,
@@ -359,6 +367,10 @@ def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path,
     else:
         assert receipt["attribution"]["journal_verified"]
         assert receipt["attribution"]["matched"] == 2 and receipt["attribution"]["delta"] == 0
+    if defect in ("offset","ms","cost"):
+        assert "projection_mismatch" in result["result"]["issues"]
+        assert result["result"]["attribution"]["differences"] == {
+            {"offset":"net","ms":"exit_msc","cost":"costs"}[defect]: 2 if defect=="offset" else 1}
     if defect == "coverage":
         assert "real_ticks_report" in result["result"]["issues"]
     assert result["result"]["cash"] == 100496
