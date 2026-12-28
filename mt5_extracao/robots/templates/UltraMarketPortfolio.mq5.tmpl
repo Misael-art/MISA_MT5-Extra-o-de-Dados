@@ -1,4 +1,7 @@
 #property strict
+datetime ultra_bar=0;
+ulong ultra_save_us=0,ultra_load_us=0;
+long ultra_save_n=0,ultra_load_n=0,ultra_archived=0;
 #include "$safety"
 
 input string UltraBinarySha="";
@@ -36,7 +39,6 @@ bool UltraPackage()
    return true;
 }
 
-datetime ultra_bar=0;
 bool ultra_ready=false;
 long ultra_bars=0, ultra_reads=0, ultra_cached_signals=0, ultra_computed_signals=0;
 ulong ultra_total_us=0, ultra_max_cycle_us=0, ultra_max_bar_us=0, ultra_max_tick_us=0;
@@ -76,7 +78,12 @@ void UltraEquity()
 
 void UltraMeasure(const ulong start,const bool closed)
 {
+   static ulong load_us=0,save_us=0;
    ulong elapsed=GetMicrosecondCount()-start;
+   if(elapsed>(ulong)(closed ? UltraBarLimit : UltraTickLimit) && ultra_bar_delays+ultra_tick_delays<128)
+      PrintFormat("MT5X_ULTRA_SLOW|%I64d|%d|%I64u|%I64u|%I64u",ultra_msc,(int)closed,elapsed,
+                  ultra_load_us-load_us,ultra_save_us-save_us);
+   load_us=ultra_load_us;save_us=ultra_save_us;
    ulong width=closed ? 100 : 10;
    int bucket=elapsed>1000*width ? 1001 : (int)((elapsed+width-1)/width);
    ultra_latency[closed ? 1 : 0][bucket]++;
@@ -104,6 +111,8 @@ void UltraPerformance()
             PrintFormat("%sLATENCY|%d|%d|%I64d",UltraPrefix,mode,bin,ultra_latency[mode][bin]);
       }
    }
+   PrintFormat("%sJOURNAL|%I64d|%I64u|%I64d|%I64u|%I64d",UltraPrefix,
+               ultra_load_n,ultra_load_us,ultra_save_n,ultra_save_us,ultra_archived);
    PrintFormat("%sEQUITY|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d",UltraPrefix,ultra_samples,ultra_high,
                ultra_from,ultra_low,ultra_dd_msc,ultra_last_equity);
    PrintFormat("%sPERFORMANCE|%I64d|%I64d|%I64u|%I64u|%I64u|%I64u|%I64d|%I64d|%I64d|%I64d|%I64d",
@@ -367,7 +376,7 @@ void OnTick()
       ultra_heartbeat=TimeCurrent();
    }
    datetime current=iTime(_Symbol,PERIOD_$timeframe,0);
-   if(current<=0 || current<ultra_bar) {ultra_failed=true;return;}
+   if(current<=0 || current<ultra_bar || current>tick.time_msc/1000) {ultra_failed=true;return;}
    bool is_new=current!=ultra_bar;
    ultra_bar=current;
    if(is_new){ultra_ready=false;ultra_bars++;}

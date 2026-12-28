@@ -44,6 +44,13 @@ def _compare(left, right):
     for group in ("trace","performance"):
         keys = set(a[group]) | set(b[group])
         if group=="performance":
+            if "journal" in keys:
+                keys.remove("journal")
+                def history(result):
+                    return {k:v for k,v in result[group].get("journal",{}).items()
+                            if k not in ("load_us","save_us")}
+                if history(a)!=history(b):
+                    differences.append("performance.journal")
             keys -= {"latency","max_us","total_us","bar_max_us","tick_max_us","late_bars","late_ticks"}
         differences.extend(group+"."+k for k in sorted(keys) if a[group].get(k)!=b[group].get(k))
     times = [_samples(m) for m in (a,b)]

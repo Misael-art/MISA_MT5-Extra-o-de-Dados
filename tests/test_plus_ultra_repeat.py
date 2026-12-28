@@ -53,3 +53,14 @@ def test_full_coverage_with_different_flags_remains_ineligible(pair):
         item["comparison"]["stream"] = "diverged"
     status = repeat._compare(*pair)
     assert status["issues"]==["tick_stream"] and status["same_trajectory"] and not status["repeatable"]
+
+
+def test_archive_identity_matters_but_elapsed_journal_time_does_not(pair):
+    a,b = pair
+    for item in pair:
+        item["comparison"]["performance"]["journal"] = dict(load_us=1, save_us=2, loads=3, events="same")
+    history = b["comparison"]["performance"]["journal"]
+    history.update(load_us=20,save_us=35)
+    assert repeat._compare(a,b)["repeatable"]
+    history["events"] = "other"
+    assert repeat._compare(a,b)["differences"]==["performance.journal"]

@@ -149,6 +149,8 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
     verify([r[0] for r in rows["RULES"]] == [m for m,_,_ in owners],"rules")
     reservations = audit._journal(common,root,final[8],final[9])
     verify(reservations and reservations["matches"],"portfolio_journal")
+    if profile := audit.ultra_reservations.profile(bundle,rows,root,reservations,verify):
+        performance["journal"]=profile
     terms=plan["basis"]["terms"]
     verify(len(rows["ACCOUNT"])==1 and rows["ACCOUNT"][0][0]==plan["symbol"] and
            list(map(Decimal,rows["ACCOUNT"][0][1:]))==[Decimal(plan["deposit_cents"])/100,
