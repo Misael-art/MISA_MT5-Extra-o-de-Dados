@@ -82,3 +82,27 @@ def test_demo_costs_preserve_upfront_commission_and_reject_unrelated_instrument(
         costs.profile("GBPUSD",terms)
     with pytest.raises(ValueError):
         costs.scenario(plan,deals,99751)
+
+
+def test_contract_accepts_ticks_only_but_not_unknown_symbol(tmp_path,env):
+    from mt5_extracao.api.contracts_view import _local_symbols
+    _,ctx=env()
+    _example(tmp_path)
+    history.import_diagnostic(ctx.db,tmp_path,"QA",0,history.DAY,check=lambda:None)
+    assert _local_symbols(ctx.db,["QA"])
+    assert not _local_symbols(ctx.db,["QA","unknown"])
+
+
+def test_reconnect_waits_for_quote_and_does_not_replace_complete_reference(monkeypatch):
+    from types import SimpleNamespace
+    from mt5_extracao.api import contracts_view as api
+    quote = dict(execution_profile=dict(reference={"buy":1,"sell":1}))
+    empty = dict(execution_profile=dict(reference={}))
+    replies = iter([empty,quote,empty])
+    db = object()
+    monkeypatch.setattr(api.specs,"load_spec",lambda *args:SimpleNamespace(**quote))
+    gateway = SimpleNamespace(contract_observation=lambda *args:next(replies))
+    monkeypatch.setattr(api.time,"sleep",lambda delay:None)
+    assert api._synchronized(db,gateway,"QA",{},api.time.monotonic()+1)==quote
+    with pytest.raises(ValueError,match="preservada"):
+        api._synchronized(db,gateway,"QA",{},0)

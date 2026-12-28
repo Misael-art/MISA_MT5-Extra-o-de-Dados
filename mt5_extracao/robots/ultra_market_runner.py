@@ -410,3 +410,29 @@ def diagnostic_readback(ctx, state, root, bundle, guard):
     require(_hash(output)==key)
     item=attempts.move(ctx.db,state,"insufficient",result=metrics,receipt=key)
     return attempts.summary(item)
+
+
+def recover_diagnostic(ctx, robots, key, *, signature, guard):
+    """Lê um resultado interrompido sem conectar, reservar, compilar ou chamar o terminal."""
+    import json
+    from ..laboratory.ultra_diagnostic import PURPOSE
+
+    db, config = ctx.db, ctx.config
+    with mt5.tester_lease(guard.check):
+        state = attempts.read(db,key)
+        view = attempts.summary(state)
+        require(view["signature"] == signature and view["can_recover"],
+                "Tentativa ativa, finalizada ou alterada. Releia o estado.")
+        package = _regular(attempts.folder(db,config,state)/"Ultra.json")
+        require(0 < package.stat().st_size <= 8388608 and _hash(package)==state["package"])
+        plan = json.loads(package.read_text(encoding="utf-8"))["policy"]
+        require(plan.get("purpose")==PURPOSE and "study" not in plan)
+        root, _, bundle = _load(db,config,state,plan,robots,guard)
+        if state["state"]=="collecting":
+            state = attempts.interrupted(db,state)
+        state = attempts.move(db,state,"collecting")
+        try:
+            return diagnostic_readback(ctx,state,root,bundle,guard)
+        except Exception:
+            attempts.interrupted(db,state)
+            raise

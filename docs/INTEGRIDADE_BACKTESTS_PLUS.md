@@ -784,3 +784,11 @@ Em duas sessões distintas com novas compilações, o mesmo plano, manifesto, pa
 | Pior ciclo dos demais ticks | 6,051676 s | 5,923152 s |
 
 Os histogramas de abertura agrupam os tempos acima de 100 ms na última classe. Para p95 e p99 só permitem limitar pelo máximo. São tempos medidos no Expert em Linux/Wine no Tester, sem transporte até a corretora. A repetição no mesmo dia serve à conferência técnica. O desempenho não atende ao limite. Antes de ampliar a escala, medir separadamente custo de sinal, controle de risco, persistência das reservas e execução. Uma análise de CPU por trecho ainda é necessária para atribuir a causa.
+
+### Homologação 4 · Reconexão, recusas e retomada sem relançar o Tester
+
+A consulta de contratos passa a reconhecer séries de ticks com esquema compatível e sem tabela de barras. Após uma reconexão DEMO, a conta respondeu antes do primeiro bid e ask. A atualização aguarda até três segundos adicionais por lote por essas referências e preserva a observação anterior se uma referência antes disponível continuar ausente. O segundo perfil confirmou cotações e cálculos nativos de lucro e margem nos dois sentidos.
+
+No primeiro passe a coleta foi interrompida de propósito depois do fechamento do terminal e antes da leitura. O estado seguiu de coleta a interrompido, voltou à coleta e encerrou sem qualificação. `recover_diagnostic` confere a assinatura e o perfil, exige ausência de operação ativa e relê os artefatos originais, sem compilar nem iniciar o Tester. O segundo passe usou outro identificador e outra sessão. Por passe, 156 intenções foram barradas por limite, quatro por margem, três pela abertura além do stop e uma por stop inválido na checagem. A causa desse stop requer análise. Os testes cobrem novo erro de leitura, estado desatualizado e adulteração de pacote.
+
+Foram testados o MT5 no Wine, a reconexão entre perfis e a interrupção controlada de leitura. Faltam desligamento abrupto durante o processamento, queda de rede durante uma ordem no terminal e Windows físico. Nenhuma ordem foi enviada à conta.

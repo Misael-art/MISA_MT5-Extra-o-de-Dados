@@ -2,6 +2,7 @@
 import datetime as dt
 import math
 import threading
+import time
 from decimal import Decimal, ROUND_FLOOR
 
 from mt5_extracao.analytics import datasets
@@ -52,13 +53,40 @@ def observe(symbol, owner, read):
     return values
 
 
+def _local_symbols(db, symbols):
+    missing = set(symbols) - {r["symbol"] for r in db.data_inventory()}
+    if not missing:
+        return True
+    # O inventário de barras omite bases exclusivamente de ticks.
+    from sqlalchemy import inspect
+    ticks = db.symbols_with_data(missing,"ticks")
+    schema = inspect(db.engine)
+    return set(ticks)==missing and all(
+        {"time_msc","seq","bid","ask"} <= {col["name"] for col in schema.get_columns(name)}
+        for name in ticks.values())
+
+
+def _synchronized(db,gateway,symbol,account,deadline):
+    # A conta pode conectar antes do primeiro bid/ask. O limite de espera é do lote.
+    values = gateway.contract_observation(symbol,account)
+    while not values["execution_profile"].get("reference") and time.monotonic()<deadline:
+        time.sleep(.25)
+        values = gateway.contract_observation(symbol,account)
+    if not values["execution_profile"].get("reference"):
+        prior = specs.load_spec(db,symbol)
+        if prior.execution_profile and prior.execution_profile.get("reference"):
+            raise ValueError("Cotações de referência indisponíveis. Observação anterior preservada. "
+                             "Aguarde a sincronização do MT5 e atualize novamente.")
+    return values
+
+
 def update(config, db, gateway, body):
     symbols = body.get("symbols") if isinstance(body, dict) else None
     if (not isinstance(symbols, list) or not 1 <= len(symbols) <= 64 or
             any(not isinstance(s, str) or not 0 < len(s) <= 128 or s != s.strip() for s in symbols) or
             len(set(symbols)) != len(symbols) or set(body) - {"symbols", "calibrate"} or
             type(body.get("calibrate", False)) is not bool or
-            not set(symbols) <= {r["symbol"] for r in db.data_inventory()}):
+            not _local_symbols(db,symbols)):
         raise StudyError("selecao_invalida", "Selecione de 1 a 64 ativos distintos da base local.")
     if not _UPDATING.acquire(blocking=False):
         raise StudyError("atualizacao_em_curso", "Aguarde a atualização do contrato em andamento.", 409)
@@ -73,9 +101,10 @@ def update(config, db, gateway, body):
         if currency and currency != account["currency"]:
             raise StudyError("moeda_divergente", "A moeda da conta difere da simulação configurada.", 409)
         results = []
+        deadline = time.monotonic()+3
         for symbol in symbols:
             try:
-                values = gateway.contract_observation(symbol, account)
+                values = _synchronized(db,gateway,symbol,account,deadline)
                 observed = values["execution_profile"]
                 db.save_symbol_spec(symbol, values, source="mt5:" + account["server"],
                                     known_at=observed["observed_at"])
