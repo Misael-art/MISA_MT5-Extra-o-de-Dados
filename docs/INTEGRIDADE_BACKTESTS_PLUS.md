@@ -708,3 +708,7 @@ Em Compor Ultra, abra a ficha de cada rota. Nos grupos, a ficha descreve o prime
 ### P2 · Preparação automática
 
 No livro, após a reserva, escolha **Preparar presets e compor toda a grade aprovada**. O serviço gera e reimporta cada revisão pendente, verifica os passes existentes, salva o Manual qualificado e monta catálogo e carteira com o teto indicado. A operação preserva revisões concluídas se houver interrupção. Participante sem prova deixa a carteira pendente. Confira a mensagem por execução e repita após o teste e replay autorizados em DEMO. A seleção manual continua separada. Dois testes com dados de ensaio cobrem retomada, escopo e repetição.
+
+### P3 · Contribuição de cada condição
+
+Use **Medir cada condição** na carteira. A cada retirada o estudo promove a próxima proposta observada do grupo na barra e recalcula admissões, margem e perdas. Guarda no máximo uma alternativa por barra e responsável. Uma condição sem precedência pode ter efeito zero por sobreposição. Em ensaio controlado, retirar a primeira proposta de −11 centavos liberou outra de 200. A contribuição individual foi −211 e a do grupo −11. Dois testes de reprodução e substituição passaram. Os livros individuais não contêm sinais suprimidos antes de um negócio.

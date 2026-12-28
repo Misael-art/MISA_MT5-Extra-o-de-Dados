@@ -52,3 +52,25 @@ def test_prepare_member_roundtrip_and_only_existing_demo_evidence(monkeypatch):
     robots = [SimpleNamespace(key=STRATEGY_EXPERT["ema_atr"])]
     ultra_view._prepare_member(SimpleNamespace(db=None), robots, "a"*32, guard(), print)
     assert calls == [True, "parity", "save_qualified"]
+
+
+def grouped(ctx, monkeypatch):
+    cat, routes = fake_group(ctx.db, monkeypatch, digest("group"))
+    request = dict(action="ultra_grouped", catalogue=cat, cap_pct=1.)
+    return portfolio.save(ctx.db, portfolio.compose(ctx.db, [], request, guard=guard(), progress=print))
+
+
+def test_condition_removal_releases_next_proposal_without_changing_original(env, monkeypatch):
+    from mt5_extracao.laboratory import ultra_analysis
+    _, ctx = env()
+    key = grouped(ctx, monkeypatch)
+    assert run_assessments.parse(dict(action="ultra_analysis",plan=key))["plan"] == key
+    output = ultra_analysis.analyze(ctx.db, [], key, guard(), print)
+    assert output["full"]["net_cents"] == 189
+    rows = output["conditions"]
+    assert [r["contribution_cents"] for r in rows] == [-211,200,0,0]
+    assert rows[0]["substitutions"] == 1 and rows[0]["without"]["net_cents"] == 400
+    assert not rows[2]["precedences"] and not output["activation_authorized"]
+    assert portfolio.read(ctx.db,key)["study"]["marginal"][0]["contribution_cents"] == -11
+    with pytest.raises(ValueError, match="orçamento"):
+        ultra_analysis.analyze(ctx.db, [], key, guard(7), print)

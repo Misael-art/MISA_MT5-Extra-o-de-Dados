@@ -26,6 +26,26 @@ function grouped(view, show) {
       }, show)));
 }
 
+function contributions(view, money) {
+  const output = h("div", {"aria-live":"polite"});
+  function report(data, start=0) {
+    const rows = data.conditions;
+    clear(output, h("p",{class:"hint"}, "Retirada de uma condição por vez, com nova disputa pela margem. " +
+      "A próxima condição só recebe prioridade se a anterior for removida antes do estudo. Valores a lotes fixos."),
+      table([{label:"Nº",value:r=>r.index+1},{label:"Estratégia",value:r=>r.strategy},
+        {label:"Origem",value:r=>r.run.slice(0,12)}, {label:"Prioridades",value:r=>r.precedences},
+        {label:"Admitidas",value:r=>r.accepted}, {label:"Substituições",value:r=>r.substitutions},
+        {label:"Sem a condição",value:r=>money(r.without.net_cents)},
+        {label:"Contribuição",value:r=>money(r.contribution_cents), cls:r=>fmt.signClass(r.contribution_cents)}
+      ],rows.slice(start,start+50)),
+      h("div",{class:"toolbar"},
+        h("button",{disabled:start===0,onclick:()=>report(data,start-50)},"Anteriores"),
+        h("span",{},(start+1)+" a "+Math.min(start+50,rows.length)+" de "+rows.length),
+        h("button",{disabled:start+50>=rows.length,onclick:()=>report(data,start+50)},"Próximas")));
+  }
+  return h("section",{},assessmentButton("Medir cada condição", {action:"ultra_analysis",plan:view.id},report),output);
+}
+
 function projection(view, show) {
   if (view.variant === "catalogue") return h("section", { class:"section" },
     h("h4", {}, "Catálogo Ultra · "+view.symbol+" "+view.timeframe+" · "+view.id.slice(0,12)),
@@ -80,6 +100,7 @@ function projection(view, show) {
       h("a", { class: "btn", href: BASE + "plans/" + view.id + "?download=true", download: "" }, "Baixar composição Ultra"),
       assessmentButton("Reproduzir composição", { action: "ultra_verify", plan: view.id }, show),
       view.verified && h("strong", {}, "Todas as origens e contribuições foram reproduzidas.")),
+    contributions(view, money),
     trialPanel(view));
 }
 

@@ -214,7 +214,7 @@ def _study(plan, trades, check):
                 projection="observed_fills_at_fixed_volume", independent_test=False, approved=False)
 
 
-def compose(db, robots, request, *, guard, progress, collected=None):
+def compose(db, robots, request, *, guard, progress, alternatives=None, collected=None):
     catalogue = request.get("action") == "ultra_catalogue"
     grouped = request.get("action") == "ultra_grouped"
     source = request
@@ -223,7 +223,7 @@ def compose(db, robots, request, *, guard, progress, collected=None):
         saved = read(db, request["catalogue"], include_catalogue=True)
         _require(saved["schema"] == CATALOGUE, "Escolha um catálogo com condições qualificadas.")
         source = saved["request"]
-        selection = Selection(saved, MAGIC_BASE)
+        selection = Selection(saved, MAGIC_BASE, alternatives)
     state, survivors = _cohort(db, source["run_id"])
     if catalogue or grouped:
         from ..robots.operational import MAX_VARIANTS
@@ -377,8 +377,8 @@ def summary(plan):
                 economic_approval=False, activation_authorized=False)
 
 
-def reproduce(db, robots, ident, *, guard, progress, collected=None, include_catalogue=False):
+def reproduce(db, robots, ident, *, guard, progress, alternatives=None, collected=None, include_catalogue=False):
     plan = read(db, ident, include_catalogue=include_catalogue)
-    rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress, collected=collected)
+    rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress, alternatives=alternatives, collected=collected)
     _require(encoded(plan) == encoded(rebuilt), "O estudo ou a carteira mudou. Preserve a revisão anterior.")
     return plan
