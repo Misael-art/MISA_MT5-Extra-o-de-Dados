@@ -255,6 +255,24 @@ double UltraSentStop(const double stop)
    return tick<=0 ? NormalizeDouble(stop,_Digits) : NormalizeDouble(MathRound(stop/tick)*tick,_Digits);
 }
 
+// O stop de uma compra é acionado pelo bid. O de uma venda é acionado pelo ask.
+// Comparar em pontos inteiros depois de arredondar ao tick, sem mover a proteção.
+bool UltraStopAllowed(const long magic,const MqlTick &tick,const bool buy,const double stop,string &reason)
+{
+   long level=0;
+   if(!SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL,level) || level<0 ||
+      _Point<=0 || stop<=0 || !MathIsValidNumber(stop))
+   {reason="ultra:calculo";return false;}
+   long close_points=(long)MathRound((buy ? tick.bid : tick.ask)/_Point);
+   long stop_points=(long)MathRound(stop/_Point);
+   long distance=buy ? close_points-stop_points : stop_points-close_points;
+   if(distance>0 && distance>=level)return true;
+   PrintFormat("%sSTOPCHECK|%I64d|%I64d|%d|%I64d|%I64d|%I64d|%I64d",UltraPrefix,magic,ultra_msc,(int)(!buy),
+               (long)MathRound(tick.bid/_Point),(long)MathRound(tick.ask/_Point),stop_points,level);
+   reason=buy ? "ultra:stop_bid" : "ultra:stop_ask";
+   return false;
+}
+
 // Folga do grupo e do participante. A reserva atômica do guardião ainda é obrigatória.
 // Somar margem bruta das posições evita antecipar desconto de hedging.
 bool UltraAmounts(const ENUM_ORDER_TYPE type,const double price,const double stop,const double qty,

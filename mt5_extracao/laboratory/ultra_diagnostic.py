@@ -166,6 +166,7 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
     report_orders=audit._report_orders(html,orders,plan["symbol"],
         Decimal(str(terms["tick_size"])),Decimal(str(terms["volume_step"])))
     verify(report["status"]==report_orders["status"]=="report_matches","tester_report")
+    verify(audit.stop_checks(rows["ENTRY"],rows["STOPCHECK"]),"stop_quote")
     refusals = {}
     for magic,msc,direction,state,attempts,retcode,order,deal,qty,reason in rows["ENTRY"]:
         if state!="4":
@@ -175,7 +176,7 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
                    "failed_entry")
     verify(len(rows["BAR"])==len(rows["RAW"])==performance["computed"]+performance["cached"],"decision_coverage")
     verify(int(final[5])>=2,"simultaneous_positions")
-    trace = {k:digest(rows[k]) for k in ("RATE","RULES","BAR","RAW","POOL","ENTRY","ORDER","DEAL","PROTECT","CLOSE","BUDGET","IGNORED","RESPONSE")}
+    trace = {k:digest(rows[k]) for k in ("RATE","RULES","BAR","RAW","POOL","ENTRY","ORDER","DEAL","PROTECT","CLOSE","BUDGET","IGNORED","RESPONSE","STOPCHECK")}
     return dict(issues=issues, costs=costs, purpose=PURPOSE, ticks=tape["observed_ticks"], tape=tape["tape_sha256"],
                 reservations=reservations, refusals=refusals, report=report, report_orders=report_orders,
                 stream=tape["status"], quotes_exact=tape["quotes_exact"],

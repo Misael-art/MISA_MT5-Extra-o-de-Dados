@@ -484,3 +484,26 @@ def test_tester_history_hypothesis_does_not_adapt_to_another_cutoff(tmp_path):
     assert read()["projection"]["from_ordinal"]==5
     data["flags"][4]=0x86
     assert "projection" not in read()
+
+
+def test_spread_guard_checks_trigger_quote_before_intent():
+    host = (generator._TEMPLATES/"UltraMarketPortfolio.mq5.tmpl").read_text(encoding="utf-8")
+    code = host[host.index("bool UltraStopAllowed"):host.index("bool UltraAmounts")]
+    assert "buy ? tick.bid : tick.ask" in code
+    assert "buy ? close_points-stop_points : stop_points-close_points" in code
+    assert "distance>0 && distance>=level" in code
+    assert "SYMBOL_TRADE_STOPS_LEVEL" in code
+
+
+@pytest.mark.parametrize("side,stop,minimum,valid", [
+    ("0",109013,0,False), ("0",108995,0,False), ("0",108994,0,True),
+    ("0",108993,2,True), ("0",108994,2,False),
+    ("1",109013,0,False), ("1",109055,0,False), ("1",109056,1,True), ("1",109056,2,False)])
+def test_spread_guard_rejects_unjustified_refusal(side,stop,minimum,valid):
+    entry=["7","1000",side,"1","0","0","0","0","0","ultra:stop_"+("bid" if side=="0" else "ask")]
+    trace=["7","1000",side,"108995","109055",str(stop),str(minimum)]
+    assert audit.stop_checks([entry],[trace]) is (not valid)
+    assert not audit.stop_checks([entry],[])
+    assert not audit.stop_checks([entry],[trace,trace])
+    entry[4]="1"
+    assert not audit.stop_checks([entry],[trace])

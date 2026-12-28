@@ -11,11 +11,34 @@ from . import ultra_market, ultra_reservations
 from .portfolio_journal import _atoms, _deals, MARKER
 from .ultra_platform import compare_report
 
-_WIDTHS = {"JOURNAL":5,"ARCHIVE":6,"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK": 3,
+_WIDTHS = {"STOPCHECK":7,"JOURNAL":5,"ARCHIVE":6,"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK": 3,
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
            "PRESET":5,"INPUTS":3,"RAW":14,"RATE":8,"PACKAGE":3,"PERFORMANCE":11,"BUDGET":12,
            "MARGIN":5,"LATENCY":3,"EQUITY":6,"POLICY":6,"IGNORED":5,"POOL":7}
+
+
+def stop_checks(entries, records):
+    """Cada recusa por spread deve justificar o gatilho e provar zero envios."""
+    expected = set()
+    for magic,msc,side,state,tries,retcode,order,deal,qty,reason in entries:
+        if reason not in ("ultra:stop_bid","ultra:stop_ask"):
+            continue
+        key = (magic,msc,side)
+        if (key in expected or state not in ("1","2") or (tries,retcode,order,deal)!=("0",)*4 or
+                (side,reason) not in (("0","ultra:stop_bid"),("1","ultra:stop_ask"))):
+            return False
+        expected.add(key)
+    for magic,msc,side,*fields in records:
+        key = (magic,msc,side)
+        if key not in expected:
+            return False
+        expected.remove(key)
+        bid,ask,stop,minimum = map(int,fields)
+        distance = bid-stop if side=="0" else stop-ask
+        if min(bid,stop)<=0 or ask<bid or minimum<0 or (distance>0 and distance>=minimum):
+            return False
+    return not expected
 
 
 def _records(journal, decisions, management_order, poll):
@@ -208,6 +231,7 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, referen
             issues.append(code)
 
     performance,margin = _envelope(bundle, rows, check)
+    check(stop_checks(rows["ENTRY"],rows["STOPCHECK"]),"stop_quote")
     check(tape["status"]=="tick_stream_matches" and tape["binding"]==bundle["binding"]
           and tape["manifest_hash"]==bundle["manifest_hash"] and tape["observed_ticks"]==bundle["window"]["ticks"],
           "complete_tape")

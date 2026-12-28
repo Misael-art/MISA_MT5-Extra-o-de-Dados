@@ -100,7 +100,9 @@ def _engine(source, index, timeframe, group):
          "         g_risk.CheckEntry(_Symbol, type, risk_money, reason);",
          "      // O risco do lote usa o stop arredondado ao tick, o mesmo que o executor envia e o guarda mede.\n"
          "      double sent_stop = UltraSentStop(stop);\n"
-         "      if(g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))\n      {\n"
+         "      reason=UltraAdmission(tick);\n"
+         '      if(reason=="" && UltraStopAllowed(InpMagicNumber,tick,buy,sent_stop,reason) &&\n'
+         "         g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))\n      {\n"
          f"         if(UltraFitLot(owner_{index}, InpMagicNumber, type, price, sent_stop, lot, risk_money,reason))\n"
          "            g_risk.CheckEntry(_Symbol, type, risk_money, reason);\n"
          '         else if(reason=="") reason="ultra:calculo";\n      }'),
