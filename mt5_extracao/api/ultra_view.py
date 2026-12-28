@@ -24,9 +24,11 @@ def parse(body, *, native=False):
     if body.get("action") == "ultra_reserve":
         from ..laboratory import ultra_forward
         try:
-            if set(body) != {"action","plan","start","end"} or not _token(body["plan"]):
+            if set(body)-{"next_end"} != {"action","plan","start","end"} or not _token(body["plan"]):
                 raise ValueError
             ultra_forward.window(body["start"],body["end"])
+            if "next_end" in body:
+                ultra_forward.window(body["end"],body["next_end"])
         except (TypeError,ValueError):
             raise StudyError("parametro_invalido","Informe uma janela futura de 30 a 730 dias com fim exclusivo.") from None
         return dict(body)
@@ -103,7 +105,7 @@ def execute(ctx, request, *, guard, progress):
         if request["action"] == "ultra_assess":
             return ultra_forward.assess(ctx.db, ctx.config, request["attempt"], guard.check)
         plan = portfolio.reproduce(ctx.db, robots, request["plan"], guard=guard, progress=progress)
-        return ultra_forward.register(ctx.db, plan, request["start"], request["end"])
+        return ultra_forward.register(ctx.db, plan, request["start"], request["end"], next_end=request.get("next_end"))
     if request["action"] == "ultra_optimize":
         from ..laboratory import ultra_analysis
         return ultra_analysis.optimize(ctx.db, robots, request["plan"], guard, progress)

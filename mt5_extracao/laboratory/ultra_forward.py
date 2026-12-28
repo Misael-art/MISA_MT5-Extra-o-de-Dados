@@ -52,25 +52,37 @@ def _events(conn, kind, scope):
         yield value
 
 
-def register(db, plan, start, end):
-    a,b = window(start,end)
+def register(db, plan, start, end, *, next_end=None):
+    """As duas reservas são atômicas inclusive quando a segunda data já foi exposta."""
+    if plan.get("purpose")=="diagnostic_only":
+        raise ValueError("Um diagnóstico não pode abrir reserva de validação econômica.")
     scope = digest([plan["symbol"],plan["timeframe"]])
     with store.transaction(db) as conn:
-        if a < plan["end_msc"] or a < (datetime.now(timezone.utc).date()+timedelta(days=2)-date(1970,1,1)).days*DAY:
-            raise ValueError("Registre uma janela futura, a partir de depois de amanhã, após o estudo.")
-        previous = list(_events(conn,"ultra_reserve",scope))
-        for item in previous:
-            if item["plan"] == plan["plan_sha256"] and (a,b)==(item["start"],item["end"]):
-                return item
-            if a < item["end"] and item["start"] < b:
-                raise ValueError("Janela já reservada para este ativo e tempo.")
-        exposure.ensure_unseen(conn, plan["symbol"], {"holdout":dict(
-            first=start, last=(date.fromisoformat(end)-timedelta(days=1)).isoformat())})
-        family = len(previous)+1
-        policy = session_statistics.Protocol(family=family, draws=min(100000,max(2000,40*family)))
-        record = dict(plan=plan["plan_sha256"], design=design(plan), scope=scope, start=a, end=b,
-                      policy=asdict(policy), economic_approval=False, activation_authorized=False)
-        store.event(conn,"ultra_reserve:"+digest(record),plan["basis"]["protocol"],scope,"ultra_reserve",record)
+        first = _reserve(conn,plan,scope,start,end)
+        if next_end is None:
+            return first
+        second = _reserve(conn,plan,scope,end,next_end)
+        return dict(design=first["design"],reservations=[first,second],
+                    economic_approval=False,activation_authorized=False)
+
+
+def _reserve(conn,plan,scope,start,end):
+    a,b = window(start,end)
+    if a < plan["end_msc"] or a < (datetime.now(timezone.utc).date()+timedelta(days=2)-date(1970,1,1)).days*DAY:
+        raise ValueError("Registre uma janela futura, a partir de depois de amanhã, após o estudo.")
+    previous = list(_events(conn,"ultra_reserve",scope))
+    for item in previous:
+        if item["plan"] == plan["plan_sha256"] and (a,b)==(item["start"],item["end"]):
+            return item
+        if a < item["end"] and item["start"] < b:
+            raise ValueError("Janela já reservada para este ativo e tempo.")
+    exposure.ensure_unseen(conn, plan["symbol"], {"holdout":dict(
+        first=start, last=(date.fromisoformat(end)-timedelta(days=1)).isoformat())})
+    family = len(previous)+1
+    policy = session_statistics.Protocol(family=family, draws=min(100000,max(2000,40*family)))
+    record = dict(plan=plan["plan_sha256"], design=design(plan), scope=scope, start=a, end=b,
+                  policy=asdict(policy), economic_approval=False, activation_authorized=False)
+    store.event(conn,"ultra_reserve:"+digest(record),plan["basis"]["protocol"],scope,"ultra_reserve",record)
     return record
 
 
@@ -242,7 +254,8 @@ def trajectory(windows, identifiers):
 def monitor(db, plan, attempts):
     scope, version = digest([plan["symbol"],plan["timeframe"]]), design(plan)
     with db.engine.connect() as conn:
-        reservations = sorted((r for r in _events(conn,"ultra_reserve",scope) if r["design"]==version),
+        all_windows = list(_events(conn,"ultra_reserve",scope))
+        reservations = sorted((r for r in all_windows if r["design"]==version),
                               key=lambda r:r["start"])
         reports = {r["reservation"]:r for r in _events(conn,"ultra_assessed",scope) if r["design"]==version}
     now = datetime.now(timezone.utc).timestamp()*1000
@@ -252,6 +265,18 @@ def monitor(db, plan, attempts):
     if last and last["state"] != "verified":
         result["state"] = "suspensa"
         result["technical"] = last["state"]
-    result["reservations"] = [dict(start=r["start"],end=r["end"],evaluated=digest(r) in reports)
+    result["suggested"] = calendar(plan["end_msc"],all_windows,now)
+    result["reservations"] = [dict(start=r["start"],end=r["end"],evaluated=digest(r) in reports,
+                                   review_after=r["end"]+DAY,
+                                   phase="avaliada" if digest(r) in reports else
+                                   "agendada" if now<r["start"] else "em curso" if now<r["end"] else
+                                   "aguardando fechamento" if now<r["end"]+DAY else "aguardando avaliação")
                               for r in reservations]
     return result
+
+
+def calendar(end_msc, reservations, now):
+    """Sugestão editável. A transação ainda verifica qualquer exposição antes de gravar."""
+    start = max([int(now//DAY)+2, (end_msc+DAY-1)//DAY] + [item["end"]//DAY for item in reservations])
+    return {key:(date(1970,1,1)+timedelta(days=start+offset)).isoformat()
+            for key,offset in (("start",0),("end",90),("next_end",180))}

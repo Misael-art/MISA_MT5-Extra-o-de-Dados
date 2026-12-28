@@ -75,17 +75,26 @@ function monitoring(data, day) {
   return h("details",{},h("summary",{},"Monitoramento de pesquisa · "+data.state+" · "+data.windows+" janelas encerradas"),
     data.technical && h("p",{class:"warn"},"Última tentativa · "+(names[data.technical]||data.technical)),
     h("p",{},"Requalificação exige duas janelas favoráveis consecutivas. Suspensão se aplica à pesquisa. Nenhuma ordem é alterada."),
-    ...data.reservations.map(r=>h("p",{},day(r.start)+" até "+day(r.end)+" (exclusivo) · "+(r.evaluated?"avaliada":"pendente"))),
+    ...data.reservations.map(r=>h("p",{},day(r.start)+" até "+day(r.end)+" (exclusivo) · "+(r.phase || (r.evaluated?"avaliada":"pendente"))+
+      (r.review_after && !r.evaluated?" · avaliar a partir de "+day(r.review_after):""))),
     body);
 }
 
-function reserve(view) {
-  const start = h("input",{type:"date"}), end = h("input",{type:"date"}), message = h("p");
+function reserve(view, suggestion = {}) {
+  const start = h("input",{type:"date",value:suggestion.start||""});
+  const end = h("input",{type:"date",value:suggestion.end||""});
+  const next = h("input",{type:"date",value:suggestion.next_end||""});
+  const message = h("p");
+  const request = () => ({action:"ultra_reserve",plan:view.id,start:start.value,end:end.value});
   return h("details",{},h("summary",{},"Registrar validação futura"),
     h("p",{},"Reserve antes da coleta. Uma única carteira por ativo, tempo e janela na base. Use 30 a 730 dias no relógio da série. A reserva fica registrada."),
     h("label",{},"Início ",start),h("label",{},"Fim exclusivo ",end),
-    assessmentButton("Reservar janela futura",()=>({action:"ultra_reserve",plan:view.id,start:start.value,end:end.value}),
-      r=>clear(message,"Reserva registrada · "+r.design.slice(0,12))),message);
+    assessmentButton("Reservar janela futura",request,r=>clear(message,"Reserva registrada · "+r.design.slice(0,12))),
+    h("details",{},h("summary",{},"Reservar duas janelas consecutivas"),
+      h("p",{},"A segunda janela começa no fim exclusivo da primeira. O sistema só grava o par se ambas forem válidas."),
+      h("label",{},"Fim exclusivo da segunda ",next),
+      assessmentButton("Confirmar as duas janelas",()=>({...request(),next_end:next.value}),
+        r=>clear(message,"Duas reservas registradas · "+r.design.slice(0,12)))),message);
 }
 
 function assessment(row) {
@@ -142,7 +151,7 @@ export function trialPanel(view) {
         h("p", { class: "hint" }, "A preparação congela os ticks locais e o código. Cada confirmação abre uma sessão única. " +
           "O passe volta à janela de procura para conferir a execução conjunta. Sem aprovação econômica ou negociação."),
         h("button", { onclick: () => refresh() }, "Atualizar tentativas"),
-        ticksLink, reserve(view), status.monitoring && monitoring(status.monitoring,day),
+        ticksLink, reserve(view,status.monitoring?.suggested), status.monitoring && monitoring(status.monitoring,day),
         status.warning ? h("p", { class: "warn" }, status.warning) : null,
         estimate && h("div", {},
           h("p", {}, estimate.rows + " ticks · aproximadamente " + fmt.num(estimate.per_tape * 2 / 1048576) +

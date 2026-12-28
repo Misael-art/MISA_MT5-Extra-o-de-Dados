@@ -343,3 +343,33 @@ def test_adverse_fills_and_floating_drawdown_can_veto_positive_balance():
     assert not weak["passed"] and weak["net_cents"] == 240 and weak["adverse"]["net_cents"] == -120
     exposed = run(8,.21)
     assert not exposed["passed"] and not exposed["checks"]["floating"] and exposed["adverse"]["passed"]
+
+
+def test_pair_reservations_are_atomic_future_only_and_idempotent(env):
+    from mt5_extracao.laboratory import ultra_forward as f
+    from tests.test_plus_portfolio import _policy,_trade
+    _,ctx = env()
+    plan = _policy([_trade(0)])
+    request = dict(action="ultra_reserve",plan=plan["plan_sha256"],start="2090-01-01",
+                   end="2090-04-01",next_end="2090-07-01")
+    assert run_assessments.parse(request)==request
+    for bad in ("2090-04-21",None,"2090-03-31"):
+        with pytest.raises(StudyError):
+            run_assessments.parse(dict(request,next_end=bad))
+    args = request["start"],request["end"]
+    with pytest.raises(ValueError,match="diagnóstico"):
+        f.register(ctx.db,dict(plan,purpose="diagnostic_only"),*args)
+    f.register(ctx.db,plan,"2090-05-01","2090-08-01")
+    with pytest.raises(ValueError,match="reservada"):
+        f.register(ctx.db,plan,*args,next_end=request["next_end"])
+    monitor = f.monitor(ctx.db,plan,[])
+    assert len(monitor["reservations"])==1 and monitor["windows"]==0
+    assert monitor["reservations"][0]["phase"]=="agendada"
+    assert monitor["suggested"]["start"]=="2090-08-01"
+    def reserve():
+        return f.register(ctx.db,plan,**monitor["suggested"])
+    saved = reserve()
+    assert saved == reserve() and not saved["economic_approval"]
+    a,b = saved["reservations"]
+    assert a["end"]==b["start"] and a["design"]==b["design"] and a["policy"]["family"]+1==b["policy"]["family"]
+    assert len(f.monitor(ctx.db,plan,[])["reservations"])==3

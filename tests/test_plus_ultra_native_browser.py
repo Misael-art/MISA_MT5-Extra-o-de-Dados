@@ -62,6 +62,9 @@ def test_portfolio_monitor_and_pre_registration_preserve_consent(chrome_plus, mo
     page.click("Teste conjunto do Ultra")
     page.text("Monitoramento de pesquisa")
     page.click("Registrar validação futura")
+    assert page.js("""[...document.querySelectorAll('.run-book details')].find(e=>
+      e.querySelector(':scope > summary')?.innerText.includes('Registrar validação futura'))
+      .querySelectorAll('input[type=date]')[0].value.length""")==10
     page.js("""[...document.querySelectorAll('.run-book details')].find(e=>
       e.querySelector(':scope > summary')?.innerText.includes('Registrar validação futura'))
       .querySelectorAll('input[type=date]').forEach((e,i)=>e.value=['2091-01-01','2091-04-01'][i])""")
