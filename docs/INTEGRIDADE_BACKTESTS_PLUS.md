@@ -447,6 +447,20 @@ Dos seis cenários iniciais, três reproduziram o problema antes da mudança. Ap
 4. Compare a ordem e os identificadores no monitor, no histórico paginado e na matriz. Na mesma base, uma nova consulta deve abrir o mesmo livro. Para testar o recálculo, prepare outra base só com as mesmas entradas. Confira sinais, vetos, operações, custos e curvas por barra. Nessa segunda base, espere identificadores próprios.
 5. Registre o tempo do executor e o p95 das consultas de progresso por tentativa. A coincidência entre recálculos no mesmo motor não comprova a execução no Tester nem a generalização do preset.
 
+## Resultado por posição após custos
+
+A variação do preço e os custos de uma mesma posição podiam se anular em unidades decimais e deixar um valor residual no cálculo binário. O sinal desse resíduo mudava as contagens de ganhos e perdas e podia afetar o fator de lucro. A soma de resultados também podia reduzir o próximo lote em um passo no limite do orçamento.
+
+O backtest e a reavaliação do Laboratório usam o mesmo cálculo para a variação por lote, a comissão de cada lado e o swap por noite no modo em pontos. O cálculo acumula os valores na escala do tick e só faz a divisão ao consultar o resultado. As marcações incluem apenas custos incorridos. As parciais usam passos inteiros de volume. Na simulação por risco, o orçamento da próxima ordem parte do saldo decimal, com os fluxos externos separados do desempenho.
+
+Refaça a revisão e o cálculo dos testes anteriores antes de comparar resultados, promover um preset ou escolher entre condições. A identidade do cálculo inclui a implementação da apuração. A consulta aos livros históricos preserva os valores originais. Um resultado pequeno com sinal legítimo continua valendo, sem arredondamento prévio a centavos. Um empate entra no total de operações e fica fora dos dois grupos de ganho e perda.
+
+Execute `python -m pytest -q tests/test_backtest_money.py tests/test_backtest_quote_grid.py tests/test_trade_resim.py tests/test_floating_equity.py`. Confira o resultado do livro e o da reavaliação, as marcações, os dois sentidos, as parciais e os custos. Repita com uma retirada antes do próximo sinal e com a comissão um pouco acima e abaixo do ponto de empate.
+
+Os 19 casos novos falharam no código anterior e passaram com a correção. Em Linux, passaram 313 testes de regressão, incluindo esses 19, mais 5 de navegador e 6 de PostgreSQL isolado. O diagnóstico offline teve 16 itens em ordem, dois avisos e nenhuma falha.
+
+Para conferir o limite, use saldo inicial de 100.000, risco de 1%, passo de 0,01 e valor do tick de 1 por lote. Três alvos rendem 769,20, 774,90 e 780,90. O saldo de 102.325 admite 40,93 lotes com stop de 25 ticks sem outros custos. Com uma retirada de 0,000000000001, a ordem seguinte admite 40,92. A retirada infinitesimal é um controle do limite matemático. A moeda e a precisão da corretora exigem confronto separado com o terminal.
+
 ## P3 · Catálogo de condições por ativo e tempo
 
 As revisões de um grupo têm dois usos no livro, em **Compor Ultra**.

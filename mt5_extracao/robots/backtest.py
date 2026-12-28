@@ -73,6 +73,7 @@ def _execution_code_digest():
     modules = {cls.__module__ for cls in BACKTEST_REGISTRY.values()} | {
         __name__, "mt5_extracao.strategies.base", "mt5_extracao.strategies.backtester",
         "mt5_extracao.strategies.indicators", "mt5_extracao.strategies.equity",
+        "mt5_extracao.strategies.settlement",
         "mt5_extracao.composition.adapter",
         "mt5_extracao.analytics.instruments", "mt5_extracao.analytics.data_eligibility"}
     for name in sorted(modules):

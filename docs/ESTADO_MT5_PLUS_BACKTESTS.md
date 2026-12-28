@@ -2,7 +2,7 @@
 
 **Situação para uso** · A prévia permite investigar dados, reproduzir simulações locais e revisar regras. Nenhum resultado desta entrega habilita negociação. O caminho completo até uma carteira operando no terminal ainda exige homologação.
 
-Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a [revisão #641](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/641). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
+Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a correção da apuração após a [revisão #641](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/641). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
 
 [Roteiro de reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · [Plano e aceite por etapa](PLANO_DE_TRABALHO.md#plus-integridade) · [Validação de instalação e Windows](validacao_instaladores.md)
 
@@ -71,6 +71,7 @@ A revisão de um item dessa matriz precisa identificar o serviço, a rota, o cam
 | Registro | [#636](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/636) | Situação, critérios de confiança e limites da integração. |
 | P0 | [#639](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/639) | Tratar a igualdade de preços no tick de liquidação e no reprocessamento. |
 | P0 | [#640](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/640) e [#641](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/641) | Exigir o ambiente numérico no plano e manter a escolha de reuso ao retomar. |
+| P0 | Revisão seguinte à #641 | Apurar resultados por posição, conferir empates e dimensionar o próximo lote sobre o saldo decimal. |
 
 **Linha operacional separada** · O registro [#637](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/637) preserva 51 arquivos. A revisão [#638](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/638) trata a leitura de booleanos do NumPy na admissão por família. As duas derivam de [#435](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/435) e não fazem parte da sequência acima. Os critérios de migração continuam valendo para a incorporação de cada ação.
 
@@ -83,6 +84,8 @@ Antes de integrar a linha operacional, reproduza as [cinco falhas em Windows](ht
 **[Ambiente numérico de uma revisão](INTEGRIDADE_BACKTESTS_PLUS.md#ambiente-numérico-de-uma-revisão)** · O ambiente do Python e das bibliotecas numéricas passou a integrar a revisão e a retomada. O aplicativo bloqueia a continuação de uma fila com versões diferentes ou sem registro de ambiente. Refaça a revisão com as versões em uso. Na verificação local, passaram 297 testes de regressão, 7 de navegador e 5 de PostgreSQL isolado. O diagnóstico offline teve 16 itens em ordem, dois avisos e nenhuma falha.
 
 **Preços de execução** · [O ensaio de fronteiras](INTEGRIDADE_BACKTESTS_PLUS.md#igualdade-de-preços-e-níveis-em-contratos-observados) demonstrou que um resíduo decimal podia permitir um stop a distância nula ou adiar uma saída em ambas as direções. Os dois motores usam o mesmo tratamento na grade declarada. Recalcule qualquer simulação anterior que possa ter sido afetada. A verificação em Linux cobriu 387 testes de regressão, 7 no navegador e 7 no PostgreSQL isolado, todos aprovados. O diagnóstico de desenvolvimento teve 16 itens em ordem, dois avisos e nenhuma falha. O confronto com o terminal continua pendente.
+
+**[Apuração e risco composto](INTEGRIDADE_BACKTESTS_PLUS.md#resultado-por-posição-após-custos)** · A apuração por posição conserva os empates e os custos. O próximo lote em risco composto usa o saldo decimal. Recalcule os livros usados em comparações e em seleção de presets. Os 19 casos novos falharam no código anterior e passaram com a correção. Em Linux, passaram 313 testes de regressão, incluindo esses 19, mais 5 de navegador e 6 de PostgreSQL isolado. O diagnóstico offline teve 16 itens em ordem, dois avisos e nenhuma falha.
 
 **Leitura da qualidade (#633)** · A compatibilidade entre versões foi examinada em Linux com 250 testes de regressão, 2 em PostgreSQL isolado e 11 no navegador. As referências históricas puderam ser conferidas em leitura. O diagnóstico em modo de desenvolvimento registrou 16 verificações positivas, dois avisos e nenhuma falha. Os avisos dizem respeito ao módulo opcional pandas-ta e à integração nativa fora do diagnóstico offline.
 

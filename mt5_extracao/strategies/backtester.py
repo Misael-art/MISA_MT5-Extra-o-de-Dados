@@ -28,6 +28,7 @@ import numpy as np
 import pandas as pd
 
 from .base import ExitRules, Strategy
+from .settlement import PositionPnl, partial_volume
 from .equity import cashflow_values, floating_metrics, unitized_equity, valuation_metadata
 
 EXIT_REASONS = {
@@ -169,12 +170,17 @@ def compute_metrics(trades: List[Trade], initial_equity: float) -> Dict[str, flo
     pnl = np.array([t.pnl for t in trades], dtype=float)
     r = np.array([t.r_multiple for t in trades if t.r_multiple is not None], dtype=float)
     wins, losses = pnl[pnl > 0], pnl[pnl < 0]
-    equity = initial_equity + np.concatenate([[0.0], np.cumsum(pnl)])
+    initial = Decimal(str(initial_equity))
+    net = Decimal(0)
+    equity = np.empty(len(trades) + 1, dtype=float)
+    equity[0] = initial_equity
+    reasons: Dict[str, int] = {}
+    for i, t in enumerate(trades, 1):
+        net += Decimal(str(t.pnl))
+        equity[i] = float(initial + net)
+        reasons[t.exit_reason] = reasons.get(t.exit_reason, 0) + 1
     peak = np.maximum.accumulate(equity)
     dd = np.divide(peak - equity, peak, out=np.zeros_like(peak), where=peak > 0)
-    reasons: Dict[str, int] = {}
-    for t in trades:
-        reasons[t.exit_reason] = reasons.get(t.exit_reason, 0) + 1
     return {
         "trades": int(len(trades)),
         "win_rate": float(len(wins) / len(trades)) if trades else 0.0,
@@ -182,8 +188,8 @@ def compute_metrics(trades: List[Trade], initial_equity: float) -> Dict[str, flo
         "payoff": float(wins.mean() / -losses.mean()) if len(wins) and len(losses) else 0.0,
         "expectancy_r": float(r.mean()) if len(r) else (None if trades else 0.0),
         "total_r": float(r.sum()) if len(r) or not trades else None,
-        "net_profit": float(pnl.sum()),
-        "return_pct": float(pnl.sum() / initial_equity) if initial_equity else 0.0,
+        "net_profit": float(net),
+        "return_pct": float(net / initial) if initial_equity else 0.0,
         "max_drawdown_pct": float(dd.max()),
         "avg_bars": float(np.mean([t.bars for t in trades])) if trades else 0.0,
         "exit_reasons": reasons,
@@ -416,7 +422,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         from .temporal import source_age_ms
         from mt5_extracao.trade_analytics.trajectories.clocks import bar_end_in_source
     flows = cashflow_values(cashflows, times)
-    cash_total = 0.0
+    capital_flows = Decimal(0)
     spr, spr_open, spr_close = execution_spreads(data, spec, cfg, bar_minutes=bar_minutes)
     if any(not np.isfinite(x).all() or (x < 0).any() for x in (spr, spr_open, spr_close)):
         raise ValueError("Spread inválido. Revise pontos, barras e calibração antes de testar.")
@@ -449,6 +455,10 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     stride = max(1, n // 200)
     if observer is not None:
         observer.begin(cfg.initial_equity, n)
+    # Não reconstrua o próximo orçamento a partir dos pontos em float da curva.
+    initial = settled = Decimal(str(cfg.initial_equity))
+    risk_rate = Decimal(str(cfg.risk_per_trade))
+    eq_vals = [cfg.initial_equity] if n else []
     equity = cfg.initial_equity
     trades: List[Trade] = []
     skipped_min_lot = skipped_gap = 0
@@ -479,28 +489,29 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
             price = _signal_price(price, spec.tick)
             if not np.isfinite(price):
                 raise ValueError("Preço de saída fora da grade do contrato.")
-        if cfg.swap:
-            pos["pnl"] += spec.swap_money(pos["dir"], volume, times.iloc[pos["i"]], times.iloc[i])
-        pos["pnl"] += (price - pos["entry"]) * pos["dir"] * ppu * volume - cfg.commission_per_lot * volume
+        pos["result"].close(pos["entry"], price, volume, pos["i"], i)
         pos["remaining"] = round(pos["remaining"] - volume, 8)
         if journal is not None:
-            journal.record(len(trades), i, kind, phase, pos["remaining"], pos["pnl"],
+            journal.record(len(trades), i, kind, phase, pos["remaining"], pos["result"].realized,
                            direction=pos["dir"],
-                           net_pnl=pos["pnl"] if kind == "exit" else None,
+                           net_pnl=pos["result"].realized if kind == "exit" else None,
                            fill_price=price, fill_volume=volume)
         return price
 
     def close_all(i, price, reason, phase=None):
-        nonlocal equity, pos, last_close_msc
+        nonlocal equity, settled, pos, last_close_msc
         phase = phase or ("open" if reason == "signal" else "close" if reason in ("time", "eod", "end") else "intrabar")
         price = close_part(pos["remaining"], price, i, "exit", phase)
         if cooldown is not None:
             known = times.iloc[i] if phase == "open" else bar_end_in_source(times.iloc[i],observation_timeframe)
             last_close_msc = source_seconds(known)*1000
-        equity += pos["pnl"]
+        settled += pos["result"].net_decimal
+        eq_vals.append(float(settled))
+        equity = float(settled + capital_flows)
         trades.append(Trade(direction=pos["dir"], entry_time=times.iloc[pos["i"]], exit_time=times.iloc[i],
                             entry_price=pos["entry"], exit_price=float(price), volume=pos["volume"],
-                            pnl=float(pos["pnl"]), r_multiple=None if signal_only else float(pos["pnl"] / pos["risk_money"]),
+                            pnl=pos["result"].realized,
+                            r_multiple=None if signal_only else float(pos["result"].realized / pos["risk_money"]),
                             bars=i - pos["i"] + 1, exit_reason=EXIT_REASONS[reason],
                             equity_before=pos["equity_before"], stop_price=None if signal_only else float(pos["initial_stop"]),
                             target_price=None if pos["target"] is None else float(pos["target"])))
@@ -545,8 +556,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         session_decision = None
         if pos is None and pending_entry:
             signals_seen += 1
-            if equity + cash_total <= 0:
-                veto("capital_exhausted", i, pending_entry, available=equity + cash_total)
+            if equity <= 0:
+                veto("capital_exhausted", i, pending_entry, available=equity)
                 pending_entry = 0
         if pos is None and pending_entry and entry_policy is not None:
             at = source_times[i]
@@ -616,8 +627,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                      "invalid_stop" if invalid_signal_stop or risk_px <= 0 else "invalid_target",
                      i, d, entry=entry, close_side=stop_side, stop=stop, target=target)
             else:
-                available = equity + cash_total
-                base = available if cfg.compound else cfg.initial_equity
+                available = equity
+                budget = (settled + capital_flows if cfg.compound else initial) * risk_rate
                 # O perfil novo inclui o custo planejado de fechar no SL no orçamento do lote.
                 sizing_distance = risk_px
                 if not signal_only and spec.execution_profile:
@@ -626,12 +637,12 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                                        Decimal(str(cfg.slippage_points)) * Decimal(str(spec.point)) +
                                        2 * Decimal(str(cfg.commission_per_lot)) * Decimal(str(spec.tick)) /
                                        Decimal(str(spec.tick_value)))
-                volume = fixed_volume if signal_only else spec.lots_for_risk(base * cfg.risk_per_trade, sizing_distance)
+                volume = fixed_volume if signal_only else spec.lots_for_risk(budget, sizing_distance)
                 margin = margin_required(spec, d, entry, volume) if volume > 0 else None
                 opening_cost = ((spr_open[i] + slip) * ppu + cfg.commission_per_lot) * volume
                 if volume <= 0:
                     skipped_min_lot += 1
-                    veto("minimum_volume", i, d, budget=base * cfg.risk_per_trade)
+                    veto("minimum_volume", i, d, budget=budget)
                 elif opening_cost >= available or (margin is not None and margin + opening_cost > available):
                     veto("insufficient_margin", i, d, margin=margin, cost=opening_cost, available=available, volume=volume)
                 else:
@@ -639,8 +650,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                     pos = {"dir": d, "entry": entry, "stop": None if signal_only else stop, "stop_kind": "stop", "initial_stop": stop,
                            "target": target if np.isfinite(target) else None, "volume": volume,
                            "remaining": volume, "risk_px": risk_px, "risk_money": None if signal_only else risk_px * ppu * volume,
-                           "pnl": -cfg.commission_per_lot * volume, "i": i, "partial_done": False,
-                           "equity_before": equity + cash_total}
+                           "result": PositionPnl(spec, cfg, d, volume, times), "i": i, "partial_done": False,
+                           "equity_before": available}
                     if observer is not None:
                         observer.opened(volume)
                     if entry_policy is not None:
@@ -649,7 +660,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                         session_trace.append(dict(event="fill", at=source_times[i], direction=d,
                                                   session_start=session, cycles=session_counts[session]))
                     if journal is not None:
-                        journal.record(len(trades), i, "entry", "open", volume, pos["pnl"],
+                        journal.record(len(trades), i, "entry", "open", volume, pos["result"].realized,
                                        direction=d,
                                        fill_price=entry, fill_volume=volume)
         pending_entry = 0
@@ -676,7 +687,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                     before_target = pos["target"] is None or (pos["target"] - level) * d > 0
                     if before_target and (level - pos["entry"]) * d > 0 and (hi >= level if d > 0 else lo <= level):
                         step = spec.volume_step or spec.volume_min
-                        part = math.floor(pos["volume"] * rules.partial_fraction / step + 1e-9) * step
+                        part = partial_volume(pos["volume"], rules.partial_fraction, step)
                         if part >= spec.volume_min and pos["remaining"] - part >= spec.volume_min - 1e-12:
                             close_part(part, max(op, level) if d > 0 else min(op, level), i,
                                        phase="open" if (op >= level if d > 0 else op <= level) else "intrabar")
@@ -729,12 +740,12 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                 close_all(i, fill_exit(d, c[i], ask_close[i]), "eod")
             elif (exit_long[i] if d > 0 else exit_short[i]):
                 pending_exit = True
+            if pos is not None:
+                mark = ask_close[i] if d < 0 else c[i]
+                net = pos["result"].mark(mark, [(pos["entry"], pos["remaining"], pos["i"])], i)
             if pos is not None and not pending_exit and temporal is not None and temporal.enabled:
                 available=bar_end_in_source(times.iloc[i],observation_timeframe)
                 age=source_age_ms(times.iloc[pos["i"]],available)
-                mark = ask_close[i] if d < 0 else c[i]
-                net=pos["pnl"]+(mark-pos["entry"])*d*ppu*pos["remaining"]
-                if cfg.swap:net+=spec.swap_money(d,pos["remaining"],times.iloc[pos["i"]],times.iloc[i])
                 decision,er_context=decide(temporal,age,float(net),er_values,i,direction=d,opened_index=pos["i"])
                 if decision not in ("hold","unavailable"):
                     pos["pending_temporal"]=decision
@@ -748,33 +759,25 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                     pending_entry = want
 
         # Marcação no fechamento: saldo inclui parciais/custos realizados; patrimônio inclui a posição aberta.
+        if flows[i]:
+            capital_flows += Decimal(str(flows[i]))
+            equity = float(settled + capital_flows)
         balances[i] = equity
         floating[i] = equity
         if pos is not None:
-            balances[i] += pos["pnl"]
-            mark = ask_close[i] if pos["dir"] < 0 else c[i]
-            marked = (mark - pos["entry"]) * pos["dir"] * ppu * pos["remaining"]
-            floating[i] = balances[i] + marked
-            marked_pnl = pos["pnl"] + marked
-            if cfg.swap:
-                accrued_swap = spec.swap_money(pos["dir"], pos["remaining"], times.iloc[pos["i"]], times.iloc[i])
-                floating[i] += accrued_swap
-                marked_pnl += accrued_swap
+            balances[i] += pos["result"].realized
+            floating[i] = equity + net
             if journal is not None:
-                journal.record(len(trades), i, "mark", "close", pos["remaining"], pos["pnl"],
-                               net_pnl=marked_pnl, direction=pos["dir"])
-        cash_total += flows[i]
-        balances[i] += cash_total
-        floating[i] += cash_total
+                journal.record(len(trades), i, "mark", "close", pos["remaining"], pos["result"].realized,
+                               net_pnl=net, direction=pos["dir"])
 
     if pos is not None:
         close_all(n - 1, fill_exit(pos["dir"], c[n - 1], ask_close[n - 1]), "end")
-        balances[-1] = floating[-1] = equity + cash_total
+        balances[-1] = floating[-1] = equity
 
     eq_times = [times.iloc[0]] + [t.exit_time for t in trades] if n else []
     if observer is not None:
         observer.advance(n)
-    eq_vals = [cfg.initial_equity] + list(cfg.initial_equity + np.cumsum([t.pnl for t in trades])) if n else []
     performance = unitized_equity(floating, flows, cfg.initial_equity)
     trajectory=journal.payload(valuation_metadata(spec,cfg)) if journal is not None else {}
     if journal is not None:
