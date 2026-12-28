@@ -231,6 +231,10 @@ def compose(db, robots, request, *, guard, progress, alternatives=None, collecte
         choices = options(db, source["run_id"])
         picks = _roster(choices["items"])
         _require(digest(picks) == source["roster"], "As revisões disponíveis mudaram. Atualize a seleção.")
+        if "subset" in source:
+            keep = set(source["subset"])
+            picks = [row for row in picks if row["run"] in keep]
+            _require([row["run"] for row in picks] == source["subset"], "A seleção reduzida mudou.")
         limit = MAX_VARIANTS
     else:
         picks = request["participants"]

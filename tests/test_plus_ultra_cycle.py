@@ -74,3 +74,36 @@ def test_condition_removal_releases_next_proposal_without_changing_original(env,
     assert portfolio.read(ctx.db,key)["study"]["marginal"][0]["contribution_cents"] == -11
     with pytest.raises(ValueError, match="orçamento"):
         ultra_analysis.analyze(ctx.db, [], key, guard(7), print)
+
+
+def test_reduction_rebuilds_groups_and_preserves_original(env, monkeypatch):
+    from mt5_extracao.laboratory import ultra_analysis
+    from tests.test_plus_portfolio import _trade
+    _, ctx = env()
+    key = grouped(ctx, monkeypatch)
+    source = portfolio.read(ctx.db, key)
+    routes = portfolio.read(ctx.db, source["shared"]["catalogue"], include_catalogue=True)["routes"]
+    original = portfolio._route
+    def rebuilt(db, robots, pick, i, *a, **kw):
+        old = next(k for k,r in enumerate(routes) if r["origin"] == pick["run"])
+        _,scope,_ = original(db,robots,pick,i,*a,**kw)
+        return dict(routes[old], priority=i, magic=portfolio.MAGIC_BASE+i), scope, old
+    monkeypatch.setattr(portfolio, "_route", rebuilt)
+    monkeypatch.setattr(portfolio, "book_rows", lambda i,old,*a:[_trade(i,t=old+1,end=8,money=-11 if not old else 200)])
+    result = ultra_analysis.optimize(ctx.db, [], key, guard(100), print)
+    assert len(result["steps"]) == 1 and not result["economic_approval"]
+    new = portfolio.reproduce(ctx.db, [], result["plan"], guard=guard(),progress=print)
+    assert new["study"]["full"]["net_cents"] == 400
+    assert portfolio.read(ctx.db, key) == source
+    assert new["routes"][0]["origin"] == routes[1]["origin"]
+    assert new["shared"]["origins"] == 3
+
+
+def test_correlations_include_no_exit_days_and_undefined():
+    from mt5_extracao.laboratory.ultra_analysis import allocation
+    rows = [dict(owner=i, net=(1-2*i)*day, entry_msc=day, exit_msc=day*86400000, risk_cents=20, side=1)
+            for day in range(3) for i in range(2)]
+    result = allocation(dict(routes=[{}, {}, {}]), rows)
+    assert result["risk_cents"] == [60,60,0]
+    assert result["pairs"][0]["correlation"] == -1 and result["pairs"][0]["same_entries"] == 3
+    assert result["pairs"][1]["correlation"] is None

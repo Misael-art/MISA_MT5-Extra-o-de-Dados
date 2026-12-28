@@ -712,3 +712,7 @@ No livro, após a reserva, escolha **Preparar presets e compor toda a grade apro
 ### P3 · Contribuição de cada condição
 
 Use **Medir cada condição** na carteira. A cada retirada o estudo promove a próxima proposta observada do grupo na barra e recalcula admissões, margem e perdas. Guarda no máximo uma alternativa por barra e responsável. Uma condição sem precedência pode ter efeito zero por sobreposição. Em ensaio controlado, retirar a primeira proposta de −11 centavos liberou outra de 200. A contribuição individual foi −211 e a do grupo −11. Dois testes de reprodução e substituição passaram. Os livros individuais não contêm sinais suprimidos antes de um negócio.
+
+### P4 · Redução supervisionada
+
+**Gerar carteiras reduzidas** faz busca local por retirada. O serviço escolhe a condição com maior prejuízo marginal se a retirada não elevar queda realizada, margem ou risco máximo simultâneo. Empates consideram exposição, coincidência de entradas e correlação positiva entre líquidos diários. Dias sem saída em nenhuma rota ficam fora da correlação. Após cada retirada, o serviço reconstrói grupos e prioridades e reconfere os limites antes de salvar uma nova versão. Conserva ao menos dois responsáveis. Ao consumir o orçamento, retome pelo último plano. Os pesos de risco originais continuam vinculados aos passes individuais. O resultado é exploratório e pode não ser o ótimo global. Testes locais cobrem agrupamento após retirada do líder, preservação do original e correlações indefinidas.
