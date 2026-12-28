@@ -769,3 +769,18 @@ A entrada Python `ultra_market_runner.diagnostic` exige consentimento, terminal 
 Primeiro passe real do software MT5 em Linux/Wine, EURUSD M5, 24/11/2026 no relógio bruto da série, modelo 4. Depósito de teste de US$ 100 mil, limite agregado de risco planejado de 1%, teto por estratégia de 0,5%. Nove perfis de referência mais 4.087 variações artificiais de BB RSI e Squeeze, pré-fixadas para medir carga. As 4.096 condições se agrupam em nove participantes, com uma intenção por participante e barra. Não representam 4.096 posições ou padrões vencedores.
 
 Foram 288 barras, 207.540 ticks, 46 ordens e 46 negócios conciliados entre diário e HTML. Máximo de duas posições simultâneas. Líquido nativo de US$ 1.459,58, comissão estimada adicional de US$ 1.207,74, líquido ajustado de US$ 251,84 e perda de US$ 119,76 após o estresse. Maior queda intradiária do patrimônio de 2,43%. A prova estrita foi recusada por prazos excedidos e diferenças nos indicadores de alteração de 207.536 ticks. Os preços, horários e volumes coincidiram. A fita original não comprova vigência contratual, conversão de margem, financiamento ou horário histórico. Não atribuir expectativa futura ao resultado de um dia.
+
+### Homologação 3 · Repetição e prazos por ciclo para 4.096 condições
+
+Em duas sessões distintas com novas compilações, o mesmo plano, manifesto, pacote e código produziram 2.592 decisões por passe. `ultra_repeat.compare` confere os recibos, rejeita reutilização da mesma sessão e separa a igualdade da trajetória do atendimento aos limites. Coincidiram os sinais, a prioridade das condições, ordens, negócios, proteções, custos, margem e patrimônio. A margem livre mínima foi US$ 54.736,56. O HTML reportou 100% de ticks reais nos dois passes. A comparação binária identificou a diferença de bit `0x400` em 207.536 registros de ambos frente à captura. Todos os 207.540 registros foram comparados, incluindo empates de milissegundo. Não foi presumido que o bit seja irrelevante.
+
+| Medida no Expert, por passe | Primeiro | Segundo |
+|---|---:|---:|
+| Aberturas de barra acima de 100 ms | 136 de 288 | 134 de 288 |
+| Limite superior da mediana nas aberturas | 3,1 ms | 2,3 ms |
+| Pior abertura | 13,499105 s | 12,988244 s |
+| Demais ticks acima de 10 ms | 2 de 207.252 | 3 de 207.252 |
+| Limites superiores p95 e p99 dos demais ticks | 230 e 450 µs | 240 e 400 µs |
+| Pior ciclo dos demais ticks | 6,051676 s | 5,923152 s |
+
+Os histogramas de abertura agrupam os tempos acima de 100 ms na última classe. Para p95 e p99 só permitem limitar pelo máximo. São tempos medidos no Expert em Linux/Wine no Tester, sem transporte até a corretora. A repetição no mesmo dia serve à conferência técnica. O desempenho não atende ao limite. Antes de ampliar a escala, medir separadamente custo de sinal, controle de risco, persistência das reservas e execução. Uma análise de CPU por trecho ainda é necessária para atribuir a causa.
