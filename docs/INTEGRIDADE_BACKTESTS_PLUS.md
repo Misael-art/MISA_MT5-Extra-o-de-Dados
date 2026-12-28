@@ -935,3 +935,21 @@ Passaram 49 testes locais, inclusive compra e venda nos seis métodos, eventos a
 O teste `tests/test_plus_ultra_gradient_load.py` utiliza 2, 12 e 32 responsáveis com alvos distintos, quatro adições e quatro reposições por ciclo. O auditor repetiu os picos de 18, 108 e 288 posições sintéticas, conciliou as saídas e detectou a troca de titular. A bateria local dos Gradientes aprovou 42 testes em 3,70 s. São números do auditor Python, sem promessa sobre latência ou capacidade do terminal.
 
 Para reproduzir no serviço de diagnóstico, passe `gradients=ultra_diagnostic.gradient_selection()` a `ultra_market_runner.diagnostic`, com o recorte DEMO previamente importado, 4.096 condições e o mesmo contexto protegido. A seleção explícita associa os seis métodos a HA HiLo e o fixo a Donchian. São dois níveis com distância de 6 pontos ou 0,25 ATR, pesos 1/2/3 no vetor e unitários nas outras grades, alvo de 1,5 R e 5 pontos-base do saldo por ciclo. Os sete outros perfis permanecem simples. A geração repetiu o mesmo plano do P5.
+
+### Gradientes P8 · Primeiro passe fechado e conferência dos stops
+
+O primeiro piloto foi interrompido no tick 1.047 ao mover o stop do direcional. No bid 1,09035, subtrair 0,00001 em ponto flutuante produziu um valor menor do que 1,09034. A checagem local aceitava a distância com tolerância e o executor a recusava. O Expert e o auditor passaram a usar a expressão exata do executor. Se a distância ainda não permite a mudança, a proteção anterior continua ativa. A reserva só vira comprovante de entrada quando o negócio é confirmado. O piloto incompleto foi preservado fora das estatísticas.
+
+Após 43 testes aprovados, o Strategy Tester DEMO 6410 sob Linux/Wine concluiu o dia de 24/11/2026 em EURUSD M5, modelo 4, com 207.540 ticks, 288 barras e depósito simulado de US$ 100 mil. O encerramento foi recuperado do perfil privado após interrupção controlada da coleta, sem reenviar ordens. As 1.604 ordens e os 1.604 negócios conferiram com o relatório e não restaram posições ou ordens pendentes. O pico observado e reconstituído foi de 24 posições, com até 20 de HA HiLo somadas as seis grades.
+
+| Estratégia | Método | Ciclos | Adições incluindo retornos | Reposições | Pico por ciclo | Vetos de adição |
+|---|---|---:|---:|---:|---:|---:|
+| Donchian | Fixo | 8 | 16 | 0 | 3 | 0 |
+| HA HiLo | Fixo | 31 | 57 | 0 | 3 | 0 |
+| HA HiLo | Dinâmico | 31 | 53 | 0 | 3 | 0 |
+| HA HiLo | Direcional | 131 | 158 | 0 | 3 | 2 |
+| HA HiLo | Vetor | 31 | 58 | 0 | 3 | 0 |
+| HA HiLo | Reancorado | 33 | 61 | 0 | 3 | 0 |
+| HA HiLo | Reposição | 31 | 92 | 43 | 5 | 1 |
+
+As 791 entradas de grade correspondem a 296 raízes e 495 adições. As outras 11 entradas vieram das estratégias simples. Os três vetos de adição foram por orçamento. Os 185 movimentos de proteção da grade foram registrados no direcional e no reancorado. O saldo bruto aumentou US$ 1.064,01. No cenário de comissão assumida de US$ 3,25 por lote por lado, a variação passou a −US$ 977,09. Com um tick adverso por preenchimento foi −US$ 1.604,21. A redução máxima de patrimônio observada no Tester foi de 1,8932%. Os custos históricos seguem sem comprovação.

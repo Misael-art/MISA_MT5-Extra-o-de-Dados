@@ -31,6 +31,7 @@ bool UGRegister(UGState &s,const int i,const HDKExecutionResultV1 &result)
       s.cycle=id;s.opened_tick=ultra_ticks;
    }
    s.filled++;
+   Print(s.bill);s.bill="";
    long avg=UGAverage(s);
    if(s.mode==UG_VECTOR)s.target=avg+s.side*s.offset;
    PrintFormat("%sGRIDFILL|%I64d|%I64d|%I64d|%I64d|%d|%I64d|%I64u|%I64u|%d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d",
@@ -62,7 +63,9 @@ bool UGProtect(UGState &s,CHDKSafeExecutor &exec,const double price,const string
    long next=UGPrice(price);
    if(next<=0 || (next-s.stop)*s.side<=0)return false;
    double mark=SymbolInfoDouble(_Symbol,s.side>0 ? SYMBOL_BID : SYMBOL_ASK);
-   if((mark-UGValue(next))*s.side+1.e-10<CHDKSafeExecutor::MinStopDistance(_Symbol))return false;
+   // Repetir exatamente a comparação binária do ModifySL antes de registrar a intenção.
+   double minimum=CHDKSafeExecutor::MinStopDistance(_Symbol);
+   if(s.side>0 ? UGValue(next)>mark-minimum : UGValue(next)<mark+minimum)return false;
    for(int i=0;i<s.count;i++)if(s.ticket[i]!=0)
    {
       if(!UGOwn(s,i) || !UltraProtect(exec,s.magic,s.ticket[i],UGValue(next),why) ||
@@ -107,7 +110,7 @@ void UGDrive(UGState &s,CHDKSafeExecutor &exec,CHDKPortfolioRiskGuard &guard,CHD
       string reason=UltraAdmission(tick);
       double target=s.mode==UG_VECTOR || s.target==0 ? 0 : UGValue((s.target-entry)*s.side);
       double minimum=CHDKSafeExecutor::MinStopDistance(_Symbol);
-      if((mark-s.stop)*s.side<=0 || (entry-s.stop)*s.side<=0 ||
+      if((mark-s.stop)*s.side<=0 || (price-stop)*s.side<minimum ||
          (s.target!=0 && (s.target-entry)*s.side<=0) ||
          (s.target!=0 && s.mode!=UG_VECTOR && target<minimum) ||
          (mark-s.stop)*s.side*SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE)+1.e-10<minimum)

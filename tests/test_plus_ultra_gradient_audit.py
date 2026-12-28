@@ -67,3 +67,10 @@ def test_total_limits_do_not_ignore_pending_levels():
         bad[field]=value
         with pytest.raises(ValueError):
             audit.budget(bad,50,1)
+
+
+def test_pyramid_waits_at_binary_boundary_before_management_intent():
+    assert not audit.protection_ready(1.09035,1.09034,1,.00001)
+    assert audit.protection_ready(1.09036,1.09034,1,.00001)
+    assert audit.protection_ready(1.09034,1.09036,-1,.00001)
+    assert not audit.protection_ready(1.09035,1.09035,-1,.00001)

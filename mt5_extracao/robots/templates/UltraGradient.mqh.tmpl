@@ -3,6 +3,7 @@ enum UltraGridMode { UG_SIMPLE,UG_FIXED,UG_ATR,UG_PYRAMID,UG_VECTOR,UG_ANCHOR,UG
 struct UGState
 {
    long magic;
+   string bill;
    UltraGridMode mode;
    int budget,levels,distance,count,target_r,weight[9];
    ulong ticket[9];

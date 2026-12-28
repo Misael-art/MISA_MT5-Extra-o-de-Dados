@@ -149,19 +149,25 @@ def inspect(plan,rows,deals,folder,check):
                 all(closed[r[5]]==last for r in fills),"ciclo")
         size=stride(spec,tick,float(terms["point"]),rates,times,root[1]//300000*300)
         require(size==root[15]>0,"ATR ou passo")
-        minimum=1+int(max(float(terms.get(field,0)) for field in ("stops_level","freeze_level"))
-                      *float(terms["point"])/tick+0.9999999)
+        minimum=max(float(terms.get(field,0)) for field in ("stops_level","freeze_level"))*float(terms["point"])+tick
         replay(spec,fills,shifts[key],vetoes.get(key),b,data,tick,report,check,minimum)
     return dict(participants=stats,peak_by_strategy=dict(peaks),cycles=len(groups),fills=len(seen),peak=maximum,
                 coverage=digest({name:rows[name] for name in KINDS}),activation_authorized=False,
                 economic_approval=False)
 
 
-def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=1):
+def protection_ready(mark, price, side, minimum):
+    """A mesma fronteira de ponto flutuante que ModifySL usa antes do envio."""
+    return price<=mark-minimum if side>0 else price>=mark+minimum
+
+
+def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=None):
     """Reproduz toques até a saída. Usa a ordem dos ticks mesmo em milissegundos iguais."""
     root=fills[0]
     first,side,origin,stop,gap=root[2],root[8],root[10],root[13],root[15]
     anchor=origin
+    def ready(level):
+        return protection_ready(raw,float(Decimal(str(tick))*level),side,tick if minimum is None else minimum)
     require(first<=end and gap>0 and (origin-stop)*side>0,"âncora")
     offset=(floor(abs(origin-stop)*spec["target_milli_r"]/1000+.5) if spec["target_milli_r"]
             else abs(root[14]-origin) if root[14] else 0)
@@ -180,7 +186,8 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=1):
         if k%4096==0:
             check()
         quote=data[k-1]
-        mark=round(float(quote["bid" if side>0 else "ask"])/tick)
+        raw=float(quote["bid" if side>0 else "ask"])
+        mark=round(raw/tick)
         price=round(float(quote["ask" if side>0 else "bid"])/tick)
         if k<end:
             require((mark-stop)*side>0,"stop já tocado")
@@ -218,11 +225,11 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=1):
             if spec["mode"]=="gradiente_reancorado" and len(opened)==1:
                 shift=(mark-anchor)*side//gap
                 new=stop+side*gap*shift
-                if shift>0 and (mark-new)*side>=minimum:
+                if shift>0 and ready(new):
                     expected.append((new,"grid_anchor"))
             elif spec["mode"]=="gradiente_direcional":
                 refs=[p for p in list(opened.values())[:-1] if (mark-p)*side>0 and (p-stop)*side>0]
-                if refs and (mark-refs[-1])*side>=minimum:
+                if refs and ready(refs[-1]):
                     expected.append((refs[-1],"grid_pyramid"))
         actual=[(p,w) for p,w in changes[k] if w not in ("trailing","move_guard")]
         require(actual==expected,"movimentos esperados")

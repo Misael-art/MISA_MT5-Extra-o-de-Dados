@@ -12,6 +12,6 @@
    if(gross+margin+held_margin+reserved+exposed+risk>0.8*MathMin(balance,equity)+1.e-8)
    {reason="ultra:margem";return false;}
    if(grid>=0)
-      PrintFormat("%sGRIDRISK|%I64d|%I64d|%I64d|%d|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f",
+      ug[grid].bill=StringFormat("%sGRIDRISK|%I64d|%I64d|%I64d|%d|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f",
                   UltraPrefix,magic,ultra_msc,ultra_ticks,leg,own_loss+risk+held_own,ug[grid].ceiling,
                   exposed+risk+reserved,balance,gross+margin+held_margin,equity,reserved,risk,held_own);
