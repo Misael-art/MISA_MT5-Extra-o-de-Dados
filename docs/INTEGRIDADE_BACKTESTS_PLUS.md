@@ -719,7 +719,7 @@ Use **Medir cada condição** na carteira. A cada retirada o estudo promove a pr
 
 ### P5 · Janela prospectiva
 
-Em **Teste conjunto do Ultra em DEMO**, registre antes da coleta uma janela de 30 a 730 dias no relógio da série, com fim exclusivo. Há dois dias civis de antecedência em UTC e um dia de espera depois do fim para acomodar o relógio do servidor. A reserva impede sobreposição no mesmo ativo e tempo desta base. Produza uma nova carteira com as mesmas regras, ordem, risco, custos e contrato no período registrado. No passe conferido, use **Avaliar reserva futura**. O primeiro resultado registrado consome a reserva, mesmo insuficiente. A avaliação de saldo usa dias observados, blocos móveis de cinco sessões, correção por número de reservas, atividade, direções, fator de lucro e queda realizada. Três testes sintéticos cobrem janela, insuficiência, reuso e recibo. O registro local não prova ineditismo externo, nem substitui a queda flutuante, o cenário adverso ou o aceite econômico.
+Em **Teste conjunto do Ultra em DEMO**, registre antes da coleta uma janela de 30 a 730 dias no relógio da série, com fim exclusivo. Há dois dias civis de antecedência em UTC e um dia de espera depois do fim para acomodar o relógio do servidor. A reserva impede sobreposição no mesmo ativo e tempo desta base. Produza uma nova carteira com as mesmas regras, ordem, risco, custos e contrato no período registrado. No passe conferido, use **Avaliar reserva futura**. O primeiro resultado registrado consome a reserva, mesmo insuficiente. A avaliação de saldo usa dias observados, blocos móveis de cinco sessões, correção por número de reservas, atividade, direções, fator de lucro e queda realizada. Três testes sintéticos cobrem janela, insuficiência, reuso e recibo. O registro local não prova ineditismo externo nem concede aceite econômico. A avaliação também exige patrimônio medido pelo Expert e o cenário adverso descrito abaixo.
 
 ### P6 · Latência no Expert
 
@@ -731,10 +731,18 @@ A seção **Monitoramento de pesquisa** recalcula o estado ao consultar as tenta
 
 ### P8 · Repetição no Tester DEMO
 
-Use **Comparar os dois últimos passes DEMO** depois de preparar e confirmar duas tentativas em sessões privadas distintas. As duas precisam de encerramento íntegro, posições simultâneas, medição de latência, mesma versão do terminal, fonte, pacote, fita, decisões, posições, negócios e totais. A assinatura específica da tentativa muda o binário. Cada recibo mantém esse vínculo. A análise prospectiva exige o par e usa o mais recente. Uma tentativa interrompida só pode ser relida. Testes sintéticos verificam passe isolado, divergência dos negócios, tentativa mais recente pendente e consumo da reserva. Não houve teste em conta. A aceitação física ainda exige duas sessões autorizadas com os insumos qualificados.
+Use **Comparar os dois últimos passes DEMO** depois de preparar e confirmar duas tentativas em sessões privadas distintas. As duas precisam de encerramento íntegro, posições simultâneas, medição de latência, mesma versão do terminal, fonte, pacote, fita, decisões, posições, negócios, medição do patrimônio e totais. A assinatura específica da tentativa muda o binário. Cada recibo mantém esse vínculo. A análise prospectiva exige o par e usa o mais recente. Uma tentativa interrompida só pode ser relida. Testes sintéticos verificam passe isolado, divergência dos negócios, tentativa mais recente pendente e consumo da reserva. Não houve teste em conta. A aceitação física ainda exige duas sessões autorizadas com os insumos qualificados.
 
 ### Conferência de gatilhos, custos e preenchimentos
 
 O contrato `fill_reserves_v2` aplica comissão, taxas, swap e resultado na hora de cada negócio, incluindo saídas parciais. A admissão usa o risco do lote observado sob os tetos do participante e da carteira. Margem e risco originais ficam reservados até o fechamento. A validação confere cada preço em ticks, volume em passos, instante e valores em centavos. No grupo, a entrada deve estar ligada ao mesmo gatilho identificado no diário. Estudos antigos ficam preservados para consulta e exigem nova composição para usar este critério. A reserva recusa exposições já conhecidas no histórico local. As reduções registram origem e destino no histórico do protocolo.
 
 A montagem artificial com 4.096 condições e nove responsáveis compilou com a instrumentação de latência no MetaEditor isolado via Wine em 42,92 s, com zero erros e avisos. O ensaio de compilação não executou o terminal. Os testes dirigidos reproduziram custos antecipados, retirada de condição, mudança de preço de um tick e troca indevida de gatilho.
+
+### Patrimônio por tick e custos adversos
+
+O Expert lê o patrimônio antes e depois das decisões por tick, inclusive após a liquidação final. Os dois passes devem concordar sobre a quantidade de amostras, o pico e a maior queda relativa registrada. Isso não mede cada oscilação entre as leituras. É necessário recompilar o pacote.
+
+Para atender aos critérios prospectivos, a queda medida deve respeitar o limite do protocolo (20% por padrão). Tanto o saldo observado como o cenário adverso precisam passar. O cenário mantém as ordens e os volumes, adiciona um tick por preenchimento e agrava em 50% as comissões, taxas e swaps negativos. Cada acréscimo é arredondado para cima em centavos. Não se estima aqui o redimensionamento das ordens sob estresse.
+
+Passaram 65 testes de catálogo, ciclo, auditoria e repetição, incluindo reprovação de saldos positivos e medições incompletas. A segunda compilação da montagem com 4.096 condições e nove responsáveis levou 45,73 s, sem erros nem avisos. O valor mede compilação, sem informação sobre a duração por tick no Tester.

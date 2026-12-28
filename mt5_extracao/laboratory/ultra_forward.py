@@ -1,6 +1,7 @@
 """Registro prospectivo do Ultra. O relógio da janela é o do servidor MT5."""
 from collections import Counter
 from dataclasses import asdict
+from decimal import Decimal, ROUND_CEILING
 from datetime import date, datetime, timedelta, timezone
 import json
 
@@ -101,9 +102,8 @@ def statistics(plan, days, positions, policy, check, *, deals=None):
     returns = []
     cash = plan["deposit_cents"]
     for day in sorted(days):
-        if cash <= 0:
-            raise ValueError("Saldo esgotado na janela futura.")
-        returns.append(pnl[day]/cash)
+        # A ruína reprova e consome a janela, inclusive no cenário adverso.
+        returns.append(pnl[day]/cash if cash > 0 else -1.)
         cash += pnl[day]
     block = session_statistics.bootstrap(returns,policy,check=check)
     checks = dict(sample=len(days)>=policy.min_sessions and len(positions)>=policy.min_trades,
@@ -116,6 +116,31 @@ def statistics(plan, days, positions, policy, check, *, deals=None):
                   significance=block["p_adjusted"] is not None and block["p_adjusted"]<=policy.alpha)
     return dict(checks=checks, passed=all(checks.values()), block=block, net_cents=wins-losses,
                 realized_drawdown=draw, positions=len(positions), economic_approval=False, activation_authorized=False)
+
+
+def evaluate_scenarios(plan, days, positions, policy, check, comparison):
+    """Mantém as decisões e volumes. Debita o cenário adverso em cada negócio."""
+    terms = plan["basis"]["terms"]
+    cents = Decimal(100)*Decimal(str(terms["tick_value"]))*Decimal(str(terms["volume_step"]))
+    if not cents.is_finite() or cents <= 0:
+        raise ValueError("Contrato sem valor positivo por tick e passo de volume.")
+    deals = comparison["deals"]
+    result = statistics(plan, days, positions, policy, check, deals=deals)
+    penalty, stressed = Counter(), []
+    for i,d in enumerate(deals):
+        if i%1024 == 0:
+            check()
+        fees = sum(max(-d[k],0) for k in ("commission","fee","swap"))
+        extra = (Decimal(str(policy.adverse_cost_factor))-1)*fees + cents*policy.extra_slippage_ticks*d["steps"]
+        cost = int(extra.to_integral_value(rounding=ROUND_CEILING))
+        penalty[d["position"]] += cost
+        stressed.append(dict(d,fee=d["fee"]-cost))
+    adjusted = [dict(r, net=r["net"]-penalty[r["position"]]) for r in positions]
+    adverse = statistics(plan, days, adjusted, policy, check, deals=stressed)
+    equity = comparison["performance"]["equity"]
+    result["checks"].update(floating=equity["drawdown"] <= policy.max_drawdown, adverse=adverse["passed"])
+    result.update(adverse=adverse, equity=equity, passed=all(result["checks"].values()))
+    return result
 
 
 def assess(db, config, attempt, check):
@@ -144,8 +169,8 @@ def assess(db, config, attempt, check):
     positions = [r["native"] for r in gap["positions"]]
     if not days or min(days)*DAY < reservation["start"] or max(days)*DAY >= reservation["end"]:
         raise ValueError("Manifesto fora da janela registrada.")
-    result = statistics(plan, days, positions, session_statistics.Protocol(**reservation["policy"]), check,
-                        deals=receipt["comparison"]["deals"])
+    result = evaluate_scenarios(plan, days, positions, session_statistics.Protocol(**reservation["policy"]),
+                                check, receipt["comparison"])
     result["conditions"] = condition_totals(plan, gap["positions"])
     result.update(replay=replay, attempt=attempt, receipt=item["receipt"], reservation=digest(reservation), design=reservation["design"],
                   original=reservation["plan"], plan=item["plan"], start=reservation["start"], end=reservation["end"])

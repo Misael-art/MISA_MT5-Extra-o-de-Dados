@@ -9,6 +9,7 @@ const names = {
   diverged: "Divergências", insufficient: "Sem posições simultâneas suficientes",
 };
 const issues = {
+  equity_schema: "Versão do patrimônio", equity_coverage: "Medição de patrimônio incompleta",
   latency_coverage: "Distribuição de latência incompleta", latency_schema: "Versão da medição",
   decision_coverage: "Sinais, barras ou ordem de prioridade", cycle_coverage: "Ciclos por tick",
   deadline: "Tempo de decisão", signal_reuse: "Cálculos compartilhados", margin: "Margem",
@@ -38,6 +39,8 @@ function measurements(result) {
     h("p", {}, "Maior duração por tick comum " + fmt.num(p.tick_max_us / 1000) + " ms · na virada de barra " +
       fmt.num(p.bar_max_us / 1000) + " ms · " + (p.late_bars + p.late_ticks) + " atrasos · " +
       p.reads + " leituras de série · " + p.cached + " cálculos de sinal reaproveitados"),
+    p.equity && h("p", {}, "Maior queda do patrimônio " + fmt.num(100*p.equity.drawdown) + "% · de " +
+      money(p.equity.from_cents) + " para " + money(p.equity.trough_cents) + " · " + p.equity.samples + " observações"),
     p.latency && table([{label:"Ciclo",value:r=>r[0]}, {label:"Amostras",value:r=>r[1].samples},
       ...[50,95,99].map(q=>({label:"p"+q+" até (µs)", value:r=>r[1]["p"+q+"_upper_us"]??"—"}))],
       [["Tick",p.latency.tick],["Virada de barra",p.latency.bar]]),
@@ -88,9 +91,10 @@ function reserve(view) {
 function assessment(row) {
   const message = h("p");
   return h("div",{},assessmentButton("Avaliar reserva futura",{action:"ultra_assess",attempt:row.attempt},
-    r=>clear(message,(r.passed?"Critérios de saldo atendidos":"Critérios de saldo insuficientes")+
+    r=>clear(message,(r.passed?"Critérios de pesquisa atendidos":"Critérios de pesquisa insuficientes")+
       " · "+r.positions+" posições · "+r.block.sessions+" dias · p ajustado "+(r.block.p_adjusted??"indisponível")+
-      " · sem autorização de negociação.")),message);
+      " · queda do patrimônio " + fmt.num(100*r.equity.drawdown) + "% · cenário de custos adversos " +
+      (r.adverse.passed ? "atendido" : "insuficiente") + " · sem autorização de negociação.")),message);
 }
 
 export function trialPanel(view) {

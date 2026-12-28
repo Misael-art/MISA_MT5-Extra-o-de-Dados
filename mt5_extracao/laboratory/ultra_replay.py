@@ -14,7 +14,7 @@ def _proof(plan, item, receipt):
         receipt["activation_authorized"] is False and receipt["economic_approval"] is False and
         not comp["issues"] and comp["synchronization"]["complete"] and
         tape["status"] == "tick_stream_matches" and tape["account_margin_mode"] == 2 and
-        times["latency"] and times["ticks"] == tape["observed_ticks"] and
+        times["latency"] and times["equity"] and times["ticks"] == tape["observed_ticks"] and
         not times["late_ticks"] and not times["late_bars"] and
         not gap["differences"] and gap["journal_verified"] and gap["matched"] >= 2 and
         comp["peak"]["chronological"] >= 2 and comp["final"]["settled"] and
@@ -27,7 +27,7 @@ def _proof(plan, item, receipt):
                 sources=receipt["source_closure_sha256"], deals=digest(comp["deals"]),
                 decisions=digest(comp["synchronization"]), owners=digest(comp["owners"]),
                 peak=digest(comp["peak"]), totals=digest(comp["totals"]), final=digest(comp["final"]),
-                positions=digest(gap["positions"]))
+                positions=digest(gap["positions"]), equity=digest(times["equity"]))
 
 
 def verify(db, config, key, check):

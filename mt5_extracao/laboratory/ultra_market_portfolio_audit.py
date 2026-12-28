@@ -15,7 +15,7 @@ _WIDTHS = {"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK":
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
            "PRESET":5,"INPUTS":3,"RAW":14,"RATE":8,"PACKAGE":3,"PERFORMANCE":11,"BUDGET":12,
-           "MARGIN":5,"LATENCY":3,"POLICY":6,"IGNORED":5,"POOL":7}
+           "MARGIN":5,"LATENCY":3,"EQUITY":6,"POLICY":6,"IGNORED":5,"POOL":7}
 
 
 def _records(journal, decisions, management_order, poll):
@@ -122,6 +122,18 @@ def latency(rows, performance):
     return result
 
 
+def equity_sample(rows, window, deposit, final):
+    if len(rows) != 1:
+        raise ValueError("Falta a medição única do patrimônio.")
+    n, high, start, low, at, last = map(int, rows[0])
+    if not (n == 2*window["ticks"] and high >= start >= deposit > 0 and low <= start and
+            last == final and high >= last and last*start >= low*high and
+            (at == 0 if low == start else window["start_msc"] <= at <= window["last_msc"])):
+        raise ValueError("Patrimônio incompatível com a fita, o depósito ou o fechamento.")
+    return dict(samples=n, peak_cents=high, from_cents=start, trough_cents=low, at_msc=at,
+                last_cents=last, drawdown=(start-low)/start)
+
+
 def _envelope(bundle, rows, check):
     plan = bundle["preset"]["policy"]
     settings = plan["basis"]["settings"]
@@ -204,6 +216,13 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, referen
     _, cash, equity, positions, pending, peak, settled, audited, journal, checksum, reason = rows["FINAL"][0]
     final = dict(cash=_atoms(cash, cent), equity=_atoms(equity, cent), open_positions=int(positions),
                  pending_orders=int(pending), settled=settled == "1", audit_confirmed=audited == "1", reason=reason)
+    if "equity_schema" in bundle or rows["EQUITY"]:
+        check(bundle.get("equity_schema") == "before_after_cents_v1", "equity_schema")
+        try:
+            performance["equity"] = equity_sample(rows["EQUITY"], bundle["window"], _atoms(deposit,cent),
+                                                    final["equity"])
+        except ValueError:
+            check(False, "equity_coverage")
     state_file = _journal(common, output, journal, checksum) if final["audit_confirmed"] else None
     check(state_file and state_file["matches"], "portfolio_journal")
     check(tape["quotes_exact"] and tape["account_margin_mode"] == 2, "real_tick_stream")

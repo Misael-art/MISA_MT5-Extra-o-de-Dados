@@ -152,6 +152,7 @@ def test_only_one_verified_receipt_can_consume_a_future_window(env, monkeypatch)
     from tests.test_plus_portfolio import _policy, _trade
     _,ctx = env()
     plan = _policy([_trade(0)])
+    plan["basis"]["terms"].update(tick_value=1, volume_step=.01)
     record = f.register(ctx.db,plan,"2090-01-01","2090-04-01")
     clock = datetime(2090,5,1,tzinfo=timezone.utc)
     monkeypatch.setattr(f,"datetime",SimpleNamespace(now=lambda zone:clock))
@@ -160,10 +161,11 @@ def test_only_one_verified_receipt_can_consume_a_future_window(env, monkeypatch)
     plan.pop("plan_sha256")
     plan["plan_sha256"]=digest(plan)
     key = portfolio.save(ctx.db,plan)
-    row = dict(owner=0,entry_msc=record["start"],exit_msc=record["start"]+5,net=2,side=1)
+    row = dict(owner=0,entry_msc=record["start"],exit_msc=record["start"]+5,net=2,side=1,position=41)
     gap = dict(differences={},journal_verified=True,positions=[dict(native=row)])
     receipt = dict(preset=dict(policy=plan),status="portfolio_matches",attribution=gap,
-                   comparison=dict(deals=[dict(msc=record["start"],profit=2,commission=0,fee=0,swap=0)]))
+                   comparison=dict(performance=dict(equity=dict(drawdown=.01)),
+                                   deals=[dict(msc=record["start"],position=41,steps=1,profit=2,commission=0,fee=0,swap=0)]))
     monkeypatch.setattr(f.ultra_attempts,"read",lambda db,a:dict(plan=key,state="verified",receipt=digest(a)))
     monkeypatch.setattr(f.ultra_attempts,"evidence",lambda *a:receipt)
     monkeypatch.setattr(f.datasets,"load",lambda *a:SimpleNamespace(bars=SimpleNamespace(time=["2090-01-01"])))
@@ -222,7 +224,7 @@ def test_replay_requires_distinct_sessions_and_same_deals(env,monkeypatch):
         comparison=dict(status="portfolio_matches", issues=[], synchronization=dict(complete=True),
             tick_comparison=dict(status="tick_stream_matches",account_margin_mode=2,observed_ticks=50,
                                  tape_sha256=digest("tape"),terminal_build=5110),
-            performance=dict(latency={"tick":{}},ticks=50,late_ticks=0,late_bars=0),
+            performance=dict(latency={"tick":{}},equity={"drawdown":.01},ticks=50,late_ticks=0,late_bars=0),
             peak=dict(chronological=2),final=dict(settled=True,open_positions=0,pending_orders=0),
             deals=[1,2,3,4],owners=[1,2],totals=dict(deals=4)),
         attribution=dict(differences={},journal_verified=True,matched=2,positions=[1,2]))
@@ -309,3 +311,35 @@ def test_opening_cost_and_partial_cash_change_next_admission_in_event_order():
     initial["net"]+=1
     with pytest.raises(ValueError,match="Fluxo"):
         _project(policy,[initial],True)
+
+
+def test_tick_equity_needs_both_samples_and_consistent_closing_drawdown():
+    from mt5_extracao.laboratory.ultra_market_portfolio_audit import equity_sample
+    def read(*rows):
+        return equity_sample(rows,dict(ticks=3,start_msc=21,last_msc=24),10000,11000)
+    sample = [6,12000,10000,7500,23,11000]
+    assert read(sample)["drawdown"] == .25
+    assert read([6,11000,10000,10000,0,11000])["drawdown"] == 0
+    for bad in ([], [sample,sample], [[5,*sample[1:]]], [[*sample[:-2],20,11000]],
+                [[*sample[:-1],11001]], [[6,12000,10000,9900,23,11000]]):
+        with pytest.raises(ValueError):
+            read(*bad)
+
+
+def test_adverse_fills_and_floating_drawdown_can_veto_positive_balance():
+    from mt5_extracao.laboratory import ultra_forward as f
+    plan = dict(deposit_cents=100000,basis=dict(terms=dict(tick_value=1,volume_step=.01)))
+    def run(net,drawdown):
+        positions, deals = [], []
+        for i in range(120):
+            t = i*f.DAY
+            positions.append(dict(position=i,entry_msc=t,exit_msc=t+10,net=net,side=(-1)**i))
+            for stamp, amount, fee in ((t,0,-1),(t+10,net+1,0)):
+                deals.append(dict(position=i,steps=1,msc=stamp,profit=amount,commission=fee,fee=0,swap=0))
+        comp = dict(performance=dict(equity=dict(drawdown=drawdown)),deals=deals)
+        return f.evaluate_scenarios(plan, set(range(120)), positions, f.session_statistics.Protocol(), lambda:None, comp)
+    assert run(8,.01)["passed"]
+    weak = run(2,.01)
+    assert not weak["passed"] and weak["net_cents"] == 240 and weak["adverse"]["net_cents"] == -120
+    exposed = run(8,.21)
+    assert not exposed["passed"] and not exposed["checks"]["floating"] and exposed["adverse"]["passed"]

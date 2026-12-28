@@ -57,6 +57,23 @@ UltraProposals ultra_memo[$groups];
 // Dois histogramas de memória fixa. Última classe inclui estouros de prazo.
 long ultra_latency[2][1002];
 
+// Patrimônio observado antes e depois das decisões de cada tick, em centavos.
+long ultra_samples=0,ultra_high=0,ultra_from=0,ultra_low=0,ultra_last_equity=0,ultra_dd_msc=0;
+void UltraEquity()
+{
+   double amount=AccountInfoDouble(ACCOUNT_EQUITY);
+   if(!MathIsValidNumber(amount)) {ultra_failed=true;return;}
+   ultra_samples++;
+   ultra_last_equity=(long)MathRound(100.0*amount);
+   if(ultra_last_equity>ultra_high) ultra_high=ultra_last_equity;
+   if((double)ultra_last_equity*ultra_from < (double)ultra_low*ultra_high)
+   {
+      ultra_from=ultra_high;
+      ultra_low=ultra_last_equity;
+      ultra_dd_msc=ultra_msc;
+   }
+}
+
 void UltraMeasure(const ulong start,const bool closed)
 {
    ulong elapsed=GetMicrosecondCount()-start;
@@ -87,6 +104,8 @@ void UltraPerformance()
             PrintFormat("%sLATENCY|%d|%d|%I64d",UltraPrefix,mode,bin,ultra_latency[mode][bin]);
       }
    }
+   PrintFormat("%sEQUITY|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d",UltraPrefix,ultra_samples,ultra_high,
+               ultra_from,ultra_low,ultra_dd_msc,ultra_last_equity);
    PrintFormat("%sPERFORMANCE|%I64d|%I64d|%I64u|%I64u|%I64u|%I64u|%I64d|%I64d|%I64d|%I64d|%I64d",
                UltraPrefix,ultra_cycles,ultra_bars,ultra_total_us,ultra_max_cycle_us,ultra_max_bar_us,ultra_max_tick_us,
                ultra_bar_delays,ultra_tick_delays,ultra_reads,ultra_computed_signals,ultra_cached_signals);
@@ -320,6 +339,9 @@ $init
    if(ultra_tape==INVALID_HANDLE) return INIT_FAILED;
    PrintFormat("MT5X_ULTRA_MARKET|BEGIN|%s|%s|%s|%d|%d",UltraManifest,UltraBinding,_Symbol,
                (int)TerminalInfoInteger(TERMINAL_BUILD),(int)AccountInfoInteger(ACCOUNT_MARGIN_MODE));
+   ultra_high=(long)MathRound(100.0*AccountInfoDouble(ACCOUNT_BALANCE));
+   if(ultra_high<=0) return INIT_FAILED;
+   ultra_from=ultra_high;ultra_low=ultra_high;
    PrintFormat("%sACCOUNT|%s|%.2f|%.*f|%.8f",UltraPrefix,_Symbol,AccountInfoDouble(ACCOUNT_BALANCE),
                _Digits,SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE),SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP));
    return INIT_SUCCEEDED;
@@ -349,6 +371,7 @@ void OnTick()
    bool is_new=current!=ultra_bar;
    ultra_bar=current;
    if(is_new){ultra_ready=false;ultra_bars++;}
+   UltraEquity();
    UltraSampleMargin();
 $ticks
    UltraSampleMargin();
@@ -367,6 +390,7 @@ $ticks
 $settlement
       PrintFormat("%sBOUNDARY|%I64d|%I64d|%d|%d",UltraPrefix,ultra_msc,ultra_ticks,PositionsTotal(),OrdersTotal());
    }
+   UltraEquity();
    UltraMeasure(begin,is_new);
 }
 
