@@ -1,0 +1,91 @@
+// Um ciclo por participante. Todos os níveis usam o mesmo magic, cada fill tem ticket próprio.
+enum UltraGridMode { UG_SIMPLE,UG_FIXED,UG_ATR,UG_PYRAMID,UG_VECTOR,UG_ANCHOR,UG_REPLACE };
+struct UGState
+{
+   long magic;
+   UltraGridMode mode;
+   int levels,distance,count,target_r,weight[9];
+   ulong ticket[9];
+   long identifier[9],fill[9],units[9];
+   double planned[9],margin[9],unit_lot,ceiling;
+   long origin,anchor,stop,target,stride,offset,cycle;
+   int side,filled;
+   datetime closed;
+   bool retired;
+};
+UGState ug[32];
+
+long UGPrice(const double price)
+{
+   return (long)MathRound(price/SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE));
+}
+double UGValue(const long price)
+{
+   return NormalizeDouble(price*SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE),_Digits);
+}
+
+bool UGConfigure(UGState &s,const long magic,const UltraGridMode mode,const int levels,
+                 const int distance,const int target_r,const string weights)
+{
+   if(!MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
+      AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ||
+      magic<=0 || mode==UG_SIMPLE || levels<1 || levels>4 || distance<1 || distance>100000 ||
+      target_r<0 || target_r>10000 || (mode==UG_VECTOR && target_r==0))return false;
+   s.magic=magic;s.mode=mode;s.levels=levels;s.distance=distance;s.target_r=target_r;
+   s.count=1+levels*(mode==UG_REPLACE ? 2 : 1);
+   string fields[];
+   if(StringSplit(weights,',',fields)!=s.count)return false;
+   for(int i=0;i<s.count;i++)
+   {
+      s.weight[i]=(int)StringToInteger(fields[i]);
+      if(s.weight[i]<1 || s.weight[i]>100 || IntegerToString(s.weight[i])!=fields[i] ||
+         (i>levels && s.weight[i]!=s.weight[i-levels]))return false;
+   }
+   return true;
+}
+
+long UGLevel(const UGState &s,const int i)
+{
+   if(i==0)return s.origin;
+   int rank=i>s.levels ? i-s.levels-1 : i;
+   int direction=s.mode==UG_PYRAMID || s.mode==UG_REPLACE ? 1 : -1;
+   return s.anchor+direction*s.side*s.stride*rank;
+}
+
+bool UGReady(const UGState &s,const int i,const long entry)
+{
+   if(i<1 || i>=s.count || s.retired || s.ticket[i]!=0 || s.ticket[0]==0)return false;
+   bool returning=i>s.levels;
+   int prior=returning ? i-s.levels : i-1;
+   if(s.ticket[prior]==0)return false;
+   long crossed=(entry-UGLevel(s,i))*s.side;
+   if(returning || (s.mode!=UG_PYRAMID && s.mode!=UG_REPLACE))return crossed<=0;
+   return crossed>=0;
+}
+
+long UGAverage(const UGState &s)
+{
+   long quantity=0,weighted=0;
+   for(int i=0;i<s.count;i++)if(s.ticket[i]!=0)
+   {
+      quantity+=s.units[i];
+      weighted+=s.fill[i]*s.units[i];
+   }
+   if(quantity<=0)return 0;
+   return (weighted+(s.side>0 ? quantity-1 : 0))/quantity;
+}
+
+long UGShift(const UGState &s,const long mark)
+{
+   if(s.filled!=1 || s.mode!=UG_ANCHOR || s.stride<=0 || s.retired)return 0;
+   long steps=(mark-s.anchor)*s.side/s.stride;
+   return steps>0 ? s.side*steps*s.stride : 0;
+}
+
+long UGTrailing(const UGState &s,const long mark)
+{
+   if(s.mode!=UG_PYRAMID || s.filled<2)return s.stop;
+   for(int i=s.filled-2;i>=0;i--)
+      if((mark-s.fill[i])*s.side>0 && (s.fill[i]-s.stop)*s.side>0)return s.fill[i];
+   return s.stop;
+}

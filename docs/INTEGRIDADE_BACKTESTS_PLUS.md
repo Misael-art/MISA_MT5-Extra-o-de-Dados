@@ -891,3 +891,11 @@ O índice distingue regras de execução sobre o mesmo sinal. Uma condição sim
 O objetivo é medir vários tickets sob o mesmo identificador no Tester DEMO. O controle anterior é o passe de EURUSD M5 de 24/11 com 4.096 condições e pico de duas posições. A hipótese técnica exige entradas de níveis confirmadas por negócios distintos, saídas conciliadas e risco dentro do teto. O dia já visto não serve para selecionar vencedores.
 
 Verificação local de contrato e agrupamento com 22 testes aprovados.
+
+### Gradientes P1 · Seis regras de adição em MQL5
+
+A biblioteca do Expert privado modela os seis Gradientes do simulador de mercado. Fixo e dinâmico acumulam contra o movimento. O direcional entra a favor e protege pela entrada anterior. O vetor utiliza pesos por nível e calcula o alvo coletivo pelo custo executado. O reancorado avança por passos inteiros do ATR congelado antes da primeira adição. A reposição exige o preenchimento a favor antes do retorno. Os gatilhos são virtuais por toque, seguidos de execução a mercado. O Gradiente harmônico à vista do calendário de aportes é outro produto, sem alavancagem, e não participa das seis grades de EURUSD.
+
+Configuração e geometria só admitem Tester, DEMO e conta hedging. O componente não envia ordens. A ligação ao executor com os controles de risco depende das etapas seguintes.
+
+Os 13 testes de contrato e geração passaram. A compilação conjunta depende da integração do P5.
