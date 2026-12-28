@@ -929,3 +929,9 @@ A suíte local aprovou 81 casos. Na geração sem envio, 4.096 condições de no
 O auditor em Python recompõe a ordem dos níveis com a fita congelada, usando o índice do tick inclusive quando há horários iguais. Verifica o ATR de barras fechadas ou a distância fixa, lado, peso, cotação, média, alvo, proteção, retorno e os limites informados pelo Expert. Cruza cada entrada com o negócio e exige saída dos identificadores registrados. Compara o pico reconstituído com o observado e distingue os métodos na conferência dos sinais.
 
 Passaram 49 testes locais, inclusive compra e venda nos seis métodos, eventos alterados e toques omitidos. A equivalência dos sinais e das grades tem escopo técnico. O controle de risco também depende das consultas de margem e lucro ao terminal. A dupla comparação exige o mesmo percurso e continua recusando promoção econômica.
+
+### Gradientes P7 · Carga sintética e cenário reproduzível
+
+O teste `tests/test_plus_ultra_gradient_load.py` utiliza 2, 12 e 32 responsáveis com alvos distintos, quatro adições e quatro reposições por ciclo. O auditor repetiu os picos de 18, 108 e 288 posições sintéticas, conciliou as saídas e detectou a troca de titular. A bateria local dos Gradientes aprovou 42 testes em 3,70 s. São números do auditor Python, sem promessa sobre latência ou capacidade do terminal.
+
+Para reproduzir no serviço de diagnóstico, passe `gradients=ultra_diagnostic.gradient_selection()` a `ultra_market_runner.diagnostic`, com o recorte DEMO previamente importado, 4.096 condições e o mesmo contexto protegido. A seleção explícita associa os seis métodos a HA HiLo e o fixo a Donchian. São dois níveis com distância de 6 pontos ou 0,25 ATR, pesos 1/2/3 no vetor e unitários nas outras grades, alvo de 1,5 R e 5 pontos-base do saldo por ciclo. Os sete outros perfis permanecem simples. A geração repetiu o mesmo plano do P5.

@@ -201,3 +201,16 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
                 owners=len(rows["OWNER"]), conditions=plan["shared"]["origins"], orders=len(rows["ORDER"]),
                 deals=len(rows["DEAL"]),peak=int(final[5]),equity_cents=closing, economic_approval=False,
                 activation_authorized=False)
+
+
+def gradient_selection():
+    """Cenário de carga congelado antes dos passes. Uso exclusivo no diagnóstico DEMO."""
+    from ..composition import ultra_gradients as grid
+
+    def variant(mode):
+        method=grid.plan(mode,2,250 if mode in grid.ATR else 6,
+                         weights=[1,2,3] if mode=="gradiente_vetor" else None,target_milli_r=1500)
+        return dict(method=method,risk_bp=5)
+
+    return {"donchian":[variant("gradiente_fixo")],
+            "ha_hilo":[variant(mode) for mode in grid.MODES]}
