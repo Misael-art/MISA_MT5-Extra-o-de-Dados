@@ -41,6 +41,9 @@ def _compare(left, right):
     a,b = left["comparison"],right["comparison"]
     differences = [key for key in ("build","ticks","owners","conditions","tape","orders","deals","peak",
                                     "costs","equity_cents","margin","quotes_exact","stream") if a[key]!=b[key]]
+    if any("gradient" in r for r in left["preset"]["policy"]["routes"] if isinstance(r,dict)):
+        if not a.get("gradient_audit") or a.get("gradient_audit")!=b.get("gradient_audit"):
+            differences.append("gradient_audit")
     if a.get("tick_audit")!=b.get("tick_audit"):
         differences.append("tick_audit")
     for group in ("trace","performance"):

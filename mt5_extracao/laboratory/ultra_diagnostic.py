@@ -182,7 +182,19 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
     verify(len(rows["BAR"])==len(rows["RAW"])==performance["computed"]+performance["cached"],"decision_coverage")
     verify(int(final[5])>=2,"simultaneous_positions")
     trace = {k:digest(rows[k]) for k in ("RATE","RULES","BAR","RAW","POOL","ENTRY","ORDER","DEAL","PROTECT","CLOSE","BUDGET","IGNORED","RESPONSE","STOPCHECK")}
-    return dict(issues=issues, costs=costs, purpose=PURPOSE, ticks=tape["observed_ticks"], tape=tape["tape_sha256"],
+    extra = {}
+    if any("gradient" in route for route in plan["routes"]):
+        from . import ultra_grid_audit
+        try:
+            grid = ultra_grid_audit.inspect(plan,rows,deals,root,check)
+            verify(grid["peak"]==int(final[5]),"grid_peak")
+            verify(all(r["peak"]>=2 for r in grid["participants"].values()),"grid_coverage")
+            extra["gradient_audit"]=grid
+            trace["gradient_audit"]=digest(grid)
+        except ValueError as exc:
+            verify(False,"grid_audit")
+            extra["gradient_error"]=str(exc)[:200]
+    return dict(**extra, issues=issues, costs=costs, purpose=PURPOSE, ticks=tape["observed_ticks"], tape=tape["tape_sha256"],
                 reservations=reservations, refusals=refusals, report=report, report_orders=report_orders,
                 stream=tape["status"], quotes_exact=tape["quotes_exact"],
                 mismatch_counts=tape["mismatch_counts"], build=tape["terminal_build"], performance=performance, margin=margin, trace=trace,

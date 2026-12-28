@@ -923,3 +923,9 @@ Os 23 testes do contrato e dos componentes passaram. A gestão não autoriza mis
 O gerador modifica somente a cópia de cada motor que recebeu um contrato de grade válido. Cada adição passa pela conferência da cotação, titularidade de ticket, conciliação, limites, intenção e executor protegido. O teto de posições utiliza o tamanho da grade. Os demais participantes mantêm a regra de uma posição e contam o risco e a margem das grades pendentes. O plano limita a perda prevista a 1% do saldo e exige margem bruta mais perda planejada até 80% do menor entre saldo e patrimônio. O pico é amostrado inclusive entre ações no mesmo tick.
 
 A suíte local aprovou 81 casos. Na geração sem envio, 4.096 condições de nove estratégias formaram 14 responsáveis. O pacote contém 84 fontes e o documento tem 551.080 bytes. A fita importada tem 207.540 ticks. O controle recusou salvar esse ensaio como carteira qualificada.
+
+### Gradientes P6 · Conferência por tick e por negócio
+
+O auditor em Python recompõe a ordem dos níveis com a fita congelada, usando o índice do tick inclusive quando há horários iguais. Verifica o ATR de barras fechadas ou a distância fixa, lado, peso, cotação, média, alvo, proteção, retorno e os limites informados pelo Expert. Cruza cada entrada com o negócio e exige saída dos identificadores registrados. Compara o pico reconstituído com o observado e distingue os métodos na conferência dos sinais.
+
+Passaram 49 testes locais, inclusive compra e venda nos seis métodos, eventos alterados e toques omitidos. A equivalência dos sinais e das grades tem escopo técnico. O controle de risco também depende das consultas de margem e lucro ao terminal. A dupla comparação exige o mesmo percurso e continua recusando promoção econômica.

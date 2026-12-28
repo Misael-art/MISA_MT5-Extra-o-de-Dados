@@ -148,6 +148,8 @@ def evaluate(receipt,rates,journal,check):
     counts = Counter(str(r["owner"]) for r in deals)
     costs = _attribution(plan,deals,receipt["comparison"]["costs"])
     result.update(by_strategy=[dict(strategy=route["strategy"],rules=list(ref.rules[m]),bars=ref.checked[m],
+                                    **(dict(magic=int(m),method=route["gradient"]["mode"],
+                                            revision=route["gradient_preset"]["signature"]) if "gradient" in route else {}),
                                     mismatched_bars=ref.mismatches[m],signals=ref.signals[m],deals=counts[m],costs=costs[m])
                                for m,route in ref.routes.items()],
                   receipt=digest(receipt),history=digest(ref.history.to_csv(index=False)),
