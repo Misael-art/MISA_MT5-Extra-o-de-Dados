@@ -5,10 +5,9 @@ MARKET_NATIVE = {
 }
 
 
-def method(route):
-    """Reconstitui a ficha a partir da composição vinculada ao Expert."""
-    from ..composition import BaseAdapter, base_composition
-    from ..robots import method_sheet
+def composition(route):
+    """Reconstitui a composição vinculada ao Expert."""
+    from ..composition import base_composition
 
     key = route["strategy"]
     if key not in MARKET_NATIVE or "execution_order" not in route["operations"]:
@@ -18,5 +17,15 @@ def method(route):
                             compound=True).to_dict()
     data.update(route["operations"])
     data["orientation"] = route["orientation"]
+    return data
+
+
+def method(route):
+    from ..composition import BaseAdapter
+    from ..robots import method_sheet
+
+    data = composition(route)
+    if data is None:
+        return None
     adapter = BaseAdapter(data)
     return method_sheet.describe(adapter.strategy(), adapter.rules(), adapter.backtest_config(), data)

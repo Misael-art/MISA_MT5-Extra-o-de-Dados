@@ -792,3 +792,24 @@ A consulta de contratos passa a reconhecer séries de ticks com esquema compatí
 No primeiro passe a coleta foi interrompida de propósito depois do fechamento do terminal e antes da leitura. O estado seguiu de coleta a interrompido, voltou à coleta e encerrou sem qualificação. `recover_diagnostic` confere a assinatura e o perfil, exige ausência de operação ativa e relê os artefatos originais, sem compilar nem iniciar o Tester. O segundo passe usou outro identificador e outra sessão. Por passe, 156 intenções foram barradas por limite, quatro por margem, três pela abertura além do stop e uma por stop inválido na checagem. A causa desse stop requer análise. Os testes cobrem novo erro de leitura, estado desatualizado e adulteração de pacote.
 
 Foram testados o MT5 no Wine, a reconexão entre perfis e a interrupção controlada de leitura. Faltam desligamento abrupto durante o processamento, queda de rede durante uma ordem no terminal e Windows físico. Nenhuma ordem foi enviada à conta.
+
+### Homologação 5 · Níveis operacionais e atribuição nos nove perfis M5
+
+A leitura independente de M5 pelo terminal forneceu 2.592 barras por perfil, incluindo aquecimento. Para cada abertura, `ultra_rolling.evaluate` confronta o diário com as 1.500 barras fechadas anteriores, sem incluir a barra aberta. Usa os nove adaptadores de referência, confere sinais direcionais e de saída, níveis nas entradas, regras, prioridades e escolhas de BB RSI e Squeeze. A primeira comparação identificou 19 diferenças de stop por passe no Stoch EMA9. O comparador lia a EMA bruta e o Expert já aplicava 50 pontos. A correção converte o deslocamento e o alvo parametrizado com o point do contrato, usando a regra do backtest. Preservamos as execuções originais. A releitura das duas sessões conciliou as 5.184 decisões sem tolerância adicional.
+
+| Estratégia | Barras com sinal | Negócios | Com comissão em USD | Com estresse em USD |
+|---|---:|---:|---:|---:|
+| Donchian | 27 | 4 | 972,37 | 951,83 |
+| EMA ATR | 5 | 0 | 0,00 | 0,00 |
+| BB RSI | 23 | 10 | −36,58 | −131,76 |
+| ORB | 1 | 2 | 609,12 | 603,62 |
+| Squeeze | 8 | 0 | 0,00 | 0,00 |
+| Stoch EMA9 | 19 | 2 | −3,88 | −19,38 |
+| VWAP Bands | 0 | 0 | 0,00 | 0,00 |
+| Madrid | 17 | 4 | 20,09 | −2,65 |
+| HA HiLo | 204 | 24 | −1.309,28 | −1.521,42 |
+| Carteira por passe | | 46 | **251,84** | **−119,76** |
+
+O quadro atribui o resultado dos volumes efetivos a cada responsável, inclusive em saídas parciais. Os totais conferem com o livro. A contribuição negativa de HA HiLo merece investigação. Retirá-la mudaria as liberações de margem e as oportunidades das outras estratégias. Qualquer alteração exige novo passe conjunto e uma janela de validação intocada. As três estratégias sem negócios continuam sem amostra de preenchimento. O ensaio não cobre todas as variantes de ordens pendentes, liquidez e gestão de saídas.
+
+O diário confirmou configurações diferentes na mesma carteira. BB RSI tinha limite de 10 barras e ORB previa saída no fim do dia. EMA ATR e Squeeze configuravam trailing de 3 e 2,5 ATR respectivamente, mas ficaram sem negócio nesse dia. A leitura da regra não prova a execução de uma saída quando nenhuma posição foi aberta.

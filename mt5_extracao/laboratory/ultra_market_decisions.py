@@ -10,6 +10,26 @@ from ..presets import candidates
 from ..robots import tester_history
 
 
+def point_levels(signals, bars, rules, spec):
+    """O evento BAR já contém a distância em pontos. O vetor Python ainda tem a referência bruta."""
+    from ..strategies.backtester import _signal_point_distance
+    offset = rules.signal_stop_offset_points
+    points = rules.signal_target_points
+    if not offset and points is None:
+        return signals
+    result = signals.copy()
+    gap = _signal_point_distance(offset,spec)
+    distance = None if points is None else _signal_point_distance(points,spec)
+    # Aqui comparamos o sinal antes do envio. O arredondamento ao tick do fill cabe ao motor.
+    for side,direction in (("long",1),("short",-1)):
+        stop = signals["stop_"+side]-direction*gap
+        result["stop_"+side] = stop
+        result["entry_"+side] &= np.isfinite(stop) & (stop>0) & ((bars.close-stop)*direction>0)
+        if distance is not None:
+            result["target_"+side] = bars.close+direction*distance
+    return result
+
+
 def reference(db,plan,*,check):
     """Vetores compactos de direção e níveis só para as entradas. Calcular uma vez por regra de sinal."""
     source = datasets.load(db,plan["basis"]["manifest"])
@@ -32,7 +52,7 @@ def reference(db,plan,*,check):
                             int(r.breakeven_after_partial) if r.partial_r else None,
                             r.trailing_atr or 0, r.max_bars or 0, int(r.eod_exit))
             if flags is None:
-                signals = adapter.signals(bars)
+                signals = point_levels(adapter.signals(bars),bars,r,source.spec)
                 route = plan["routes"][action["priority"]]
                 if "pool" in route:
                     from .ultra_group_decisions import pooled
