@@ -77,7 +77,10 @@ def options(db, key):
     try:
         result = portfolio.options(db, key)
         protocol = forward._scope(rows[0])
-        return dict(result, saved=portfolio.recent(db, protocol))
+        from ..robots.saved_evidence import financial_status
+        terms = financial_status(rows[0]["metrics"],rows[0]["source"])
+        return dict(result, saved=portfolio.recent(db, protocol), financial=terms,
+                    available=sum(1 for r in result["items"] if r["ready"]))
     except ValueError as exc:
         raise StudyError("carteira_incompativel", str(exc), 409) from exc
 

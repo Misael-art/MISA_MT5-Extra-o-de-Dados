@@ -184,6 +184,9 @@ export function portfolioPanel(book) {
       clear(content,
         h("p", { class: "hint" }, "Uma grade congelada, um ativo e um tempo. A prioridade segue a ordem registrada na grade. " +
           "Gere e reimporte cada revisão, confirme teste e replay no Tester e salve o Manual verificado. Sem ativação de conta."),
+        data.financial && h("p", {class:data.financial.code === "documented" ? "hint" : "warn"},
+          "Origem do livro · " + data.financial.label + " · " + data.available +
+          " revisões prontas de " + data.items.length + " aprovadas na grade. Mínimo para compor · 2."),
         data.message ? h("p", { class: "notice" }, data.message) : null,
         ready.length >= 2 ? h("div", {class:"section"},
           h("p", {}, "Catálogo completo · "+ready.length+" revisões verificáveis de "+data.items.length+

@@ -746,3 +746,14 @@ O Expert lê o patrimônio antes e depois das decisões por tick, inclusive apó
 Para atender aos critérios prospectivos, a queda medida deve respeitar o limite do protocolo (20% por padrão). Tanto o saldo observado como o cenário adverso precisam passar. O cenário mantém as ordens e os volumes, adiciona um tick por preenchimento e agrava em 50% as comissões, taxas e swaps negativos. Cada acréscimo é arredondado para cima em centavos. Não se estima aqui o redimensionamento das ordens sob estresse.
 
 Passaram 65 testes de catálogo, ciclo, auditoria e repetição, incluindo reprovação de saldos positivos e medições incompletas. A segunda compilação da montagem com 4.096 condições e nove responsáveis levou 45,73 s, sem erros nem avisos. O valor mede compilação, sem informação sobre a duração por tick no Tester.
+
+<a id="homologacao-ultra"></a>
+## Homologação do UltraPreset no Tester DEMO
+
+### Homologação 1 · Elegibilidade, origem da fita e custos DEMO
+
+Em 28/12/2026 a base local tinha sete validações EURUSD M1 recusadas, sem revisão de candidato apta a alimentar o Ultra. A tela do livro passa a informar a origem financeira e quantas revisões estão disponíveis. Uma cópia de ticks só entra no diagnóstico por `ultra_history.import_diagnostic`, em base isolada, com conferência de manifesto, blocos, sequência e preços. O importador não cria aprovações nem preenche a vigência passada do contrato.
+
+Para EURUSD intradiário em USD no diagnóstico DEMO, a amostra de comissões por lote padrão (100 mil unidades) e por lado usa [Pepperstone Razor](https://pepperstone.com/en/trading/costs-and-fees) (a partir de US$ 3,50), [IC Raw Spread](https://www.icmarkets.com/global/en/trading-accounts/raw-spread-account) (US$ 3,50), [FP Markets Raw](https://www.fpmarkets.com/forex-spreads/) e [Tickmill Raw](https://www.tickmill.com/eu/trading/raw-account/) (US$ 3,00 cada), consultadas em 28/12/2026. A média simples é US$ 3,25 por lado e US$ 6,50 por lote completo. É uma hipótese restrita a esta amostra e a esse contrato. O spread vem do bid e ask. O cenário conserva o resultado nativo e só acrescenta comissão quando nenhum negócio da posição traz comissão ou taxa, com arredondamento em centavos por execução. Um segundo cenário desconta mais um tick adverso por execução, premissa de estresse escolhida à parte. Ambos mantêm o financiamento do Tester e os volumes executados. O saldo tem de fechar com o diário. Outros símbolos, contas ou janelas requerem outra calibração.
+
+A conferência econômica segue exigindo contrato com vigência comprovada, custos e lançamentos conciliados, revisões qualificadas e avaliação fora da amostra. Uma cotação pública não substitui um extrato da corretora.
