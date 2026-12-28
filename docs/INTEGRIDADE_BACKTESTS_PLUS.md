@@ -964,3 +964,34 @@ As 791 entradas de grade correspondem a 296 raízes e 495 adições. As outras 1
 O serviço `ultra_gradient.replay_selection(db, config, attempt)` lê a tentativa e o recibo original, confere a integridade do plano e restaura as variantes na ordem gravada. O resultado serve como argumento `gradients` de um novo diagnóstico. O próximo pacote volta a verificar as referências nativas e os parâmetros congelados. As 44 verificações locais passaram.
 
 O segundo perfil do Tester recebeu os métodos do recibo do primeiro passe completo. Antes da execução, o plano, o pacote e o manifesto coincidiram pelos três hashes. O histórico da tentativa que parou no piloto não foi usado como entrada.
+
+### Gradientes P8 · Dupla conferência da trajetória e limites de desempenho
+
+Os dois perfis DEMO executaram a mesma sequência de 802 entradas e 802 saídas. Não houve diferença de trajetória. A auditoria Python conferiu 4.032 decisões por passe, incluindo 2.592 cálculos de sinal e 1.440 reaproveitamentos por passe, sem divergência de sinais. Cada um conciliou 1.464 registros de reserva e gestão e 791 entradas de grade. A chave da comparação é `b75c115e6364c9d630fef0cd3399fb1b1b383dd1c9556605cab9ac0d9f00818c`. O estado formal é `insufficient`, com `same_trajectory=true` e `repeatable=false`.
+
+| Medida | Passe 1 | Passe 2 |
+|---|---:|---:|
+| Tempo acumulado do Expert | 1.346,22 s | 1.360,36 s |
+| Tempo em gravações do diário | 1.263,08 s | 1.274,44 s |
+| Barras acima de 100 ms em 288 | 180 | 180 |
+| Pior barra | 18,649 s | 18,810 s |
+| Demais ticks acima de 10 ms em 207.252 | 392 | 393 |
+| Pior tick fora da abertura de barra | 11,102 s | 10,973 s |
+
+O diário representa cerca de 94% do tempo medido. O próximo trabalho de desempenho deve reduzir as 53.619 chamadas de persistência por passe, preservando a intenção antes de cada envio, a identificação por ticket e a recuperação após interrupção. O p99 não basta para qualificar essas execuções. Há atrasos concentrados em mutações de posições. A fita de eventos divergiu da original em 207.536 registros e o histórico interno em 131.072, pelo bit `0x400`. A projeção diagnóstica reconstruiu o hash da fita de origem nos dois caminhos, com cotações e demais campos preservados. Nenhum bit foi descartado na comparação de aceite.
+
+| Resultado após comissão estimada por passe | USD |
+|---|---:|
+| Donchian fixo | +221,58 |
+| HA HiLo fixo | −390,70 |
+| HA HiLo dinâmico | −485,72 |
+| HA HiLo direcional | −732,33 |
+| HA HiLo vetor | −345,64 |
+| HA HiLo reancorado | −523,15 |
+| HA HiLo reposição | −304,28 |
+| Outros participantes simples juntos | +1.583,15 |
+| Carteira | **−977,09** |
+
+A atribuição descreve os preenchimentos observados. Não estima o que aconteceria se um participante fosse retirado. EMA ATR, Squeeze e VWAP Bands não tiveram negócios. Há evidência de múltiplos tickets em dois sinais e sete combinações de sinal e método. A bancada recebe seleção explícita, sem painel novo no atalho, sem promoção de vencedor e sem negociação na conta. Para homologar a carteira ainda faltam igualdade bruta das fitas, prazos cumpridos, contrato e custos históricos demonstráveis e teste prospectivo em janela inédita. A execução do terminal em Windows nativo também está pendente.
+
+**Verificações** · Em Linux e Python 3.12, sob Fôlego e em série, a bateria final no diretório compartilhado aprovou 279 casos, com 97 de diagnóstico e Gradientes, 66 de ciclo e arquivo, cinco de navegador, 33 de métodos operacionais, 73 de recibos e composição e cinco de PostgreSQL isolado. A bateria operacional enxergou também a pesquisa de AO/AC em curso. Essa mudança de catálogo e seus testes não fazem parte dos commits dos Gradientes. O diagnóstico de desenvolvimento offline retornou 16 itens OK, nenhum erro e avisos sobre pandas-ta ausente e integração nativa fora da sondagem offline. O ensaio do MT5 usou orçamento incremental de 2.450 MiB de RAM e 3.400 MiB de disco, preservando as reservas do host. Não houve envio de ordens à conta.
