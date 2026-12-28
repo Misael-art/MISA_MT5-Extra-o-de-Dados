@@ -54,9 +54,15 @@ struct UltraProposals
 };
 UltraProposals ultra_memo[$groups];
 
+// Dois histogramas de memória fixa. Última classe inclui estouros de prazo.
+long ultra_latency[2][1002];
+
 void UltraMeasure(const ulong start,const bool closed)
 {
    ulong elapsed=GetMicrosecondCount()-start;
+   ulong width=closed ? 100 : 10;
+   int bucket=elapsed>1000*width ? 1001 : (int)((elapsed+width-1)/width);
+   ultra_latency[closed ? 1 : 0][bucket]++;
    ultra_total_us+=elapsed;ultra_cycles++;
    if(elapsed>ultra_max_cycle_us) ultra_max_cycle_us=elapsed;
    if(closed)
@@ -73,6 +79,14 @@ void UltraMeasure(const ulong start,const bool closed)
 
 void UltraPerformance()
 {
+   for(int mode=0;mode<2;mode++)
+   {
+      for(int bin=0;bin<1002;bin++)
+      {
+         if(ultra_latency[mode][bin]>0)
+            PrintFormat("%sLATENCY|%d|%d|%I64d",UltraPrefix,mode,bin,ultra_latency[mode][bin]);
+      }
+   }
    PrintFormat("%sPERFORMANCE|%I64d|%I64d|%I64u|%I64u|%I64u|%I64u|%I64d|%I64d|%I64d|%I64d|%I64d",
                UltraPrefix,ultra_cycles,ultra_bars,ultra_total_us,ultra_max_cycle_us,ultra_max_bar_us,ultra_max_tick_us,
                ultra_bar_delays,ultra_tick_delays,ultra_reads,ultra_computed_signals,ultra_cached_signals);

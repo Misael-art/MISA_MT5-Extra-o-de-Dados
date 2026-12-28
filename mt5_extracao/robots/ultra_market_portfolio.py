@@ -512,6 +512,7 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
         bar_limit=_number(limits["bar"],integer=True),tick_limit=_number(limits["tick"],integer=True),
         includes="\n".join(includes),init="\n".join(init),ticks="\n".join(ticks),settlement="\n".join(settlement)))
     return dict(manifest_hash=manifest["manifest_hash"], symbol=market["symbol"], binding=binding, tester_model="4",
+                latency_schema="upper_us_v1",
                 preset=preset, preset_sha256=preset["preset_sha256"], preset_version=1,
                 source_sha256=sources.files[destination.name], source_closure_sha256=closure,
                 source_files=sources.files, canonical_files=sources.originals, slots=slots, orders=True,

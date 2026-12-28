@@ -387,3 +387,25 @@ def test_incomplete_or_nonfinite_rules_cannot_qualify(bad):
     observer.rules["1"][2] = None
     observer.consume("RULES", ["1", *bad])
     assert observer.reasons["rules"] == 1
+
+
+def test_measured_latency_covers_every_cycle_and_bounds_tail(tmp_path):
+    bundle,ticks,log,report = _artifacts(tmp_path)
+    bundle["latency_schema"]="upper_us_v1"
+    hist = "\n".join(MARKER+"LATENCY|"+v for v in ("0|1|10","0|3|1","1|1|3","1|2|1"))
+    def compare(lines):
+        return audit.compare(bundle,ticks,log+"\n"+lines,report,tmp_path,tmp_path,reference=_reference())
+    assert "latency_coverage" in compare("")["issues"]
+    receipt = compare(hist)
+    assert receipt["status"]=="portfolio_matches", receipt["issues"]
+    times = receipt["performance"]["latency"]
+    assert times["tick"]==dict(samples=11,width_us=10,p50_upper_us=10,p95_upper_us=25,p99_upper_us=25)
+    assert times["bar"]["p99_upper_us"]==120
+    for invalid in (hist+"\n"+hist,hist.replace("|1|10","|1|9"),hist.replace("0|1|10","0|0|10").replace("1|1|3","1|0|3")):
+        assert "latency_coverage" in compare(invalid)["issues"]
+
+
+def test_no_common_tick_and_overflow_bin_are_not_interpolated():
+    perf=dict(ticks=1,bars=1,tick_max_us=0,bar_max_us=987654,total_us=987654)
+    hist=audit.latency([["1","1001","1"]],perf)
+    assert hist["tick"]["samples"]==0 and hist["bar"]["p95_upper_us"]==987654

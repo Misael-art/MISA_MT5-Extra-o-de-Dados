@@ -15,7 +15,7 @@ _WIDTHS = {"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK":
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
            "PRESET":5,"INPUTS":3,"RAW":14,"RATE":8,"PACKAGE":3,"PERFORMANCE":11,"BUDGET":12,
-           "MARGIN":5,"POLICY":6,"IGNORED":5,"POOL":7}
+           "MARGIN":5,"LATENCY":3,"POLICY":6,"IGNORED":5,"POOL":7}
 
 
 def _records(journal, decisions, management_order, poll):
@@ -87,6 +87,41 @@ def _report_orders(html, orders, symbol, tick, step):
     return dict(status="report_matches", orders=len(matched))
 
 
+def latency(rows, performance):
+    """Limite superior do percentil por classe, conferido contra contagens e tempo total."""
+    hist = [{}, {}]
+    for row in rows:
+        kind,index,n = map(int,row)
+        if kind not in (0,1) or index not in range(1002) or n <= 0 or index in hist[kind]:
+            raise ValueError("Classe de latência inválida ou repetida.")
+        hist[kind][index] = n
+    result, lower, upper = {}, 0, 0
+    for name, bins, width, samples in (
+            ("tick", hist[0], 10, performance["ticks"]-performance["bars"]),
+            ("bar", hist[1], 100, performance["bars"])):
+        worst = performance[name+"_max_us"]
+        if (sum(bins.values()) != samples or max(bins,default=0) != min(1001,(worst+width-1)//width)
+                or samples == 0 and worst != 0):
+            raise ValueError("A cobertura dos tempos do Expert diverge dos ciclos.")
+        count = 0
+        report = dict(samples=samples, width_us=width)
+        for index,n in sorted(bins.items()):
+            top = min(index*width,worst) if index <= 1000 else worst
+            bottom = max(0,(index-1)*width+1)
+            lower += bottom*n
+            upper += top*n
+            count += n
+            for pct in (50,95,99):
+                if 100*count >= pct*samples:
+                    report.setdefault(f"p{pct}_upper_us",top)
+        if bins:
+            lower += worst - max(0,(max(bins)-1)*width+1)
+        result[name] = report
+    if not lower <= performance["total_us"] <= upper:
+        raise ValueError("Tempo acumulado incompatível com a distribuição de latência.")
+    return result
+
+
 def _envelope(bundle, rows, check):
     plan = bundle["preset"]["policy"]
     settings = plan["basis"]["settings"]
@@ -108,6 +143,12 @@ def _envelope(bundle, rows, check):
           computed*participants==groups*(computed+cached),"signal_reuse")
     performance=dict(ticks=ticks,bars=bars,total_us=total,max_us=worst,bar_max_us=bar_max,tick_max_us=tick_max,
                      late_bars=late_bars,late_ticks=late_ticks,reads=reads,computed=computed,cached=cached,limits=limits)
+    if "latency_schema" in bundle or rows["LATENCY"]:
+        check(bundle.get("latency_schema")=="upper_us_v1", "latency_schema")
+        try:
+            performance["latency"] = latency(rows["LATENCY"], performance)
+        except ValueError:
+            check(False, "latency_coverage")
     *money,count = rows["MARGIN"][0]
     peak,free,exposed,gross = (_atoms(v,Decimal(".01")) for v in money)
     check(int(count)==ticks and min(peak,free,exposed,gross)>=0,"margin")

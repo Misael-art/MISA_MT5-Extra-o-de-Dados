@@ -9,6 +9,7 @@ const names = {
   diverged: "Divergências", insufficient: "Sem posições simultâneas suficientes",
 };
 const issues = {
+  latency_coverage: "Distribuição de latência incompleta", latency_schema: "Versão da medição",
   decision_coverage: "Sinais, barras ou ordem de prioridade", cycle_coverage: "Ciclos por tick",
   deadline: "Tempo de decisão", signal_reuse: "Cálculos compartilhados", margin: "Margem",
   complete_tape: "Fita de ticks", real_ticks_report: "Cobertura integral não comprovada no relatório",
@@ -36,6 +37,9 @@ function measurements(result) {
     h("p", {}, "Maior duração por tick comum " + fmt.num(p.tick_max_us / 1000) + " ms · na virada de barra " +
       fmt.num(p.bar_max_us / 1000) + " ms · " + (p.late_bars + p.late_ticks) + " atrasos · " +
       p.reads + " leituras de série · " + p.cached + " cálculos de sinal reaproveitados"),
+    p.latency && table([{label:"Ciclo",value:r=>r[0]}, {label:"Amostras",value:r=>r[1].samples},
+      ...[50,95,99].map(q=>({label:"p"+q+" até (µs)", value:r=>r[1]["p"+q+"_upper_us"]??"—"}))],
+      [["Tick",p.latency.tick],["Virada de barra",p.latency.bar]]),
     sync.pool_bars ? h("p", {}, "Grupos · " + Object.values(sync.pool_bars).reduce((a,b)=>a+b,0) +
         " decisões conferidas · " + Object.values(sync.lower_priority).reduce((a,b)=>a+b,0) +
         " ocorrências simultâneas de menor prioridade · " + Object.keys(sync.selected).length +
