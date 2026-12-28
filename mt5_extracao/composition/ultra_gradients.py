@@ -46,7 +46,8 @@ def condition(route):
     """Compatibilidade byte a byte para participantes simples."""
     if "gradient" not in route:
         return route["operations"]
-    return dict(signal_policy=route["operations"], gradient=validate(route["gradient"]))
+    return dict(signal_policy=route["operations"], gradient=validate(route["gradient"]),
+                risk_bp=route.get("gradient_preset",{}).get("risk_bp"))
 
 
 def legs(spec):

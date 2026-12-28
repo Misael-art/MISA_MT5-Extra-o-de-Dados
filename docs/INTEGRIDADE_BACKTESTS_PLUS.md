@@ -899,3 +899,9 @@ A biblioteca do Expert privado modela os seis Gradientes do simulador de mercado
 Configuração e geometria só admitem Tester, DEMO e conta hedging. O componente não envia ordens. A ligação ao executor com os controles de risco depende das etapas seguintes.
 
 Os 13 testes de contrato e geração passaram. A compilação conjunta depende da integração do P5.
+
+### Gradientes P2 · Método vinculado à revisão do preset
+
+A seleção por estratégia pode receber uma lista de métodos ou extensões já congeladas. Cada extensão vincula os parâmetros nativos, o pacote, a orientação, a fonte, o responsável técnico, a revisão, as regras e o risco em pontos-base. A soma de verificação identifica alterações e não certifica procedência ou retorno. O pacote de diagnóstico passa a guardar essa associação com uma identidade por método. Não há conversão automática de vencedor econômico, migração de .set antigos nem autorização de operação.
+
+Passaram 23 casos de geração, reconstrução, adulteração e compatibilidade do diagnóstico. O gerador recusa exportar ciclos até receber a gestão integrada.

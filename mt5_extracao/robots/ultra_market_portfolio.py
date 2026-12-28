@@ -10,7 +10,8 @@ from ..laboratory.ultra_catalog import MARKET_NATIVE
 from ..experiments.schema import digest, encoded
 from ..composition import profiles, ultra
 from ..timeframes import parse
-from . import native_inputs
+from . import native_inputs, ultra_gradients
+from ..presets import ultra_gradient
 
 _TEMPLATES = Path(__file__).with_name("templates")
 _NATIVE = PurePosixPath("Framework/HADOUKEN")
@@ -509,6 +510,8 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
         derived = self.includes(source, origin, slot, engine)
         self.write(slot, _qualified("#define HDK_STRATEGY_OBSERVE_ENTRIES\n" + derived, index))
         policy = dict(inputs=effective, timeframe=timeframe, run_id=route["run_id"])
+        if "gradient" in route:
+            policy["gradient_preset"]=route["gradient_preset"]
         if "pool" in route:
             policy.update(group_sha256=digest(route["pool"]), conditions=len(route["pool"]["members"]))
         identity = ultra.slot_name(route)
@@ -616,11 +619,19 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
     destination = Path(destination)
     _require(re.fullmatch(r"[A-Za-z0-9_]{1,50}\.mq5",destination.name))
     routes, groups = plan["routes"],plan["index"]["groups"]
+    for route in routes:
+        ultra_gradient.check(route)
+    multi = any("gradient" in route for route in routes)
+    if multi:
+        _require(plan.get("purpose")=="diagnostic_only" and "study" not in plan,
+                 "A carteira multiordem requer um novo ensaio DEMO específico do ciclo.")
     which = {a["priority"]:i for i,group in enumerate(groups) for a in group["actions"]}
     sources = _Sources(None if check_only else destination.parent,_canonical(robots,routes))
     safety = sources.header(_EXECUTOR)
     slots = [sources.owner(i,row,which[i]) for i,row in enumerate(routes)]
     original = (_TEMPLATES / "UltraMarketPortfolio.mq5.tmpl").read_bytes()
+    if multi:
+        _require(False,"Gerador de ciclos ainda não ligado à gestão do Tester.")
     closure = digest(dict(reference=sources.originals,generated=sources.files,host_template=sha256(original).hexdigest()))
     profile = dict(market=market, modules=slots, source_closure_sha256=closure,
                    canonical_files=sources.originals, portfolio_cap_pct=plan["cap_pct"])

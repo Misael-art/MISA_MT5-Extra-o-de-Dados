@@ -93,6 +93,8 @@ class DecisionIndex:
 def slot_name(route):
     """Uma estratégia pode ter várias revisões válidas no mesmo tempo."""
     name = route["strategy"] + ":" + route["timeframe"]
+    if "gradient_preset" in route and "pool" not in route:
+        return name + ":" + route["gradient"]["mode"] + "-" + route["gradient_preset"]["signature"][:16]
     if "pool" in route:
         return name + ":grupo-" + digest(route["pool"])[:24]
     return name + ":" + route["origin"] if "origin" in route else name

@@ -371,7 +371,7 @@ def evaluate(ctx,robots,request,*,guard,progress):
             raise
 
 
-def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress):
+def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress, gradients=None):
     """Um único passe técnico com relógio e dados observados. Sem livro econômico."""
     from ..laboratory import ultra_diagnostic
     require(acknowledge is True, "Confirme um passe técnico exclusivo no Tester DEMO.")
@@ -380,7 +380,7 @@ def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress):
                  leverage=window["account"]["leverage"])
     _, observed = ctx.gateway.portfolio_observation(window["symbol"],terms)
     guard.check()
-    plan = ultra_diagnostic.benchmark(robots,window,observed,count)
+    plan = ultra_diagnostic.benchmark(robots,window,observed,count,gradients=gradients)
     require(plan.get("purpose")==ultra_diagnostic.PURPOSE and "study" not in plan)
     require(not guard.limits.max_jobs or guard.limits.max_jobs >= count+2,
             "Orçamento insuficiente para a grade do ensaio.")

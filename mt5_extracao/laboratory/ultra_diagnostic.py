@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from ..composition import native, ultra, ultra_groups
 from ..experiments.schema import digest
-from ..presets import compiler, STRATEGY_EXPERT
+from ..presets import compiler, STRATEGY_EXPERT, ultra_gradient
 from . import champion_portfolio as portfolio
 from .ultra_catalog import MARKET_NATIVE
 from .ultra_history import DAY
@@ -64,6 +64,9 @@ def expand(defaults, count):
         ident = digest([PURPOSE,row["package"],name,str(value)])
         row.update(priority=len(rows),magic=portfolio.MAGIC_BASE+len(rows),
                    origin=ident[:32],run_id=ident[32:],candidate=ident,package=digest([ident,row["inputs"]]))
+        if "gradient" in row:
+            row["gradient_preset"] = ultra_gradient.freeze(row,row["gradient"],row["gradient_preset"]["risk_bp"],
+                                                           revision=row["gradient_preset"]["revision"])
         rows.append(row)
     return rows
 
@@ -78,7 +81,7 @@ def verify_current(original,current):
     return supplemental
 
 
-def benchmark(robots, window, observed, count):
+def benchmark(robots, window, observed, count, *, gradients=None):
     if (window["purpose"] != PURPOSE or window["end"]-window["start"] != DAY or
             window["signature"] != digest({k:v for k,v in window.items() if k!="signature"}) or
             observed["account"] != window["account"] or observed["source"]["mode"] != "demo" or
@@ -95,6 +98,8 @@ def benchmark(robots, window, observed, count):
         terms[attr] = current[field]
     symbol, period = window["symbol"], "M5"
     base = _owners(robots,symbol,period,window,current["digits"])
+    if gradients is not None:
+        base = ultra_gradient.bind(base,gradients,portfolio.MAGIC_BASE)
     rows = expand(base,count)
     catalogue = digest(rows)
     if count <= len(base):
