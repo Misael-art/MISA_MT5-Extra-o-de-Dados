@@ -168,6 +168,7 @@ def test_stream_requires_exact_owner_thresholds_and_priority_before_entry(fault)
         assert report["complete"], report
         assert report["pool_bars"] == {"66":1} and report["lower_priority"] == {"66":2}
         assert report["selected"] == report["entry_decisions"] == {"first":1}
+        assert events.filled == {1:"first"}
 
 
 def fake_group(db, monkeypatch, pid):

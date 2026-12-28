@@ -181,7 +181,13 @@ def book_rows(i, proof, spec, settings):
         net = attribution.cents(trade["pnl"])
         _require(all(sum(attribution.cents(e[k]) for e in events) == parts[k] for k in parts))
         _require(sum(attribution.cents(e["profit"]) for e in events) + sum(parts.values()) == net)
-        rows.append(dict(owner=i, seq=seq, side=side, entry=a//1000, exit=b//1000, entry_msc=a, exit_msc=b,
+        fills = [[e["at_msc"], attribution._exact(e["price"], spec.tick_size),
+                  attribution._exact(e["volume"], spec.volume_step),
+                  *(attribution.cents(e[k]) for k in ("profit","commission","swap","fee"))] for e in events]
+        _require(fills[0][2] == sum(f[2] for f in fills[1:]) == attribution._exact(qty, spec.volume_step)
+                 and all(f[1] > 0 and f[2] > 0 for f in fills),
+                 "Os preenchimentos individuais não liquidam a posição.")
+        rows.append(dict(owner=i, seq=seq, side=side, fills=fills, entry=a//1000, exit=b//1000, entry_msc=a, exit_msc=b,
                          net=net, costs=parts, margin_cents=math.ceil(100*margin-1e-7),
                          risk_cents=math.ceil(100*risk-1e-7), steps=attribution._exact(qty, spec.volume_step)))
     _require(not by_id and sum(t["net"] for t in rows) == attribution.cents(proof["net_profit"]))
@@ -298,7 +304,8 @@ def freeze(scope, routes, trades, request, *, check, shared=None):
                   cap_pct=str(cap), risk_pct=max(float(r["risk_pct"]) for r in routes),
                   start_msc=scope["start_msc"], end_msc=scope["end_msc"], deposit_cents=scope["deposit_cents"],
                   leverage=scope["terms"]["leverage"], index=idx, margin_buffer_pct=20,
-                  study_contract="position_reserves_v1", basis=scope, request=request,
+                  study_contract="fill_reserves_v2" if any("fills" in t for t in trades) else "position_reserves_v1",
+                  basis=scope, request=request,
                   variant="plus", deadlines_us=dict(bar=100000,tick=10000),
                   economic_approval=False, activation_authorized=False)
     if shared is not None:

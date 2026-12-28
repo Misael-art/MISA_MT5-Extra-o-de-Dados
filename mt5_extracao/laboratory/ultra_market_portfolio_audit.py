@@ -358,8 +358,11 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, referen
                           exits=dict(openings[magic]), partials=partials[magic], refused=dict(refusals[magic]),
                           protections=dict(protects[magic]), managed_closes=dict(closes[magic]), management=management[magic])
                      for magic, key in expected.items()]
+    conditions = {str(d["position"]):reference.filled[d["ticket"]] for d in deals
+                  if d["entry"] == "DEAL_ENTRY_IN" and d["ticket"] in reference.filled}
+    check(len(conditions) == len(reference.filled), "condition_ticket")
     status = ("portfolio_diverged" if issues else "portfolio_matches" if int(peak)>=2 else "portfolio_without_overlap")
-    return dict(status=status,issues=issues,performance=performance,exposure=margin,reservations=reservations,
+    return dict(status=status,issues=issues,filled_conditions=conditions,performance=performance,exposure=margin,reservations=reservations,
                 synchronization=synchronized,tick_comparison=tape,owners=owners_result,portfolio_state=state_file,
                 totals=dict(orders=len(observed_orders),deals=len(deals),partials=sum(partials.values())),
                 peak=dict(on_tick=int(peak),chronological=replay_peak,samples=rows["PEAK"]),

@@ -162,7 +162,8 @@ def test_only_one_verified_receipt_can_consume_a_future_window(env, monkeypatch)
     key = portfolio.save(ctx.db,plan)
     row = dict(owner=0,entry_msc=record["start"],exit_msc=record["start"]+5,net=2,side=1)
     gap = dict(differences={},journal_verified=True,positions=[dict(native=row)])
-    receipt = dict(preset=dict(policy=plan),status="portfolio_matches",attribution=gap)
+    receipt = dict(preset=dict(policy=plan),status="portfolio_matches",attribution=gap,
+                   comparison=dict(deals=[dict(msc=record["start"],profit=2,commission=0,fee=0,swap=0)]))
     monkeypatch.setattr(f.ultra_attempts,"read",lambda db,a:dict(plan=key,state="verified",receipt=digest(a)))
     monkeypatch.setattr(f.ultra_attempts,"evidence",lambda *a:receipt)
     monkeypatch.setattr(f.datasets,"load",lambda *a:SimpleNamespace(bars=SimpleNamespace(time=["2090-01-01"])))
@@ -245,3 +246,66 @@ def test_replay_requires_distinct_sessions_and_same_deals(env,monkeypatch):
     attempts.create(db,key)
     with pytest.raises(ValueError,match="duas tentativas"):
         replay.verify(db,None,key,lambda:None)
+
+
+def test_equal_net_is_not_evidence_of_the_trigger():
+    from mt5_extracao.laboratory.portfolio_attribution import condition_links
+    plan = dict(routes=[dict(pool=dict(members=[[0,"a","x"],[2,"b","y"]]))])
+    positions = [dict(status="paired",owner=0,study=dict(condition=2,net=10),native=dict(position=7,net=10))]
+    assert condition_links(plan,{"7":"b"},positions)
+    assert not condition_links(plan,{"7":"a"},positions)
+    assert not condition_links(plan,{},positions)
+    assert not condition_links(plan,{"7":"b","8":"b"},positions)
+
+
+def check_api_cycle(env, monkeypatch):
+    from tests.test_plus_frozen_validation import evaluate
+    client,ctx = env()
+    monkeypatch.setattr(ultra_view.presets, "_catalog", lambda *a:[])
+    cat,_ = fake_group(ctx.db,monkeypatch,digest("api"))
+    source = portfolio.read(ctx.db,cat,include_catalogue=True)["request"]
+    job = evaluate(client, **dict(source,action="ultra_auto",cap_pct=1))
+    assert job["state"]=="concluido", job.get("error")
+    plan = job["result"]["id"]
+    analysis = evaluate(client, "ultra_analysis",plan=plan)
+    assert analysis["result"]["conditions"][0]["contribution_cents"] == -211
+    assert evaluate(client, "ultra_replay", plan=plan)["state"]=="erro"
+    result = evaluate(client, "ultra_reserve", plan=plan,start="2092-04-01",end="2092-09-02")
+    assert result["state"]=="concluido", result.get("error")
+    status = client.get("/api/backtests/ultra/attempts/"+plan).json()
+    assert len(status["monitoring"]["reservations"])==1 and status["monitoring"]["state"]=="observando"
+    assert status["attempts"]==[] and not status["activation_authorized"]
+
+
+def test_api_cycle(env, monkeypatch):
+    check_api_cycle(env, monkeypatch)
+
+
+def test_reserve_rejects_known_data_even_if_clock_is_in_the_future(env):
+    from sqlalchemy import text
+    from mt5_extracao.laboratory import ultra_forward as f
+    from tests.test_plus_portfolio import _policy, _trade
+    _,ctx = env()
+    with ctx.db.engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS _strategy_validation(symbol TEXT,data_start TEXT,data_end TEXT)"))
+        conn.execute(text("INSERT INTO _strategy_validation(symbol,data_start,data_end) VALUES('TEST','2090-02-20','2090-02-25')"))
+    with pytest.raises(ValueError,match="já exposta"):
+        f.register(ctx.db,_policy([_trade(0)]),"2090-01-01","2090-04-01")
+
+
+def test_opening_cost_and_partial_cash_change_next_admission_in_event_order():
+    from mt5_extracao.laboratory.portfolio_attribution import _project
+    from tests.test_plus_portfolio import _route, _trade
+    policy = dict(routes=[_route(0),_route(1)],deposit_cents=1000000,margin_buffer_pct=20,
+                  cap_pct="1",study_contract="fill_reserves_v2")
+    def trade(i,a,b,cost,risk,mid=()):
+        fills = [[a,15,2,0,-cost,0,0],*mid,[b,16,1 if mid else 2,100,0,0,0]]
+        return dict(_trade(i,t=a,end=b,risk=risk,money=sum(sum(r[3:]) for r in fills)), fills=fills)
+    initial = trade(0,1,8,100,50,[[4,16,1,200,0,0,0]])
+    before = _project(policy,[initial,trade(1,3,6,0,5000)],True)
+    assert before["blocked"][0]["reason"]=="volume" and before["realized_drop_cents"]==100
+    after = _project(policy,[initial,trade(1,5,6,0,5000)],True)
+    assert not after["blocked"] and after["peak"]==2
+    initial["net"]+=1
+    with pytest.raises(ValueError,match="Fluxo"):
+        _project(policy,[initial],True)

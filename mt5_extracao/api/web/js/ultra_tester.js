@@ -16,6 +16,7 @@ const issues = {
   account_contract: "Conta ou unidades", portfolio_journal: "Diário de reservas", failed_entry: "Envio não confirmado",
   preset_file: "Arquivo do Ultra", preset_binding: "Fonte, binário ou revisão", module_inputs: "Parâmetros",
   failed_management: "Proteção ou saída não confirmada", risk_and_margin: "Reserva de risco e margem",
+  condition_ticket: "Gatilho da posição diferente da projeção",
   projection_mismatch: "Operações diferentes da projeção",
   portfolio_attribution: "Conciliação por posição", tester_report: "Negócios no relatório",
   tester_report_orders: "Ordens no relatório", cash_and_equity: "Saldo e patrimônio",
@@ -51,7 +52,7 @@ function measurements(result) {
         delta.study_only + " só na projeção · " + delta.native_only + " só no Tester"),
       delta.differences && Object.entries(delta.differences).map(([field, n]) =>
         h("p", { class:"warn" }, ({entry_msc:"Hora de entrada", exit_msc:"Hora de saída", steps:"Volume",
-          costs:"Custos", net:"Líquido", peak:"Pico de posições", overlap:"Sobreposição",
+          fills:"Sequência de preenchimentos", costs:"Custos", net:"Líquido", peak:"Pico de posições", overlap:"Sobreposição",
           study_only:"Só na projeção", native_only:"Só no Tester"}[field] || field) + " · " + n)),
       table([{ label: "Participante", value: r => r.key },
         { label: "Projeção", value: r => money(r.study || 0) }, { label: "Tester", value: r => money(r.native || 0) },

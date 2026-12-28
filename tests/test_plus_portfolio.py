@@ -162,7 +162,7 @@ def _proof(key, amount, terms):
     # Horário da barra igual, ordem por milissegundos e negócio. O custo é discriminado em centavos.
     a = "2025-01-01 01:00:00"
     b = "2025-01-01 02:00:00"
-    events = [dict(position=5, deal=index+11, entry=index, at_msc=tester_history.epoch(at)*1000 + 20,
+    events = [dict(position=5, deal=index+11, entry=index, price=1.10, volume=.01, at_msc=tester_history.epoch(at)*1000 + 20,
                    profit=amount if index else 0., commission=-.02, swap=-.03 if index else 0., fee=-.01)
               for index,at in enumerate((a,b))]
     charges = dict(commission=-.04, swap=-.03, fee=-.02, position_id=5)
@@ -180,7 +180,7 @@ def test_two_artificial_attestations_real_named_manual_decode_projection_and_rep
     signature = digest(["g"])
     members = [dict(run=row["run"],label="Referência") for row in picks]
     robots, docs, proofs, records = [], {}, {}, {}
-    spec = SimpleNamespace(money_per_price_unit=100000.,point=.00001,volume_step=.01)
+    spec = SimpleNamespace(money_per_price_unit=100000.,point=.00001,tick_size=.00001,volume_step=.01)
     terms = dict(leverage=100)
     scope = dict(id="qa",group=dict(signature=signature))
     monkeypatch.setattr(portfolio,"_cohort",lambda db,key:(scope,members))

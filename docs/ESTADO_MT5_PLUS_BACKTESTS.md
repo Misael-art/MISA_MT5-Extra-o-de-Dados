@@ -2,7 +2,11 @@
 
 **Situação para uso** · A prévia permite investigar dados, reproduzir simulações locais e revisar regras. Nenhum resultado desta entrega habilita negociação. O caminho completo até uma carteira operando no terminal ainda exige homologação.
 
-Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a [revisão #642](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/642). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
+**[Ciclo do UltraPreset](INTEGRIDADE_BACKTESTS_PLUS.md#ciclo-ultra)** · A partir das revisões aprovadas na reserva individual, a prévia permite montar a carteira, medir condições com substituição, salvar alternativas, registrar uma janela futura e conferir duas execuções do Tester. Para cada passe, a conferência exige a mesma sequência de preços, volumes, horários e custos por posição. Os grupos também precisam identificar a mesma condição de origem. A revisão substitui o critério de conferência anterior para novos estudos. Preserve pacotes antigos com o respectivo gerador.
+
+O processo ainda requer consentimento individual para o Tester. A redução usa livros de volume fixo. A análise prospectiva usa saldo realizado e não substitui uma avaliação de patrimônio flutuante. A suspensão e a requalificação alteram a classificação da pesquisa. A execução real continua desativada.
+
+Este registro cobre a linha do [Plus #604](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/604) até a [revisão #643](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/643). Cada revisão depende da anterior. São entregas disponíveis para análise, sem integração à versão principal. Os registros de trabalho da Extração e do pilar operacional continuam em suas linhas próprias.
 
 [Roteiro de reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · [Plano e aceite por etapa](PLANO_DE_TRABALHO.md#plus-integridade) · [Validação de instalação e Windows](validacao_instaladores.md)
 
@@ -72,6 +76,7 @@ A revisão de um item dessa matriz precisa identificar o serviço, a rota, o cam
 | P0 | [#639](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/639) | Tratar a igualdade de preços no tick de liquidação e no reprocessamento. |
 | P0 | [#640](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/640) e [#641](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/641) | Exigir o ambiente numérico no plano e manter a escolha de reuso ao retomar. |
 | P0 | [#642](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/642) | Apurar resultados por posição, conferir empates e dimensionar o próximo lote sobre o saldo decimal. |
+| Ultra | [#643](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/643) | Compor, reduzir, reservar janelas e conferir o Ultra por condição no Tester. |
 
 **Linha operacional separada** · O registro [#637](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/637) preserva 51 arquivos. A revisão [#638](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/638) trata a leitura de booleanos do NumPy na admissão por família. As duas derivam de [#435](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/435) e não fazem parte da sequência acima. Os critérios de migração continuam valendo para a incorporação de cada ação.
 

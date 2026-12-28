@@ -732,3 +732,9 @@ A seção **Monitoramento de pesquisa** recalcula o estado ao consultar as tenta
 ### P8 · Repetição no Tester DEMO
 
 Use **Comparar os dois últimos passes DEMO** depois de preparar e confirmar duas tentativas em sessões privadas distintas. As duas precisam de encerramento íntegro, posições simultâneas, medição de latência, mesma versão do terminal, fonte, pacote, fita, decisões, posições, negócios e totais. A assinatura específica da tentativa muda o binário. Cada recibo mantém esse vínculo. A análise prospectiva exige o par e usa o mais recente. Uma tentativa interrompida só pode ser relida. Testes sintéticos verificam passe isolado, divergência dos negócios, tentativa mais recente pendente e consumo da reserva. Não houve teste em conta. A aceitação física ainda exige duas sessões autorizadas com os insumos qualificados.
+
+### Conferência de gatilhos, custos e preenchimentos
+
+O contrato `fill_reserves_v2` aplica comissão, taxas, swap e resultado na hora de cada negócio, incluindo saídas parciais. A admissão usa o risco do lote observado sob os tetos do participante e da carteira. Margem e risco originais ficam reservados até o fechamento. A validação confere cada preço em ticks, volume em passos, instante e valores em centavos. No grupo, a entrada deve estar ligada ao mesmo gatilho identificado no diário. Estudos antigos ficam preservados para consulta e exigem nova composição para usar este critério. A reserva recusa exposições já conhecidas no histórico local. As reduções registram origem e destino no histórico do protocolo.
+
+A montagem artificial com 4.096 condições e nove responsáveis compilou com a instrumentação de latência no MetaEditor isolado via Wine em 42,92 s, com zero erros e avisos. O ensaio de compilação não executou o terminal. Os testes dirigidos reproduziram custos antecipados, retirada de condição, mudança de preço de um tick e troca indevida de gatilho.

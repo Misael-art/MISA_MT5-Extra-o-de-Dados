@@ -114,7 +114,10 @@ def _project(policy, rows, limits):
     account = dict(balance=policy["deposit_cents"],top=policy["deposit_cents"],day=None,week=None,dd=0.)
     opened, accepted, refused = [], [], []
     together = peak = peak_margin = 0
-    strict = policy.get("study_contract") == "position_reserves_v1"
+    by_fill = policy.get("study_contract") == "fill_reserves_v2"
+    strict = by_fill or policy.get("study_contract") == "position_reserves_v1"
+    cash_events = []
+    max_drop = 0
 
     def period(t):
         day = t // (86400000 if strict else 86400)
@@ -123,26 +126,39 @@ def _project(policy, rows, limits):
             account.update(day=day,opening=account["balance"],day_loss=0.)
         if account["week"] != week:
             account.update(week=week,monday=account["balance"],week_loss=0.)
-    cap = _positive(policy["cap_pct"])
-    for row in rows:
-        a, index = row["entry_msc" if strict else "entry"], row["owner"]
-        while opened and opened[0][0] <= a:
-            end, _, pnl, _, _, _, _ = heapq.heappop(opened)
+
+    def settle(until):
+        nonlocal max_drop
+        queue = cash_events if by_fill else opened
+        while queue and queue[0][0] <= until:
+            end, _, pnl = heapq.heappop(queue)[:3]
             period(end)
             balance = account["balance"] + pnl
             high = max(account["top"],balance)
             _require(balance > 0, "Saldo esgotado na reprodução do estudo.")
+            max_drop = max(max_drop, high-balance)
             account.update(balance=balance, top=high,
                 day_loss=max(account["day_loss"],100*(1-balance/account["opening"])),
                 week_loss=max(account["week_loss"],100*(1-balance/account["monday"])),
                 dd=max(account["dd"],100*(1-balance/high)))
+        if by_fill:
+            while opened and opened[0][0] <= until:
+                heapq.heappop(opened)
+
+    cap = _positive(policy["cap_pct"])
+    for row in rows:
+        a, index = row["entry_msc" if strict else "entry"], row["owner"]
+        settle(a)
         period(a)
         route = policy["routes"][index]
         risk = _positive(route["risk_pct"])
         _require(risk == _positive(route["inputs"]["InpRiskPct"]), "Risco escalonado sem livro próprio.")
         daily, weekly, draw = (_positive(route["inputs"][k]) for k in
                                 ("InpDailyLossPct","InpWeeklyLossPct","InpMaxDrawdownPct"))
-        money = account["balance"]*risk/100
+        budget = account["balance"]*risk/100
+        money = row["risk_cents"] if by_fill else budget
+        if by_fill:
+            _require(type(money) is int and money > 0, "Risco da posição ausente.")
         pending = sum(item[5] for item in opened if strict or item[3] == index)
         room = account["opening"]*daily/100 + account["balance"] - account["opening"] - pending
         reason = "cap" if sum(item[4] for item in opened)+risk > cap+1e-9 else None
@@ -162,7 +178,7 @@ def _project(policy, rows, limits):
                 reason = "peak_left"
             if not reason and any(p[3] == index for p in opened):
                 reason = "owner"
-            if not reason and row["risk_cents"] > math.floor(money + 1e-6):
+            if not reason and row["risk_cents"] > math.floor(budget + 1e-6):
                 reason = "volume"
             if not reason and (sum(p[6] + math.ceil(p[5]) for p in opened) + margin + math.ceil(money)
                                > account["balance"] * (1 - policy["margin_buffer_pct"] / 100)):
@@ -172,21 +188,27 @@ def _project(policy, rows, limits):
             continue
         together += bool(opened)
         end = row["exit_msc" if strict else "exit"]
+        if by_fill:
+            fills = row["fills"]
+            _require(len(fills)>=2 and fills[0][0]==a and fills[-1][0]==end and
+                     all(l[0]<=r[0] for l,r in zip(fills,fills[1:])) and
+                     sum(sum(f[3:]) for f in fills)==row["net"], "Fluxo de caixa divergente da posição.")
+            for ordinal, fill in enumerate(fills):
+                heapq.heappush(cash_events, (fill[0],(len(accepted),ordinal),sum(fill[3:])))
         heapq.heappush(opened, (end, len(accepted), row["net"], index, risk, money, margin))
         peak_margin = max(peak_margin, sum(p[6] for p in opened))
         peak = max(peak,len(opened))
         accepted.append(row)
     if strict:
-        while opened:
-            account["balance"] += heapq.heappop(opened)[2]
-            _require(account["balance"] > 0, "Saldo esgotado no fechamento do estudo.")
-    return dict(rows=accepted, blocked=refused, overlap=together, peak=peak, peak_margin=peak_margin)
+        settle(math.inf)
+    return dict(rows=accepted, blocked=refused, overlap=together, peak=peak, peak_margin=peak_margin,
+                realized_drop_cents=max_drop)
 
 
 def _projection(policy, source):
     study = policy["study"]["full"]
     alternatives = {}
-    versions = (("position_reserves_v1", True),) if policy.get("study_contract") else (("cap",False),("cap_account",True))
+    versions = ((policy["study_contract"], True),) if policy.get("study_contract") else (("cap",False),("cap_account",True))
     for name, limits in versions:
         model = _project(policy, source, limits)
         selected = model["rows"]
@@ -225,6 +247,9 @@ def _native(receipt):
                      and current["remaining"] >= qty,"Direção ou volume de encerramento inválido.")
             current["remaining"] -= qty
         costs = {k:_exact(deal[k]) for k in ("commission","swap","fee")}
+        if receipt["preset"]["policy"].get("variant") == "plus":
+            current.setdefault("fills", []).append([deal[k] for k in
+                ("msc","price","steps","profit","commission","swap","fee")])
         current["costs"].update(costs)
         change = _exact(deal["profit"]) + sum(costs.values())
         current["net"] += change
@@ -282,6 +307,22 @@ def _pair(study, actual):
     return detail,separated
 
 
+def condition_links(plan, fills, positions):
+    """Requer a condição registrada pelo Expert mesmo se duas gerarem o mesmo fluxo financeiro."""
+    pools = {i:{m[0]:m[1] for m in r["pool"]["members"]}
+             for i,r in enumerate(plan["routes"]) if "pool" in r}
+    seen = set()
+    for row in positions:
+        if row["status"] != "paired" or row["owner"] not in pools:
+            continue
+        key = str(row["native"]["position"])
+        origin = pools[row["owner"]].get(row["study"].get("condition"))
+        if not origin or fills.get(key) != origin or key in seen:
+            return False
+        seen.add(key)
+    return seen == set(fills)
+
+
 def differences(gap):
     """Aceite do Plus por posição. Nem o saldo nem a soma de cada rota bastam."""
     mismatches = Counter()
@@ -289,7 +330,7 @@ def differences(gap):
         if row["status"] != "paired":
             mismatches[row["status"]] += 1
             continue
-        for field in ("entry_msc", "exit_msc", "steps", "costs", "net"):
+        for field in ("entry_msc", "exit_msc", "steps", "costs", "net", "fills"):
             if row["study"][field] != row["native"][field]:
                 mismatches[field] += 1
     for field in ("peak", "overlap"):

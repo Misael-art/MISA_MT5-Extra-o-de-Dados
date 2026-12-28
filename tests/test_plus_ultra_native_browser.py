@@ -53,3 +53,25 @@ def test_demo_tester_requires_exact_consent_and_never_restarts_itself(chrome_plu
     assert len(sent) == 1 and not page.js("document.querySelector('.run-book').innerText.includes('Executar carteira')")
     page.js("""[...document.querySelectorAll('.run-book h4')].find(e=>e.innerText.startsWith('Interrompido')).scrollIntoView()""")
     page.capture("tester-interrompido")
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_portfolio_monitor_and_pre_registration_preserve_consent(chrome_plus, monkeypatch):
+    from tests.test_plus_forward_group_browser import _await
+    page,ctx,pid = _study(chrome_plus,monkeypatch)
+    page.click("Teste conjunto do Ultra")
+    page.text("Monitoramento de pesquisa")
+    page.click("Registrar validação futura")
+    page.js("""[...document.querySelectorAll('.run-book details')].find(e=>
+      e.querySelector(':scope > summary')?.innerText.includes('Registrar validação futura'))
+      .querySelectorAll('input[type=date]').forEach((e,i)=>e.value=['2091-01-01','2091-04-01'][i])""")
+    page.click("Reservar janela futura")
+    _await(page,"Reserva registrada")
+    page.click("Atualizar tentativas")
+    page.text("Monitoramento de pesquisa")
+    page.click("Monitoramento de pesquisa")
+    page.text("2091-04-01 (exclusivo)")
+    page.click("Comparar os dois últimos passes DEMO")
+    page.text("Conclua duas tentativas consecutivas")
+    plan, = portfolio.recent(ctx.db,pid)
+    assert not attempts.recent(ctx.db,plan["plan_sha256"]) and not page.errors

@@ -37,6 +37,8 @@ def _sha(path):
 
 
 def _local(conn, db, plan):
+    if not inspect(conn).has_table("_dataset_origin") or not plan["basis"]["terms"].get("server"):
+        raise ValueError("Falta identificar o servidor e a origem da série para preparar a fita.")
     origin = datasets.identity(db,connection=conn)
     _require(origin["server"] == plan["basis"]["terms"]["server"],
              "A base de ticks precisa do mesmo servidor declarado nos contratos da carteira.")

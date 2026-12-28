@@ -65,6 +65,7 @@ class Decisions:
         self.ranked = Counter()
         self.candidate = {}
         self.attempted = Counter()
+        self.filled = {}
         self.times,self.rates,self.keys,self.rules,self.tick = times,rates,keys,rules,tick
         self.order = order
         self.index = {value:i for i,value in enumerate(times)}
@@ -207,6 +208,11 @@ class Decisions:
                         self._fault("group_ownership", owner=row[0], msc=row[1])
                     else:
                         self.attempted[current] += 1
+                        if row[3] == "4":
+                            ticket = int(row[7])
+                            if ticket <= 0 or ticket in self.filled:
+                                self._fault("group_fill", deal=ticket)
+                            self.filled[ticket] = current
                 self.pending.discard(key)
             elif kind=="RULES":
                 expected=self.rules.get(row[0])

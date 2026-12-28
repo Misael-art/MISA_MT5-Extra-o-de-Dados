@@ -7,7 +7,7 @@ import json
 from sqlalchemy import text
 
 from ..analytics import datasets
-from ..experiments import store
+from ..experiments import exposure, store
 from ..experiments.schema import digest
 from ..robots import tester_history, ultra_attempts
 from ..strategies import session_statistics
@@ -63,6 +63,8 @@ def register(db, plan, start, end):
                 return item
             if a < item["end"] and item["start"] < b:
                 raise ValueError("Janela já reservada para este ativo e tempo.")
+        exposure.ensure_unseen(conn, plan["symbol"], {"holdout":dict(
+            first=start, last=(date.fromisoformat(end)-timedelta(days=1)).isoformat())})
         family = len(previous)+1
         policy = session_statistics.Protocol(family=family, draws=min(100000,max(2000,40*family)))
         record = dict(plan=plan["plan_sha256"], design=design(plan), scope=scope, start=a, end=b,
@@ -71,7 +73,7 @@ def register(db, plan, start, end):
     return record
 
 
-def statistics(plan, days, positions, policy, check):
+def statistics(plan, days, positions, policy, check, *, deals=None):
     """Resultados realizados, incluindo todos os dias observados sem encerramento."""
     cash = peak = plan["deposit_cents"]
     pnl, sides = Counter(), Counter()
@@ -82,10 +84,17 @@ def statistics(plan, days, positions, policy, check):
         if day not in days or row["entry_msc"]//DAY not in days or row["side"] not in (-1,1):
             raise ValueError("Posição sem cobertura no manifesto da janela.")
         net = row["net"]
-        pnl[day] += net
         sides[row["side"]] += 1
         wins += max(net,0)
         losses -= min(net,0)
+    cashflows = ([(r["exit_msc"], r["net"]) for r in positions] if deals is None else
+                 [(d["msc"], sum(d[k] for k in ("profit","commission","fee","swap"))) for d in deals])
+    if sum(net for at,net in cashflows) != wins-losses:
+        raise ValueError("Os negócios não fecham o saldo das posições na reserva.")
+    for stamp,net in sorted(cashflows,key=lambda r:r[0]):
+        if stamp//DAY not in days:
+            raise ValueError("Preenchimento sem cobertura na reserva.")
+        pnl[stamp//DAY] += net
         cash += net
         peak = max(peak,cash)
         draw = max(draw,1-cash/peak)
@@ -135,7 +144,8 @@ def assess(db, config, attempt, check):
     positions = [r["native"] for r in gap["positions"]]
     if not days or min(days)*DAY < reservation["start"] or max(days)*DAY >= reservation["end"]:
         raise ValueError("Manifesto fora da janela registrada.")
-    result = statistics(plan, days, positions, session_statistics.Protocol(**reservation["policy"]), check)
+    result = statistics(plan, days, positions, session_statistics.Protocol(**reservation["policy"]), check,
+                        deals=receipt["comparison"]["deals"])
     result["conditions"] = condition_totals(plan, gap["positions"])
     result.update(replay=replay, attempt=attempt, receipt=item["receipt"], reservation=digest(reservation), design=reservation["design"],
                   original=reservation["plan"], plan=item["plan"], start=reservation["start"], end=reservation["end"])

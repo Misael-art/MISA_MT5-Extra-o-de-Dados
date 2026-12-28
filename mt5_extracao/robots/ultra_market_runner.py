@@ -260,6 +260,8 @@ def _measure(ctx,plan,item,root,bundle,book,guard,progress):
             gap=portfolio_attribution.attribute(receipt,{},verified_rows=book)
             portfolio_journal.associate(receipt,gap,journal.splitlines())
             gap["differences"]=portfolio_attribution.differences(gap)
+            if not portfolio_attribution.condition_links(plan, comparison["filled_conditions"], gap["positions"]):
+                issues.append("condition_ticket")
             receipt["attribution"]=gap
             if gap["differences"]:
                 issues.append("projection_mismatch")

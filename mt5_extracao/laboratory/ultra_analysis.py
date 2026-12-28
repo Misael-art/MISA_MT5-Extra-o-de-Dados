@@ -4,6 +4,7 @@ import heapq
 from itertools import combinations
 from math import sqrt
 
+from ..experiments import store
 from ..experiments.schema import digest
 from ..timeframes import parse
 from . import champion_portfolio as portfolio
@@ -13,8 +14,7 @@ from .portfolio_attribution import _project
 def outcome(plan, trades):
     result = _project(plan, trades, True)
     rows = result["rows"]
-    peak = cash = plan["deposit_cents"]
-    draw = committed = risk_peak = 0
+    committed = risk_peak = 0
     open_risk = []
     for row in rows:
         while open_risk and open_risk[0][0] <= row["entry_msc"]:
@@ -22,12 +22,8 @@ def outcome(plan, trades):
         committed += row["risk_cents"]
         heapq.heappush(open_risk, (row["exit_msc"],row["risk_cents"]))
         risk_peak = max(risk_peak, committed)
-    # A fila do projetor liquida empates pela ordem das admissões.
-    for row in sorted(rows, key=lambda r:r["exit_msc"]):
-        cash += row["net"]
-        peak = max(peak, cash)
-        draw = max(draw, peak - cash)
-    return dict(net_cents=cash-plan["deposit_cents"], n=len(rows), drawdown_cents=draw, peak_risk_cents=risk_peak,
+    return dict(net_cents=sum(r["net"] for r in rows), n=len(rows),
+                drawdown_cents=result["realized_drop_cents"], peak_risk_cents=risk_peak,
                 peak_margin_cents=result["peak_margin"]), rows
 
 
@@ -167,7 +163,13 @@ def optimize(db, robots, ident, guard, progress):
             reason = "O ganho não se confirmou com as novas prioridades."
             break
         guard.check()
+        parent = current
         current = portfolio.save(db, reduced)
-        path.append(dict(run=drop["run"], before=base, after=measured, plan=current, evidence=report["evidence"]))
+        step = dict(run=drop["run"], before=base, after=measured, plan=current, parent=parent,
+                    evidence=report["evidence"])
+        with store.transaction(db) as conn:
+            store.event(conn, "ultra_reduction:"+digest(step), plan["basis"]["protocol"], parent,
+                        "ultra_reduction", step)
+        path.append(step)
     return dict(original=ident, plan=current, steps=path, reason=reason, activation_authorized=False,
                 economic_approval=False, independent_test=False)

@@ -300,7 +300,8 @@ def test_mql_template_fail_closed_checks_and_package_hash():
 
 
 @pytest.mark.parametrize("defect, state", [("", "verified"), ("history", "diverged"), ("coverage", "diverged"),
-                                            ("offset", "diverged"), ("ms", "diverged"), ("cost", "diverged")])
+                                            ("offset", "diverged"), ("ms", "diverged"), ("cost", "diverged"),
+                                            ("fill", "diverged")])
 def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path, monkeypatch, defect, state):
     """A recuperação consome os artefatos, preserva a posição e jamais cria outra sessão."""
     _, ctx = env()
@@ -315,6 +316,12 @@ def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path,
     book = [dict(_trade(i, start*1000, end*1000, net), steps=1, side=1, entry=start, exit=end,
                  costs=dict(commission=-2,fee=0,swap=0)) for i,(start,end,net) in
             enumerate(((60,241,998),(180,242,-502)))]
+    for row in book:
+        gross = row["net"] + 2
+        row["fills"] = [[row["entry_msc"],10000,1,0,-1,0,0],
+                        [row["exit_msc"],10000+gross//10,1,gross,-1,0,0]]
+    if defect == "fill":
+        book[0]["fills"][0][1] += 1
     if defect == "offset":
         book[0]["net"] += 1
         book[1]["net"] -= 1
@@ -367,10 +374,10 @@ def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path,
     else:
         assert receipt["attribution"]["journal_verified"]
         assert receipt["attribution"]["matched"] == 2 and receipt["attribution"]["delta"] == 0
-    if defect in ("offset","ms","cost"):
+    if defect in ("offset","ms","cost","fill"):
         assert "projection_mismatch" in result["result"]["issues"]
         assert result["result"]["attribution"]["differences"] == {
-            {"offset":"net","ms":"exit_msc","cost":"costs"}[defect]: 2 if defect=="offset" else 1}
+            {"offset":"net","ms":"exit_msc","cost":"costs","fill":"fills"}[defect]: 2 if defect=="offset" else 1}
     if defect == "coverage":
         assert "real_ticks_report" in result["result"]["issues"]
     assert result["result"]["cash"] == 100496
