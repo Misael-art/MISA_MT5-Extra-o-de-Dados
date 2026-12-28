@@ -883,3 +883,11 @@ O ensaio cobre o cancelamento do perfil e a interrupção da coleta. Não houve 
 Para reproduzir, use o roteiro de homologação acima, uma base de diagnóstico separada e a mesma data no relógio do servidor. Compare `performance.journal`, `native_ticks.history`, `tick_audit` e os registros `STOPCHECK` com os recibos dos dois perfis. Numa tentativa adicional, cancele somente a própria sessão enquanto a fita estiver incompleta. A coleta posterior deve recusar a ausência do relatório sem relançar o terminal. A retomada de uma coleta com todos os arquivos íntegros continua disponível.
 
 **Aceite em aberto** · A carteira econômica depende de evidência histórica suficiente, revisões admissíveis e validação fora da amostra em períodos inéditos. A aprovação técnica requer eliminar os atrasos sem perder a persistência, comprovar equivalência bruta das fitas e validar os métodos ainda sem preenchimentos. Testes de falha em trânsito e Windows físico seguem separados. Nenhuma destas medições habilita uma conta.
+
+### Gradientes P0 · Ciclo por responsável e identidade operacional
+
+O índice distingue regras de execução sobre o mesmo sinal. Uma condição simples conserva a regra de uma posição. Uma condição com Gradiente admite uma raiz e de uma a quatro adições. A reposição reserva ainda um retorno por adição, condicionado ao preenchimento correspondente. O máximo é nove tickets por ciclo. O agrupamento de sinais mantém separados contratos operacionais diferentes. Valores fracionários na contagem, pesos nulos, campos desconhecidos e dependências adulteradas são recusados.
+
+O objetivo é medir vários tickets sob o mesmo identificador no Tester DEMO. O controle anterior é o passe de EURUSD M5 de 24/11 com 4.096 condições e pico de duas posições. A hipótese técnica exige entradas de níveis confirmadas por negócios distintos, saídas conciliadas e risco dentro do teto. O dia já visto não serve para selecionar vencedores.
+
+Verificação local de contrato e agrupamento com 22 testes aprovados.

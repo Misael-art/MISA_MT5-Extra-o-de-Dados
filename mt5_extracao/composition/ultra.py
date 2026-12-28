@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 from ..experiments.schema import digest
+from . import ultra_gradients
 
 
 EVENTS = ("closed_bar", "long", "short", "exit_long", "exit_short", "protect", "settlement")
@@ -23,7 +24,7 @@ def index(routes, symbol, timeframe):
             from .ultra_groups import validate
             validate(route)
             entry = digest([entry, route["pool"]])
-        condition = digest([entry, route["operations"]])
+        condition = digest([entry, ultra_gradients.condition(route)])
         if condition in conditions:
             raise ValueError("Duas revisões repetem a mesma condição e a mesma gestão operacional.")
         conditions.add(condition)
