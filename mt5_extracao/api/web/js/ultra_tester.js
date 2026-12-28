@@ -54,6 +54,23 @@ function measurements(result) {
         { label: "Diferença", value: r => money(r.delta || 0) }], delta.by_owner)));
 }
 
+function reserve(view) {
+  const start = h("input",{type:"date"}), end = h("input",{type:"date"}), message = h("p");
+  return h("details",{},h("summary",{},"Registrar validação futura"),
+    h("p",{},"Reserve antes da coleta. Uma única carteira por ativo, tempo e janela na base. Use 30 a 730 dias no relógio da série. A reserva fica registrada."),
+    h("label",{},"Início ",start),h("label",{},"Fim exclusivo ",end),
+    assessmentButton("Reservar janela futura",()=>({action:"ultra_reserve",plan:view.id,start:start.value,end:end.value}),
+      r=>clear(message,"Reserva registrada · "+r.design.slice(0,12))),message);
+}
+
+function assessment(row) {
+  const message = h("p");
+  return h("div",{},assessmentButton("Avaliar reserva futura",{action:"ultra_assess",attempt:row.attempt},
+    r=>clear(message,(r.passed?"Critérios de saldo atendidos":"Critérios de saldo insuficientes")+
+      " · "+r.positions+" posições · "+r.block.sessions+" dias · p ajustado "+(r.block.p_adjusted??"indisponível")+
+      " · sem autorização de negociação.")),message);
+}
+
 export function trialPanel(view) {
   const content = h("div");
   const section = h("details", {}, h("summary", {}, "Teste conjunto do Ultra em DEMO"), content);
@@ -78,6 +95,7 @@ export function trialPanel(view) {
           h("h4", {}, names[row.state] + " · " + fmt.dateTime(row.created) + " · " + row.attempt.slice(0, 12)),
           row.package && h("p", { class: "hint" }, "SHA-256 do arquivo destinado ao Expert · " + row.package),
           row.result && measurements(row.result),
+          row.state === "verified" && assessment(row),
           h("div", { class: "toolbar wrap" },
             row.package && save("Baixar Ultra para o Expert", "package"), row.result && save("Baixar recibo", "receipt"),
             row.can_recover && assessmentButton("Conferir arquivos sem repetir passe", {
@@ -97,7 +115,7 @@ export function trialPanel(view) {
         h("p", { class: "hint" }, "A preparação congela os ticks locais e o código. Cada confirmação abre uma sessão única. " +
           "O passe volta à janela de procura para conferir a execução conjunta. Sem aprovação econômica ou negociação."),
         h("button", { onclick: () => refresh() }, "Atualizar tentativas"),
-        ticksLink,
+        ticksLink, reserve(view),
         status.warning ? h("p", { class: "warn" }, status.warning) : null,
         estimate && h("div", {},
           h("p", {}, estimate.rows + " ticks · aproximadamente " + fmt.num(estimate.per_tape * 2 / 1048576) +

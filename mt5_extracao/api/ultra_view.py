@@ -21,6 +21,19 @@ def parse(body, *, native=False):
                 or set(body)!=(keys|{"acknowledge"} if native else keys)):
             raise StudyError("parametro_invalido", "Confirme a tentativa exata e o contexto exclusivo do Tester DEMO.")
         return dict(body)
+    if body.get("action") == "ultra_reserve":
+        from ..laboratory import ultra_forward
+        try:
+            if set(body) != {"action","plan","start","end"} or not _token(body["plan"]):
+                raise ValueError
+            ultra_forward.window(body["start"],body["end"])
+        except (TypeError,ValueError):
+            raise StudyError("parametro_invalido","Informe uma janela futura de 30 a 730 dias com fim exclusivo.") from None
+        return dict(body)
+    if body.get("action") == "ultra_assess":
+        if set(body) != {"action","attempt"} or not _token(body["attempt"],32):
+            raise StudyError("parametro_invalido","Confira a tentativa de validação.")
+        return dict(body)
     if body.get("action") == "ultra_auto":
         cap = body.get("cap_pct")
         if type(cap) not in (int, float) or not 0 < cap <= 1:
@@ -79,6 +92,12 @@ def document(db, ident, download):
 
 def execute(ctx, request, *, guard, progress):
     robots = presets._catalog(ctx.config, ctx.db)
+    if request["action"] in ("ultra_reserve", "ultra_assess"):
+        from ..laboratory import ultra_forward
+        if request["action"] == "ultra_assess":
+            return ultra_forward.assess(ctx.db, ctx.config, request["attempt"], guard.check)
+        plan = portfolio.reproduce(ctx.db, robots, request["plan"], guard=guard, progress=progress)
+        return ultra_forward.register(ctx.db, plan, request["start"], request["end"])
     if request["action"] == "ultra_optimize":
         from ..laboratory import ultra_analysis
         return ultra_analysis.optimize(ctx.db, robots, request["plan"], guard, progress)

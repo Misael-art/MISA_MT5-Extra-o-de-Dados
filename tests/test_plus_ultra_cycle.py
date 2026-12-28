@@ -107,3 +107,67 @@ def test_correlations_include_no_exit_days_and_undefined():
     assert result["risk_cents"] == [60,60,0]
     assert result["pairs"][0]["correlation"] == -1 and result["pairs"][0]["same_entries"] == 3
     assert result["pairs"][1]["correlation"] is None
+
+
+def test_future_registration_is_locked_and_depends_on_order_and_costs(env):
+    from copy import deepcopy
+    from mt5_extracao.laboratory import ultra_forward as forward
+    from tests.test_plus_portfolio import _policy, _trade
+    _,ctx = env()
+    plan = _policy([_trade(0)])
+    body = dict(action="ultra_reserve",plan=plan["plan_sha256"],start="2090-01-01",end="2090-04-01")
+    assert run_assessments.parse(body)==body
+    for bad in (dict(end="2090-01-02"),dict(start=None),dict(activate=True)):
+        with pytest.raises(StudyError):
+            run_assessments.parse(dict(body,**bad))
+    def reserve(a,b):
+        return forward.register(ctx.db, plan, a,b)
+    with pytest.raises(ValueError, match="futura"):
+        reserve("2000-01-01","2000-04-01")
+    saved = reserve(body["start"],body["end"])
+    assert reserve(body["start"],body["end"]) == saved
+    with pytest.raises(ValueError,match="reservada"):
+        reserve("2090-02-01","2090-05-01")
+    changed = deepcopy(plan)
+    changed["basis"]["costs"]="other"
+    assert forward.design(changed) != saved["design"]
+    assert forward.design(dict(plan,routes=plan["routes"][::-1])) != saved["design"]
+
+
+def test_bootstrap_requires_enough_independent_days_and_both_directions():
+    from mt5_extracao.laboratory.ultra_forward import statistics, DAY, session_statistics
+    def evaluate(n, side=None, net=1):
+        positions = [dict(entry_msc=i*DAY, exit_msc=i*DAY+10,side=side or (-1)**i, net=net) for i in range(n)]
+        return statistics(dict(deposit_cents=100000),set(range(n+5)),positions,session_statistics.Protocol(),lambda:None)
+    assert not evaluate(8)["passed"] and not evaluate(101,side=1)["passed"]
+    assert not evaluate(101,net=-1)["passed"]
+    result = evaluate(120)
+    assert result["passed"] and result["block"]["sessions"]==125
+    assert not result["activation_authorized"] and not result["economic_approval"]
+
+
+def test_only_one_verified_receipt_can_consume_a_future_window(env, monkeypatch):
+    from datetime import datetime, timezone
+    from mt5_extracao.laboratory import ultra_forward as f
+    from tests.test_plus_portfolio import _policy, _trade
+    _,ctx = env()
+    plan = _policy([_trade(0)])
+    record = f.register(ctx.db,plan,"2090-01-01","2090-04-01")
+    clock = datetime(2090,5,1,tzinfo=timezone.utc)
+    monkeypatch.setattr(f,"datetime",SimpleNamespace(now=lambda zone:clock))
+    plan.update(start_msc=record["start"],end_msc=record["end"])
+    plan["basis"].update(manifest="a",history="bars")
+    plan.pop("plan_sha256")
+    plan["plan_sha256"]=digest(plan)
+    key = portfolio.save(ctx.db,plan)
+    row = dict(entry_msc=record["start"],exit_msc=record["start"]+5,net=2,side=1)
+    gap = dict(differences={},journal_verified=True,positions=[dict(native=row)])
+    receipt = dict(preset=dict(policy=plan),status="portfolio_matches",attribution=gap)
+    monkeypatch.setattr(f.ultra_attempts,"read",lambda db,a:dict(plan=key,state="verified",receipt=digest(a)))
+    monkeypatch.setattr(f.ultra_attempts,"evidence",lambda *a:receipt)
+    monkeypatch.setattr(f.datasets,"load",lambda *a:SimpleNamespace(bars=SimpleNamespace(time=["2090-01-01"])))
+    monkeypatch.setattr(f.tester_history,"digest_python",lambda source:"bars")
+    first = f.assess(ctx.db,ctx.config,"a"*32,lambda:None)
+    assert first == f.assess(ctx.db,ctx.config,"a"*32,lambda:None) and not first["passed"]
+    with pytest.raises(ValueError,match="outro resultado"):
+        f.assess(ctx.db,ctx.config,"b"*32,lambda:None)

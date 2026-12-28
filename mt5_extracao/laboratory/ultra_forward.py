@@ -1,0 +1,145 @@
+"""Registro prospectivo do Ultra. O relógio da janela é o do servidor MT5."""
+from collections import Counter
+from dataclasses import asdict
+from datetime import date, datetime, timedelta, timezone
+import json
+
+from sqlalchemy import text
+
+from ..analytics import datasets
+from ..experiments import store
+from ..experiments.schema import digest
+from ..robots import tester_history, ultra_attempts
+from ..strategies import session_statistics
+from . import champion_portfolio as portfolio
+
+DAY = 86400000
+
+
+def window(start, end):
+    a,b = date.fromisoformat(start), date.fromisoformat(end)
+    if a.isoformat() != start or b.isoformat() != end or not 30 <= (b-a).days <= 730:
+        raise ValueError("Use de 30 a 730 dias, com fim exclusivo.")
+    return tuple((d-date(1970,1,1)).days*DAY for d in (a,b))
+
+
+def design(plan):
+    """Ignora IDs da amostra. Inclui ordem dos gatilhos, gestão e motor."""
+    routes = []
+    for route in plan["routes"]:
+        item = {k:route[k] for k in ("strategy","priority","parameters","orientation","operations",
+                                     "inputs","risk_pct","source","units")}
+        for field in ("robot","source_fingerprint"):
+            if field in route:
+                item[field] = route[field]
+        if "pool" in route:
+            item["pool"] = {k:route["pool"][k] for k in ("rule","fields","constants","axes")}
+        routes.append(item)
+    basis = {k:plan["basis"][k] for k in ("settings","terms","currency","model","costs") if k in plan["basis"]}
+    return digest([routes, basis, {k:plan[k] for k in ("symbol","timeframe","deposit_cents","cap_pct",
+                    "deadlines_us","study_contract","margin_buffer_pct","hours","max_spread_points")}])
+
+
+def _events(conn, kind, scope):
+    rows = conn.execute(text("SELECT event_id,payload_json FROM _experiment_events "
+                             "WHERE kind=:kind AND request_id=:scope ORDER BY event_seq"),
+                        dict(kind=kind,scope=scope))
+    for key, raw in rows:
+        value = json.loads(raw)
+        if key != kind+":"+digest(value):
+            raise ValueError("Registro prospectivo alterado.")
+        yield value
+
+
+def register(db, plan, start, end):
+    a,b = window(start,end)
+    scope = digest([plan["symbol"],plan["timeframe"]])
+    with store.transaction(db) as conn:
+        if a < plan["end_msc"] or a < (datetime.now(timezone.utc).date()+timedelta(days=2)-date(1970,1,1)).days*DAY:
+            raise ValueError("Registre uma janela futura, a partir de depois de amanhã, após o estudo.")
+        previous = list(_events(conn,"ultra_reserve",scope))
+        for item in previous:
+            if item["plan"] == plan["plan_sha256"] and (a,b)==(item["start"],item["end"]):
+                return item
+            if a < item["end"] and item["start"] < b:
+                raise ValueError("Janela já reservada para este ativo e tempo.")
+        family = len(previous)+1
+        policy = session_statistics.Protocol(family=family, draws=min(100000,max(2000,40*family)))
+        record = dict(plan=plan["plan_sha256"], design=design(plan), scope=scope, start=a, end=b,
+                      policy=asdict(policy), economic_approval=False, activation_authorized=False)
+        store.event(conn,"ultra_reserve:"+digest(record),plan["basis"]["protocol"],scope,"ultra_reserve",record)
+    return record
+
+
+def statistics(plan, days, positions, policy, check):
+    """Resultados realizados, incluindo todos os dias observados sem encerramento."""
+    cash = peak = plan["deposit_cents"]
+    pnl, sides = Counter(), Counter()
+    draw = 0.
+    wins = losses = 0
+    for row in sorted(positions,key=lambda r:r["exit_msc"]):
+        day = row["exit_msc"]//DAY
+        if day not in days or row["entry_msc"]//DAY not in days or row["side"] not in (-1,1):
+            raise ValueError("Posição sem cobertura no manifesto da janela.")
+        net = row["net"]
+        pnl[day] += net
+        sides[row["side"]] += 1
+        wins += max(net,0)
+        losses -= min(net,0)
+        cash += net
+        peak = max(peak,cash)
+        draw = max(draw,1-cash/peak)
+    returns = []
+    cash = plan["deposit_cents"]
+    for day in sorted(days):
+        if cash <= 0:
+            raise ValueError("Saldo esgotado na janela futura.")
+        returns.append(pnl[day]/cash)
+        cash += pnl[day]
+    block = session_statistics.bootstrap(returns,policy,check=check)
+    checks = dict(sample=len(days)>=policy.min_sessions and len(positions)>=policy.min_trades,
+                  activity=len({r["entry_msc"]//DAY for r in positions})>=policy.min_active_sessions,
+                  directions=min(sides[1],sides[-1])>=policy.min_by_side,
+                  profit=wins>losses and wins>=policy.min_pf*losses,
+                  drawdown=draw<=policy.max_drawdown and block["dd_p95"] is not None and
+                           block["dd_p95"]<=policy.max_drawdown,
+                  confidence=block["ci"] is not None and block["ci"][0]>0,
+                  significance=block["p_adjusted"] is not None and block["p_adjusted"]<=policy.alpha)
+    return dict(checks=checks, passed=all(checks.values()), block=block, net_cents=wins-losses,
+                realized_drawdown=draw, positions=len(positions), economic_approval=False, activation_authorized=False)
+
+
+def assess(db, config, attempt, check):
+    item = ultra_attempts.read(db,attempt)
+    receipt = ultra_attempts.evidence(db,config,item)
+    plan = portfolio.read(db,item["plan"])
+    scope = digest([plan["symbol"],plan["timeframe"]])
+    with db.engine.connect() as conn:
+        matches = [r for r in _events(conn,"ultra_reserve",scope) if
+                   (r["start"],r["end"],r["design"]) == (plan["start_msc"],plan["end_msc"],design(plan))]
+    if len(matches)!=1 or datetime.now(timezone.utc).timestamp()*1000 < plan["end_msc"]+DAY:
+        raise ValueError("É preciso encerrar uma janela pré-registrada com as mesmas regras e custos.")
+    reservation, gap = matches[0], receipt.get("attribution") or {}
+    if (item["state"] != "verified" or receipt["status"] != "portfolio_matches" or
+            receipt["preset"]["policy"] != plan or gap.get("differences") != {} or not gap.get("journal_verified")):
+        raise ValueError("A janela exige um passe íntegro com posições equivalentes.")
+    check()
+    source = datasets.load(db,plan["basis"]["manifest"])
+    if tester_history.digest_python(source) != plan["basis"]["history"]:
+        raise ValueError("Histórico da janela alterado.")
+    days = {tester_history.epoch(t)//86400 for t in source.bars.time}
+    positions = [r["native"] for r in gap["positions"]]
+    if not days or min(days)*DAY < reservation["start"] or max(days)*DAY >= reservation["end"]:
+        raise ValueError("Manifesto fora da janela registrada.")
+    result = statistics(plan, days, positions, session_statistics.Protocol(**reservation["policy"]), check)
+    result.update(attempt=attempt, receipt=item["receipt"], reservation=digest(reservation), design=reservation["design"],
+                  original=reservation["plan"], plan=item["plan"], start=reservation["start"], end=reservation["end"])
+    check()
+    with store.transaction(db) as conn:
+        for old in _events(conn,"ultra_assessed",scope):
+            if old["reservation"]==result["reservation"]:
+                if old != result:
+                    raise ValueError("A reserva já tem outro resultado. Preserve a primeira medição.")
+                return old
+        store.event(conn,"ultra_assessed:"+digest(result),plan["basis"]["protocol"],scope,"ultra_assessed",result)
+    return result
