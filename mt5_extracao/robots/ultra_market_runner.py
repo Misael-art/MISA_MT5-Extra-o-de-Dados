@@ -296,6 +296,29 @@ def _measure(ctx,plan,item,root,bundle,book,guard,progress):
     return attempts.move(ctx.db,item,state,result=result,receipt=key)
 
 
+def _launch(ctx,robots,plan,state,root,manifest,bundle,guard,progress):
+    """Mesma reserva atômica e mesmo perfil privado para as medições do Tester."""
+    db, config = ctx.db, ctx.config
+    owner=_verified_owner(ctx,plan,state)
+    _same_market(ctx,plan,manifest,owner)
+    job=PortfolioPass(ctx,robots,plan,root,manifest,bundle,owner,progress)
+    lead,=[r for r in robots if r.key==plan["routes"][0]["robot"]]
+    session=sessions.Session(db,config,lead,plan["symbol"],plan["timeframe"],mode="backtest",
+                              native_options=dict(control=guard,portfolio=job),visible=False)
+    job.state=attempts.move(db,state,"reserved",session=session.id)
+    try:
+        session.run()
+        if session.exception:
+            raise session.exception
+        require(session.state=="completed","O Tester não concluiu o passe privado.")
+        evidence=_session_manifest(session.directory)
+        require(evidence["run"]==session.record and evidence["owner_store"]==job.state["store"])
+        return attempts.move(db,job.state,"collecting",report_sha256=session.record["report_sha256"])
+    except Exception:
+        attempts.interrupted(db,job.state)
+        raise
+
+
 def evaluate(ctx,robots,request,*,guard,progress):
     db,config=ctx.db,ctx.config
     action=request["action"]
@@ -322,24 +345,7 @@ def evaluate(ctx,robots,request,*,guard,progress):
     progress("Aguardando uso exclusivo do Tester…")
     with mt5.tester_lease(guard.check):
         if action=="ultra_tester":
-            owner=_verified_owner(ctx,plan,state)
-            _same_market(ctx,plan,manifest,owner)
-            job=PortfolioPass(ctx,robots,plan,root,manifest,bundle,owner,progress)
-            lead,=[r for r in robots if r.key==plan["routes"][0]["robot"]]
-            session=sessions.Session(db,config,lead,plan["symbol"],plan["timeframe"],mode="backtest",
-                                      native_options=dict(control=guard,portfolio=job),visible=False)
-            job.state=attempts.move(db,state,"reserved",session=session.id)
-            try:
-                session.run()
-                if session.exception:
-                    raise session.exception
-                require(session.state=="completed","O Tester não concluiu o passe privado.")
-                evidence=_session_manifest(session.directory)
-                require(evidence["run"]==session.record and evidence["owner_store"]==job.state["store"])
-                state=attempts.move(db,job.state,"collecting",report_sha256=session.record["report_sha256"])
-            except Exception:
-                attempts.interrupted(db,job.state)
-                raise
+            state=_launch(ctx,robots,plan,state,root,manifest,bundle,guard,progress)
         else:
             # Um perfil ainda em uso impede a leitura no lease. Nunca compilar ou lançar na recuperação.
             if state["state"]=="collecting":
@@ -351,3 +357,56 @@ def evaluate(ctx,robots,request,*,guard,progress):
         except Exception:
             attempts.interrupted(db,state)
             raise
+
+
+def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress):
+    """Um único passe técnico com relógio e dados observados. Sem livro econômico."""
+    from ..laboratory import ultra_diagnostic
+    require(acknowledge is True, "Confirme um passe técnico exclusivo no Tester DEMO.")
+    db, config = ctx.db, ctx.config
+    terms = dict(server=window["source"]["server"], currency=window["account"]["currency"],
+                 leverage=window["account"]["leverage"])
+    _, observed = ctx.gateway.portfolio_observation(window["symbol"],terms)
+    guard.check()
+    plan = ultra_diagnostic.benchmark(robots,window,observed,count)
+    require(plan.get("purpose")==ultra_diagnostic.PURPOSE and "study" not in plan)
+    require(not guard.limits.max_jobs or guard.limits.max_jobs >= count+2,
+            "Orçamento insuficiente para a grade do ensaio.")
+    ready = prepare(ctx,robots,plan,guard=guard,progress=progress)
+    state = attempts.read(db,ready["attempt"])
+    root,manifest,bundle = _load(db,config,state,plan,robots,guard)
+    require(state["state"]=="ready" and ready["signature"]==digest(state)
+            and manifest["coverage"]["rows"]==window["rows"] and manifest["tick_sha256"]==window["tick_sha256"],
+            "A fita importada foi alterada. Prepare uma nova base de diagnóstico.")
+    with mt5.tester_lease(guard.check):
+        state = _launch(ctx,robots,plan,state,root,manifest,bundle,guard,progress)
+        try:
+            return diagnostic_readback(ctx,state,root,bundle,guard)
+        except Exception:
+            attempts.interrupted(db,state)
+            raise
+
+
+def diagnostic_readback(ctx, state, root, bundle, guard):
+    """A prova desta grade nunca recebe o estado verified, mesmo com cobertura perfeita."""
+    from ..laboratory import ultra_diagnostic
+    plan=bundle["preset"]["policy"]
+    require(plan.get("purpose")==ultra_diagnostic.PURPOSE and "study" not in plan
+            and state["plan"]==plan["plan_sha256"] and state["state"]=="collecting")
+    _,common,journal,html,tape,report_hash=_artifacts(ctx,state,root,bundle,guard.check)
+    ticks=market.compare_probe(root/"market",tape,binding=bundle["binding"],agent_journal=journal,
+                               manifest_hash=bundle["manifest_hash"],check=guard.check)
+    source=mt5.read_log_text(html)
+    quality=tester_report(source,"4")
+    metrics=ultra_diagnostic.measure(dict(bundle,binary_sha256=state["binary"]),ticks,journal,quality,guard.check,common,root,source)
+    require(journal.unchanged() and _hash(html)==report_hash and _hash(tape)==ticks["tape_sha256"])
+    receipt=dict(bundle,attempt=state["attempt"],session=state["session"],binary_sha256=state["binary"],
+                 report_sha256=report_hash,journals=journal.hashes,status="diagnostic_only",
+                 tester_data_quality=quality,native_ticks=ticks,comparison=metrics,activation_authorized=False,economic_approval=False)
+    key=digest(receipt)
+    output=root/("receipt-"+key+".json")
+    if not output.exists():
+        attempts.write(output,encoded(receipt).encode())
+    require(_hash(output)==key)
+    item=attempts.move(ctx.db,state,"insufficient",result=metrics,receipt=key)
+    return attempts.summary(item)
