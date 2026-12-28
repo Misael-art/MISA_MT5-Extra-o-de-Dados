@@ -728,3 +728,7 @@ O Expert acumula dois histogramas fixos, com classes de 10 µs por tick e 100 µ
 ### P7 · Monitoramento por condição
 
 A seção **Monitoramento de pesquisa** recalcula o estado ao consultar as tentativas. Usa as janelas prospectivas encerradas em ordem cronológica. Uma janela sem avaliação, falha estatística ou líquido negativo suspende a classificação. A recuperação exige duas janelas seguidas com critérios satisfeitos e contribuição realizada positiva. Uma janela sem operação interrompe a sequência. Uma falha técnica na última tentativa também suspende a carteira. Esses critérios conservadores são de pesquisa e não enviam ordens nem mudam o Manual. Três testes verificam perda, ausência de avaliação, requalificação e identificação da condição no grupo.
+
+### P8 · Repetição no Tester DEMO
+
+Use **Comparar os dois últimos passes DEMO** depois de preparar e confirmar duas tentativas em sessões privadas distintas. As duas precisam de encerramento íntegro, posições simultâneas, medição de latência, mesma versão do terminal, fonte, pacote, fita, decisões, posições, negócios e totais. A assinatura específica da tentativa muda o binário. Cada recibo mantém esse vínculo. A análise prospectiva exige o par e usa o mais recente. Uma tentativa interrompida só pode ser relida. Testes sintéticos verificam passe isolado, divergência dos negócios, tentativa mais recente pendente e consumo da reserva. Não houve teste em conta. A aceitação física ainda exige duas sessões autorizadas com os insumos qualificados.

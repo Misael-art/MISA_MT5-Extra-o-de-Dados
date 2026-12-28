@@ -116,7 +116,7 @@ export function trialPanel(view) {
           h("h4", {}, names[row.state] + " · " + fmt.dateTime(row.created) + " · " + row.attempt.slice(0, 12)),
           row.package && h("p", { class: "hint" }, "SHA-256 do arquivo destinado ao Expert · " + row.package),
           row.result && measurements(row.result),
-          row.state === "verified" && assessment(row),
+          row.state === "verified" && row === status.attempts[0] && assessment(row),
           h("div", { class: "toolbar wrap" },
             row.package && save("Baixar Ultra para o Expert", "package"), row.result && save("Baixar recibo", "receipt"),
             row.can_recover && assessmentButton("Conferir arquivos sem repetir passe", {
@@ -127,6 +127,7 @@ export function trialPanel(view) {
             assessmentButton("Executar carteira no Tester", start, refresh, "/api/backtests/tester")));
       });
       const estimate = status.estimate;
+      const replay = h("p");
       const day = ms => new Date(ms).toISOString().slice(0,10);
       const ticksLink = Number.isFinite(view.start_msc) && Number.isFinite(view.end_msc) &&
         h("a", { class:"btn", href:"#/dados?"+new URLSearchParams({ abrir:"ticks", symbol:view.symbol,
@@ -142,6 +143,9 @@ export function trialPanel(view) {
           h("p", {}, estimate.rows + " ticks · aproximadamente " + fmt.num(estimate.per_tape * 2 / 1048576) +
             " MiB para as duas fitas, além do terminal, do histórico e dos diários."),
           assessmentButton("Preparar arquivo e fita de mercado", { action: "ultra_prepare", plan: view.id }, refresh)),
+        h("p",{class:"hint"},"Para validar a repetição prepare uma nova fita e confirme o segundo passe. Uma tentativa interrompida admite apenas leitura dos arquivos."),
+        assessmentButton("Comparar os dois últimos passes DEMO",{action:"ultra_replay",plan:view.id},
+          r=>clear(replay,"Reprodução técnica conferida · "+r.signature.slice(0,12)+" · sem aceite econômico.")),replay,
         items);
     } catch (error) { if (id === ticket) clear(content, errorBox(error)); }
   }

@@ -167,8 +167,12 @@ def test_only_one_verified_receipt_can_consume_a_future_window(env, monkeypatch)
     monkeypatch.setattr(f.ultra_attempts,"evidence",lambda *a:receipt)
     monkeypatch.setattr(f.datasets,"load",lambda *a:SimpleNamespace(bars=SimpleNamespace(time=["2090-01-01"])))
     monkeypatch.setattr(f.tester_history,"digest_python",lambda source:"bars")
+    from mt5_extracao.laboratory import ultra_replay
+    passes = {"attempts":["a"*32,"c"*32]}
+    monkeypatch.setattr(ultra_replay, "verify", lambda *a:passes.copy())
     first = f.assess(ctx.db,ctx.config,"a"*32,lambda:None)
     assert first == f.assess(ctx.db,ctx.config,"a"*32,lambda:None) and not first["passed"]
+    passes["attempts"]=["b"*32,"c"*32]
     with pytest.raises(ValueError,match="outro resultado"):
         f.assess(ctx.db,ctx.config,"b"*32,lambda:None)
 
@@ -200,3 +204,44 @@ def test_pooled_attribution_requires_original_condition(env, monkeypatch):
     assert totals["1.2"]==dict(n=1,net_cents=-70) and totals["1.1"]["n"]==0
     with pytest.raises(ValueError,match="vínculo"):
         condition_totals(plan,[pair(1)])
+
+
+def test_replay_requires_distinct_sessions_and_same_deals(env,monkeypatch):
+    from copy import deepcopy
+    from mt5_extracao.laboratory import ultra_replay as replay
+    from mt5_extracao.robots import ultra_attempts as attempts
+    from tests.test_plus_portfolio import _policy, _trade
+    _,ctx = env()
+    db = ctx.db
+    plan = _policy([_trade(0),_trade(1)])
+    key = portfolio.save(db,plan)
+    receipt = dict(status="portfolio_matches", activation_authorized=False, economic_approval=False,
+        preset=dict(policy=plan), manifest_hash=digest("m"), preset_sha256=digest("p"),
+        source_closure_sha256=digest("source"), package_sha256=digest("pkg"),
+        comparison=dict(status="portfolio_matches", issues=[], synchronization=dict(complete=True),
+            tick_comparison=dict(status="tick_stream_matches",account_margin_mode=2,observed_ticks=50,
+                                 tape_sha256=digest("tape"),terminal_build=5110),
+            performance=dict(latency={"tick":{}},ticks=50,late_ticks=0,late_bars=0),
+            peak=dict(chronological=2),final=dict(settled=True,open_positions=0,pending_orders=0),
+            deals=[1,2,3,4],owners=[1,2],totals=dict(deals=4)),
+        attribution=dict(differences={},journal_verified=True,matched=2,positions=[1,2]))
+    saved = {}
+    monkeypatch.setattr(attempts,"evidence",lambda db,cfg,item:saved[item["session"]])
+    for letter in "ab":
+        if letter=="b":
+            with pytest.raises(ValueError,match="duas tentativas"):
+                replay.verify(db,None,key,lambda:None)
+        item = attempts.create(db,key)
+        session = letter*32
+        saved[session]=dict(deepcopy(receipt),session=session)
+        for state in ("ready","reserved","compiling","testing","collecting","verified"):
+            fields = dict(session=session) if state=="reserved" else dict(receipt=digest(letter)) if state=="verified" else {}
+            item=attempts.move(db,item,state,**fields)
+    result = replay.verify(db,None,key,lambda:None)
+    assert result["technical_replay"] and not result["activation_authorized"]
+    saved["a"*32]["comparison"]["deals"].reverse()
+    with pytest.raises(ValueError,match="deals"):
+        replay.verify(db,None,key,lambda:None)
+    attempts.create(db,key)
+    with pytest.raises(ValueError,match="duas tentativas"):
+        replay.verify(db,None,key,lambda:None)

@@ -50,7 +50,7 @@ def parse(body, *, native=False):
                 not _token(body["signature"]) or not _token(body["roster"])):
             raise StudyError("parametro_invalido", "Confira a assinatura da grade e das revisões disponíveis.")
         return dict(body)
-    if body.get("action") in ("ultra_optimize","ultra_analysis","ultra_verify","ultra_prepare"):
+    if body.get("action") in ("ultra_replay","ultra_optimize","ultra_analysis","ultra_verify","ultra_prepare"):
         if set(body) != {"action","plan"} or not _token(body["plan"]):
             raise StudyError("parametro_invalido", "Escolha o plano congelado.")
         return dict(body)
@@ -92,6 +92,9 @@ def document(db, ident, download):
 
 def execute(ctx, request, *, guard, progress):
     robots = presets._catalog(ctx.config, ctx.db)
+    if request["action"] == "ultra_replay":
+        from ..laboratory import ultra_replay
+        return ultra_replay.verify(ctx.db, ctx.config, request["plan"], guard.check)
     if request["action"] in ("ultra_reserve", "ultra_assess"):
         from ..laboratory import ultra_forward
         if request["action"] == "ultra_assess":

@@ -111,6 +111,10 @@ def statistics(plan, days, positions, policy, check):
 
 def assess(db, config, attempt, check):
     item = ultra_attempts.read(db,attempt)
+    from . import ultra_replay
+    replay = ultra_replay.verify(db, config, item["plan"], check)
+    if attempt != replay["attempts"][0]:
+        raise ValueError("Selecione a tentativa mais recente do par conferido.")
     receipt = ultra_attempts.evidence(db,config,item)
     plan = portfolio.read(db,item["plan"])
     scope = digest([plan["symbol"],plan["timeframe"]])
@@ -133,7 +137,7 @@ def assess(db, config, attempt, check):
         raise ValueError("Manifesto fora da janela registrada.")
     result = statistics(plan, days, positions, session_statistics.Protocol(**reservation["policy"]), check)
     result["conditions"] = condition_totals(plan, gap["positions"])
-    result.update(attempt=attempt, receipt=item["receipt"], reservation=digest(reservation), design=reservation["design"],
+    result.update(replay=replay, attempt=attempt, receipt=item["receipt"], reservation=digest(reservation), design=reservation["design"],
                   original=reservation["plan"], plan=item["plan"], start=reservation["start"], end=reservation["end"])
     check()
     with store.transaction(db) as conn:
