@@ -700,3 +700,7 @@ Reproduza com `tests/test_plus_book_reader.py` e as versões de navegador e Post
 ### P0 · Conciliação por posição
 
 O Tester da carteira registra divergência se faltarem operações ou se mudarem horário em milissegundos, volume, custos, líquido individual, pico ou sobreposição. A tela detalha as contagens. No teste de recuperação, um centavo a mais seguido de um a menos obtinha aceite indevido. Os seis casos de leitura passaram após a correção, inclusive troca de componentes do custo. Projeções continuam usando volumes individuais. Divergências de trajetória exigem novo passe controlado. Recibos históricos permanecem inalterados.
+
+### P1 · Métodos do pacote
+
+Em Compor Ultra, abra a ficha de cada rota. Nos grupos, a ficha descreve o primeiro gatilho. A composição confere estratégia, direção e parâmetros contra o pacote. O diário precisa trazer os sete campos de gestão finitos. Passaram 15 testes locais cobrindo os nove perfis, a composição e as falhas de leitura de regras. A qualificação nativa permanece por revisão e por método. As variantes exclusivas do Python, inclusive entradas sem adaptador, não são promovidas.

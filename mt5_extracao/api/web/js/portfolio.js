@@ -59,6 +59,10 @@ function projection(view, show) {
     table([
       { label: "Prioridade", value: r => r.priority + 1 },
       { label: "Estratégia", value: r => r.strategy },
+      { label: "Método operacional", value: r => r.method ? h("details", {},
+        h("summary", {}, r.members ? "Regras da primeira condição" : "Compra, venda e gestão"),
+        ...Object.entries(r.method).map(([key, value]) => h("p", {}, h("strong", {}, key+" · "),value))) :
+        "Ficha indisponível" },
       { label: "Identificador MT5", value: r => r.magic },
       { label: "Pacote", value: r => r.members ? r.members+" condições · "+r.set_hash.slice(0,12) :
           r.package.slice(0, 12) + " · v" + r.revision },

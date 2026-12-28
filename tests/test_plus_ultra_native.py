@@ -379,3 +379,11 @@ def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path,
     (root/("receipt-"+saved["receipt"]+".json")).write_text("{}",encoding="utf-8")
     with pytest.raises(ValueError):
         attempts.evidence(db,ctx.config,saved)
+
+
+@pytest.mark.parametrize("bad", [[], ["0"]*6, ["0"]*8, ["0","0","NaN","0","0","0","0"], ["1"]*7])
+def test_incomplete_or_nonfinite_rules_cannot_qualify(bad):
+    observer = _reference()
+    observer.rules["1"][2] = None
+    observer.consume("RULES", ["1", *bad])
+    assert observer.reasons["rules"] == 1

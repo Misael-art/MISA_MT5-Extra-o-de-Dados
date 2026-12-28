@@ -254,3 +254,16 @@ def test_two_artificial_attestations_real_named_manual_decode_projection_and_rep
         portfolio.book_rows(0,original,spec,configuration)
     with pytest.raises(ValueError):
         portfolio.reproduce(db,robots,ident,**callbacks)
+
+
+@pytest.mark.parametrize("key", sorted(portfolio.MARKET_NATIVE))
+def test_rules_sheet_for_all_portfolio_profiles(key):
+    from mt5_extracao.composition import base_composition
+    data = base_composition(key, symbol="EURUSD", timeframe="M15", risk_fraction=.005).to_dict()
+    row = dict(strategy=key, parameters=data["strategy"]["params"], symbol="EURUSD", timeframe="M15",
+               risk_pct=".5", orientation=data["orientation"],
+               operations={k:v for k,v in data.items() if k not in
+                           ("context","strategy","orientation","sizing","composition_schema_version")})
+    sheet = portfolio.method(row)
+    assert all(sheet[k] for k in ("Compra","Venda","Stop","Alvo","Saída","Execução"))
+    assert "0.5%" in sheet["Lote"]

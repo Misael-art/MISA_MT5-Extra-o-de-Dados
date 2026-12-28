@@ -210,8 +210,10 @@ class Decisions:
                 self.pending.discard(key)
             elif kind=="RULES":
                 expected=self.rules.get(row[0])
-                if not expected or any(n is not None and not math.isclose(float(v),n,abs_tol=1e-8)
-                                       for v,n in zip(row[1:],expected)):
+                if (not expected or len(row) != 1 + len(expected) or
+                        any(not math.isfinite(float(v)) or
+                            (n is not None and not math.isclose(float(v), n, abs_tol=1e-8))
+                            for v,n in zip(row[1:],expected))):
                     self._fault("rules",owner=row[0])
             return False
         return True

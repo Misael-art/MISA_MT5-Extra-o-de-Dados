@@ -20,7 +20,7 @@ from ..presets import candidate_parity, candidates, execution, manual, STRATEGY_
 from ..robots import store as runs, tester_history
 from ..strategies import contract, verdicts
 from . import portfolio_attribution as attribution
-from .ultra_catalog import MARKET_NATIVE
+from .ultra_catalog import MARKET_NATIVE, method
 
 SCHEMA = "mt5x-carteira-campeoes/1"
 CATALOGUE = "mt5x-ultra-catalogue/1"
@@ -142,6 +142,10 @@ def _route(db, robots, selected, i, check, *, qualifications):
                  robot=body["robot"], source_fingerprint=package.manifest["native"]["robot"]["fingerprint"],
                  holdout=body["holdout"], reimport=body["reimport"], parameters=data["parameters"],
                  units=data["history"]["digits"], orientation=args["orientation"], operations=operations)
+    _require(args["strategy"]["params"] == data["parameters"] and
+             args["strategy"]["key"] == data["family"]["robot"].removeprefix("python:")
+             and args["orientation"]["mode"] == "normal" and method(route),
+             "A estratégia, o sentido ou o método diverge do pacote da carteira.")
     window = package.manifest["test_context"]
     basis = dict(symbol=scope["symbol"], timeframe=scope["timeframe"], currency=original["currency"],
                  deposit_cents=attribution.cents(window["deposit"]), manifest=data["manifest"],
@@ -368,7 +372,7 @@ def summary(plan):
                 conditions=sum(map(count, plan["routes"])), groups=len(plan["index"]["groups"]),
                 routes=[dict({k:item[k] for k in ("priority", "strategy", "risk_pct", "origin", "package", "revision",
                                                    "comparison", "candidate", "magic")},
-                             **({"members": count(item), "set_hash": digest(item["pool"])} if "pool" in item else {}))
+                             method=method(item), **({"members": count(item), "set_hash": digest(item["pool"])} if "pool" in item else {}))
                         for item in plan["routes"]],
                 economic_approval=False, activation_authorized=False)
 
