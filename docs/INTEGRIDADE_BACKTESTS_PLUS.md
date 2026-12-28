@@ -905,3 +905,9 @@ Os 13 testes de contrato e geração passaram. A compilação conjunta depende d
 A seleção por estratégia pode receber uma lista de métodos ou extensões já congeladas. Cada extensão vincula os parâmetros nativos, o pacote, a orientação, a fonte, o responsável técnico, a revisão, as regras e o risco em pontos-base. A soma de verificação identifica alterações e não certifica procedência ou retorno. O pacote de diagnóstico passa a guardar essa associação com uma identidade por método. Não há conversão automática de vencedor econômico, migração de .set antigos nem autorização de operação.
 
 Passaram 23 casos de geração, reconstrução, adulteração e compatibilidade do diagnóstico. O gerador recusa exportar ciclos até receber a gestão integrada.
+
+### Gradientes P3 · Dimensionamento do ciclo antes da raiz
+
+O dimensionamento considera a perda ao stop com custos, o passo de lote e os pesos inteiros de todas as entradas possíveis, inclusive retornos. O cálculo em MQL5 consulta lucro e margem por nível antes de enviar a raiz. O orçamento vigente limita a quantidade e um nível além do stop ou do alvo impede a abertura. Saltos de preço ainda podem exceder a perda estimada.
+
+Foram aprovados 22 testes. A reposição mostrou por que arredondar apenas o total é incorreto. No exemplo com cinco pernas, o próximo vetor custa 498,40 centavos antes de arredondar e 501 centavos com arredondamento conservador por perna, acima do limite de 500.
