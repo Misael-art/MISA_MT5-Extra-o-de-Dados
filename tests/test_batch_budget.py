@@ -386,3 +386,18 @@ def test_cli_partial_text_keeps_existing_totals_and_lists_pending_separately(env
     out = capsys.readouterr().out
     assert "Lote interrompido: 1 testado(s), 0 pulado(s), 0 sem teste, 1 pendente(s)." in out
     assert len(env.tested) == 1
+
+
+def test_reserve_private_profile_before_creation_and_recheck_disk(tmp_path,monkeypatch):
+    import shutil
+    path = tmp_path/"new"/"profile"
+    ctrl = budget.Budget()
+    ctrl.check(path=path,reserve_bytes=1024)
+    assert not path.exists() and ctrl.measurements["free_bytes"]>0
+    path.mkdir(parents=True)
+    def denied(where):
+        assert where == path
+        raise PermissionError("sem acesso ao destino")
+    monkeypatch.setattr(shutil,"disk_usage",denied)
+    with pytest.raises(budget.Interrupted,match="medir"):
+        ctrl.check(path=path,reserve_bytes=1024)

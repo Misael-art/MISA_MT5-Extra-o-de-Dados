@@ -72,12 +72,23 @@ def _json(value):
 def _sample(path, *, cpu_interval=None):
     import psutil
     import shutil
+    # O perfil privado é reservado antes do mkdir. Só suba se o componente
+    # ainda não existe. Erros de acesso e links quebrados continuam bloqueando.
+    path = Path(path).absolute()
+    while True:
+        try:
+            free = shutil.disk_usage(path).free
+            break
+        except FileNotFoundError:
+            if path == path.parent or path.is_symlink():
+                raise
+            path = path.parent
     proc = psutil.Process()
     io = proc.io_counters() if hasattr(proc, "io_counters") else None
     return dict(cpu=psutil.cpu_percent(interval=cpu_interval), ram=psutil.virtual_memory().percent,
                 rss=proc.memory_info().rss, cpu_seconds=sum(proc.cpu_times()[:2]),
                 read_bytes=getattr(io, "read_bytes", None), write_bytes=getattr(io, "write_bytes", None),
-                free_bytes=shutil.disk_usage(path).free)
+                free_bytes=free)
 
 
 _SCHEMA_LOCK = threading.RLock()
