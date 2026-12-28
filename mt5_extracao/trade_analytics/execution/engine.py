@@ -15,7 +15,7 @@ torna o modo base idêntico ao backtest (paridade testada) e os outros modos com
     policy = ExitPolicy.from_rules(strategy.exit_rules())     # modo base do robô Python
     result = simulate(trades, bars, spec, cfg, policy, atr)    # trades = ledger.load(...) de um run
 """
-import math
+from decimal import Decimal
 from dataclasses import dataclass, field, replace
 from typing import List, Optional
 
@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from mt5_extracao.strategies.backtester import EXIT_REASONS, BacktestConfig, SymbolSpec, Trade, execution_spreads
+from mt5_extracao.strategies.settlement import PositionPnl, partial_volume
 from mt5_extracao.strategies.temporal import TemporalPolicy,source_age_ms
 from mt5_extracao.strategies.equity import cashflow_values, floating_metrics, unitized_equity, valuation_metadata
 
@@ -174,7 +175,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
             target = None
         exit_orig = _bar_index(times, t.exit_time) if not pd.isna(t.exit_time) else None
         reason_orig = t.exit_reason
-        pos = {"stop": stop, "kind": "stop", "remaining": volume, "pnl": -cfg.commission_per_lot * volume,
+        result = PositionPnl(spec, cfg, d, volume, times)
+        pos = {"stop": stop, "kind": "stop", "remaining": volume,
                "partial": False, "be": False, "lots": [[entry, volume, i0]], "next_level": 1}
         grid = policy.grid_levels > 0
         spacing = None
@@ -191,24 +193,26 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
             return (ask if d < 0 else bid) - d * slip
 
         def close_part(vol, price, i, kind="partial", phase="intrabar"):
-            # fecha `vol` lotes, do mais antigo para o mais novo (com gradiente há vários preços de entrada)
+            # Fecha os lotes do mais antigo para o mais novo, inclusive no gradiente.
+            price = price_level(price)
+            if not np.isfinite(price):
+                raise ValueError("Preço de saída fora da grade do contrato.")
             left = vol
             for lot in pos["lots"]:
                 take = min(lot[1], left)
                 if take <= 0:
                     continue
-                if cfg.swap:
-                    pos["pnl"] += spec.swap_money(d, take, times.iloc[lot[2]], times.iloc[i])
-                pos["pnl"] += (price - lot[0]) * d * ppu * take - cfg.commission_per_lot * take
+                result.close(lot[0], price, take, lot[2], i)
                 lot[1] = round(lot[1] - take, 8)
                 left = round(left - take, 8)
             pos["lots"] = [lot for lot in pos["lots"] if lot[1] > 1e-12]
             pos["remaining"] = round(pos["remaining"] - vol, 8)
             if journal is not None:
-                journal.record(len(out), i, kind, phase, pos["remaining"], pos["pnl"],
+                journal.record(len(out), i, kind, phase, pos["remaining"], result.realized,
                                direction=d,
                                source_seq=getattr(t, "seq", None), fill_price=price, fill_volume=vol,
-                               net_pnl=pos["pnl"] if kind == "exit" else None)
+                               net_pnl=result.realized if kind == "exit" else None)
+            return price
 
         def add_levels(i, lo, hi, op):
             """Abre os níveis do gradiente tocados nesta barra (ordem limite/stop, preenchida no nível ou na abertura)."""
@@ -225,7 +229,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                     ((hi >= level) if d > 0 else (lo <= level))
                 if not touched:
                     break
-                lot = volume * policy.grid_lot_factor
+                lot = float(Decimal(str(volume)) * Decimal(str(policy.grid_lot_factor)))
                 if (policy.grid_max_volume and pos["remaining"] + lot > policy.grid_max_volume + 1e-12 or
                         clock and (lot < spec.volume_min - 1e-12 or lot > spec.volume_max + 1e-12 or
                                    abs(lot / spec.volume_step - round(lot / spec.volume_step)) > 1e-8 or
@@ -238,16 +242,16 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 price = op if gapped else level
                 # os níveis são medidos no lado que fecha a posição (bid na compra, ask na venda); entrar é o outro lado
                 spread = spr_open[i] if gapped or op == level else spr[i]
-                price += d * (spread + (slip if clock and sign > 0 else 0))
+                price = price_level(price + d * (spread + (slip if clock and sign > 0 else 0)))
                 previous = pos["lots"][-1][0]
                 pos["lots"].append([price, lot, i])
                 pos["remaining"] = round(pos["remaining"] + lot, 8)
-                pos["pnl"] -= cfg.commission_per_lot * lot
+                result.add(lot)
                 pos["next_level"] = k + 1
                 adds += 1
                 if journal is not None:
                     journal.record(len(out), i, "add", "open" if gapped or op == level else "intrabar",
-                                   pos["remaining"], pos["pnl"], source_seq=getattr(t, "seq", None),
+                                   pos["remaining"], result.realized, source_seq=getattr(t, "seq", None),
                                    fill_price=price, fill_volume=lot, direction=d)
                 if sign > 0 and policy.grid_trail_stop:
                     if (previous > pos["stop"]) if d > 0 else (previous < pos["stop"]):
@@ -258,22 +262,22 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         def close_all(i, price, reason, phase=None):
             pos["peak_volume"] = max(volume, stats_volume_trade[0])
             phase = phase or ("open" if reason == "signal" else "close" if reason in ("time", "eod", "end") else "intrabar")
-            close_part(pos["remaining"], price, i, "exit", phase)
+            price = close_part(pos["remaining"], price, i, "exit", phase)
             out.append(Trade(direction=d, entry_time=times.iloc[i0], exit_time=times.iloc[i], entry_price=entry,
-                             exit_price=float(price), volume=float(pos["peak_volume"]), pnl=float(pos["pnl"]),
-                             r_multiple=float(pos["pnl"] / (risk_px * ppu * volume)), bars=i - i0 + 1,
+                             exit_price=float(price), volume=float(pos["peak_volume"]), pnl=result.realized,
+                             r_multiple=float(result.realized / (risk_px * ppu * volume)), bars=i - i0 + 1,
                              exit_reason=EXIT_REASONS[reason], equity_before=float("nan"), stop_price=stop,
                              target_price=target))
             source_seqs.append(getattr(t, "seq", None))
-            balances[i] += pos["pnl"]
-            floating[i] += pos["pnl"]
-            closed_changes[i + 1] += pos["pnl"]
+            balances[i] += result.realized
+            floating[i] += result.realized
+            closed_changes[i + 1] += result.realized
 
         closed = False
         stats_volume[0] = max(stats_volume[0], volume)
         stats_volume_trade = [volume]
         if journal is not None:
-            journal.record(len(out), i0, "entry", "open", volume, pos["pnl"],
+            journal.record(len(out), i0, "entry", "open", volume, result.realized,
                            direction=d,
                            source_seq=getattr(t, "seq", None), fill_price=entry, fill_volume=volume)
         pending_temporal=None
@@ -315,7 +319,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 before_target = target is None or (target - level) * d > 0
                 if before_target and (level-entry)*d > 0 and (hi >= level if d > 0 else lo <= level):
                     step = spec.volume_step or spec.volume_min
-                    part = math.floor(volume * policy.partial_fraction / step + 1e-9) * step
+                    part = partial_volume(volume, policy.partial_fraction, step)
                     if part >= spec.volume_min and pos["remaining"] - part >= spec.volume_min - 1e-12:
                         pos["partial"] = True
                         close_part(part, max(op, level) if d > 0 else min(op, level), i,
@@ -361,32 +365,21 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 close_all(i, fill_exit(c[i], ask_close[i]), kind)
                 closed = True
                 break
+            mark = ask_close[i] if d < 0 else c[i]
+            net = result.mark(mark, pos["lots"], i)
             if temporal is not None and temporal.enabled:
                 available=bar_end_in_source(times.iloc[i],observation_timeframe)
                 age=source_age_ms(times.iloc[i0],available)
-                mark = ask_close[i] if d < 0 else c[i]
-                net=pos["pnl"]+sum((mark-price)*d*ppu*vol for price,vol,opened in pos["lots"])
-                if cfg.swap:net+=sum(spec.swap_money(d,vol,times.iloc[opened],times.iloc[i]) for price,vol,opened in pos["lots"])
                 decision,er_context=decide(temporal,age,float(net),er_values,i,direction=d,opened_index=i0)
                 if decision not in ("hold","unavailable"):
                     pending_temporal=decision
                     temporal_trace.append(dict(event="decision",cycle_seq=len(out),available_at=available.isoformat(),opened_at=times.iloc[i0].isoformat(),age_ms=age,net_observed=float(net),reason=decision,**er_context))
             if i < n - 1:
-                balances[i] += pos["pnl"]
-                mark = ask_close[i] if d < 0 else c[i]
-                floating[i] += pos["pnl"]
-                marked_pnl = pos["pnl"]
-                for price, vol, opened in pos["lots"]:
-                    marked = (mark - price) * d * ppu * vol
-                    floating[i] += marked
-                    marked_pnl += marked
-                    if cfg.swap:
-                        accrued_swap = spec.swap_money(d, vol, times.iloc[opened], times.iloc[i])
-                        floating[i] += accrued_swap
-                        marked_pnl += accrued_swap
+                balances[i] += result.realized
+                floating[i] += net
                 if journal is not None:
-                    journal.record(len(out), i, "mark", "close", pos["remaining"], pos["pnl"],
-                                   source_seq=getattr(t, "seq", None), net_pnl=marked_pnl, direction=d)
+                    journal.record(len(out), i, "mark", "close", pos["remaining"], result.realized,
+                                   source_seq=getattr(t, "seq", None), net_pnl=net, direction=d)
         if not closed:
             close_all(n - 1, fill_exit(c[n - 1], ask_close[n - 1]), "end")
     closed_balance = cfg.initial_equity + np.cumsum(closed_changes[:-1]) + np.cumsum(flows)
