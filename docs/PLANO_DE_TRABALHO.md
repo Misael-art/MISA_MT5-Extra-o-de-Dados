@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**MT5 Plus · Pesquisa AO/AC** · [Inclinações de uma barra](estrategias.md#aoac--inclinações) no catálogo Python, grade com três entradas, estudo de eventos e Expert de pesquisa exclusivo do Tester. Paridade de operações e qualificação econômica pendentes.
+
 <a id="plus-integridade"></a>
 ## MT5 Plus · integridade do backtest e da evidência
 **Ciclo de pesquisa Ultra P0 a P8** · [Implementação e evidências](INTEGRIDADE_BACKTESTS_PLUS.md#ciclo-ultra). Os números deste ciclo seguem a revisão de carteira de 28/12 e são independentes das entregas históricas abaixo.

@@ -37,6 +37,72 @@ No Linux use `./run.sh --cli <comando>`; no Windows `run.bat --cli <comando>` (s
 Na interface gráfica: menu **Estratégias** → *Triagem de ativos*, *Validar estratégias* ou
 *Gerar relatório e abrir no navegador*. Os símbolos selecionados na tela principal vêm preenchidos.
 
+## AO/AC · Inclinações
+
+Em **Backtests**, selecione **AO/AC · Inclinações** (`python:ao_ac_slope`).
+Para comparar as entradas, use a grade de parâmetros registrados no lote.
+Na revisão, confira as três fichas, os custos, o relógio e a especificação.
+A grade muda apenas `entry_mode`. Os controles financeiros existentes continuam
+valendo. Sem contrato, use o estudo de eventos abaixo.
+
+| Modo | Compra | Venda |
+|---|---|---|
+| 0 · inicial | A contínua cruza zero para cima | A contínua cruza zero para baixo |
+| 1 · linhas | Depois de 0, a contínua passa acima da tracejada enquanto positiva | Depois de 0, passa abaixo enquanto negativa |
+| 2 · alternativa | Depois de 0, a tracejada cruza zero para cima com a contínua positiva | Depois de 0, cruza zero para baixo com a contínua negativa |
+
+Em **Operar → Inclinações**, a contínua é ΔAO e a tracejada é ΔAC, ambas de uma
+barra. A [definição canônica](analytics/T19.5_AO_AC.md) implica
+`ΔAO − ΔAC = [AO(t) − AO(t−5)] / 5`. Assim, o segundo cruzamento mede a mudança
+de sinal da variação de cinco barras do mesmo AO. Pode ocorrer depois do
+primeiro impulso sem que o preço continue avançando.
+
+A primeira comparação após 39 barras válidas e regulares só estabelece o
+lado. A igualdade mantém o último lado estrito, com tolerância numérica de
+32 épsilons de máquina vezes o módulo da máxima. Lacuna reinicia a comparação.
+Uma virada cancela o aviso anterior. Nos modos 1 e 2 só vale o primeiro
+cruzamento a favor nas cinco barras seguintes, nunca na própria barra da virada.
+Não se acrescenta lote. Cada modo simula sua própria entrada. O sinal usa
+o fechamento, com execução na abertura seguinte disponível, inclusive se houver
+um intervalo sem cotações. O stop inicial fica a 2 ATR(14) do fechamento por
+padrão. Sai na virada oposta da contínua ou pelo stop, sem alvo fixo.
+
+### Como conferir o estudo
+
+Com o ambiente do projeto, leia a base local em horário do servidor. Exemplo
+para EURUSD M1 de cinco casas com preços bid e spread em pontos.
+
+```bash
+python -m scripts.study_ao_ac_slope database/mt5_data.db 2026-12-01 "2026-12-23 23:59"
+python -m pytest -q tests/test_plus_ao_ac_slope.py tests/test_ao_ac.py
+./run.sh --cli robots new MT5X_AoAcSlope --template ao-ac-slope --dir exports/ao-ac
+```
+
+O estudo produz um resumo e a impressão digital das barras carregadas, sem
+gravar nada na base. Cada observação começa na próxima abertura e termina
+1, 5 ou 10 minutos depois, sem atravessar lacunas ou o fim da seleção.
+Aplique o spread da entrada na compra e o da saída na venda. O campo
+`increment` compara o resultado após spread com a média de avisos ainda sem
+confirmação de mesma idade, lado e faixa de quatro horas. Uma confirmação
+posterior não remove o controle. Os intervalos descritivos de 95% reamostram
+dias inteiros 2.000 vezes com semente 42, apenas a partir de dez dias.
+
+Compare janelas separadas e preserve a janela vista como desenvolvimento.
+Para sustentar a tese, procure média positiva após custos e melhora sobre o
+controle em dados inéditos. As observações se sobrepõem. Spread de barra,
+sobretudo zero, pode subestimar o custo. Não entram comissão, derrapagem,
+swap, dimensionamento, stop ou restrições da carteira nessa medição.
+Antes de avaliar o resultado do Expert, use o fluxo de validação do Plus
+com contrato vigente, histórico qualificado, custos adversos e reserva inédita.
+
+O comando `robots new` gera o fonte, manifesto e preset com a Safety do SDK.
+O Expert MQL5 só inicializa no Strategy Tester. Por padrão escreve no diário
+`AO_AC` com a abertura da vela fechada e as três direções. A opção
+`InpResearchOrders` permite simular negócios somente no Tester. Compare os
+sinais com a mesma primeira barra no Plus, depois confira stops, custos,
+lotes e saídas. O perfil de risco do preset precisa coincidir com o simulado.
+A compilação por si só não comprova paridade.
+
 ## Super ATR · Cruzamento
 
 Em **Robôs → Super ATR · Cruzamento → Backtests**, escolha o ativo e o

@@ -103,12 +103,15 @@ export function render(main) {
       const s = currentStrategy();
       inputs = {};
       clear(paramsBox, Object.entries(s.params).map(([k, v]) => {
-        inputs[k] = k === "volume_source" && s.key === "vwap_bands"
-          ? h("select", { "aria-label": "Volume do VWAP" }, ["Automático · comprovar ambos", "Ticks", "Real"].map((name, i) =>
-            h("option", { value: i, selected: i === v }, name)))
+        const mode = s.key === "ao_ac_slope" && k === "entry_mode";
+        const choices = mode ? ["0 · AO cruza zero", "1 · AO cruza AC", "2 · AC cruza zero"]
+          : k === "volume_source" && s.key === "vwap_bands" ? ["Automático · comprovar ambos", "Ticks", "Real"] : null;
+        inputs[k] = choices
+          ? h("select", { "aria-label": mode ? "Entrada pelas inclinações" : "Volume do VWAP" },
+            choices.map((name, i) => h("option", { value: i, selected: i === v }, name)))
           : h("input", { type: "text", inputmode: "decimal", value: String(v), size: 6, "aria-label": `Parâmetro ${k}` });
         inputs[k].addEventListener("input",queueReview);
-        return h("label", { class: "chip" }, k, inputs[k]);
+        return h("label", { class: "chip" }, mode ? "Inclinações" : k, inputs[k]);
       }), h("button", { onclick: () => {fillParams();queueReview();} }, "Valores padrão"));
     };
     symbol.addEventListener("change",()=>{explicitChoice=true;fillTf();queueReview();});

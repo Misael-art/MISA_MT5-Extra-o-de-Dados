@@ -1543,7 +1543,10 @@ def cmd_robots(args, ctx):
         if not args.path or not args.dir:
             raise ValueError("uso: mt5x robots new <Nome> --dir <pasta de robôs> (ex.: --dir ~/robos)")
         try:
-            if args.template in ('super-atr-research','super-atr-reference'):
+            if args.template == "ao-ac-slope":
+                from mt5_extracao.robots import ao_ac_slope
+                created = ao_ac_slope.create(args.path, args.dir, items, ctx.config)
+            elif args.template in ('super-atr-research','super-atr-reference'):
                 from mt5_extracao import sdk
                 if not args.framework or not args.seed_start:raise ValueError('Super ATR exige --framework e --seed-start YYYY-MM-DDTHH:MM (horário broker).')
                 created=sdk.create_super_atr_research_robot(args.path,args.dir,framework_root=args.framework,seed_start=args.seed_start,
@@ -1564,7 +1567,9 @@ def cmd_robots(args, ctx):
         if root not in known:
             robots.import_library(ctx.db, root)
             _print(f"A pasta {root} foi adicionada ao catálogo.")
-        if args.template=='super-atr-research':_print('Candidato de pesquisa criado; entradas desligadas. Compile/check/Session oficiais mantêm seus gates; somente Tester+DEMO, sem qualificação operacional.')
+        if args.template == "ao-ac-slope":
+            _print("AO/AC criado para o Strategy Tester. Entradas simuladas desligadas por padrão.")
+        elif args.template=='super-atr-research':_print('Candidato de pesquisa criado; entradas desligadas. Compile/check/Session oficiais mantêm seus gates; somente Tester+DEMO, sem qualificação operacional.')
         else:_print(f"Agora escreva o sinal em {created[0].name} (veja o README ao lado) e rode: "
                     f"mt5x robots compile {robot.key.split(':', 1)[1]}")
         return EXIT_OK
@@ -2176,7 +2181,7 @@ def build_parser():
     p.add_argument("--report", help="check: relatório JUnit XML; backtest-plan-compare: novo HTML local")
     p.add_argument("--name", help="generate: nome do robô a criar")
     p.add_argument("--dir", help="new/generate: pasta de robôs onde criar (layout Experts/ Presets/)")
-    p.add_argument('--template',choices=['skeleton','super-atr-research','super-atr-reference'],default='skeleton',help='new: modelo padrão, candidato Super ATR Tester+DEMO ou referência SA-REF-01 (G19.15)')
+    p.add_argument('--template',choices=['skeleton','ao-ac-slope','super-atr-research','super-atr-reference'],default='skeleton',help='new: modelo padrão, AO/AC exclusivo do Tester, candidato Super ATR Tester+DEMO ou referência SA-REF-01 (G19.15)')
     p.add_argument('--framework',help='new Super ATR: raiz HADOUKEN canônica, no pin atual')
     p.add_argument('--seed-start',help='new Super ATR: primeira barra real comum, YYYY-MM-DDTHH:MM em horário broker')
     p.add_argument('--confirm-tf',default='M15',help='new Super ATR: primeiro TF confirmador nativo')

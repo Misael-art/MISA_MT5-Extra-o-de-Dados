@@ -1,5 +1,7 @@
 # Validação dos instaladores com o MT5 real (T0.3 e T2.6)
 
+- [ ] **AO/AC no Windows físico** · Conferir [os três modos](estrategias.md#aoac--inclinações), geração em pasta com espaços, compilação com Safety, recusa fora do Tester e horários no diário em sessão de ensaio autorizada.
+
 ### MT5 Plus · integridade do backtest
 
 - [ ] No Windows físico, percorrer o [ciclo Ultra](INTEGRIDADE_BACKTESTS_PLUS.md#ciclo-ultra). Conferir o pacote qualificado, repetir dois passes em perfil privado DEMO e registrar distribuição de latências, duas leituras do patrimônio por tick, ordens simultâneas, divergências e recuperação sem reenvio. Testar falha do terminal e indisponibilidade do histórico. Preservar as restrições da conta.

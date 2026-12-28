@@ -214,7 +214,7 @@ def robustness(df: pd.DataFrame, key: str, spec: Optional[SymbolSpec] = None,
     else:
         for name, value in base.items():
             if (not isinstance(value, (int, float)) or isinstance(value, bool) or value == 0
-                    or name in ("volume_source", "warmup_bars")):
+                    or name in ("volume_source", "warmup_bars", "entry_mode")):
                 continue
             for factor in (0.8, 1.2):
                 if isinstance(value, int):

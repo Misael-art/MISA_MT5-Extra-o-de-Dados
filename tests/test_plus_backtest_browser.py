@@ -16,7 +16,7 @@ def test_batch_dates_review_confirmation_and_reopen(chrome_plus):
     page.route("backtests")
     page.text("Selecionar todos os robôs")
     page.click("Selecionar todos os robôs")
-    page.text("12 robô(s)")
+    page.text("13 robô(s)")
     page.click("Limpar seleção")
     page.click("Tendência EMA+ATR")
     page.click("SERIE")
@@ -218,4 +218,21 @@ def test_dates_before_selection_filter_and_never_select_or_invent_a_series(chrom
         return n.selectedOptions.length === 1;
     })()""")
     assert value("Exportação até") == "2025-01-08"
+    assert not page.errors
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_ao_ac_entry_selector_previews_each_mode(chrome_plus):
+    page, ctx = chrome_plus
+    ctx.db.save_ohlcv_data("SERIE", "1 minuto", _bars(800, "min"))
+    page.route("backtests")
+    page.text("Rodar backtest")
+    page.js("""(() => { const el=document.querySelector('select[aria-label="Estratégia"]');
+        el.value="ao_ac_slope"; el.dispatchEvent(new Event("change",{bubbles:true})); })()""")
+    page.text("Inclinações")
+    assert page.js("""document.querySelector('[aria-label="Entrada pelas inclinações"]').options.length""") == 3
+    for mode in (1, 2):
+        page.js("""(() => { const el=document.querySelector('[aria-label="Entrada pelas inclinações"]');
+            el.value='%d'; el.dispatchEvent(new Event("input",{bubbles:true})); })()""" % mode)
+        page.text(f"entry_mode={mode}")
     assert not page.errors
