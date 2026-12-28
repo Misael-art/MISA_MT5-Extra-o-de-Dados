@@ -910,4 +910,10 @@ Passaram 23 casos de geração, reconstrução, adulteração e compatibilidade 
 
 O dimensionamento considera a perda ao stop com custos, o passo de lote e os pesos inteiros de todas as entradas possíveis, inclusive retornos. O cálculo em MQL5 consulta lucro e margem por nível antes de enviar a raiz. O orçamento vigente limita a quantidade e um nível além do stop ou do alvo impede a abertura. Saltos de preço ainda podem exceder a perda estimada.
 
-Foram aprovados 22 testes. A reposição mostrou por que arredondar apenas o total é incorreto. No exemplo com cinco pernas, o próximo vetor custa 498,40 centavos antes de arredondar e 501 centavos com arredondamento conservador por perna, acima do limite de 500.
+Foram aprovados 22 testes. A reposição mostrou por que arredondar apenas o total é incorreto. No exemplo com cinco pernas, o próximo vetor custa 498,40 centavos antes de arredondar e 502 centavos com arredondamento conservador por perna, acima do limite de 500.
+
+### Gradientes P4 · Posse de tickets e saída do conjunto
+
+Cada nível registra o identificador permanente, ticket, direção, volume, preço e stop. A gestão verifica a posse antes de proteger ou fechar. O vetor acompanha um alvo coletivo virtual baseado na média ponderada executada, com stop físico em cada ticket. Quando uma perna sai, o ciclo cancela adições e encerra o restante por ticket. Não há repetição de entrada na mesma barra depois do encerramento. Uma posição desaparecida ou um retorno ambíguo impede prosseguir sem conciliação.
+
+Os 23 testes do contrato e dos componentes passaram. A gestão não autoriza misturar redução parcial com grade. O catálogo de mercado deste diagnóstico não oferece essa combinação. Uma execução com volume parcial inesperado é falha, nunca confirmação integral.

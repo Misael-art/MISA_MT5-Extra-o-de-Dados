@@ -15,3 +15,4 @@ def configure(index, magic, spec):
     return (f'   if(!UGConfigure(ug[{index}],{magic},{NATIVE[spec["mode"]]},'
             f'{spec["levels"]},{spec["distance"]},{spec["target_milli_r"]},"{weights}")) '
             'return INIT_PARAMETERS_INCORRECT;')
+MANAGER = TEMPLATE.with_name("UltraGradientManage.mqh.tmpl")
