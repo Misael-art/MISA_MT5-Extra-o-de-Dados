@@ -3,6 +3,7 @@ import { coverageText, qualityText, revealReview } from "../series.js";
 import { contractControls, entryAudit } from "../contracts.js";
 import { periods, sourceLinks } from "../periods.js";
 import { batchReview, methodDetail, operationalPicker, statusDetail } from "../batch_review.js";
+import { gradientForm } from "../ultra_grid.js";
 import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
 // backtest" do Tk, ação Backtest do painel e mt5x robots backtest em lote) e as estratégias (mt5x strategies).
@@ -314,6 +315,7 @@ export function render(main) {
     const stop = h("button", { disabled: true, onclick: () => cancel() }, "Cancelar lote");
     const note = h("p", { class: "hint", role: "status" });
     const progress = h("div");
+    const gradients = gradientForm();
     const chosen = (boxes) => boxes.filter((b) => b.el.checked && !b.el.disabled);
     const update = (changed = true) => {
       if (changed?.target) forward.invalidate();
@@ -341,6 +343,7 @@ export function render(main) {
         (missing.size > 6 ? " e mais "+(missing.size-6) : "")+
         (dates.select.value==="full" ? ". As datas incluem as origens. Confira os blocos completos após a montagem." :
           ". O período do teste não cria séries automaticamente.") : "";
+      gradients.update(selected,[...symbols],chosen(tfBoxes).map(b=>b.value),from.value);
       const n = chosen(robotBoxes).length * chosen(symbolBoxes).length * chosen(tfBoxes).length;
       const invalidate = changed && !sending && reviewed.childElementCount > 0;
       if (invalidate) { ++receipt; clear(reviewed); }
@@ -394,7 +397,7 @@ export function render(main) {
       h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "VWAP", vwap),
         h("label", { class: "chip" }, strict, " Exigir evidência financeira completa"),
         h("label", { class: "chip" }, resume, " Reusar execuções idênticas"), go, stop),
-      note, reviewed, progress);
+      note, reviewed, progress, gradients.root, gradients.results);
     let job = null;
     const jump = params();
     if (jump.get("destino") === "metodos") {

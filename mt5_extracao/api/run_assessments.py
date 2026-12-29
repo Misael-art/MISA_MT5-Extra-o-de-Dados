@@ -67,7 +67,7 @@ def execute(ctx, request, *, check, progress):
                 return forward_group.evaluate(ctx.db, request, guard=guard, progress=progress)
             return forward.evaluate(ctx.db, ctx.config, request["run_id"], request["protocol_id"],
                                     request["step"], guard=guard)
-        if request["action"] in (*ULTRA_ACTIONS, "ultra_tester"):
+        if request["action"] in (*ULTRA_ACTIONS, "ultra_tester", "ultra_gradient"):
             from .ultra_view import execute as compose
             return compose(ctx, request, guard=guard, progress=progress)
         if request["action"] == "diagnose":

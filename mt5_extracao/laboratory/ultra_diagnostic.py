@@ -18,9 +18,11 @@ def _day(ms):
     return (date(1970,1,1)+timedelta(days=ms//DAY)).isoformat()
 
 
-def _owners(robots, symbol, period, window, digits):
+def _owners(robots, symbol, period, window, digits, selected=None):
     defaults = []
     for i, key in enumerate(MARKET_NATIVE):
+        if selected is not None and key not in selected:
+            continue
         matches = [robot for robot in robots if robot.key == STRATEGY_EXPERT[key]]
         if len(matches) != 1:
             raise ValueError("A grade de desempenho exige exatamente um Expert para "+key)
@@ -81,7 +83,7 @@ def verify_current(original,current):
     return supplemental
 
 
-def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5"):
+def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5", selected_only=False):
     if (window["purpose"] != PURPOSE or window["end"]-window["start"] != DAY or
             window["signature"] != digest({k:v for k,v in window.items() if k!="signature"}) or
             observed["account"] != window["account"] or observed["source"]["mode"] != "demo" or
@@ -99,14 +101,21 @@ def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5"
     if timeframe not in PERIODS:
         raise ValueError("Escolha M5, M15 ou H1 no diagnóstico.")
     symbol, period = window["symbol"],timeframe
-    base = _owners(robots,symbol,period,window,current["digits"])
+    if selected_only and (not gradients or len(gradients)<2):
+        raise ValueError("São necessários dois Experts para o comparativo.")
+    base = _owners(robots,symbol,period,window,current["digits"],gradients if selected_only else None)
     if gradients is not None:
         base = ultra_gradient.bind(base,gradients,portfolio.MAGIC_BASE)
     rows = expand(base,count)
     catalogue = digest(rows)
-    if count <= len(base):
-        raise ValueError("Faltam alternativas para o ensaio de agrupamento.")
-    routes, links = ultra_groups.group(rows,catalogue,portfolio.MAGIC_BASE)
+    if selected_only:
+        if count!=len(base) or not all("gradient" in r for r in base):
+            raise ValueError("O passe deve incluir exatamente as variantes solicitadas.")
+        routes,links=base,base
+    else:
+        if count <= len(base):
+            raise ValueError("Faltam alternativas para o ensaio de agrupamento.")
+        routes, links = ultra_groups.group(rows,catalogue,portfolio.MAGIC_BASE)
     if len(links) != count or len(routes) != len(base):
         raise ValueError("O agrupamento perdeu condições ou mudou o número de participantes.")
     model = ultra_demo_costs.diagnostic_profile(symbol,terms)
@@ -118,7 +127,7 @@ def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5"
                    settings={k:model[k] for k in ("commission_per_lot","slippage_points")}),
         index=ultra.index(routes,symbol,period),deadlines_us=dict(bar=100000,tick=10000),
         start_msc=window["start"],end_msc=window["end"],
-        shared=dict(owners=len(routes),origins=count,rule=ultra_groups.RULE,catalogue=catalogue))
+        shared=dict(owners=len(routes),origins=count,rule="selected_only" if selected_only else ultra_groups.RULE,catalogue=catalogue))
     return dict(policy,plan_sha256=digest(policy))
 
 
@@ -191,6 +200,12 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
             grid = ultra_grid_audit.inspect(plan,rows,deals,root,check)
             verify(grid["peak"]==int(final[5]),"grid_peak")
             verify(all(r["peak"]>=2 for r in grid["participants"].values()),"grid_coverage")
+            from . import ultra_cycle_report
+            cycles=ultra_cycle_report.summarize(plan,rows,deals,root,check)
+            if all("gradient" in route for route in plan["routes"]):
+                for key in ("native","estimated","stressed"):
+                    verify(cycles["totals"]["net" if key=="estimated" else key]==costs[key+"_cents"],"cycle_costs")
+            extra["cycle_report"]=cycles
             extra["gradient_audit"]=grid
             trace["gradient_audit"]=digest(grid)
         except ValueError as exc:

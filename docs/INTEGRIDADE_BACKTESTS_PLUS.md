@@ -1023,3 +1023,9 @@ Testes adicionados para a matriz, para os períodos de aquecimento, para a assin
 Os seis Gradientes aceitam uma parcial opcional por ciclo em diagnóstico. O gatilho em milésimos do risco inicial usa o preço médio e deve anteceder o alvo explícito. Com pelo menos duas posições, confere a redução e a sobra mínimas em cada ticket, congela novas adições e registra os volumes. Um erro interrompe o ensaio e não representa uma operação atômica entre tickets. A auditoria exige que cada redução registrada corresponda a um negócio, à cotação e ao volume esperados.
 
 Foram incluídos exemplos de compra e venda, fração inválida, falta e duplicação de comprovante. Uso restrito ao ensaio. A evidência do Tester ainda é necessária para confirmar a execução da nova regra.
+
+### Etapa 5 · Comparativo e configuração dos Gradientes
+
+Em Backtests, a seleção de dois Experts exibe a configuração separada do diagnóstico DEMO. A tela usa os parâmetros nativos padrão, seleção explícita dos Gradientes, pesos, risco, níveis, distância, alvo e parcial. A confirmação mostra a série e a lista de variantes. Um passe por dia e período, sem preencher a seleção com estratégias alheias. Até 64 resumos da sessão da tela ficam no seletor. Os recibos continuam no banco local.
+
+O [plano de leitura](BACKTEST_MULTIEXPERT.md) detalha as métricas. Na reconstituição do recibo anterior de EURUSD M5, a validação do hash dos negócios e dos contadores das sete linhas precedeu a abertura do protótipo local. O recorte dos Gradientes contabilizou 52 vitórias, 244 perdas e zero neutros. Total nativo de −918,70 USD, com estimativa de custos −2.560,24 USD e sob estresse −3.064,44 USD. Cada quadro operacional fecha com o líquido de sua linha. O resultado exclui as posições simples do mesmo passe e não indica aprovação. A integração com o navegador e o novo Tester seguem em verificação.

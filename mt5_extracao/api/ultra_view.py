@@ -14,6 +14,12 @@ def _token(v, size=64):
 
 
 def parse(body, *, native=False):
+    if native and body.get("action")=="ultra_gradient":
+        from . import ultra_gradient
+        try:
+            return ultra_gradient.parse(body)
+        except (TypeError,ValueError,OverflowError) as error:
+            raise StudyError("parametro_invalido",str(error)) from None
     if native or body.get("action")=="ultra_recover":
         keys={"action","attempt","signature"}
         if (native and (body.get("action")!="ultra_tester" or body.get("acknowledge") is not True)
@@ -97,6 +103,9 @@ def document(db, ident, download):
 
 def execute(ctx, request, *, guard, progress):
     robots = presets._catalog(ctx.config, ctx.db)
+    if request["action"] == "ultra_gradient":
+        from . import ultra_gradient
+        return ultra_gradient.execute(ctx,robots,request,guard,progress)
     if request["action"] == "ultra_replay":
         from ..laboratory import ultra_replay
         return ultra_replay.verify(ctx.db, ctx.config, request["plan"], guard.check)
