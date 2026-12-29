@@ -236,11 +236,14 @@ function Install-MT5 {
 
 # --- 4. Configuração ------------------------------------------------------------
 function Invoke-Configure {
-    Write-Step "Configuração inicial (config\config.ini e .env)"
-    $cfgArgs = @("-m", "mt5_extracao.bootstrap", "configure", "--no-doctor")
-    if ($Plus) { $cfgArgs += "--no-bridge" }
-    if ($Yes) { $cfgArgs += "--non-interactive" }
-    if ($MT5Path) { $cfgArgs += @("--mt5-path", $MT5Path) }
+    Write-Step "Configuração inicial"
+    if ($Plus) {
+        $cfgArgs = @("-m", "mt5_extracao.bootstrap", "configure-plus")
+    } else {
+        $cfgArgs = @("-m", "mt5_extracao.bootstrap", "configure", "--no-doctor")
+        if ($Yes) { $cfgArgs += "--non-interactive" }
+        if ($MT5Path) { $cfgArgs += @("--mt5-path", $MT5Path) }
+    }
     Invoke-Native $VenvPy $cfgArgs "Falha na configuração inicial"
     Write-Ok "Configuração concluída"
 }

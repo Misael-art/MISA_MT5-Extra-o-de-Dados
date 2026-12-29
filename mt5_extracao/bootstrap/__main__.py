@@ -2,6 +2,7 @@
 CLI de configuração inicial e diagnóstico.
 
     python -m mt5_extracao.bootstrap configure [opções]
+    python -m mt5_extracao.bootstrap configure-plus
     python -m mt5_extracao.bootstrap doctor [--json] [--no-probe]
     python -m mt5_extracao.bootstrap locate-mt5 [--json]
     python -m mt5_extracao.bootstrap demo-account [--yes]
@@ -58,6 +59,20 @@ def cmd_locate(args) -> int:
         for f in found:
             _print(f"{f.directory}  ({f.windows_path})")
     return 0 if found else 1
+
+
+def cmd_configure_plus(args) -> int:
+    """A prévia cria apenas o que faltar. Não descobre contas nem reescreve configurações."""
+    root = Path(args.root).resolve()
+    config_builder.ensure_work_dirs(root)
+    path = paths.config_path(root)
+    if path.exists():
+        _print(f"Configuração mantida em {path}")
+    else:
+        config_builder.write_config(path, config_builder.build_config())
+        _print(f"Configuração local criada em {path}")
+    config_builder.ensure_symbols_file(paths.symbols_path(root))
+    return 0
 
 
 def cmd_configure(args) -> int:
@@ -201,6 +216,9 @@ def build_parser() -> argparse.ArgumentParser:
                                      description="Configuração inicial e diagnóstico do MT5 Extração.")
     parser.add_argument("--root", default=str(paths.PROJECT_ROOT), help="Raiz do projeto (padrão: automático)")
     sub = parser.add_subparsers(dest="command")
+
+    p = sub.add_parser("configure-plus", help="Prepara a prévia local preservando configurações e credenciais")
+    p.set_defaults(func=cmd_configure_plus)
 
     p = sub.add_parser("configure", help="Gera config/config.ini, .env e pastas de trabalho")
     p.add_argument("--mt5-path", help="Pasta do MetaTrader 5 (ou caminho do terminal64.exe)")

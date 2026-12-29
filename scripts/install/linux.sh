@@ -392,10 +392,13 @@ setup_wine_python() {
 
 # --- 5. Configuração ----------------------------------------------------------
 configure_app() {
-    step "Configuração inicial (config/config.ini e .env)"
-    local args=(configure --wine-prefix "$WINEPREFIX" --no-doctor)
-    if [[ $INSTALL_MT5 -eq 0 ]]; then args+=(--no-bridge); fi
-    if [[ $ASSUME_YES -eq 1 || ! -t 0 ]]; then args+=(--non-interactive); fi
+    step "Configuração inicial"
+    local args=(configure-plus)
+    if [[ $PLUS -eq 0 ]]; then
+        args=(configure --wine-prefix "$WINEPREFIX" --no-doctor)
+        if [[ $INSTALL_MT5 -eq 0 ]]; then args+=(--no-bridge); fi
+        if [[ $ASSUME_YES -eq 1 || ! -t 0 ]]; then args+=(--non-interactive); fi
+    fi
     "$VENV_PY" -m mt5_extracao.bootstrap "${args[@]}" || die "Falha na configuração inicial."
     chmod +x "$PROJECT_ROOT/run.sh" "$PROJECT_ROOT/scripts/mt5-bridge.sh" 2>/dev/null || true
     ok "Configuração concluída"
