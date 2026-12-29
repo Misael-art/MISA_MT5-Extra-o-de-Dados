@@ -802,6 +802,8 @@ dialog.method-sheet { width: min(94vw, 56rem); max-width: 94vw; max-height: 90vh
 }
 .mode-choices > div { padding: .6rem; background: var(--page); border-radius: var(--radius-sm); }
 .mode-choices .hint { margin: .3rem 0 0; }
+.gradient-picker { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--gap); margin-block: var(--gap); }
+.gradient-picker > .methods-list { margin-block: .65rem; }
 .gradient-options { margin-block: .7rem; }
 .gradient-options > details { border-top: 1px solid var(--border); padding-block: .45rem; }
 .gradient-options .field { display: grid; gap: .3rem; font-size: .88rem; }

@@ -139,4 +139,23 @@ def describe(strategy, rules, settings, composition=None):
         for element in [*composition["filters"], composition["conditional_policy"]]:
             if element["mode"] != "disabled":
                 sheet[element["mode"]] = " · ".join(f"{k}={v}" for k, v in element["params"].items())
+        bar = composition["bar_policy"]
+        if "gradient" in bar:
+            from ..composition.ultra_gradients import LABELS
+            plan = bar["gradient"]
+            spacing = (f"{plan['distance'] / 1000:g} × ATR anterior" if plan["unit"] == "milli_atr"
+                       else f"{plan['distance']} pontos")
+            sheet["Gradiente"] = (f"{LABELS[plan['mode']]} · {spacing} · {plan['levels']} adições"
+                                  f" · até {plan['position_limit']} posições com a raiz e os retornos"
+                                  f" · pesos {', '.join(map(str, plan['weights']))}")
+            sheet["Lote"] += " · risco do ciclo completo"
+            if bar["max_lots"]:
+                sheet["Lote"] += f" · teto {bar['max_lots']:g} lotes"
+            fixed = composition["sizing"]["params"].get("volume")
+            if fixed:
+                sheet["Lote"] += f" · raiz fixa de {fixed:g} lote(s)"
+            if plan["mode"] == "gradiente_vetor":
+                sheet["Alvo"] += " · deslocado pelo preço médio da cesta"
+            if rules.partial_r:
+                sheet["Parcial"] += " · por posição, desde o preço médio. Após a primeira redução, sem novas adições."
     return sheet

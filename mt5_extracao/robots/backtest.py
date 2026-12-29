@@ -73,7 +73,9 @@ def _execution_code_digest():
     modules = {cls.__module__ for cls in BACKTEST_REGISTRY.values()} | {
         __name__, "mt5_extracao.strategies.base", "mt5_extracao.strategies.backtester",
         "mt5_extracao.strategies.indicators", "mt5_extracao.strategies.equity",
-        "mt5_extracao.strategies.settlement",
+        "mt5_extracao.strategies.settlement", "mt5_extracao.strategies.gradient",
+        "mt5_extracao.composition.ultra_gradients", "mt5_extracao.composition.ultra_grid_budget",
+        "mt5_extracao.composition.partials", "mt5_extracao.composition.schema",
         "mt5_extracao.composition.adapter",
         "mt5_extracao.analytics.instruments", "mt5_extracao.analytics.data_eligibility"}
     for name in sorted(modules):
@@ -263,7 +265,7 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
             result = adapter.run(df, spec, settings, timeframe=tf.name,
                                  time_basis=snapshot.manifest["time"].get("consumer_basis"),
                                  start_index=start_index, cashflows=cashflows,
-                                 observation_timeframe=tf.name if source not in catalog.HIDDEN_RUN_SOURCES else None,
+                                 observation_timeframe=source_tf.name if source not in catalog.HIDDEN_RUN_SOURCES else None,
                                  check=control.check if control is not None else None)
     with phase("receipt"):
         metrics = {k: v for k, v in result.metrics.items() if k != "exit_reasons"}
@@ -282,7 +284,7 @@ def run_python(db, config, robot, symbol: str, timeframe: str, start=None, end=N
                        risk_per_trade=float(settings.risk_per_trade))
         if source_tf is not tf:
             metrics.update(source_timeframe=source_tf.name, signal_model="closed_bars_next_open",
-                           risk_per_trade=None)
+                           risk_per_trade=settings.risk_per_trade if metrics.get("gradient") else None)
         if composition is not None:
             metrics.update(composition=composition.to_dict(), composition_hash=composition.config_hash,
                            composition_executor="composition_v1", compound=bool(settings.compound))

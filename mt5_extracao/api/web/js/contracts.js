@@ -44,6 +44,14 @@ export function contractControls(selection, changed) {
 }
 
 export const vetoReasons = {
+  gradient_level: "Nível fora da faixa de stop e alvo ou da distância mínima",
+  gradient_margin: "Margem ou capital disponível insuficiente para o ciclo",
+  gradient_budget: "Risco da grade acima do orçamento",
+  gradient_atr: "ATR anterior indisponível ou distância menor que o tick",
+  gradient_stride: "Espaçamento menor que o tick",
+  gradient_volume: "Peso incompatível com o passo ou limite de volume",
+  gradient_fixed_volume: "Lote fixo incompatível com o orçamento ou com os pesos",
+  gradient_cap: "Teto de lotes da grade excedido",
   invalid_stop: "Stop inválido ou já atingido", invalid_reference: "Referência inválida", invalid_target: "Alvo inválido",
   minimum_volume: "Lote abaixo do mínimo", insufficient_margin: "Margem insuficiente", capital_exhausted: "Capital esgotado",
   expired_day: "Sinal expirou na virada do dia", session: "Fora da sessão ou limite diário", cooldown: "Intervalo entre entradas"

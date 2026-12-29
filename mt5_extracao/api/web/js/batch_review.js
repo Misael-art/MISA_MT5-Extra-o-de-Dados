@@ -1,3 +1,4 @@
+import { gradientInputs } from "./gradient_inputs.js";
 import { researchGrid } from "./research_grid.js";
 import { windows } from "./forward.js";
 import { h, table, fmt, clear } from "./core.js";
@@ -44,6 +45,25 @@ export function operationalPicker(catalog, changed, clock) {
   const choices = catalog.methods.map(item => ({
     ...item, input: h("input", { type: "checkbox", onchange: refresh, "aria-label": item.name })
   }));
+  const gradients = (catalog.gradients || []).map(item => ({
+    ...item, input:h("input", {type:"checkbox", onchange:refresh, "aria-label":item.name})
+  }));
+  const tuning = gradientInputs(gradients, () => changed());
+  const combine = h("input", {type:"checkbox", onchange:refresh});
+  const selectedGradients = () => gradients.filter(x=>x.input.checked).map(x=>x.key);
+  function markGradients(flag) {
+    gradients.forEach(x => { x.input.checked = flag; });
+    refresh();
+  }
+  const gradientCount = h("span", {class:"hint", role:"status"});
+  const planPanel = h("section", {class:"gradient-picker"},
+    h("div", {class:"toolbar"}, h("strong", {}, "Gradientes por estratégia"),
+      h("button", {onclick:()=>markGradients(true)}, "Marcar os seis Gradientes"),
+      h("button", {onclick:()=>markGradients(false)}, "Limpar Gradientes"), gradientCount),
+    h("div", {class:"methods-list"}, gradients.map(x => h("label", {class:"check", title:x.help}, x.input, x.name))),
+    h("label", {class:"check"}, combine, "Combinar cada Gradiente com cada método marcado"),
+    h("p", {class:"hint"}, "Cada grade reserva o risco de todo o ciclo. A combinação cria ensaios extras separados. O controle original continua na revisão."),
+    tuning.widget);
   const fields = Object.entries(catalog.fields).map(([key, f]) => {
     const input = h("input", { type: "number", value: f.value, min: f.min, max: f.max, step: f.step,
       "aria-label": f.label, oninput: () => changed() });
@@ -88,7 +108,7 @@ export function operationalPicker(catalog, changed, clock) {
     h("div", { class: "toolbar wrap" },
       h("button", { onclick: () => select(true) }, "Testar todos os métodos compatíveis"),
       h("button", { onclick: () => select(false) }, "Somente a referência"), count),
-    options, settings, grid.element, declaredClock.element,
+    options, settings, planPanel, grid.element, declaredClock.element,
     h("div", { class: "toolbar wrap" },
       h("label", { class: "chip" }, limited, " Reduzir o risco neste lote"),
       h("label", { class: "method-field" }, "Risco por operação (%)", risk)),
@@ -102,11 +122,17 @@ export function operationalPicker(catalog, changed, clock) {
     const keys = new Set(active.flatMap(c => c.fields));
     for (const field of fields) field.el.hidden = !keys.has(field.key);
     settings.hidden = keys.size === 0;
+    const n = selectedGradients().length;
+    gradientCount.textContent = n + " de " + gradients.length + " selecionados";
+    combine.disabled = !active.length || !n;
+    if (combine.disabled) combine.checked = false;
     count.textContent = active.length ? "Referência + " + active.length + " métodos a verificar" : "Apenas a referência de cada robô";
+    if (n) count.textContent = (active.length ? count.textContent : "Referência") + " + " + n +
+      " Gradiente(s)" + (combine.checked ? " e " + n * active.length + " cruzamentos a verificar" : "");
     if (notify) changed();
   }
   function select(on) {
-    choices.forEach(c => { c.input.checked = on; });
+    [...choices, ...gradients].forEach(c => { c.input.checked = on; });
     options.open = on;
     refresh();
   }
@@ -131,7 +157,9 @@ export function operationalPicker(catalog, changed, clock) {
     }
     const study_costs = declare.checked && {account_currency:currency.value.toUpperCase(),
       commission_per_lot:fee.valueAsNumber, slippage_points:slip.valueAsNumber};
-    return { ...grid.body(), ...declaredClock.body(), ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
+    const selected = selectedGradients();
+    const extra = selected.length ? {gradients:selected, gradient_values:tuning.read(selected), combine_gradients:combine.checked} : {};
+    return { ...extra, ...grid.body(), ...declaredClock.body(), ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
       method_values: Object.fromEntries(used.map(f => [f.key, f.input.valueAsNumber])) };
   }
   refresh(false);
@@ -353,7 +381,7 @@ export function batchReview(data, confirm, back, prepare = null, contracts = nul
       " · slippage " + fmt.num(data.study_costs.slippage_points,8) + " pontos."),
     data.study_risk_pct && h("p", { class:"notice" }, "Risco deste ensaio · " + fmt.num(data.study_risk_pct, 6) +
       "% por operação nas estratégias de risco proporcional."),
-    (data.request.methods?.length > 0 || data.request.parameter_grid) && h("p", { class: "hint" }, "Combinações de origem " + data.base_count +
+    (data.request.methods?.length > 0 || data.request.gradients?.length > 0 || data.request.parameter_grid) && h("p", { class: "hint" }, "Combinações de origem " + data.base_count +
       " · Referências e variações distintas " + data.requested + " · Fontes " + data.sources + " · Confira o orçamento abaixo."),
     incompatibilities(data), missingSeries(data, prepare),
     limit.max_jobs > 0 && data.eligible > limit.max_jobs && h("p", { class: "warn" },

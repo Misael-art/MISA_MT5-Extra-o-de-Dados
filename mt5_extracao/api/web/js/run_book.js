@@ -66,6 +66,10 @@ export function openBook(id) {
           h("p", {}, (m.entry_signals ?? "—") + " sinais · " + (m.entry_attempts ?? "—") + " tentativas · " +
             (m.trades ?? "—") + " operações · " + (data.veto_count ?? "—") + " vetos" +
             (m.delayed_day_exits ? " · " + m.delayed_day_exits + " saídas diárias atrasadas por falta de cotação" : "")),
+          data.gradient && h("p", {class:"notice"}, data.gradient.cycles + " ciclos · " +
+            data.gradient.additions + " adições · " + data.gradient.partials + " parciais · pico de " +
+            data.gradient.peak_positions + " posições · " + fmt.num(data.gradient.peak_lots, 4) + " lotes · " +
+            data.gradient.capped + " níveis vetados · " + data.gradient.partial_vetoes + " etapas parciais inviáveis"),
           data.clock && h("p", {class:"hint"}, "Relógio do ensaio · " + clockText(data.clock)),
           data.offline_derivation && h("p", {class:"hint"}, "Montagem de " + data.offline_derivation.source +
             " · " + fmt.int(data.offline_derivation.source_rows) + " barras de origem conferidas · " +
@@ -91,7 +95,15 @@ export function openBook(id) {
         h("h3", {}, "Operações · " + data.total_trades),
         table([{ label: "Entrada", value: t => fmt.dateTime(t.entry_time) },
           { label: "Lado", value: side }, { label: "Regra de entrada", wrap: true, value: t => t.entry_reason || "—" },
-          { label: "Lotes", num: true, value: t => t.volume },
+          { label: data.gradient ? "Lotes iniciais" : "Lotes", num: true, value: t => t.gradient?.initial_lots ?? t.volume },
+          ...(data.gradient ? [
+            { label:"Adições", num:true, value:t=>fmt.int(t.gradient?.additions) },
+            { label:"Parciais", num:true, value:t=>fmt.int(t.gradient?.partials) },
+            { label:"Pico por ciclo", num:true, value:t=>fmt.int(t.gradient?.peak_positions) },
+            { label:"Pico em lotes", num:true, value:t=>fmt.num(t.gradient?.peak_lots, 4) },
+            { label:"Risco reservado", num:true, value:t=>fmt.num(t.gradient?.reserved_loss, 2) },
+            { label:"Veto na grade", wrap:true, value:t=>vetoReasons[t.gradient?.veto] || t.gradient?.veto || "—" }
+          ] : []),
           { label: "Preço", num: true, value: t => t.entry_price },
           { label: "Stop", num: true, value: t => t.stop_price ?? "—" },
           { label: "Alvo", num: true, value: t => t.target_price ?? "—" },

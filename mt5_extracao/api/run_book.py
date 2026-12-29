@@ -87,7 +87,12 @@ def book(db, run_id, offset=0, *, reader=None):
         issues.append("Sem ficha congelada. As regras atuais não serão atribuídas a este resultado.")
     page = rows.iloc[offset:offset+PAGE]
     trades = page.astype(object).where(page.notna(), None).to_dict("records")
+    cycles = (trajectory or {}).get("observations", {}).get("gradient_cycles", [])
+    if m.get("gradient") and len(cycles) != len(rows):
+        issues.append("O número de ciclos da grade diverge do livro. Confira a trajetória.")
     for trade in trades:
+        if cycles and 0 <= int(trade["seq"]) < len(cycles):
+            trade["gradient"] = cycles[int(trade["seq"])]
         side = {1: "Compra", -1: "Venda"}.get(trade["direction"])
         trade["entry_reason"] = sheet.get(side) if side else None
     if not rows["direction"].isin([1, -1]).all():
@@ -114,7 +119,7 @@ def book(db, run_id, offset=0, *, reader=None):
                     timeframe=record["timeframe"], data_manifest_id=m.get("data_manifest_id"),
                     evidence=evidence, subject=signature, forward=plan, veto_count=count,
                     financial_status=financial_status(m),
-                    method=sheet, params=record.get("params"), equity=record.get("equity") if offset == 0 else None,
+                    method=sheet, gradient=m.get("gradient"), params=record.get("params"), equity=record.get("equity") if offset == 0 else None,
                     identity=m.get("execution_identity"), receipt=m.get("execution_receipt"),
                     clock=(m.get("comparison_context") or {}).get("clock"),
                     offline_derivation=(m.get("data_quality") or {}).get("offline_derivation"),

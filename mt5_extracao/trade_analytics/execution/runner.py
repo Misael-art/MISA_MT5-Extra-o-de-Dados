@@ -73,7 +73,7 @@ def comparison_options(db, run_id, available, *, robot_key=None):
         reason = "Execução sem recibo das regras e custos. Refaça o backtest para comparar modos."
     elif (metrics.get("comparison_context") or {}).get("external_cashflows") is not False:
         reason = "Fluxos externos exigem o ensaio completo. A comparação usa entradas sem aportes."
-    elif rules.get("signal_only_lots") or metrics.get("source_timeframe"):
+    elif rules.get("signal_only_lots") or metrics.get("source_timeframe") and not metrics.get("gradient"):
         reason = "Saída só por sinal ou outra resolução exige o motor da estratégia. Compare as variantes no lote."
     blocked = {}
     if reason:
@@ -91,7 +91,7 @@ def _frozen_inputs(db, record, run_id):
         return None
     from mt5_extracao.experiments import frozen
     trial = frozen.load(db, run_id, expected_subject=frozen.subject(record))
-    if trial.target != trial.source:
+    if trial.target != trial.source and not metrics.get("gradient"):
         raise ValueError("O relógio da estratégia exige o ensaio completo. Use o lote.")
     return trial
 
@@ -166,6 +166,18 @@ def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
         if rules.signal_only_lots:
             raise ValueError("Este método de saída exige o backtest completo da estratégia.")
         policy = engine.ExitPolicy.from_rules(rules, signal_context=True)
+        composition = record["metrics"].get("composition") or {}
+        bar = composition.get("bar_policy", {})
+        if "gradient" in bar:
+            # O ledger guarda a exposição máxima. Só o fill confirmado fornece
+            # o lote inicial para substituir a grade sem multiplicá-lo de novo.
+            entries = [r for r in bound.trajectory["records"] if r["kind"] == "entry"]
+            if len(entries) != len(trades) or any(r["cycle_seq"] != i for i, r in enumerate(entries)):
+                raise ValueError("A trajetória não comprova as raízes da grade do livro.")
+            trades["initial_lots"] = [r["fill_volume"] for r in entries]
+            policy = policy.with_(gradient=bar["gradient"], source_grid=True, grid_target=False,
+                                  partial_plan=composition["partial_exit_plan"],
+                                  grid_max_volume=bar["max_lots"] or None)
         bars.attrs["bar_minutes"] = trial.source.minutes
         signals = trial.adapter.signals(bars) if trial.adapter else trial.strategy.gerar_sinais(bars)
         atr = signals["atr"]
@@ -304,6 +316,8 @@ def compare(db, config, run_id: str, modes_wanted=None, params: Optional[dict] =
                                    symbol=data["symbol"], timeframe=data["timeframe"], source=RESIM_PREFIX + key)
             continue
         policy = mode.policy(base, values)
+        if key != "ponto_fixo" and policy.source_grid:
+            policy = policy.with_(source_grid=False)
         result = (base_result if key == "ponto_fixo" and base_result is not None and not save
                   else resimulate(db, config, run_id, policy, key, save=save, data=data))
         if data.get("binding") and (result.skipped or result.approximate or len(result.trades) != len(data["trades"])):

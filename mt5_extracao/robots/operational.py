@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mt5_extracao.composition import BaseAdapter, base_composition
+from mt5_extracao.composition import BaseAdapter, base_composition, ultra_gradients as grids
 from mt5_extracao.composition.registry import STRATEGY_PARAMETERS, Parameter
 from mt5_extracao.strategies import BACKTEST_REGISTRY, get_strategy
 
@@ -129,13 +129,46 @@ def catalog():
         dict(place="Tester DEMO", component="Expert e preset",
              action="Consultar os perfis reconhecidos e conferir os negócios no Tester e no replay.",
              note="Depende de confirmação em sessão isolada. Um estudo no livro não aprova a execução nativa.")]
-    return dict(routes=routes, methods=[dict(id=k, name=label, fields=fields) for k, (label, fields) in _METHODS.items()],
+    gradients = [dict(key=k, name=registry.MODES[k].name, help=registry.MODES[k].help,
+                      parameters=_gradient_defaults(k)) for k in grids.MODES]
+    return dict(routes=routes, gradients=gradients, methods=[dict(id=k, name=label, fields=fields) for k, (label, fields) in _METHODS.items()],
                 fields={k: dict(label=label, value=default, min=lo, max=hi, step=step)
                         for k, (label, default, lo, hi, step) in _FIELDS.items()},
                 cap=MAX_VARIANTS, axes=declared_axes(),
                 scope="Entrada a mercado na abertura seguinte ao sinal, em compra ou venda. Veja as condições na "
                       "ficha. No livro, compare saídas e gradientes nas mesmas entradas, só para pesquisa. "
                       "Ordens de entrada limitadas, stop e stop-limit ainda não têm adaptador neste percurso.")
+
+
+def _gradient_defaults(key):
+    from ..trade_analytics.execution.modes import MODES
+    # Reserva integral no lote. Distâncias iniciais de pesquisa mais curtas
+    # que as da re-simulação de entradas sem redimensionamento de volume.
+    params = dict(MODES[key].params, niveis=2)
+    if key in grids.ATR:
+        params["k_atr"] = .25
+    else:
+        params["espacamento_pontos"] = 10
+    return params
+
+
+def _gradients(body):
+    from ..trade_analytics.execution.modes import gradient_parameters
+    raw = body.get("gradients", [])
+    if raw == "all":
+        raw = list(grids.MODES)
+    if (type(raw) is not list or any(type(k) is not str or k not in grids.MODES for k in raw) or
+            len(raw) != len(set(raw))):
+        raise ValueError("Escolha uma vez cada Gradiente disponível para a pesquisa.")
+    selected = [k for k in grids.MODES if k in raw]
+    values = body.get("gradient_values", {})
+    combine = body.get("combine_gradients", False)
+    if type(combine) is not bool or combine and (not selected or not body.get("methods")):
+        raise ValueError("Para cruzar Gradientes e métodos, marque opções nos dois grupos.")
+    if type(values) is not dict or set(values) - set(selected) or any(type(v) is not dict for v in values.values()):
+        raise ValueError("Parâmetros sem o Gradiente correspondente.")
+    params = gradient_parameters(selected, {k: {**_gradient_defaults(k), **values.get(k, {})} for k in selected})
+    return dict(gradients=selected, gradient_values=params, combine_gradients=combine) if selected else {}
 
 
 def normalize(body):
@@ -176,7 +209,7 @@ def normalize(body):
         if key == "vwap_bands" and "volume_source" in values and body.get("vwap", "auto") != "auto":
             raise ValueError("Escolha o volume do VWAP em apenas um campo.")
         result[robot] = dict(values)
-    return {"methods": methods, "method_values": clean, "strategy_params": result,
+    return {"methods": methods, "method_values": clean, "strategy_params": result, **_gradients(body),
             **({"parameter_grid":_grid(body)} if "parameter_grid" in body else {})}
 
 
@@ -249,7 +282,7 @@ def variants(robot, prefix, symbol, tf, settings, request, exclusions):
     """Cada variante é montada novamente a partir do controle. Nunca encadear alterações."""
     methods, p = request.get("methods", []), request.get("method_values", {})
     grid=request.get("parameter_grid")
-    yield Variant("reference", prefix or ("Referência" if methods or grid else None), robot)
+    yield Variant("reference", prefix or ("Referência" if methods or grid or request.get("gradients") else None), robot)
     yield from _axis_variants(robot,grid,prefix)
     for mode in methods:
         name = _METHODS[mode][0]
@@ -271,3 +304,39 @@ def variants(robot, prefix, symbol, tf, settings, request, exclusions):
             exclusions.append(dict(method=mode, label=label, reason=str(exc)))
         else:
             yield Variant(mode, label, robot, data, rules)
+
+    yield from _gradient_variants(robot, prefix, symbol, tf, settings, request, exclusions)
+
+
+def _gradient_variants(robot, prefix, symbol, tf, settings, request, exclusions):
+    from ..trade_analytics.execution.modes import gradient
+    for key in request.get("gradients", ()):
+        params = request["gradient_values"][key]
+        plan = gradient(key, params)
+        for method in [None, *(request["methods"] if request.get("combine_gradients") else ())]:
+            code = key + ("+" + method if method else "")
+            label = " · ".join(filter(None, (prefix, "Gradiente " + grids.LABELS[key],
+                                             _METHODS[method][0] if method else None)))
+            strategy = robot
+            try:
+                if method in ("persistent", "exit_only"):
+                    if robot.key != "super_atr_cross":
+                        raise ValueError("Exclusivo do cruzamento Super ATR.")
+                    strategy = get_strategy(robot.key, **{**robot.params, "confirmation": method})
+                if method and method.startswith(("temporal_", "cooldown")) and not tf.minutes:
+                    raise ValueError("Prazos em segundos requerem um período de duração fixa.")
+                if method == "session_v1" and (not tf.minutes or tf.minutes >= 1440):
+                    raise ValueError("Janela intradiária exige resolução inferior a um dia.")
+                data = base_composition(strategy.key, symbol=symbol, timeframe=tf.name, params=strategy.params,
+                                        risk_fraction=settings.risk_per_trade, compound=settings.compound,
+                                        gradient=plan, max_lots=params["teto_lotes"]).to_dict()
+                if method and method not in ("persistent", "exit_only"):
+                    _adjust(data, method, request["method_values"], (tf.minutes or 0) * 60)
+                    if method == "stepped_points_v1" and strategy.key == "super_atr_cross":
+                        data["protection"]["params"]["stop_points"] = 100
+                adapter = BaseAdapter(data)
+                rules = adapter.rules()
+            except (ValueError, OverflowError) as exc:
+                exclusions.append(dict(method=code, label=label, reason=str(exc)))
+            else:
+                yield Variant(code, label, adapter.strategy(), data, rules)

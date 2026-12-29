@@ -96,6 +96,10 @@ class Gradient:
         except ValueError:
             raise GridVeto("gradient_budget") from None
         steps = amounts["steps"][0] // self.weights[0]
+        if self.cap:
+            steps = min(steps, int(_decimal(self.cap) / self.unit / sum(self.weights)))
+            if steps * self.unit * min(self.weights) < _decimal(self.spec.volume_min):
+                raise GridVeto("gradient_cap")
         if fixed is not None:
             required = _decimal(fixed) / self.unit / self.weights[0]
             if required != int(required) or int(required) > steps or required * self.unit * min(self.weights) < _decimal(self.spec.volume_min):
@@ -301,6 +305,7 @@ class Gradient:
 
     def stats(self):
         return dict(additions=len(self.fills) - 1, peak_positions=len(self.fills), peak_lots=self.peak,
+                    initial_lots=self.initial[0],
                     capped=self.capped, veto=self.reason, anchor_moves=self.moves,
                     partials=self.stage, partial_vetoes=len(self.partial_vetoes), reserved_loss=self.aggregate)
 

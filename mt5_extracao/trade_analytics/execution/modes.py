@@ -98,7 +98,7 @@ def gradient(mode, p):
 
 def _grid(base, p, key):
     plan = gradient(key, p)
-    return base.with_(gradient=plan, grid_levels=p["niveis"], grid_direction="favor" if key in grids.FORWARD else "contra",
+    return base.with_(gradient=plan, source_grid=False, grid_target=True, grid_levels=p["niveis"], grid_direction="favor" if key in grids.FORWARD else "contra",
                       grid_trail_stop=key == grids.MODES[2], grid_spacing_points=p.get("espacamento_pontos"),
                       grid_spacing_atr=p.get("k_atr"), grid_lot_factor=p.get("fator_lote", 1.),
                       grid_max_volume=p["teto_lotes"] or None)

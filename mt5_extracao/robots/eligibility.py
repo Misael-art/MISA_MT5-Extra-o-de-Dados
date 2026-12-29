@@ -237,6 +237,20 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
         try:
             instruments.require_supported_spec(spec)
             _quantity(rules, spec)
+            if composition and "gradient" in composition["bar_policy"]:
+                if not spec.known:
+                    raise ValueError("Gradiente exige tick, lotes e valores conhecidos. Atualize o contrato.")
+                bar = composition["bar_policy"]
+                plan = bar["gradient"]
+                if plan["unit"] == "points":
+                    from ..composition.ultra_gradients import stride
+                    stride(plan["mode"], plan["distance"], atr=None, point=spec.point, tick=spec.tick)
+                if bar["max_lots"] and bar["max_lots"] < plan["position_limit"] * spec.volume_min - 1.e-10:
+                    raise ValueError("Teto de lotes insuficiente para cobrir todos os níveis da grade.")
+                fixed = composition["sizing"]["params"].get("volume")
+                if fixed is not None and (not spec.volume_min <= fixed <= spec.volume_max or
+                        Decimal(str(fixed)) % (Decimal(str(spec.volume_step)) * plan["weights"][0])):
+                    raise ValueError("O lote da raiz não permite distribuir os pesos no passo do ativo.")
         except ValueError as error:
             reject("contract_required", str(error))
         finance = assessment(spec, settings, currency=currency(config), server=window.server,

@@ -5,7 +5,8 @@ from .registry import BASE_MODES, EXECUTION_ORDER
 from .schema import Composition, Problem
 
 
-def base_composition(strategy_key, *, symbol, timeframe, params=None, risk_fraction=0.01, compound=True):
+def base_composition(strategy_key, *, symbol, timeframe, params=None, risk_fraction=0.01, compound=True,
+                     gradient=None, max_lots=0):
     """Retrato dos parâmetros efetivos; não cria nem persiste o preset Default (T19.55)."""
     from ..strategies import get_strategy
 
@@ -19,6 +20,17 @@ def base_composition(strategy_key, *, symbol, timeframe, params=None, risk_fract
         "bar_policy": {"intrabar_priority": "stop_first", "position_limit": 1},
     }
     data["sizing"]["params"] = {"risk_fraction": risk_fraction, "compound": compound}
+    if gradient is not None:
+        from .ultra_gradients import validate
+        data["bar_policy"].update(gradient=validate(gradient), max_lots=max_lots,
+                                  position_limit=gradient["position_limit"])
+        if strategy.key == "super_atr_cross":
+            # A referência continua usando apenas o sinal. Qualquer adição
+            # exige orçamento e SL definidos antes da primeira entrada.
+            data["strategy"]["params"]["timeframe_maior"] = timeframe
+            data["sizing"] = dict(mode="fixed_volume", params=dict(data["sizing"]["params"],
+                                                                   volume=strategy.params["volume"]))
+            data["protection"] = dict(mode="fixed_points", params=dict(stop_points=100))
     return Composition(data)
 
 
@@ -34,12 +46,16 @@ def compatibility(composition, *, backend="python"):
     supported["profit_exit"].update(("fixed_points", "fixed_r"))
     supported["protection"].add("fixed_points")
     supported["conditional_policy"].update(("temporal_v1", "temporal_er_v1", "temporal_donchian_v1", "temporal_atr_v1"))
-    if data["strategy"]["key"] == "orb":
+    multi = "gradient" in data["bar_policy"]
+    if multi:
+        supported["sizing"].add("fixed_volume")
+        supported["partial_exit_plan"].update(("staged_lots", "staged_fraction"))
+    if multi or data["strategy"]["key"] == "orb":
         supported["partial_exit_plan"].add("fixed_r")
         supported["protection"].add("stepped_points_v1")
     problems = [Problem(slot, f"modo {data[slot]['mode']} sem adaptador Python; use {mode} ou aguarde a capacidade.")
                 for slot, mode in BASE_MODES.items() if data[slot]["mode"] not in supported[slot]]
-    if data["strategy"]["key"] == "pullback":
+    if not multi and data["strategy"]["key"] == "pullback":
         problems.append(Problem("partial_exit_plan", "Pullback legado usa parcial ainda não qualificada (T19.57); "
                                                     "o novo adaptador não libera esse modo até corrigir confirmação/BE."))
     if any(module["mode"] not in ("session_v1","cooldown_v1") for module in data["filters"]):
@@ -79,6 +95,15 @@ class BaseAdapter:
         profit, protection = value["profit_exit"], value["protection"]
         temporal, partial = value["conditional_policy"], value["partial_exit_plan"]
         selection = {}
+        gradient = value["bar_policy"].get("gradient")
+        if gradient:
+            selection["signal_only_lots"] = None
+            if gradient["target_milli_r"] and profit["mode"] == "strategy_default":
+                selection.update(target_r=gradient["target_milli_r"] / 1000, target_points=None)
+            if protection["mode"] == "stepped_points_v1":
+                selection.update(trailing_atr=None, move_guard_from_signal_stop=False)
+            if partial["mode"].startswith("staged_") or gradient.get("partial"):
+                selection.update(partial_r=None, breakeven_after_partial=False)
         if temporal["mode"] != "disabled":
             from ..strategies.temporal_er import from_selection
             selection["temporal"] = from_selection(temporal)
@@ -107,7 +132,9 @@ class BaseAdapter:
         bars.attrs["bar_minutes"] = parse(self.composition.to_dict()["context"]["timeframe"]).minutes
         signals = (strategy.gerar_sinais(bars, exit_rules_override=rules) if rules.stop_points is not None
                    else strategy.gerar_sinais(bars)).copy()
-        if self.composition.to_dict()["profit_exit"]["mode"] != "strategy_default" and rules.signal_reference_distance_points is None:
+        data = self.composition.to_dict()
+        if (data["profit_exit"]["mode"] != "strategy_default" or
+                data["bar_policy"].get("gradient", {}).get("target_milli_r")) and rules.signal_reference_distance_points is None:
             signals[["target_long", "target_short"]] = float("nan")
         return signals
 
@@ -122,7 +149,8 @@ class BaseAdapter:
             raise ValueError("context.symbol: especificação de outro ativo; carregue o contrato do símbolo selecionado.")
         if timeframe != context["timeframe"]:
             raise ValueError("context.timeframe: série difere da composição; carregue a série selecionada.")
-        if observation_timeframe is not None and observation_timeframe != timeframe:
+        frame = "M1" if self.composition.to_dict()["strategy"]["key"] == "super_atr_cross" else timeframe
+        if observation_timeframe is not None and observation_timeframe != frame:
             raise ValueError("observation_timeframe: observação difere do timeframe da composição.")
         strategy = self.strategy()
         value = self.composition.to_dict()
@@ -143,14 +171,17 @@ class BaseAdapter:
             entry_options["check"] = check
         if observation_timeframe is not None:
             entry_options["observation_timeframe"] = observation_timeframe
-        if cooldown is not None:entry_options["observation_timeframe"]=timeframe
-        if (profit["mode"] == protection["mode"] == value["partial_exit_plan"]["mode"] == "strategy_default"
+        if cooldown is not None:
+            entry_options["observation_timeframe"] = frame
+        if "gradient" in value["bar_policy"]:
+            entry_options.update(operation=value, decision_timeframe=frame)
+        if ("operation" not in entry_options and profit["mode"] == protection["mode"] == value["partial_exit_plan"]["mode"] == "strategy_default"
                 and temporal["mode"] == "disabled"):
             return run_backtest(bars, strategy, spec, self.backtest_config(config), **entry_options)
         rules = self.rules()
         signals = self.signals(bars)
         if temporal["mode"] != "disabled":
-            entry_options["observation_timeframe"] = timeframe
+            entry_options["observation_timeframe"] = frame
         return run_backtest(bars, strategy, spec, self.backtest_config(config),
                             signals=signals, exit_rules_override=rules,
                             **entry_options)

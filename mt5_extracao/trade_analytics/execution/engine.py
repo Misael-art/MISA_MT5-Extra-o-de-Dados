@@ -56,6 +56,8 @@ class ExitPolicy:
 
     gradient: Optional[dict] = None
     partial_plan: Optional[dict] = None
+    source_grid: bool = False  # a raiz persistida já foi dimensionada para a grade
+    grid_target: bool = True
     stepped_trailing: Optional[object] = None
     guard_offset: Optional[float] = None
     temporal: Optional[TemporalPolicy] = None
@@ -189,7 +191,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         if i0 is None:
             skipped += 1
             continue
-        entry, stop, volume = float(t.entry_price), float(t.stop_price), float(t.volume)
+        entry, stop, volume = float(t.entry_price), float(t.stop_price), float(getattr(t, "initial_lots", t.volume))
         risk_px = (entry - stop) * d
         if not np.isfinite(risk_px) or risk_px <= 0 or volume <= 0:
             skipped += 1
@@ -205,7 +207,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         exit_orig = _bar_index(times, t.exit_time) if not pd.isna(t.exit_time) else None
         reason_orig = t.exit_reason
         result = PositionPnl(spec, cfg, d, volume, times)
-        if plan and plan["target_milli_r"]:
+        if plan and policy.grid_target and plan["target_milli_r"]:
             target = _signal_price(entry + d * risk_px * plan["target_milli_r"] / 1000, spec.tick)
         pos = {"stop": stop, "stop_kind": "stop", "remaining": volume, "volume": volume, "i": i0,
                "entry": entry, "target": target, "risk_px": risk_px, "result": result,
@@ -214,6 +216,10 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         if plan:
             grid = ladder.Gradient(plan, spec, cfg, d, entry, stop, target, atr_v[i0 - 1] if i0 else np.nan,
                                    cap=policy.grid_max_volume)
+            if policy.source_grid:
+                funds = float(t.equity_before)
+                budget = (funds if cfg.compound else cfg.initial_equity) * cfg.risk_per_trade
+                grid.reserve(entry, target, budget, funds, fixed=volume, spread=spr_open[i0])
             grid.start(pos)
 
         def fill_exit(bid, ask):
@@ -248,11 +254,12 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
 
         def close_all(i, price, reason, phase=None):
             pos["peak_volume"] = grid.peak if grid else volume
+            risk_money = grid.aggregate if policy.source_grid else risk_px * ppu * volume
             phase = phase or ("open" if reason == "signal" else "close" if reason in ("time", "eod", "end") else "intrabar")
             price = close_part(pos["remaining"], price, i, "exit", phase)
             out.append(Trade(direction=d, entry_time=times.iloc[i0], exit_time=times.iloc[i], entry_price=entry,
                              exit_price=float(price), volume=float(pos["peak_volume"]), pnl=result.realized,
-                             r_multiple=float(result.realized / (risk_px * ppu * volume)), bars=i - i0 + 1,
+                             r_multiple=float(result.realized / risk_money), bars=i - i0 + 1,
                              exit_reason=EXIT_REASONS[reason], equity_before=float("nan"), stop_price=stop,
                              target_price=target))
             source_seqs.append(getattr(t, "seq", None))

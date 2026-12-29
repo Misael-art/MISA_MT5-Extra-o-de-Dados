@@ -318,7 +318,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                  config: Optional[BacktestConfig] = None, start_index: int = 0,
                  signals: Optional[pd.DataFrame] = None, cashflows=None, check=None,
                  observation_timeframe=None, exit_rules_override: Optional[ExitRules] = None,
-                 entry_policy=None, entry_time_basis=None, cooldown=None, decision_timeframe=None) -> BacktestResult:
+                 entry_policy=None, entry_time_basis=None, cooldown=None, decision_timeframe=None,
+                 operation=None) -> BacktestResult:
     """
     start_index: só abre operações a partir desta barra (as anteriores servem de aquecimento
     dos indicadores; usado no walk-forward).
@@ -355,6 +356,19 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     if check is not None:
         check()
     rules = exit_rules_override if exit_rules_override is not None else strategy.exit_rules()
+    plan = None
+    cycles = []
+    if operation is not None:
+        from . import gradient as ladder
+        from ..composition.schema import Composition
+        operation = Composition(operation).to_dict()
+        plan = operation["bar_policy"]["gradient"]
+        if (not spec.known or rules.signal_only_lots or operation["strategy"]["key"] != strategy.key or
+                operation["context"]["symbol"] != spec.symbol):
+            raise ValueError("Gradiente exige contrato conhecido, estratégia correspondente e proteção por preço.")
+        stages, breakeven, require_add = ladder.schedule(plan, rules, operation["partial_exit_plan"])
+        cap = operation["bar_policy"]["max_lots"] or None
+        fixed_grid = operation["sizing"]["params"].get("volume")
     signal_only = rules.signal_only_lots is not None
     if signal_only:
         if not spec.known:
@@ -489,7 +503,10 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
             price = _signal_price(price, spec.tick)
             if not np.isfinite(price):
                 raise ValueError("Preço de saída fora da grade do contrato.")
-        pos["result"].close(pos["entry"], price, volume, pos["i"], i)
+        if plan:
+            ladder.settle(pos, price, i)
+        else:
+            pos["result"].close(pos["entry"], price, volume, pos["i"], i)
         pos["remaining"] = round(pos["remaining"] - volume, 8)
         if journal is not None:
             journal.record(len(trades), i, kind, phase, pos["remaining"], pos["result"].realized,
@@ -498,6 +515,13 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                            fill_price=price, fill_volume=volume)
         return price
 
+    def record_fill(i, kind, phase, price, qty):
+        if observer is not None and kind == "add":
+            observer.opened(pos["remaining"])
+        if journal is not None:
+            journal.record(len(trades), i, kind, phase, pos["remaining"], pos["result"].realized,
+                           direction=pos["dir"], fill_price=price, fill_volume=qty)
+
     def close_all(i, price, reason, phase=None):
         nonlocal equity, settled, pos, last_close_msc
         phase = phase or ("open" if reason == "signal" else "close" if reason in ("time", "eod", "end") else "intrabar")
@@ -505,16 +529,19 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         if cooldown is not None:
             known = times.iloc[i] if phase == "open" else bar_end_in_source(times.iloc[i],observation_timeframe)
             last_close_msc = source_seconds(known)*1000
+        if plan:
+            cycles.append(pos["grid"].stats())
         settled += pos["result"].net_decimal
         eq_vals.append(float(settled))
         equity = float(settled + capital_flows)
         trades.append(Trade(direction=pos["dir"], entry_time=times.iloc[pos["i"]], exit_time=times.iloc[i],
-                            entry_price=pos["entry"], exit_price=float(price), volume=pos["volume"],
+                            entry_price=pos["entry"], exit_price=float(price),
+                            volume=pos["grid"].peak if plan else pos["volume"],
                             pnl=pos["result"].realized,
                             r_multiple=None if signal_only else float(pos["result"].realized / pos["risk_money"]),
                             bars=i - pos["i"] + 1, exit_reason=EXIT_REASONS[reason],
                             equity_before=pos["equity_before"], stop_price=None if signal_only else float(pos["initial_stop"]),
-                            target_price=None if pos["target"] is None else float(pos["target"])))
+                            target_price=None if pos["initial_target"] is None else float(pos["initial_target"])))
         if observer is not None:
             observer.closed(trades[-1])
         pos = None
@@ -576,7 +603,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         if pos is None and pending_entry:
             d, s = pending_entry, i - 1
             entry = ask_open[i] + slip if d > 0 else o[i] - slip
-            if spec.execution_profile:
+            if spec.execution_profile or plan:
                 entry = _signal_price(entry, spec.tick)
                 if not math.isfinite(entry):
                     raise ValueError("Preço de entrada fora da grade do contrato.")
@@ -598,7 +625,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
             stop_side = ask_open[i] if d < 0 else o[i]
             # A recompra de uma venda é no ASK e a liquidação de uma compra é no BID,
             # qualquer que seja a origem do SL (inclusive ATR ou distância do fill).
-            if spec.execution_profile and not signal_only:
+            if (spec.execution_profile or plan) and not signal_only:
                 stop = _signal_price(stop, spec.tick)
             invalid_signal_stop = not signal_only and (
                 not np.isfinite(stop) or not level_ok((stop_side-stop)*d, min_stop)
@@ -616,7 +643,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                 target = entry + d * rules.target_r * risk_px
             # O reprodutor legado sem contrato mantém o alvo bruto descritivo.
             if np.isfinite(target) and spec.known:
-                if spec.execution_profile:
+                if spec.execution_profile or plan:
                     target = _signal_price(target, spec.tick)
                 invalid_signal_target |= (not np.isfinite(target) or (target-entry)*d <= 0
                                           or not level_ok((target-stop_side)*d, min_stop))
@@ -637,10 +664,23 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                                        Decimal(str(cfg.slippage_points)) * Decimal(str(spec.point)) +
                                        2 * Decimal(str(cfg.commission_per_lot)) * Decimal(str(spec.tick)) /
                                        Decimal(str(spec.tick_value)))
-                volume = fixed_volume if signal_only else spec.lots_for_risk(budget, sizing_distance)
-                margin = margin_required(spec, d, entry, volume) if volume > 0 else None
+                error = None
+                if plan:
+                    grid = ladder.Gradient(plan, spec, cfg, d, entry, stop,
+                                           target if np.isfinite(target) else None, atr[s], cap=cap)
+                    try:
+                        volume = grid.reserve(entry, target if np.isfinite(target) else None, budget, available,
+                                              fixed=fixed_grid, spread=spr_open[i])
+                    except ladder.GridVeto as exc:
+                        error, volume = str(exc), 0.
+                    margin = grid.margin
+                else:
+                    volume = fixed_volume if signal_only else spec.lots_for_risk(budget, sizing_distance)
+                    margin = margin_required(spec, d, entry, volume) if volume > 0 else None
                 opening_cost = ((spr_open[i] + slip) * ppu + cfg.commission_per_lot) * volume
-                if volume <= 0:
+                if error:
+                    veto(error, i, d, budget=budget, entry=entry, stop=stop, target=target)
+                elif volume <= 0:
                     skipped_min_lot += 1
                     veto("minimum_volume", i, d, budget=budget)
                 elif opening_cost >= available or (margin is not None and margin + opening_cost > available):
@@ -652,6 +692,11 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                            "remaining": volume, "risk_px": risk_px, "risk_money": None if signal_only else risk_px * ppu * volume,
                            "result": PositionPnl(spec, cfg, d, volume, times), "i": i, "partial_done": False,
                            "equity_before": available}
+                    pos["initial_target"] = pos["target"]
+                    if plan:
+                        pos["grid"] = grid
+                        pos["risk_money"] = grid.aggregate
+                        grid.start(pos)
                     if observer is not None:
                         observer.opened(volume)
                     if entry_policy is not None:
@@ -666,7 +711,14 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
         pending_entry = 0
 
         # 3) stop, parcial e alvo dentro da barra
-        if pos is not None:
+        if pos is not None and plan:
+            grid = pos["grid"]
+            quotes = (o[i], h[i], l[i], c[i], ask_open[i], ask_high[i], ask_low[i], ask_close[i])
+            exit_at = grid.manage(pos, i, quotes, spr[i], record_fill, stages, breakeven, require_add=require_add)
+            margin_peak = max(margin_peak, grid.margin)
+            if exit_at:
+                close_all(i, *exit_at)
+        elif pos is not None:
             d = pos["dir"]
             # preços do lado que fecha a posição: compra fecha no bid, venda no ask
             lo, hi, op = (l[i], h[i], o[i]) if d > 0 else (ask_low[i], ask_high[i], ask_open[i])
@@ -742,7 +794,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                 pending_exit = True
             if pos is not None:
                 mark = ask_close[i] if d < 0 else c[i]
-                net = pos["result"].mark(mark, [(pos["entry"], pos["remaining"], pos["i"])], i)
+                lots = pos["lots"] if plan else [(pos["entry"], pos["remaining"], pos["i"])]
+                net = pos["result"].mark(mark, lots, i)
             if pos is not None and not pending_exit and temporal is not None and temporal.enabled:
                 available=bar_end_in_source(times.iloc[i],observation_timeframe)
                 age=source_age_ms(times.iloc[pos["i"]],available)
@@ -782,6 +835,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
     trajectory=journal.payload(valuation_metadata(spec,cfg)) if journal is not None else {}
     if journal is not None:
         trajectory["entry_vetoes"] = refusal_trace
+        if plan:
+            trajectory.update(gradient=plan, gradient_cycles=cycles)
     if journal is not None and stepped is not None:
         trajectory.update(stepped_trailing=asdict(rules.stepped_trailing), trailing_changes=trailing_changes)
     if entry_policy is not None:
@@ -802,7 +857,9 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, spec: Optional[SymbolSpec
                                    "entry_veto_examples": refusal_trace[:64], "skipped_gap": skipped_gap,
                                    "skipped_min_lot": skipped_min_lot,
                                    "peak_margin": margin_peak if spec.execution_profile.get("reference") else None,
-                                   "risk_includes_exit_costs": bool(spec.execution_profile and not signal_only),
+                                   "risk_includes_exit_costs": bool((spec.execution_profile or plan) and not signal_only),
+                                   **({"gradient": ladder.summary(plan, cycles),
+                                       "position_sizing": "cycle_budget"} if plan else {}),
                                    **({"position_sizing": "fixed_lots", "fixed_lots": fixed_volume,
                                        "expectancy_r": None, "total_r": None} if signal_only else {}),
                                    **floating_metrics(performance, cfg.initial_equity),
