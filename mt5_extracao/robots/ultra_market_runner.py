@@ -70,7 +70,7 @@ def prepare(ctx,robots,plan,*,guard,progress):
         root=attempts.folder(db,config,state)
         root.mkdir(exist_ok=False,parents=True,mode=0o700)
         copies=3 if plan.get("purpose")=="diagnostic_only" else 2
-        guard.check(path=root,reserve_bytes=estimate["per_tape"]*copies)
+        guard.check(path=root,reserve_bytes=estimate["per_tape"]*copies+(estimate["rows"] if copies==3 else 0))
         manifest=market.capture(db,plan,observed,root/"market",check=guard.check,progress=progress)
         _same_market(ctx,plan,manifest,owner)
         progress("Conferindo o motor de cada participante e gerando o Ultra de pesquisa…")
@@ -371,7 +371,7 @@ def evaluate(ctx,robots,request,*,guard,progress):
             raise
 
 
-def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress, gradients=None):
+def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress, gradients=None, timeframe="M5", selected_only=False):
     """Um único passe técnico com relógio e dados observados. Sem livro econômico."""
     from ..laboratory import ultra_diagnostic
     require(acknowledge is True, "Confirme um passe técnico exclusivo no Tester DEMO.")
@@ -380,7 +380,7 @@ def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress, grad
                  leverage=window["account"]["leverage"])
     _, observed = ctx.gateway.portfolio_observation(window["symbol"],terms)
     guard.check()
-    plan = ultra_diagnostic.benchmark(robots,window,observed,count,gradients=gradients)
+    plan = ultra_diagnostic.benchmark(robots,window,observed,count,gradients=gradients,timeframe=timeframe,selected_only=selected_only)
     require(plan.get("purpose")==ultra_diagnostic.PURPOSE and "study" not in plan)
     require(not guard.limits.max_jobs or guard.limits.max_jobs >= count+2,
             "Orçamento insuficiente para a grade do ensaio.")

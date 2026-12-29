@@ -884,6 +884,11 @@ Para reproduzir, use o roteiro de homologação acima, uma base de diagnóstico 
 
 **Aceite em aberto** · A carteira econômica depende de evidência histórica suficiente, revisões admissíveis e validação fora da amostra em períodos inéditos. A aprovação técnica requer eliminar os atrasos sem perder a persistência, comprovar equivalência bruta das fitas e validar os métodos ainda sem preenchimentos. Testes de falha em trânsito e Windows físico seguem separados. Nenhuma destas medições habilita uma conta.
 
+<a id="gradientes-ultra"></a>
+## Gradientes do UltraPreset no Strategy Tester DEMO
+
+O controle de duas posições corresponde à versão de posição única por responsável. Os resultados seguintes medem outro plano, com seis métodos e limites por ciclo. A contagem de condições do catálogo não equivale à quantidade de estratégias, ordens ou operações simultâneas.
+
 ### Gradientes P0 · Ciclo por responsável e identidade operacional
 
 O índice distingue regras de execução sobre o mesmo sinal. Uma condição simples conserva a regra de uma posição. Uma condição com Gradiente admite uma raiz e de uma a quatro adições. A reposição reserva ainda um retorno por adição, condicionado ao preenchimento correspondente. O máximo é nove tickets por ciclo. O agrupamento de sinais mantém separados contratos operacionais diferentes. Valores fracionários na contagem, pesos nulos, campos desconhecidos e dependências adulteradas são recusados.
@@ -959,3 +964,82 @@ As 791 entradas de grade correspondem a 296 raízes e 495 adições. As outras 1
 O serviço `ultra_gradient.replay_selection(db, config, attempt)` lê a tentativa e o recibo original, confere a integridade do plano e restaura as variantes na ordem gravada. O resultado serve como argumento `gradients` de um novo diagnóstico. O próximo pacote volta a verificar as referências nativas e os parâmetros congelados. As 44 verificações locais passaram.
 
 O segundo perfil do Tester recebeu os métodos do recibo do primeiro passe completo. Antes da execução, o plano, o pacote e o manifesto coincidiram pelos três hashes. O histórico da tentativa que parou no piloto não foi usado como entrada.
+
+### Gradientes P8 · Dupla conferência da trajetória e limites de desempenho
+
+Os dois perfis DEMO executaram a mesma sequência de 802 entradas e 802 saídas. Não houve diferença de trajetória. A auditoria Python conferiu 4.032 decisões por passe, incluindo 2.592 cálculos de sinal e 1.440 reaproveitamentos por passe, sem divergência de sinais. Cada um conciliou 1.464 registros de reserva e gestão e 791 entradas de grade. A chave da comparação é `b75c115e6364c9d630fef0cd3399fb1b1b383dd1c9556605cab9ac0d9f00818c`. O estado formal é `insufficient`, com `same_trajectory=true` e `repeatable=false`.
+
+| Medida | Passe 1 | Passe 2 |
+|---|---:|---:|
+| Tempo acumulado do Expert | 1.346,22 s | 1.360,36 s |
+| Tempo em gravações do diário | 1.263,08 s | 1.274,44 s |
+| Barras acima de 100 ms em 288 | 180 | 180 |
+| Pior barra | 18,649 s | 18,810 s |
+| Demais ticks acima de 10 ms em 207.252 | 392 | 393 |
+| Pior tick fora da abertura de barra | 11,102 s | 10,973 s |
+
+O diário representa cerca de 94% do tempo medido. O próximo trabalho de desempenho deve reduzir as 53.619 chamadas de persistência por passe, preservando a intenção antes de cada envio, a identificação por ticket e a recuperação após interrupção. O p99 não basta para qualificar essas execuções. Há atrasos concentrados em mutações de posições. A fita de eventos divergiu da original em 207.536 registros e o histórico interno em 131.072, pelo bit `0x400`. A projeção diagnóstica reconstruiu o hash da fita de origem nos dois caminhos, com cotações e demais campos preservados. Nenhum bit foi descartado na comparação de aceite.
+
+| Resultado após comissão estimada por passe | USD |
+|---|---:|
+| Donchian fixo | +221,58 |
+| HA HiLo fixo | −390,70 |
+| HA HiLo dinâmico | −485,72 |
+| HA HiLo direcional | −732,33 |
+| HA HiLo vetor | −345,64 |
+| HA HiLo reancorado | −523,15 |
+| HA HiLo reposição | −304,28 |
+| Outros participantes simples juntos | +1.583,15 |
+| Carteira | **−977,09** |
+
+A atribuição descreve os preenchimentos observados. Não estima o que aconteceria se um participante fosse retirado. EMA ATR, Squeeze e VWAP Bands não tiveram negócios. Há evidência de múltiplos tickets em dois sinais e sete combinações de sinal e método. A bancada recebe seleção explícita, sem painel novo no atalho, sem promoção de vencedor e sem negociação na conta. Para homologar a carteira ainda faltam igualdade bruta das fitas, prazos cumpridos, contrato e custos históricos demonstráveis e teste prospectivo em janela inédita. A execução do terminal em Windows nativo também está pendente.
+
+**Verificações** · Em Linux e Python 3.12, sob Fôlego e em série, a bateria final no diretório compartilhado aprovou 279 casos, com 97 de diagnóstico e Gradientes, 66 de ciclo e arquivo, cinco de navegador, 33 de métodos operacionais, 73 de recibos e composição e cinco de PostgreSQL isolado. A bateria operacional enxergou também a pesquisa de AO/AC em curso. Essa mudança de catálogo e seus testes não fazem parte dos commits dos Gradientes. O diagnóstico de desenvolvimento offline retornou 16 itens OK, nenhum erro e avisos sobre pandas-ta ausente e integração nativa fora da sondagem offline. O ensaio do MT5 usou orçamento incremental de 2.450 MiB de RAM e 3.400 MiB de disco, preservando as reservas do host. Não houve envio de ordens à conta.
+
+### Plano do comparativo de Experts por timeframe
+
+O [plano de comparação](BACKTEST_MULTIEXPERT.md) registra o recorte de referência, as quatro abas, os detalhes operacionais por evento, a reconciliação por ciclo e os critérios de aceite. Esta etapa documenta o desenho. A integração e os ensaios têm registros próprios.
+
+### Etapa 1 · Otimização do diário de reservas
+
+A cópia privada do Tester compara os identificadores, o volume e o estado da reserva refletida após a segunda consulta da cadeia, da ordem e do snapshot. Na ausência de mudança dispensa a repetição da escrita. Em uma mutação, mescla as novas chaves com as anteriores ainda presentes, reutiliza apenas linhas com valor inalterado e mantém a confirmação física. O guarda de referência permanece intacto.
+
+Conferência inicial da transformação no arquivo fixado, com ocorrência única dos pontos alterados e da releitura do arquivo pendente. Referência antes da mudança em EURUSD M5 de 24/11/2026 com 53.619 chamadas e 1.263 a 1.274 segundos na persistência. Ganho de velocidade e equivalência exigem nova medição no Tester. O host está ocupado e a publicação deste incremento de pesquisa preserva o trabalho até os testes.
+
+### Etapa 2 · Conferência das flags por ordinal
+
+Cada diagnóstico congela um byte por tick antes do passe e vincula a máscara ao manifesto. A reconstrução exige DEMO hedging no build 6410, EURUSD ou GBPUSD, perda unidirecional exclusiva do bit 0x400 e igualdade integral do hash reconstituído, em ordem, inclusive nos milissegundos repetidos. A prova da leitura do histórico é separada da entrega ao Expert. A saída conserva divergência bruta, sem promoção automática ou alteração de bytes do Tester.
+
+Cobertura prevista em test_plus_ultra_tick_flags.py para perdas não contíguas, máscara trocada, build distinto e alterações de preço, tempo, volume e demais flags. A verificação integrada do incremento segue na fila do host.
+
+### Etapa 3 · Diagnóstico por par, período e dia
+
+O planejamento separa EURUSD e GBPUSD, M5, M15 e H1, em até 64 recortes de um dia. Cada célula requer lançamento próprio. A seleção vincula a base ao servidor e à ordem dos ticks antes de exportar. O período do aquecimento e o cálculo do passo ATR acompanham a célula escolhida. Os custos de GBPUSD são uma hipótese emprestada do cenário de EURUSD, somente em contrato equivalente em USD. Essa hipótese não comprova o custo histórico.
+
+Testes adicionados para a matriz, para os períodos de aquecimento, para a assinatura local da fita e para alteração da máscara. A disponibilidade de um período na seleção não comprova um passe no terminal.
+
+### Etapa 4 · Redução parcial do conjunto
+
+Os seis Gradientes aceitam uma parcial opcional por ciclo em diagnóstico. O gatilho em milésimos do risco inicial usa o preço médio e deve anteceder o alvo explícito. Com pelo menos duas posições, confere a redução e a sobra mínimas em cada ticket, congela novas adições e registra os volumes. Um erro interrompe o ensaio e não representa uma operação atômica entre tickets. A auditoria exige que cada redução registrada corresponda a um negócio, à cotação e ao volume esperados.
+
+Foram incluídos exemplos de compra e venda, fração inválida, falta e duplicação de comprovante. Uso restrito ao ensaio. A evidência do Tester ainda é necessária para confirmar a execução da nova regra.
+
+### Etapa 5 · Comparativo e configuração dos Gradientes
+
+Em Backtests, a seleção de dois Experts exibe a configuração separada do diagnóstico DEMO. A tela usa os parâmetros nativos padrão, seleção explícita dos Gradientes, pesos, risco, níveis, distância, alvo e parcial. A confirmação mostra a série e a lista de variantes. Um passe por dia e período, sem preencher a seleção com estratégias alheias. Até 64 resumos da sessão da tela ficam no seletor. Os recibos continuam no banco local.
+
+O [plano de leitura](BACKTEST_MULTIEXPERT.md) detalha as métricas. Na reconstituição do recibo anterior de EURUSD M5, a validação do hash dos negócios e dos contadores das sete linhas precedeu a abertura do protótipo local. O recorte dos Gradientes contabilizou 52 vitórias, 244 perdas e zero neutros. Total nativo de −918,70 USD, com estimativa de custos −2.560,24 USD e sob estresse −3.064,44 USD. Cada quadro operacional fecha com o líquido de sua linha. O resultado exclui as posições simples do mesmo passe e não indica aprovação. A integração com o navegador e o novo Tester seguem em verificação.
+
+### Etapa 6 · Triagem por custos e avaliação prospectiva
+
+A aba Resultado sinaliza ausência de amostra, resultado não positivo, sensibilidade a custos e amostra curta antes de classificar qualquer variante para estudo futuro. Utiliza os limites do protocolo de estatística por pregão. A triagem de um dia não retira estratégias do portfólio. A exclusão altera a disputa por risco e precisaria de outro teste conjunto.
+
+Na carteira formal, ao terminar ou recuperar um passe verificado, o serviço solicita automaticamente a avaliação prospectiva já existente. Permanecem as exigências de dois passes concordantes, janela inédita pré-registrada, evidência financeira, histórico imutável e cenário adverso. Uma reserva incompatível permanece pendente. Os Gradientes da bancada continuam restritos ao diagnóstico e não entram no livro econômico por essa via. Nenhum resultado desta etapa autoriza ativação.
+
+### Conferência do comparativo e das seis etapas em Linux
+
+Em 28/12/2026, Python 3.12, ambiente gerenciado, Fôlego em série com reserva de 4.096 MiB e temporários privados em disco. Passaram 103 testes de diagnóstico, journal, flags, períodos, ciclo, triagem e Gradientes, três de navegador em Brave e 139 de compatibilidade com o livro, carteiras, perfis nativos, composição, auditoria e reprodução. Total de 245 casos locais. O doctor de desenvolvimento informou 16 itens OK, nenhuma falha e dois avisos, ausência de pandas-ta e integração nativa fora da sondagem. Em verificação adicional no navegador, o relatório real de sete variantes abriu as quatro abas, ordenou por pico e detalhou entradas e saídas sem ampliar a página em largura de celular.
+
+Os dois recibos históricos anteriores à otimização permitiram testar a reconstrução retrospectiva da máscara. Em cada um, foram recompostos 207.536 bits da entrega ao Expert e 131.072 da leitura interna em 207.540 ticks. Os dois caminhos recuperaram o hash de origem. A divergência bruta continua registrada. Esta leitura posterior não testa a captura preventiva em um novo terminal. A montagem sem compilação de sete variantes com parcial concluiu em M5, M15 e H1, com 59 arquivos de fonte por pacote. Esses resultados não medem a velocidade do novo Expert.
+
+[Disponibilidade por caminho de execução](BACKTEST_MULTIEXPERT.md#por-que-aparecem-três-ou-seis-gradientes).

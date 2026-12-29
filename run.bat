@@ -7,6 +7,7 @@ if not exist ".venv\Scripts\python.exe" (
     exit /b 1
 )
 if not exist "config\config.ini" ".venv\Scripts\python.exe" -m mt5_extracao.bootstrap configure
+if /I "%~1"=="--plus" goto :plus
 rem run.bat --cli <comando> ...  -> linha de comando (mt5x)
 if /I "%~1"=="--cli" (
     shift
@@ -20,6 +21,15 @@ if errorlevel 1 (
     pause
 )
 exit /b %ERRORLEVEL%
+
+:plus
+".venv\Scripts\python.exe" -m mt5_extracao.api %*
+if errorlevel 1 (
+    echo Falha ao abrir o MT5 Plus. Consulte logs\mt5_plus.log
+    pause
+    exit /b 1
+)
+exit /b 0
 
 :cli
 set "CLI_ARGS="

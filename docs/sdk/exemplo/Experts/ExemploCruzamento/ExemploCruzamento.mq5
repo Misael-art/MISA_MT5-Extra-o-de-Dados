@@ -87,6 +87,8 @@ int Signal()
 //+------------------------------------------------------------------+
 int OnInit()
 {
+//--- MT5X:PREINIT:INICIO
+//--- MT5X:PREINIT:FIM
    g_log.Init(InpMagicNumber, true, HDK_NOTIFY_CRITICAL, false, false, false, "", "", false);
 
    HDKRiskSettings cfg;
@@ -108,8 +110,10 @@ int OnInit()
    if(!g_risk.Init(InpMagicNumber, _Symbol, cfg, "", GetPointer(g_log))) return(INIT_FAILED);
    g_exec.Init(InpMagicNumber, InpDeviationPoints, 3, cfg.margin_buffer_pct, GetPointer(g_log));
 
+//--- MT5X:ATR_INIT:INICIO
    g_atr = iATR(_Symbol, PERIOD_CURRENT, InpAtrPeriod);
    if(g_atr == INVALID_HANDLE) return(INIT_FAILED);
+//--- MT5X:ATR_INIT:FIM
    if(!SignalInit()) return(INIT_FAILED);
    return(INIT_SUCCEEDED);
 }
@@ -125,8 +129,10 @@ void OnDeinit(const int reason)
 //    backtester Python do mt5x; assim os dois lados arriscam o mesmo e saem no mesmo preço.
 double StopDistance(const ENUM_ORDER_TYPE type, const double price)
 {
+//--- MT5X:ATR_READ:INICIO
    double atr[1];
    if(CopyBuffer(g_atr, 0, 1, 1, atr) != 1) return 0;
+//--- MT5X:ATR_READ:FIM
    double reference = iClose(_Symbol, PERIOD_CURRENT, 1);
    if(reference <= 0 || atr[0] <= 0) return 0;
    double level = (type == ORDER_TYPE_BUY) ? reference - atr[0] * InpStopAtrMult : reference + atr[0] * InpStopAtrMult;
@@ -197,11 +203,13 @@ void OnTick()
    datetime bar = iTime(_Symbol, PERIOD_CURRENT, 0);
    if(bar == g_last_bar) return;
    g_last_bar = bar;
+//--- MT5X:BARRA:INICIO
    if(HasPosition()) return;
 
    int signal = Signal();
    if(signal > 0)      TryEnter(ORDER_TYPE_BUY);
    else if(signal < 0) TryEnter(ORDER_TYPE_SELL);
+//--- MT5X:BARRA:FIM
 }
 
 //+------------------------------------------------------------------+

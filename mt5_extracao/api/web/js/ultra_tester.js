@@ -110,6 +110,15 @@ export function trialPanel(view) {
   const content = h("div");
   const section = h("details", {}, h("summary", {}, "Teste conjunto do Ultra em DEMO"), content);
   let ticket = 0;
+  const screening = h("p",{class:"hint",role:"status"});
+  section.append(screening);
+  async function finished(result) {
+    const s = result.screening;
+    if (s) screening.textContent = "Validação futura · " + (s.state==="avaliada" ?
+      (s.passed && s.adverse ? "critérios atendidos nesta janela" : "critérios insuficientes") :
+      (s.reason || "pendente")) + " · sem autorização para operar.";
+    await refresh();
+  }
   async function refresh() {
     const id = ++ticket;
     clear(content, "Conferindo origem dos ticks e tentativas anteriores…");
@@ -134,11 +143,11 @@ export function trialPanel(view) {
           h("div", { class: "toolbar wrap" },
             row.package && save("Baixar Ultra para o Expert", "package"), row.result && save("Baixar recibo", "receipt"),
             row.can_recover && assessmentButton("Conferir arquivos sem repetir passe", {
-              ...payload, action: "ultra_recover" }, refresh)),
+              ...payload, action: "ultra_recover" }, finished)),
           row.state === "ready" && h("div", {},
             h("label", { class: "chip" }, confirm, "Confirmo um passe exclusivo em perfil privado do Tester DEMO. " +
               "O terminal pode sincronizar o histórico. Nenhuma ordem será enviada para a conta."),
-            assessmentButton("Executar carteira no Tester", start, refresh, "/api/backtests/tester")));
+            assessmentButton("Executar carteira no Tester", start, finished, "/api/backtests/tester")));
       });
       const estimate = status.estimate;
       const replay = h("p");

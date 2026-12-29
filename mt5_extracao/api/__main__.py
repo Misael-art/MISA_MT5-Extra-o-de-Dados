@@ -84,6 +84,8 @@ def _open(url: str, browser: bool):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="mt5-plus", description="MT5 Plus: centro de controle (sem negociação).")
+    # run.bat repassa a linha original (%* inclui o seletor mesmo após SHIFT).
+    parser.add_argument("--plus", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--config", default=os.path.join("config", "config.ini"))
     parser.add_argument("--port", type=int, default=0, help="porta em 127.0.0.1 (0 = livre)")
     parser.add_argument("--no-browser", action="store_true", help="não abre o navegador; imprime o endereço")

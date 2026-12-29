@@ -10,7 +10,7 @@
 #   5. Gera config/config.ini e .env (python -m mt5_extracao.bootstrap configure)
 #   6. Cria atalhos (área de trabalho e menu), inicia a ponte e roda o diagnóstico
 #
-# Uso:  ./install.sh [--yes] [--no-mt5] [--skip-system-packages]
+# Uso:  ./install.sh [--plus] [--yes] [--no-mt5] [--skip-system-packages]
 #                    [--wine-prefix DIR] [--python BIN] [--no-demo-account]
 # Log:  logs/install-linux.log
 # =============================================================================
@@ -36,6 +36,7 @@ MIN_PY_MINOR=9                             # Python 3.9+
 # --- Opções -------------------------------------------------------------------
 ASSUME_YES=0
 INSTALL_MT5=1
+PLUS=0
 OPEN_DEMO_ACCOUNT=1
 SYSTEM_PACKAGES=1
 PYTHON_BIN=""
@@ -49,6 +50,7 @@ usage() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -y|--yes) ASSUME_YES=1 ;;
+        --plus) PLUS=1; INSTALL_MT5=0; OPEN_DEMO_ACCOUNT=0 ;;
         --no-mt5) INSTALL_MT5=0 ;;
         --no-demo-account) OPEN_DEMO_ACCOUNT=0 ;;
         --skip-system-packages) SYSTEM_PACKAGES=0 ;;
@@ -390,10 +392,13 @@ setup_wine_python() {
 
 # --- 5. Configuração ----------------------------------------------------------
 configure_app() {
-    step "Configuração inicial (config/config.ini e .env)"
-    local args=(configure --wine-prefix "$WINEPREFIX" --no-doctor)
-    if [[ $INSTALL_MT5 -eq 0 ]]; then args+=(--no-bridge); fi
-    if [[ $ASSUME_YES -eq 1 || ! -t 0 ]]; then args+=(--non-interactive); fi
+    step "Configuração inicial"
+    local args=(configure-plus)
+    if [[ $PLUS -eq 0 ]]; then
+        args=(configure --wine-prefix "$WINEPREFIX" --no-doctor)
+        if [[ $INSTALL_MT5 -eq 0 ]]; then args+=(--no-bridge); fi
+        if [[ $ASSUME_YES -eq 1 || ! -t 0 ]]; then args+=(--non-interactive); fi
+    fi
     "$VENV_PY" -m mt5_extracao.bootstrap "${args[@]}" || die "Falha na configuração inicial."
     chmod +x "$PROJECT_ROOT/run.sh" "$PROJECT_ROOT/scripts/mt5-bridge.sh" 2>/dev/null || true
     ok "Configuração concluída"
@@ -402,6 +407,13 @@ configure_app() {
 # --- 6. Atalho, ponte e diagnóstico ------------------------------------------
 finish() {
     step "Atalhos, ponte e diagnóstico"
+    if [[ $PLUS -eq 1 ]]; then
+        "$VENV_PY" -m mt5_extracao.bootstrap shortcuts --plus || die "Falha nos atalhos. Rode bash instalar-plus.sh novamente."
+        cleanup
+        "$VENV_PY" -m mt5_extracao.bootstrap doctor --development --no-probe || die "Revise o diagnóstico acima e rode bash instalar-plus.sh novamente."
+        ok "MT5 Plus (prévia, sem negociação) instalado. Para abrir, use o atalho ou ./run.sh --plus"
+        exit 0
+    fi
     if "$VENV_PY" -m mt5_extracao.bootstrap shortcuts >/dev/null; then
         ok "Atalhos criados na área de trabalho e no menu de aplicativos"
     else
@@ -428,6 +440,7 @@ main() {
     echo "${C_B}MT5 Extração - instalação automática (Linux)${C_0}"
     info "Projeto: $PROJECT_ROOT"
     info "Prefixo Wine: $WINEPREFIX"
+    if [[ $PLUS -eq 1 ]]; then cd "$PROJECT_ROOT"; fi
     install_system_packages
     setup_python_env
     setup_wine_and_mt5

@@ -18,10 +18,20 @@ def profile(symbol, terms):
     return dict(data,signature=digest(data))
 
 
+def diagnostic_profile(symbol,terms):
+    """Hipótese de custo explicitamente identificada para o segundo par cotado em USD."""
+    if symbol!="GBPUSD":
+        return profile(symbol,terms)
+    data=profile("EURUSD",terms)
+    data.pop("signature")
+    data.update(version="gbpusd_demo_proxy_v1",proxy="EURUSD",symbol=symbol)
+    return dict(data,signature=digest(data))
+
+
 def scenario(plan, deals, closing):
     """Comissão por posição sem débito informado. Uma cobrança na entrada pode cobrir a saída."""
     terms = plan["basis"]["terms"]
-    model = profile(plan["symbol"], terms)
+    model = diagnostic_profile(plan["symbol"], terms)
     if (plan.get("purpose") != "diagnostic_only" or plan.get("demo_costs") != model or
             plan["end_msc"]-plan["start_msc"]!=86400000 or plan["start_msc"]%86400000):
         raise ValueError("Cenário restrito ao diagnóstico identificado de um dia.")

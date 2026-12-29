@@ -78,6 +78,34 @@ bool UGProtect(UGState &s,CHDKSafeExecutor &exec,const double price,const string
    return true;
 }
 
+// Uma redução proporcional do conjunto. O alvo vigente fica congelado e a grade deixa de acumular.
+void UGReduce(UGState &s,CHDKSafeExecutor &exec,const long mark)
+{
+   if(s.retired || s.trigger<=0 || s.filled<2 || ultra_ticks==UltraTickCount ||
+      (mark-UGAverage(s))*s.side*1000<s.initial_risk*s.trigger)return;
+   double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+   long minimum=(long)MathCeil(SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN)/step-1e-8);
+   long lots[9];
+   for(int i=0;i<s.count;i++)if(s.ticket[i]!=0)
+   {
+      lots[i]=(s.units[i]*s.fraction)/10000;
+      if(lots[i]<minimum || s.units[i]-lots[i]<minimum)return;
+   }
+   s.retired=true;
+   for(int i=0;i<s.count;i++)if(s.ticket[i]!=0)
+   {
+      double volume=NormalizeDouble(lots[i]*step,8);
+      long left=s.units[i]-lots[i];
+      if(!UGOwn(s,i) || !UltraClose(exec,s.magic,s.ticket[i],"grid_partial",volume) ||
+         !UGOwn(s,i) || MathAbs(PositionGetDouble(POSITION_VOLUME)-left*step)>1e-8 ||
+         UGPrice(PositionGetDouble(POSITION_SL))!=s.stop)
+      {UGFault(s,"parcial");return;}
+      PrintFormat("%sGRIDPART|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d",
+                  UltraPrefix,s.magic,ultra_msc,ultra_ticks,s.cycle,s.identifier[i],s.units[i],lots[i],left,mark);
+      s.units[i]=left;
+   }
+}
+
 void UGSync(UGState &s,CHDKSafeExecutor &exec,const MqlTick &tick)
 {
    if(!s.filled)return;
@@ -85,12 +113,13 @@ void UGSync(UGState &s,CHDKSafeExecutor &exec,const MqlTick &tick)
    {
       if(!PositionSelectByTicket(s.ticket[i])){UGFinish(s,exec,"saida de nivel");return;}
       if(!UGOwn(s,i) || UGPrice(PositionGetDouble(POSITION_SL))!=s.stop ||
-         MathAbs(PositionGetDouble(POSITION_VOLUME)-s.unit_lot*s.weight[i])>1.e-8)
+         MathAbs(PositionGetDouble(POSITION_VOLUME)-s.units[i]*SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP))>1.e-8)
       {UGFault(s,"posse");return;}
    }
    long mark=UGPrice(s.side>0 ? tick.bid : tick.ask);
    if(s.target>0 && (mark-s.target)*s.side>=0)UGFinish(s,exec,"alvo coletivo");
    else if((mark-s.stop)*s.side<=0)UGFinish(s,exec,"stop coletivo");
+   else UGReduce(s,exec,mark);
 }
 
 // Um toque consome a perna uma única vez. Nenhum envio pendente na corretora.

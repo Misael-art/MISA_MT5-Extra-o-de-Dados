@@ -13,9 +13,12 @@ def configure(index, magic, spec):
     if type(index) is not int or not 0<=index<32 or type(magic) is not int or not 0<magic<2**53:
         raise ValueError("Participante inválido para o Gradiente.")
     weights = ",".join(map(str,spec["weights"]))
+    partial=spec.get("partial")
+    settings=(f' ug[{index}].trigger={partial["trigger_milli_r"]}; ug[{index}].fraction={partial["fraction_bp"]};'
+              if partial else "")
     return (f'   if(!UGConfigure(ug[{index}],{magic},{NATIVE[spec["mode"]]},'
             f'{spec["levels"]},{spec["distance"]},{spec["target_milli_r"]},"{weights}")) '
-            'return INIT_PARAMETERS_INCORRECT;')
+            'return INIT_PARAMETERS_INCORRECT;'+settings)
 MANAGER = TEMPLATE.with_name("UltraGradientManage.mqh.tmpl")
 
 GATE = TEMPLATE.with_name("UltraGradientBudget.mqh.tmpl")
