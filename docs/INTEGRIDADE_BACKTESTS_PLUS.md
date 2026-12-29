@@ -1011,3 +1011,9 @@ Conferência inicial da transformação no arquivo fixado, com ocorrência únic
 Cada diagnóstico congela um byte por tick antes do passe e vincula a máscara ao manifesto. A reconstrução exige DEMO hedging no build 6410, EURUSD ou GBPUSD, perda unidirecional exclusiva do bit 0x400 e igualdade integral do hash reconstituído, em ordem, inclusive nos milissegundos repetidos. A prova da leitura do histórico é separada da entrega ao Expert. A saída conserva divergência bruta, sem promoção automática ou alteração de bytes do Tester.
 
 Cobertura prevista em test_plus_ultra_tick_flags.py para perdas não contíguas, máscara trocada, build distinto e alterações de preço, tempo, volume e demais flags. A verificação integrada do incremento segue na fila do host.
+
+### Etapa 3 · Diagnóstico por par, período e dia
+
+O planejamento separa EURUSD e GBPUSD, M5, M15 e H1, em até 64 recortes de um dia. Cada célula requer lançamento próprio. A seleção vincula a base ao servidor e à ordem dos ticks antes de exportar. O período do aquecimento e o cálculo do passo ATR acompanham a célula escolhida. Os custos de GBPUSD são uma hipótese emprestada do cenário de EURUSD, somente em contrato equivalente em USD. Essa hipótese não comprova o custo histórico.
+
+Testes adicionados para a matriz, para os períodos de aquecimento, para a assinatura local da fita e para alteração da máscara. A disponibilidade de um período na seleção não comprova um passe no terminal.

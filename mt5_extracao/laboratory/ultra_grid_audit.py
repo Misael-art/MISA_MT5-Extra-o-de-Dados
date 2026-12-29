@@ -47,6 +47,8 @@ def budget(row, bp, cap):
 
 
 def inspect(plan,rows,deals,folder,check):
+    from .ultra_diagnostic import PERIODS
+    period=PERIODS[plan.get("timeframe","M5")]
     owners={int(r["magic"]):r for r in plan["routes"] if "gradient" in r}
     require(owners and not rows["GRIDFAULT"] and plan["purpose"]=="diagnostic_only","contrato")
     for route in owners.values():
@@ -147,7 +149,7 @@ def inspect(plan,rows,deals,folder,check):
         last,b,n=end[key]
         require(1<=a<=b<=len(data) and root[4]==0 and root[5]==cycle and len(fills)==n and
                 all(closed[r[5]]==last for r in fills),"ciclo")
-        size=stride(spec,tick,float(terms["point"]),rates,times,root[1]//300000*300)
+        size=stride(spec,tick,float(terms["point"]),rates,times,root[1]//(period*1000)*period)
         require(size==root[15]>0,"ATR ou passo")
         minimum=max(float(terms.get(field,0)) for field in ("stops_level","freeze_level"))*float(terms["point"])+tick
         replay(spec,fills,shifts[key],vetoes.get(key),b,data,tick,report,check,minimum)

@@ -81,7 +81,7 @@ def verify_current(original,current):
     return supplemental
 
 
-def benchmark(robots, window, observed, count, *, gradients=None):
+def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5"):
     if (window["purpose"] != PURPOSE or window["end"]-window["start"] != DAY or
             window["signature"] != digest({k:v for k,v in window.items() if k!="signature"}) or
             observed["account"] != window["account"] or observed["source"]["mode"] != "demo" or
@@ -96,7 +96,9 @@ def benchmark(robots, window, observed, count, *, gradients=None):
                          ("volume_step","volume_step"),("volume_max","volume_max"),("calc_mode","trade_calc_mode"),
                          ("stops_level","trade_stops_level"),("freeze_level","trade_freeze_level")):
         terms[attr] = current[field]
-    symbol, period = window["symbol"], "M5"
+    if timeframe not in PERIODS:
+        raise ValueError("Escolha M5, M15 ou H1 no diagnóstico.")
+    symbol, period = window["symbol"],timeframe
     base = _owners(robots,symbol,period,window,current["digits"])
     if gradients is not None:
         base = ultra_gradient.bind(base,gradients,portfolio.MAGIC_BASE)
@@ -107,7 +109,7 @@ def benchmark(robots, window, observed, count, *, gradients=None):
     routes, links = ultra_groups.group(rows,catalogue,portfolio.MAGIC_BASE)
     if len(links) != count or len(routes) != len(base):
         raise ValueError("O agrupamento perdeu condições ou mudou o número de participantes.")
-    model = ultra_demo_costs.profile(symbol,terms)
+    model = ultra_demo_costs.diagnostic_profile(symbol,terms)
     policy = dict(demo_costs=model,schema=portfolio.SCHEMA,variant="plus",purpose=PURPOSE,
         diagnostic_origin=window["signature"],current_only=supplemental,symbol=symbol,timeframe=period,routes=routes,
         activation_authorized=False,economic_approval=False,clock="mt5_raw_clock",hours=list(range(24)),
@@ -214,3 +216,27 @@ def gradient_selection():
 
     return {"donchian":[variant("gradiente_fixo")],
             "ha_hilo":[variant(mode) for mode in grid.MODES]}
+
+
+PERIODS={"M5":300,"M15":900,"H1":3600}
+
+
+def matrix(symbols, periods, days):
+    """Uma célula por sessão DEMO, sem misturar ativos em uma mesma fita."""
+    from datetime import date
+    from itertools import product
+    for values in (symbols,periods,days):
+        if (type(values) is not list or not values or not all(type(v) is str for v in values)
+                or len(set(values))!=len(values)):
+            raise ValueError("Revise os eixos repetidos ou vazios da matriz.")
+    if (not set(symbols)<={"EURUSD","GBPUSD"} or not set(periods)<=set(PERIODS)
+            or len(symbols)*len(periods)*len(days)>64):
+        raise ValueError("O diagnóstico permite até 64 passes individuais com suporte de custos.")
+    cells=[]
+    for symbol,period,day in product(symbols,periods,days):
+        stamp=date.fromisoformat(day)
+        if stamp.isoformat()!=day:
+            raise ValueError("Informe o dia da série em AAAA-MM-DD.")
+        start=(stamp-date(1970,1,1)).days*DAY
+        cells.append(dict(symbol=symbol,timeframe=period,start=start,end=start+DAY))
+    return cells

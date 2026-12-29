@@ -1,4 +1,4 @@
-"""Compara decisões M5 às mesmas 1.500 barras fechadas do Expert em cada abertura."""
+"""Compara decisões às mesmas 1.500 barras fechadas do Expert em cada abertura."""
 from collections import Counter
 from decimal import Decimal
 import math
@@ -9,7 +9,7 @@ import pandas as pd
 from ..composition import BaseAdapter
 from ..experiments.schema import digest
 from . import ultra_catalog, ultra_demo_costs, ultra_market_portfolio_audit as audit
-from .ultra_diagnostic import PURPOSE
+from .ultra_diagnostic import PURPOSE, PERIODS
 from .ultra_market_decisions import Decisions, point_levels
 from ..strategies.backtester import SymbolSpec
 from .ultra_group_decisions import pooled
@@ -18,13 +18,13 @@ COLUMNS = ("open","high","low","close","tick_volume","real_volume","spread")
 LOOKBACK = 1500
 
 
-def _frame(rates,start,end):
+def _frame(rates,start,end,seconds=300):
     bars = pd.DataFrame(rates).loc[:,["time",*COLUMNS]].reset_index(drop=True)
     epochs = bars.time.to_numpy()
     if (epochs.dtype.kind not in "iu" or not np.isfinite(bars.to_numpy()).all()
-            or np.any(epochs % 300) or np.any(epochs[1:]<=epochs[:-1]) or epochs.size==0
+            or np.any(epochs % seconds) or np.any(epochs[1:]<=epochs[:-1]) or epochs.size==0
             or epochs[-1]>=end or epochs[-1]<start):
-        raise ValueError("Forneça barras M5 ordenadas no relógio do servidor até o fim do dia.")
+        raise ValueError("Forneça barras do período ordenadas no relógio do servidor até o fim do dia.")
     first = int(epochs.searchsorted(start))
     if first < LOOKBACK:
         raise ValueError("Faltam 1.500 barras anteriores para o aquecimento independente.")
@@ -34,12 +34,12 @@ def _frame(rates,start,end):
 
 class Rolling(Decisions):
     def __init__(self,plan,rates,check):
-        if plan.get("purpose")!=PURPOSE or "study" in plan or plan["timeframe"]!="M5":
-            raise ValueError("A leitura móvel exige um diagnóstico M5.")
+        if plan.get("purpose")!=PURPOSE or "study" in plan or plan["timeframe"] not in PERIODS:
+            raise ValueError("A leitura móvel exige um diagnóstico M5, M15 ou H1.")
         self.check = check
         terms = plan["basis"]["terms"]
         self.spec = SymbolSpec(symbol=plan["symbol"],point=terms["point"],tick_size=terms["tick_size"],known=True)
-        bars,epochs,first = _frame(rates,plan["start_msc"]//1000,plan["end_msc"]//1000)
+        bars,epochs,first = _frame(rates,plan["start_msc"]//1000,plan["end_msc"]//1000,PERIODS[plan["timeframe"]])
         self.all_times = epochs
         self.history = bars
         self.offset = first-1

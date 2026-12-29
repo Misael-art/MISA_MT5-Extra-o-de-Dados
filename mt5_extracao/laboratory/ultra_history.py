@@ -85,3 +85,27 @@ def import_diagnostic(db, folder, symbol, start, end, *, check):
         rows += len(frame)
     window.update(rows=rows,tick_sha256=stream.hexdigest())
     return dict(window,signature=digest(window))
+
+
+def local_window(db, observed, symbol, start, end, check):
+    """Vincula um dia da base existente ao servidor DEMO e à ordem exata dos ticks."""
+    from sqlalchemy import text
+    _require(observed["source"]["mode"]=="demo" and start%DAY==0 and end-start==DAY)
+    plan=dict(symbol=symbol,start_msc=start,end_msc=end,
+              basis=dict(terms=dict(server=observed["source"]["server"])))
+    stream=sha256()
+    n=0
+    with db.consistent_read() as conn:
+        origin,source,params,count=market._local(conn,db,plan)
+        query=text("SELECT "+",".join(market.FIELDS)+source+" ORDER BY time_msc,seq")
+        data=conn.execution_options(stream_results=True).execute(query,params)
+        while block:=data.fetchmany(market.CHUNK):
+            check()
+            binary=np.fromiter(map(tuple,block),dtype=market.TICK,count=len(block))
+            stream.update(binary.tobytes())
+            n+=len(block)
+    _require(n==count)
+    window=dict(symbol=symbol,start=start,end=end,source=observed["source"],account=observed["account"],
+                contract=observed["contract"],original=digest(origin),purpose="diagnostic_only",
+                rows=n,tick_sha256=stream.hexdigest(),activation_authorized=False,economic_approval=False)
+    return dict(window,signature=digest(window))
