@@ -999,3 +999,9 @@ A atribuição descreve os preenchimentos observados. Não estima o que acontece
 ### Plano do comparativo de Experts por timeframe
 
 O [plano de comparação](BACKTEST_MULTIEXPERT.md) registra o recorte de referência, as quatro abas, os detalhes operacionais por evento, a reconciliação por ciclo e os critérios de aceite. Esta etapa documenta o desenho. A integração e os ensaios têm registros próprios.
+
+### Etapa 1 · Otimização do diário de reservas
+
+A cópia privada do Tester compara os identificadores, o volume e o estado da reserva refletida após a segunda consulta da cadeia, da ordem e do snapshot. Na ausência de mudança dispensa a repetição da escrita. Em uma mutação, mescla as novas chaves com as anteriores ainda presentes, reutiliza apenas linhas com valor inalterado e mantém a confirmação física. O guarda de referência permanece intacto.
+
+Conferência inicial da transformação no arquivo fixado, com ocorrência única dos pontos alterados e da releitura do arquivo pendente. Referência antes da mudança em EURUSD M5 de 24/11/2026 com 53.619 chamadas e 1.263 a 1.274 segundos na persistência. Ganho de velocidade e equivalência exigem nova medição no Tester. O host está ocupado e a publicação deste incremento de pesquisa preserva o trabalho até os testes.
