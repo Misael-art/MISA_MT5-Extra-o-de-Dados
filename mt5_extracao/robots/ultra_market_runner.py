@@ -70,7 +70,7 @@ def prepare(ctx,robots,plan,*,guard,progress):
         root=attempts.folder(db,config,state)
         root.mkdir(exist_ok=False,parents=True,mode=0o700)
         copies=3 if plan.get("purpose")=="diagnostic_only" else 2
-        guard.check(path=root,reserve_bytes=estimate["per_tape"]*copies)
+        guard.check(path=root,reserve_bytes=estimate["per_tape"]*copies+(estimate["rows"] if copies==3 else 0))
         manifest=market.capture(db,plan,observed,root/"market",check=guard.check,progress=progress)
         _same_market(ctx,plan,manifest,owner)
         progress("Conferindo o motor de cada participante e gerando o Ultra de pesquisa…")

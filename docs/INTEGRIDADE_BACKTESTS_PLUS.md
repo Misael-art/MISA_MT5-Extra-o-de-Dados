@@ -1005,3 +1005,9 @@ O [plano de comparação](BACKTEST_MULTIEXPERT.md) registra o recorte de referê
 A cópia privada do Tester compara os identificadores, o volume e o estado da reserva refletida após a segunda consulta da cadeia, da ordem e do snapshot. Na ausência de mudança dispensa a repetição da escrita. Em uma mutação, mescla as novas chaves com as anteriores ainda presentes, reutiliza apenas linhas com valor inalterado e mantém a confirmação física. O guarda de referência permanece intacto.
 
 Conferência inicial da transformação no arquivo fixado, com ocorrência única dos pontos alterados e da releitura do arquivo pendente. Referência antes da mudança em EURUSD M5 de 24/11/2026 com 53.619 chamadas e 1.263 a 1.274 segundos na persistência. Ganho de velocidade e equivalência exigem nova medição no Tester. O host está ocupado e a publicação deste incremento de pesquisa preserva o trabalho até os testes.
+
+### Etapa 2 · Conferência das flags por ordinal
+
+Cada diagnóstico congela um byte por tick antes do passe e vincula a máscara ao manifesto. A reconstrução exige DEMO hedging no build 6410, EURUSD ou GBPUSD, perda unidirecional exclusiva do bit 0x400 e igualdade integral do hash reconstituído, em ordem, inclusive nos milissegundos repetidos. A prova da leitura do histórico é separada da entrega ao Expert. A saída conserva divergência bruta, sem promoção automática ou alteração de bytes do Tester.
+
+Cobertura prevista em test_plus_ultra_tick_flags.py para perdas não contíguas, máscara trocada, build distinto e alterações de preço, tempo, volume e demais flags. A verificação integrada do incremento segue na fila do host.
