@@ -46,7 +46,7 @@ def fills(result, kind):
     (PYRAMID, [4, 1], [2, 4]),
     (VECTOR, [-4, 12], [-2, -4]),
     (ANCHOR, [4, 0], [2, 0]),
-    (REPLACE, [4, 0, 4, 0], [2, 4, 0, 2]),
+    (REPLACE, [4, 0, 4, 0], [2, 4, 2, 0]),
 ])
 def test_six_modes_use_one_root_and_real_fills(direction, mode, path, prices):
     result = replay(mode, path, direction=direction)
@@ -80,6 +80,24 @@ def test_replacements_do_not_anticipate_the_order_of_extremes():
     assert all(r["bar_index"] == 2 for r in fills(result, "add"))
     result = replay(REPLACE, [4, 0])
     assert [r["bar_index"] for r in fills(result, "add")] == [2, 2, 3, 3]
+
+
+@pytest.mark.parametrize("d", [-1, 1])
+@pytest.mark.parametrize("advance,gap,expected", [
+    (4, 1, [2, 4, 1, 0]),  # Um retorno já na abertura e outro somente na mínima/máxima.
+    (2, 5, [2, 5, 0]),     # Nova stop na abertura, retorno da primeira stop depois.
+])
+def test_replacement_gaps_precede_intrabar_returns_on_both_sides(d, advance, gap, expected):
+    def gap_open(bars):
+        start = 100 + gap * d
+        bars.loc[3, ["open", "high", "low", "close"]] = [start, max(100, start), min(100, start), 100]
+
+    result = replay(REPLACE, [advance, 0], direction=d, custom=gap_open)
+    additions = fills(result, "add")
+    assert [r["fill_price"] for r in additions] == [100 + d * x for x in expected]
+    assert [r["phase"] for r in additions[-2:]] == ["open", "intrabar"]
+    known = [r["available_at"] for r in result.trajectory["records"]]
+    assert known == sorted(known)
 
 
 def test_missing_atr_never_becomes_a_fixed_grid():

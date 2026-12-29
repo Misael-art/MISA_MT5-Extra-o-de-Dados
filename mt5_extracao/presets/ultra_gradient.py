@@ -37,7 +37,7 @@ def check(route):
 def bind(owners, selection, magic_base):
     """Uma lista explícita por estratégia. Cada alternativa recebe seu próprio responsável."""
     require(type(selection) is dict and selection and set(selection)<={r["strategy"] for r in owners})
-    rows = []
+    rows, priorities = [], []
     for base in owners:
         variants = selection.get(base["strategy"],[None])
         require(type(variants) is list and 0<len(variants)<=32)
@@ -45,13 +45,20 @@ def bind(owners, selection, magic_base):
             row = base
             if variant is not None:
                 require(type(variant) is dict)
-                if variant.get("schema")==SCHEMA:
+                if set(variant) == {"priority", "preset"}:
+                    require(type(variant["priority"]) is int)
+                    priorities.append(variant["priority"])
+                    row = apply(base, variant["preset"])
+                elif variant.get("schema")==SCHEMA:
                     row = apply(base,variant)
                 else:
                     require(set(variant)=={"method","risk_bp"})
                     row = apply(base,freeze(base,**variant))
             rows.append(dict(row,priority=len(rows),magic=magic_base+len(rows)))
     require(len(rows)<=32 and any("gradient" in row for row in rows))
+    if priorities:
+        require(sorted(priorities) == list(range(len(rows))), "Prioridade repetida ou incompleta na carteira.")
+        rows = [dict(item,priority=i,magic=magic_base+i) for i,item in sorted(zip(priorities,rows))]
     return rows
 
 
@@ -68,9 +75,14 @@ def replay_selection(db, config, attempt):
                 for key in ("activation_authorized","economic_approval")))
     require(policy["plan_sha256"]==digest({k:v for k,v in policy.items() if k!="plan_sha256"}))
     selection={}
-    for route in policy["routes"]:
+    ordered = policy.get("shared", {}).get("rule") == "selected_only"
+    for i, route in enumerate(policy["routes"]):
         check(route)
-        selection.setdefault(route["strategy"],[]).append(deepcopy(route.get("gradient_preset")))
+        preset = deepcopy(route.get("gradient_preset"))
+        if ordered:
+            require(preset and route["priority"] == i, "Prioridade da seleção diverge do recibo.")
+            preset = dict(priority=i, preset=preset)
+        selection.setdefault(route["strategy"],[]).append(preset)
     variants={k:v for k,v in selection.items() if any(v)}
     require(variants)
     return variants

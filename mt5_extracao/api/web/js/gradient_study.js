@@ -1,6 +1,7 @@
 import { clear, h, fmt, table } from "./core.js";
 import { gradientReport } from "./gradient_report.js";
 import { assessmentButton } from "./run_evidence.js";
+import { cyclePanel } from "./ultra_cycles.js";
 
 const clip = s => s.slice(0, 12);
 
@@ -25,6 +26,32 @@ function method(row) {
       h("p", {class:"hint"}, "Livro " + clip(row.run_id) + " · " + rules.join(" · ")),
       Object.entries(row.sheet || {}).map(([label,value]) =>
         h("p", {}, h("strong", {}, label + " · "), value))));
+}
+
+function tester({signature, demo, plan}) {
+  if (!demo?.allowed) return h("details", {}, h("summary", {}, "Por que o Tester DEMO está indisponível"),
+    h("ul", {}, (demo?.issues || []).map(issue => h("li", {}, issue))));
+  const day = h("input", {type:"date", "aria-label":"Dia da fita para a carteira salva"});
+  const evidence = h("div", {role:"status"});
+  return h("section", {}, h("h4", {}, "Conferir a mesma seleção no Strategy Tester DEMO"),
+    h("p", {class:"hint"}, "Um dia de ticks local. O passe técnico usa os custos de diagnóstico e capital de 100.000. " +
+      "A conferência de revisões e prioridade não comprova equivalência financeira entre ticks e barras."),
+    h("div", {class:"toolbar wrap"}, h("label", {class:"method-field"}, "Dia da fita", day),
+      assessmentButton("Testar a carteira salva em DEMO", () => {
+        if (!day.value) throw new Error("Informe o dia da fita local.");
+        if (!window.confirm("Iniciar passe isolado no Tester DEMO?\n" + plan.scope.symbol + " " + plan.scope.timeframe +
+          " · " + day.value + " · " + plan.routes.length + " revisões · " + clip(signature) +
+          "\nA seleção será reproduzida integralmente. Sem ativação de negociação.")) return null;
+        return {action:"ultra_research_tester", signature, day:day.value, acknowledge:true};
+      }, result => {
+        const report = result.result?.cycle_report;
+        if (!result.research || result.research.signature!==signature) throw new Error("Vínculo com a pesquisa ausente.");
+        clear(evidence, h("p", {class:"notice"}, "Seleção conferida · " + result.research.participants.length +
+          " revisões · tentativa " + clip(result.attempt)),
+          report ? cyclePanel([{...report, attempt:clip(result.attempt), issues:result.result.issues}]) :
+            h("p", {class:"warn"}, result.result?.gradient_error || "Falta conciliar os ciclos do Tester."),
+          h("button", {onclick:()=>download({receipt:result.research, signature:result.research.receipt})}, "Guardar vínculo do passe"));
+      }, "/api/backtests/tester")), evidence);
 }
 
 export function gradientStudy({scope, rows, recent, truncated}) {
@@ -83,7 +110,7 @@ export function gradientStudy({scope, rows, recent, truncated}) {
       r.margin_known ? null : h("p", {class:"warn"}, "Margem sem referência completa. A projeção não comprova que a conta suportaria os lotes."),
       gradientReport(admitted, method),
       h("div", {class:"toolbar wrap"}, verify(signature),
-        h("button", {onclick:()=>download(file)}, "Exportar UltraPreset de pesquisa")));
+        h("button", {onclick:()=>download(file)}, "Exportar UltraPreset de pesquisa")), tester(file));
   }
   const section = h("details", {class:"gradient-study"},
     h("summary", {}, "Reunir Gradientes no UltraPreset de pesquisa · " + scope.symbol + " " + scope.timeframe),

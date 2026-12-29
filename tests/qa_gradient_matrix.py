@@ -37,6 +37,8 @@ def exercise(case):
     trajectory = result.trajectory
     stats, = trajectory["gradient_cycles"]
     records = trajectory["records"]
+    if any(a["available_at"] > b["available_at"] for a, b in zip(records, records[1:])):
+        raise AssertionError("o diário voltou no tempo")
     totals = Counter(r["kind"] for r in records)
     if (records[0]["kind"] != "entry" or records[-1]["kind"] != "exit" or
             totals["entry"] != 1 or totals["exit"] != 1 or totals["add"] != stats["additions"] or

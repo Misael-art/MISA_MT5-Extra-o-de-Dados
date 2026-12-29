@@ -76,7 +76,7 @@ def execute(ctx, request, *, check, progress):
         if request["action"] in ("ultra_research", "ultra_research_verify"):
             from ..laboratory import gradient_study
             return gradient_study.assemble(ctx.db, request, guard, progress)
-        if request["action"] in (*ULTRA_ACTIONS, "ultra_tester", "ultra_gradient"):
+        if request["action"] in (*ULTRA_ACTIONS, "ultra_tester", "ultra_gradient", "ultra_research_tester"):
             from .ultra_view import execute as compose
             return compose(ctx, request, guard=guard, progress=progress)
         if request["action"] == "diagnose":

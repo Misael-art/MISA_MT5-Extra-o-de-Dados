@@ -7,7 +7,7 @@
 <a id="plus-integridade"></a>
 ## MT5 Plus · integridade do backtest e da evidência
 
-**Gradientes no pilar operacional** · [Guia e critérios de execução](GRADIENTES_OPERACIONAIS_PLUS.md). Seis Gradientes integrados ao comparador, ao lote e à mesa SIM. Ordens pendentes, custos, parciais e gestão conjunta da cesta cobertos por regressão em Linux. Diagnóstico nativo separado da avaliação por barras.
+**Gradientes no pilar operacional** · [Guia e critérios de execução](GRADIENTES_OPERACIONAIS_PLUS.md). Seis modos no comparador, lote, mesa SIM e seleção de carteira. Dois testes DEMO com a mesma trajetória e 3.456 decisões conferidas por passe. Diagnóstico restrito aos perfis nativos. Atrasos e mudança na fita bruta ainda impedem homologação. Sem ativação de conta.
 
 **Gradientes do UltraPreset em 28/12/2026** · [Etapas P0 a P8 e testes DEMO](INTEGRIDADE_BACKTESTS_PLUS.md#gradientes-ultra). O ensaio com os seis métodos de mercado atingiu 24 posições simultâneas, até cinco por ciclo. A bancada permanece exclusiva de pesquisa. Prazos, igualdade bruta da fita e qualificação econômica continuam pendentes.
 

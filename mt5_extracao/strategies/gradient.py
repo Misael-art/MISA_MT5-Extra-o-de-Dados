@@ -187,7 +187,7 @@ class Gradient:
             self.margin = max(self.margin, margin)
         return None
 
-    def touch(self, pos, i, *, forward, op, mark_open, extreme, spread, record,
+    def touch(self, pos, i, *, forward, opening, op, mark_open, extreme, spread, record,
               stages=(), breakeven=False, require_add=False):
         """Teste no Ask para comprar e no Bid para vender. Sem segundo caminho intrabar.
 
@@ -197,19 +197,25 @@ class Gradient:
         if self.retired or not self.inside(mark_open, pos["stop"], pos["target"]):
             return
         sign = self.d if forward else -self.d
-        for k, _, prior, weight in self.legs[1:]:
+        # No retorno cruza-se primeiro o nível mais próximo do extremo.
+        # Os números dos filhos seguem as respectivas raízes, não a ordem do toque.
+        legs = self.legs[1:]
+        if self.forward and not forward:
+            legs = reversed(legs)
+        for k, _, prior, weight in legs:
             if k in self.fills or prior not in self.fills or forward != (self.forward and k <= self.levels):
                 continue
             if k > self.levels and self.fills[prior] >= i:
                 continue
             level = self.level(k)
             gap = (op - level) * sign >= 0
-            if not gap and (extreme - level) * sign < 0:
+            if gap != opening or (not gap and (extreme - level) * sign < 0):
                 continue
             price = self.price(_ticks((op if gap else level) + self.d * self.slip, self.tick))
             mark = mark_open if gap else level - self.d * spread
             if forward and stages:
-                self.reduce(pos, i, stages, breakeven, mark_open, mark, record, require_add=require_add)
+                self.reduce(pos, i, stages, breakeven, mark_open if opening else None, mark, record,
+                            require_add=require_add)
                 if self.retired:
                     return
             volume = float(self.base * weight)
@@ -245,7 +251,7 @@ class Gradient:
             # pelo fechamento e a grade só acumula a partir da próxima barra.
             if (adverse - pos["stop"]) * d <= 0:
                 return pos["stop"] - d * self.slip, pos["stop_kind"], "intrabar"
-            self.reduce(pos, i, stages, breakeven, pos["entry"], mark, record, require_add=require_add)
+            self.reduce(pos, i, stages, breakeven, None, mark, record, require_add=require_add)
             if pos["target"] is not None and (mark - pos["target"]) * d >= 0:
                 return pos["target"], "target", "intrabar"
             self.protect(pos, mark)
@@ -255,21 +261,30 @@ class Gradient:
         if pos["target"] is not None and (op - pos["target"]) * d >= 0:
             return op, "target", "open"
         self.reduce(pos, i, stages, breakeven, op, op, record, require_add=require_add)
+        # Resolver todos os fills da abertura antes de consultar a máxima ou
+        # a mínima. Uma Reposição pode ter stops e retornos ativos simultâneos.
+        self.touch(pos, i, forward=False, opening=True, op=entry, mark_open=op, extreme=entry,
+                   spread=spread, record=record)
+        if self.forward:
+            self.touch(pos, i, forward=True, opening=True, op=entry, mark_open=op, extreme=entry,
+                       spread=spread, record=record, stages=stages, breakeven=breakeven,
+                       require_add=require_add)
+        self.reduce(pos, i, stages, breakeven, op, op, record, require_add=require_add)
         prior = len(self.fills)
-        self.touch(pos, i, forward=False, op=entry, mark_open=op, extreme=down,
+        self.touch(pos, i, forward=False, opening=False, op=entry, mark_open=op, extreme=down,
                    spread=spread, record=record)
         if (adverse - pos["stop"]) * d <= 0:
             return pos["stop"] - d * self.slip, pos["stop_kind"], "intrabar"
         # Um extremo favorável pode preceder o retorno. Não projetar um
         # lucro da cesta nova até lá sem confirmação do fechamento.
-        if len(self.fills) > prior and (down - entry) * d < 0:
+        if len(self.fills) > prior:
             favorable, up = mark, ask_close if d > 0 else close
             op = self.price(self.mean(pos))
         if self.forward:
-            self.touch(pos, i, forward=True, op=entry, mark_open=op, extreme=up,
+            self.touch(pos, i, forward=True, opening=False, op=entry, mark_open=op, extreme=up,
                        spread=spread, record=record, stages=stages, breakeven=breakeven,
                        require_add=require_add)
-        self.reduce(pos, i, stages, breakeven, op, favorable, record, require_add=require_add)
+        self.reduce(pos, i, stages, breakeven, None, favorable, record, require_add=require_add)
         if pos["target"] is not None and (favorable - pos["target"]) * d >= 0:
             return pos["target"], "target", "intrabar"
         self.protect(pos, mark)
@@ -297,7 +312,7 @@ class Gradient:
             except ValueError:
                 self.partial_vetoes.add(self.stage)
                 return
-            gap = (op - level) * self.d >= 0
+            gap = op is not None and (op - level) * self.d >= 0
             price = op if gap else level
             for lot, part in zip(pos["lots"], parts):
                 if part:

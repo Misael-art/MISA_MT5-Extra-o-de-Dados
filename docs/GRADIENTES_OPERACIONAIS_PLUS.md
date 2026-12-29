@@ -254,3 +254,96 @@ tipo de conta e cálculo do ATR. A simulação com preços amostrados e a
 reprodução do sinal em barras têm granularidades diferentes.
 
 **Verificação em 29/12/2026** · 824 testes aprovados no Linux com Brave. A matriz de ordens cobriu 6 Gradientes × 5 entradas × 10 políticas × compra e venda. Na reprodução com Vetor a conferência dos recibos após recarregar a página encontrou 12 e 14 ticks de resultado bruto e quatro comissões de um tick. O saldo realizado foi 22 ticks, com risco e flutuante zerados. Esses valores pertencem ao exemplo sintético.
+
+## Conferência da carteira no Tester DEMO
+
+### Conferência do diário antes do envio
+
+A primeira verificação com 2.592 barras EURUSD M5, de 12 a 24/11/2026,
+aceitou 14 combinações e registrou 12 testes. No Gradiente Reposição,
+os retornos de dois níveis podiam ser processados pela numeração das
+ordens. Um preenchimento no meio da barra podia aparecer antes de um
+preenchimento na abertura da mesma barra. O diário de Donchian e de
+HA HiLo recusou a sequência.
+
+O motor agora liquida gaps antes dos toques intrabar e percorre os
+retornos do nível mais próximo para o mais distante. A ativação da
+ordem-mãe em uma barra ainda impede seu retorno na mesma barra.
+Há [contraprovas de compra e venda](../tests/test_gradient_execution.py)
+com abertura entre níveis e com nova stop na abertura seguida de um
+retorno já armado. A matriz também verifica a ordem de disponibilidade
+dos eventos. O lote repetido concluiu as duas referências e as doze
+grades. Com dois níveis, ambas as Reposições chegaram a cinco posições
+por ciclo. Uma nova revisão exige executar o lote nesta versão do motor.
+
+### Seleção e autorização
+
+O diagnóstico exige confirmação explícita. Se houver uma regra sem
+correspondência, expanda **Por que o Tester DEMO está indisponível**.
+A conferência é do conjunto integral. O Plus não troca silenciosamente
+uma ordem pendente por uma entrada a mercado, nem elimina um participante
+para concluir o passe.
+
+O domínio inicial admite EURUSD e GBPUSD em M5, M15 ou H1, com dois ou
+mais Experts distintos do catálogo nativo do Ultra, teto de carteira de
+1% e risco por grade em centésimos de percentual até 0,5%. Exige perfil
+nativo correspondente, sem teto adicional de lotes, e fita local para o
+dia escolhido. A tela informa incompatibilidades da composição. O passe
+confere também instalação, orçamento técnico, origem da fita, conta DEMO,
+contexto isolado, pacote, identidade e revisões.
+
+A revisão gravada define a prioridade, os parâmetros e o método do Gradiente
+incluindo a parcial explícita do contrato. A [conferência do
+recibo](../mt5_extracao/laboratory/gradient_demo.py) associa cada preset
+de pesquisa ao preset nativo correspondente. O vínculo identifica a mesma
+seleção. O teste contém uma nova execução por ticks, com capital de
+diagnóstico, custos estimados e janela própria. O resultado pode divergir
+da estimativa por barras.
+
+A presença de um recibo não significa que fita, latência, rentabilidade ou
+risco foram aprovados. Verifique as pendências do passe, inclusive a
+conciliação dos ciclos. O Expert continua restrito ao Strategy Tester
+DEMO. Os [testes da ponte](../tests/test_plus_gradient_demo.py) conferem
+as revisões e recusam alterações de regras ou de prioridade.
+
+### Resultado da referência em 29/12/2026
+
+443 testes passaram no Linux com Brave. A matriz OHLC após a correção
+de ordem temporal reconciliou 19.440 ciclos, com 39.618 adições, 14.678
+reduções e 65.174 marcações. Os dados de mercado ficaram fora do Git.
+
+Dois passes compilados no build 6410 do Strategy Tester DEMO por Wine
+usaram 207.540 ticks de EURUSD em 24/11/2026 e decisão em M5. A amostra
+contém Donchian e HA HiLo, cada um nos seis Gradientes, com dois níveis,
+distância de seis pontos ou 0,25 ATR, alvo de 1,5 R e risco de 0,05%
+por variante. A assinatura de pesquisa começa por `480906076462`.
+
+| Medida por passe | Resultado |
+| --- | --- |
+| Barras e decisões calculadas | 288 e 576, com 2.880 reutilizações de sinal |
+| Ciclos, adições e negócios de abertura e encerramento | 355, 606 e 1.922 |
+| Pico por ciclo, por estratégia e da carteira | 5, 20 e 38 posições |
+| Ganhos e perdas por ciclo | 73 e 282 |
+| Saldo líquido da operação, antes dos custos estimados | −US$ 50,46 |
+| Resultado com custo de teste e sob estresse | −US$ 1.862,02 e −US$ 2.418,38 |
+| Tempo de processamento | 468,03 s e 472,03 s |
+| Leituras e gravações do diário | 7.709 e 7.423, consumindo 403,30 s e 405,47 s |
+| Atrasos acima de 10 ms por tick e 100 ms por barra | 431 e 141 por passe |
+
+Os picos por estratégia ocorrem em instantes próprios. A soma dos máximos
+individuais pode superar o máximo simultâneo. O cenário de custo
+`raw_usd_20261228` usa US$ 3,25 por lote e lado. O estresse adiciona um
+ponto. Faltam comprovantes históricos de vigência e de custos da corretora.
+
+As trajetórias e os eventos do diário coincidiram. Persistem três
+restrições. O prazo foi excedido e o bit `0x400` mudou em 207.536
+entregas por evento e 131.072 registros lidos no histórico. Preços e
+demais campos conferiram. A reconstrução com o mapa de origem recompõe
+a fita. As leituras brutas continuam divergentes, por isso o estado é
+`insufficient` e a repetibilidade plena permanece recusada. A carteira
+teve prejuízo e não recebeu autorização de ativação.
+
+A verificação independente refez 3.456 decisões por passe, com 1.500
+barras encerradas por janela, sem diferenças em nenhum participante.
+O navegador abriu o comparativo com as doze linhas, as quatro visões
+e a ficha da estratégia, inclusive em tela estreita.
