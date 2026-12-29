@@ -145,10 +145,8 @@ class Strategy:
     def exit_rules(self) -> ExitRules:
         return ExitRules()
 
-    # --- interface pública ---
-    def gerar_sinais(self, df: pd.DataFrame, *, exit_rules_override: Optional[ExitRules] = None) -> pd.DataFrame:
-        if exit_rules_override is not None and not isinstance(exit_rules_override, ExitRules):
-            raise ValueError("Política de saída inválida; use as regras tipadas do motor existente.")
+    def _raw_signals(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Sinais fechados antes de validar o stop, que pode depender do preço do fill."""
         missing = [c for c in self.required_columns if c not in df.columns]
         if missing:
             raise ValueError(f"Faltam colunas nos dados: {', '.join(missing)}")
@@ -161,6 +159,12 @@ class Strategy:
         self._signals(df, out)
         for col in ("entry_long", "entry_short", "exit_long", "exit_short"):
             out[col] = out[col].fillna(False).astype(bool)
+        return out[list(SIGNAL_COLUMNS)]
+
+    def gerar_sinais(self, df: pd.DataFrame, *, exit_rules_override: Optional[ExitRules] = None) -> pd.DataFrame:
+        if exit_rules_override is not None and not isinstance(exit_rules_override, ExitRules):
+            raise ValueError("Política de saída inválida. Use as regras tipadas do motor existente.")
+        out = self._raw_signals(df)
         rules = exit_rules_override if exit_rules_override is not None else self.exit_rules()
         # Stop fixo tipado só existe no fill; não fabricar nível futuro na barra do sinal.
         if rules.stop_points is None and rules.signal_only_lots is None:
@@ -172,7 +176,7 @@ class Strategy:
             else:
                 out["entry_long"] &= out["stop_long"].notna() & (out["stop_long"] < df["close"])
                 out["entry_short"] &= out["stop_short"].notna() & (out["stop_short"] > df["close"])
-        return out[list(SIGNAL_COLUMNS)]
+        return out
 
     generate_signals = gerar_sinais
 

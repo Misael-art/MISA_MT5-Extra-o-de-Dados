@@ -8,7 +8,7 @@ from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 import math
 
 from ..composition import ultra_gradients as grids
-from ..composition.partials import reduction
+from ..composition.partials import basket_lots, reduction
 from ..composition.ultra_grid_budget import size
 from .contract import margin_required
 
@@ -53,7 +53,7 @@ class Gradient:
         self.budget = self.available = None
         self.moves = 0
         self.partial_vetoes = set()
-        self.aggregate = None
+        self.aggregate = self.reserved_lots = self.reserved_margin = None
         self.stride = 0
         try:
             self.stride = grids.stride(self.mode, plan["distance"], atr=atr, point=spec.point, tick=spec.tick)
@@ -108,13 +108,24 @@ class Gradient:
         volumes = [float(steps * self.unit * w) for w in self.weights]
         if self.cap and sum(volumes) > self.cap + 1.e-10:
             raise GridVeto("gradient_cap")
-        self.margin = sum(margin_required(self.spec, self.d, p, v) or 0. for p, v in zip(prices, volumes))
+        margins = [margin_required(self.spec, self.d, p, v) for p, v in zip(prices, volumes)]
+        self.margin = sum(m or 0. for m in margins)
+        # A reserva inicial é conhecida antes do primeiro fill. Um pico
+        # efetivo posterior não pode decidir a admissão de outro ciclo.
+        self.reserved_margin = self.margin if None not in margins else None
+        self.reserved_lots = round(sum(volumes), 8)
         self.aggregate = float(sum((cost * steps * w).to_integral_value(rounding=ROUND_CEILING)
                                    for cost, w in zip(costs, self.weights)) / 100)
         opening = ((spread + self.slip) * self.spec.money_per_price_unit + self.cfg.commission_per_lot) * sum(volumes)
         if self.margin + max(opening, self.aggregate) >= available:
             raise GridVeto("gradient_margin")
         return volumes[0]
+
+    def bind_reference(self, funds, risk_fraction, compound):
+        """Comparação de outra geometria com a mesma raiz e o capital da execução original."""
+        self.available = funds
+        self.budget = _decimal(funds if compound else self.cfg.initial_equity) * _decimal(risk_fraction)
+        return self.budget
 
     def start(self, pos):
         self.fills[0] = pos["i"]
@@ -228,6 +239,17 @@ class Gradient:
         op, mark = (bid, close) if d > 0 else (ask, ask_close)
         favorable, adverse = (high, low) if d > 0 else (ask_low, ask_high)
         entry, up, down = (ask, ask_high, ask_low) if d > 0 else (bid, low, high)
+        if i == pos["i"] and pos.get("entry_phase") == "intrabar":
+            # A barra não situa as extremas antes/depois de uma pendente.
+            # Admite-se o toque adverso. O favorável precisa de confirmação
+            # pelo fechamento e a grade só acumula a partir da próxima barra.
+            if (adverse - pos["stop"]) * d <= 0:
+                return pos["stop"] - d * self.slip, pos["stop_kind"], "intrabar"
+            self.reduce(pos, i, stages, breakeven, pos["entry"], mark, record, require_add=require_add)
+            if pos["target"] is not None and (mark - pos["target"]) * d >= 0:
+                return pos["target"], "target", "intrabar"
+            self.protect(pos, mark)
+            return None
         if (op - pos["stop"]) * d <= 0:
             return op - d * self.slip, pos["stop_kind"], "open"
         if pos["target"] is not None and (op - pos["target"]) * d >= 0:
@@ -242,6 +264,7 @@ class Gradient:
         # lucro da cesta nova até lá sem confirmação do fechamento.
         if len(self.fills) > prior and (down - entry) * d < 0:
             favorable, up = mark, ask_close if d > 0 else close
+            op = self.price(self.mean(pos))
         if self.forward:
             self.touch(pos, i, forward=True, op=entry, mark_open=op, extreme=up,
                        spread=spread, record=record, stages=stages, breakeven=breakeven,
@@ -259,7 +282,13 @@ class Gradient:
         mean = self.price(self.mean(pos))
         while self.stage < len(stages):
             stage = stages[self.stage]
-            level = self.price(_ticks(mean + self.d * pos["risk_px"] * stage["trigger_r"], self.tick))
+            if require_add:
+                # O Expert exige avanço >= gatilho em ticks inteiros. Não arredondar para menos.
+                ticks = _ticks(pos["entry"], self.tick) - _ticks(self.initial_stop, self.tick)
+                threshold = (abs(ticks)*self.plan["partial"]["trigger_milli_r"] + 999) // 1000
+                level = self.price(self.mean(pos) + self.d*threshold)
+            else:
+                level = self.price(_ticks(mean + self.d * pos["risk_px"] * stage["trigger_r"], self.tick))
             if (pos["target"] is not None and (pos["target"] - level) * self.d <= 0 or
                     (level - mean) * self.d <= 0 or (favorable - level) * self.d < 0):
                 return
@@ -288,24 +317,13 @@ class Gradient:
             return [reduction(start, lot[1], stage, spec.volume_min, spec.volume_max, spec.volume_step)
                     for start, lot in zip(self.initial, pos["lots"])]
         # Agenda em lotes: o pedido é da cesta inteira, uma única vez, em FIFO.
-        requested = reduction(sum(self.initial), pos["remaining"], stage, spec.volume_min,
-                              spec.volume_max, spec.volume_step)
-        left = round(requested / spec.volume_step)
-        minimum = math.ceil(spec.volume_min / spec.volume_step - 1.e-8)
-        parts = []
-        for _, volume, _ in pos["lots"]:
-            units = min(left, round(volume / spec.volume_step) - minimum)
-            if units < minimum:
-                units = 0
-            parts.append(float(self.unit * units))
-            left -= units
-        if left:
-            raise ValueError("Saldo insuficiente para a parcial da cesta.")
-        return parts
+        return basket_lots((lot[1] for lot in pos["lots"]), stage["quantity"],
+                           spec.volume_min, spec.volume_step)
 
     def stats(self):
         return dict(additions=len(self.fills) - 1, peak_positions=len(self.fills), peak_lots=self.peak,
-                    initial_lots=self.initial[0],
+                    initial_lots=self.initial[0], reserved_lots=self.reserved_lots,
+                    reserved_margin=self.reserved_margin,
                     capped=self.capped, veto=self.reason, anchor_moves=self.moves,
                     partials=self.stage, partial_vetoes=len(self.partial_vetoes), reserved_loss=self.aggregate)
 
@@ -323,6 +341,8 @@ def schedule(plan, policy, custom=None):
         item = plan["partial"]
         return [dict(trigger_r=item["trigger_milli_r"] / 1000, quantity=item["fraction_bp"] / 10000,
                      mode=0, base=0)], False, True
+    if custom and custom["mode"] == "disabled":
+        return [], False, False
     if custom and custom["mode"] != "strategy_default":
         return stages(custom), custom["params"]["breakeven_after_confirmation"], False
     if policy.partial_r:

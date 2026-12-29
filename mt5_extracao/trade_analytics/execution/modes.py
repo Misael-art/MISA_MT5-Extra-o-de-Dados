@@ -92,8 +92,13 @@ def gradient(mode, p):
             raise ValueError("Fator de lote do gradiente inválido.")
         ratio = Fraction(str(value))
         weights = [ratio.denominator] + [ratio.numerator] * n
-        target = 0
-    return grids.plan(mode, n, distance, weights=weights, target_milli_r=target)
+        target = _scaled(p["alvo_r"], 1000, "alvo_r") if p.get("alvo_r") else 0
+    trigger, cut = p.get("parcial_r", 0), p.get("parcial_pct", 0)
+    partial = None
+    if trigger or cut:
+        partial = dict(trigger_milli_r=_scaled(trigger, 1000, "parcial_r"),
+                       fraction_bp=_scaled(cut, 100, "parcial_pct"))
+    return grids.plan(mode, n, distance, weights=weights, target_milli_r=target, partial=partial)
 
 
 def _grid(base, p, key):
@@ -119,7 +124,8 @@ def _register_gradients():
         if key == grids.MODES[3]:
             params.update(alvo_r=2., peso_0=1, peso_1=1, peso_2=2, peso_3=2, peso_4=3)
         else:
-            params.update(fator_lote=1.)
+            params.update(fator_lote=1., alvo_r=0.)
+        params.update(parcial_r=0., parcial_pct=0.)
         register(Mode(key, "Gradiente " + grids.LABELS[key][0].lower() + grids.LABELS[key][1:], SIZING, help_text, params,
                       lambda base, p, key=key: _grid(base, p, key)))
 

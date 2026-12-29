@@ -142,7 +142,57 @@ def describe(strategy, rules, settings, composition=None):
         bar = composition["bar_policy"]
         if "gradient" in bar:
             from ..composition.ultra_gradients import LABELS
+            from ..composition.gradient_options import LABELS as options
             plan = bar["gradient"]
+            entry = composition["entry"]
+            if composition["orientation"]["mode"] == "inverted":
+                sheet["Compra"], sheet["Venda"] = sell, buy
+                sheet["Sentido"] = "Invertido. Níveis do sinal refletidos no preço de fechamento."
+            if entry["mode"] != "market_next_open":
+                p = entry["params"]
+                ret = f" · retorno de {p['return_points']:g} pontos na barra seguinte ao disparo" if "return_points" in p else ""
+                sheet["Execução"] = (f"{options['entry'][entry['mode']]} · {p['distance_points']:g} pontos a partir do "
+                                     "fechamento do sinal no lado de entrada. Validade de uma barra por fase"
+                                     f"{ret}. Compra no Ask e venda no Bid. Stop primeiro em conflito OHLC.")
+            profit = composition["profit_exit"]
+            if profit["mode"] in ("session_exit", "signal_exit", "time_exit"):
+                sheet["Alvo"] = "Sem alvo de preço"
+                sheet["Saída"] += " · " + options["profit_exit"][profit["mode"]]
+                if profit["mode"] == "time_exit":
+                    sheet["Saída"] += f" · {profit['params']['minutes']} minutos"
+            elif profit["mode"] == "dynamic_atr_v1":
+                p = profit["params"]
+                sheet["Alvo"] = f"{p['atr_multiplier']:g} × ATR entre {p['minimum_r']:g} R e {p['maximum_r']:g} R"
+            elif profit["mode"] in ("planned_r_v1", "postfill_r_v1"):
+                sheet["Alvo"] = f"{profit['params']['target_r']:g} × " + options["profit_exit"][profit["mode"]]
+            protection = composition["protection"]
+            if protection["mode"] == "managed_v1":
+                p = protection["params"]
+                if p["stop_mode"]:
+                    sheet["Stop"] = f"{p['stop_atr']:g} × ATR desde a entrada"
+                if p["breakeven_trigger_r"]:
+                    sheet["Stop"] += f" · break-even em {p['breakeven_trigger_r']:g} R"
+                if p["trailing_mode"]:
+                    step = f"{p['trailing_points']:g} pontos" if p["trailing_mode"] == 1 else f"{p['trailing_atr']:g} × ATR"
+                    sheet["Stop"] += f" · móvel de {step} após {p['trailing_trigger_r']:g} R"
+                if p["exit_on_opposite"]:
+                    sheet["Saída"] += " · encerrar no sinal de entrada oposto"
+            elif protection["mode"] not in ("fixed_points", "strategy_default", "stepped_points_v1"):
+                sheet["Stop"] += " · " + options["protection"][protection["mode"]] + " · " + " / ".join(
+                    f"{v:g}" for v in protection["params"].values())
+            partial_plan = composition["partial_exit_plan"]
+            if partial_plan["mode"].startswith("staged_"):
+                from ..composition.partials import stages
+                sheet["Parcial"] = " · ".join(
+                    (f"{stage['quantity']:g} lote(s) na cesta" if stage["mode"] else
+                     f"{100*stage['quantity']:g}% do {'saldo' if stage['base'] else 'volume inicial'} de cada posição")
+                    + f" em {stage['trigger_r']:g} R" for stage in stages(partial_plan))
+                if partial_plan["params"]["breakeven_after_confirmation"]:
+                    sheet["Parcial"] += " · proteger após confirmação"
+            if plan.get("partial"):
+                p = plan["partial"]
+                sheet["Parcial"] = (f"{p['fraction_bp']/100:g}% por posição a {p['trigger_milli_r']/1000:g} R "
+                                    "do preço médio após a primeira adição")
             spacing = (f"{plan['distance'] / 1000:g} × ATR anterior" if plan["unit"] == "milli_atr"
                        else f"{plan['distance']} pontos")
             sheet["Gradiente"] = (f"{LABELS[plan['mode']]} · {spacing} · {plan['levels']} adições"
@@ -154,7 +204,7 @@ def describe(strategy, rules, settings, composition=None):
             fixed = composition["sizing"]["params"].get("volume")
             if fixed:
                 sheet["Lote"] += f" · raiz fixa de {fixed:g} lote(s)"
-            if plan["mode"] == "gradiente_vetor":
+            if plan["mode"] == "gradiente_vetor" and sheet["Alvo"] != "Sem alvo de preço":
                 sheet["Alvo"] += " · deslocado pelo preço médio da cesta"
             if rules.partial_r:
                 sheet["Parcial"] += " · por posição, desde o preço médio. Após a primeira redução, sem novas adições."

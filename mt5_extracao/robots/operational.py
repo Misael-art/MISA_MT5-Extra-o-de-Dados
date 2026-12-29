@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mt5_extracao.composition import BaseAdapter, base_composition, ultra_gradients as grids
+from mt5_extracao.composition import BaseAdapter, base_composition, gradient_options, ultra_gradients as grids
 from mt5_extracao.composition.registry import STRATEGY_PARAMETERS, Parameter
 from mt5_extracao.strategies import BACKTEST_REGISTRY, get_strategy
 
@@ -118,26 +118,27 @@ def catalog():
         dict(place="Livro", component="Saídas nas mesmas entradas",
              action=", ".join(m.name for m in registry.exit_modes().values()),
              note="Reproduz o controle antes de simular as alternativas sobre as posições originais."),
-        dict(place="Livro", component="Adições à posição",
+        dict(place="Lote e Livro", component="Adições à posição",
              action=", ".join(m.name for k,m in registry.MODES.items() if m.kind == registry.SIZING and k not in registry.SEQUENCE),
              note="Combina Gradiente, parcial e prazo nas entradas originais. A margem conjunta exige o ensaio completo."),
         dict(place="Performance", component="Dimensionamento sequencial",
              action=", ".join(registry.MODES[k].name for k in registry.SEQUENCE),
              note="Só estudo quando o robô e o preset declaram suporte. O lote Python não usa essa progressão."),
-        dict(place="Indisponível", component="Entrada pendente", action="Limite, stop e stop-limit.",
-             note="A simulação manual do gráfico não qualifica o motor automático para essas ordens."),
+        dict(place="Lote com Gradiente", component="Entrada pendente", action="Limite, stop e stop-limit.",
+             note="Uma barra de validade por fase. No stop-limit, o retorno só vale na barra seguinte ao disparo."),
         dict(place="Tester DEMO", component="Expert e preset",
              action="Consultar os perfis reconhecidos e conferir os negócios no Tester e no replay.",
              note="Depende de confirmação em sessão isolada. Um estudo no livro não aprova a execução nativa.")]
     gradients = [dict(key=k, name=registry.MODES[k].name, help=registry.MODES[k].help,
                       parameters=_gradient_defaults(k)) for k in grids.MODES]
-    return dict(routes=routes, gradients=gradients, methods=[dict(id=k, name=label, fields=fields) for k, (label, fields) in _METHODS.items()],
+    return dict(routes=routes, gradients=gradients, gradient_options=gradient_options.catalog(),
+                methods=[dict(id=k, name=label, fields=fields) for k, (label, fields) in _METHODS.items()],
                 fields={k: dict(label=label, value=default, min=lo, max=hi, step=step)
                         for k, (label, default, lo, hi, step) in _FIELDS.items()},
                 cap=MAX_VARIANTS, axes=declared_axes(),
                 scope="Entrada a mercado na abertura seguinte ao sinal, em compra ou venda. Veja as condições na "
                       "ficha. No livro, compare saídas e gradientes nas mesmas entradas, só para pesquisa. "
-                      "Ordens de entrada limitadas, stop e stop-limit ainda não têm adaptador neste percurso.")
+                      "Na grade personalizada, defina também as pendentes, saídas, parciais, filtros e proteção.")
 
 
 def _gradient_defaults(key):
@@ -168,7 +169,12 @@ def _gradients(body):
     if type(values) is not dict or set(values) - set(selected) or any(type(v) is not dict for v in values.values()):
         raise ValueError("Parâmetros sem o Gradiente correspondente.")
     params = gradient_parameters(selected, {k: {**_gradient_defaults(k), **values.get(k, {})} for k in selected})
-    return dict(gradients=selected, gradient_values=params, combine_gradients=combine) if selected else {}
+    extra = {}
+    if "gradient_profile" in body:
+        if not selected or combine:
+            raise ValueError("Selecione Gradientes e escolha personalizar ou cruzar métodos por vez.")
+        extra["gradient_profile"] = gradient_options.normalize(body["gradient_profile"])
+    return dict(gradients=selected, gradient_values=params, combine_gradients=combine, **extra) if selected else {}
 
 
 def normalize(body):
@@ -334,6 +340,9 @@ def _gradient_variants(robot, prefix, symbol, tf, settings, request, exclusions)
                     _adjust(data, method, request["method_values"], (tf.minutes or 0) * 60)
                     if method == "stepped_points_v1" and strategy.key == "super_atr_cross":
                         data["protection"]["params"]["stop_points"] = 100
+                if "gradient_profile" in request:
+                    gradient_options.apply(data, request["gradient_profile"])
+                    label += " · personalizado"
                 adapter = BaseAdapter(data)
                 rules = adapter.rules()
             except (ValueError, OverflowError) as exc:

@@ -125,12 +125,12 @@ class Composition:
         _text(value["context"]["symbol"], "context.symbol")
         if type(value["context"]["timeframe"]) is not str or value["context"]["timeframe"] not in TIMEFRAMES:
             _fail("context.timeframe", "série desconhecida; informe timeframe MT5 explícito. Renko requer contrato próprio.")
+        for slot, modes in MODULE_PARAMETERS.items():
+            _module(value[slot], modes, slot)
         if key == "super_atr_cross" and (
                 value["strategy"]["params"]["timeframe_maior"] != value["context"]["timeframe"] or
                 value["protection"]["mode"] == "strategy_default"):
             _fail("protection", "Super ATR com Gradiente exige período compatível e stop explícito.")
-        for slot, modes in MODULE_PARAMETERS.items():
-            _module(value[slot], modes, slot)
         if value["profit_exit"]["mode"]=="dynamic_atr_v1":
             p=value["profit_exit"]["params"]
             if p["maximum_r"]<p["minimum_r"]:
@@ -183,7 +183,19 @@ class Composition:
             if not policy.enabled:_fail("conditional_policy","Ative ao menos um prazo; para nenhum prazo use disabled.")
         partial = value["partial_exit_plan"]
         from .partials import stages
-        stages(partial)
+        cuts = stages(partial)
+        if multi:
+            profit = value["profit_exit"]
+            if profit["mode"] == "time_exit" and value["conditional_policy"]["mode"] != "disabled":
+                _fail("conditional_policy", "escolha o prazo de saída em minutos ou a política temporal.")
+            if profit["mode"] == "strategy_default":
+                limit = plan["target_milli_r"] / 1000
+            else:
+                limit = profit["params"].get("target_r", 0)
+            if limit and cuts and cuts[-1]["trigger_r"] >= limit:
+                _fail("partial_exit_plan", "a última parcial deve ocorrer antes do alvo total em R.")
+            if plan.get("partial") and profit["mode"] != "strategy_default":
+                _fail("profit_exit", "a parcial do Ultra exige o alvo congelado na grade.")
         if partial["mode"] == "fixed_r" and partial["params"]["fraction"] >= 1:
             _fail("partial_exit_plan.params.fraction", "parcial deve ser menor que 1; fechamento total não é parcial.")
         if partial["mode"] == "fixed_r" and value["profit_exit"]["mode"] == "fixed_r" and (

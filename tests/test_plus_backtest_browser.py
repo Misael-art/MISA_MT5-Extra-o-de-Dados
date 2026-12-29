@@ -138,6 +138,30 @@ def test_individual_methods_and_battery_picker(chrome_plus):
     page.js("document.querySelectorAll('.batch-grid .method-open')[1].click()")
     page.text("1.75 × distância")
     page.click("Fechar ficha")
+    page.click("Somente a referência")
+    page.click("Marcar os seis Gradientes")
+    page.click("Personalizar as regras dos Gradientes")
+    page.text("Pendente válida por uma barra")
+    page.js("""(() => {
+        for (const [label,value] of Object.entries({"Entrada":"stop_limit", "Proteção":"managed_v1",
+            "Saída":"postfill_r_v1", "Sentido":"inverted", "Parcial":"staged_fraction"})) {
+          const el=document.querySelector('[aria-label="Gradientes · '+label+'"]');
+          el.value=value; el.dispatchEvent(new Event("change", {bubbles:true}));
+        }
+        const stop=document.querySelector('[aria-label$="· Stop inicial"]');
+        stop.value="1"; stop.dispatchEvent(new Event("change", {bubbles:true}));
+    })()""")
+    page.text("Stop em ATR")
+    page.capture("gradientes-perfil")
+    page.click("Revisar lote")
+    page.text("7 de 7 na fila")
+    page.js("document.querySelectorAll('.batch-grid .method-open')[1].click()")
+    page.text("Stop-limit com retorno")
+    page.text("retorno de 10 pontos")
+    page.text("2 × ATR desde a entrada")
+    page.text("Invertido")
+    page.text("25% do saldo")
+    page.click("Fechar ficha")
     page.route("dados")
     page.text("Histórico de barras do MT5")
     page.text("SERIE")

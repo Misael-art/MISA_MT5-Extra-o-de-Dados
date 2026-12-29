@@ -73,7 +73,7 @@ def _execution_code_digest():
     modules = {cls.__module__ for cls in BACKTEST_REGISTRY.values()} | {
         __name__, "mt5_extracao.strategies.base", "mt5_extracao.strategies.backtester",
         "mt5_extracao.strategies.indicators", "mt5_extracao.strategies.equity",
-        "mt5_extracao.strategies.settlement", "mt5_extracao.strategies.gradient",
+        "mt5_extracao.strategies.settlement", "mt5_extracao.strategies.gradient", "mt5_extracao.strategies.grid_orders",
         "mt5_extracao.composition.ultra_gradients", "mt5_extracao.composition.ultra_grid_budget",
         "mt5_extracao.composition.partials", "mt5_extracao.composition.schema",
         "mt5_extracao.composition.adapter",

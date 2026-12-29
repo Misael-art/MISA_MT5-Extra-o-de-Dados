@@ -1,6 +1,6 @@
 """Uma única decisão por série, alvo e método. A revisão local não cria snapshots nem filas."""
 from dataclasses import asdict, dataclass
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 import hashlib
 import json
 
@@ -138,6 +138,26 @@ def frozen(snapshot):
                     m["time"].get("broker_utc_offset_hours"), **m["selection"])
 
 
+def _gradient_volumes(plan, spec, cap, fixed):
+    """Recusar antes da fila quando nem o menor vetor inteiro pode caber no contrato."""
+    weights = plan["weights"]
+    step = Decimal(str(spec.volume_step))
+    minimum = Decimal(str(spec.volume_min))
+    maximum = Decimal(str(spec.volume_max))
+    low = (minimum / (step * min(weights))).to_integral_value(rounding=ROUND_CEILING)
+    high = maximum // (step * max(weights))
+    if low > high:
+        raise ValueError("A proporção dos pesos é incompatível com o mínimo, máximo e passo por posição.")
+    factor = low
+    if fixed is not None:
+        factor = Decimal(str(fixed)) / (step * weights[0])
+        if not low <= factor <= high or factor != int(factor):
+            raise ValueError("O lote da raiz não permite distribuir os pesos no passo e nos limites do ativo.")
+    required = factor * step * sum(weights)
+    if cap and Decimal(str(cap)) < required:
+        raise ValueError(f"Teto de lotes insuficiente para todos os níveis. A cesta exige pelo menos {required:f}.")
+
+
 def _quantity(rules, spec):
     if rules.stepped_trailing:
         for key, points in asdict(rules.stepped_trailing).items():
@@ -198,7 +218,7 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
             warmed = str(facts["times"][floor])
         if composition and composition["filters"]:
             from mt5_extracao.strategies.session_entry import from_filters
-            policy = from_filters(composition["filters"])
+            policy = from_filters([f for f in composition["filters"] if f["mode"] != "adx_min"])
             if policy:
                 if policy not in facts["sessions"]:
                     from mt5_extracao.strategies.session_entry import source_seconds
@@ -240,17 +260,15 @@ def check(config, window, strategy, target, *, strict=False, settings=None, rule
             if composition and "gradient" in composition["bar_policy"]:
                 if not spec.known:
                     raise ValueError("Gradiente exige tick, lotes e valores conhecidos. Atualize o contrato.")
+                if composition["entry"]["mode"] != "market_next_open":
+                    for distance in composition["entry"]["params"].values():
+                        _fixed_point_distance(distance, spec, label="Entrada")
                 bar = composition["bar_policy"]
                 plan = bar["gradient"]
                 if plan["unit"] == "points":
                     from ..composition.ultra_gradients import stride
                     stride(plan["mode"], plan["distance"], atr=None, point=spec.point, tick=spec.tick)
-                if bar["max_lots"] and bar["max_lots"] < plan["position_limit"] * spec.volume_min - 1.e-10:
-                    raise ValueError("Teto de lotes insuficiente para cobrir todos os níveis da grade.")
-                fixed = composition["sizing"]["params"].get("volume")
-                if fixed is not None and (not spec.volume_min <= fixed <= spec.volume_max or
-                        Decimal(str(fixed)) % (Decimal(str(spec.volume_step)) * plan["weights"][0])):
-                    raise ValueError("O lote da raiz não permite distribuir os pesos no passo do ativo.")
+                _gradient_volumes(plan, spec, bar["max_lots"], composition["sizing"]["params"].get("volume"))
         except ValueError as error:
             reject("contract_required", str(error))
         finance = assessment(spec, settings, currency=currency(config), server=window.server,

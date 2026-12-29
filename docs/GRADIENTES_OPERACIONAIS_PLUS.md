@@ -82,3 +82,59 @@ A [regressão do lote](../tests/test_plus_gradient_batch.py) cobre catálogo,
 reserva, referência, persistência, comparação e retomada.
 
 **Verificação em 29/12/2026** · 121 testes aprovados no Linux, incluindo Brave em base isolada. O teste com lote mínimo inteiro comprova o veto da Reposição acima do orçamento. O teste com passo de 0,01 lote comprova os seis ciclos de pesquisa, a conciliação do livro e a retomada sem duplicar revisões.
+
+## Combinar regras de um ciclo
+
+Marque os Gradientes e ative **Personalizar as regras dos Gradientes**.
+Esse perfil aplica as escolhas juntas a cada grade. O controle conserva a
+estratégia original. A opção de cruzar métodos um a um tem finalidade
+diferente e fica desativada durante a edição do perfil.
+
+| Escolha | Regras do perfil de pesquisa |
+| --- | --- |
+| Sentido | Normal ou invertido. Confira compra e venda na ficha |
+| Entrada | Mercado na próxima abertura, limite, stop e stop-limit com retorno |
+| Saída | Estratégia, pontos, R, R planejado, R efetivo, ATR limitado por R, sinal oposto, minutos, fim do dia da série |
+| Proteção | Estratégia, pontos, degraus, gestão combinada, break-even, barra de sinal, trailing em pontos, ATR ou extremos de N barras |
+| Parcial | Estratégia, desativada, fração em R ou até duas etapas por fração ou quantidade em lotes |
+| Tamanho | Risco do ciclo ou lote da raiz sujeito ao mesmo orçamento |
+| Prazo | Desligado, por resultado, eficiência, canal Donchian ou ATR |
+| Filtros | ADX mínimo, janela de entrada e intervalo após o fechamento do ciclo |
+
+### Ordem dos eventos
+
+A barra do sinal precisa estar fechada. Uma pendente vale uma barra por
+fase. Stop-limit só pode retornar na barra seguinte à ativação. Uma ordem
+limitada não paga além do preço limite. Para entrada intrabar, o motor
+preserva o intervalo de incerteza, testa o lado adverso e não usa a máxima
+ou mínima anterior à entrada para realizar lucro. As saídas por tempo usam
+o relógio da série. A proteção calculada no fechamento vale para a próxima
+observação. Essas são convenções de pesquisa em barras, sujeitas a confronto
+com ticks.
+
+Na agenda por fração, 0,5 indica metade por posição sobre o volume inicial
+ou o saldo escolhido. Na agenda em lotes, o pedido pertence à cesta e é
+distribuído pelas entradas mais antigas primeiro. Se o passo ou o mínimo de
+lote impedir a redução completa prevista, a parcial não é registrada como
+executada. A primeira parcial confirmada encerra as adições. O break-even
+só pode avançar após a confirmação quando essa opção está marcada.
+
+Para utilizar a parcial do contrato do Ultra, configure **Alvo coletivo em R**,
+**Parcial Ultra após adição (R)** e **Reduzir cada posição (%)**. O gatilho deve
+ficar abaixo do alvo e a redução deve preservar saldo. Exemplo de ensaio com
+alvo de 1,5 R, parcial de 0,5 R e corte de 25% após a primeira adição. O motor
+arredonda o avanço necessário para cima em ticks. Não combine duas agendas de
+parciais, dois prazos de encerramento ou um alvo incompatível com o da parcial.
+
+Os [testes de compatibilidade](../tests/test_gradient_compatibility.py) cobrem
+o catálogo completo e casos com preços conhecidos. A matriz abaixo executa
+um ciclo sintético por combinação e lado, com quatro entradas, nove saídas,
+cinco agendas de parcial, nove proteções e seis Gradientes. Ela reconcilia
+os preenchimentos e o saldo. Não comprova que todos os gatilhos da regra
+foram atingidos no cenário.
+
+```sh
+.venv/bin/python -m tests.qa_gradient_matrix
+```
+
+**Verificação em 29/12/2026** · 479 testes passaram no Linux com Brave, incluindo regressões das agendas de parcial. A matriz sintética fechou 19.440 ciclos, 9.720 por lado, com 39.402 adições, 14.678 reduções e 65.174 marcações. Cada evento conservou o volume. A soma dos fluxos de compra e venda coincidiu com o resultado e com o saldo final nesse contrato artificial sem custos. A conferência identificou e corrigiu um erro de arredondamento ao somar os lotes iniciais. Os passos inteiros da cesta também permitem distribuir uma redução entre várias posições quando o mínimo por ordem é maior que um passo.

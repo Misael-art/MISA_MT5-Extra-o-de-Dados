@@ -1,3 +1,4 @@
+import { gradientProfile } from "./gradient_profile.js";
 import { gradientInputs } from "./gradient_inputs.js";
 import { researchGrid } from "./research_grid.js";
 import { windows } from "./forward.js";
@@ -49,6 +50,7 @@ export function operationalPicker(catalog, changed, clock) {
     ...item, input:h("input", {type:"checkbox", onchange:refresh, "aria-label":item.name})
   }));
   const tuning = gradientInputs(gradients, () => changed());
+  const profile = gradientProfile(catalog.gradient_options, refresh);
   const combine = h("input", {type:"checkbox", onchange:refresh});
   const selectedGradients = () => gradients.filter(x=>x.input.checked).map(x=>x.key);
   function markGradients(flag) {
@@ -63,7 +65,7 @@ export function operationalPicker(catalog, changed, clock) {
     h("div", {class:"methods-list"}, gradients.map(x => h("label", {class:"check", title:x.help}, x.input, x.name))),
     h("label", {class:"check"}, combine, "Combinar cada Gradiente com cada método marcado"),
     h("p", {class:"hint"}, "Cada grade reserva o risco de todo o ciclo. A combinação cria ensaios extras separados. O controle original continua na revisão."),
-    tuning.widget);
+    tuning.widget, profile.panel);
   const fields = Object.entries(catalog.fields).map(([key, f]) => {
     const input = h("input", { type: "number", value: f.value, min: f.min, max: f.max, step: f.step,
       "aria-label": f.label, oninput: () => changed() });
@@ -124,8 +126,9 @@ export function operationalPicker(catalog, changed, clock) {
     settings.hidden = keys.size === 0;
     const n = selectedGradients().length;
     gradientCount.textContent = n + " de " + gradients.length + " selecionados";
-    combine.disabled = !active.length || !n;
-    if (combine.disabled) combine.checked = false;
+    if (!active.length || !n) combine.checked = false;
+    const editing = profile.refresh(n > 0, combine.checked);
+    combine.disabled = editing || !active.length || !n;
     count.textContent = active.length ? "Referência + " + active.length + " métodos a verificar" : "Apenas a referência de cada robô";
     if (n) count.textContent = (active.length ? count.textContent : "Referência") + " + " + n +
       " Gradiente(s)" + (combine.checked ? " e " + n * active.length + " cruzamentos a verificar" : "");
@@ -158,7 +161,7 @@ export function operationalPicker(catalog, changed, clock) {
     const study_costs = declare.checked && {account_currency:currency.value.toUpperCase(),
       commission_per_lot:fee.valueAsNumber, slippage_points:slip.valueAsNumber};
     const selected = selectedGradients();
-    const extra = selected.length ? {gradients:selected, gradient_values:tuning.read(selected), combine_gradients:combine.checked} : {};
+    const extra = selected.length ? {...profile.read(), gradients:selected, gradient_values:tuning.read(selected), combine_gradients:combine.checked} : {};
     return { ...extra, ...grid.body(), ...declaredClock.body(), ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
       method_values: Object.fromEntries(used.map(f => [f.key, f.input.valueAsNumber])) };
   }

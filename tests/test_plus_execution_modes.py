@@ -162,7 +162,7 @@ def test_method_scope_makes_backtest_and_execution_capabilities_explicit(env):
     options = client.get("/api/backtests/options").json()["operational"]
     catalog = {row["component"]:row for row in options["routes"]}
     assert len(options["methods"]) == 13
-    assert catalog["Entrada pendente"]["place"] == "Indisponível"
+    assert catalog["Entrada pendente"]["place"] == "Lote com Gradiente"
     assert "stop-limit" in catalog["Entrada pendente"]["action"]
     assert "Gradiente" in catalog["Adições à posição"]["action"]
     assert catalog["Compra e venda"]["place"] == "Estratégia"

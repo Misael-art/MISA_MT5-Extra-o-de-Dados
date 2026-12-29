@@ -44,6 +44,8 @@ export function contractControls(selection, changed) {
 }
 
 export const vetoReasons = {
+  pending_expired: "Pendente sem preenchimento na janela de validade",
+  invalid_pending: "Preço da pendente incompatível com o contrato",
   gradient_level: "Nível fora da faixa de stop e alvo ou da distância mínima",
   gradient_margin: "Margem ou capital disponível insuficiente para o ciclo",
   gradient_budget: "Risco da grade acima do orçamento",

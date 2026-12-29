@@ -48,9 +48,9 @@ def compatibility(composition, *, backend="python"):
     supported["conditional_policy"].update(("temporal_v1", "temporal_er_v1", "temporal_donchian_v1", "temporal_atr_v1"))
     multi = "gradient" in data["bar_policy"]
     if multi:
-        supported["sizing"].add("fixed_volume")
-        supported["partial_exit_plan"].update(("staged_lots", "staged_fraction"))
-    if multi or data["strategy"]["key"] == "orb":
+        from .gradient_options import LABELS
+        supported = {k:set(LABELS[k]) for k in BASE_MODES}
+    elif data["strategy"]["key"] == "orb":
         supported["partial_exit_plan"].add("fixed_r")
         supported["protection"].add("stepped_points_v1")
     problems = [Problem(slot, f"modo {data[slot]['mode']} sem adaptador Python; use {mode} ou aguarde a capacidade.")
@@ -58,7 +58,7 @@ def compatibility(composition, *, backend="python"):
     if not multi and data["strategy"]["key"] == "pullback":
         problems.append(Problem("partial_exit_plan", "Pullback legado usa parcial ainda não qualificada (T19.57); "
                                                     "o novo adaptador não libera esse modo até corrigir confirmação/BE."))
-    if any(module["mode"] not in ("session_v1","cooldown_v1") for module in data["filters"]):
+    if not multi and any(module["mode"] not in ("session_v1","cooldown_v1") for module in data["filters"]):
         problems.append(Problem("filters", "filtros adicionais sem adaptador; remova-os do modo base. "
                                            "Filtros internos da estratégia continuam ativos."))
     return problems
@@ -99,24 +99,40 @@ class BaseAdapter:
         if gradient:
             selection["signal_only_lots"] = None
             if gradient["target_milli_r"] and profit["mode"] == "strategy_default":
-                selection.update(target_r=gradient["target_milli_r"] / 1000, target_points=None)
-            if protection["mode"] == "stepped_points_v1":
-                selection.update(trailing_atr=None, move_guard_from_signal_stop=False)
-            if partial["mode"].startswith("staged_") or gradient.get("partial"):
+                selection.update(target_r=gradient["target_milli_r"] / 1000, target_points=None,
+                                 signal_target_points=None, absolute_signal_target=False)
+            if protection["mode"] != "strategy_default":
+                selection.update(stepped_trailing=None, trailing_atr=None, move_guard_from_signal_stop=False)
+                if protection["mode"] == "managed_v1":
+                    managed = protection["params"]
+                    selection.update(stop_points=managed["stop_points"] or None,
+                                     eod_exit=managed["exit_on_session_end"])
+            if partial["mode"] == "disabled" or partial["mode"].startswith("staged_") or gradient.get("partial"):
                 selection.update(partial_r=None, breakeven_after_partial=False)
         if temporal["mode"] != "disabled":
             from ..strategies.temporal_er import from_selection
             selection["temporal"] = from_selection(temporal)
         if profit["mode"] != "strategy_default":
             selection.update(target_r=None, target_points=None)
-            key = "target_points" if profit["mode"] == "fixed_points" else "target_r"
-            selection[key] = profit["params"][key]
+            if profit["mode"] in ("fixed_points", "fixed_r", "planned_r_v1", "postfill_r_v1"):
+                key = "target_points" if profit["mode"] == "fixed_points" else "target_r"
+                selection[key] = profit["params"][key]
+            elif profit["mode"] == "session_exit":
+                selection["eod_exit"] = True
+            elif profit["mode"] == "time_exit":
+                from ..strategies.temporal import TemporalPolicy
+                selection["temporal"] = TemporalPolicy(max_seconds=profit["params"]["minutes"] * 60)
+            if gradient:
+                selection.update(signal_target_points=None, absolute_signal_target=False)
+        if gradient and value["strategy"]["key"] == "super_atr_cross":
+            if protection["mode"] != "managed_v1":
+                selection["stop_points"] = protection["params"].get("stop_points") or 100
         if protection["mode"] == "fixed_points":
             selection["stop_points"] = protection["params"]["stop_points"]
         elif protection["mode"] == "stepped_points_v1":
             from ..strategies.base import SteppedTrailing
             p = protection["params"]
-            selection["stop_points"] = p["stop_points"] or None
+            selection["stop_points"] = p["stop_points"] or selection.get("stop_points")
             selection["stepped_trailing"] = SteppedTrailing(p["trigger_points"], p["distance_points"], p["step_points"])
         if partial["mode"] == "fixed_r":
             p = partial["params"]
@@ -129,10 +145,34 @@ class BaseAdapter:
         rules = self.rules()
         from ..timeframes import parse
         bars = bars.copy(deep=False)
-        bars.attrs["bar_minutes"] = parse(self.composition.to_dict()["context"]["timeframe"]).minutes
-        signals = (strategy.gerar_sinais(bars, exit_rules_override=rules) if rules.stop_points is not None
-                   else strategy.gerar_sinais(bars)).copy()
         data = self.composition.to_dict()
+        frame = "M1" if strategy.key == "super_atr_cross" else data["context"]["timeframe"]
+        bars.attrs["bar_minutes"] = parse(frame).minutes
+        atr_stop = data["protection"]["mode"] == "managed_v1" and data["protection"]["params"]["stop_mode"] == 1
+        # O stop ATR é calculado no fill. Não remover sinais por causa do
+        # stop da estratégia quando há proteção explícita.
+        if atr_stop:
+            signals = strategy._raw_signals(bars)
+        else:
+            signals = (strategy.gerar_sinais(bars, exit_rules_override=rules) if rules.stop_points is not None
+                       else strategy.gerar_sinais(bars)).copy()
+        if data["orientation"]["mode"] == "inverted":
+            for name in ("entry", "exit", "stop", "target"):
+                a, b = name + "_long", name + "_short"
+                left, right = signals[b].copy(), signals[a].copy()
+                if name in ("stop", "target"):
+                    left, right = 2 * bars["close"] - left, 2 * bars["close"] - right
+                signals[a], signals[b] = left, right
+        for f in data["filters"]:
+            if f["mode"] == "adx_min":
+                from ..strategies.indicators import adx
+                allowed = adx(bars, f["params"]["period"])["adx"] >= f["params"]["threshold"]
+                for side in ("long", "short"):
+                    signals["entry_"+side] &= allowed
+        if (data["profit_exit"]["mode"] == "signal_exit" or
+                data["protection"]["params"].get("exit_on_opposite")):
+            signals["exit_long"] |= signals["entry_short"]
+            signals["exit_short"] |= signals["entry_long"]
         if (data["profit_exit"]["mode"] != "strategy_default" or
                 data["bar_policy"].get("gradient", {}).get("target_milli_r")) and rules.signal_reference_distance_points is None:
             signals[["target_long", "target_short"]] = float("nan")
@@ -157,9 +197,10 @@ class BaseAdapter:
         profit, protection = value["profit_exit"], value["protection"]
         temporal=value["conditional_policy"]
         from ..strategies.session_entry import from_filters
-        entry_policy = from_filters(value["filters"])
+        timed = [f for f in value["filters"] if f["mode"] != "adx_min"]
+        entry_policy = from_filters(timed)
         from ..strategies.cooldown import from_filters as cooldown_from_filters
-        cooldown = cooldown_from_filters(value["filters"])
+        cooldown = cooldown_from_filters(timed)
         entry_options = dict(entry_policy=entry_policy,cooldown=cooldown,entry_time_basis=time_basis) if entry_policy is not None or cooldown is not None else {}
         if strategy.key == "orb":
             entry_options["decision_timeframe"] = timeframe
@@ -180,7 +221,7 @@ class BaseAdapter:
             return run_backtest(bars, strategy, spec, self.backtest_config(config), **entry_options)
         rules = self.rules()
         signals = self.signals(bars)
-        if temporal["mode"] != "disabled":
+        if rules.temporal and rules.temporal.enabled:
             entry_options["observation_timeframe"] = frame
         return run_backtest(bars, strategy, spec, self.backtest_config(config),
                             signals=signals, exit_rules_override=rules,

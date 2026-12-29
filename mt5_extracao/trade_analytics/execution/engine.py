@@ -58,6 +58,8 @@ class ExitPolicy:
     partial_plan: Optional[dict] = None
     source_grid: bool = False  # a raiz persistida já foi dimensionada para a grade
     grid_target: bool = True
+    protection: Optional[dict] = None
+    order_policy: Optional[dict] = None
     stepped_trailing: Optional[object] = None
     guard_offset: Optional[float] = None
     temporal: Optional[TemporalPolicy] = None
@@ -157,7 +159,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
     else:
         last_of_day = np.append(days[1:] != days[:-1], True) if len(days) else np.array([], dtype=bool)
     atr_v = np.asarray(atr, dtype=float) if atr is not None else np.full(len(data), np.nan)
-    from mt5_extracao.strategies import gradient as ladder
+    from mt5_extracao.strategies import gradient as ladder, grid_orders
     plan = policy.gradient_plan()
     cycles = []
     if plan:
@@ -209,17 +211,25 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         result = PositionPnl(spec, cfg, d, volume, times)
         if plan and policy.grid_target and plan["target_milli_r"]:
             target = _signal_price(entry + d * risk_px * plan["target_milli_r"] / 1000, spec.tick)
-        pos = {"stop": stop, "stop_kind": "stop", "remaining": volume, "volume": volume, "i": i0,
+        pos = {"dir": d, "stop": stop, "stop_kind": "stop", "remaining": volume, "volume": volume, "i": i0,
                "entry": entry, "target": target, "risk_px": risk_px, "result": result,
                "partial": False, "be": False, "lots": [[entry, volume, i0]]}
         grid = None
+        entry_phase = getattr(t, "entry_phase", "open")
+        if entry_phase == "intrabar" and (not plan or not policy.order_policy or
+                policy.order_policy["mode"] not in ("limit", "stop", "stop_limit")):
+            raise ValueError("Falta a ordem de origem da entrada intrabar.")
+        pos["entry_phase"] = entry_phase
         if plan:
             grid = ladder.Gradient(plan, spec, cfg, d, entry, stop, target, atr_v[i0 - 1] if i0 else np.nan,
                                    cap=policy.grid_max_volume)
-            if policy.source_grid:
+            if policy.source_grid or policy.order_policy:
                 funds = float(t.equity_before)
-                budget = (funds if cfg.compound else cfg.initial_equity) * cfg.risk_per_trade
-                grid.reserve(entry, target, budget, funds, fixed=volume, spread=spr_open[i0])
+                budget = grid.bind_reference(funds, cfg.risk_per_trade, cfg.compound)
+            if policy.source_grid:
+                grid.reserve(entry, target, budget, funds, fixed=volume,
+                             spread=spr[i0] if entry_phase == "intrabar" else spr_open[i0])
+            pos["grid"] = grid
             grid.start(pos)
 
         def fill_exit(bid, ask):
@@ -270,10 +280,13 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
         closed = False
         stats_volume[0] = max(stats_volume[0], volume)
         if journal is not None:
-            journal.record(len(out), i0, "entry", "open", volume, result.realized,
+            journal.record(len(out), i0, "entry", entry_phase, volume, result.realized,
                            direction=d,
                            source_seq=getattr(t, "seq", None), fill_price=entry, fill_volume=volume)
         pending_temporal=None
+        replay_signals = (signals is not None and policy.keep_original_exits and plan is not None
+                          and "exit_long" in signals and "exit_short" in signals)
+        exit_flags = signals["exit_long" if d>0 else "exit_short"].to_numpy() if replay_signals else None
         for i in range(i0, n):
             if policy.eod_exit and i > i0 and days[i] != days[i - 1]:
                 op = ask_open[i] if d < 0 else o[i]
@@ -290,8 +303,13 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 reason=pos["stop_kind"] if stop_gap else "target" if target_gap else pending_temporal
                 temporal_trace.append(dict(event="execution",cycle_seq=len(out),available_at=times.iloc[i].isoformat(),requested=pending_temporal,reason=reason))
                 close_all(i,op if target_gap and not stop_gap else fill_exit(o[i],ask_open[i]),reason,"open");closed=True;break
-            if policy.keep_original_exits and i == exit_orig and reason_orig in _OPEN_EXITS and i > i0:
-                kind=next(k for k,v in EXIT_REASONS.items() if v==reason_orig)
+            # O resultado de outro método pode mudar o prazo por lucro/perda.
+            # Reavaliar as condições usando só os fechamentos disponíveis.
+            prior_exit = (policy.keep_original_exits and i == exit_orig and reason_orig in _OPEN_EXITS and
+                          not replay_signals and (not temporal or not temporal.enabled or
+                                                  reason_orig == EXIT_REASONS["signal"]))
+            if i > i0 and (prior_exit or (replay_signals and exit_flags[i-1])):
+                kind = "signal" if replay_signals else next(k for k,v in EXIT_REASONS.items() if v==reason_orig)
                 close_all(i, fill_exit(o[i], ask_open[i]), kind,"open")
                 closed = True
                 break
@@ -324,7 +342,12 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                         if policy.breakeven_after_partial and level_ok((level - entry) * d):
                             pos["stop"] = max(pos["stop"], entry) if d > 0 else min(pos["stop"], entry)
                             pos["stop_kind"] = "breakeven"
-            if policy.breakeven_r and not pos["be"]:
+            if grid and policy.breakeven_r and not pos["be"]:
+                mean = grid.price(grid.mean(pos))
+                mark = ask_close[i] if d < 0 else c[i]
+                if (mark-mean)*d >= policy.breakeven_r*risk_px:
+                    pos["be"] = grid.improve(pos, mean, mark, "breakeven")
+            elif not grid and policy.breakeven_r and not pos["be"]:
                 level = price_level(entry + d * policy.breakeven_r * risk_px)
                 before_target = target is None or (target - level) * d > 0
                 if before_target and level_ok((level-entry)*d) and (hi >= level if d > 0 else lo <= level):
@@ -369,6 +392,8 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 if (np.isfinite(guard) and 0 < guard < np.finfo(float).max and
                         level_ok((mark - guard) * d) and (guard - pos["stop"]) * d > 0):
                     pos["stop"], pos["stop_kind"] = guard, "trailing"
+            if grid and policy.protection:
+                grid_orders.protection_at_close(pos, i, policy.protection, spec, quotes, l, h, atr_v, spr[i])
             if policy.max_bars and i - i0 + 1 >= policy.max_bars:
                 close_all(i, fill_exit(c[i], ask_close[i]), "time")
                 closed = True
@@ -384,13 +409,16 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
                 break
             mark = ask_close[i] if d < 0 else c[i]
             net = result.mark(mark, pos["lots"], i)
-            if temporal is not None and temporal.enabled:
+            if temporal is not None and temporal.enabled and not (replay_signals and exit_flags[i]):
                 available=bar_end_in_source(times.iloc[i],observation_timeframe)
-                age=source_age_ms(times.iloc[i0],available)
+                opened_at = times.iloc[i0]
+                if entry_phase == "intrabar":
+                    opened_at = bar_end_in_source(opened_at, observation_timeframe)
+                age=source_age_ms(opened_at,available)
                 decision,er_context=decide(temporal,age,float(net),er_values,i,direction=d,opened_index=i0)
                 if decision not in ("hold","unavailable"):
                     pending_temporal=decision
-                    temporal_trace.append(dict(event="decision",cycle_seq=len(out),available_at=available.isoformat(),opened_at=times.iloc[i0].isoformat(),age_ms=age,net_observed=float(net),reason=decision,**er_context))
+                    temporal_trace.append(dict(event="decision",cycle_seq=len(out),available_at=available.isoformat(),opened_at=opened_at.isoformat(),age_ms=age,net_observed=float(net),reason=decision,**er_context))
             if i < n - 1:
                 balances[i] += result.realized
                 floating[i] += net
@@ -412,7 +440,7 @@ def simulate(trades: pd.DataFrame, bars: pd.DataFrame, spec: SymbolSpec, cfg: Ba
     if temporal is not None and temporal.enabled:
         trajectory.update(temporal_decisions=temporal_trace,temporal_policy=temporal.to_dict(),temporal_time_basis="source_clock_elapsed; not qualified session time")
     if plan and journal is not None:
-        trajectory.update(gradient=plan, gradient_cycles=cycles)
+        trajectory.update(gradient=plan, gradient_cycles=cycles, order_policy=policy.order_policy)
     return SimResult(out, skipped, approximate, adds, capped, stats_volume[0], source_seqs=source_seqs,
                      account_balance=pd.Series(balances, index=pd.DatetimeIndex(times), dtype=float),
                      floating_equity=pd.Series(floating, index=pd.DatetimeIndex(times), dtype=float),

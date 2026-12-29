@@ -804,6 +804,16 @@ dialog.method-sheet { width: min(94vw, 56rem); max-width: 94vw; max-height: 90vh
 .mode-choices .hint { margin: .3rem 0 0; }
 .gradient-picker { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--gap); margin-block: var(--gap); }
 .gradient-picker > .methods-list { margin-block: .65rem; }
+.gradient-profile { padding: .5rem .8rem; margin-top: .5rem; background: var(--page); border-radius: var(--radius-sm); }
+.gradient-slot { display: grid; grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr); align-items: end;
+  gap: var(--gap); padding: .6rem 0; border-bottom: 1px solid var(--border); }
+.gradient-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .5rem; }
+.gradient-fields[hidden], .gradient-profile [hidden], .gradient-profile[hidden] { display: none; }
+.gradient-profile .method-field { display: grid; min-width: 0; gap: .25rem; }
+.gradient-profile .method-field :is(input,select) { width: 100%; min-width: 0; max-width: 100%; }
+.gradient-profile .check { white-space: normal; }
+.gradient-profile details { margin-block: .75rem; }
+@media(max-width:760px) { .gradient-slot { grid-template-columns: minmax(0, 1fr); } }
 .gradient-options { margin-block: .7rem; }
 .gradient-options > details { border-top: 1px solid var(--border); padding-block: .45rem; }
 .gradient-options .field { display: grid; gap: .3rem; font-size: .88rem; }

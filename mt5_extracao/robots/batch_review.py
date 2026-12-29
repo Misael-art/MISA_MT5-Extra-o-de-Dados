@@ -2,6 +2,7 @@
 from collections import Counter
 from dataclasses import asdict
 from datetime import datetime, timedelta
+from decimal import Decimal
 import re
 
 from sqlalchemy import inspect, text
@@ -84,9 +85,12 @@ def research_config(config, request):
         if type(value) not in (int, float) or not 0 < value <= .5:
             raise ValueError("Risco de pesquisa inválido.")
         current = research.backtest_config(config).risk_per_trade
-        if not value / 100 <= current:
+        # Transformar a unidade uma vez. O valor 0,07% representa
+        # exatamente sete pontos-base no recibo da grade.
+        fraction = Decimal(str(value)) / 100
+        if fraction > Decimal(str(current)) or not float(fraction):
             raise ValueError("O risco do ensaio só pode reduzir o limite configurado.")
-        changes["risk_per_trade"] = value / 100
+        changes["risk_per_trade"] = fraction
     if not changes:
         return config
     local = configparser.ConfigParser(interpolation=None)

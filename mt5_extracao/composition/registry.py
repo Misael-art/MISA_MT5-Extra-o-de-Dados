@@ -77,7 +77,7 @@ STRATEGY_PARAMETERS = {
                 "stop_atr": ATR, "trail_atr": ATR},
 }
 
-# O schema pode representar rascunho indisponível. Só o modo base tem adaptador.
+# O schema distingue a representação da capacidade de cada adaptador.
 MODULE_PARAMETERS = {
     "orientation": {"normal": {}, "inverted": {}},
     "entry": {"market_next_open": {}, "limit": {"distance_points": Parameter("number", "point", exclusive_minimum=True)},
@@ -117,6 +117,20 @@ MODULE_PARAMETERS = {
         "minimum_profit":Parameter("number","account_money"),"flat_band":Parameter("number","account_money"),
         "money_digits":Parameter("int","currency_decimal",0,8)}},
 }
+# Pesquisa OHLC. Os perfis nativos mantêm suas listas explícitas de capacidades.
+_POINTS = Parameter("number", "point", exclusive_minimum=True)
+MODULE_PARAMETERS["entry"]["stop_limit"] = dict(distance_points=_POINTS, return_points=_POINTS)
+MODULE_PARAMETERS["profit_exit"].update(signal_exit={}, session_exit={},
+                                        time_exit={"minutes": Parameter("int", "minute", 1, 35791394)})
+MODULE_PARAMETERS["protection"].update({
+    "break_even": {"trigger_points": _POINTS},
+    "signal_guard": {"offset_points": Parameter("number", "point")},
+    "trailing_points": {"distance_points": _POINTS},
+    "trailing_atr": {"atr_multiplier": ATR},
+    "trailing_barras": {"period": Parameter("int", "bar", 1, 10000)},
+})
+MODULE_PARAMETERS["partial_exit_plan"]["disabled"] = {}
+
 # T19.57 inicial: até duas etapas, mesma unidade na agenda; base por etapa.
 for _mode,_unit in (("staged_lots","lot"),("staged_fraction","fraction")):
     MODULE_PARAMETERS["partial_exit_plan"][_mode]={

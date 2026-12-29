@@ -175,8 +175,10 @@ def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
             if len(entries) != len(trades) or any(r["cycle_seq"] != i for i, r in enumerate(entries)):
                 raise ValueError("A trajetória não comprova as raízes da grade do livro.")
             trades["initial_lots"] = [r["fill_volume"] for r in entries]
+            trades["entry_phase"] = [r["phase"] for r in entries]
             policy = policy.with_(gradient=bar["gradient"], source_grid=True, grid_target=False,
-                                  partial_plan=composition["partial_exit_plan"],
+                                  partial_plan=composition["partial_exit_plan"], order_policy=composition["entry"],
+                                  protection=composition["protection"],
                                   grid_max_volume=bar["max_lots"] or None)
         bars.attrs["bar_minutes"] = trial.source.minutes
         signals = trial.adapter.signals(bars) if trial.adapter else trial.strategy.gerar_sinais(bars)
