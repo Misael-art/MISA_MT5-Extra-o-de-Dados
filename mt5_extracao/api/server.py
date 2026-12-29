@@ -2113,6 +2113,20 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                          limit: Optional[int] = Query(None, ge=1, le=100)):
         return ctx.backtest_monitor.snapshot(details, offset=offset, limit=limit)
 
+    @app.get("/api/backtests/comparison")
+    def comparison_catalog():
+        from .comparison import catalog
+        return _with_db(catalog, ctx.config_path)
+
+    @app.get("/api/backtests/comparison/series")
+    def comparison_results(start: str, end: str, interval: str, run: list[str] = Query(...),
+                           side: list[int] = Query(...)):
+        from .comparison import compare
+        if len(run) != len(side):
+            raise HTTPException(422, "Confira o lado de cada série.")
+        selection = [dict(id=key, side=direction) for key, direction in zip(run, side)]
+        return _with_db(compare, ctx.config_path, dict(start=start, end=end, interval=interval, runs=selection))
+
     @app.get("/api/backtests/strategies")
     def backtest_strategies():
         return ctx.cached("strategies_info", 3600, backtests_mod.strategies)
