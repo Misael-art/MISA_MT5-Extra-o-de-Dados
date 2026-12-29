@@ -2,12 +2,23 @@ import { h, clear } from "./core.js";
 
 const modes = { fixo: "Fixo", dinamico: "Dinâmico ATR", direcional: "Direcional",
   vetor: "Vetor", reancorado: "Reancorado", reposicao: "Reposição" };
-const strategy = key => ({ ha_hilo: "HA HiLo", donchian: "Donchian" }[key] || key.replaceAll("_", " ").toUpperCase());
+const strategy = key => ({ ha_hilo:"HA HiLo", donchian:"Donchian", ema_atr:"EMA + ATR", bb_rsi:"BB + RSI",
+  stoch_ema9:"Estocástico + EMA 9", vwap_bands:"Bandas VWAP", madrid:"Madrid", squeeze:"Squeeze"
+}[key] || key.replaceAll("_", " ").toUpperCase());
+const warning = key => ({deadline:"prazo de execução excedido",tick_stream:"divergência nos ticks entregues",
+  history_stream:"divergência no histórico de ticks",grid_peak:"pico divergente",grid_coverage:"grade sem adições",
+  cycle_costs:"custos não conciliados",simultaneous_positions:"sem posições simultâneas",
+  real_ticks_report:"cobertura de ticks reais incompleta",failed_entry:"entrada não confirmada",
+  tester_report:"divergência no relatório",portfolio_journal:"reservas não conciliadas"}[key] || key);
 const label = key => modes[key.replace("gradiente_", "")] || key;
 const numeric = (x, n = 2, signed = false) => x == null ? "—" : x.toLocaleString("pt-BR",
   { minimumFractionDigits:n, maximumFractionDigits:n, signDisplay:signed ? "exceptZero" : "auto" });
 const amount = x => x == null ? "—" : numeric(x / 100, 2, true);
-const time = x => x == null ? "—" : new Date(Math.round(x/1000)*1000).toISOString().slice(11,19);
+function time(x) {
+  if (x==null) return "—";
+  const seconds=Math.round(x/1000);
+  return [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
+}
 const tone = x => x > 0 ? "up" : x < 0 ? "down" : "";
 const titles = { screen:"Triagem", cycles:"Ciclos", adds:"Adições", peak:"Pico / ciclo", wins:"Vitórias", losses:"Perdas",
   flat:"Neutras", pf:"Fator de lucro", win_rate:"Acerto", dd:"DD máx.", net:"Líquido", native:"Tester",
@@ -54,6 +65,8 @@ export function cyclePanel(reports) {
       h("p",{},"DD máx. mede a queda do topo ao fundo na curva da variante, incluindo posições abertas. Os extremos flutuantes usam o preço de liquidação. Exposição em lotes usa sinal positivo para compra e negativo para venda."),
       h("p",{},"Tester mostra o resultado observado. Líquido desconta a comissão estimada quando ausente. Estresse soma o custo de um ponto por lado. Custos aproximados e divergências de ticks impedem qualificação econômica.")));
   function render() {
+    const old=body.querySelector(".uc-scroll");
+    const scroll=[old?.scrollLeft||0,old?.scrollTop||0];
     const report = reports[selected], t=report.totals;
     clear(bar,...[["Ciclos",t.cycles],["Vitórias",t.wins,"up"],["Perdas",t.losses,"down"],
       ["Adições",t.adds],["Pico por ciclo",t.peak],["Líquido · "+report.currency,amount(t.net),tone(t.net)]]
@@ -91,9 +104,12 @@ export function cyclePanel(reports) {
     }
     clear(body,group==="Resultado" && report.screening ? h("p",{},"Triagem de um dia · Mínimo de ",
       report.screening.min_cycles," ciclos e ",report.screening.min_sessions," sessões. Nenhuma variante está qualificada.") : null,
-      report.issues?.length ? h("p",{class:"top"},"Pendências do ensaio · "+report.issues.join(", ")) : null,
+      report.issues?.length ? h("p",{class:"top uc-warning"},"Pendências do ensaio · "+report.issues.map(warning).join(" · ")) : null,
       h("p",{class:"uc-hint"},"Abra uma estratégia para ver entradas e saídas. Valores em ",report.currency," · Apenas Gradientes · Custos estimados"),
       h("div",{class:"uc-scroll",tabindex:0},h("table",{},h("thead",{},head),grid)));
+    const scroller=body.querySelector(".uc-scroll");
+    scroller.scrollLeft=scroll[0];
+    scroller.scrollTop=scroll[1];
   }
   render();
   return root;

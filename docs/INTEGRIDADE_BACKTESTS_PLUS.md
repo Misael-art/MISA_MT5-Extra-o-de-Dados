@@ -1035,3 +1035,11 @@ O [plano de leitura](BACKTEST_MULTIEXPERT.md) detalha as métricas. Na reconstit
 A aba Resultado sinaliza ausência de amostra, resultado não positivo, sensibilidade a custos e amostra curta antes de classificar qualquer variante para estudo futuro. Utiliza os limites do protocolo de estatística por pregão. A triagem de um dia não retira estratégias do portfólio. A exclusão altera a disputa por risco e precisaria de outro teste conjunto.
 
 Na carteira formal, ao terminar ou recuperar um passe verificado, o serviço solicita automaticamente a avaliação prospectiva já existente. Permanecem as exigências de dois passes concordantes, janela inédita pré-registrada, evidência financeira, histórico imutável e cenário adverso. Uma reserva incompatível permanece pendente. Os Gradientes da bancada continuam restritos ao diagnóstico e não entram no livro econômico por essa via. Nenhum resultado desta etapa autoriza ativação.
+
+### Conferência do comparativo e das seis etapas em Linux
+
+Em 28/12/2026, Python 3.12, ambiente gerenciado, Fôlego em série com reserva de 4.096 MiB e temporários privados em disco. Passaram 103 testes de diagnóstico, journal, flags, períodos, ciclo, triagem e Gradientes, três de navegador em Brave e 139 de compatibilidade com o livro, carteiras, perfis nativos, composição, auditoria e reprodução. Total de 245 casos locais. O doctor de desenvolvimento informou 16 itens OK, nenhuma falha e dois avisos, ausência de pandas-ta e integração nativa fora da sondagem. Em verificação adicional no navegador, o relatório real de sete variantes abriu as quatro abas, ordenou por pico e detalhou entradas e saídas sem ampliar a página em largura de celular.
+
+Os dois recibos históricos anteriores à otimização permitiram testar a reconstrução retrospectiva da máscara. Em cada um, foram recompostos 207.536 bits da entrega ao Expert e 131.072 da leitura interna em 207.540 ticks. Os dois caminhos recuperaram o hash de origem. A divergência bruta continua registrada. Esta leitura posterior não testa a captura preventiva em um novo terminal. A montagem sem compilação de sete variantes com parcial concluiu em M5, M15 e H1, com 59 arquivos de fonte por pacote. Esses resultados não medem a velocidade do novo Expert.
+
+[Disponibilidade por caminho de execução](BACKTEST_MULTIEXPERT.md#por-que-aparecem-três-ou-seis-gradientes).

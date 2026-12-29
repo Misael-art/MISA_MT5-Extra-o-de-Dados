@@ -1,5 +1,7 @@
 # MT5 Plus · Estado dos backtests e da carteira
 
+**[Comparativo multi-Expert por timeframe](BACKTEST_MULTIEXPERT.md)** · A revisão de pesquisa separa o ensaio DEMO dos seis Gradientes do comparador do livro, que oferece três. O recorte histórico dos Gradientes de EURUSD M5 soma 296 ciclos, 52 vitórias e 244 perdas. Há 245 testes locais aprovados nesta rodada. A nova medição do Tester e a qualificação econômica continuam pendentes.
+
 **Situação para uso** · A prévia permite investigar dados, reproduzir simulações locais e revisar regras. Nenhum resultado desta entrega habilita negociação. O caminho completo até uma carteira operando no terminal ainda exige homologação.
 
 **[Seis Gradientes em DEMO](INTEGRIDADE_BACKTESTS_PLUS.md#gradientes-ultra)** · O teste conjunto de 28/12 no EURUSD M5 atingiu 24 posições simultâneas. Cada ciclo de reposição de HA HiLo chegou a abrir até cinco tickets. Donchian e os demais métodos testados chegaram a três por ciclo. A seleção é explícita na bancada técnica, sem publicação na lista de vencedores. A amostra perdeu US$ 977,09 após a comissão estimada e não habilita execução na conta.
