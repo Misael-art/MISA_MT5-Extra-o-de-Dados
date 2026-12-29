@@ -10,7 +10,7 @@ from ..timeframes import parse
 
 
 class Selection:
-    def __init__(self, catalogue, magic_base):
+    def __init__(self, catalogue, magic_base, alternatives=None):
         root = catalogue["plan_sha256"]
         self.routes, self.assigned = ultra_groups.group(catalogue["routes"], root, magic_base)
         interval = parse(catalogue["timeframe"])
@@ -20,6 +20,7 @@ class Selection:
         self.catalogue = root
         self.rows = {}
         self.previous = None
+        self.alternatives = alternatives
         self.suppressed = Counter()
         self.total = 0
 
@@ -32,6 +33,8 @@ class Selection:
             self.total += 1
             key = owner, row["entry_msc"] // self.width
             if key in self.rows:
+                if self.alternatives is not None and key not in self.alternatives:
+                    self.alternatives[key] = dict(row, owner=owner, condition=i)
                 if self.rows[key]["condition"] >= i or "pool" not in self.routes[owner]:
                     raise ValueError("Entrada repetida dentro da mesma barra da condição.")
                 self.suppressed[str(owner)] += 1

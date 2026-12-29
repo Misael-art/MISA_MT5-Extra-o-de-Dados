@@ -14,6 +14,12 @@ def _token(v, size=64):
 
 
 def parse(body, *, native=False):
+    if native and body.get("action")=="ultra_gradient":
+        from . import ultra_gradient
+        try:
+            return ultra_gradient.parse(body)
+        except (TypeError,ValueError,OverflowError) as error:
+            raise StudyError("parametro_invalido",str(error)) from None
     if native or body.get("action")=="ultra_recover":
         keys={"action","attempt","signature"}
         if (native and (body.get("action")!="ultra_tester" or body.get("acknowledge") is not True)
@@ -21,6 +27,27 @@ def parse(body, *, native=False):
                 or set(body)!=(keys|{"acknowledge"} if native else keys)):
             raise StudyError("parametro_invalido", "Confirme a tentativa exata e o contexto exclusivo do Tester DEMO.")
         return dict(body)
+    if body.get("action") == "ultra_reserve":
+        from ..laboratory import ultra_forward
+        try:
+            if set(body)-{"next_end"} != {"action","plan","start","end"} or not _token(body["plan"]):
+                raise ValueError
+            ultra_forward.window(body["start"],body["end"])
+            if "next_end" in body:
+                ultra_forward.window(body["end"],body["next_end"])
+        except (TypeError,ValueError):
+            raise StudyError("parametro_invalido","Informe uma janela futura de 30 a 730 dias com fim exclusivo.") from None
+        return dict(body)
+    if body.get("action") == "ultra_assess":
+        if set(body) != {"action","attempt"} or not _token(body["attempt"],32):
+            raise StudyError("parametro_invalido","Confira a tentativa de validação.")
+        return dict(body)
+    if body.get("action") == "ultra_auto":
+        cap = body.get("cap_pct")
+        if type(cap) not in (int, float) or not 0 < cap <= 1:
+            raise StudyError("parametro_invalido", "Confira o teto da carteira.")
+        parse(dict({k:v for k,v in body.items() if k != "cap_pct"}, action="ultra_catalogue"))
+        return dict(body, cap_pct=float(cap))
     if body.get("action") == "ultra_grouped":
         if (set(body) != {"action","catalogue","cap_pct"} or not _token(body.get("catalogue")) or
                 type(body.get("cap_pct")) not in (int,float) or not 0 < body["cap_pct"] <= 1):
@@ -31,7 +58,7 @@ def parse(body, *, native=False):
                 not _token(body["signature"]) or not _token(body["roster"])):
             raise StudyError("parametro_invalido", "Confira a assinatura da grade e das revisões disponíveis.")
         return dict(body)
-    if body.get("action") in ("ultra_verify","ultra_prepare"):
+    if body.get("action") in ("ultra_replay","ultra_optimize","ultra_analysis","ultra_verify","ultra_prepare"):
         if set(body) != {"action","plan"} or not _token(body["plan"]):
             raise StudyError("parametro_invalido", "Escolha o plano congelado.")
         return dict(body)
@@ -58,7 +85,10 @@ def options(db, key):
     try:
         result = portfolio.options(db, key)
         protocol = forward._scope(rows[0])
-        return dict(result, saved=portfolio.recent(db, protocol))
+        from ..robots.saved_evidence import financial_status
+        terms = financial_status(rows[0]["metrics"],rows[0]["source"])
+        return dict(result, saved=portfolio.recent(db, protocol), financial=terms,
+                    available=sum(1 for r in result["items"] if r["ready"]))
     except ValueError as exc:
         raise StudyError("carteira_incompativel", str(exc), 409) from exc
 
@@ -73,10 +103,35 @@ def document(db, ident, download):
 
 def execute(ctx, request, *, guard, progress):
     robots = presets._catalog(ctx.config, ctx.db)
+    if request["action"] == "ultra_gradient":
+        from . import ultra_gradient
+        return ultra_gradient.execute(ctx,robots,request,guard,progress)
+    if request["action"] == "ultra_replay":
+        from ..laboratory import ultra_replay
+        return ultra_replay.verify(ctx.db, ctx.config, request["plan"], guard.check)
+    if request["action"] in ("ultra_reserve", "ultra_assess"):
+        from ..laboratory import ultra_forward
+        if request["action"] == "ultra_assess":
+            return ultra_forward.assess(ctx.db, ctx.config, request["attempt"], guard.check)
+        plan = portfolio.reproduce(ctx.db, robots, request["plan"], guard=guard, progress=progress)
+        return ultra_forward.register(ctx.db, plan, request["start"], request["end"], next_end=request.get("next_end"))
+    if request["action"] == "ultra_optimize":
+        from ..laboratory import ultra_analysis
+        return ultra_analysis.optimize(ctx.db, robots, request["plan"], guard, progress)
+    if request["action"] == "ultra_analysis":
+        from ..laboratory import ultra_analysis
+        return ultra_analysis.analyze(ctx.db, robots, request["plan"], guard, progress)
+    if request["action"] == "ultra_auto":
+        return _automatic(ctx, robots, request, guard, progress)
     if request["action"] in ("ultra_prepare","ultra_tester","ultra_recover"):
         from ..robots import ultra_market_runner
         try:
-            return ultra_market_runner.evaluate(ctx,robots,request,guard=guard,progress=progress)
+            result=ultra_market_runner.evaluate(ctx,robots,request,guard=guard,progress=progress)
+            if request["action"]!="ultra_prepare" and result.get("state")=="verified":
+                from ..laboratory import ultra_screening
+                progress("Conferindo repetição e reserva prospectiva da carteira…")
+                return dict(result,screening=ultra_screening.automatic(ctx.db,ctx.config,result,guard.check))
+            return result
         except (OSError,RuntimeError) as exc:
             from ..robots import budget
             from .validation import Cancelled
@@ -101,6 +156,8 @@ def attempts(db,key):
     try:
         plan=portfolio.read(db,key)
         history=ultra_attempts.recent(db,key)
+        from ..laboratory import ultra_forward
+        monitoring=ultra_forward.monitor(db,plan,history)
     except ValueError as exc:
         raise StudyError("carteira_incompativel",str(exc),409) from exc
     try:
@@ -108,7 +165,7 @@ def attempts(db,key):
         warning=None
     except ValueError as exc:
         estimate,warning=None,str(exc)
-    return dict(attempts=history,estimate=estimate,warning=warning,activation_authorized=False)
+    return dict(attempts=history,monitoring=monitoring,estimate=estimate,warning=warning,activation_authorized=False)
 
 
 def download(config,db,key,kind):
@@ -132,3 +189,69 @@ def download(config,db,key,kind):
         raise StudyError("arquivo_ausente","Arquivo da tentativa indisponível no perfil privado.",409) from exc
     except ValueError as exc:
         raise StudyError("carteira_incompativel",str(exc),409) from exc
+
+
+def _prepare_member(ctx, robots, run, guard, progress):
+    from . import candidate_view
+    from ..experiments.schema import encoded
+    from ..presets import candidates, STRATEGY_EXPERT
+
+    doc = candidates.create(ctx.db, run, check=guard.check)
+    if not candidates.reimport_receipt(ctx.db, doc):
+        raw = encoded(doc)
+        if len(raw.encode("utf-8")) > candidate_view.MAX_BYTES:
+            raise ValueError("Revisão maior que o limite de reimportação.")
+        candidates.reimport(ctx.db, candidate_view.read_document(raw), run_id=run, check=guard.check)
+    key = STRATEGY_EXPERT.get(doc["candidate"]["family"]["robot"].removeprefix("python:"))
+    found = [r for r in robots if r.key == key]
+    if len(found) != 1:
+        raise ValueError("Confira o Expert de origem na biblioteca.")
+    package = candidates.native(doc, found[0])
+    for action in ("parity", "save_qualified"):
+        body = dict(action=action, run_id=run, robot=key, package=package.package_hash,
+                    fingerprint=doc["fingerprint"])
+        candidate_view.execute(ctx, candidate_view.parse(body), guard=guard, progress=progress, check=guard.check)
+
+
+def _automatic(ctx, robots, request, guard, progress):
+    """Retomável por revisão. Nenhuma chamada inicia terminal ou aprova nova janela."""
+    from ..composition import ultra_groups
+    from ..robots.operational import MAX_VARIANTS
+
+    db, key = ctx.db, request["run_id"]
+    state, members = portfolio._cohort(db, key)
+    if state["group"]["signature"] != request["signature"] or not 2 <= len(members) <= MAX_VARIANTS:
+        raise ValueError("Confira a seleção e as três etapas da grade.")
+    before = portfolio.options(db, key)
+    if request["roster"] != before["roster"]:
+        raise ValueError("As revisões mudaram. Atualize a seleção.")
+    missing = [r["run"] for r in before["items"] if not r["ready"]]
+    required = 4*len(missing) + 2*len(members) + min(ultra.MAX_OWNERS, len(members)) + 1
+    if guard.limits.max_jobs and required > guard.limits.max_jobs:
+        raise ValueError(f"Reserve orçamento para até {required} verificações.")
+    pending = []
+    for index, run in enumerate(missing):
+        guard.check()
+        progress(f"Conferindo preset {index+1} de {len(missing)}…")
+        try:
+            _prepare_member(ctx, robots, run, guard, progress)
+        except ValueError as exc:
+            pending.append(dict(run=run, reason=str(exc)))
+    guard.check()
+    after = portfolio.options(db, key)
+    if pending or len(portfolio._roster(after["items"])) != len(members):
+        return dict(pending=pending, incomplete=True, activation_authorized=False, economic_approval=False)
+    source = dict(action="ultra_catalogue", run_id=key, signature=request["signature"], roster=after["roster"])
+    archive = portfolio.compose(db, robots, source, guard=guard, progress=progress)
+    guard.check()
+    ident = portfolio.save(db, archive)
+    cap = request["cap_pct"]
+    if ultra_groups.shared(archive["routes"]):
+        body = dict(action="ultra_grouped", catalogue=ident, cap_pct=cap)
+    else:
+        body = dict(action="ultra_compose", run_id=key, signature=request["signature"],
+                    participants=portfolio._roster(after["items"]), cap_pct=cap)
+    plan = portfolio.compose(db, robots, parse(body), guard=guard, progress=progress)
+    guard.check()
+    portfolio.save(db, plan)
+    return dict(portfolio.summary(plan), catalogue=ident)

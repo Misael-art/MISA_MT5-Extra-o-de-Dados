@@ -15,6 +15,7 @@ def _study(chrome_plus, monkeypatch):
     page.click("Ver livro")
     page.click("Compor Ultra")
     page.text("Selecione a grade em conjunto")
+    page.text("Origem do livro")
     assert not page.js("document.querySelector('.run-book').innerText.includes('Congelar e medir')")
     records = store.load_run_summaries(ctx.db)
     keys = sorted(r["run_id"] for r in records)

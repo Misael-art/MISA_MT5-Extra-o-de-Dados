@@ -693,3 +693,353 @@ Para evitar a decodificação repetida, cada instância da API possui um leitor 
 Ao trocar de página, a tela compara a identificação da leitura, que inclui o ensaio, os parâmetros, as métricas, as operações e a trajetória. Se algum deles mudar, oculta o resumo e as ações anteriores. Use **Conferir livro novamente** para iniciar do começo e examinar os avisos. O identificador é um controle de consistência para a navegação. Não serve para aprovar um preset.
 
 Reproduza com `tests/test_plus_book_reader.py` e as versões de navegador e PostgreSQL. Os casos conferem as colunas consultadas, a mudança de banco, a concorrência, a paginação e a detecção de alteração em bloco, referência, manifesto, trajetória e operação.
+
+<a id="ciclo-ultra"></a>
+## Ciclo de pesquisa do UltraPreset de 28/12/2026
+
+### P0 · Conciliação por posição
+
+O Tester da carteira registra divergência se faltarem operações ou se mudarem horário em milissegundos, volume, custos, líquido individual, pico ou sobreposição. A tela detalha as contagens. No teste de recuperação, um centavo a mais seguido de um a menos obtinha aceite indevido. Os seis casos de leitura passaram após a correção, inclusive troca de componentes do custo. Projeções continuam usando volumes individuais. Divergências de trajetória exigem novo passe controlado. Recibos históricos permanecem inalterados.
+
+### P1 · Métodos do pacote
+
+Em Compor Ultra, abra a ficha de cada rota. Nos grupos, a ficha descreve o primeiro gatilho. A composição confere estratégia, direção e parâmetros contra o pacote. O diário precisa trazer os sete campos de gestão finitos. Passaram 15 testes locais cobrindo os nove perfis, a composição e as falhas de leitura de regras. A qualificação nativa permanece por revisão e por método. As variantes exclusivas do Python, inclusive entradas sem adaptador, não são promovidas.
+
+### P2 · Preparação automática
+
+No livro, após a reserva, escolha **Preparar presets e compor toda a grade aprovada**. O serviço gera e reimporta cada revisão pendente, verifica os passes existentes, salva o Manual qualificado e monta catálogo e carteira com o teto indicado. A operação preserva revisões concluídas se houver interrupção. Participante sem prova deixa a carteira pendente. Confira a mensagem por execução e repita após o teste e replay autorizados em DEMO. A seleção manual continua separada. Dois testes com dados de ensaio cobrem retomada, escopo e repetição.
+
+### P3 · Contribuição de cada condição
+
+Use **Medir cada condição** na carteira. A cada retirada o estudo promove a próxima proposta observada do grupo na barra e recalcula admissões, margem e perdas. Guarda no máximo uma alternativa por barra e responsável. Uma condição sem precedência pode ter efeito zero por sobreposição. Em ensaio controlado, retirar a primeira proposta de −11 centavos liberou outra de 200. A contribuição individual foi −211 e a do grupo −11. Dois testes de reprodução e substituição passaram. Os livros individuais não contêm sinais suprimidos antes de um negócio.
+
+### P4 · Redução supervisionada
+
+**Gerar carteiras reduzidas** faz busca local por retirada. O serviço escolhe a condição com maior prejuízo marginal se a retirada não elevar queda realizada, margem ou risco máximo simultâneo. Empates consideram exposição, coincidência de entradas e correlação positiva entre líquidos diários. Dias sem saída em nenhuma rota ficam fora da correlação. Após cada retirada, o serviço reconstrói grupos e prioridades e reconfere os limites antes de salvar uma nova versão. Conserva ao menos dois responsáveis. Ao consumir o orçamento, retome pelo último plano. Os pesos de risco originais continuam vinculados aos passes individuais. O resultado é exploratório e pode não ser o ótimo global. Testes locais cobrem agrupamento após retirada do líder, preservação do original e correlações indefinidas.
+
+### P5 · Janela prospectiva
+
+Em **Teste conjunto do Ultra em DEMO**, registre antes da coleta uma janela de 30 a 730 dias no relógio da série, com fim exclusivo. Há dois dias civis de antecedência em UTC e um dia de espera depois do fim para acomodar o relógio do servidor. A reserva impede sobreposição no mesmo ativo e tempo desta base. Produza uma nova carteira com as mesmas regras, ordem, risco, custos e contrato no período registrado. No passe conferido, use **Avaliar reserva futura**. O primeiro resultado registrado consome a reserva, mesmo insuficiente. A avaliação de saldo usa dias observados, blocos móveis de cinco sessões, correção por número de reservas, atividade, direções, fator de lucro e queda realizada. Três testes sintéticos cobrem janela, insuficiência, reuso e recibo. O registro local não prova ineditismo externo nem concede aceite econômico. A avaliação também exige patrimônio medido pelo Expert e o cenário adverso descrito abaixo.
+
+### P6 · Latência no Expert
+
+O Expert acumula dois histogramas fixos, com classes de 10 µs por tick e 100 µs por virada de barra. O diário registra classes ocupadas ao final. A tela apresenta limites superiores de p50, p95 e p99 ao lado dos máximos e atrasos. A conferência exige contagens, extremos e duração acumulada compatíveis. Passaram três testes de leitura sintética, incluindo estouro, classes inválidas e ausência de ticks comuns. A nova instrumentação exige preparar outro pacote. Latências físicas só serão conhecidas após passe no Tester DEMO da composição qualificada.
+
+### P7 · Monitoramento por condição
+
+A seção **Monitoramento de pesquisa** recalcula o estado ao consultar as tentativas. Usa as janelas prospectivas encerradas em ordem cronológica. Uma janela sem avaliação, falha estatística ou líquido negativo suspende a classificação. A recuperação exige duas janelas seguidas com critérios satisfeitos e contribuição realizada positiva. Uma janela sem operação interrompe a sequência. Uma falha técnica na última tentativa também suspende a carteira. Esses critérios conservadores são de pesquisa e não enviam ordens nem mudam o Manual. Três testes verificam perda, ausência de avaliação, requalificação e identificação da condição no grupo.
+
+### P8 · Repetição no Tester DEMO
+
+Use **Comparar os dois últimos passes DEMO** depois de preparar e confirmar duas tentativas em sessões privadas distintas. As duas precisam de encerramento íntegro, posições simultâneas, medição de latência, mesma versão do terminal, fonte, pacote, fita, decisões, posições, negócios, medição do patrimônio e totais. A assinatura específica da tentativa muda o binário. Cada recibo mantém esse vínculo. A análise prospectiva exige o par e usa o mais recente. Uma tentativa interrompida só pode ser relida. Testes sintéticos verificam passe isolado, divergência dos negócios, tentativa mais recente pendente e consumo da reserva. Não houve teste em conta. A aceitação física ainda exige duas sessões autorizadas com os insumos qualificados.
+
+### Conferência de gatilhos, custos e preenchimentos
+
+O contrato `fill_reserves_v2` aplica comissão, taxas, swap e resultado na hora de cada negócio, incluindo saídas parciais. A admissão usa o risco do lote observado sob os tetos do participante e da carteira. Margem e risco originais ficam reservados até o fechamento. A validação confere cada preço em ticks, volume em passos, instante e valores em centavos. No grupo, a entrada deve estar ligada ao mesmo gatilho identificado no diário. Estudos antigos ficam preservados para consulta e exigem nova composição para usar este critério. A reserva recusa exposições já conhecidas no histórico local. As reduções registram origem e destino no histórico do protocolo.
+
+A montagem artificial com 4.096 condições e nove responsáveis compilou com a instrumentação de latência no MetaEditor isolado via Wine em 42,92 s, com zero erros e avisos. O ensaio de compilação não executou o terminal. Os testes dirigidos reproduziram custos antecipados, retirada de condição, mudança de preço de um tick e troca indevida de gatilho.
+
+### Patrimônio por tick e custos adversos
+
+O Expert lê o patrimônio antes e depois das decisões por tick, inclusive após a liquidação final. Os dois passes devem concordar sobre a quantidade de amostras, o pico e a maior queda relativa registrada. Isso não mede cada oscilação entre as leituras. É necessário recompilar o pacote.
+
+Para atender aos critérios prospectivos, a queda medida deve respeitar o limite do protocolo (20% por padrão). Tanto o saldo observado como o cenário adverso precisam passar. O cenário mantém as ordens e os volumes, adiciona um tick por preenchimento e agrava em 50% as comissões, taxas e swaps negativos. Cada acréscimo é arredondado para cima em centavos. Não se estima aqui o redimensionamento das ordens sob estresse.
+
+Passaram 65 testes de catálogo, ciclo, auditoria e repetição, incluindo reprovação de saldos positivos e medições incompletas. A segunda compilação da montagem com 4.096 condições e nove responsáveis levou 45,73 s, sem erros nem avisos. O valor mede compilação, sem informação sobre a duração por tick no Tester.
+
+<a id="homologacao-ultra"></a>
+## Homologação do UltraPreset no Tester DEMO
+
+### Homologação 1 · Elegibilidade, origem da fita e custos DEMO
+
+Em 28/12/2026 a base local tinha sete validações EURUSD M1 recusadas, sem revisão de candidato apta a alimentar o Ultra. A tela do livro passa a informar a origem financeira e quantas revisões estão disponíveis. Uma cópia de ticks só entra no diagnóstico por `ultra_history.import_diagnostic`, em base isolada, com conferência de manifesto, blocos, sequência e preços. O importador não cria aprovações nem preenche a vigência passada do contrato.
+
+Para EURUSD intradiário em USD no diagnóstico DEMO, a amostra de comissões por lote padrão (100 mil unidades) e por lado usa [Pepperstone Razor](https://pepperstone.com/en/trading/costs-and-fees) (a partir de US$ 3,50), [IC Raw Spread](https://www.icmarkets.com/global/en/trading-accounts/raw-spread-account) (US$ 3,50), [FP Markets Raw](https://www.fpmarkets.com/forex-spreads/) e [Tickmill Raw](https://www.tickmill.com/eu/trading/raw-account/) (US$ 3,00 cada), consultadas em 28/12/2026. A média simples é US$ 3,25 por lado e US$ 6,50 por lote completo. É uma hipótese restrita a esta amostra e a esse contrato. O spread vem do bid e ask. O cenário conserva o resultado nativo e só acrescenta comissão quando nenhum negócio da posição traz comissão ou taxa, com arredondamento em centavos por execução. Um segundo cenário desconta mais um tick adverso por execução, premissa de estresse escolhida à parte. Ambos mantêm o financiamento do Tester e os volumes executados. O saldo tem de fechar com o diário. Outros símbolos, contas ou janelas requerem outra calibração.
+
+A conferência econômica segue exigindo contrato com vigência comprovada, custos e lançamentos conciliados, revisões qualificadas e avaliação fora da amostra. Uma cotação pública não substitui um extrato da corretora.
+
+### Homologação 1 · Reserva em disco antes de criar o perfil privado
+
+O ensaio no host Linux reproduziu uma interrupção anterior ao lançamento. O orçamento consultava o espaço livre de uma pasta ainda inexistente. A medição agora sobe ao primeiro ancestral existente apenas em caso de caminho ausente, repete a medição no destino nas gravações e preserva a recusa por erro de acesso. O conjunto de testes de orçamento, lançamento, diagnóstico e leitura nativa passou em 60 casos. Na base isolada, 24 blocos do dia 24/11/2026 renderam 207.540 ticks de EURUSD. A abertura do perfil de leitura confirmou MT5 build 6410 DEMO, hedging em USD e alavancagem 1 para 100. O campo de gráfico Bid é observação atual, ausente na captura antiga.
+
+### Homologação 2 · Passe técnico isolado no Strategy Tester DEMO
+
+A entrada Python `ultra_market_runner.diagnostic` exige consentimento, terminal DEMO hedging e uma fita de um único dia em base de QA. Ela passa por `prepare`, pela mesma sessão privada do Tester e pela verificação de fontes, configuração, binário, manifesto, recibo, HTML e diário. Não habilita ativação. O pacote traz `diagnostic_only`, não tem estudo econômico, não pode ser salvo como carteira de candidatos e termina em `insufficient` mesmo se o desempenho técnico for bom. Para repetir, importe a janela com `ultra_history.import_diagnostic`, confira as duas referências de lucro e margem no MT5, use o catálogo dos nove Experts de `ultra_catalog` e confirme cada passe separadamente, com a mesma janela e contagem. Preserve a base, os perfis privados e os diretórios de tentativas. Não publique dados de conta, binários, fita ou diário.
+
+Primeiro passe real do software MT5 em Linux/Wine, EURUSD M5, 24/11/2026 no relógio bruto da série, modelo 4. Depósito de teste de US$ 100 mil, limite agregado de risco planejado de 1%, teto por estratégia de 0,5%. Nove perfis de referência mais 4.087 variações artificiais de BB RSI e Squeeze, pré-fixadas para medir carga. As 4.096 condições se agrupam em nove participantes, com uma intenção por participante e barra. Não representam 4.096 posições ou padrões vencedores.
+
+Foram 288 barras, 207.540 ticks, 46 ordens e 46 negócios conciliados entre diário e HTML. Máximo de duas posições simultâneas. Líquido nativo de US$ 1.459,58, comissão estimada adicional de US$ 1.207,74, líquido ajustado de US$ 251,84 e perda de US$ 119,76 após o estresse. Maior queda intradiária do patrimônio de 2,43%. A prova estrita foi recusada por prazos excedidos e diferenças nos indicadores de alteração de 207.536 ticks. Os preços, horários e volumes coincidiram. A fita original não comprova vigência contratual, conversão de margem, financiamento ou horário histórico. Não atribuir expectativa futura ao resultado de um dia.
+
+### Homologação 3 · Repetição e prazos por ciclo para 4.096 condições
+
+Em duas sessões distintas com novas compilações, o mesmo plano, manifesto, pacote e código produziram 2.592 decisões por passe. `ultra_repeat.compare` confere os recibos, rejeita reutilização da mesma sessão e separa a igualdade da trajetória do atendimento aos limites. Coincidiram os sinais, a prioridade das condições, ordens, negócios, proteções, custos, margem e patrimônio. A margem livre mínima foi US$ 54.736,56. O HTML reportou 100% de ticks reais nos dois passes. A comparação binária identificou a diferença de bit `0x400` em 207.536 registros de ambos frente à captura. Todos os 207.540 registros foram comparados, incluindo empates de milissegundo. Não foi presumido que o bit seja irrelevante.
+
+| Medida no Expert, por passe | Primeiro | Segundo |
+|---|---:|---:|
+| Aberturas de barra acima de 100 ms | 136 de 288 | 134 de 288 |
+| Limite superior da mediana nas aberturas | 3,1 ms | 2,3 ms |
+| Pior abertura | 13,499105 s | 12,988244 s |
+| Demais ticks acima de 10 ms | 2 de 207.252 | 3 de 207.252 |
+| Limites superiores p95 e p99 dos demais ticks | 230 e 450 µs | 240 e 400 µs |
+| Pior ciclo dos demais ticks | 6,051676 s | 5,923152 s |
+
+Os histogramas de abertura agrupam os tempos acima de 100 ms na última classe. Para p95 e p99 só permitem limitar pelo máximo. São tempos medidos no Expert em Linux/Wine no Tester, sem transporte até a corretora. A repetição no mesmo dia serve à conferência técnica. O desempenho não atende ao limite. Antes de ampliar a escala, medir separadamente custo de sinal, controle de risco, persistência das reservas e execução. Uma análise de CPU por trecho ainda é necessária para atribuir a causa.
+
+### Homologação 4 · Reconexão, recusas e retomada sem relançar o Tester
+
+A consulta de contratos passa a reconhecer séries de ticks com esquema compatível e sem tabela de barras. Após uma reconexão DEMO, a conta respondeu antes do primeiro bid e ask. A atualização aguarda até três segundos adicionais por lote por essas referências e preserva a observação anterior se uma referência antes disponível continuar ausente. O segundo perfil confirmou cotações e cálculos nativos de lucro e margem nos dois sentidos.
+
+No primeiro passe a coleta foi interrompida de propósito depois do fechamento do terminal e antes da leitura. O estado seguiu de coleta a interrompido, voltou à coleta e encerrou sem qualificação. `recover_diagnostic` confere a assinatura e o perfil, exige ausência de operação ativa e relê os artefatos originais, sem compilar nem iniciar o Tester. O segundo passe usou outro identificador e outra sessão. Por passe, 156 intenções foram barradas por limite, quatro por margem, três pela abertura além do stop e uma por stop inválido na checagem. A causa desse stop requer análise. Os testes cobrem novo erro de leitura, estado desatualizado e adulteração de pacote.
+
+Foram testados o MT5 no Wine, a reconexão entre perfis e a interrupção controlada de leitura. Faltam desligamento abrupto durante o processamento, queda de rede durante uma ordem no terminal e Windows físico. Nenhuma ordem foi enviada à conta.
+
+### Homologação 5 · Níveis operacionais e atribuição nos nove perfis M5
+
+A leitura independente de M5 pelo terminal forneceu 2.592 barras por perfil, incluindo aquecimento. Para cada abertura, `ultra_rolling.evaluate` confronta o diário com as 1.500 barras fechadas anteriores, sem incluir a barra aberta. Usa os nove adaptadores de referência, confere sinais direcionais e de saída, níveis nas entradas, regras, prioridades e escolhas de BB RSI e Squeeze. A primeira comparação identificou 19 diferenças de stop por passe no Stoch EMA9. O comparador lia a EMA bruta e o Expert já aplicava 50 pontos. A correção converte o deslocamento e o alvo parametrizado com o point do contrato, usando a regra do backtest. Preservamos as execuções originais. A releitura das duas sessões conciliou as 5.184 decisões sem tolerância adicional.
+
+| Estratégia | Barras com sinal | Negócios | Com comissão em USD | Com estresse em USD |
+|---|---:|---:|---:|---:|
+| Donchian | 27 | 4 | 972,37 | 951,83 |
+| EMA ATR | 5 | 0 | 0,00 | 0,00 |
+| BB RSI | 23 | 10 | −36,58 | −131,76 |
+| ORB | 1 | 2 | 609,12 | 603,62 |
+| Squeeze | 8 | 0 | 0,00 | 0,00 |
+| Stoch EMA9 | 19 | 2 | −3,88 | −19,38 |
+| VWAP Bands | 0 | 0 | 0,00 | 0,00 |
+| Madrid | 17 | 4 | 20,09 | −2,65 |
+| HA HiLo | 204 | 24 | −1.309,28 | −1.521,42 |
+| Carteira por passe | | 46 | **251,84** | **−119,76** |
+
+O quadro atribui o resultado dos volumes efetivos a cada responsável, inclusive em saídas parciais. Os totais conferem com o livro. A contribuição negativa de HA HiLo merece investigação. Retirá-la mudaria as liberações de margem e as oportunidades das outras estratégias. Qualquer alteração exige novo passe conjunto e uma janela de validação intocada. As três estratégias sem negócios continuam sem amostra de preenchimento. O ensaio não cobre todas as variantes de ordens pendentes, liquidez e gestão de saídas.
+
+O diário confirmou configurações diferentes na mesma carteira. BB RSI tinha limite de 10 barras e ORB previa saída no fim do dia. EMA ATR e Squeeze configuravam trailing de 3 e 2,5 ATR respectivamente, mas ficaram sem negócio nesse dia. A leitura da regra não prova a execução de uma saída quando nenhuma posição foi aberta.
+
+### Homologação 6 · Reserva conjunta de duas janelas inéditas e estado da carteira
+
+Na prévia, abra o livro de uma carteira qualificada, escolha **Teste conjunto do Ultra** e **Registrar validação futura**. O sistema sugere períodos editáveis de 90 dias, com início após o estudo e as reservas anteriores, respeitando a antecedência mínima de dois dias. É possível registrar uma única janela ou confirmar duas consecutivas na mesma transação. A sobreposição ou exposição prévia da segunda impede que a primeira seja gravada isoladamente. O monitor informa a fase e a data mínima para avaliação, um dia após o fim exclusivo. A requalificação ainda requer dois resultados consecutivos favoráveis com as mesmas regras e custos.
+
+**Estado em 28/12/2026** · Nenhuma janela econômica registrada para a grade de carga. A reserva rejeita diagnóstico técnico. Faltam revisões elegíveis, qualificação econômica dos dados e observação futura. Não se pode reutilizar 24/11 como período inédito. O teste automatizado usa datas futuras sintéticas para conferir atomicidade, exposição, contagem e idempotência sem registrar nada na carteira do usuário.
+
+**Verificações** · Em Linux com Python 3.12, uma execução por vez sob Fôlego, até 2.450 MiB adicionais estimados de RAM e 3.400 MiB de disco, com reservas de 4 GiB e 10 GiB. Os seis lotes finais tiveram 29 testes de homologação e contratos, 66 de ciclo e reprodução, 5 de navegador, 32 operacionais, 61 de recibos, agrupamento e carteira e 5 de PostgreSQL isolado. Total de 198 aprovações. O lote intermediário de orçamento e lançamento tem sobreposição e ficou fora da soma. O diagnóstico de desenvolvimento offline registrou 16 itens OK, dois avisos e zero falhas. O módulo opcional pandas-ta está ausente e o diagnóstico offline não sonda o terminal. As provas do MT5 foram executadas à parte. Os testes têm avisos de dependências. Windows físico, falhas em trânsito e latência com carteira economicamente qualificada seguem pendentes.
+
+<a id="desempenho-ultra"></a>
+## UltraPreset · revisão de desempenho, dados e recuperação
+
+As seis etapas de homologação acima registram o ponto de partida. Os resultados atuais estão na comparação de dois novos passes da etapa 4 e na verificação de interrupção da etapa 5.
+
+### Desempenho 1 · Compactação por barra com conferência de reservas
+
+Em 28/12/2026, no Strategy Tester DEMO 6410 sob Wine, repetimos o mesmo dia de EURUSD M5 com a grade de 4.096 condições, nove participantes e 207.540 ticks. Uma leitura independente pelo terminal em 24 blocos de uma hora reproduziu integralmente o SHA-256 original. O primeiro passe otimizado repetiu os 46 negócios, os 2.592 sinais e todas as trilhas de decisão e execução anteriores. A coleta interrompida após o encerramento foi recuperada sem reenvio. Os 58 testes específicos passaram.
+
+Só a cópia privada do guarda no Tester arquiva grupos inteiros já liquidados ou recusados antes da barra corrente. A intenção tem de pertencer à barra em processamento. O arquivo continua sendo lido sob trava. Reutilizar a projeção exige identidade, conteúdo integral, número de chaves e cada valor conferidos. O fechamento exige todos os IDs, sem duplicar ou perder uma reserva. Foram 39 arquivados e nove retidos, num total de 48. O recibo informa chamadas e tempos de leitura e escrita. Os arquivos de origem do HADOUKEN permanecem intactos.
+
+O tempo acumulado dentro de OnTick caiu de 176,65 s para 17,78 s em relação ao primeiro passe anterior. As barras acima de 100 ms caíram de 136 para 30, com máximo de 1.751.606 µs. Um tick excedeu 10 ms, com 362.366 µs. A persistência consumiu 8,88 s em 487 chamadas. Esta medição intermediária ainda reprova latência e igualdade bruta da fita. Não equivale ao tempo de compilação nem ao tempo total da sessão.
+
+### Fita 2 · Reconciliação das leituras da base, histórico e eventos
+
+O ensaio de carga grava os eventos OnTick e, somente após a última decisão, relê [CopyTicksRange](https://www.mql5.com/en/docs/series/copyticksrange) em blocos horários, com limites inclusivos sem duplicar o próximo bloco. Reserva espaço para a terceira fita. A comparação exige o total da origem, o total declarado e o tamanho observado. As duas leituras têm identificadores e hashes próprios e entram no recibo. O tempo da releitura fica fora das decisões. Há também uma amostra do tempo em cada fase das gravações demoradas.
+
+**Resultado de EURUSD M5, 24/11/2026, DEMO 6410** · A base e a nova consulta ao terminal coincidiram. No Tester, os 207.540 horários, preços e volumes coincidiram nas duas leituras. O bit `0x400` desapareceu em 207.536 eventos OnTick e nos 131.072 registros finais de CopyTicksRange, a partir do índice 76.468. A [descrição de MqlTick](https://www.mql5.com/en/docs/constants/structures/mqltick) não documenta esse bit. O corte observado é uma hipótese específica deste diagnóstico. Não há inferência sobre sua função nem regra geral para outros ativos ou builds.
+
+A conferência `eurusd_demo_6410_flag400_v1` reproduz cada SHA do Tester partindo da base e reconstrói o SHA original em sentido inverso com o bit preservado na origem. Requer a direção exata, a região predeterminada e a igualdade de todos os outros bits. Qualquer diferença adicional invalida a conferência. A versão bruta permanece divergente e bloqueia promoção. Não se altera a fita, nem o aceite de replay. O campo `tick_audit.quotes_and_other_flags_exact` separa essa evidência do estado bruto. O passe manteve os 46 negócios. A releitura independente dos arquivos confirmou os dois caminhos. A suíte específica passou em 60 casos, incluindo corte errado, arquivos parciais, troca de flags, preços e volumes.
+
+### Operação 3 · Stop conferido no lado de fechamento antes da reserva
+
+Na abertura do dia a compra a 1,09055 propôs stop em 1,09013, acima do bid de 1,08995. A checagem da plataforma recusava a solicitação com 10016. O Expert de carteira passa a comparar o preço de proteção arredondado ao tick com o bid para compra e com o ask para venda, em pontos inteiros, respeitando o mínimo do ativo. Não afasta o stop. Confere a cotação antes de calcular o lote e mantém OrderCheck e o guardião no caminho das ordens admissíveis. Cada veto por spread requer uma evidência STOPCHECK compatível com a direção, a distância e zero tentativas, ordem e negócio.
+
+No novo passe DEMO, houve uma recusa pelo bid e uma pelo ask. A primeira substituiu o erro 10016 e a outra passou a preceder um bloqueio por limite. Foram ainda 155 recusas por limite, quatro por margem e três por abertura além do stop. As 2.592 decisões, os 46 negócios, o caixa e a curva permaneceram iguais. A conferência reversível das leituras passou. A igualdade bruta e os prazos permaneceram reprovados. A suíte específica aprovou 70 casos.
+
+### Desempenho 4 · Reutilização de gravações idênticas e dupla conferência DEMO
+
+A cópia do guarda evita remontar o arquivo quando o conteúdo sob trava, a identidade e todos os valores continuam iguais após a compactação. A montagem usa memória pré-reservada e mantém a ordem, as conversões numéricas e os hashes. Uma falha invalida a projeção. Não se removeu a confirmação em disco, o arquivo pendente, a trava ou a reconciliação. A suíte específica aprovou 71 casos.
+
+| Medição do Expert | Original 1 | Original 2 | Otimizado 1 | Otimizado 2 |
+|---|---:|---:|---:|---:|
+| Soma dos ciclos em segundos | 176,65 | 170,54 | 12,51 | 15,69 |
+| Barras acima de 100 ms, de 288 | 136 | 134 | 24 | 25 |
+| Máximo por barra em ms | 13.499,11 | 12.988,24 | 353,79 | 424,63 |
+| Demais ticks acima de 10 ms, de 207.252 | 2 | 3 | 1 | 3 |
+| Máximo nos demais ticks em ms | 6.051,68 | 5.923,15 | 186,60 | 1.620,93 |
+| Limite superior do p99 dos demais ticks em µs | 450 | 400 | 350 | 420 |
+
+A soma do tempo dentro dos ciclos caiu 91,9% na dupla. A comparação inclui a liquidação e exclui compilação, preparação e coleta. Os limites seguem reprovados. No último tick os dois perfis gastaram cerca de 165 ms gravando o diário. O pico de 1.620,93 ms ocorreu sem leitura nem escrita do diário naquele ciclo. A causa precisa de medição adicional. A confirmação síncrona não deve ser retirada para melhorar o número.
+
+A dupla final usou dois perfis independentes do Strategy Tester DEMO, modelo 4, EURUSD M5 de 24/11/2026. Cada um produziu 207.540 ticks, 46 negócios, no máximo duas posições, 415.080 amostras de patrimônio e queda máxima de 2,43%. A leitura independente de M5 confirmou as 5.184 decisões dos dois passes. A carteira e as ordens repetiram a trajetória sem diferenças. Ambas as leituras internas confirmaram a projeção de flags em ambos os perfis. A aprovação estrita continua bloqueada por `deadline`, `tick_stream` e `history_stream`.
+
+O resultado antes do ajuste foi de US$ 1.459,58. Com comissão adicional estimada de US$ 1.207,74 restaram US$ 251,84. O cenário com um tick adverso por preenchimento perdeu US$ 119,76. As 4.096 condições são uma carga artificial distribuída entre nove participantes. EMA ATR, Squeeze e VWAP não tiveram preenchimentos. Repetir o mesmo dia não gera validação econômica nem fundamenta descartar permanentemente uma estratégia.
+
+### Recuperação 5 · Recusa de relatório incompleto durante o passe
+
+O leitor recusa relatório ausente, vazio, substituído por link ou alterado após a execução. Ao recuperar uma tentativa que perdeu o processo enquanto testava, registra a interrupção antes de voltar à coleta. Os cinco testes de lançamento e recuperação passaram. A validação não chama o lançador outra vez.
+
+Em um sexto passe privado da revisão, o cancelamento foi solicitado pelo mecanismo da sessão durante a execução do Strategy Tester DEMO, com 1.064.960 dos 10.792.080 bytes gravados (20.480 de 207.540 ticks). O processo do perfil foi encerrado, sem relatório. A releitura emitiu a mensagem de relatório incompleto, retornou ao estado interrompido e preservou o identificador da sessão e o SHA da fita parcial. Não gravou resultado nem recibo. Na dupla completa, o teste complementar de interromper a coleta depois do encerramento recuperou a prova original.
+
+O ensaio cobre o cancelamento do perfil e a interrupção da coleta. Não houve desligamento físico, interrupção da rede do host nem envio de ordens a uma conta. Falha de rede com ordem em trânsito e Windows físico continuam sem homologação.
+
+### Verificação 6 · Estado da prévia e limites da qualificação
+
+**Verificações** · Em Linux, Python 3.12, com execução serial pelo Fôlego e medição de pressão, paginação, temperatura e capacidade, os seis lotes finais aprovaram 234 testes. Foram 53 de homologação, desempenho, recuperação e contratos, 66 de ciclo e reprodução, cinco no Brave, 32 operacionais, 73 de recibos, lançamento, grupos e carteira e cinco em PostgreSQL isolado. Os testes intermediários se sobrepõem e não entram na soma. Há avisos de dependências. O doctor de desenvolvimento offline registrou 16 itens OK, dois avisos e zero falhas. O módulo opcional pandas-ta está ausente e o diagnóstico offline não sonda o terminal. As execuções nativas foram feitas separadamente no MT5 build 6410 sob Wine. Os lotes reservaram até 2.450 MiB adicionais de RAM e 3.400 MiB de disco estimados, preservando 4 GiB de RAM e 10 GiB de disco.
+
+Para reproduzir, use o roteiro de homologação acima, uma base de diagnóstico separada e a mesma data no relógio do servidor. Compare `performance.journal`, `native_ticks.history`, `tick_audit` e os registros `STOPCHECK` com os recibos dos dois perfis. Numa tentativa adicional, cancele somente a própria sessão enquanto a fita estiver incompleta. A coleta posterior deve recusar a ausência do relatório sem relançar o terminal. A retomada de uma coleta com todos os arquivos íntegros continua disponível.
+
+**Aceite em aberto** · A carteira econômica depende de evidência histórica suficiente, revisões admissíveis e validação fora da amostra em períodos inéditos. A aprovação técnica requer eliminar os atrasos sem perder a persistência, comprovar equivalência bruta das fitas e validar os métodos ainda sem preenchimentos. Testes de falha em trânsito e Windows físico seguem separados. Nenhuma destas medições habilita uma conta.
+
+<a id="gradientes-ultra"></a>
+## Gradientes do UltraPreset no Strategy Tester DEMO
+
+O controle de duas posições corresponde à versão de posição única por responsável. Os resultados seguintes medem outro plano, com seis métodos e limites por ciclo. A contagem de condições do catálogo não equivale à quantidade de estratégias, ordens ou operações simultâneas.
+
+### Gradientes P0 · Ciclo por responsável e identidade operacional
+
+O índice distingue regras de execução sobre o mesmo sinal. Uma condição simples conserva a regra de uma posição. Uma condição com Gradiente admite uma raiz e de uma a quatro adições. A reposição reserva ainda um retorno por adição, condicionado ao preenchimento correspondente. O máximo é nove tickets por ciclo. O agrupamento de sinais mantém separados contratos operacionais diferentes. Valores fracionários na contagem, pesos nulos, campos desconhecidos e dependências adulteradas são recusados.
+
+O objetivo é medir vários tickets sob o mesmo identificador no Tester DEMO. O controle anterior é o passe de EURUSD M5 de 24/11 com 4.096 condições e pico de duas posições. A hipótese técnica exige entradas de níveis confirmadas por negócios distintos, saídas conciliadas e risco dentro do teto. O dia já visto não serve para selecionar vencedores.
+
+Verificação local de contrato e agrupamento com 22 testes aprovados.
+
+### Gradientes P1 · Seis regras de adição em MQL5
+
+A biblioteca do Expert privado modela os seis Gradientes do simulador de mercado. Fixo e dinâmico acumulam contra o movimento. O direcional entra a favor e protege pela entrada anterior. O vetor utiliza pesos por nível e calcula o alvo coletivo pelo custo executado. O reancorado avança por passos inteiros do ATR congelado antes da primeira adição. A reposição exige o preenchimento a favor antes do retorno. Os gatilhos são virtuais por toque, seguidos de execução a mercado. O Gradiente harmônico à vista do calendário de aportes é outro produto, sem alavancagem, e não participa das seis grades de EURUSD.
+
+Configuração e geometria só admitem Tester, DEMO e conta hedging. O componente não envia ordens. A ligação ao executor com os controles de risco depende das etapas seguintes.
+
+Os 13 testes de contrato e geração passaram. A compilação conjunta depende da integração do P5.
+
+### Gradientes P2 · Método vinculado à revisão do preset
+
+A seleção por estratégia pode receber uma lista de métodos ou extensões já congeladas. Cada extensão vincula os parâmetros nativos, o pacote, a orientação, a fonte, o responsável técnico, a revisão, as regras e o risco em pontos-base. A soma de verificação identifica alterações e não certifica procedência ou retorno. O pacote de diagnóstico passa a guardar essa associação com uma identidade por método. Não há conversão automática de vencedor econômico, migração de .set antigos nem autorização de operação.
+
+Passaram 23 casos de geração, reconstrução, adulteração e compatibilidade do diagnóstico. O gerador recusa exportar ciclos até receber a gestão integrada.
+
+### Gradientes P3 · Dimensionamento do ciclo antes da raiz
+
+O dimensionamento considera a perda ao stop com custos, o passo de lote e os pesos inteiros de todas as entradas possíveis, inclusive retornos. O cálculo em MQL5 consulta lucro e margem por nível antes de enviar a raiz. O orçamento vigente limita a quantidade e um nível além do stop ou do alvo impede a abertura. Saltos de preço ainda podem exceder a perda estimada.
+
+Foram aprovados 22 testes. A reposição mostrou por que arredondar apenas o total é incorreto. No exemplo com cinco pernas, o próximo vetor custa 498,40 centavos antes de arredondar e 502 centavos com arredondamento conservador por perna, acima do limite de 500.
+
+### Gradientes P4 · Posse de tickets e saída do conjunto
+
+Cada nível registra o identificador permanente, ticket, direção, volume, preço e stop. A gestão verifica a posse antes de proteger ou fechar. O vetor acompanha um alvo coletivo virtual baseado na média ponderada executada, com stop físico em cada ticket. Quando uma perna sai, o ciclo cancela adições e encerra o restante por ticket. Não há repetição de entrada na mesma barra depois do encerramento. Uma posição desaparecida ou um retorno ambíguo impede prosseguir sem conciliação.
+
+Os 23 testes do contrato e dos componentes passaram. A gestão não autoriza misturar redução parcial com grade. O catálogo de mercado deste diagnóstico não oferece essa combinação. Uma execução com volume parcial inesperado é falha, nunca confirmação integral.
+
+### Gradientes P5 · Carteira conjunta no gerador do Tester
+
+O gerador modifica somente a cópia de cada motor que recebeu um contrato de grade válido. Cada adição passa pela conferência da cotação, titularidade de ticket, conciliação, limites, intenção e executor protegido. O teto de posições utiliza o tamanho da grade. Os demais participantes mantêm a regra de uma posição e contam o risco e a margem das grades pendentes. O plano limita a perda prevista a 1% do saldo e exige margem bruta mais perda planejada até 80% do menor entre saldo e patrimônio. O pico é amostrado inclusive entre ações no mesmo tick.
+
+A suíte local aprovou 81 casos. Na geração sem envio, 4.096 condições de nove estratégias formaram 14 responsáveis. O pacote contém 84 fontes e o documento tem 551.080 bytes. A fita importada tem 207.540 ticks. O controle recusou salvar esse ensaio como carteira qualificada.
+
+### Gradientes P6 · Conferência por tick e por negócio
+
+O auditor em Python recompõe a ordem dos níveis com a fita congelada, usando o índice do tick inclusive quando há horários iguais. Verifica o ATR de barras fechadas ou a distância fixa, lado, peso, cotação, média, alvo, proteção, retorno e os limites informados pelo Expert. Cruza cada entrada com o negócio e exige saída dos identificadores registrados. Compara o pico reconstituído com o observado e distingue os métodos na conferência dos sinais.
+
+Passaram 49 testes locais, inclusive compra e venda nos seis métodos, eventos alterados e toques omitidos. A equivalência dos sinais e das grades tem escopo técnico. O controle de risco também depende das consultas de margem e lucro ao terminal. A dupla comparação exige o mesmo percurso e continua recusando promoção econômica.
+
+### Gradientes P7 · Carga sintética e cenário reproduzível
+
+O teste `tests/test_plus_ultra_gradient_load.py` utiliza 2, 12 e 32 responsáveis com alvos distintos, quatro adições e quatro reposições por ciclo. O auditor repetiu os picos de 18, 108 e 288 posições sintéticas, conciliou as saídas e detectou a troca de titular. A bateria local dos Gradientes aprovou 42 testes em 3,70 s. São números do auditor Python, sem promessa sobre latência ou capacidade do terminal.
+
+Para reproduzir no serviço de diagnóstico, passe `gradients=ultra_diagnostic.gradient_selection()` a `ultra_market_runner.diagnostic`, com o recorte DEMO previamente importado, 4.096 condições e o mesmo contexto protegido. A seleção explícita associa os seis métodos a HA HiLo e o fixo a Donchian. São dois níveis com distância de 6 pontos ou 0,25 ATR, pesos 1/2/3 no vetor e unitários nas outras grades, alvo de 1,5 R e 5 pontos-base do saldo por ciclo. Os sete outros perfis permanecem simples. A geração repetiu o mesmo plano do P5.
+
+### Gradientes P8 · Primeiro passe fechado e conferência dos stops
+
+O primeiro piloto foi interrompido no tick 1.047 ao mover o stop do direcional. No bid 1,09035, subtrair 0,00001 em ponto flutuante produziu um valor menor do que 1,09034. A checagem local aceitava a distância com tolerância e o executor a recusava. O Expert e o auditor passaram a usar a expressão exata do executor. Se a distância ainda não permite a mudança, a proteção anterior continua ativa. A reserva só vira comprovante de entrada quando o negócio é confirmado. O piloto incompleto foi preservado fora das estatísticas.
+
+Após 43 testes aprovados, o Strategy Tester DEMO 6410 sob Linux/Wine concluiu o dia de 24/11/2026 em EURUSD M5, modelo 4, com 207.540 ticks, 288 barras e depósito simulado de US$ 100 mil. O encerramento foi recuperado do perfil privado após interrupção controlada da coleta, sem reenviar ordens. As 1.604 ordens e os 1.604 negócios conferiram com o relatório e não restaram posições ou ordens pendentes. O pico observado e reconstituído foi de 24 posições, com até 20 de HA HiLo somadas as seis grades.
+
+| Estratégia | Método | Ciclos | Adições incluindo retornos | Reposições | Pico por ciclo | Vetos de adição |
+|---|---|---:|---:|---:|---:|---:|
+| Donchian | Fixo | 8 | 16 | 0 | 3 | 0 |
+| HA HiLo | Fixo | 31 | 57 | 0 | 3 | 0 |
+| HA HiLo | Dinâmico | 31 | 53 | 0 | 3 | 0 |
+| HA HiLo | Direcional | 131 | 158 | 0 | 3 | 2 |
+| HA HiLo | Vetor | 31 | 58 | 0 | 3 | 0 |
+| HA HiLo | Reancorado | 33 | 61 | 0 | 3 | 0 |
+| HA HiLo | Reposição | 31 | 92 | 43 | 5 | 1 |
+
+As 791 entradas de grade correspondem a 296 raízes e 495 adições. As outras 11 entradas vieram das estratégias simples. Os três vetos de adição foram por orçamento. Os 185 movimentos de proteção da grade foram registrados no direcional e no reancorado. O saldo bruto aumentou US$ 1.064,01. No cenário de comissão assumida de US$ 3,25 por lote por lado, a variação passou a −US$ 977,09. Com um tick adverso por preenchimento foi −US$ 1.604,21. A redução máxima de patrimônio observada no Tester foi de 1,8932%. Os custos históricos seguem sem comprovação.
+
+### Gradientes P8 · Reconstrução das variantes pelo recibo
+
+O serviço `ultra_gradient.replay_selection(db, config, attempt)` lê a tentativa e o recibo original, confere a integridade do plano e restaura as variantes na ordem gravada. O resultado serve como argumento `gradients` de um novo diagnóstico. O próximo pacote volta a verificar as referências nativas e os parâmetros congelados. As 44 verificações locais passaram.
+
+O segundo perfil do Tester recebeu os métodos do recibo do primeiro passe completo. Antes da execução, o plano, o pacote e o manifesto coincidiram pelos três hashes. O histórico da tentativa que parou no piloto não foi usado como entrada.
+
+### Gradientes P8 · Dupla conferência da trajetória e limites de desempenho
+
+Os dois perfis DEMO executaram a mesma sequência de 802 entradas e 802 saídas. Não houve diferença de trajetória. A auditoria Python conferiu 4.032 decisões por passe, incluindo 2.592 cálculos de sinal e 1.440 reaproveitamentos por passe, sem divergência de sinais. Cada um conciliou 1.464 registros de reserva e gestão e 791 entradas de grade. A chave da comparação é `b75c115e6364c9d630fef0cd3399fb1b1b383dd1c9556605cab9ac0d9f00818c`. O estado formal é `insufficient`, com `same_trajectory=true` e `repeatable=false`.
+
+| Medida | Passe 1 | Passe 2 |
+|---|---:|---:|
+| Tempo acumulado do Expert | 1.346,22 s | 1.360,36 s |
+| Tempo em gravações do diário | 1.263,08 s | 1.274,44 s |
+| Barras acima de 100 ms em 288 | 180 | 180 |
+| Pior barra | 18,649 s | 18,810 s |
+| Demais ticks acima de 10 ms em 207.252 | 392 | 393 |
+| Pior tick fora da abertura de barra | 11,102 s | 10,973 s |
+
+O diário representa cerca de 94% do tempo medido. O próximo trabalho de desempenho deve reduzir as 53.619 chamadas de persistência por passe, preservando a intenção antes de cada envio, a identificação por ticket e a recuperação após interrupção. O p99 não basta para qualificar essas execuções. Há atrasos concentrados em mutações de posições. A fita de eventos divergiu da original em 207.536 registros e o histórico interno em 131.072, pelo bit `0x400`. A projeção diagnóstica reconstruiu o hash da fita de origem nos dois caminhos, com cotações e demais campos preservados. Nenhum bit foi descartado na comparação de aceite.
+
+| Resultado após comissão estimada por passe | USD |
+|---|---:|
+| Donchian fixo | +221,58 |
+| HA HiLo fixo | −390,70 |
+| HA HiLo dinâmico | −485,72 |
+| HA HiLo direcional | −732,33 |
+| HA HiLo vetor | −345,64 |
+| HA HiLo reancorado | −523,15 |
+| HA HiLo reposição | −304,28 |
+| Outros participantes simples juntos | +1.583,15 |
+| Carteira | **−977,09** |
+
+A atribuição descreve os preenchimentos observados. Não estima o que aconteceria se um participante fosse retirado. EMA ATR, Squeeze e VWAP Bands não tiveram negócios. Há evidência de múltiplos tickets em dois sinais e sete combinações de sinal e método. A bancada recebe seleção explícita, sem painel novo no atalho, sem promoção de vencedor e sem negociação na conta. Para homologar a carteira ainda faltam igualdade bruta das fitas, prazos cumpridos, contrato e custos históricos demonstráveis e teste prospectivo em janela inédita. A execução do terminal em Windows nativo também está pendente.
+
+**Verificações** · Em Linux e Python 3.12, sob Fôlego e em série, a bateria final no diretório compartilhado aprovou 279 casos, com 97 de diagnóstico e Gradientes, 66 de ciclo e arquivo, cinco de navegador, 33 de métodos operacionais, 73 de recibos e composição e cinco de PostgreSQL isolado. A bateria operacional enxergou também a pesquisa de AO/AC em curso. Essa mudança de catálogo e seus testes não fazem parte dos commits dos Gradientes. O diagnóstico de desenvolvimento offline retornou 16 itens OK, nenhum erro e avisos sobre pandas-ta ausente e integração nativa fora da sondagem offline. O ensaio do MT5 usou orçamento incremental de 2.450 MiB de RAM e 3.400 MiB de disco, preservando as reservas do host. Não houve envio de ordens à conta.
+
+### Plano do comparativo de Experts por timeframe
+
+O [plano de comparação](BACKTEST_MULTIEXPERT.md) registra o recorte de referência, as quatro abas, os detalhes operacionais por evento, a reconciliação por ciclo e os critérios de aceite. Esta etapa documenta o desenho. A integração e os ensaios têm registros próprios.
+
+### Etapa 1 · Otimização do diário de reservas
+
+A cópia privada do Tester compara os identificadores, o volume e o estado da reserva refletida após a segunda consulta da cadeia, da ordem e do snapshot. Na ausência de mudança dispensa a repetição da escrita. Em uma mutação, mescla as novas chaves com as anteriores ainda presentes, reutiliza apenas linhas com valor inalterado e mantém a confirmação física. O guarda de referência permanece intacto.
+
+Conferência inicial da transformação no arquivo fixado, com ocorrência única dos pontos alterados e da releitura do arquivo pendente. Referência antes da mudança em EURUSD M5 de 24/11/2026 com 53.619 chamadas e 1.263 a 1.274 segundos na persistência. Ganho de velocidade e equivalência exigem nova medição no Tester. O host está ocupado e a publicação deste incremento de pesquisa preserva o trabalho até os testes.
+
+### Etapa 2 · Conferência das flags por ordinal
+
+Cada diagnóstico congela um byte por tick antes do passe e vincula a máscara ao manifesto. A reconstrução exige DEMO hedging no build 6410, EURUSD ou GBPUSD, perda unidirecional exclusiva do bit 0x400 e igualdade integral do hash reconstituído, em ordem, inclusive nos milissegundos repetidos. A prova da leitura do histórico é separada da entrega ao Expert. A saída conserva divergência bruta, sem promoção automática ou alteração de bytes do Tester.
+
+Cobertura prevista em test_plus_ultra_tick_flags.py para perdas não contíguas, máscara trocada, build distinto e alterações de preço, tempo, volume e demais flags. A verificação integrada do incremento segue na fila do host.
+
+### Etapa 3 · Diagnóstico por par, período e dia
+
+O planejamento separa EURUSD e GBPUSD, M5, M15 e H1, em até 64 recortes de um dia. Cada célula requer lançamento próprio. A seleção vincula a base ao servidor e à ordem dos ticks antes de exportar. O período do aquecimento e o cálculo do passo ATR acompanham a célula escolhida. Os custos de GBPUSD são uma hipótese emprestada do cenário de EURUSD, somente em contrato equivalente em USD. Essa hipótese não comprova o custo histórico.
+
+Testes adicionados para a matriz, para os períodos de aquecimento, para a assinatura local da fita e para alteração da máscara. A disponibilidade de um período na seleção não comprova um passe no terminal.
+
+### Etapa 4 · Redução parcial do conjunto
+
+Os seis Gradientes aceitam uma parcial opcional por ciclo em diagnóstico. O gatilho em milésimos do risco inicial usa o preço médio e deve anteceder o alvo explícito. Com pelo menos duas posições, confere a redução e a sobra mínimas em cada ticket, congela novas adições e registra os volumes. Um erro interrompe o ensaio e não representa uma operação atômica entre tickets. A auditoria exige que cada redução registrada corresponda a um negócio, à cotação e ao volume esperados.
+
+Foram incluídos exemplos de compra e venda, fração inválida, falta e duplicação de comprovante. Uso restrito ao ensaio. A evidência do Tester ainda é necessária para confirmar a execução da nova regra.
+
+### Etapa 5 · Comparativo e configuração dos Gradientes
+
+Em Backtests, a seleção de dois Experts exibe a configuração separada do diagnóstico DEMO. A tela usa os parâmetros nativos padrão, seleção explícita dos Gradientes, pesos, risco, níveis, distância, alvo e parcial. A confirmação mostra a série e a lista de variantes. Um passe por dia e período, sem preencher a seleção com estratégias alheias. Até 64 resumos da sessão da tela ficam no seletor. Os recibos continuam no banco local.
+
+O [plano de leitura](BACKTEST_MULTIEXPERT.md) detalha as métricas. Na reconstituição do recibo anterior de EURUSD M5, a validação do hash dos negócios e dos contadores das sete linhas precedeu a abertura do protótipo local. O recorte dos Gradientes contabilizou 52 vitórias, 244 perdas e zero neutros. Total nativo de −918,70 USD, com estimativa de custos −2.560,24 USD e sob estresse −3.064,44 USD. Cada quadro operacional fecha com o líquido de sua linha. O resultado exclui as posições simples do mesmo passe e não indica aprovação. A integração com o navegador e o novo Tester seguem em verificação.
+
+### Etapa 6 · Triagem por custos e avaliação prospectiva
+
+A aba Resultado sinaliza ausência de amostra, resultado não positivo, sensibilidade a custos e amostra curta antes de classificar qualquer variante para estudo futuro. Utiliza os limites do protocolo de estatística por pregão. A triagem de um dia não retira estratégias do portfólio. A exclusão altera a disputa por risco e precisaria de outro teste conjunto.
+
+Na carteira formal, ao terminar ou recuperar um passe verificado, o serviço solicita automaticamente a avaliação prospectiva já existente. Permanecem as exigências de dois passes concordantes, janela inédita pré-registrada, evidência financeira, histórico imutável e cenário adverso. Uma reserva incompatível permanece pendente. Os Gradientes da bancada continuam restritos ao diagnóstico e não entram no livro econômico por essa via. Nenhum resultado desta etapa autoriza ativação.
+
+### Conferência do comparativo e das seis etapas em Linux
+
+Em 28/12/2026, Python 3.12, ambiente gerenciado, Fôlego em série com reserva de 4.096 MiB e temporários privados em disco. Passaram 103 testes de diagnóstico, journal, flags, períodos, ciclo, triagem e Gradientes, três de navegador em Brave e 139 de compatibilidade com o livro, carteiras, perfis nativos, composição, auditoria e reprodução. Total de 245 casos locais. O doctor de desenvolvimento informou 16 itens OK, nenhuma falha e dois avisos, ausência de pandas-ta e integração nativa fora da sondagem. Em verificação adicional no navegador, o relatório real de sete variantes abriu as quatro abas, ordenou por pico e detalhou entradas e saídas sem ampliar a página em largura de celular.
+
+Os dois recibos históricos anteriores à otimização permitiram testar a reconstrução retrospectiva da máscara. Em cada um, foram recompostos 207.536 bits da entrega ao Expert e 131.072 da leitura interna em 207.540 ticks. Os dois caminhos recuperaram o hash de origem. A divergência bruta continua registrada. Esta leitura posterior não testa a captura preventiva em um novo terminal. A montagem sem compilação de sete variantes com parcial concluiu em M5, M15 e H1, com 59 arquivos de fonte por pacote. Esses resultados não medem a velocidade do novo Expert.
+
+[Disponibilidade por caminho de execução](BACKTEST_MULTIEXPERT.md#por-que-aparecem-três-ou-seis-gradientes).

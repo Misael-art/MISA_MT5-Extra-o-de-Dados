@@ -7,15 +7,39 @@ import re
 import shutil
 
 from ..robots.backtest import _CELL, _ROW, _TAG, _TIME
-from . import ultra_market
+from . import ultra_market, ultra_reservations
 from .portfolio_journal import _atoms, _deals, MARKER
 from .ultra_platform import compare_report
 
-_WIDTHS = {"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK": 3,
+_WIDTHS = {"GRIDPART":9,"GRIDORDER":10,"GRIDFILL":17,"GRIDMOVE":6,"GRIDEND":6,"GRIDVETO":6,"GRIDRISK":13,"GRIDFAULT":3,
+           "STOPCHECK":7,"JOURNAL":5,"ARCHIVE":6,"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK": 3,
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,
            "PRESET":5,"INPUTS":3,"RAW":14,"RATE":8,"PACKAGE":3,"PERFORMANCE":11,"BUDGET":12,
-           "MARGIN":5,"POLICY":6,"IGNORED":5,"POOL":7}
+           "MARGIN":5,"LATENCY":3,"EQUITY":6,"POLICY":6,"IGNORED":5,"POOL":7}
+
+
+def stop_checks(entries, records):
+    """Cada recusa por spread deve justificar o gatilho e provar zero envios."""
+    expected = set()
+    for magic,msc,side,state,tries,retcode,order,deal,qty,reason in entries:
+        if reason not in ("ultra:stop_bid","ultra:stop_ask"):
+            continue
+        key = (magic,msc,side)
+        if (key in expected or state not in ("1","2") or (tries,retcode,order,deal)!=("0",)*4 or
+                (side,reason) not in (("0","ultra:stop_bid"),("1","ultra:stop_ask"))):
+            return False
+        expected.add(key)
+    for magic,msc,side,*fields in records:
+        key = (magic,msc,side)
+        if key not in expected:
+            return False
+        expected.remove(key)
+        bid,ask,stop,minimum = map(int,fields)
+        distance = bid-stop if side=="0" else stop-ask
+        if min(bid,stop)<=0 or ask<bid or minimum<0 or (distance>0 and distance>=minimum):
+            return False
+    return not expected
 
 
 def _records(journal, decisions, management_order, poll):
@@ -87,6 +111,53 @@ def _report_orders(html, orders, symbol, tick, step):
     return dict(status="report_matches", orders=len(matched))
 
 
+def latency(rows, performance):
+    """Limite superior do percentil por classe, conferido contra contagens e tempo total."""
+    hist = [{}, {}]
+    for row in rows:
+        kind,index,n = map(int,row)
+        if kind not in (0,1) or index not in range(1002) or n <= 0 or index in hist[kind]:
+            raise ValueError("Classe de latência inválida ou repetida.")
+        hist[kind][index] = n
+    result, lower, upper = {}, 0, 0
+    for name, bins, width, samples in (
+            ("tick", hist[0], 10, performance["ticks"]-performance["bars"]),
+            ("bar", hist[1], 100, performance["bars"])):
+        worst = performance[name+"_max_us"]
+        if (sum(bins.values()) != samples or max(bins,default=0) != min(1001,(worst+width-1)//width)
+                or samples == 0 and worst != 0):
+            raise ValueError("A cobertura dos tempos do Expert diverge dos ciclos.")
+        count = 0
+        report = dict(samples=samples, width_us=width)
+        for index,n in sorted(bins.items()):
+            top = min(index*width,worst) if index <= 1000 else worst
+            bottom = max(0,(index-1)*width+1)
+            lower += bottom*n
+            upper += top*n
+            count += n
+            for pct in (50,95,99):
+                if 100*count >= pct*samples:
+                    report.setdefault(f"p{pct}_upper_us",top)
+        if bins:
+            lower += worst - max(0,(max(bins)-1)*width+1)
+        result[name] = report
+    if not lower <= performance["total_us"] <= upper:
+        raise ValueError("Tempo acumulado incompatível com a distribuição de latência.")
+    return result
+
+
+def equity_sample(rows, window, deposit, final):
+    if len(rows) != 1:
+        raise ValueError("Falta a medição única do patrimônio.")
+    n, high, start, low, at, last = map(int, rows[0])
+    if not (n == 2*window["ticks"] and high >= start >= deposit > 0 and low <= start and
+            last == final and high >= last and last*start >= low*high and
+            (at == 0 if low == start else window["start_msc"] <= at <= window["last_msc"])):
+        raise ValueError("Patrimônio incompatível com a fita, o depósito ou o fechamento.")
+    return dict(samples=n, peak_cents=high, from_cents=start, trough_cents=low, at_msc=at,
+                last_cents=last, drawdown=(start-low)/start)
+
+
 def _envelope(bundle, rows, check):
     plan = bundle["preset"]["policy"]
     settings = plan["basis"]["settings"]
@@ -108,6 +179,12 @@ def _envelope(bundle, rows, check):
           computed*participants==groups*(computed+cached),"signal_reuse")
     performance=dict(ticks=ticks,bars=bars,total_us=total,max_us=worst,bar_max_us=bar_max,tick_max_us=tick_max,
                      late_bars=late_bars,late_ticks=late_ticks,reads=reads,computed=computed,cached=cached,limits=limits)
+    if "latency_schema" in bundle or rows["LATENCY"]:
+        check(bundle.get("latency_schema")=="upper_us_v1", "latency_schema")
+        try:
+            performance["latency"] = latency(rows["LATENCY"], performance)
+        except ValueError:
+            check(False, "latency_coverage")
     *money,count = rows["MARGIN"][0]
     peak,free,exposed,gross = (_atoms(v,Decimal(".01")) for v in money)
     check(int(count)==ticks and min(peak,free,exposed,gross)>=0,"margin")
@@ -155,6 +232,7 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, referen
             issues.append(code)
 
     performance,margin = _envelope(bundle, rows, check)
+    check(stop_checks(rows["ENTRY"],rows["STOPCHECK"]),"stop_quote")
     check(tape["status"]=="tick_stream_matches" and tape["binding"]==bundle["binding"]
           and tape["manifest_hash"]==bundle["manifest_hash"] and tape["observed_ticks"]==bundle["window"]["ticks"],
           "complete_tape")
@@ -163,8 +241,17 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, referen
     _, cash, equity, positions, pending, peak, settled, audited, journal, checksum, reason = rows["FINAL"][0]
     final = dict(cash=_atoms(cash, cent), equity=_atoms(equity, cent), open_positions=int(positions),
                  pending_orders=int(pending), settled=settled == "1", audit_confirmed=audited == "1", reason=reason)
+    if "equity_schema" in bundle or rows["EQUITY"]:
+        check(bundle.get("equity_schema") == "before_after_cents_v1", "equity_schema")
+        try:
+            performance["equity"] = equity_sample(rows["EQUITY"], bundle["window"], _atoms(deposit,cent),
+                                                    final["equity"])
+        except ValueError:
+            check(False, "equity_coverage")
     state_file = _journal(common, output, journal, checksum) if final["audit_confirmed"] else None
     check(state_file and state_file["matches"], "portfolio_journal")
+    if profile := ultra_reservations.profile(bundle,rows,output,state_file,check):
+        performance["journal"]=profile
     check(tape["quotes_exact"] and tape["account_margin_mode"] == 2, "real_tick_stream")
     check(symbol == bundle["symbol"] and _atoms(deposit, cent) == bundle.get("ultra7", {}).get("deposit_cents", 100000) and tick > 0 and step > 0, "account_contract")
     expected = {str(row["magic"]): row["key"] for row in bundle["slots"]}
@@ -317,8 +404,11 @@ def compare(bundle, tape, agent_journal, tester_html, common, output, *, referen
                           exits=dict(openings[magic]), partials=partials[magic], refused=dict(refusals[magic]),
                           protections=dict(protects[magic]), managed_closes=dict(closes[magic]), management=management[magic])
                      for magic, key in expected.items()]
+    conditions = {str(d["position"]):reference.filled[d["ticket"]] for d in deals
+                  if d["entry"] == "DEAL_ENTRY_IN" and d["ticket"] in reference.filled}
+    check(len(conditions) == len(reference.filled), "condition_ticket")
     status = ("portfolio_diverged" if issues else "portfolio_matches" if int(peak)>=2 else "portfolio_without_overlap")
-    return dict(status=status,issues=issues,performance=performance,exposure=margin,reservations=reservations,
+    return dict(status=status,issues=issues,filled_conditions=conditions,performance=performance,exposure=margin,reservations=reservations,
                 synchronization=synchronized,tick_comparison=tape,owners=owners_result,portfolio_state=state_file,
                 totals=dict(orders=len(observed_orders),deals=len(deals),partials=sum(partials.values())),
                 peak=dict(on_tick=int(peak),chronological=replay_peak,samples=rows["PEAK"]),

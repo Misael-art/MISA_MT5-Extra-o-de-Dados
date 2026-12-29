@@ -10,6 +10,7 @@ import re
 from ..experiments.schema import digest
 from .registry import STRATEGY_PARAMETERS
 from .ultra import MAX_OWNERS
+from .ultra_gradients import condition
 
 _FIELDS = {
     "bb_rsi": (("bb_k", "InpBbDeviation"), ("rsi_low", "InpRsiLow")),
@@ -38,6 +39,7 @@ def _contract(row):
         if field == "lookback":
             _require(type(value) is int and 1 <= value < 1500,
                      "A consulta do Squeeze precisa caber na janela fechada de 1.500 barras do Expert.")
+    row = dict(row, operations=condition(row))
     return digest(dict(
         parameters={k:v for k,v in params.items() if k not in dict(fields)},
         inputs={k:v for k,v in inputs.items() if k not in dict(fields).values()},
@@ -74,6 +76,11 @@ def _pool(rows, catalogue):
     return dict(rule=RULE, catalogue=catalogue, contract=_contract(rows[0]), strategy=key,
                 members=[[row["priority"], row["origin"], digest(row)] for row in rows],
                 constants=constants, axes=axes, fields=names)
+
+
+def shared(routes):
+    contracts = [_contract(row) for row in routes if row["strategy"] in _FIELDS]
+    return len(contracts) != len(set(contracts))
 
 
 def group(routes, catalogue, magic_base):

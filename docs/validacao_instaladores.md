@@ -2,6 +2,8 @@
 
 ### MT5 Plus · integridade do backtest
 
+- [ ] No Windows físico, percorrer o [ciclo Ultra](INTEGRIDADE_BACKTESTS_PLUS.md#ciclo-ultra). Conferir o pacote qualificado, repetir dois passes em perfil privado DEMO e registrar distribuição de latências, duas leituras do patrimônio por tick, ordens simultâneas, divergências e recuperação sem reenvio. Testar falha do terminal e indisponibilidade do histórico. Preservar as restrições da conta.
+
 - [ ] Repetir o [roteiro de integridade](INTEGRIDADE_BACKTESTS_PLUS.md) no Windows físico pelo atalho do Plus. Conferir datas, zoom, fontes, catálogo, troca de conta durante leitura, retomada, reabertura e série reamostrada. Não operar conta real.
 - [ ] Com instância de QA exclusiva, comparar valor do tick, ponto, lote, margem, ganho e perda por lado no ambiente documentado. Conferir fusos e horários de verão. Registrar divergências e preservar a restrição de promoção até conciliar.
 

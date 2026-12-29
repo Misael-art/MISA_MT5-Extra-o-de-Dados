@@ -1,4 +1,7 @@
 #property strict
+datetime ultra_bar=0;
+ulong ultra_save_us=0,ultra_load_us=0;
+long ultra_save_n=0,ultra_load_n=0,ultra_archived=0;
 #include "$safety"
 
 input string UltraBinarySha="";
@@ -36,7 +39,6 @@ bool UltraPackage()
    return true;
 }
 
-datetime ultra_bar=0;
 bool ultra_ready=false;
 long ultra_bars=0, ultra_reads=0, ultra_cached_signals=0, ultra_computed_signals=0;
 ulong ultra_total_us=0, ultra_max_cycle_us=0, ultra_max_bar_us=0, ultra_max_tick_us=0;
@@ -54,9 +56,37 @@ struct UltraProposals
 };
 UltraProposals ultra_memo[$groups];
 
+// Dois histogramas de memória fixa. Última classe inclui estouros de prazo.
+long ultra_latency[2][1002];
+
+// Patrimônio observado antes e depois das decisões de cada tick, em centavos.
+long ultra_samples=0,ultra_high=0,ultra_from=0,ultra_low=0,ultra_last_equity=0,ultra_dd_msc=0;
+void UltraEquity()
+{
+   double amount=AccountInfoDouble(ACCOUNT_EQUITY);
+   if(!MathIsValidNumber(amount)) {ultra_failed=true;return;}
+   ultra_samples++;
+   ultra_last_equity=(long)MathRound(100.0*amount);
+   if(ultra_last_equity>ultra_high) ultra_high=ultra_last_equity;
+   if((double)ultra_last_equity*ultra_from < (double)ultra_low*ultra_high)
+   {
+      ultra_from=ultra_high;
+      ultra_low=ultra_last_equity;
+      ultra_dd_msc=ultra_msc;
+   }
+}
+
 void UltraMeasure(const ulong start,const bool closed)
 {
+   static ulong load_us=0,save_us=0;
    ulong elapsed=GetMicrosecondCount()-start;
+   if(elapsed>(ulong)(closed ? UltraBarLimit : UltraTickLimit) && ultra_bar_delays+ultra_tick_delays<128)
+      PrintFormat("MT5X_ULTRA_SLOW|%I64d|%d|%I64u|%I64u|%I64u",ultra_msc,(int)closed,elapsed,
+                  ultra_load_us-load_us,ultra_save_us-save_us);
+   load_us=ultra_load_us;save_us=ultra_save_us;
+   ulong width=closed ? 100 : 10;
+   int bucket=elapsed>1000*width ? 1001 : (int)((elapsed+width-1)/width);
+   ultra_latency[closed ? 1 : 0][bucket]++;
    ultra_total_us+=elapsed;ultra_cycles++;
    if(elapsed>ultra_max_cycle_us) ultra_max_cycle_us=elapsed;
    if(closed)
@@ -73,6 +103,18 @@ void UltraMeasure(const ulong start,const bool closed)
 
 void UltraPerformance()
 {
+   for(int mode=0;mode<2;mode++)
+   {
+      for(int bin=0;bin<1002;bin++)
+      {
+         if(ultra_latency[mode][bin]>0)
+            PrintFormat("%sLATENCY|%d|%d|%I64d",UltraPrefix,mode,bin,ultra_latency[mode][bin]);
+      }
+   }
+   PrintFormat("%sJOURNAL|%I64d|%I64u|%I64d|%I64u|%I64d",UltraPrefix,
+               ultra_load_n,ultra_load_us,ultra_save_n,ultra_save_us,ultra_archived);
+   PrintFormat("%sEQUITY|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d",UltraPrefix,ultra_samples,ultra_high,
+               ultra_from,ultra_low,ultra_dd_msc,ultra_last_equity);
    PrintFormat("%sPERFORMANCE|%I64d|%I64d|%I64u|%I64u|%I64u|%I64u|%I64d|%I64d|%I64d|%I64d|%I64d",
                UltraPrefix,ultra_cycles,ultra_bars,ultra_total_us,ultra_max_cycle_us,ultra_max_bar_us,ultra_max_tick_us,
                ultra_bar_delays,ultra_tick_delays,ultra_reads,ultra_computed_signals,ultra_cached_signals);
@@ -213,6 +255,24 @@ double UltraSentStop(const double stop)
    return tick<=0 ? NormalizeDouble(stop,_Digits) : NormalizeDouble(MathRound(stop/tick)*tick,_Digits);
 }
 
+// O stop de uma compra é acionado pelo bid. O de uma venda é acionado pelo ask.
+// Comparar em pontos inteiros depois de arredondar ao tick, sem mover a proteção.
+bool UltraStopAllowed(const long magic,const MqlTick &tick,const bool buy,const double stop,string &reason)
+{
+   long level=0;
+   if(!SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL,level) || level<0 ||
+      _Point<=0 || stop<=0 || !MathIsValidNumber(stop))
+   {reason="ultra:calculo";return false;}
+   long close_points=(long)MathRound((buy ? tick.bid : tick.ask)/_Point);
+   long stop_points=(long)MathRound(stop/_Point);
+   long distance=buy ? close_points-stop_points : stop_points-close_points;
+   if(distance>0 && distance>=level)return true;
+   PrintFormat("%sSTOPCHECK|%I64d|%I64d|%d|%I64d|%I64d|%I64d|%I64d",UltraPrefix,magic,ultra_msc,(int)(!buy),
+               (long)MathRound(tick.bid/_Point),(long)MathRound(tick.ask/_Point),stop_points,level);
+   reason=buy ? "ultra:stop_bid" : "ultra:stop_ask";
+   return false;
+}
+
 // Folga do grupo e do participante. A reserva atômica do guardião ainda é obrigatória.
 // Somar margem bruta das posições evita antecipar desconto de hedging.
 bool UltraAmounts(const ENUM_ORDER_TYPE type,const double price,const double stop,const double qty,
@@ -306,9 +366,46 @@ $init
    if(ultra_tape==INVALID_HANDLE) return INIT_FAILED;
    PrintFormat("MT5X_ULTRA_MARKET|BEGIN|%s|%s|%s|%d|%d",UltraManifest,UltraBinding,_Symbol,
                (int)TerminalInfoInteger(TERMINAL_BUILD),(int)AccountInfoInteger(ACCOUNT_MARGIN_MODE));
+   ultra_high=(long)MathRound(100.0*AccountInfoDouble(ACCOUNT_BALANCE));
+   if(ultra_high<=0) return INIT_FAILED;
+   ultra_from=ultra_high;ultra_low=ultra_high;
    PrintFormat("%sACCOUNT|%s|%.2f|%.*f|%.8f",UltraPrefix,_Symbol,AccountInfoDouble(ACCOUNT_BALANCE),
                _Digits,SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE),SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP));
    return INIT_SUCCEEDED;
+}
+
+bool UltraWriteTick(const int handle,const MqlTick &tick)
+{
+   return !(FileWriteLong(handle,tick.time_msc)!=8 || FileWriteDouble(handle,tick.bid)!=8 ||
+      FileWriteDouble(handle,tick.ask)!=8 || FileWriteDouble(handle,tick.last)!=8 ||
+      FileWriteLong(handle,(long)tick.volume)!=8 || FileWriteInteger(handle,(int)tick.flags,INT_VALUE)!=4 ||
+      FileWriteDouble(handle,tick.volume_real)!=8);
+}
+
+// Leitura posterior ao último evento. A série relida nunca alimenta as decisões do passe.
+void UltraHistory()
+{
+   string prefix="MT5X_ULTRA_HISTORY|";
+   PrintFormat("%sBEGIN|%s|%s|%s|%d|%d",prefix,UltraManifest,UltraBinding,_Symbol,
+               (int)TerminalInfoInteger(TERMINAL_BUILD),(int)AccountInfoInteger(ACCOUNT_MARGIN_MODE));
+   int handle=FileOpen("MT5XUltraHistory_"+UltraBinding+".bin",FILE_BIN|FILE_WRITE|FILE_COMMON);
+   MqlTick batch[];
+   long count=0;
+   bool ok=handle!=INVALID_HANDLE;
+   for(long start=UltraStart;ok && start<UltraEnd;start+=3600000)
+   {
+      long finish=start+3600000<UltraEnd ? start+3600000 : UltraEnd;
+      ResetLastError();
+      int n=CopyTicksRange(_Symbol,batch,COPY_TICKS_ALL,(ulong)start,(ulong)(finish-1));
+      ok=n>=0 && GetLastError()==0 && count+n<=UltraTickCount;
+      for(int i=0;ok && i<n;i++)
+      {
+         ok=batch[i].time_msc>=start && batch[i].time_msc<finish && UltraWriteTick(handle,batch[i]);
+         if(ok)count++;
+      }
+   }
+   if(handle!=INVALID_HANDLE){FileFlush(handle);FileClose(handle);}
+   PrintFormat("%sEND|%s|%I64d|%d|%d",prefix,UltraBinding,count,(int)ok,(int)(!ok));
 }
 
 void OnTick()
@@ -319,10 +416,7 @@ void OnTick()
    if(!SymbolInfoTick(_Symbol,tick)) {ultra_failed=true;return;}
    if(tick.time_msc<UltraStart || tick.time_msc>=UltraEnd) return;
    ultra_msc=tick.time_msc;
-   ultra_failed=FileWriteLong(ultra_tape,tick.time_msc)!=8 || FileWriteDouble(ultra_tape,tick.bid)!=8 ||
-      FileWriteDouble(ultra_tape,tick.ask)!=8 || FileWriteDouble(ultra_tape,tick.last)!=8 ||
-      FileWriteLong(ultra_tape,(long)tick.volume)!=8 || FileWriteInteger(ultra_tape,(int)tick.flags,INT_VALUE)!=4 ||
-      FileWriteDouble(ultra_tape,tick.volume_real)!=8;
+   ultra_failed=!UltraWriteTick(ultra_tape,tick);
    if(ultra_failed) return;
    if(++ultra_ticks%4096==0) FileFlush(ultra_tape);
    if(TimeCurrent()-ultra_heartbeat>=5)
@@ -331,10 +425,11 @@ void OnTick()
       ultra_heartbeat=TimeCurrent();
    }
    datetime current=iTime(_Symbol,PERIOD_$timeframe,0);
-   if(current<=0 || current<ultra_bar) {ultra_failed=true;return;}
+   if(current<=0 || current<ultra_bar || current>tick.time_msc/1000) {ultra_failed=true;return;}
    bool is_new=current!=ultra_bar;
    ultra_bar=current;
    if(is_new){ultra_ready=false;ultra_bars++;}
+   UltraEquity();
    UltraSampleMargin();
 $ticks
    UltraSampleMargin();
@@ -353,6 +448,7 @@ $ticks
 $settlement
       PrintFormat("%sBOUNDARY|%I64d|%I64d|%d|%d",UltraPrefix,ultra_msc,ultra_ticks,PositionsTotal(),OrdersTotal());
    }
+   UltraEquity();
    UltraMeasure(begin,is_new);
 }
 
@@ -401,6 +497,7 @@ double OnTester()
    PrintFormat("%sFINAL|%s|%.2f|%.2f|%d|%d|%d|%d|%d|%s|%s|%s",UltraPrefix,UltraBinding,
                AccountInfoDouble(ACCOUNT_BALANCE),AccountInfoDouble(ACCOUNT_EQUITY),PositionsTotal(),OrdersTotal(),
                ultra_peak,(int)settled,(int)audit,journal,checksum,reason);
+   $history_read
    ultra_completed=true;
    return AccountInfoDouble(ACCOUNT_BALANCE);
 }

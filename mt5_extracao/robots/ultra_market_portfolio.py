@@ -10,7 +10,8 @@ from ..laboratory.ultra_catalog import MARKET_NATIVE
 from ..experiments.schema import digest, encoded
 from ..composition import profiles, ultra
 from ..timeframes import parse
-from . import native_inputs
+from . import native_inputs, ultra_gradients, ultra_journal
+from ..presets import ultra_gradient
 
 _TEMPLATES = Path(__file__).with_name("templates")
 _NATIVE = PurePosixPath("Framework/HADOUKEN")
@@ -84,7 +85,7 @@ def _memo(group):
 """
 
 
-def _engine(source, index, timeframe, group):
+def _engine(source, index, timeframe, group, gradient=None):
     source = _load_bars(source, index, timeframe)
     patches = (
         ("   g_hdk_visual_ignored.Record(",
@@ -100,7 +101,9 @@ def _engine(source, index, timeframe, group):
          "         g_risk.CheckEntry(_Symbol, type, risk_money, reason);",
          "      // O risco do lote usa o stop arredondado ao tick, o mesmo que o executor envia e o guarda mede.\n"
          "      double sent_stop = UltraSentStop(stop);\n"
-         "      if(g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))\n      {\n"
+         "      reason=UltraAdmission(tick);\n"
+         '      if(reason=="" && UltraStopAllowed(InpMagicNumber,tick,buy,sent_stop,reason) &&\n'
+         "         g_risk.CalcLot(_Symbol, type, price, sent_stop, lot, risk_money, reason))\n      {\n"
          f"         if(UltraFitLot(owner_{index}, InpMagicNumber, type, price, sent_stop, lot, risk_money,reason))\n"
          "            g_risk.CheckEntry(_Symbol, type, risk_money, reason);\n"
          '         else if(reason=="") reason="ultra:calculo";\n      }'),
@@ -121,6 +124,8 @@ def _engine(source, index, timeframe, group):
     )
     for old, new in patches:
         source = _replace(source, old, new)
+    if gradient is not None:
+        source = ultra_gradients.adapt_engine(source,index,gradient,_replace)
     return re.sub(r"\bg_bars\b","ultra_shared",source)
 
 
@@ -132,16 +137,32 @@ def _qualified(source, index):
 _GUARD = _NATIVE / "Safety/HDK_PortfolioRiskGuard.mqh"
 # Compactação do diário de reservas, aplicada só na cópia do guarda dentro do pacote da carteira. O arquivo do
 # HADOUKEN fica intacto: as impressões digitais dos Experts da campanha (e seus checkpoints) não mudam.
-_COMPACT_JOURNAL = """   // Compactação aplicada pelo gerador do Expert de carteira Ultra (passes de meses no Tester). Sem ela, cada entrada encerrada e cada ação de gestão (todo ajuste de
-   // trailing) viram tombstones permanentes: o diário é relido e regravado inteiro a cada ação e esbarra nos
-   // limites de 65536 linhas e 8 MB, o que bloquearia novas entradas.
-   // Remove apenas o grupo de uma entrada em estado terminal (SETTLED/REJECTED) junto com TODAS as suas ações de
-   // gestão, também terminais, quando a entrada e as ações têm mais de um dia. O contador _SEQ é preservado:
-   // números de intenção continuam sem reutilização. Entrada com posição aberta (REFLECTED), envio pendente ou
-   // ação ainda não conciliada nunca é tocada. Ação com pai ilegível suspende a compactação inteira.
+_COMPACT_JOURNAL = """   // No Tester privado cada intenção de entrada inclui a barra monotônica.
+   // Somente grupos terminais de barras anteriores podem sair da projeção.
+   // A sequência e os vínculos de posições abertas nunca são reciclados.
+   static bool ArchiveTerminal(const string base,const ulong parent,const datetime horizon)
+   {
+      double state=GlobalVariableGet(base+".S"),created=GlobalVariableGet(base+".C");
+      string intent=GetDigest(base+".I");
+      if(!IsDigest(intent) || created<=0 || created>=(double)horizon ||
+         (state!=HDK_RESERVATION_SETTLED && state!=HDK_RESERVATION_REJECTED))return false;
+      int width=StringLen(parent==0 ? ReservePrefix() : ManagementPrefix());
+      long id=StringToInteger(StringSubstr(base,width));
+      if(id<=0 || id>GlobalVariableGet(SequenceKey()))return false;
+      PrintFormat("MT5X_ULTRA_PORTFOLIO|ARCHIVE|%I64d|%I64u|%d|%I64d|%I64d|%s",
+                  id,parent,(int)state,(long)created,(long)horizon,intent);
+      ultra_archived++;
+      DeleteReservation(base);
+      return !GlobalVariableCheck(base+".S");
+   }
+
    static bool CompactJournal()
    {
-      double horizon=(double)TimeCurrent()-86400.0;
+      datetime horizon=ultra_bar;
+      if(!MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)
+         return false;
+      if(horizon==0)return true;
+      if(horizon>TimeCurrent() || !TransactionIdentity())return false;
       ulong done[],keep[],parents[];string actions[];int nd=0,nk=0,na=0;
       for(int i=0;i<GlobalVariablesTotal();i++)
       {
@@ -150,7 +171,7 @@ _COMPACT_JOURNAL = """   // Compactação aplicada pelo gerador do Expert de car
          if(!management && !HasPrefix(name,ReservePrefix()))continue;
          string base=StringSubstr(name,0,StringLen(name)-2);double state=GlobalVariableGet(name);
          bool terminal=(state==HDK_RESERVATION_SETTLED || state==HDK_RESERVATION_REJECTED) &&
-            GlobalVariableCheck(base+".C") && GlobalVariableGet(base+".C")<horizon;
+            GlobalVariableCheck(base+".C") && GlobalVariableGet(base+".C")<(double)horizon;
          if(management)
          {
             ulong parent=0;if(!GetId(base+".E",parent) || parent==0)return true;
@@ -168,8 +189,9 @@ _COMPACT_JOURNAL = """   // Compactação aplicada pelo gerador do Expert de car
          bool held=false;
          for(int k=0;k<nk && !held;k++)held=keep[k]==done[i];
          if(held)continue;
-         for(int j=0;j<na;j++)if(parents[j]==done[i])DeleteReservation(actions[j]);
-         DeleteReservation(ReserveBase(done[i]));
+         for(int j=0;j<na;j++)
+            if(parents[j]==done[i] && !ArchiveTerminal(actions[j],done[i],horizon))return false;
+         if(!ArchiveTerminal(ReserveBase(done[i]),0,horizon))return false;
       }
       return true;
    }
@@ -199,9 +221,63 @@ _BUDGET_ROOM = """   // Folga do orçamento do robô e da carteira para dimensio
 """
 
 
+_SNAPSHOT = """   // Só reutilizar uma projeção já validada na mesma transação lógica.
+   // A fonte continua sendo o arquivo relido integralmente sob exclusão.
+   static bool SameProjection(const string text)
+   {
+      int count=ArraySize(ultra_journal_names);
+      if(!MQLInfoInteger(MQL_TESTER) || !TransactionIdentity() || count<1 ||
+         ultra_journal_identity!=g_hdk_portfolio_identity || ArraySize(ultra_journal_values)!=count ||
+         text=="" || text!=ultra_journal_text)return false;
+      int seen=0;
+      string seq=SequenceKey(),entries=ReservePrefix(),actions=ManagementPrefix();
+      for(int i=0;i<GlobalVariablesTotal();i++)
+      {
+         string name=GlobalVariableName(i);
+         if(name==seq || HasPrefix(name,entries) || HasPrefix(name,actions))seen++;
+      }
+      if(seen!=count)return false;
+      for(int i=0;i<count;i++)
+      {
+         double value=0;
+         if(!GlobalVariableGet(ultra_journal_names[i],value) || value!=ultra_journal_values[i])return false;
+      }
+      return TransactionIdentity();
+   }
+
+   static void RememberProjection(const string text,const string &names[],const double &values[])
+   {
+      ultra_journal_text="";
+      int count=ArraySize(names);
+      if(count<1 || ArraySize(values)!=count || ArrayResize(ultra_journal_names,count)!=count ||
+         ArrayResize(ultra_journal_values,count)!=count || ArrayCopy(ultra_journal_names,names)!=count ||
+         ArrayCopy(ultra_journal_values,values)!=count)return;
+      ultra_journal_identity=g_hdk_portfolio_identity;
+      ultra_journal_text=text;
+   }
+
+"""
+
+
+def _read_projection(source):
+    source = _replace(source, "class CHDKPortfolioRiskGuard",
+                      'string ultra_journal_names[],ultra_journal_text="",ultra_journal_identity="";\n'
+                      'double ultra_journal_values[];\nclass CHDKPortfolioRiskGuard')
+    anchor = "   static bool LoadJournal()"
+    source = _replace(source,anchor,_SNAPSHOT+anchor)
+    source = _replace(source,
+        "      if(!ReadJournalFile(JournalFile(),text) || !DecodeJournal(text,names,values))return false;",
+        """      if(!ReadJournalFile(JournalFile(),text))return false;
+      if(SameProjection(text)){g_hdk_portfolio_journal=text;return true;}
+      if(!DecodeJournal(text,names,values))return false;""")
+    valid = "      if(!TransactionIdentity() || !JournalProjectionValid())return false;\n      g_hdk_portfolio_journal=text;"
+    return _replace(source, valid, valid+"RememberProjection(text,names,values);")
+
+
 def _compact_guard(source):
     """Liga, no guarda copiado para o pacote, a compactação do diário e a leitura da folga do orçamento; falha se o
     contrato do HADOUKEN mudar."""
+    source = _read_projection(source)
     source = _replace(source, "   bool ReserveRequest(const MqlTradeRequest &request,", _BUDGET_ROOM +
                       "   bool ReserveRequest(const MqlTradeRequest &request,")
     source = _replace(source, "   static bool PersistJournal()\n   {", _COMPACT_JOURNAL + "\n   static bool PersistJournal()\n   {")
@@ -221,9 +297,88 @@ def _compact_guard(source):
          }
          if(count>=65536 || ArrayResize(ids,count+1)!=count+1)return false;
          ids[count++]=id;''')
-    return _replace(source, '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;',
-                    '      if(!CompactJournal())return false;\n'
-                    '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;')
+    source = _replace(source, '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;',
+                      '      if(!CompactJournal())return false;\n'
+                      '      string text=SerializeJournal();if(text=="" || StringLen(text)>8388608)return false;')
+    source = _replace(source, '      reservation_id=0;risk_money=0;reason="";bool enforced=false;',
+                      '      reservation_id=0;risk_money=0;reason="";bool enforced=false;\n'
+                      '      if(event_at<=0 || event_at!=ultra_bar || StringFind(intent_id,IntegerToString(event_at)+":")!=0)\n'
+                      '      {reason="intenção fora da barra corrente";return false;}')
+    # Reserva de capacidade, sem alterar contagem, ordenação ou formato do diário.
+    source = _replace(source,'ArrayResize(names,count+1)!=count+1','ArrayResize(names,count+1,256)!=count+1')
+    # Separar validação, leitura, compactação, serialização e confirmação física.
+    source = _replace(source, "      if(!TransactionIdentity() || !JournalProjectionValid() || FileIsExist(",
+                      "      ulong t0=GetMicrosecondCount();\n"
+                      "      if(!TransactionIdentity() || !JournalProjectionValid() || FileIsExist(")
+    source = _replace(source, "      bool exists=FileIsExist(JournalFile(),FILE_COMMON);",
+                      "      ulong t1=GetMicrosecondCount();\n"
+                      "      bool exists=FileIsExist(JournalFile(),FILE_COMMON);")
+    source = _replace(source, "      if(!CompactJournal())return false;",
+                      "      ulong t2=GetMicrosecondCount();\n      if(!CompactJournal())return false;\n"
+                      "      ulong t3=GetMicrosecondCount();")
+    source = _replace(source,'      if(text==g_hdk_portfolio_journal)return true;',
+                      '      ulong t4=GetMicrosecondCount();\n      if(text==g_hdk_portfolio_journal)return true;')
+    source = _replace(source,'      g_hdk_portfolio_journal=text;return true;',"""
+      ulong t5=GetMicrosecondCount();
+      static int printed=0;
+      if(t5-t0>=10000 && printed<128)
+      {
+         PrintFormat("MT5X_ULTRA_SAVE|%I64d|%d|%I64u|%I64u|%I64u|%I64u|%I64u",
+                     (long)TimeCurrent(),StringLen(text),t1-t0,t2-t1,t3-t2,t4-t3,t5-t4);
+         printed++;
+      }
+      g_hdk_portfolio_journal=text;return true;""")
+    for name,metric in (("LoadJournal","load"),("PersistJournal","save")):
+        signature = "   static bool "+name+"()"
+        source = _replace(source,signature,signature+"""
+   {
+      ulong started=GetMicrosecondCount();
+      bool ok=Measured"""+name+"""();
+      ultra_"""+metric+"""_us+=GetMicrosecondCount()-started;
+      ultra_"""+metric+"""_n++;
+      return ok;
+   }
+
+   static bool Measured"""+name+"()")
+    return ultra_journal.optimize(_write_projection(source),_replace)
+
+
+def _write_projection(source):
+    """Serializa uma vez cada projeção alterada e preserva a releitura sob trava."""
+    # Não abreviar a persistência se o arquivo, a identidade ou um único valor mudou.
+    source = _replace(source, "      ulong t3=GetMicrosecondCount();",
+                      "      if(exists && SameProjection(previous))return true;\n"
+                      "      ulong t3=GetMicrosecondCount();")
+    source = _replace(source,
+        '      for(int i=0;i<64;i++)if(StringFind("0123456789abcdef",StringSubstr(value,i,1))<0)return false;',
+        """      for(int i=0;i<64;i++)
+      {
+         ushort digit=StringGetCharacter(value,i);
+         if((digit<'0' || digit>'9') && (digit<'a' || digit>'f'))return false;
+      }""")
+    old = r'''      for(int i=0;i<count;i++)
+      {
+         string value=JournalNumber(GlobalVariableGet(names[i]));if(value=="")return "";
+         payload+=names[i]+"|"+value+"\n";
+      }
+      string checksum=Digest(payload);return checksum=="" ? "" : payload+"checksum="+checksum+"\n";'''
+    new = r'''      double numbers[];
+      if(ArrayResize(numbers,count)!=count || !StringReserve(payload,(uint)(count*96+192)))return "";
+      for(int i=0;i<count;i++)
+      {
+         if(!GlobalVariableGet(names[i],numbers[i]))return "";
+         string value=JournalNumber(numbers[i]);if(value=="")return "";
+         if(!StringAdd(payload,names[i]+"|"+value+"\n"))return "";
+      }
+      string checksum=Digest(payload);
+      if(checksum=="" || !StringAdd(payload,"checksum="+checksum+"\n"))return "";
+      // Somente a confirmação física publica a projeção para a próxima transação.
+      RememberProjection(payload,names,numbers);
+      return payload;'''
+    source = _replace(source,old,new)
+    source = _replace(source,'      bool ok=MeasuredPersistJournal();',
+                      '      bool ok=MeasuredPersistJournal();\n      if(!ok)ultra_journal_text="";')
+    return source
 
 
 _RISK = _NATIVE / "Safety/HDK_RiskGuard.mqh"
@@ -351,12 +506,14 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
 }
 """
         self.write(observation, _qualified(obs, index))
-        engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index, timeframe, group)
+        engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index, timeframe, group, route.get("gradient"))
         self.write(engine, _qualified(self.includes(engine_text, _ENGINE, engine), index))
         slot = PurePosixPath(f"owner_{index}.mqh")
         derived = self.includes(source, origin, slot, engine)
         self.write(slot, _qualified("#define HDK_STRATEGY_OBSERVE_ENTRIES\n" + derived, index))
         policy = dict(inputs=effective, timeframe=timeframe, run_id=route["run_id"])
+        if "gradient" in route:
+            policy["gradient_preset"]=route["gradient_preset"]
         if "pool" in route:
             policy.update(group_sha256=digest(route["pool"]), conditions=len(route["pool"]["members"]))
         identity = ultra.slot_name(route)
@@ -464,11 +621,19 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
     destination = Path(destination)
     _require(re.fullmatch(r"[A-Za-z0-9_]{1,50}\.mq5",destination.name))
     routes, groups = plan["routes"],plan["index"]["groups"]
+    for route in routes:
+        ultra_gradient.check(route)
+    multi = any("gradient" in route for route in routes)
+    if multi:
+        _require(plan.get("purpose")=="diagnostic_only" and "study" not in plan,
+                 "A carteira multiordem requer um novo ensaio DEMO específico do ciclo.")
     which = {a["priority"]:i for i,group in enumerate(groups) for a in group["actions"]}
     sources = _Sources(None if check_only else destination.parent,_canonical(robots,routes))
     safety = sources.header(_EXECUTOR)
     slots = [sources.owner(i,row,which[i]) for i,row in enumerate(routes)]
     original = (_TEMPLATES / "UltraMarketPortfolio.mq5.tmpl").read_bytes()
+    if multi:
+        original = ultra_gradients.adapt_host(original.decode("utf-8-sig"),sources.header(_RISK),_replace).encode()
     closure = digest(dict(reference=sources.originals,generated=sources.files,host_template=sha256(original).hexdigest()))
     profile = dict(market=market, modules=slots, source_closure_sha256=closure,
                    canonical_files=sources.originals, portfolio_cap_pct=plan["cap_pct"])
@@ -493,15 +658,29 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
                 "{row["preset_sha256"]}","{row["inputs_sha256"]}")) return INIT_FAILED;
    UltraRules({row["magic"]},U{i}_g_rules.target_r,U{i}_g_rules.partial_r,U{i}_g_rules.partial_fraction,
               U{i}_g_rules.breakeven_after_partial,U{i}_g_rules.trailing_atr,U{i}_g_rules.max_bars,U{i}_g_rules.eod_exit);''')
-        ticks.append(f"   U{i}_OnTick();")
-        settlement.append(f'      UltraCloseOwned(U{i}_g_exec,{row["magic"]},"fim da fita");')
+        if "gradient_preset" in row:
+            ext = row["gradient_preset"]
+            init.append(ultra_gradients.configure(i,row["magic"],ext["method"]))
+            init.append(f'   ug[{i}].budget={ext["risk_bp"]};\n'
+                        f'   if(U{i}_g_rules.partial_r>0)return INIT_PARAMETERS_INCORRECT;')
+            ticks.append(f"   UGSync(ug[{i}],U{i}_g_exec,tick);\n   if(ultra_failed)return;\n"
+                         f"   U{i}_OnTick();\n   UGDrive(ug[{i}],U{i}_g_exec,owner_{i},U{i}_g_risk,tick);\n"
+                         "   if(ultra_failed)return;")
+            settlement.append(f'      UGFinish(ug[{i}],U{i}_g_exec,"fim da fita");')
+        else:
+            ticks.append(f"   U{i}_OnTick();")
+            settlement.append(f'      UltraCloseOwned(U{i}_g_exec,{row["magic"]},"fim da fita");')
     contract = market["specifications"]["current"]
     settings = plan["basis"]["settings"]
     limits = plan["deadlines_us"]
+    capture_history = plan.get("purpose")=="diagnostic_only"
+    if capture_history:
+        execution["history_tape"] = f"MT5XUltraHistory_{binding}.bin"
     template = Template(original.decode("utf-8-sig"))
     sources.write(PurePosixPath(destination.name), template.substitute(
         manifest=manifest["manifest_hash"], binding=binding, start=plan["start_msc"], timeframe=plan["timeframe"],
         end=plan["end_msc"], last=window["last_msc"], tick_count=window["ticks"],
+        history_read="UltraHistory();" if capture_history else "",
         closure=closure,safety=safety,cap=_number(plan["cap_pct"]),budgets=budgets,groups=len(groups),
         preset_sha=preset["preset_sha256"],preset_version=1,package_sha=fingerprint,package_length=len(document),
         point=_number(contract["point"]),tick=_number(contract["trade_tick_size"]),
@@ -512,6 +691,7 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
         bar_limit=_number(limits["bar"],integer=True),tick_limit=_number(limits["tick"],integer=True),
         includes="\n".join(includes),init="\n".join(init),ticks="\n".join(ticks),settlement="\n".join(settlement)))
     return dict(manifest_hash=manifest["manifest_hash"], symbol=market["symbol"], binding=binding, tester_model="4",
+                journal_schema="bar_v1",latency_schema="upper_us_v1", equity_schema="before_after_cents_v1",
                 preset=preset, preset_sha256=preset["preset_sha256"], preset_version=1,
                 source_sha256=sources.files[destination.name], source_closure_sha256=closure,
                 source_files=sources.files, canonical_files=sources.originals, slots=slots, orders=True,

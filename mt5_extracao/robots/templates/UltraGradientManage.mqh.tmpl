@@ -1,0 +1,172 @@
+bool UGOwn(const UGState &s,const int i)
+{
+   return s.ticket[i]>0 && UltraOwn(s.ticket[i],s.magic) &&
+      PositionGetInteger(POSITION_IDENTIFIER)==s.identifier[i] &&
+      PositionGetInteger(POSITION_TYPE)==(s.side>0 ? POSITION_TYPE_BUY : POSITION_TYPE_SELL);
+}
+
+void UGFault(UGState &s,const string why)
+{
+   s.retired=true;ultra_failed=true;
+   PrintFormat("%sGRIDFAULT|%I64d|%I64d|%s",UltraPrefix,s.magic,ultra_msc,why);
+}
+
+bool UGRegister(UGState &s,const int i,const HDKExecutionResultV1 &result)
+{
+   ulong ticket=result.order_ticket;
+   if(i<0 || i>=s.count || s.ticket[i]!=0 || ticket==0 || result.deal_ticket==0 ||
+      !UltraOwn(ticket,s.magic) || (int)result.state!=4 ||
+      PositionGetInteger(POSITION_TYPE)!=(s.side>0 ? POSITION_TYPE_BUY : POSITION_TYPE_SELL) ||
+      UGPrice(PositionGetDouble(POSITION_SL))!=s.stop ||
+      MathAbs(PositionGetDouble(POSITION_VOLUME)-s.unit_lot*s.weight[i])>1e-8)
+   {UGFault(s,"fill");return false;}
+   long id=PositionGetInteger(POSITION_IDENTIFIER);
+   for(int j=0;j<s.count;j++)if(id<=0 || s.identifier[j]==id){UGFault(s,"identidade");return false;}
+   s.ticket[i]=ticket;s.identifier[i]=id;
+   s.fill[i]=UGPrice(PositionGetDouble(POSITION_PRICE_OPEN));
+   s.units[i]=(long)MathRound(PositionGetDouble(POSITION_VOLUME)/SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP));
+   if(i==0)
+   {
+      if(s.fill[i]!=s.origin){UGFault(s,"ancora");return false;}
+      s.cycle=id;s.opened_tick=ultra_ticks;
+   }
+   s.filled++;
+   Print(s.bill);s.bill="";
+   long avg=UGAverage(s);
+   if(s.mode==UG_VECTOR)s.target=avg+s.side*s.offset;
+   PrintFormat("%sGRIDFILL|%I64d|%I64d|%I64d|%I64d|%d|%I64d|%I64u|%I64u|%d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d",
+      UltraPrefix,s.magic,ultra_msc,ultra_ticks,s.cycle,i,id,ticket,result.deal_ticket,s.side,
+      UGLevel(s,i),s.fill[i],s.units[i],avg,s.stop,s.target,s.stride,s.anchor);
+   return true;
+}
+
+bool UGFinish(UGState &s,CHDKSafeExecutor &exec,const string why)
+{
+   if(!s.filled)return true;
+   s.retired=true;
+   bool ok=true;
+   for(int i=s.count-1;i>=0;i--)
+   {
+      if(s.ticket[i]==0 || !PositionSelectByTicket(s.ticket[i]))continue;
+      if(!UGOwn(s,i) || !UltraClose(exec,s.magic,s.ticket[i],why,0) || PositionSelectByTicket(s.ticket[i]))
+         ok=false;
+   }
+   if(!ok){UGFault(s,"encerramento");return false;}
+   PrintFormat("%sGRIDEND|%I64d|%I64d|%I64d|%I64d|%d|%s",UltraPrefix,s.magic,ultra_msc,ultra_ticks,s.cycle,s.filled,why);
+   for(int i=0;i<s.count;i++){s.ticket[i]=0;s.identifier[i]=0;s.units[i]=0;}
+   s.closed=ultra_bar;s.filled=0;
+   return true;
+}
+
+bool UGProtect(UGState &s,CHDKSafeExecutor &exec,const double price,const string why)
+{
+   long next=UGPrice(price);
+   if(next<=0 || (next-s.stop)*s.side<=0)return false;
+   double mark=SymbolInfoDouble(_Symbol,s.side>0 ? SYMBOL_BID : SYMBOL_ASK);
+   // Repetir exatamente a comparação binária do ModifySL antes de registrar a intenção.
+   double minimum=CHDKSafeExecutor::MinStopDistance(_Symbol);
+   if(s.side>0 ? UGValue(next)>mark-minimum : UGValue(next)<mark+minimum)return false;
+   for(int i=0;i<s.count;i++)if(s.ticket[i]!=0)
+   {
+      if(!UGOwn(s,i) || !UltraProtect(exec,s.magic,s.ticket[i],UGValue(next),why) ||
+         !UGOwn(s,i) || UGPrice(PositionGetDouble(POSITION_SL))!=next)
+      {UGFault(s,"protecao");return false;}
+   }
+   if(!UGOwn(s,0)){UGFault(s,"raiz");return false;}
+   s.stop=next;
+   PrintFormat("%sGRIDMOVE|%I64d|%I64d|%I64d|%I64d|%I64d|%s",UltraPrefix,s.magic,ultra_msc,ultra_ticks,s.cycle,next,why);
+   return true;
+}
+
+// Uma redução proporcional do conjunto. O alvo vigente fica congelado e a grade deixa de acumular.
+void UGReduce(UGState &s,CHDKSafeExecutor &exec,const long mark)
+{
+   if(s.retired || s.trigger<=0 || s.filled<2 || ultra_ticks==UltraTickCount ||
+      (mark-UGAverage(s))*s.side*1000<s.initial_risk*s.trigger)return;
+   double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+   long minimum=(long)MathCeil(SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN)/step-1e-8);
+   long lots[9];
+   for(int i=0;i<s.count;i++)if(s.ticket[i]!=0)
+   {
+      lots[i]=(s.units[i]*s.fraction)/10000;
+      if(lots[i]<minimum || s.units[i]-lots[i]<minimum)return;
+   }
+   s.retired=true;
+   for(int i=0;i<s.count;i++)if(s.ticket[i]!=0)
+   {
+      double volume=NormalizeDouble(lots[i]*step,8);
+      long left=s.units[i]-lots[i];
+      if(!UGOwn(s,i) || !UltraClose(exec,s.magic,s.ticket[i],"grid_partial",volume) ||
+         !UGOwn(s,i) || MathAbs(PositionGetDouble(POSITION_VOLUME)-left*step)>1e-8 ||
+         UGPrice(PositionGetDouble(POSITION_SL))!=s.stop)
+      {UGFault(s,"parcial");return;}
+      PrintFormat("%sGRIDPART|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d",
+                  UltraPrefix,s.magic,ultra_msc,ultra_ticks,s.cycle,s.identifier[i],s.units[i],lots[i],left,mark);
+      s.units[i]=left;
+   }
+}
+
+void UGSync(UGState &s,CHDKSafeExecutor &exec,const MqlTick &tick)
+{
+   if(!s.filled)return;
+   for(int i=0;i<s.count;i++)if(s.ticket[i]!=0)
+   {
+      if(!PositionSelectByTicket(s.ticket[i])){UGFinish(s,exec,"saida de nivel");return;}
+      if(!UGOwn(s,i) || UGPrice(PositionGetDouble(POSITION_SL))!=s.stop ||
+         MathAbs(PositionGetDouble(POSITION_VOLUME)-s.units[i]*SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP))>1.e-8)
+      {UGFault(s,"posse");return;}
+   }
+   long mark=UGPrice(s.side>0 ? tick.bid : tick.ask);
+   if(s.target>0 && (mark-s.target)*s.side>=0)UGFinish(s,exec,"alvo coletivo");
+   else if((mark-s.stop)*s.side<=0)UGFinish(s,exec,"stop coletivo");
+   else UGReduce(s,exec,mark);
+}
+
+// Um toque consome a perna uma única vez. Nenhum envio pendente na corretora.
+void UGDrive(UGState &s,CHDKSafeExecutor &exec,CHDKPortfolioRiskGuard &guard,CHDKRiskGuard &risk,
+             const MqlTick &tick)
+{
+   if(!s.filled || s.retired || ultra_failed || s.opened_tick==ultra_ticks ||
+      ultra_ticks>=UltraTickCount || OrdersTotal()!=0)return;
+   double price=s.side>0 ? tick.ask : tick.bid;
+   long mark=UGPrice(s.side>0 ? tick.bid : tick.ask),entry=UGPrice(price);
+   ENUM_ORDER_TYPE type=s.side>0 ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   for(int i=1;i<s.count;i++)
+   {
+      if(!UGReady(s,i,entry))continue;
+      double stop=UGValue(s.stop),lot=NormalizeDouble(s.unit_lot*s.weight[i],8);
+      double loss=0,margin=0;
+      string reason=UltraAdmission(tick);
+      double target=s.mode==UG_VECTOR || s.target==0 ? 0 : UGValue((s.target-entry)*s.side);
+      double minimum=CHDKSafeExecutor::MinStopDistance(_Symbol);
+      if((mark-s.stop)*s.side<=0 || (price-stop)*s.side<minimum ||
+         (s.target!=0 && (s.target-entry)*s.side<=0) ||
+         (s.target!=0 && s.mode!=UG_VECTOR && target<minimum) ||
+         (mark-s.stop)*s.side*SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE)+1.e-10<minimum)
+         reason="grade:distancia";
+      if(reason=="" && !UltraAmounts(type,price,stop,lot,loss,margin))reason="ultra:calculo";
+      string intent=StringFormat("%I64d:grid:%I64d:%d",(long)ultra_bar,s.cycle,i);
+      if(reason!="" || !UltraReconcile(reason) || !exec.TradingAllowed(_Symbol,reason) ||
+         !UltraFitLot(guard,s.magic,type,price,stop,lot,loss,reason,i) ||
+         !risk.CheckEntry(_Symbol,type,loss,reason) || !exec.EntryIntent(intent,ultra_bar,reason))
+      {
+         PrintFormat("%sGRIDVETO|%I64d|%I64d|%I64d|%I64d|%d|%s",UltraPrefix,s.magic,ultra_msc,ultra_ticks,s.cycle,i,reason);
+         s.retired=true;
+         if(reason=="" || reason=="ultra:calculo" || reason=="ultra:cotacao" ||
+            reason=="ultra:exposicao" || reason=="ultra:aguarda_conciliacao")UGFault(s,"controle");
+         return;
+      }
+      UltraPlan(s.magic,type,lot,price,stop,target,loss);
+      HDKExecutionResultV1 observed;ulong ticket=0;
+      bool opened=exec.OpenObserved(_Symbol,type,lot,MathAbs(price-stop),target,"UltraGrid",ticket,observed,reason,stop);
+      UltraSampleMargin();UGPeak();
+      PrintFormat("%sGRIDORDER|%I64d|%I64d|%d|%d|%d|%u|%I64u|%I64u|%.8f|%s",UltraPrefix,s.magic,ultra_msc,(int)type,
+                  (int)observed.state,observed.attempts,observed.retcode,observed.order_ticket,observed.deal_ticket,observed.requested_volume,reason);
+      if(!opened){UGFault(s,"envio");return;}
+      if(!UGRegister(s,i,observed))return;
+   }
+   long shift=UGShift(s,mark);
+   if(shift!=0 && UGProtect(s,exec,UGValue(s.stop+shift),"grid_anchor"))s.anchor+=shift;
+   long next=UGTrailing(s,mark);
+   if(next!=s.stop)UGProtect(s,exec,UGValue(next),"grid_pyramid");
+}

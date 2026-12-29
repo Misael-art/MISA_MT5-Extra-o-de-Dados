@@ -299,7 +299,9 @@ def test_mql_template_fail_closed_checks_and_package_hash():
         generator.package_bytes(packet)
 
 
-@pytest.mark.parametrize("defect, state", [("", "verified"), ("history", "diverged"), ("coverage", "diverged")])
+@pytest.mark.parametrize("defect, state", [("", "verified"), ("history", "diverged"), ("coverage", "diverged"),
+                                            ("offset", "diverged"), ("ms", "diverged"), ("cost", "diverged"),
+                                            ("fill", "diverged")])
 def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path, monkeypatch, defect, state):
     """A recuperação consome os artefatos, preserva a posição e jamais cria outra sessão."""
     _, ctx = env()
@@ -314,6 +316,19 @@ def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path,
     book = [dict(_trade(i, start*1000, end*1000, net), steps=1, side=1, entry=start, exit=end,
                  costs=dict(commission=-2,fee=0,swap=0)) for i,(start,end,net) in
             enumerate(((60,241,998),(180,242,-502)))]
+    for row in book:
+        gross = row["net"] + 2
+        row["fills"] = [[row["entry_msc"],10000,1,0,-1,0,0],
+                        [row["exit_msc"],10000+gross//10,1,gross,-1,0,0]]
+    if defect == "fill":
+        book[0]["fills"][0][1] += 1
+    if defect == "offset":
+        book[0]["net"] += 1
+        book[1]["net"] -= 1
+    if defect == "ms":
+        book[0]["exit_msc"] += 1
+    if defect == "cost":
+        book[0]["costs"].update(commission=-1, fee=-1)
     plan = bundle["preset"]["policy"]
     plan.update(variant="plus", study_contract="position_reserves_v1", margin_buffer_pct=20,
                 deposit_cents=100000, routes=routes, plan_sha256=PLAN,
@@ -359,6 +374,10 @@ def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path,
     else:
         assert receipt["attribution"]["journal_verified"]
         assert receipt["attribution"]["matched"] == 2 and receipt["attribution"]["delta"] == 0
+    if defect in ("offset","ms","cost","fill"):
+        assert "projection_mismatch" in result["result"]["issues"]
+        assert result["result"]["attribution"]["differences"] == {
+            {"offset":"net","ms":"exit_msc","cost":"costs","fill":"fills"}[defect]: 2 if defect=="offset" else 1}
     if defect == "coverage":
         assert "real_ticks_report" in result["result"]["issues"]
     assert result["result"]["cash"] == 100496
@@ -367,3 +386,124 @@ def test_readback_reconciles_protected_session_after_process_loss(env, tmp_path,
     (root/("receipt-"+saved["receipt"]+".json")).write_text("{}",encoding="utf-8")
     with pytest.raises(ValueError):
         attempts.evidence(db,ctx.config,saved)
+
+
+@pytest.mark.parametrize("bad", [[], ["0"]*6, ["0"]*8, ["0","0","NaN","0","0","0","0"], ["1"]*7])
+def test_incomplete_or_nonfinite_rules_cannot_qualify(bad):
+    observer = _reference()
+    observer.rules["1"][2] = None
+    observer.consume("RULES", ["1", *bad])
+    assert observer.reasons["rules"] == 1
+
+
+def test_measured_latency_covers_every_cycle_and_bounds_tail(tmp_path):
+    bundle,ticks,log,report = _artifacts(tmp_path)
+    bundle["latency_schema"]="upper_us_v1"
+    hist = "\n".join(MARKER+"LATENCY|"+v for v in ("0|1|10","0|3|1","1|1|3","1|2|1"))
+    def compare(lines):
+        return audit.compare(bundle,ticks,log+"\n"+lines,report,tmp_path,tmp_path,reference=_reference())
+    assert "latency_coverage" in compare("")["issues"]
+    receipt = compare(hist)
+    assert receipt["status"]=="portfolio_matches", receipt["issues"]
+    times = receipt["performance"]["latency"]
+    assert times["tick"]==dict(samples=11,width_us=10,p50_upper_us=10,p95_upper_us=25,p99_upper_us=25)
+    assert times["bar"]["p99_upper_us"]==120
+    for invalid in (hist+"\n"+hist,hist.replace("|1|10","|1|9"),hist.replace("0|1|10","0|0|10").replace("1|1|3","1|0|3")):
+        assert "latency_coverage" in compare(invalid)["issues"]
+
+
+def test_no_common_tick_and_overflow_bin_are_not_interpolated():
+    perf=dict(ticks=1,bars=1,tick_max_us=0,bar_max_us=987654,total_us=987654)
+    hist=audit.latency([["1","1001","1"]],perf)
+    assert hist["tick"]["samples"]==0 and hist["bar"]["p95_upper_us"]==987654
+
+
+def test_demo_history_and_event_projection_are_strict_and_separate(env,tmp_path):
+    _,ctx=env()
+    base = tmp_path/"original"
+    manifest,raw,_ = _capture(ctx,base)
+    data = np.frombuffer(raw,dtype=market.TICK).copy()
+    data["flags"][1:] |= 0x400
+    raw_history = data.tobytes()
+    (base/"ticks.bin").write_bytes(raw_history)
+    manifest.update(symbol="EURUSD",tick_sha256=sha256(raw_history).hexdigest())
+    del manifest["manifest_hash"]
+    key = digest(manifest)
+    (base/"manifest.json").write_text(json.dumps(dict(manifest,manifest_hash=key)))
+
+    def read(content, *, history=False, count=3, build=6410):
+        prefix = "MT5X_ULTRA_HISTORY|" if history else market.PROBE_MARKER
+        log = f"{prefix}BEGIN|{key}|ab|EURUSD|{build}|2\n{prefix}END|ab|{count}|1|0"
+        target=tmp_path/"read.bin"
+        target.write_bytes(content)
+        return market.compare_probe(base,target,binding="ab",agent_journal=log,manifest_hash=key,history=history)
+    exact = read(raw_history,history=True)
+    assert exact["status"]=="tick_stream_matches"
+    events = read(raw)
+    assert events["status"]=="diverged" and events["quotes_exact"]
+    proof = events["projection"]
+    assert proof["removed"]==2 and proof["reconstructed_sha256"]==exact["tape_sha256"]
+    assert not any(proof[k] for k in ("raw_identical","economic_approval","activation_authorized"))
+    assert market.diagnose_history(events,exact)["status"]=="event_difference"
+    copied = read(raw,history=True)
+    assert market.diagnose_history(events,copied)["status"]=="tester_history_difference"
+    assert market.diagnose_history(exact,exact)["status"]=="exact"
+    assert "projection" not in read(raw,build=6411)
+    short = read(raw[:104],count=2)
+    assert short["status"]=="incomplete" and not short["quotes_exact"]
+    assert market.diagnose_history(short,exact)["status"]=="incomplete"
+    with pytest.raises(ValueError):
+        market.diagnose_history(events,dict(exact,binding="different"))
+    for field,value in (("flags",0x402),("flags",3),("bid",100.01),("volume",1),("time_msc",1002)):
+        change = np.frombuffer(raw,dtype=market.TICK).copy()
+        change[field][0] = value
+        assert "projection" not in read(change.tobytes())
+    assert (base/"ticks.bin").read_bytes()==raw_history
+
+
+def test_tester_history_hypothesis_does_not_adapt_to_another_cutoff(tmp_path):
+    size=131077
+    data=np.zeros(size,dtype=market.TICK)
+    data["flags"]=0x486
+    data["time_msc"]=np.arange(size)
+    data["bid"]=1.11
+    data["ask"]=1.12
+    source=tmp_path/"source"
+    source.mkdir()
+    (source/"ticks.bin").write_bytes(data.tobytes())
+    doc=dict(schema=market.SCHEMA,coverage=dict(rows=size,executable=True),bytes=data.nbytes,
+             symbol="EURUSD",source=dict(mode="demo"),tick_sha256=sha256(data.tobytes()).hexdigest())
+    key=digest(doc)
+    (source/"manifest.json").write_text(json.dumps(dict(doc,manifest_hash=key)))
+    log=f"MT5X_ULTRA_HISTORY|BEGIN|{key}|ab|EURUSD|6410|2\nMT5X_ULTRA_HISTORY|END|ab|{size}|1|0"
+    out=tmp_path/"tester.bin"
+    def read():
+        out.write_bytes(data.tobytes())
+        return market.compare_probe(source,out,binding="ab",agent_journal=log,manifest_hash=key,history=True)
+    data["flags"][5:]=0x86
+    assert read()["projection"]["from_ordinal"]==5
+    data["flags"][4]=0x86
+    assert "projection" not in read()
+
+
+def test_spread_guard_checks_trigger_quote_before_intent():
+    host = (generator._TEMPLATES/"UltraMarketPortfolio.mq5.tmpl").read_text(encoding="utf-8")
+    code = host[host.index("bool UltraStopAllowed"):host.index("bool UltraAmounts")]
+    assert "buy ? tick.bid : tick.ask" in code
+    assert "buy ? close_points-stop_points : stop_points-close_points" in code
+    assert "distance>0 && distance>=level" in code
+    assert "SYMBOL_TRADE_STOPS_LEVEL" in code
+
+
+@pytest.mark.parametrize("side,stop,minimum,valid", [
+    ("0",109013,0,False), ("0",108995,0,False), ("0",108994,0,True),
+    ("0",108993,2,True), ("0",108994,2,False),
+    ("1",109013,0,False), ("1",109055,0,False), ("1",109056,1,True), ("1",109056,2,False)])
+def test_spread_guard_rejects_unjustified_refusal(side,stop,minimum,valid):
+    entry=["7","1000",side,"1","0","0","0","0","0","ultra:stop_"+("bid" if side=="0" else "ask")]
+    trace=["7","1000",side,"108995","109055",str(stop),str(minimum)]
+    assert audit.stop_checks([entry],[trace]) is (not valid)
+    assert not audit.stop_checks([entry],[])
+    assert not audit.stop_checks([entry],[trace,trace])
+    entry[4]="1"
+    assert not audit.stop_checks([entry],[trace])

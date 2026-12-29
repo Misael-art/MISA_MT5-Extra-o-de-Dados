@@ -69,7 +69,8 @@ def prepare(ctx,robots,plan,*,guard,progress):
     try:
         root=attempts.folder(db,config,state)
         root.mkdir(exist_ok=False,parents=True,mode=0o700)
-        guard.check(path=root,reserve_bytes=estimate["per_tape"]*2)
+        copies=3 if plan.get("purpose")=="diagnostic_only" else 2
+        guard.check(path=root,reserve_bytes=estimate["per_tape"]*copies+(estimate["rows"] if copies==3 else 0))
         manifest=market.capture(db,plan,observed,root/"market",check=guard.check,progress=progress)
         _same_market(ctx,plan,manifest,owner)
         progress("Conferindo o motor de cada participante e gerando o Ultra de pesquisa…")
@@ -107,9 +108,12 @@ class PortfolioPass:
         require(common is not None,"Falta a pasta comum do Tester nesta instalação.")
         common_package=common/bundle["package_name"]
         common_tape=common/bundle["tape"]
-        require(not any(p.exists() or p.is_symlink() for p in (common_package,common_tape)),
+        outputs=[common_tape]
+        if "history_tape" in bundle:
+            outputs.append(common/bundle["history_tape"])
+        require(not any(p.exists() or p.is_symlink() for p in (common_package,*outputs)),
                 "Já há arquivos desta tentativa. Use a conferência, sem repetir o passe.")
-        check(path=common,reserve_bytes=self.state["bytes"]+bundle["package_size"])
+        check(path=common,reserve_bytes=self.state["bytes"]*len(outputs)+bundle["package_size"])
         _same_market(self.ctx,plan,self.manifest,self.owner)
         self.state=attempts.move(session.db,self.state,"compiling")
         self.progress("Compilando o Expert da carteira em perfil privado…")
@@ -160,7 +164,7 @@ class PortfolioPass:
             _same_market(self.ctx,plan,self.manifest,self.owner)
             _verify(target,bundle)
             require(_hash(installed)==binary and _hash(params_path)==self.state["set_sha256"]
-                    and _hash(common_package)==bundle["package_sha256"] and not common_tape.exists()
+                    and _hash(common_package)==bundle["package_sha256"] and not any(p.exists() or p.is_symlink() for p in outputs)
                     and _hash(archived)==self.state["ini"] and
                     _regular(directory/(key+".ini")).read_bytes()==_regular(archived).read_bytes()==ini.encode("utf-16"))
             return session._run_command(*args)
@@ -201,6 +205,17 @@ class AgentLogs:
                 all(self.hashes[file.name]==_hash(file) for file in self.files))
 
 
+def _report_proof(path,expected=None):
+    """Uma interrupção pode deixar fita e log sem relatório final. Nunca relançar."""
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size>0,
+            "Passe sem relatório final íntegro. Preserve a sessão. A conferência não repete o teste.")
+    require(path.stat().st_size<=64*1024**2,"O relatório ultrapassa o limite de leitura. Preserve a sessão.")
+    result=_hash(path)
+    if expected is not None:
+        require(result==expected,"O relatório do Tester mudou após a execução. Preserve a tentativa.")
+    return result
+
+
 def _artifacts(ctx,item,root,bundle,check):
     data=_session_path(ctx.config,item["session"])
     require(data.is_dir() and not data.is_symlink())
@@ -219,11 +234,8 @@ def _artifacts(ctx,item,root,bundle,check):
     transient=data/(key+".ini")
     if transient.exists() or transient.is_symlink():
         require(_hash(transient)==item["ini"], "O arquivo temporário do Tester diverge da tentativa.")
-    html=_regular(data/(key+".htm"))
-    require(html.stat().st_size<=64*1024**2,"O relatório ultrapassa o limite de leitura. Preserve a sessão.")
-    report_sha=_hash(html)
-    if item.get("report_sha256"):
-        require(report_sha==item["report_sha256"])
+    html=data/(key+".htm")
+    report_sha=_report_proof(html,item.get("report_sha256"))
     journal=AgentLogs(data,item["port"],check)
     common=mt5.common_files_dir(private)
     require(common is not None)
@@ -259,9 +271,17 @@ def _measure(ctx,plan,item,root,bundle,book,guard,progress):
         try:
             gap=portfolio_attribution.attribute(receipt,{},verified_rows=book)
             portfolio_journal.associate(receipt,gap,journal.splitlines())
+            gap["differences"]=portfolio_attribution.differences(gap)
+            if not portfolio_attribution.condition_links(plan, comparison["filled_conditions"], gap["positions"]):
+                issues.append("condition_ticket")
             receipt["attribution"]=gap
+            if gap["differences"]:
+                issues.append("projection_mismatch")
         except (ValueError,KeyError,TypeError,ArithmeticError):
+            gap=None
             issues.append("portfolio_attribution")
+    elif plan["study"]["full"]["n"]:
+        issues.append("projection_mismatch")
     if issues:
         comparison["status"]="portfolio_diverged"
     receipt["status"]=comparison["status"]
@@ -274,7 +294,7 @@ def _measure(ctx,plan,item,root,bundle,book,guard,progress):
                 peak=comparison["peak"]["chronological"],cash=comparison["final"]["cash"],
                 currency=bundle["account_currency"],native_ticks=ticks,real_pct=quality["real_tick_fraction_reported"],
                 reservations=comparison["reservations"],attribution=None if not gap else
-                {k:gap[k] for k in ("study","native","delta","components","matched","study_only","native_only","by_owner")})
+                {k:gap[k] for k in ("study","native","delta","components","matched","study_only","native_only","by_owner","differences")})
     state="diverged" if issues else "verified" if receipt["status"]=="portfolio_matches" else "insufficient"
     key=digest(receipt)
     out=root/("receipt-"+key+".json")
@@ -286,6 +306,29 @@ def _measure(ctx,plan,item,root,bundle,book,guard,progress):
         attempts.write(out,raw)
     require(_hash(out)==key)
     return attempts.move(ctx.db,item,state,result=result,receipt=key)
+
+
+def _launch(ctx,robots,plan,state,root,manifest,bundle,guard,progress):
+    """Mesma reserva atômica e mesmo perfil privado para as medições do Tester."""
+    db, config = ctx.db, ctx.config
+    owner=_verified_owner(ctx,plan,state)
+    _same_market(ctx,plan,manifest,owner)
+    job=PortfolioPass(ctx,robots,plan,root,manifest,bundle,owner,progress)
+    lead,=[r for r in robots if r.key==plan["routes"][0]["robot"]]
+    session=sessions.Session(db,config,lead,plan["symbol"],plan["timeframe"],mode="backtest",
+                              native_options=dict(control=guard,portfolio=job),visible=False)
+    job.state=attempts.move(db,state,"reserved",session=session.id)
+    try:
+        session.run()
+        if session.exception:
+            raise session.exception
+        require(session.state=="completed","O Tester não concluiu o passe privado.")
+        evidence=_session_manifest(session.directory)
+        require(evidence["run"]==session.record and evidence["owner_store"]==job.state["store"])
+        return attempts.move(db,job.state,"collecting",report_sha256=session.record["report_sha256"])
+    except Exception:
+        attempts.interrupted(db,job.state)
+        raise
 
 
 def evaluate(ctx,robots,request,*,guard,progress):
@@ -314,24 +357,7 @@ def evaluate(ctx,robots,request,*,guard,progress):
     progress("Aguardando uso exclusivo do Tester…")
     with mt5.tester_lease(guard.check):
         if action=="ultra_tester":
-            owner=_verified_owner(ctx,plan,state)
-            _same_market(ctx,plan,manifest,owner)
-            job=PortfolioPass(ctx,robots,plan,root,manifest,bundle,owner,progress)
-            lead,=[r for r in robots if r.key==plan["routes"][0]["robot"]]
-            session=sessions.Session(db,config,lead,plan["symbol"],plan["timeframe"],mode="backtest",
-                                      native_options=dict(control=guard,portfolio=job),visible=False)
-            job.state=attempts.move(db,state,"reserved",session=session.id)
-            try:
-                session.run()
-                if session.exception:
-                    raise session.exception
-                require(session.state=="completed","O Tester não concluiu o passe privado.")
-                evidence=_session_manifest(session.directory)
-                require(evidence["run"]==session.record and evidence["owner_store"]==job.state["store"])
-                state=attempts.move(db,job.state,"collecting",report_sha256=session.record["report_sha256"])
-            except Exception:
-                attempts.interrupted(db,job.state)
-                raise
+            state=_launch(ctx,robots,plan,state,root,manifest,bundle,guard,progress)
         else:
             # Um perfil ainda em uso impede a leitura no lease. Nunca compilar ou lançar na recuperação.
             if state["state"]=="collecting":
@@ -340,6 +366,95 @@ def evaluate(ctx,robots,request,*,guard,progress):
         try:
             final=_measure(ctx,plan,state,root,bundle,collected,guard,progress)
             return attempts.summary(final)
+        except Exception:
+            attempts.interrupted(db,state)
+            raise
+
+
+def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress, gradients=None, timeframe="M5", selected_only=False):
+    """Um único passe técnico com relógio e dados observados. Sem livro econômico."""
+    from ..laboratory import ultra_diagnostic
+    require(acknowledge is True, "Confirme um passe técnico exclusivo no Tester DEMO.")
+    db, config = ctx.db, ctx.config
+    terms = dict(server=window["source"]["server"], currency=window["account"]["currency"],
+                 leverage=window["account"]["leverage"])
+    _, observed = ctx.gateway.portfolio_observation(window["symbol"],terms)
+    guard.check()
+    plan = ultra_diagnostic.benchmark(robots,window,observed,count,gradients=gradients,timeframe=timeframe,selected_only=selected_only)
+    require(plan.get("purpose")==ultra_diagnostic.PURPOSE and "study" not in plan)
+    require(not guard.limits.max_jobs or guard.limits.max_jobs >= count+2,
+            "Orçamento insuficiente para a grade do ensaio.")
+    ready = prepare(ctx,robots,plan,guard=guard,progress=progress)
+    state = attempts.read(db,ready["attempt"])
+    root,manifest,bundle = _load(db,config,state,plan,robots,guard)
+    require(state["state"]=="ready" and ready["signature"]==digest(state)
+            and manifest["coverage"]["rows"]==window["rows"] and manifest["tick_sha256"]==window["tick_sha256"],
+            "A fita importada foi alterada. Prepare uma nova base de diagnóstico.")
+    with mt5.tester_lease(guard.check):
+        state = _launch(ctx,robots,plan,state,root,manifest,bundle,guard,progress)
+        try:
+            return diagnostic_readback(ctx,state,root,bundle,guard)
+        except Exception:
+            attempts.interrupted(db,state)
+            raise
+
+
+def diagnostic_readback(ctx, state, root, bundle, guard):
+    """A prova desta grade nunca recebe o estado verified, mesmo com cobertura perfeita."""
+    from ..laboratory import ultra_diagnostic
+    plan=bundle["preset"]["policy"]
+    require(plan.get("purpose")==ultra_diagnostic.PURPOSE and "study" not in plan
+            and state["plan"]==plan["plan_sha256"] and state["state"]=="collecting")
+    _,common,journal,html,tape,report_hash=_artifacts(ctx,state,root,bundle,guard.check)
+    ticks=market.compare_probe(root/"market",tape,binding=bundle["binding"],agent_journal=journal,
+                               manifest_hash=bundle["manifest_hash"],check=guard.check)
+    source=mt5.read_log_text(html)
+    quality=tester_report(source,"4")
+    metrics=ultra_diagnostic.measure(dict(bundle,binary_sha256=state["binary"]),ticks,journal,quality,guard.check,common,root,source)
+    if "history_tape" in bundle:
+        history=_regular(common/bundle["history_tape"])
+        require(history.resolve().parent==common.resolve() and history!=tape)
+        proof=market.compare_probe(root/"market",history,binding=bundle["binding"],agent_journal=journal,
+                                   manifest_hash=bundle["manifest_hash"],check=guard.check,history=True)
+        require(_hash(history)==proof["tape_sha256"])
+        metrics["tick_audit"]=market.diagnose_history(ticks,proof)
+        ticks["history"]=proof
+        if proof["status"]!="tick_stream_matches":
+            metrics["issues"].append("history_stream")
+    require(journal.unchanged() and _hash(html)==report_hash and _hash(tape)==ticks["tape_sha256"])
+    receipt=dict(bundle,attempt=state["attempt"],session=state["session"],binary_sha256=state["binary"],
+                 report_sha256=report_hash,journals=journal.hashes,status="diagnostic_only",
+                 tester_data_quality=quality,native_ticks=ticks,comparison=metrics,activation_authorized=False,economic_approval=False)
+    key=digest(receipt)
+    output=root/("receipt-"+key+".json")
+    if not output.exists():
+        attempts.write(output,encoded(receipt).encode())
+    require(_hash(output)==key)
+    item=attempts.move(ctx.db,state,"insufficient",result=metrics,receipt=key)
+    return attempts.summary(item)
+
+
+def recover_diagnostic(ctx, robots, key, *, signature, guard):
+    """Lê um resultado interrompido sem conectar, reservar, compilar ou chamar o terminal."""
+    import json
+    from ..laboratory.ultra_diagnostic import PURPOSE
+
+    db, config = ctx.db, ctx.config
+    with mt5.tester_lease(guard.check):
+        state = attempts.read(db,key)
+        view = attempts.summary(state)
+        require(view["signature"] == signature and view["can_recover"],
+                "Tentativa ativa, finalizada ou alterada. Releia o estado.")
+        package = _regular(attempts.folder(db,config,state)/"Ultra.json")
+        require(0 < package.stat().st_size <= 8388608 and _hash(package)==state["package"])
+        plan = json.loads(package.read_text(encoding="utf-8"))["policy"]
+        require(plan.get("purpose")==PURPOSE and "study" not in plan)
+        root, _, bundle = _load(db,config,state,plan,robots,guard)
+        if state["state"] in ("testing","collecting"):
+            state = attempts.interrupted(db,state)
+        state = attempts.move(db,state,"collecting")
+        try:
+            return diagnostic_readback(ctx,state,root,bundle,guard)
         except Exception:
             attempts.interrupted(db,state)
             raise

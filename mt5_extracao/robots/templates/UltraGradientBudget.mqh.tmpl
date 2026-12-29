@@ -1,0 +1,17 @@
+   double reserved=0,held_margin=0,held_own=0;
+   UGPending(magic,leg,reserved,held_margin,held_own);
+   if(grid>=0)
+   {
+      double ceiling=MathMin(ug[grid].ceiling,balance*ug[grid].budget/10000.);
+      if(leg>=ug[grid].count || lot!=initial || risk+held_own+own_loss>ceiling+1.e-8 ||
+         risk+held_own>room+1.e-8 || risk+held_own+own_loss>balance*ug[grid].budget/10000.+1.e-8)
+      {reason="grade:orcamento";return false;}
+   }
+   if(reserved+exposed+risk>balance*UltraCap/100.+1.e-8 || reserved+risk>available+1.e-8)
+   {reason="ultra:limite";return false;}
+   if(gross+margin+held_margin+reserved+exposed+risk>0.8*MathMin(balance,equity)+1.e-8)
+   {reason="ultra:margem";return false;}
+   if(grid>=0)
+      ug[grid].bill=StringFormat("%sGRIDRISK|%I64d|%I64d|%I64d|%d|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f|%.2f",
+                  UltraPrefix,magic,ultra_msc,ultra_ticks,leg,own_loss+risk+held_own,ug[grid].ceiling,
+                  exposed+risk+reserved,balance,gross+margin+held_margin,equity,reserved,risk,held_own);

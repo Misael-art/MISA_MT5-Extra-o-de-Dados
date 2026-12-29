@@ -3,6 +3,12 @@
 <a id="plus-integridade"></a>
 ## MT5 Plus · integridade do backtest e da evidência
 
+**Gradientes do UltraPreset em 28/12/2026** · [Etapas P0 a P8 e testes DEMO](INTEGRIDADE_BACKTESTS_PLUS.md#gradientes-ultra). O ensaio com os seis métodos de mercado atingiu 24 posições simultâneas, até cinco por ciclo. A bancada permanece exclusiva de pesquisa. Prazos, igualdade bruta da fita e qualificação econômica continuam pendentes.
+
+**Ciclo de pesquisa Ultra P0 a P8** · [Implementação e evidências](INTEGRIDADE_BACKTESTS_PLUS.md#ciclo-ultra). Os números deste ciclo seguem a revisão de carteira de 28/12 e são independentes das entregas históricas abaixo.
+**Homologação de 28/12** · [Qualificação e custos DEMO](INTEGRIDADE_BACKTESTS_PLUS.md#homologacao-ultra) e [desempenho, fita e interrupções](INTEGRIDADE_BACKTESTS_PLUS.md#desempenho-ultra). A dupla final confirmou as decisões e os negócios. A pré-validação eliminou a recusa 10016 observada. O prazo máximo e a igualdade bruta dos ticks seguem sem aprovação. Faltam candidatos econômicos admissíveis, dados históricos comprovados e duas janelas inéditas.
+
+
 [Estado e grau de confiança](ESTADO_MT5_PLUS_BACKTESTS.md) · [Guia de uso e reprodução](INTEGRIDADE_BACKTESTS_PLUS.md) · linha de trabalho a partir de UX-13 (`f6d23cadaecc`). A prévia permanece sem negociação.
 
 | Ordem | Entrega | Aceite |

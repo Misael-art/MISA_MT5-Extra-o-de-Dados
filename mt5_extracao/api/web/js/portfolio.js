@@ -26,6 +26,40 @@ function grouped(view, show) {
       }, show)));
 }
 
+function contributions(view, money, show) {
+  const output = h("div", {"aria-live":"polite"});
+  function report(data, start=0) {
+    const rows = data.conditions;
+    const alloc = data.allocation;
+    clear(output, h("details",{}, h("summary",{},"Risco e correlação por responsável"),
+      h("p",{},"Risco acumulado das entradas por prioridade · "+alloc.risk_cents.map(money).join(" / ")),
+      h("p",{},"Correlação do líquido em "+alloc.days+" dias com encerramento na carteira. Sem saída do grupo, o valor do dia é zero."),
+      table([{label:"Prioridades",value:r=>(r.left+1)+" e "+(r.right+1)},
+        {label:"Mesma entrada e lado",value:r=>r.same_entries},
+        {label:"Correlação diária",value:r=>r.correlation==null?"Sem amostra":fmt.num(r.correlation,3)}],alloc.pairs)),
+      h("p",{class:"hint"}, "Retirada de uma condição por vez, com nova disputa pela margem. " +
+      "A próxima condição só recebe prioridade se a anterior for removida antes do estudo. Valores a lotes fixos."),
+      table([{label:"Nº",value:r=>r.index+1},{label:"Estratégia",value:r=>r.strategy},
+        {label:"Origem",value:r=>r.run.slice(0,12)}, {label:"Prioridades",value:r=>r.precedences},
+        {label:"Admitidas",value:r=>r.accepted}, {label:"Substituições",value:r=>r.substitutions},
+        {label:"Sem a condição",value:r=>money(r.without.net_cents)},
+        {label:"Contribuição",value:r=>money(r.contribution_cents), cls:r=>fmt.signClass(r.contribution_cents)}
+      ],rows.slice(start,start+50)),
+      h("div",{class:"toolbar"},
+        h("button",{disabled:start===0,onclick:()=>report(data,start-50)},"Anteriores"),
+        h("span",{},(start+1)+" a "+Math.min(start+50,rows.length)+" de "+rows.length),
+        h("button",{disabled:start+50>=rows.length,onclick:()=>report(data,start+50)},"Próximas")));
+  }
+  return h("section",{},assessmentButton("Medir cada condição", {action:"ultra_analysis",plan:view.id},report),
+    h("p",{class:"hint"},"Gerar alternativas remove uma condição por vez se melhorar o líquido sem elevar a perda desde o pico nem a margem máxima projetada. O original é preservado."),
+    assessmentButton("Gerar carteiras reduzidas",{action:"ultra_optimize",plan:view.id},data=>{
+      clear(output,h("p",{},data.reason),
+        ...data.steps.map(step=>h("button",{onclick:async()=> {
+          try { show(await api(BASE+"plans/"+step.plan)); } catch(e) { clear(output,errorBox(e)); }
+        }},"Abrir sem "+step.run.slice(0,12)+" · "+money(step.after.net_cents))));
+    }),output);
+}
+
 function projection(view, show) {
   if (view.variant === "catalogue") return h("section", { class:"section" },
     h("h4", {}, "Catálogo Ultra · "+view.symbol+" "+view.timeframe+" · "+view.id.slice(0,12)),
@@ -59,6 +93,10 @@ function projection(view, show) {
     table([
       { label: "Prioridade", value: r => r.priority + 1 },
       { label: "Estratégia", value: r => r.strategy },
+      { label: "Método operacional", value: r => r.method ? h("details", {},
+        h("summary", {}, r.members ? "Regras da primeira condição" : "Compra, venda e gestão"),
+        ...Object.entries(r.method).map(([key, value]) => h("p", {}, h("strong", {}, key+" · "),value))) :
+        "Ficha indisponível" },
       { label: "Identificador MT5", value: r => r.magic },
       { label: "Pacote", value: r => r.members ? r.members+" condições · "+r.set_hash.slice(0,12) :
           r.package.slice(0, 12) + " · v" + r.revision },
@@ -76,6 +114,7 @@ function projection(view, show) {
       h("a", { class: "btn", href: BASE + "plans/" + view.id + "?download=true", download: "" }, "Baixar composição Ultra"),
       assessmentButton("Reproduzir composição", { action: "ultra_verify", plan: view.id }, show),
       view.verified && h("strong", {}, "Todas as origens e contribuições foram reproduzidas.")),
+    contributions(view, money, show),
     trialPanel(view));
 }
 
@@ -145,6 +184,9 @@ export function portfolioPanel(book) {
       clear(content,
         h("p", { class: "hint" }, "Uma grade congelada, um ativo e um tempo. A prioridade segue a ordem registrada na grade. " +
           "Gere e reimporte cada revisão, confirme teste e replay no Tester e salve o Manual verificado. Sem ativação de conta."),
+        data.financial && h("p", {class:data.financial.code === "documented" ? "hint" : "warn"},
+          "Origem do livro · " + data.financial.label + " · " + data.available +
+          " revisões prontas de " + data.items.length + " aprovadas na grade. Mínimo para compor · 2."),
         data.message ? h("p", { class: "notice" }, data.message) : null,
         ready.length >= 2 ? h("div", {class:"section"},
           h("p", {}, "Catálogo completo · "+ready.length+" revisões verificáveis de "+data.items.length+
@@ -155,13 +197,20 @@ export function portfolioPanel(book) {
             " participantes na mesma disputa por margem. O limite é do controle de risco nativo.")) : null,
         list,
         data.items.length && ready.length < 2 ? h("p", { class:"warn" }, "Faltam ao menos duas revisões compatíveis.") : null,
-        ready.length >= 2 ? h("div", { class: "toolbar" },
+        data.items.length >= 2 ? h("div", { class: "toolbar" },
           h("label", { class: "chip" }, "Teto de risco da carteira (%)", cap),
-          assessmentButton("Congelar e medir contribuições", request, refresh)) : null,
+          ready.length >= 2 && assessmentButton("Congelar e medir contribuições", request, refresh),
+          assessmentButton("Preparar presets e compor toda a grade aprovada", () => ({
+            action:"ultra_auto", run_id:book.run_id, signature:data.signature, roster:data.roster, cap_pct:cap.valueAsNumber
+          }), refresh),
+          h("p",{class:"hint"},"Gera e reimporta os presets da reserva, salva os qualificados no Manual e mede a carteira. " +
+            "Requer os dois passes DEMO de cada participante. As marcações individuais não limitam esta ação.")) : null,
         h("div", { class: "toolbar wrap" }, h("button", { onclick: () => refresh() }, "Atualizar revisões"),
           data.saved.map(item => h("button", { onclick: () => load(item.plan_sha256) },
             "Abrir " + item.plan_sha256.slice(0, 12) + " · " + fmt.dateTime(item.created_at)))), result);
-      if (opened) show(opened);
+      if (opened?.incomplete) clear(result, h("p",{class:"warn"},"Carteira pendente. Confira os testes individuais e repita a preparação."),
+        ...opened.pending.map(r => h("p",{},r.run.slice(0,12)+" · "+r.reason)));
+      else if (opened) show(opened);
     } catch (error) { if (mine === revision) clear(content, errorBox(error)); }
   }
   section.ontoggle = () => { if (section.open) refresh(); };

@@ -20,7 +20,7 @@ from ..presets import candidate_parity, candidates, execution, manual, STRATEGY_
 from ..robots import store as runs, tester_history
 from ..strategies import contract, verdicts
 from . import portfolio_attribution as attribution
-from .ultra_catalog import MARKET_NATIVE
+from .ultra_catalog import MARKET_NATIVE, method
 
 SCHEMA = "mt5x-carteira-campeoes/1"
 CATALOGUE = "mt5x-ultra-catalogue/1"
@@ -142,6 +142,10 @@ def _route(db, robots, selected, i, check, *, qualifications):
                  robot=body["robot"], source_fingerprint=package.manifest["native"]["robot"]["fingerprint"],
                  holdout=body["holdout"], reimport=body["reimport"], parameters=data["parameters"],
                  units=data["history"]["digits"], orientation=args["orientation"], operations=operations)
+    _require(args["strategy"]["params"] == data["parameters"] and
+             args["strategy"]["key"] == data["family"]["robot"].removeprefix("python:")
+             and args["orientation"]["mode"] == "normal" and method(route),
+             "A estratégia, o sentido ou o método diverge do pacote da carteira.")
     window = package.manifest["test_context"]
     basis = dict(symbol=scope["symbol"], timeframe=scope["timeframe"], currency=original["currency"],
                  deposit_cents=attribution.cents(window["deposit"]), manifest=data["manifest"],
@@ -177,7 +181,13 @@ def book_rows(i, proof, spec, settings):
         net = attribution.cents(trade["pnl"])
         _require(all(sum(attribution.cents(e[k]) for e in events) == parts[k] for k in parts))
         _require(sum(attribution.cents(e["profit"]) for e in events) + sum(parts.values()) == net)
-        rows.append(dict(owner=i, seq=seq, side=side, entry=a//1000, exit=b//1000, entry_msc=a, exit_msc=b,
+        fills = [[e["at_msc"], attribution._exact(e["price"], spec.tick_size),
+                  attribution._exact(e["volume"], spec.volume_step),
+                  *(attribution.cents(e[k]) for k in ("profit","commission","swap","fee"))] for e in events]
+        _require(fills[0][2] == sum(f[2] for f in fills[1:]) == attribution._exact(qty, spec.volume_step)
+                 and all(f[1] > 0 and f[2] > 0 for f in fills),
+                 "Os preenchimentos individuais não liquidam a posição.")
+        rows.append(dict(owner=i, seq=seq, side=side, fills=fills, entry=a//1000, exit=b//1000, entry_msc=a, exit_msc=b,
                          net=net, costs=parts, margin_cents=math.ceil(100*margin-1e-7),
                          risk_cents=math.ceil(100*risk-1e-7), steps=attribution._exact(qty, spec.volume_step)))
     _require(not by_id and sum(t["net"] for t in rows) == attribution.cents(proof["net_profit"]))
@@ -210,7 +220,7 @@ def _study(plan, trades, check):
                 projection="observed_fills_at_fixed_volume", independent_test=False, approved=False)
 
 
-def compose(db, robots, request, *, guard, progress, collected=None):
+def compose(db, robots, request, *, guard, progress, alternatives=None, collected=None):
     catalogue = request.get("action") == "ultra_catalogue"
     grouped = request.get("action") == "ultra_grouped"
     source = request
@@ -219,7 +229,7 @@ def compose(db, robots, request, *, guard, progress, collected=None):
         saved = read(db, request["catalogue"], include_catalogue=True)
         _require(saved["schema"] == CATALOGUE, "Escolha um catálogo com condições qualificadas.")
         source = saved["request"]
-        selection = Selection(saved, MAGIC_BASE)
+        selection = Selection(saved, MAGIC_BASE, alternatives)
     state, survivors = _cohort(db, source["run_id"])
     if catalogue or grouped:
         from ..robots.operational import MAX_VARIANTS
@@ -227,6 +237,10 @@ def compose(db, robots, request, *, guard, progress, collected=None):
         choices = options(db, source["run_id"])
         picks = _roster(choices["items"])
         _require(digest(picks) == source["roster"], "As revisões disponíveis mudaram. Atualize a seleção.")
+        if "subset" in source:
+            keep = set(source["subset"])
+            picks = [row for row in picks if row["run"] in keep]
+            _require([row["run"] for row in picks] == source["subset"], "A seleção reduzida mudou.")
         limit = MAX_VARIANTS
     else:
         picks = request["participants"]
@@ -290,7 +304,8 @@ def freeze(scope, routes, trades, request, *, check, shared=None):
                   cap_pct=str(cap), risk_pct=max(float(r["risk_pct"]) for r in routes),
                   start_msc=scope["start_msc"], end_msc=scope["end_msc"], deposit_cents=scope["deposit_cents"],
                   leverage=scope["terms"]["leverage"], index=idx, margin_buffer_pct=20,
-                  study_contract="position_reserves_v1", basis=scope, request=request,
+                  study_contract="fill_reserves_v2" if any("fills" in t for t in trades) else "position_reserves_v1",
+                  basis=scope, request=request,
                   variant="plus", deadlines_us=dict(bar=100000,tick=10000),
                   economic_approval=False, activation_authorized=False)
     if shared is not None:
@@ -368,13 +383,14 @@ def summary(plan):
                 conditions=sum(map(count, plan["routes"])), groups=len(plan["index"]["groups"]),
                 routes=[dict({k:item[k] for k in ("priority", "strategy", "risk_pct", "origin", "package", "revision",
                                                    "comparison", "candidate", "magic")},
-                             **({"members": count(item), "set_hash": digest(item["pool"])} if "pool" in item else {}))
+                             method=method(item), **({"members": count(item), "set_hash": digest(item["pool"])} if "pool" in item else {}))
                         for item in plan["routes"]],
                 economic_approval=False, activation_authorized=False)
 
 
-def reproduce(db, robots, ident, *, guard, progress, collected=None, include_catalogue=False):
+def reproduce(db, robots, ident, *, guard, progress, alternatives=None, collected=None, include_catalogue=False):
     plan = read(db, ident, include_catalogue=include_catalogue)
-    rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress, collected=collected)
+    rebuilt = compose(db, robots, plan["request"], guard=guard, progress=progress, collected=collected,
+                      **({"alternatives": alternatives} if alternatives is not None else {}))
     _require(encoded(plan) == encoded(rebuilt), "O estudo ou a carteira mudou. Preserve a revisão anterior.")
     return plan
