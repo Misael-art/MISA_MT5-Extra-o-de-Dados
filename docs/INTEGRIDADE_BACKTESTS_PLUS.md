@@ -1017,3 +1017,9 @@ Cobertura prevista em test_plus_ultra_tick_flags.py para perdas não contíguas,
 O planejamento separa EURUSD e GBPUSD, M5, M15 e H1, em até 64 recortes de um dia. Cada célula requer lançamento próprio. A seleção vincula a base ao servidor e à ordem dos ticks antes de exportar. O período do aquecimento e o cálculo do passo ATR acompanham a célula escolhida. Os custos de GBPUSD são uma hipótese emprestada do cenário de EURUSD, somente em contrato equivalente em USD. Essa hipótese não comprova o custo histórico.
 
 Testes adicionados para a matriz, para os períodos de aquecimento, para a assinatura local da fita e para alteração da máscara. A disponibilidade de um período na seleção não comprova um passe no terminal.
+
+### Etapa 4 · Redução parcial do conjunto
+
+Os seis Gradientes aceitam uma parcial opcional por ciclo em diagnóstico. O gatilho em milésimos do risco inicial usa o preço médio e deve anteceder o alvo explícito. Com pelo menos duas posições, confere a redução e a sobra mínimas em cada ticket, congela novas adições e registra os volumes. Um erro interrompe o ensaio e não representa uma operação atômica entre tickets. A auditoria exige que cada redução registrada corresponda a um negócio, à cotação e ao volume esperados.
+
+Foram incluídos exemplos de compra e venda, fração inválida, falta e duplicação de comprovante. Uso restrito ao ensaio. A evidência do Tester ainda é necessária para confirmar a execução da nova regra.

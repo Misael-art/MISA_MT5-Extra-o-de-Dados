@@ -14,7 +14,7 @@ def require(ok, reason="Plano de Gradiente incompatível com o ciclo do Ultra.")
         raise ValueError(reason)
 
 
-def plan(mode, levels, distance, *, weights=None, target_milli_r=0):
+def plan(mode, levels, distance, *, weights=None, target_milli_r=0, partial=None):
     """Distância em pontos ou milésimos do ATR fechado. Pesos inteiros da entrada e das adições."""
     require(mode in MODES and type(levels) is int and 1<=levels<=MAX_LEVELS)
     require(type(distance) is int and 1<=distance<=100000)
@@ -27,7 +27,14 @@ def plan(mode, levels, distance, *, weights=None, target_milli_r=0):
         require(target_milli_r>0, "Vetor exige um alvo coletivo a partir do preço médio.")
     if mode==MODES[5]:
         weights = weights+weights[1:]
-    return dict(schema=SCHEMA,mode=mode,levels=levels,position_limit=len(weights),
+    extra={}
+    if partial is not None:
+        require(type(partial) is dict and set(partial)=={"trigger_milli_r","fraction_bp"} and
+                all(type(v) is int for v in partial.values()) and
+                0<partial["trigger_milli_r"]<target_milli_r and 0<partial["fraction_bp"]<10000,
+                "A parcial precisa deixar saldo e ocorrer antes do alvo explícito.")
+        extra["partial"]=dict(partial)
+    return dict(**extra,schema=SCHEMA,mode=mode,levels=levels,position_limit=len(weights),
                 distance=distance,unit="milli_atr" if mode in ATR else "points",
                 weights=weights.copy(),target_milli_r=target_milli_r,
                 trigger="market_on_touch",exit="cycle",reentry="next_bar")
@@ -37,7 +44,7 @@ def validate(value):
     require(type(value) is dict and type(value.get("weights")) is list and
             type(value.get("levels")) is int and type(value.get("position_limit")) is int)
     expected = plan(value.get("mode"),value["levels"],value.get("distance"),
-                    weights=value["weights"][:value["levels"]+1],target_milli_r=value.get("target_milli_r"))
+                    weights=value["weights"][:value["levels"]+1],target_milli_r=value.get("target_milli_r"),partial=value.get("partial"))
     require(expected==value and digest(expected)==digest(value))
     return value
 

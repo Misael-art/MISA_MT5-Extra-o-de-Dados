@@ -12,7 +12,7 @@ from ..experiments.schema import digest
 from ..presets import ultra_gradient
 from . import ultra_market
 
-KINDS=("GRIDRISK","GRIDFILL","GRIDMOVE","GRIDORDER","GRIDEND","GRIDVETO","GRIDFAULT")
+KINDS=("GRIDPART","GRIDRISK","GRIDFILL","GRIDMOVE","GRIDORDER","GRIDEND","GRIDVETO","GRIDFAULT")
 
 
 def require(ok, field):
@@ -61,6 +61,7 @@ def inspect(plan,rows,deals,folder,check):
     times=[int(r[0]) for r in rates]
     opened,closed={},{}
     remaining={}
+    reductions={}
     orders={}
     maximum=0
     names={int(r["magic"]):r["strategy"] for r in plan["routes"]}
@@ -80,6 +81,9 @@ def inspect(plan,rows,deals,folder,check):
             require(d["entry"]=="DEAL_ENTRY_OUT" and pos in remaining and
                     d["owner"]==opened[pos]["owner"] and 0<d["steps"]<=remaining[pos],"saída")
             remaining[pos]-=d["steps"]
+            if remaining[pos]>0 and d["owner"] in owners:
+                require(pos not in reductions,"parcial repetida")
+                reductions[pos]=(d["owner"],d["msc"],d["steps"],remaining[pos],d["price"])
             if remaining[pos]==0:
                 closed[pos]=d["msc"]
                 del remaining[pos]
@@ -135,6 +139,15 @@ def inspect(plan,rows,deals,folder,check):
                 int(msc)==int(data[int(k)-1]["time_msc"]),"veto")
         vetoes[key]=(int(k),int(i))
         stats[m]["vetoes"]+=1
+    parts=defaultdict(list)
+    for row in rows["GRIDPART"]:
+        m,msc,k,cycle,pos,before,taken,left,mark=map(int,row)
+        key=m,cycle
+        require(key in groups and before==taken+left and
+                reductions.pop(pos,None)==(m,msc,taken,left,mark) and 1<=k<=end[key][1] and
+                msc==int(data[k-1]["time_msc"]),"comprovante parcial")
+        parts[key].append((k,pos,before,taken,left,mark))
+    require(not reductions,"redução não declarada")
     for key,fills in groups.items():
         check()
         m,cycle=key
@@ -152,7 +165,8 @@ def inspect(plan,rows,deals,folder,check):
         size=stride(spec,tick,float(terms["point"]),rates,times,root[1]//(period*1000)*period)
         require(size==root[15]>0,"ATR ou passo")
         minimum=max(float(terms.get(field,0)) for field in ("stops_level","freeze_level"))*float(terms["point"])+tick
-        replay(spec,fills,shifts[key],vetoes.get(key),b,data,tick,report,check,minimum)
+        replay(spec,fills,shifts[key],vetoes.get(key),b,data,tick,report,check,minimum,parts[key],
+               max(1,int(Decimal(str(terms.get("volume_min",step)))/step)))
     return dict(participants=stats,peak_by_strategy=dict(peaks),cycles=len(groups),fills=len(seen),peak=maximum,
                 coverage=digest({name:rows[name] for name in KINDS}),activation_authorized=False,
                 economic_approval=False)
@@ -163,7 +177,7 @@ def protection_ready(mark, price, side, minimum):
     return price<=mark-minimum if side>0 else price>=mark+minimum
 
 
-def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=None):
+def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=None, parts=(), min_steps=1):
     """Reproduz toques até a saída. Usa a ordem dos ticks mesmo em milissegundos iguais."""
     root=fills[0]
     first,side,origin,stop,gap=root[2],root[8],root[10],root[13],root[15]
@@ -183,6 +197,8 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
         require(first<=k<=end,"horário da proteção")
         changes[k].append((new,why))
     retired=False
+    reduced=False
+    partial=spec.get("partial")
     target=0
     for k in range(first,end+1):
         if k%4096==0:
@@ -194,6 +210,19 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
         if k<end:
             require((mark-stop)*side>0,"stop já tocado")
             require(not target or (target-mark)*side>0,"alvo já tocado")
+        if (partial and not retired and len(opened)>=2 and (k<end or parts and parts[0][0]==k)
+                and (target-mark)*side>0 and (mark-stop)*side>0
+                and (mark-avg)*side*1000>=abs(origin-root[13])*partial["trigger_milli_r"]):
+            expected=[]
+            for row in fills[:len(opened)]:
+                units=row[11]
+                taken=units*partial["fraction_bp"]//10000
+                expected.append((k,row[5],units,taken,units-taken,mark))
+            if all(min(e[3],e[4])>=min_steps for e in expected):
+                require(sorted(parts)==sorted(expected),"redução proporcional")
+                reduced=retired=True
+                report["partial_cycles"]=report.get("partial_cycles",0)+1
+                report["partial_tickets"]=report.get("partial_tickets",0)+len(parts)
         for new,why in changes[k]:
             if why in ("trailing","move_guard"):
                 require((new-stop)*side>0 and (mark-new)*side>0,"stop do sinal")
@@ -246,4 +275,4 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
                 require(why=="grid_pyramid" and spec["mode"]=="gradiente_direcional" and
                         refs and new==refs[-1],"pirâmide")
             stop=new
-    require(len(opened)==len(fills) and retired==(veto is not None),"cobertura de níveis")
+    require(len(opened)==len(fills) and reduced==bool(parts) and retired==(veto is not None or reduced),"cobertura de níveis")
