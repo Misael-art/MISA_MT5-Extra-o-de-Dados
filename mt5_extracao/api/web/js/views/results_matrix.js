@@ -21,6 +21,7 @@ export function renderResultsMatrix(container) {
   const legendBox = h("div");
   clear(container, h("section", { class: "card", "aria-label": "Matriz de resultados" },
     h("h2", {}, "Validar e comparar · Matriz de resultados", h("span", { class: "right" }, "robots.matrix · a mesma de mt5x panel")),
+    h("a", {class:"btn", href:"#/backtests?destino=comparar"}, "Comparar resultados por período"),
     h("p", { class: "hint muted" }, "Cada célula mostra o último ensaio gravado do robô, ativo e tempo. Veja o método, o período e o histórico na célula. Um resultado positivo por si só não aprova um robô. A disponibilidade da fonte ainda exige revisão antes de testar."),
     h("div", { class: "toolbar" }, h("label", { class: "chip" }, "Robô", robotSel), refresh, panelLink), status,
     gridBox, detailBox, h("h3", { class: "section" }, "Onde este robô deu positivo"), positivesBox,

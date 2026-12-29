@@ -1,3 +1,4 @@
+import { comparisonPanel } from "../comparison.js";
 import { params, reveal } from "../destination.js";
 import { coverageText, qualityText, revealReview } from "../series.js";
 import { contractControls, entryAudit } from "../contracts.js";
@@ -38,7 +39,9 @@ export function render(main) {
   let chart, refresh = 0, selection = 0, offset = 0;
   const batchBox = h("div");
   const infoBox = h("div");
+  const comparison = comparisonPanel(params().get("destino") === "comparar");
   clear(main, viewHeader("Backtests", "Backtest de uma estratégia num ativo, lote de robôs Python em várias séries e o guia das estratégias, pelos mesmos serviços da CLI. O livro compara revisões compatíveis no Tester DEMO."),
+    comparison.root,
     h("section", { class: "card", id:"individual-prepare" }, h("h2", {}, "Backtest de estratégia"), h("p", { class: "hint" }, "O mesmo de mt5x backtest: uma estratégia num ativo e TF, com parâmetros e período opcionais."), strategyBox),
     h("section", { class: "card section", id: "individual-history" }, h("h2", {}, "Resultados individuais"),
       h("p", { class: "hint" }, "Estratégias e robôs Python. Ao reabrir o Plus, o teste interrompido recomeça com a série salva. Uma pausa manual aguarda Retomar."), archive, opened),
@@ -613,5 +616,5 @@ export function render(main) {
     }
   }
 
-  return () => { alive = false; window.removeEventListener("individual-update", reload); chart?.dispose(); clearTimeout(timer); equityView?.dispose(); };
+  return () => { alive = false; comparison.dispose(); window.removeEventListener("individual-update", reload); chart?.dispose(); clearTimeout(timer); equityView?.dispose(); };
 }

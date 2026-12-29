@@ -63,6 +63,7 @@ def aggregate(plan, rows, deals, data, check):
             from ..composition.gradient_options import LABELS
             initial += " · "+LABELS["entry"][rules["entry"]["mode"]]
         entries, exits, samples = {}, {}, []
+        closed_cycles = []
         cash = peak = dd = native = stressed = max_lots = min_lots = 0
         high = low = peak_count = adds = prior = 0
         for cycle, fills in sorted(groups[owner].items(), key=lambda pair:pair[1][0][2]):
@@ -142,6 +143,7 @@ def aggregate(plan, rows, deals, data, check):
             dd, peak = max(dd,peak-cash),max(peak,cash)
             duration = int(data[last-1]["time_msc"])-int(data[first-1]["time_msc"])
             samples.append((cash-before,duration))
+            closed_cycles.append([int(data[last-1]["time_msc"]), int(side), cash-before])
         winners = [n for n,_ in samples if n>0]
         losers = [n for n,_ in samples if n<0]
         for group in (entries,exits):
@@ -155,6 +157,7 @@ def aggregate(plan, rows, deals, data, check):
             win_rate=len(winners)*100/len(samples) if samples else None,
             gross_win=sum(winners),gross_loss=sum(losers),net=cash,native=native,stressed=stressed,
             max_buy=float(step*max_lots),max_sell=float(step*min_lots),mfe=high,mae=low,dd=dd,
+            closed_cycles=closed_cycles, rules=route["gradient_preset"].get("operational"),
             entries=entries,exits=exits))
     require(not any(parts.values()), "registro de parcial sem negócio")
     totals = {key:sum(row[key] for row in result) for key in
