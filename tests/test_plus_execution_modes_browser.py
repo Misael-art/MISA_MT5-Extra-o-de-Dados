@@ -36,11 +36,17 @@ def test_compare_book(chrome_plus):
     key = "[...document.querySelectorAll('.run-book details')].find(d=>d.querySelector('summary')?.innerText==='Comparar modos nas mesmas entradas')"
     assert page.js(key+".querySelector('button.primary').disabled")
     page.click("Marcar todos os modos compatíveis")
-    assert page.js(key+".querySelectorAll('input:checked').length") == 8
+    assert page.js(key+".querySelectorAll('input:checked').length") == 11
     assert page.js(key+".querySelectorAll('input:disabled').length") == 2
+    page.click("Ajustar os Gradientes")
+    assert page.js(key + ".querySelectorAll('.gradient-options details').length") == 6
+    assert page.js(key + """.querySelector('input[aria-label="Gradiente vetor · Adições"]').value""") == "3"
+    page.click("Ajustar os Gradientes")
     page.click("Comparar selecionados")
     page.text("Referência reproduzida")
-    wait_for("oito modos", lambda:page.js(key+".querySelectorAll('tbody tr').length") == 8)
+    wait_for("onze modos", lambda: page.js(key+".querySelectorAll('tbody tr').length") == 11)
+    for label in ("Gradiente vetor", "Gradiente reancorado", "Gradiente reposição", "Pico por ciclo"):
+        page.text(label)
     page.js(key+".querySelector('table').scrollIntoView({block:'center'})")
     page.capture("modos-reproduzidos")
     assert not page.errors

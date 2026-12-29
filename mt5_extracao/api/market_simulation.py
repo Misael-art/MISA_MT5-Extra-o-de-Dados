@@ -12,6 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from mt5_extracao import timeframes
+from mt5_extracao.composition import ultra_gradients as gradients
 from mt5_extracao.strategies import indicators
 from . import chart_orders, simulation as sim
 
@@ -127,15 +128,11 @@ def _plan(command, grid, quote):
     """Plano congelado antes do primeiro fill. Grades permanecem em re-simulação."""
     if grid is None:
         return [command]
-    from mt5_extracao.trade_analytics.execution.engine import ExitPolicy
-    from mt5_extracao.trade_analytics.execution.modes import MODES
-
     check(quote["source"] in ("base", "terminal"), "Fonte de simulação desconhecida.")
     vector = isinstance(grid, dict) and grid.get("mode") == "gradiente_vetor"
     fields = {"mode", "levels", "distance"} | ({"volumes"} if vector else set())
     check(isinstance(grid, dict) and set(grid) == fields
-          and grid["mode"] in ("gradiente_fixo", "gradiente_dinamico", "gradiente_direcional",
-                               "gradiente_vetor", "gradiente_reancorado", "gradiente_reposicao")
+          and grid["mode"] in gradients.MODES
           and type(grid["levels"]) is int and 1 <= grid["levels"] <= 4
           and type(grid["distance"]) is int and 1 <= grid["distance"] <= 1000,
           "Confira o modo, de uma a quatro adições e o espaçamento da grade.")
@@ -148,26 +145,23 @@ def _plan(command, grid, quote):
           "Informe o vetor completo em unidades SIM, começando pelo volume da entrada.")
     replace = grid["mode"] == "gradiente_reposicao"
     check(sum(volumes) + (sum(volumes[1:]) if replace else 0) <= 5, "A grade ultrapassa cinco unidades de SIM.")
-    key = {"gradiente_reposicao": "gradiente_direcional", "gradiente_vetor": "gradiente_fixo", "gradiente_reancorado": "gradiente_dinamico"}
-    mode = MODES[key.get(grid["mode"], grid["mode"])]
-    policy = mode.policy(ExitPolicy(), {"niveis": grid["levels"], "k_atr": grid["distance"],
-                                        "espacamento_pontos": grid["distance"]})
-    distance = int(policy.grid_spacing_points or (policy.grid_spacing_atr * quote["atr"]))
-    check(distance > 0, "ATR anterior insuficiente para armar a grade.")
+    mode = grid["mode"]
+    try:
+        distance = gradients.stride(mode, grid["distance"] * (1000 if mode in gradients.ATR else 1),
+                                    atr=quote.get("atr"), point=1, tick=1)
+    except (ValueError, ArithmeticError):
+        raise sim.SimulationError("ATR anterior insuficiente para armar a grade.") from None
     direction = 1 if command["side"] == "compra" else -1
     mark = quote["bid" if direction > 0 else "ask"]
     check((mark - command["stop"]) * direction > 0, "O spread já atinge o stop. Confira os preços.")
-    forward = policy.grid_direction == "favor"
-    step = direction * distance * (1 if forward else -1)
-    legs = [command] + [dict(command, level=command["level"] + step * n, volume=volumes[n],
-                             intent_id=str(uuid.uuid4()), request_id=str(uuid.uuid4()),
-                             kind="stop" if forward else "limit")
-                        for n in range(1, policy.grid_levels + 1)]
-    if replace:
-        # Reservar cada retorno na mesma transação. Só o fill da stop habilita a limit.
-        for leg in legs[1:]:
-            legs.append(dict(leg, kind="limit", level=leg["level"] - step, after_fill=leg["intent_id"],
-                             intent_id=str(uuid.uuid4()), request_id=str(uuid.uuid4())))
+    weights = volumes + volumes[1:] if replace else volumes
+    legs = [command]
+    for i, offset, prior, volume in gradients.layout(mode, grid["levels"], weights)[1:]:
+        returning = i > grid["levels"]
+        kind = "stop" if mode in gradients.FORWARD and not returning else "limit"
+        legs.append(dict(command, level=command["level"] + direction * distance * offset,
+                         volume=volume, intent_id=str(uuid.uuid4()), request_id=str(uuid.uuid4()), kind=kind,
+                         **({"after_fill": legs[prior]["intent_id"]} if returning else {})))
     return legs
 
 
@@ -204,7 +198,7 @@ def _react(db, events, parent, now, quote):
         elif mode == "gradiente_vetor" and len(filled) > 1:
             total = sum(i["open"] for i in filled)
             cost = sum(i["entry_price"] * i["open"] for i in filled)
-            average = (cost + (total - 1 if sign == 1 else 0)) // total
+            average = gradients.average(sign, cost, total)
             target = average + event["command"]["target"] - root["entry_price"]
             for i in group:
                 move(i, "target", target, "Alvo pelo preço médio")
@@ -217,7 +211,7 @@ def _react(db, events, parent, now, quote):
             stride = abs(first["chart"]["level"] - root["entry_price"])
             advance = (price - root["entry_price"] - delta) * sign
             if stride and advance >= stride:
-                shift = sign * (advance // stride) * stride
+                shift = gradients.shift(sign, price, root["entry_price"] + delta, stride)
                 for i in group:
                     move(i, "stop", i["protection"]["stop"] + shift, "Reancoragem por ATR")
 

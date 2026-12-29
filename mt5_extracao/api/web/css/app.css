@@ -802,6 +802,12 @@ dialog.method-sheet { width: min(94vw, 56rem); max-width: 94vw; max-height: 90vh
 }
 .mode-choices > div { padding: .6rem; background: var(--page); border-radius: var(--radius-sm); }
 .mode-choices .hint { margin: .3rem 0 0; }
+.gradient-options { margin-block: .7rem; }
+.gradient-options > details { border-top: 1px solid var(--border); padding-block: .45rem; }
+.gradient-options .field { display: grid; gap: .3rem; font-size: .88rem; }
+.gradient-options .field[hidden] { display: none; }
+.gradient-options input { width: 10rem; max-width: 100%; }
+.gradient-options summary { cursor: pointer; }
 .mode-choices label { align-items: flex-start; white-space: normal; }
 
 .campaign-archive button[aria-pressed="true"] { color: var(--ink); font-weight: 700; }

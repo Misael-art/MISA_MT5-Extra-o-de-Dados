@@ -60,7 +60,37 @@ def condition(route):
 def legs(spec):
     """(índice, deslocamento assinado na direção da operação, pré-requisito, peso)."""
     spec = validate(spec)
-    n = spec["levels"]
-    direction = 1 if spec["mode"] in FORWARD else -1
+    return layout(spec["mode"], spec["levels"], spec["weights"])
+
+
+def layout(mode, n, weights):
+    """Geometria comum do simulador (unidades SIM), das barras e do Ultra (lotes)."""
+    require(mode in MODES and type(n) is int and 1 <= n <= MAX_LEVELS)
+    require(len(weights) == 1 + n * (2 if mode == MODES[5] else 1))
+    direction = 1 if mode in FORWARD else -1
     return [(i, direction*i if i<=n else i-n-1, i-1 if i<=n else i-n, weight)
-            for i,weight in enumerate(spec["weights"])]
+            for i,weight in enumerate(weights)]
+
+
+LABELS = dict(zip(MODES, ("Fixo", "Dinâmico ATR", "Direcional", "Vetor", "Reancorado", "Reposição")))
+
+
+def stride(mode, distance, *, atr, point, tick):
+    """Passos inteiros de preço. ATR sempre da barra fechada anterior à entrada."""
+    from decimal import Decimal, ROUND_HALF_UP
+    require(mode in MODES)
+    unit = Decimal(str(atr)) / 1000 if mode in ATR else Decimal(str(point))
+    require(unit.is_finite() and unit > 0, "Distância ou ATR fechado indisponível para o Gradiente.")
+    steps = (Decimal(str(distance)) * unit / Decimal(str(tick))).to_integral_value(rounding=ROUND_HALF_UP)
+    require(steps.is_finite() and steps > 0, "Distância do Gradiente menor que um tick.")
+    return int(steps)
+
+
+def average(side, weighted_ticks, units):
+    """Mesmo arredondamento conservador de UGAverage em MQL5."""
+    return (weighted_ticks + (units - 1 if side > 0 else 0)) // units
+
+
+def shift(side, mark, anchor, step):
+    """Deslocamento a favor, exclusivamente em degraus inteiros."""
+    return side * max(0, (mark - anchor) * side // step) * step

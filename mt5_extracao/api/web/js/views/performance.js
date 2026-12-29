@@ -1,3 +1,4 @@
+import { gradientInputs } from "../gradient_inputs.js";
 import { comparisonNotice } from "../entry_modes.js";
 import { connectionPath, selectTab, tabChoice } from "../destination.js";
 import { detachableCurve } from "../reading_layout.js";
@@ -1084,7 +1085,12 @@ function ledgerTab(root) {
       finally{calculating=false;status.textContent="";refreshAvailability();}
     };
     const trajectory=h("button",{onclick:()=>go("/api/trades/trajectory",{run:pick.value,unit:unit.value,thresholds:numbers(thresholds.value),as_of:asOf.value.trim()||null},drawTrajectory)},"Trajetória");
-    const compare=h("button",{onclick:()=>go("/api/trades/compare",{run:pick.value,modes:modeBoxes.filter(([k,box])=>box.checked&&allowed.has(k)).map(([k])=>k),preset:preset.value.trim()||null},drawCompare)},"Comparar modos");
+    const gradients = gradientInputs(modes, () => clear(out));
+    const compare=h("button",{onclick:()=>{
+      const selected=modeBoxes.filter(([k,box])=>box.checked&&allowed.has(k)).map(([k])=>k);
+      go("/api/trades/compare",{run:pick.value,modes:selected,parameters:gradients.read(selected),
+          preset:preset.value.trim()||null},drawCompare);
+    }},"Comparar modos");
     function choose(flag) {
       for(const [key,box] of modeBoxes)box.checked=flag&&allowed.has(key);
       clear(out);refreshAvailability();
@@ -1095,6 +1101,7 @@ function ledgerTab(root) {
     let reviewGeneration=0, allowed=new Set(), pending=false, reviewMessage="", calculating=false;
     const refreshAvailability=()=>{
       const r=runs.runs.find(x=>x.run_id===pick.value);
+      gradients.lock(calculating);
       pick.disabled=preset.disabled=calculating;
       trajectory.disabled=!r||calculating;
       allModes.disabled=clearModes.disabled=pending||calculating||!allowed.size;
@@ -1124,7 +1131,7 @@ function ledgerTab(root) {
         trajectory),
       h("div", { class: "toolbar" }, modeBoxes.map(([key, box, label]) =>
         h("label", { class: "check", title: modes.find(m=>m.key===key)?.help }, box, label)), preset),
-      h("div", { class: "toolbar" }, allModes, clearModes, compare),
+      gradients.widget, h("div", { class: "toolbar" }, allModes, clearModes, compare),
       availability,status,out));
 
     function drawTrajectory(t) {
@@ -1142,7 +1149,11 @@ function ledgerTab(root) {
     }
     function drawCompare(c) {
       const items = Object.values(c.modes);
-      clear(out, comparisonNotice(c), table(metricsColumns({ label: "Modo", value: (x) => x.name + (x.study_only ? " (só estudo)" : "") }),
+      clear(out, comparisonNotice(c), table([...metricsColumns({ label: "Modo", value: (x) => x.name + (x.study_only ? " (só estudo)" : "") }),
+          {label:"Adições", num:true, value:x=>fmt.int(x.gradient?.additions)},
+          {label:"Parciais", num:true, value:x=>fmt.int(x.gradient?.partials)},
+          {label:"Pico por ciclo", num:true, value:x=>fmt.int(x.gradient?.peak_positions)},
+          {label:"Pico em lotes", num:true, value:x=>fmt.num(x.gradient?.peak_lots,3)}],
         items.map((m) => ({ name: m.name, study_only: m.study_only, ...m.metrics }))),
         items.some((m) => (m.safety_notes || []).length)
           ? h("ul", { class: "notice warn" }, items.flatMap((m) => (m.safety_notes || []).map((n) => h("li", {}, `${m.name}: ${n}`)))) : null);

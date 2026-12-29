@@ -120,7 +120,7 @@ def catalog():
              note="Reproduz o controle antes de simular as alternativas sobre as posições originais."),
         dict(place="Livro", component="Adições à posição",
              action=", ".join(m.name for k,m in registry.MODES.items() if m.kind == registry.SIZING and k not in registry.SEQUENCE),
-             note="Só estudo. Não combina gradiente com parcial ou prazo e não simula margem conjunta."),
+             note="Combina Gradiente, parcial e prazo nas entradas originais. A margem conjunta exige o ensaio completo."),
         dict(place="Performance", component="Dimensionamento sequencial",
              action=", ".join(registry.MODES[k].name for k in registry.SEQUENCE),
              note="Só estudo quando o robô e o preset declaram suporte. O lote Python não usa essa progressão."),
