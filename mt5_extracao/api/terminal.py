@@ -318,6 +318,15 @@ class TerminalGateway:
                 return None
             return before, tick, getattr(info, "trade_tick_size", None), rates
 
+    def diagnostic_observation(self, symbol):
+        """Lê a identidade atual duas vezes e retorna só os campos públicos do diagnóstico."""
+        with self._lock:
+            raw, problem = self._call("account_info")
+            if problem or not getattr(raw,"login",None):
+                raise ValueError("Confira a conexão com a conta DEMO.")
+            terms = _fields(raw,("server","currency","leverage"))
+            return self.portfolio_observation(symbol,terms,expected_owner=raw.login)[1]
+
     def portfolio_observation(self, symbol, terms, *, expected_owner=None):
         """Somente identidade DEMO e propriedades do ativo. Nunca envia ordens ou muda de conta."""
         from mt5_extracao.laboratory.ultra_market import CONTRACT

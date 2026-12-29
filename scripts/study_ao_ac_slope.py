@@ -36,8 +36,10 @@ def outcomes(bars, events, mode, horizon):
     gross = (delta * direction).round(8)
     complete = bars.time.shift(-end).sub(bars.time).eq(pd.Timedelta(minutes=end))
     keep = complete & direction.ne(0) & spread.ge(0) & np.isfinite(spread) & np.isfinite(gross)
-    return pd.DataFrame(dict(day=bars.time.dt.date, block=bars.time.dt.hour // 4, age=events.age,
+    rows = pd.DataFrame(dict(day=bars.time.dt.date, block=bars.time.dt.hour // 4, age=events.age,
                              side=direction, gross=gross, net=gross - spread)).loc[keep]
+    # O índice composto do pandas exige a mesma largura nos dois lados do join no Windows.
+    return rows.astype({"block": "int64", "age": "int64", "side": "int64"})
 
 
 def summary(rows):

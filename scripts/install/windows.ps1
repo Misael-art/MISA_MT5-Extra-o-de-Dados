@@ -15,6 +15,8 @@
 
 .PARAMETER Yes
     Não faz perguntas (usa os padrões).
+.PARAMETER Plus
+    Instala a prévia local do MT5 Plus sem instalar o terminal.
 .PARAMETER NoMT5
     Não instala o MetaTrader 5.
 .PARAMETER NoShortcut
@@ -27,6 +29,7 @@
 [CmdletBinding()]
 param(
     [switch]$Yes,
+    [switch]$Plus,
     [switch]$NoMT5,
     [switch]$NoShortcut,
     [string]$MT5Path = "",
@@ -214,7 +217,7 @@ function Install-MT5 {
         throw "terminal64.exe não encontrado em '$MT5Path'."
     }
     if (Test-MT5Installed) { Write-Ok "MetaTrader 5 já instalado"; return }
-    if ($NoMT5) { Write-Warn "Instalação do MT5 pulada (-NoMT5)"; return }
+    if ($Plus -or $NoMT5) { Write-Warn "Instalação do MT5 pulada (-NoMT5)"; return }
     if (-not (Confirm-Action "MetaTrader 5 não encontrado. Baixar e instalar agora?")) {
         Write-Warn "Instalação do MT5 pulada pelo usuário"; return
     }
@@ -235,6 +238,7 @@ function Install-MT5 {
 function Invoke-Configure {
     Write-Step "Configuração inicial (config\config.ini e .env)"
     $cfgArgs = @("-m", "mt5_extracao.bootstrap", "configure", "--no-doctor")
+    if ($Plus) { $cfgArgs += "--no-bridge" }
     if ($Yes) { $cfgArgs += "--non-interactive" }
     if ($MT5Path) { $cfgArgs += @("--mt5-path", $MT5Path) }
     Invoke-Native $VenvPy $cfgArgs "Falha na configuração inicial"
@@ -244,6 +248,13 @@ function Invoke-Configure {
 # --- 5. Atalho e diagnóstico ------------------------------------------------------
 function Complete-Install {
     Write-Step "Atalho e diagnóstico"
+    if ($Plus) {
+        if (-not $NoShortcut) {
+            Invoke-Native $VenvPy @("-m", "mt5_extracao.bootstrap", "shortcuts", "--plus") "Falha ao criar os atalhos do MT5 Plus"
+        }
+        Invoke-Native $VenvPy @("-m", "mt5_extracao.bootstrap", "doctor", "--development", "--no-probe") "Revise o diagnóstico e rode instalar-plus.bat novamente"
+        return $true
+    }
     if (-not $NoShortcut) {
         try {
             $desktop = [Environment]::GetFolderPath("Desktop")
@@ -278,7 +289,11 @@ try {
     } else {
         Write-Host "Instalação concluída com pendências. Corrija os itens [FALHA] acima e rode install.bat novamente." -ForegroundColor Yellow
     }
-    Write-Host "  Iniciar o aplicativo: run.bat (ou atalho 'MT5 Extração' na Área de Trabalho)"
+    if ($Plus) {
+        Write-Host "  Abrir a prévia sem negociação: run.bat --plus"
+    } else {
+        Write-Host "  Iniciar o aplicativo: run.bat (ou atalho 'MT5 Extração' na Área de Trabalho)"
+    }
     Write-Host "  Diagnóstico:          .venv\Scripts\python -m mt5_extracao.bootstrap doctor"
     Write-Host "  Log da instalação:    $LogFile"
     $exitCode = 0
@@ -286,7 +301,11 @@ try {
     Write-Host ""
     Write-Host "ERRO: $($_.Exception.Message)" -ForegroundColor Red
     Write-Host "  Detalhes em: $LogFile"
-    Write-Host "  Você pode rodar install.bat novamente: as etapas concluídas são puladas."
+    if ($Plus) {
+        Write-Host "  Corrija a pendência e abra instalar-plus.bat novamente."
+    } else {
+        Write-Host "  Você pode rodar install.bat novamente: as etapas concluídas são puladas."
+    }
     $exitCode = 1
 } finally {
     try { Stop-Transcript | Out-Null } catch { }

@@ -10,7 +10,7 @@ from ..laboratory.ultra_catalog import MARKET_NATIVE
 from ..experiments.schema import digest, encoded
 from ..composition import profiles, ultra
 from ..timeframes import parse
-from . import native_inputs, ultra_gradients
+from . import native_inputs, ultra_gradients, ultra_journal
 from ..presets import ultra_gradient
 
 _TEMPLATES = Path(__file__).with_name("templates")
@@ -340,7 +340,7 @@ def _compact_guard(source):
    }
 
    static bool Measured"""+name+"()")
-    return _write_projection(source)
+    return ultra_journal.optimize(_write_projection(source),_replace)
 
 
 def _write_projection(source):

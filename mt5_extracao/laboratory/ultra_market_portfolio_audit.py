@@ -11,7 +11,7 @@ from . import ultra_market, ultra_reservations
 from .portfolio_journal import _atoms, _deals, MARKER
 from .ultra_platform import compare_report
 
-_WIDTHS = {"GRIDORDER":10,"GRIDFILL":17,"GRIDMOVE":6,"GRIDEND":6,"GRIDVETO":6,"GRIDRISK":13,"GRIDFAULT":3,
+_WIDTHS = {"GRIDPART":9,"GRIDORDER":10,"GRIDFILL":17,"GRIDMOVE":6,"GRIDEND":6,"GRIDVETO":6,"GRIDRISK":13,"GRIDFAULT":3,
            "STOPCHECK":7,"JOURNAL":5,"ARCHIVE":6,"OWNER": 4, "RULES": 8, "ACCOUNT": 4, "BAR": 12, "ENTRY": 10, "PEAK": 3,
            "PROTECT": 10, "CLOSE": 10, "ORDER": 11, "DEAL": 16, "FINAL": 11,
            "PLAN": 11, "RESPONSE": 7, "DEAL_EVENT": 3, "BOUNDARY": 4,

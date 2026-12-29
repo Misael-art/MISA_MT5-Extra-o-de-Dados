@@ -14,6 +14,12 @@ def _token(v, size=64):
 
 
 def parse(body, *, native=False):
+    if native and body.get("action")=="ultra_gradient":
+        from . import ultra_gradient
+        try:
+            return ultra_gradient.parse(body)
+        except (TypeError,ValueError,OverflowError) as error:
+            raise StudyError("parametro_invalido",str(error)) from None
     if native or body.get("action")=="ultra_recover":
         keys={"action","attempt","signature"}
         if (native and (body.get("action")!="ultra_tester" or body.get("acknowledge") is not True)
@@ -97,6 +103,9 @@ def document(db, ident, download):
 
 def execute(ctx, request, *, guard, progress):
     robots = presets._catalog(ctx.config, ctx.db)
+    if request["action"] == "ultra_gradient":
+        from . import ultra_gradient
+        return ultra_gradient.execute(ctx,robots,request,guard,progress)
     if request["action"] == "ultra_replay":
         from ..laboratory import ultra_replay
         return ultra_replay.verify(ctx.db, ctx.config, request["plan"], guard.check)
@@ -117,7 +126,12 @@ def execute(ctx, request, *, guard, progress):
     if request["action"] in ("ultra_prepare","ultra_tester","ultra_recover"):
         from ..robots import ultra_market_runner
         try:
-            return ultra_market_runner.evaluate(ctx,robots,request,guard=guard,progress=progress)
+            result=ultra_market_runner.evaluate(ctx,robots,request,guard=guard,progress=progress)
+            if request["action"]!="ultra_prepare" and result.get("state")=="verified":
+                from ..laboratory import ultra_screening
+                progress("Conferindo repetição e reserva prospectiva da carteira…")
+                return dict(result,screening=ultra_screening.automatic(ctx.db,ctx.config,result,guard.check))
+            return result
         except (OSError,RuntimeError) as exc:
             from ..robots import budget
             from .validation import Cancelled

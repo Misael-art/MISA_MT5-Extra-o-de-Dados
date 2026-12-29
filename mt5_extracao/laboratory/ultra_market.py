@@ -87,7 +87,7 @@ def capture(db,plan,current,destination,*,check,progress,chunk=CHUNK):
     _require(TICK.itemsize == PROBE_RECORD.size == 52)
     with db.consistent_read() as conn, (root/"ticks.bin").open("xb") as stream:
         origin, source, params, count = _local(conn,db,plan)
-        check(path=root,reserve_bytes=2*count*TICK.itemsize)
+        check(path=root,reserve_bytes=count*(2*TICK.itemsize+int(plan.get("purpose")=="diagnostic_only")))
         result = conn.execution_options(stream_results=True).execute(
             text("SELECT "+",".join(FIELDS)+",seq"+source+" ORDER BY time_msc,seq"),params)
         while rows := result.fetchmany(chunk):
@@ -115,6 +115,9 @@ def capture(db,plan,current,destination,*,check,progress,chunk=CHUNK):
                    time=dict(start_msc=plan["start_msc"], end_msc=plan["end_msc"],basis="mt5_raw_clock"),
                    coverage=dict(rows=total,first_msc=first,last_msc=last,same_ms=simultaneous,executable=True),
                    bytes=total*TICK.itemsize,tick_sha256=h.hexdigest())
+    if plan.get("purpose")=="diagnostic_only":
+        from . import ultra_tick_flags
+        payload["flag_map"]=ultra_tick_flags.capture(root,TICK,check)
     payload["manifest_hash"] = digest(payload)
     with (root/"manifest.json").open("x",encoding="utf-8") as stream:
         stream.write(encoded(payload))
@@ -127,6 +130,13 @@ def verify(source,*,ident=None,check=lambda:None):
     key = doc["manifest_hash"]
     _require(doc.get("schema")==SCHEMA and (not ident or key==ident)
              and digest({k:v for k,v in doc.items() if k!="manifest_hash"})==key)
+    if "flag_map" in doc:
+        from . import ultra_tick_flags
+        flags = root/"flags400.bin"
+        mask = doc["flag_map"]
+        _require(flags.is_file() and not flags.is_symlink() and
+                 flags.stat().st_size==doc["coverage"]["rows"] and
+                 mask==dict(schema=ultra_tick_flags.SCHEMA,bit=ultra_tick_flags.BIT,sha256=_sha(flags)))
     expected = doc["coverage"]["rows"]*TICK.itemsize
     tape = root/"ticks.bin"
     _require(tape.is_file() and not tape.is_symlink() and tape.stat().st_size==doc["bytes"]==expected)
@@ -221,6 +231,11 @@ def compare_probe(source, tape, *, binding, agent_journal, manifest_hash, check=
                                     from_ordinal=start_projection,
                                     event_sha256=projected.hexdigest(), reconstructed_sha256=restored.hexdigest(),
                                     raw_identical=False, economic_approval=False, activation_authorized=False)
+    if "flag_map" in manifest:
+        from . import ultra_tick_flags
+        proof=ultra_tick_flags.recover(source,tape,manifest,report,TICK,check)
+        if proof:
+            report["reconstruction"]=proof
     return report
 
 
@@ -238,7 +253,17 @@ def diagnose_history(events, history):
         result = "multiple_differences"
     # Não substituir nenhum dos estados brutos nem conceder promoção por esta conferência.
     coverage = all(probe["quotes_exact"] and (probe["status"]=="tick_stream_matches" or
-                   probe.get("projection")) for probe in (events,history))
-    return dict(status=result, history=history["status"], history_sha256=history["tape_sha256"],
+                   probe.get("projection") or probe.get("reconstruction")) for probe in (events,history))
+    extra={}
+    if events.get("reconstruction") or history.get("reconstruction"):
+        def canonical(probe):
+            if probe["status"]=="tick_stream_matches":
+                return probe["tape_sha256"]
+            return probe.get("reconstruction",{}).get("reconstructed_sha256")
+        a,b=canonical(events),canonical(history)
+        extra=dict(canonical_match=bool(a and a==b),raw_match=False,
+                   event_reconstruction=events.get("reconstruction"),
+                   history_reconstruction=history.get("reconstruction"))
+    return dict(**extra,status=result, history=history["status"], history_sha256=history["tape_sha256"],
                 quotes_and_other_flags_exact=coverage,
                 event_projection=events.get("projection"), history_projection=history.get("projection"))

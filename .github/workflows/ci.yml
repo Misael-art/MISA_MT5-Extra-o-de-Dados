@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck install.sh run.sh scripts/mt5-bridge.sh scripts/install/linux.sh
+        run: shellcheck instalar-plus.sh install.sh run.sh scripts/mt5-bridge.sh scripts/install/linux.sh
       - name: Sintaxe do PowerShell
         shell: pwsh
         run: |
@@ -102,6 +102,17 @@ jobs:
           .venv/bin/python -c "import pandas, sqlalchemy, tkinter, rpyc"
           .venv/bin/python -m mt5_extracao.bootstrap doctor --no-probe || true
 
+      - name: Instalar a prévia Plus a partir do ZIP em pasta separada
+        run: |
+          python3 scripts/package_plus.py "$RUNNER_TEMP/plus"
+          cd "$RUNNER_TEMP/plus"
+          sha256sum -c *.zip.sha256
+          unzip -q *.zip
+          cd MT5-Plus-*/
+          bash instalar-plus.sh --skip-system-packages
+          grep -F 'run.sh" --plus' "$HOME/.local/share/applications/mt5-plus-previa.desktop"
+          ./run.sh --plus --help | grep -F 'mt5-plus'
+
   installer-windows:
     name: Instalador Windows (sem MT5)
     runs-on: windows-latest
@@ -122,3 +133,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "dependências ausentes" }
           .venv\Scripts\python.exe -m mt5_extracao.bootstrap doctor
           exit 0
+      - name: Instalar a prévia Plus a partir do ZIP em pasta separada
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "Teste Plus"
+          python scripts/package_plus.py $dir
+          if ($LASTEXITCODE -ne 0) { throw "Falha no empacotamento" }
+          $zip = Get-ChildItem -Path $dir -Filter "*.zip"
+          if ((Get-FileHash $zip.FullName).Hash -ne (Get-Content ($zip.FullName + ".sha256")).Split(" ")[0]) { throw "SHA-256 divergente" }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dir
+          Set-Location (Join-Path $dir $zip.BaseName)
+          cmd /c "echo.| instalar-plus.bat"
+          if ($LASTEXITCODE -ne 0) { throw "Falha na instalação do Plus" }
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($folder in @("Desktop", "Programs")) {
+            $path = Join-Path ([Environment]::GetFolderPath($folder)) "MT5 Plus (prévia).lnk"
+            if (-not (Test-Path $path)) { throw "Atalho ausente" }
+            $link = $shell.CreateShortcut($path)
+            if ($link.Arguments -ne "--plus" -or $link.TargetPath -ne (Join-Path $PWD "run.bat")) { throw "Atalho incorreto" }
+          }
+          .\run.bat --plus --help
+          if ($LASTEXITCODE -ne 0) { throw "Falha no launcher do Plus" }
