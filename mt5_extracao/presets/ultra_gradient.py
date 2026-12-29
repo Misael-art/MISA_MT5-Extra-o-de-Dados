@@ -2,7 +2,7 @@
 from copy import deepcopy
 from decimal import Decimal
 
-from ..composition.ultra_gradients import require, validate
+from ..composition.ultra_gradients import CONTROL, require, validate_cycle
 from ..experiments.schema import digest, encoded
 
 SCHEMA = "mt5x-ultra-gradient-preset/1"
@@ -14,7 +14,9 @@ def freeze(route, method, risk_bp, *, revision=1):
             1<=risk_bp<=50 and Decimal(risk_bp)<=Decimal(str(route["risk_pct"]))*100)
     identity = {k:route[k] for k in ("strategy","parameters","orientation","operations","symbol",
                 "timeframe","source","units","inputs","robot","source_fingerprint","package","revision","risk_pct")}
-    body = dict(schema=SCHEMA,revision=revision,source=digest(identity),method=deepcopy(validate(method)),
+    validate_cycle(method)
+    require(method["mode"]!=CONTROL or route["strategy"]=="ao_ac_slope")
+    body = dict(schema=SCHEMA,revision=revision,source=digest(identity),method=deepcopy(method),
                 risk_bp=risk_bp,activation_authorized=False,economic_approval=False)
     return dict(body,signature=digest(body))
 

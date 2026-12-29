@@ -7,6 +7,7 @@ from hashlib import sha256
 from string import Template
 from ..laboratory import champion_portfolio as portfolio
 from ..laboratory.ultra_catalog import MARKET_NATIVE
+from ..laboratory import ultra_session, ultra_ao_ac
 from ..experiments.schema import digest, encoded
 from ..composition import profiles, ultra
 from ..timeframes import parse
@@ -28,7 +29,7 @@ HDK_STRATEGY_OBSERVE_ENTRIES HDK_STRATEGY_BARS HDK_STRATEGY_MIN_BARS HDK_STRATEG
 StrategyPosition StrategyStatus StrategyLoadBars StrategyDay StrategySessionEnd StrategyPartialKey
 StrategyInitialKey StrategyPartialBlockReason StrategyInitialAnchor StrategyIgnored TryEnter
 StrategyManageTick StrategyClosePosition StrategyOnBar StrategyInit StrategyTick StrategyTester
-StrategyRules StrategySignal StrategyEntryTrace StrategyTraceAppend StrategyContextTrace
+UltraAoMean StrategyRules StrategySignal StrategyEntryTrace StrategyTraceAppend StrategyContextTrace
 OnInit OnTick OnTester OnDeinit OnTimer OnChartEvent OnTradeTransaction
 s09_anchor g_log g_risk g_exec g_trade_export g_rules g_bars g_last_bar g_name g_note g_shown g_episode
  g_panel g_panel_on g_guard_long g_guard_short g_entry_uncertain g_observed_bars
@@ -458,8 +459,11 @@ class _Sources:
 
     def owner(self, index, route, group):
         key, timeframe = route["strategy"], route["timeframe"]
-        name = MARKET_NATIVE[key]
-        origin = PurePosixPath(f"Experts/HADOUKEN/Estrategias/HDK_{name}/HDK_{name}.mq5")
+        if key == ultra_ao_ac.KEY:
+            origin = PurePosixPath(ultra_ao_ac.REFERENCE)
+        else:
+            name = MARKET_NATIVE[key]
+            origin = PurePosixPath(f"Experts/HADOUKEN/Estrategias/HDK_{name}/HDK_{name}.mq5")
         source = self.read(origin)
         if key == "vwap_bands":
             source = _replace(source, "CopyRates(_Symbol,PERIOD_CURRENT,1,b.n,rates)",
@@ -507,6 +511,10 @@ void StrategyEntryTrace(const ENUM_ORDER_TYPE type,const HDKExecutionResultV1 &o
 """
         self.write(observation, _qualified(obs, index))
         engine_text = _engine(self.read(PurePosixPath("Include") / _ENGINE), index, timeframe, group, route.get("gradient"))
+        if route.get("operations",{}).get("filters"):
+            if engine_text.count("reason=UltraAdmission(tick);") != 2:
+                raise ValueError("As verificações de entrada do motor mudaram.")
+            engine_text = engine_text.replace("reason=UltraAdmission(tick);","reason=UltraInitial(tick);")
         self.write(engine, _qualified(self.includes(engine_text, _ENGINE, engine), index))
         slot = PurePosixPath(f"owner_{index}.mqh")
         derived = self.includes(source, origin, slot, engine)
@@ -527,6 +535,9 @@ def _canonical(robots, routes):
     from ..presets import STRATEGY_EXPERT
     graph = {}
     for row in routes:
+        if row["strategy"] == ultra_ao_ac.KEY:
+            graph[ultra_ao_ac.REFERENCE] = ultra_ao_ac.SOURCE, row["source_fingerprint"]
+            continue
         key = STRATEGY_EXPERT.get(row["strategy"])
         matched = [r for r in robots if r.key == key]
         if row["strategy"] not in MARKET_NATIVE or len(matched) != 1 or key != row["robot"]:
@@ -621,8 +632,11 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
     destination = Path(destination)
     _require(re.fullmatch(r"[A-Za-z0-9_]{1,50}\.mq5",destination.name))
     routes, groups = plan["routes"],plan["index"]["groups"]
+    session = ultra_session.verify(plan)
     for route in routes:
         ultra_gradient.check(route)
+        if route["strategy"] == ultra_ao_ac.KEY:
+            ultra_ao_ac.verify(plan, route)
     multi = any("gradient" in route for route in routes)
     if multi:
         _require(plan.get("purpose")=="diagnostic_only" and "study" not in plan,
@@ -634,6 +648,21 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
     original = (_TEMPLATES / "UltraMarketPortfolio.mq5.tmpl").read_bytes()
     if multi:
         original = ultra_gradients.adapt_host(original.decode("utf-8-sig"),sources.header(_RISK),_replace).encode()
+    if session:
+        marker = "bool UltraReconcile(string &reason)"
+        gate = """string UltraInitial(const MqlTick &tick)
+{
+   string reason=UltraAdmission(tick);
+   if(reason!="")return reason;
+   MqlDateTime clock;
+   if(!TimeToStruct((datetime)(tick.time_msc/1000),clock))return "ultra:cotacao";
+   if(clock.day_of_week<1 || clock.day_of_week>5 || clock.hour<9 || clock.hour>=17)
+      return "ultra:fora_da_janela";
+   return "";
+}
+
+"""
+        original = _replace(original.decode("utf-8-sig"),marker,gate+marker).encode()
     closure = digest(dict(reference=sources.originals,generated=sources.files,host_template=sha256(original).hexdigest()))
     profile = dict(market=market, modules=slots, source_closure_sha256=closure,
                    canonical_files=sources.originals, portfolio_cap_pct=plan["cap_pct"])
@@ -645,7 +674,7 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
     coverage = manifest["coverage"]
     binding = digest([manifest["manifest_hash"], preset["preset_sha256"],fingerprint,attempt])
     window = dict(start_msc=plan["start_msc"],last_msc=coverage["last_msc"],ticks=coverage["rows"])
-    execution = dict(ultra7=dict(filter_hours=False,hours=plan["hours"],max_spread_points=0, plan_sha256=digest(plan),
+    execution = dict(ultra7=dict(filter_hours=bool(session),hours=plan["hours"],max_spread_points=0, plan_sha256=digest(plan),
                                  deposit_cents=plan["deposit_cents"],leverage=plan["leverage"]),
                      account_currency=market["account"]["currency"], package_sha256=fingerprint, package_size=len(document),
                      package_name=f"MT5XUltraPreset_{binding}.json")
@@ -663,6 +692,8 @@ def export(robots, plan, manifest, destination, *, attempt, check_only=False):
             init.append(ultra_gradients.configure(i,row["magic"],ext["method"]))
             init.append(f'   ug[{i}].budget={ext["risk_bp"]};\n'
                         f'   if(U{i}_g_rules.partial_r>0)return INIT_PARAMETERS_INCORRECT;')
+            if routes[i]["strategy"] == ultra_ao_ac.KEY:
+                init.append(f"   ug[{i}].duration_ms={ultra_ao_ac.DURATION_MS};")
             ticks.append(f"   UGSync(ug[{i}],U{i}_g_exec,tick);\n   if(ultra_failed)return;\n"
                          f"   U{i}_OnTick();\n   UGDrive(ug[{i}],U{i}_g_exec,owner_{i},U{i}_g_risk,tick);\n"
                          "   if(ultra_failed)return;")

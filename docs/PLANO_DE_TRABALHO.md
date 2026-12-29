@@ -1,5 +1,7 @@
 # Plano de trabalho detalhado
 
+**MT5 Plus · Ultra Preset** · [Horário e candidato AO/AC](INTEGRIDADE_BACKTESTS_PLUS.md#ultra-ao-ac) no comparador DEMO. Janela assinada e controle sem filtro, M1, entrada única e dinâmico. Pendente conciliação com a conta e qualificação econômica.
+
 **MT5 Plus · instalação da prévia em outro computador** · [Instalação e limitações](../LEIA-ME-PLUS.md). Em uma revisão publicada, `python scripts/package_plus.py DESTINO` prepara o ZIP e o SHA-256 a partir de HEAD. Conferir a prévia extraída, os atalhos e o diagnóstico em Linux e Windows. O pacote de pesquisa não substitui a release aceita. Publicação condicionada aos testes do mesmo commit.
 
 **MT5 Plus · Pesquisa AO/AC** · [Inclinações de uma barra](estrategias.md#aoac--inclinações) no catálogo Python, grade com três entradas, estudo de eventos e Expert de pesquisa exclusivo do Tester. Paridade de operações e qualificação econômica pendentes.

@@ -1,8 +1,8 @@
 import { h, clear } from "./core.js";
 
-const modes = { fixo: "Fixo", dinamico: "Dinâmico ATR", direcional: "Direcional",
+const modes = { entrada_unica: "Entrada única", fixo: "Fixo", dinamico: "Dinâmico ATR", direcional: "Direcional",
   vetor: "Vetor", reancorado: "Reancorado", reposicao: "Reposição" };
-const strategy = key => ({ ha_hilo:"HA HiLo", donchian:"Donchian", ema_atr:"EMA + ATR", bb_rsi:"BB + RSI",
+const strategy = key => ({ ao_ac_slope:"AO/AC · 15 min sem inversão", ha_hilo:"HA HiLo", donchian:"Donchian", ema_atr:"EMA + ATR", bb_rsi:"BB + RSI",
   stoch_ema9:"Estocástico + EMA 9", vwap_bands:"Bandas VWAP", madrid:"Madrid", squeeze:"Squeeze"
 }[key] || key.replaceAll("_", " ").toUpperCase());
 const warning = key => ({deadline:"prazo de execução excedido",tick_stream:"divergência nos ticks entregues",
@@ -56,7 +56,8 @@ export function cyclePanel(reports) {
   const selection = h("select",{"aria-label":"Ativo, timeframe e dia",onchange:()=>{
     selected=Number(selection.value); expanded=null; render();
   }},reports.map((r,i)=>h("option",{value:i},r.symbol+"  ·  "+r.timeframe+"  ·  "+
-    new Date(r.start).toLocaleDateString("pt-BR",{timeZone:"UTC"})+(r.attempt?" · "+r.attempt:""))));
+    new Date(r.start).toLocaleDateString("pt-BR",{timeZone:"UTC"})+
+    (r.entry_window==="weekdays_09_17"?" · seg–sex 09h–17h servidor":" · sem filtro de horário")+(r.attempt?" · "+r.attempt:""))));
   root.append(h("div",{class:"uc-head"},h("div",{},h("small",{},"STRATEGY TESTER   /   DEMO"),
     h("h2",{},"Comparativo de Experts")),selection),bar,tabs,body,
     h("details",{},h("summary",{},"Como ler os resultados"),
@@ -105,7 +106,8 @@ export function cyclePanel(reports) {
     clear(body,group==="Resultado" && report.screening ? h("p",{},"Triagem de um dia · Mínimo de ",
       report.screening.min_cycles," ciclos e ",report.screening.min_sessions," sessões. Nenhuma variante está qualificada.") : null,
       report.issues?.length ? h("p",{class:"top uc-warning"},"Pendências do ensaio · "+report.issues.map(warning).join(" · ")) : null,
-      h("p",{class:"uc-hint"},"Abra uma estratégia para ver entradas e saídas. Valores em ",report.currency," · Apenas Gradientes · Custos estimados"),
+      h("p",{class:"uc-hint"},"Abra uma estratégia para ver entradas e saídas. Valores em ",report.currency," · Custos estimados",
+        report.commission_per_lot==null?"":" · Comissão se ausente US$ "+numeric(report.commission_per_lot)+" por lote por lado"),
       h("div",{class:"uc-scroll",tabindex:0},h("table",{},h("thead",{},head),grid)));
     const scroller=body.querySelector(".uc-scroll");
     scroller.scrollLeft=scroll[0];

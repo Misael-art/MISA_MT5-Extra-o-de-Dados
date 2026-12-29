@@ -1,5 +1,36 @@
 # MT5 Plus · integridade da pesquisa
 
+<a id="ultra-ao-ac"></a>
+## Ultra Preset · horário de entrada e AO/AC
+
+Em **Backtests**, marque pelo menos dois robôs compatíveis. Selecione o ativo, o período e **Comparar Experts por timeframe · Gradientes**. O comparador aceita EURUSD e GBPUSD em M1, M5, M15 e H1. O passe individual do Strategy Tester usa um dia de ticks DEMO e exige confirmação. Os participantes compartilham a margem e o teto de risco. O resultado da carteira pode diferir da soma dos passes isolados.
+
+- **Seg a sex · 09h às 17h do servidor** é a seleção inicial do formulário. A primeira execução precisa cair em dia útil da semana a partir de 09h00 e antes de 17h00. Um ciclo iniciado às 16h59 continua a receber gestão e reforços após as 17h. O calendário vem do servidor, sem conversão automática para Brasília.
+- **Sem filtro de horário** mantém o controle de 24 horas. Para isolar o efeito da janela, repita a mesma fita com a mesma seleção alterando só esse campo. Cada recibo identifica seu horário. O preset assina o filtro de cada participante. As requisições legadas sem janela preservam a regra original. O lote Python geral e as carteiras já qualificadas mantêm o contrato anterior.
+- **Comissão se ausente** conserva a média de US$ 3,25 por lote por lado. Para EURUSD, o cenário [Raw de US$ 3](https://www.fpmarkets.com/pt-br/mt4-5-fees-charges/) usa a tarifa publicada em USD. O cenário só desconta a estimativa se a posição inteira não apresentar comissão nem taxa no Tester. Não se presume que a conta do participante tenha essas condições. Estresse acrescenta um ponto adverso por lado.
+- **AO/AC · Inclinações · candidato** aparece em EURUSD M1. Acrescente, por exemplo, Donchian. Selecione entrada única, dinâmico ou ambos. A inclinação do AO cruza zero. A do AC deve cruzar zero no mesmo sentido entre uma e cinco velas fechadas depois, uma confirmação por virada. Uma lacuna reinicia a leitura. A primeira oportunidade é a abertura seguinte.
+- O stop inicial fica a duas vezes o ATR de 14 barras do fechamento de confirmação. O prazo termina no primeiro tick a partir de 900 segundos do primeiro negócio. A inversão não encerra a posição. Sem alvo ou parcial. O stop tem precedência e a segurança da carteira permanece ativa. Fim de fita ou interrupção antecipada exige revisão.
+- A entrada única usa uma posição. O dinâmico prevê dois reforços contra o movimento, pesos iguais e distância de 0,25 ATR da vela de sinal por nível. O teto é 0,05% do saldo por variante no comparador, considerando todas as pernas. Desvios, saltos e limitações de execução podem ampliar perdas.
+
+### Comparação isolada por ticks
+
+O módulo `laboratory.ultra_ao_replay` usa uma fita cronológica com campos `time_msc`, `bid` e `ask`. Restringe-se a EURUSD de cinco casas, 100 mil EUR por lote, mínimo e passo de 0,01 e conta em dólares. O pregão é intradiário e requer cobertura após a última saída. Verifique fuso, mudanças de calendário, lacunas, limites, contrato e origem antes de calcular. Reserve uma amostra inédita e registre previamente período, critérios, hashes dos dados, custos e versão.
+
+```python
+from mt5_extracao.laboratory import ultra_ao_replay as ao
+
+stream = ao.quotes(ticks)
+events = ao.opportunities(stream, inicio_ms, fim_exclusivo_ms)
+costs = ao.Costs(per_side_cents=comissao_por_lote_em_centavos,
+                 adverse_points=desvio_por_lado, risk_cents=risco_por_ciclo)
+single = ao.replay(stream, events, costs, dynamic=False)
+ladder = ao.replay(stream, events, costs, dynamic=True)
+```
+
+Os dois livros usam os mesmos sinais e orçamento fixo. Não entram em outro ciclo durante a barra do encerramento. Compras entram no ask e liquidam no bid, vendas fazem o inverso. O spread já está no preço. Comissão linear por lado é arredondada por negócio. A queda máxima inclui posições abertas a preço de liquidação. Margem, rejeições, latência, impostos e custos de remessa ficam fora. Contrato diferente, tarifa mínima, faixa de volume, financiamento ou moeda diferente exigem outro modelo verificado. Uma tabela comercial e ticks de referência não demonstram os custos pessoais. Para conferir operações realizadas, concilie os negócios de entrada e de saída, volumes, comissão, taxa e swap com o extrato da entidade e do servidor corretos. Retire dados de identificação antes de compartilhar.
+
+Para reproduzir os cenários sintéticos rode `tests/test_plus_ultra_ao_ac.py` e `tests/test_plus_ultra_comparison_browser.py`. A aprovação econômica, a paridade com o Tester e a ativação seguem independentes. O candidato fica fora do catálogo de campeões.
+
 A prévia executa simulações locais. A validação de uma regra e a habilitação de negociação têm processos separados. A conferência nativa requer um passe isolado e confirmado no Strategy Tester DEMO. Nenhuma ação deste fluxo envia ordens a uma conta ou libera negociação.
 
 [Estado da pesquisa, confiabilidade e evidências pendentes](ESTADO_MT5_PLUS_BACKTESTS.md)
