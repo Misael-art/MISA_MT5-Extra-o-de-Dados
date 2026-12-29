@@ -228,11 +228,13 @@ export function marketDesk(box, series, at, showBars, restore) {
         return;
       }
       clear(info, grid.value === "none" ? "Shift + clique no preço para criar uma pendente. Arraste as linhas pelo rótulo."
-        : "SIM · mercado, stop e alvo do conjunto. " + ({
+        : "SIM · raiz a mercado ou pendente. As adições aguardam o preenchimento da raiz. " +
+          "As parciais usam o saldo da cesta em unidades inteiras. Frações abaixo de uma unidade ficam no último alvo. " +
+          "A primeira saída retira as adições pendentes. " + ({
           gradiente_fixo: "Adições contra. Distância fixa em ticks.",
           gradiente_dinamico: "Adições contra. ATR anterior congelado em " + q.atr + " ticks.",
           gradiente_direcional: "Adições a favor por stop. A proteção avança à entrada anterior.",
-          gradiente_reposicao: "Até 2 stops a favor. Um retorno por stop, um passo atrás, só após execução. Stop e alvo iniciais fixos.",
+          gradiente_reposicao: "Até 2 stops a favor. Um retorno por stop, um passo atrás, só após execução.",
           gradiente_vetor: "Uma quantidade por nível, incluindo a entrada. Alvo pela média ponderada. Máximo de cinco unidades SIM.",
           gradiente_reancorado: "ATR inicial de " + q.atr + " ticks. A cada passo a favor, desloca limites e stop até a primeira adição."
         })[grid.value]);
@@ -246,7 +248,6 @@ export function marketDesk(box, series, at, showBars, restore) {
       const n = ticks(pt.price), buy = side.value === "compra";
       const here = buy ? snapshot.quote.ask : snapshot.quote.bid;
       if (n === here) { clear(info, "Escolha um preço diferente da cotação."); return; }
-      grid.value = "none";
       kind.value = (n > here) === buy ? (kind.value === "stop_limit" ? "stop_limit" : "stop") : "limit";
       level.value = prices(n);
       update();

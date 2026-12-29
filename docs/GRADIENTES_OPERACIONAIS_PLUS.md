@@ -199,3 +199,58 @@ reprodução](../tests/test_plus_gradient_study.py) e [jornada no
 navegador](../tests/test_plus_gradient_browser.py).
 
 **Verificação em 29/12/2026** · Linux com Brave. Dois passes de 82 testes do lote de pesquisa, incluindo seleção, reprodução de presets, reserva concorrente, relatórios por método e jornada comparador → lote. A segunda execução também confirmou a saída limpa do processo. A carteira usada no navegador é sintética.
+
+## Mesa do simulador de mercado
+
+A raiz pode ser a mercado na cotação atual ou na próxima abertura, limite,
+stop ou stop-limit. A execução manual imediata requer cotação. Ela não
+antecipa o sinal fechado do lote por barras. As adições ficam vinculadas à
+raiz até o preenchimento. No caso de salto, a mesa recalcula cada nível a
+partir do preço executado e revalida o orçamento. Duas marcas com o mesmo
+horário não fazem a primeira execução se repetir.
+
+Cada grade conserva a proteção inicial. Escolha preços fixos, alvo em R,
+break-even, trailing em pontos, ATR ou barras, saída por tempo, fim do dia,
+sinal oposto ou stop do sinal de SIM. O break-even da grade usa a média
+das entradas confirmadas. A proteção só pode avançar. Uma ordem pendente
+cujo preço ficou além do stop da cesta é retirada.
+
+O plano de parciais usa alvos em preço, com stop comum ou por parcela.
+Os percentuais devem caber no volume planejado em unidades inteiras.
+Antes de completar a cesta, a fração que não alcança uma unidade fica
+no último alvo. Uma saída cancela as adições restantes. Na Reposição,
+a ordem de retorno depende da confirmação do avanço de origem. Confira
+os valores no resumo antes de confirmar.
+
+A mesa mantém o limite de cinco unidades SIM. Ela usa somente preços de
+observação e o diário local. Os [testes da mesa](../tests/test_plus_grid_methods_sim.py)
+usam uma fonte fictícia com spread e relógio controlados.
+
+
+### Levar uma ideia da mesa ao lote
+
+Em Backtests, selecione o ativo, o período, os Experts Python e o mesmo
+Gradiente. Use **Personalizar as regras dos Gradientes** e escolha uma
+regra por família. A referência de comparação deve vir do livro da
+estratégia. Uma ordem manual do simulador não identifica um sinal de
+Expert e não se torna candidata automaticamente.
+
+| No simulador | No lote de pesquisa |
+| --- | --- |
+| Ordem na próxima abertura, limite, stop ou stop-limit | Escolha o mesmo tipo em Entrada. Informe a distância a partir da cotação em pontos e, para stop-limit, também a de retorno. |
+| Stop e alvo em preço | Escolha a proteção e o alvo em pontos a partir do preço executado. |
+| Alvo em R | Escolha entre R planejado, R fixo e R após execução. Confira a referência com um salto de abertura. |
+| Break-even, trailing por pontos, ATR ou barras | Use a proteção correspondente. A gestão combinada permite definir o stop inicial e ativar o trailing por avanço em R. |
+| Tempo, fim do dia e sinal oposto | Use a saída pelo mesmo critério. O sinal usado no lote é o do Expert selecionado. |
+| Stop do sinal de SIM | Use a guarda da barra fechada com folga em pontos. |
+| Alvos parciais em preços | Expresse os gatilhos em R e escolha fração ou lotes. A liquidação do saldo pertence à saída final. O lote controla o stop da cesta. |
+
+Uma unidade da mesa não equivale a um lote na corretora. Converta a
+distância usando a variação de preço dividida pelo ponto do ativo. No
+simulador histórico o passo pode ser inferido. O número de ticks da tela
+só pode ser reutilizado diretamente quando esse passo equivale ao ponto
+do contrato. Confira ainda spread, custos, calendário, validade da ordem,
+tipo de conta e cálculo do ATR. A simulação com preços amostrados e a
+reprodução do sinal em barras têm granularidades diferentes.
+
+**Verificação em 29/12/2026** · 824 testes aprovados no Linux com Brave. A matriz de ordens cobriu 6 Gradientes × 5 entradas × 10 políticas × compra e venda. Na reprodução com Vetor a conferência dos recibos após recarregar a página encontrou 12 e 14 ticks de resultado bruto e quatro comissões de um tick. O saldo realizado foi 22 ticks, com risco e flutuante zerados. Esses valores pertencem ao exemplo sintético.
