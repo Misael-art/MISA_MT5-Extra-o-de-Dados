@@ -138,3 +138,64 @@ foram atingidos no cenário.
 ```
 
 **Verificação em 29/12/2026** · 479 testes passaram no Linux com Brave, incluindo regressões das agendas de parcial. A matriz sintética fechou 19.440 ciclos, 9.720 por lado, com 39.402 adições, 14.678 reduções e 65.174 marcações. Cada evento conservou o volume. A soma dos fluxos de compra e venda coincidiu com o resultado e com o saldo final nesse contrato artificial sem custos. A conferência identificou e corrigiu um erro de arredondamento ao somar os lotes iniciais. Os passos inteiros da cesta também permitem distribuir uma redução entre várias posições quando o mínimo por ordem é maior que um passo.
+
+## Do comparador ao ensaio completo
+
+No livro de uma execução Python, abra **Comparar modos nas mesmas entradas**.
+Marque os Gradientes, ajuste os pesos e as distâncias e execute a comparação.
+Depois de conferir a referência, use **Levar os Gradientes comparados ao
+lote**. A ação substitui o formulário de lote da aba. O rascunho mantém robô,
+série, datas, parâmetros dos Gradientes e o perfil da composição quando ela
+existe. O risco fica limitado ao teto atual. Os custos unitários são copiados
+quando há moeda de origem. Confira as declarações, o fuso, a cobertura e o
+capital antes de revisar. O rascunho expira ao recarregar a aba e não envia
+ordens nem confirma o lote.
+
+A comparação fixa a entrada e o primeiro volume do livro. A revisão do
+lote volta ao sinal e dimensiona o ciclo inteiro. Por isso o número de ciclos
+e os lotes podem mudar. No novo lote, use **Personalizar as regras dos
+Gradientes** para alterar também a entrada. Só a execução completa pode
+gerar o preset. Séries com aportes, recortes de validação e livros sem
+recibo exigem uma nova seleção manual.
+
+## Preset e UltraPreset de pesquisa
+
+1. No livro de uma grade, abra **Preset de pesquisa e paridade no Tester** e escolha **Gerar revisão candidata**. A montagem faz uma reprodução antes de gravar. O JSON da revisão conserva sinal, estratégia, módulos, parâmetros e identificação do ensaio.
+2. Em **Reunir Gradientes no UltraPreset de pesquisa**, escolha de 2 a 32 revisões sobre a mesma série. A revisão aberta tem prioridade 1. As demais seguem a ordem dos cliques. **Marcar todas as revisões** usa a ordem da tabela quando ela cabe no limite. Confirme as prioridades antes de prosseguir.
+3. Confira o risco conjunto, entre 0,01% e 1%. Use **Reproduzir e montar carteira**. Cada participante precisa ser reproduzido. O relatório separa admissões e vetos por risco ou margem, picos, ciclos, adições, parciais e resultado por participante.
+4. **Exportar UltraPreset de pesquisa** baixa o relatório, as regras e a identificação das revisões. Reabra a carteira no livro de origem e use **Reproduzir** para comparar a assinatura novamente. A reprodução depende da base congelada e das revisões de origem.
+
+Em **Visão por estratégia**, alterne entre resumo, resultado, duração,
+exposição, entradas e saídas. O controle **Ordenar por** permite procurar
+o maior ou o menor resultado e os maiores picos, quedas, contagens ou
+fatores de lucro numéricos. O número azul mantém a prioridade original de
+cada revisão. As linhas separam vitórias, perdas e empates.
+O fator de lucro só é numérico quando há perda. Os tempos médios usam os
+limites das barras de entrada e saída. A exposição comprada é positiva e
+a vendida é negativa. Os extremos monetários são os observados nos
+fechamentos e na liquidação. Cada ciclo contribui uma vez para o método
+de entrada da raiz e uma vez para o motivo da saída final. Assim, adições
+e parciais não multiplicam o resultado atribuído.
+
+A lista consulta até 192 execuções recentes na janela, além da revisão aberta.
+A seleção exige o mesmo ativo, resolução, manifesto de dados, intervalo,
+capital e condições de custo. Mudar somente risco ou teto não representa
+uma nova condição. A gravação é identificada pelo conteúdo e não ativa a
+revisão na conta.
+
+Esta projeção conserva os lotes dos ensaios originais. Reserva o risco de
+todas as pernas até conhecer o encerramento do ciclo e contabiliza novas
+entradas antes de liberar saídas com o mesmo horário. A prioridade resolve
+disputas. O resultado futuro do ciclo não entra nessa decisão. O drawdown
+mostrado nesta tela considera saldos após fechamentos. Não mede a perda
+flutuante máxima. Se a referência de margem estiver incompleta, o relatório
+avisa que a capacidade da conta não foi comprovada.
+
+A seleção não elimina automaticamente todas as condições que tiveram
+prejuízo na amostra. Uma escolha baseada apenas no resultado observado
+contaminaria a avaliação. Aprovação econômica requer custos comprovados,
+validação independente e teste de carteira. Ver [cenários de reserva e
+reprodução](../tests/test_plus_gradient_study.py) e [jornada no
+navegador](../tests/test_plus_gradient_browser.py).
+
+**Verificação em 29/12/2026** · Linux com Brave. Dois passes de 82 testes do lote de pesquisa, incluindo seleção, reprodução de presets, reserva concorrente, relatórios por método e jornada comparador → lote. A segunda execução também confirmou a saída limpa do processo. A carteira usada no navegador é sintética.

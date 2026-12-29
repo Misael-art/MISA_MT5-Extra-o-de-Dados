@@ -1,5 +1,6 @@
 import { api, h, fmt, table, clear, errorBox } from "./core.js";
 import { assessmentButton } from "./run_evidence.js";
+import { gradientStudy } from "./gradient_study.js";
 
 const clip = v => v?.slice(0, 12) || "—";
 const modeName = k => k === "backtest" ? "Teste" : "Replay";
@@ -116,6 +117,7 @@ export function candidatePanel(book) {
         data.reimport ? h("p",{class:"notice"},"Reprodução conferida após reimportar · "+clip(data.reimport)) : null,
         h("p",{class:"hint"},"Tolerâncias fixadas · preço "+fmt.num(policy.price,9)+" · lote "+fmt.num(policy.volume,9)+
           " · moeda "+fmt.num(policy.money,3)+". Abertura exata. Dentro da barra, intervalo entre abertura e fechamento, sem incluir a borda final."),
+        data.gradient_cohort ? gradientStudy(data.gradient_cohort) : null,
         data.matches.length ? native(data) : h("p",{class:"warn"},c.mapping_error ||
           "Não há Expert homologado para estes parâmetros e esta fonte no catálogo local. A revisão continua disponível para pesquisa."));
     } catch (error) { if(ticket===revision) clear(body,errorBox(error)); }

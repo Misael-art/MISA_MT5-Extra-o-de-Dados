@@ -56,5 +56,17 @@ export function gradientInputs(modes, onChange) {
       Object.fromEntries([...controls.get(key)].filter(([, input]) => !input.closest("label").hidden)
         .map(([k, input]) => [k, input.valueAsNumber]))]));
   }
-  return { widget, read, lock: flag => controls.forEach(row => row.forEach(input => input.disabled = flag)) };
+  function fill(values) {
+    for (const [key, params] of Object.entries(values)) {
+      const row = controls.get(key);
+      if (!row) throw new Error("Gradiente indisponível no lote.");
+      for (const [field,value] of Object.entries(params)) {
+        if (!row.has(field)) throw new Error("O catálogo mudou. Reabra o comparador.");
+        row.get(field).value = value;
+      }
+      row.get("niveis").dispatchEvent(new Event("input"));
+    }
+    read(Object.keys(values));
+  }
+  return { widget, read, fill, lock: flag => controls.forEach(row => row.forEach(input => input.disabled = flag)) };
 }

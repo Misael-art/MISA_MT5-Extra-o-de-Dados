@@ -42,6 +42,7 @@ def test_compare_book(chrome_plus):
     assert page.js(key + ".querySelectorAll('.gradient-options details').length") == 6
     assert page.js(key + """.querySelector('input[aria-label="Gradiente vetor · Adições"]').value""") == "3"
     page.click("Ajustar os Gradientes")
+    page.js(key + """ .querySelector('[aria-label="Gradiente vetor · Peso da adição 3"]').value = 3""")
     page.click("Comparar selecionados")
     page.text("Referência reproduzida")
     wait_for("onze modos", lambda: page.js(key+".querySelectorAll('tbody tr').length") == 11)
@@ -49,4 +50,16 @@ def test_compare_book(chrome_plus):
         page.text(label)
     page.js(key+".querySelector('table').scrollIntoView({block:'center'})")
     page.capture("modos-reproduzidos")
+    page.click("Levar os Gradientes comparados ao lote")
+    page.text("Gradientes do comparador")
+    page.text("6 de 6 selecionados")
+    assert page.js("""document.querySelector('[aria-label="Gradiente vetor · Peso da adição 3"]').value""") == "3"
+    assert page.js("""document.querySelector('[aria-label="Risco por operação no ensaio em porcentagem"]').value""") == "0.5"
+    assert "SERIE" not in page.js("location.hash")
+    assert not page.js("document.querySelector('.batch-review button')")
+    page.click("Revisar lote")
+    page.text("Confirmar execução")
+    page.call("Page.reload", ignoreCache=True)
+    page.text("Rascunho expirado")
+    assert not page.js("document.querySelector('.gradient-picker input:checked')")
     assert not page.errors

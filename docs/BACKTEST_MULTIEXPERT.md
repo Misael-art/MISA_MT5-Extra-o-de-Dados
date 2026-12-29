@@ -45,6 +45,8 @@ A reprodução histórica de EURUSD M5 de 24/11/2026 deve manter as sete linhas 
 
 Conferir também uma grade vazia, um ciclo neutro, uma venda, ausência de perdas, parcial com centavos residuais, custos já cobrados, ticks com horários iguais, troca de timeframe e operação por teclado. Um segundo passe deve manter sua própria evidência e nunca reescrever a referência histórica.
 
+<a id="por-que-aparecem-três-ou-seis-gradientes"></a>
+
 ## Como comparar os seis Gradientes
 
 A versão anterior do comparador só calculava Fixo, Dinâmico ATR e Direcional.

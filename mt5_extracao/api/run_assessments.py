@@ -33,6 +33,12 @@ def parse(body):
                     for k in ("protocol_id", "run_id"))):
             raise StudyError("parametro_invalido", "Confirme a etapa e a referência do protocolo.")
         return dict(body)
+    if action in ("ultra_research", "ultra_research_verify"):
+        from ..laboratory import gradient_study
+        try:
+            return gradient_study.parse(body)
+        except ValueError as error:
+            raise StudyError("parametro_invalido", str(error)) from None
     if action in ULTRA_ACTIONS:
         from .ultra_view import parse as ultra_request
         return ultra_request(body)
@@ -67,6 +73,9 @@ def execute(ctx, request, *, check, progress):
                 return forward_group.evaluate(ctx.db, request, guard=guard, progress=progress)
             return forward.evaluate(ctx.db, ctx.config, request["run_id"], request["protocol_id"],
                                     request["step"], guard=guard)
+        if request["action"] in ("ultra_research", "ultra_research_verify"):
+            from ..laboratory import gradient_study
+            return gradient_study.assemble(ctx.db, request, guard, progress)
         if request["action"] in (*ULTRA_ACTIONS, "ultra_tester", "ultra_gradient"):
             from .ultra_view import execute as compose
             return compose(ctx, request, guard=guard, progress=progress)

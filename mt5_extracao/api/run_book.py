@@ -115,7 +115,18 @@ def book(db, run_id, offset=0, *, reader=None):
                                          "data_start", "data_end", "created_at", "bars", "metrics", "params")},
         ledger=ledger_id, trajectory=(trajectory or {}).get("trajectory_id"), subject=signature,
         origin_issues=origin_issues)))
-    return _jsonable(dict(run_id=run_id, read_version=read_version, robot=record["robot_key"], symbol=record["symbol"],
+    # Rascunho local para um novo lote. Nenhum recibo, declaração ou permissão
+    # de negociação pode ser reutilizado por essa conveniência de edição.
+    draft = None
+    context = m.get("comparison_context") or {}
+    if (signature and not offset and not plan and not context.get("trade_from")
+            and not context.get("external_cashflows") and context.get("settings")
+            and record["robot_key"].startswith("python:")):
+        draft = dict(start=str(record["data_start"])[:10], end=str(record["data_end"])[:10],
+                     strategy=record["robot_key"].removeprefix("python:"), params=record["params"],
+                     symbol=record["symbol"], timeframe=record["timeframe"],
+                     composition=m.get("composition"), currency=context.get("currency"))
+    return _jsonable(dict(run_id=run_id, read_version=read_version, batch_draft=draft, robot=record["robot_key"], symbol=record["symbol"],
                     timeframe=record["timeframe"], data_manifest_id=m.get("data_manifest_id"),
                     evidence=evidence, subject=signature, forward=plan, veto_count=count,
                     financial_status=financial_status(m),

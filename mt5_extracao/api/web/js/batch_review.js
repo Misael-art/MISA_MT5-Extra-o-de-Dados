@@ -165,8 +165,34 @@ export function operationalPicker(catalog, changed, clock) {
     return { ...extra, ...grid.body(), ...declaredClock.body(), ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
       method_values: Object.fromEntries(used.map(f => [f.key, f.input.valueAsNumber])) };
   }
+  function transfer({values, composition, costs, currency:code}) {
+    for (const item of gradients) item.input.checked = Object.hasOwn(values, item.key);
+    refresh(false);
+    tuning.fill(values);
+    if (composition) profile.fill(composition);
+    const fraction = composition?.sizing.params.risk_fraction ?? costs.risk_per_trade;
+    const pct = Number((fraction * 100).toPrecision(14));
+    if (!(pct > 0)) throw new Error("Risco ausente no ensaio de origem.");
+    limited.checked = true;
+    risk.disabled = false;
+    risk.value = Math.min(pct, ceiling);
+    const notices = [];
+    if (pct > ceiling) notices.push("Risco reduzido ao teto atual de " + fmt.num(ceiling, 4) + "%.");
+    if (code && costs?.commission_per_lot != null && costs.slippage_points != null) {
+      declare.checked = true;
+      costFields.hidden = false;
+      currency.value = code;
+      fee.value = costs.commission_per_lot;
+      slip.value = costs.slippage_points;
+    } else {
+      notices.push("Moeda ou custos ausentes na origem. Confira as condições deste novo lote.");
+    }
+    refresh(false);
+    body();
+    return notices;
+  }
   refresh(false);
-  return { panel, body, select };
+  return { panel, body, select, transfer };
 }
 
 function incompatibilities(data) {

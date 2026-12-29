@@ -2,6 +2,27 @@
 import { gradientInputs } from "./gradient_inputs.js";
 import { h, api, clear, errorBox, fmt, table } from "./core.js";
 
+// Apenas na memória desta aba. O endereço não recebe dados do livro.
+let draft;
+export function takeGradientDraft(key) {
+  if (!draft || draft.key !== key) return null;
+  const value = draft;
+  draft = null;
+  return value;
+}
+
+function copyToBatch(data, values) {
+  if (!data.batch_draft || !Object.keys(values).length) return null;
+  return h("section", {}, h("p", {class:"hint"},
+    "Para testar as regras desde o sinal e gerar presets, abra um novo lote. " +
+    "A seleção atual do formulário será substituída. Confira período, custos, fuso e orçamento antes de executar."),
+    h("button", {onclick:() => {
+      const key = crypto.randomUUID();
+      draft = {...data.batch_draft, key, values, costs:data.costs, run:data.run_id};
+      location.hash = "#/backtests?destino=gradientes&rascunho=" + key;
+    }}, "Levar os Gradientes comparados ao lote"));
+}
+
 function costs(data) {
   const bound = data.binding;
   if (!bound) return h("p", { class: "notice warn" }, "Sem prova de reprodução Python. Confira a origem e os custos.");
@@ -91,10 +112,11 @@ export function entryModes(data) {
         buttons.forEach(b => b.disabled = true);
         clear(output, "Reproduzindo a referência e comparando " + modes.length + " modos…");
         try {
-          const result = await api("/api/trades/compare", { method: "POST", body: { run, modes, parameters: settings.read(modes) } });
+          const parameters = settings.read(modes);
+          const result = await api("/api/trades/compare", { method: "POST", body: { run, modes, parameters } });
           if (result.run !== run || result.binding?.subject !== data.subject || result.binding?.manifest !== data.data_manifest_id)
             throw new Error("A referência mudou. Abra o livro novamente para comparar.");
-          clear(output, summarize(result));
+          clear(output, summarize(result), copyToBatch(data, parameters));
         } catch (error) { clear(output, errorBox(error)); }
         finally { settings.lock(false); buttons.forEach(b => b.disabled = false); }
       }

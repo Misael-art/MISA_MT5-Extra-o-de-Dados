@@ -84,14 +84,25 @@ function fields(module, onChange) {
     }
     return {mode:module.mode, params};
   }
-  return {node, read};
+  function fill(params) {
+    for (const [key, field] of inputs) {
+      if (!Object.hasOwn(params, key)) throw new Error("O perfil do livro está incompleto.");
+      if (field.check) field.input.checked = params[key];
+      else field.input.value = params[key];
+    }
+    visibility();
+    const copy = read().params;
+    if (Object.keys(params).some(k=>!["compound","risk_fraction"].includes(k) && copy[k] !== params[k]))
+      throw new Error("Um parâmetro salvo não pode ser representado no editor.");
+  }
+  return {node, read, fill};
 }
 
 export function gradientProfile(catalog, changed) {
   const enabled = h("input", {type:"checkbox", onchange:()=>{ body.hidden = !enabled.checked; changed(); }});
   const body = h("div", {hidden:true, class:"gradient-profile"});
   const panel = h("div", {}, h("label", {class:"check"}, enabled, "Personalizar as regras dos Gradientes"), body);
-  const modules = new Map();
+  const modules = new Map(), selectors = new Map();
   const filters = [];
   if (!catalog) { panel.hidden = true; }
   else {
@@ -110,6 +121,7 @@ export function gradientProfile(catalog, changed) {
         modules.set(slot, form);
         clear(details, form.node);
       }
+      selectors.set(slot, {select, render});
       select.addEventListener("change", ()=>{render(); changed();});
       render();
       body.append(h("div", {class:"gradient-slot"}, h("label", {class:"method-field"}, label, select), details));
@@ -119,7 +131,7 @@ export function gradientProfile(catalog, changed) {
       const form = fields(f, changed);
       form.node.hidden = true;
       const active = h("input", {type:"checkbox", onchange:()=>{form.node.hidden = !active.checked; changed();}});
-      filters.push({form, active});
+      filters.push({form, active, mode:f.mode});
       extra.append(h("label", {class:"check"}, active, f.label), form.node);
     }
     body.append(extra);
@@ -138,5 +150,23 @@ export function gradientProfile(catalog, changed) {
     profile.filters = filters.filter(f=>f.active.checked).map(f=>f.form.read());
     return {gradient_profile:profile};
   }
-  return {panel, read, refresh};
+  function fill(data) {
+    if (!catalog || enabled.disabled) throw new Error("O editor do perfil de origem está indisponível.");
+    for (const [slot, {select, render}] of selectors) {
+      select.value = data[slot].mode;
+      if (!select.value) throw new Error("Método indisponível no perfil de pesquisa.");
+      render();
+      modules.get(slot).fill(data[slot].params);
+    }
+    for (const item of data.filters) {
+      const match = filters.find(f=>f.mode === item.mode);
+      if (!match) throw new Error("Filtro indisponível no lote.");
+      match.active.checked = true;
+      match.form.node.hidden = false;
+      match.form.fill(item.params);
+    }
+    enabled.checked = true;
+    body.hidden = false;
+  }
+  return {panel, read, refresh, fill};
 }

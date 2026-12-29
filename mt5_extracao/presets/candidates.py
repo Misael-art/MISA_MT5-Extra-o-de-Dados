@@ -115,9 +115,15 @@ def get(db, *, run_id=None, fingerprint=None, conn=None):
     return result
 
 
-def create(db, run_id, *, check=None):
-    trial = frozen.load(db, run_id)
-    trial.reproduce(db, check=check)
+def create(db, run_id, *, check=None, expected_subject=None, shared=None, keep=False):
+    trial = frozen.load(db, run_id, expected_subject=expected_subject, shared=shared)
+    result = trial.reproduce(db, check=check)
+    doc = _save_reproduced(db, trial, check)
+    return (doc, trial, result) if keep else doc
+
+
+def _save_reproduced(db, trial, check):
+    run_id = trial.record["run_id"]
     data = _content(trial, 1, None)
     if check:
         check()
@@ -141,7 +147,7 @@ def create(db, run_id, *, check=None):
         return get(db, run_id=run_id, conn=conn)
 
 
-def verify(db, doc, *, run_id, check=None, keep=False):
+def verify(db, doc, *, run_id, check=None, keep=False, shared=None):
     """Apenas um pacote reprodutível com o mesmo manifesto local. Nunca confie em flags do arquivo."""
     if (not isinstance(doc, dict) or set(doc) != {"candidate", "fingerprint"} or
             not isinstance(doc["candidate"], dict) or doc["candidate"].get("run_id") != run_id or
@@ -151,7 +157,7 @@ def verify(db, doc, *, run_id, check=None, keep=False):
     if not stored or encoded(stored) != encoded(doc):
         raise ValueError("Pacote sem vínculo com a revisão local. Restaure o ensaio e o manifesto originais.")
     data = doc["candidate"]
-    trial = frozen.load(db, run_id, expected_subject=data["subject"])
+    trial = frozen.load(db, run_id, expected_subject=data["subject"], shared=shared)
     if encoded(_content(trial, data["revision"], data["parent"])) != encoded(data):
         raise ValueError("Parâmetros, ambiente, regras ou custos incompatíveis com a revisão.")
     result = trial.reproduce(db, check=check)
@@ -174,6 +180,8 @@ def native(doc, robot):
     strategy = data["family"]["robot"].removeprefix("python:")
     if STRATEGY_EXPERT.get(strategy) != robot.key or robot.kind != catalog.MQL5:
         raise ValueError("Não há correspondência entre este ensaio e o Expert selecionado.")
+    if (data["composition"] or {}).get("bar_policy", {}).get("gradient"):
+        raise ValueError("Uma cesta exige o UltraPreset. O Expert individual não recebe ordens dessa revisão.")
     if data["mapping_error"] or not data["composition"] or data["trade_from"]:
         raise ValueError(data["mapping_error"] or "Aquecimento externo sem adaptação equivalente no Tester.")
     start = datetime.fromisoformat(data["start"]).date()
