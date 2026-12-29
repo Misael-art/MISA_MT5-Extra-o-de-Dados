@@ -210,7 +210,7 @@ def simulate_data(db, config, chosen, robot=None, symbol=None, export_proposal=F
             "proposal": str(path) if path else None}
 
 
-def compare_data(db, config, run_id, modes=None, preset=None) -> dict:
+def compare_data(db, config, run_id, modes=None, preset=None, *, parameters=None) -> dict:
     """``mt5x trades compare``: o mesmo run re-simulado nos modos pedidos (padrão: os de saída)."""
     from mt5_extracao.robots import catalog
     from mt5_extracao.trade_analytics import ledger
@@ -238,14 +238,15 @@ def compare_data(db, config, run_id, modes=None, preset=None) -> dict:
     for key in wanted:
         if key not in allowed:
             raise ValueError(blocked.get(key) or f"Modo {key} indisponível para este robô ou preset.")
-    table = runner.compare(db, config, run_id, wanted, robot=robot, preset=preset)
+    params = registry.gradient_parameters(wanted, {} if parameters is None else parameters)
+    table = runner.compare(db, config, run_id, wanted, params=params, robot=robot, preset=preset)
     result = {}
     for key, item in table.items():
         result[key] = {"name": item["name"], "metrics": item["metrics"], "study_only": item.get("study_only", False),
                        "triggers": (item.get("sequence") or {}).get("triggers"),
                        "safety_notes": item.get("safety_notes"), "additions": item.get("adds"),
                        "capped": item.get("capped"), "max_volume": item.get("max_volume"),
-                       "parameters": registry.MODES[key].params}
+                       "parameters": params.get(key, registry.MODES[key].params)}
         calculated = item.get("result")
         count = int(item["metrics"]["n"])
         result[key]["coverage"] = dict(total=len(rows), used=count, skipped=len(rows)-count,

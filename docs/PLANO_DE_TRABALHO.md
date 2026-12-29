@@ -7,6 +7,8 @@
 <a id="plus-integridade"></a>
 ## MT5 Plus · integridade do backtest e da evidência
 
+**Gradientes no pilar operacional** · [Guia e critérios de execução](GRADIENTES_OPERACIONAIS_PLUS.md). Seis grades disponíveis na prévia. A mesa transfere regras ao lote com revisão, confere o primeiro tick das proteções e não cria ordens na conversão. O guia descreve o diagnóstico de duas carteiras no Strategy Tester DEMO e os bloqueios de desempenho, fita bruta e custos. A conferência econômica continua pendente.
+
 **Gradientes do UltraPreset em 28/12/2026** · [Etapas P0 a P8 e testes DEMO](INTEGRIDADE_BACKTESTS_PLUS.md#gradientes-ultra). O ensaio com os seis métodos de mercado atingiu 24 posições simultâneas, até cinco por ciclo. A bancada permanece exclusiva de pesquisa. Prazos, igualdade bruta da fita e qualificação econômica continuam pendentes.
 
 **Ciclo de pesquisa Ultra P0 a P8** · [Implementação e evidências](INTEGRIDADE_BACKTESTS_PLUS.md#ciclo-ultra). Os números deste ciclo seguem a revisão de carteira de 28/12 e são independentes das entregas históricas abaixo.

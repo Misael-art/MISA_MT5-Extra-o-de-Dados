@@ -1,10 +1,10 @@
 """Agenda parcial tipada; prévia Decimal, sem envio nem confirmação presumida."""
-from decimal import Decimal,ROUND_FLOOR
+from decimal import Decimal,ROUND_CEILING,ROUND_FLOOR
 
 
 def stages(plan):
     mode,p=plan['mode'],plan['params']
-    if mode=='strategy_default':return []
+    if mode in ('strategy_default', 'disabled'):return []
     if mode=='fixed_r':
         return [dict(trigger_r=p['trigger_r'],quantity=p['fraction'],mode=0,base=0)]
     out=[dict(trigger_r=p[f'trigger{i}_r'],quantity=p[f'quantity{i}'],
@@ -38,3 +38,46 @@ def preview_plan(plan,*,volume,minimum,maximum,step):
         remaining=float(Decimal(str(remaining))-Decimal(str(part)))
         out.append(dict(**stage,reduction=part,remaining=remaining))
     return out
+
+
+def basket_lots(volumes, quantity, minimum, step):
+    """Parcial exata em lotes. Preferir as entradas mais antigas, preservando cada saldo."""
+    unit = Decimal(str(step))
+    if not unit.is_finite() or unit <= 0:
+        raise ValueError("Passo de volume inválido.")
+    requested = Decimal(str(quantity)) / unit
+    lower = Decimal(str(minimum)) / unit
+    if requested != int(requested) or lower <= 0:
+        raise ValueError("A quantidade da cesta deve respeitar o passo do contrato.")
+    floor = int(lower.to_integral_value(rounding=ROUND_CEILING))
+    available = [Decimal(str(q)) / unit for q in volumes]
+    if any(n != int(n) or n < floor for n in available):
+        raise ValueError("Posição fora do passo ou do mínimo de lotes.")
+    capacities = [int(n) - floor for n in available]
+    left = int(requested)
+    if left < floor or left > sum(capacities):
+        raise ValueError("Saldo insuficiente para a parcial da cesta.")
+    result = []
+    for i, cap in enumerate(capacities):
+        take = min(left, cap)
+        if floor > 1 and take >= floor and take < left:
+            # Para k pernas posteriores o conjunto de somas admissíveis é
+            # [k*mínimo, soma das k maiores capacidades]. Usar o menor
+            # restante viável mantém a preferência FIFO sem deixar sobras.
+            upper = take
+            take = total = 0
+            for count, other in enumerate(sorted(capacities[i+1:], reverse=True), 1):
+                if other < floor:
+                    break
+                total += other
+                rest = max(left - upper, count * floor)
+                if rest <= total and left - rest >= floor:
+                    take = left - rest
+                    break
+        if take < floor:
+            take = 0
+        result.append(float(unit * take))
+        left -= take
+    if left:
+        raise ValueError("A quantidade não pode ser distribuída sem violar o mínimo por posição.")
+    return result

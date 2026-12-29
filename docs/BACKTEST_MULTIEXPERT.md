@@ -16,6 +16,7 @@ Exibir somente resultados do mesmo passe. Se faltarem ticks, histórico de aquec
 | Resultado | Acerto, ganho médio, perda média, fator de lucro, valor observado no Tester, líquido estimado e cenário adverso |
 | Duração | Média de todos os ciclos, média dos vencedores e dos perdedores, em hh:mm:ss |
 | Exposição e risco | Pico simultâneo por ciclo, maior compra e venda em lotes com sinal, extremos flutuantes e drawdown máximo |
+| Execução | Intenções, toques, ciclos, expirações, intenções sem desfecho, recusas, parciais confirmadas e mudanças de stop, quando há métodos no recibo |
 | Linha aberta | Dois quadros independentes com tipo de entrada e de saída, quantidade, eventos positivos e negativos e resultado líquido por método |
 
 Cabeçalho e primeira coluna fixos, ordenação numérica, algarismos de largura uniforme. No celular, priorizar as abas e permitir rolagem horizontal dentro da tabela. Usar azul para a seleção, verde e sinal de mais para ganhos, coral e sinal de menos para perdas, âmbar para o maior pico. Cor não indica aprovação. Manter nomes, sinais, rótulos, foco visível e navegação por teclado.
@@ -45,18 +46,54 @@ A reprodução histórica de EURUSD M5 de 24/11/2026 deve manter as sete linhas 
 
 Conferir também uma grade vazia, um ciclo neutro, uma venda, ausência de perdas, parcial com centavos residuais, custos já cobrados, ticks com horários iguais, troca de timeframe e operação por teclado. Um segundo passe deve manter sua própria evidência e nunca reescrever a referência histórica.
 
-## Por que aparecem três ou seis Gradientes
+<a id="por-que-aparecem-três-ou-seis-gradientes"></a>
 
-| Caminho | Fixo, Dinâmico ATR e Direcional | Vetor, Reancorado e Reposição | O que o resultado mede |
-| --- | --- | --- | --- |
-| Livro e comparador do Plus | Sim, se a referência for reproduzível | Ausentes | Reaplica hipóteses às mesmas entradas. Sem margem conjunta, parcial ou prazo nesse percurso |
-| Mesa do simulador de mercado | Sim | Sim | Reproduz intenções e preenchimentos em unidades SIM. Não envia ordens à conta |
-| Lote Python comum | Fora do catálogo de variações do lote | Fora do catálogo de variações do lote | Reexecuta as estratégias com as alternativas admitidas para o lote |
-| Comparativo multi-Expert desta revisão | Configuráveis | Configuráveis | Solicita um passe separado do Ultra no Strategy Tester DEMO, em hedging, com ticks locais e confirmação explícita |
-| Expert de diagnóstico em gráfico DEMO ou REAL fora do Tester | Bloqueado | Bloqueado | O Expert recusa a inicialização e não negocia |
+## Como comparar os seis Gradientes
 
-O [registro do comparador](../mt5_extracao/trade_analytics/execution/modes.py) define os três primeiros. Seu [motor](../mt5_extracao/trade_analytics/execution/engine.py) avança níveis com um fator de volume. A [mesa SIM](../mt5_extracao/api/market_simulation.py) constrói sobre essas regras um vetor de quantidades com alvo pelo preço médio, uma mudança de âncora e proteção antes da primeira adição e uma reposição que depende do preenchimento anterior. Por exemplo, duas adições com reposição podem manter cinco posições simultâneas, pois cada uma pode habilitar uma nova entrada. O [lote](../mt5_extracao/robots/operational.py) identifica essas comparações como estudo no livro.
+A versão anterior do comparador só calculava Fixo, Dinâmico ATR e Direcional.
+A mesa também oferecia Vetor, Reancorado e Reposição. Os seis usam agora a
+[mesma definição de níveis](../mt5_extracao/composition/ultra_gradients.py).
+O [guia de pesquisa](GRADIENTES_OPERACIONAIS_PLUS.md) explica as escolhas.
 
-O [contrato do Ultra](../mt5_extracao/composition/ultra_gradients.py) define seis variantes. O [Expert](../mt5_extracao/robots/templates/UltraMarketPortfolio.mq5.tmpl) verifica o contexto do Tester e a conta. O ensaio histórico anterior comprovou abertura simultânea nas seis variantes em HA HiLo e no Fixo em Donchian. Esse resultado não comprova equivalência universal entre os motores.
+| Caminho | Seis Gradientes | O que o resultado mede |
+| --- | --- | --- |
+| Livro e comparador do Plus | Sim, com referência reproduzível | Reaplica hipóteses às mesmas entradas. As variantes não formam uma carteira conjunta |
+| Mesa do simulador de mercado | Sim | Intenções e preenchimentos em unidades SIM, até cinco unidades por grade |
+| Lote Python comum | Sim | Executa de novo a estratégia por barras com reserva do ciclo completo e mostra as exclusões na revisão |
+| Comparativo multi-Expert | Sim, no domínio do diagnóstico | Passe separado do Ultra no Strategy Tester DEMO, em hedging, com ticks locais e confirmação explícita |
+| Expert de diagnóstico em gráfico DEMO ou REAL fora do Tester | Bloqueado | O Expert recusa a inicialização |
 
-Para oferecer os seis no comparador comum, falta representar os pesos, os movimentos da âncora e as dependências das reposições no motor que lê o livro. É preciso preservar a ordem das decisões e dos preenchimentos nas barras ambíguas, tratar custos, margem e interações com as saídas e conferir os mesmos ciclos contra a fita e os tickets. Para negociar fora do Tester ainda falta um executor operacional homologado com reconciliação após falhas, limites de carteira, tratamento de rejeições e validação prospectiva separada. Retirar o bloqueio do Expert de pesquisa não implementa esses controles.
+Uma raiz com duas adições e duas reposições pode ocupar cinco posições.
+O número depende da sequência do preço, das saídas, dos limites de risco
+e das restrições de execução. A soma dos picos dos Experts não indica o
+pico simultâneo da carteira. As barras não comprovam a ordem dos negócios
+dentro de um intervalo. Para conferir a sequência nativa, compare a fita,
+o diário do Tester e os tickets da mesma tentativa.
+
+## Como ler picos e métodos de uma carteira
+
+O **Pico por ciclo** conta a raiz e as adições simultâneas de uma variante.
+O **Pico simultâneo da carteira** considera a sequência de aberturas e fechamentos.
+Abra uma linha para conferir o pico da estratégia sobre o conjunto de suas
+variantes. Os dois últimos valores só aparecem nos recibos que trazem
+essa medição.
+
+A carteira de referência com 12 revisões é um ensaio diferente do exemplo
+de sete linhas. Nos dois passes de EURUSD M5 do dia 24/11/2026 houve
+355 ciclos, 606 adições e 38 posições simultâneas. Donchian e HA HiLo
+atingiram 20 posições cada. Cada Reposição permitiu cinco por ciclo.
+A prioridade, o número de participantes e a composição interferem na
+reserva disponível para a próxima ordem.
+
+Em **Execução**, o número da linha identifica a prioridade original.
+Ao abrir a estratégia, a ficha mostra os quatro métodos configurados.
+As colunas da aba contam o que aconteceu na fita. Uma stop-limit disparada
+que ainda não voltou ao limite não é uma entrada. Um toque que sofreu
+veto do executor não é um ciclo. Uma parcial de três tickets pode ser uma
+única etapa. O detalhamento de saídas mostra o resultado atribuído aos
+negócios, inclusive àqueles de redução.
+
+No resultado por barras, use a [carteira de
+pesquisa](GRADIENTES_OPERACIONAIS_PLUS.md) para comparar as revisões
+com o mesmo manifesto. Ali cada ciclo atribui uma vez o resultado à
+entrada inicial e à saída final. Não some os quadros de entrada e saída.

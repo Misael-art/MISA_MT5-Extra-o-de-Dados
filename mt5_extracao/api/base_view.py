@@ -214,7 +214,7 @@ class Batteries(LocalBatchHistory):
                 raise StudyError("revisao_invalida", str(exc)) from exc
             if review_only:
                 return dict(**plan, matrix=matrix, quality=quality_summary(db), request=request)
-            if ("review_id" in body or "coverage" in body or request["methods"] or request["strategy_params"]
+            if ("review_id" in body or "coverage" in body or request["methods"] or request.get("gradients") or request["strategy_params"]
                     or "study_risk_pct" in request or "study_costs" in request or "study_clock" in request
                     or "parameter_grid" in request) and body.get("review_id") != plan["review_id"]:
                 raise StudyError("revisao_alterada", "A bateria mudou. Revise a seleção e os contratos novamente.", 409)

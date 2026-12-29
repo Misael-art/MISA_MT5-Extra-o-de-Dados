@@ -101,15 +101,36 @@ class Composition:
         _version(value["composition_schema_version"], "composition_schema_version")
         _object(value["strategy"], ("key", "params"), "strategy")
         key = value["strategy"]["key"]
-        if type(key) is not str or key not in STRATEGY_PARAMETERS:
+        bar = value["bar_policy"]
+        multi = type(bar) is dict and "gradient" in bar
+        if multi and key == "super_atr_cross":
+            from ..strategies.super_atr_cross import SuperAtrCross
+            params = value["strategy"]["params"]
+            if (type(params) is not dict or not {"volume", "timeframe_maior"} <= set(params) or
+                    set(params) - {"volume", "confirmation", "timeframe_maior"} or
+                    type(params["volume"]) not in (int, float) or
+                    type(params["timeframe_maior"]) is not str or
+                    params.get("confirmation", "immediate") not in ("immediate", "persistent", "exit_only")):
+                _fail("strategy.params", "confira o volume, a confirmação e o período maior do Super ATR.")
+            try:
+                if SuperAtrCross(**params).params != params:
+                    _fail("strategy.params", "use os parâmetros efetivos do Super ATR.")
+            except (ValueError, OverflowError):
+                _fail("strategy.params", "parâmetros incompatíveis com a fonte M1 do Super ATR.")
+        elif type(key) is not str or key not in STRATEGY_PARAMETERS:
             _fail("strategy.key", "estratégia desconhecida; selecione uma estratégia registrada.")
-        _params(value["strategy"]["params"], STRATEGY_PARAMETERS[key], "strategy.params")
+        else:
+            _params(value["strategy"]["params"], STRATEGY_PARAMETERS[key], "strategy.params")
         _object(value["context"], ("symbol", "timeframe"), "context")
         _text(value["context"]["symbol"], "context.symbol")
         if type(value["context"]["timeframe"]) is not str or value["context"]["timeframe"] not in TIMEFRAMES:
             _fail("context.timeframe", "série desconhecida; informe timeframe MT5 explícito. Renko requer contrato próprio.")
         for slot, modes in MODULE_PARAMETERS.items():
             _module(value[slot], modes, slot)
+        if key == "super_atr_cross" and (
+                value["strategy"]["params"]["timeframe_maior"] != value["context"]["timeframe"] or
+                value["protection"]["mode"] == "strategy_default"):
+            _fail("protection", "Super ATR com Gradiente exige período compatível e stop explícito.")
         if value["profit_exit"]["mode"]=="dynamic_atr_v1":
             p=value["profit_exit"]["params"]
             if p["maximum_r"]<p["minimum_r"]:
@@ -139,18 +160,42 @@ class Composition:
             _fail("protection.params.exit_on_session_end", "saída de sessão exige um filtro session_v1 com janela/dias explícitos.")
         if type(value["execution_order"]) is not list or value["execution_order"] != list(EXECUTION_ORDER):
             _fail("execution_order", "precedência incompatível; use sinal fechado → filtros → dimensionamento → próxima abertura.")
-        _object(value["bar_policy"], ("intrabar_priority", "position_limit"), "bar_policy")
+        fields = ("intrabar_priority", "position_limit")
+        _object(bar, (*fields, "gradient", "max_lots") if multi else fields, "bar_policy")
+        if multi:
+            from .ultra_gradients import validate
+            from .registry import Parameter
+            try:
+                plan = validate(bar["gradient"])
+            except ValueError as error:
+                _fail("bar_policy.gradient", str(error))
+            if not Parameter("number", "lot", 0, 1.e9).accepts(bar["max_lots"]):
+                _fail("bar_policy.max_lots", "teto de lotes inválido.")
+            if plan.get("partial") and value["partial_exit_plan"]["mode"] != "strategy_default":
+                _fail("partial_exit_plan", "escolha uma única agenda de parciais para a cesta.")
         if value["bar_policy"]["intrabar_priority"] != "stop_first":
             _fail("bar_policy.intrabar_priority", "o motor OHLC exige stop_first; não presumir ordem real dos ticks.")
-        if type(value["bar_policy"]["position_limit"]) is not int or value["bar_policy"]["position_limit"] != 1:
-            _fail("bar_policy.position_limit", "modo base exige uma posição; multiordem depende dos gates próprios.")
+        if type(value["bar_policy"]["position_limit"]) is not int or bar["position_limit"] != (plan["position_limit"] if multi else 1):
+            _fail("bar_policy.position_limit", "multiordem exige Gradiente. Conte a raiz, as adições e os retornos. O modo base exige uma posição.")
         if value["conditional_policy"]["mode"] in ("temporal_v1","temporal_er_v1","temporal_donchian_v1","temporal_atr_v1"):
             from ..strategies.temporal_er import from_selection
             policy=from_selection(value["conditional_policy"])
             if not policy.enabled:_fail("conditional_policy","Ative ao menos um prazo; para nenhum prazo use disabled.")
         partial = value["partial_exit_plan"]
         from .partials import stages
-        stages(partial)
+        cuts = stages(partial)
+        if multi:
+            profit = value["profit_exit"]
+            if profit["mode"] == "time_exit" and value["conditional_policy"]["mode"] != "disabled":
+                _fail("conditional_policy", "escolha o prazo de saída em minutos ou a política temporal.")
+            if profit["mode"] == "strategy_default":
+                limit = plan["target_milli_r"] / 1000
+            else:
+                limit = profit["params"].get("target_r", 0)
+            if limit and cuts and cuts[-1]["trigger_r"] >= limit:
+                _fail("partial_exit_plan", "a última parcial deve ocorrer antes do alvo total em R.")
+            if plan.get("partial") and profit["mode"] != "strategy_default":
+                _fail("profit_exit", "a parcial do Ultra exige o alvo congelado na grade.")
         if partial["mode"] == "fixed_r" and partial["params"]["fraction"] >= 1:
             _fail("partial_exit_plan.params.fraction", "parcial deve ser menor que 1; fechamento total não é parcial.")
         if partial["mode"] == "fixed_r" and value["profit_exit"]["mode"] == "fixed_r" and (

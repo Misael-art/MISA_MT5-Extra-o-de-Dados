@@ -56,10 +56,11 @@ export async function confirmedPost(path, body = {}) {
   }
 }
 
-export function confirmDialog(message) {
+export function confirmDialog(message, details = []) {
   return new Promise((resolve) => {
     const dialog = h("dialog", { "aria-label": "Confirmação" },
       h("p", { text: message }),
+      Array.isArray(details) && details.length > 0 && h("ul", {}, details.map(text => h("li", { text }))),
       h("div", { class: "toolbar" },
         h("button", { class: "primary", value: "ok", onclick: () => dialog.close("ok") }, "Confirmar"),
         h("button", { value: "cancel", onclick: () => dialog.close("cancel") }, "Cancelar")));

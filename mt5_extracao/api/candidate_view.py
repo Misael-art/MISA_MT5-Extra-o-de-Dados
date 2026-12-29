@@ -109,7 +109,11 @@ def overview(config, db, run_id):
         results = verdicts.latest(db, run_id=run_id, kind="parity", limit=5)
         short = {k:data[k] for k in ("candidate_id", "revision", "parent", "source", "history",
                                       "start", "end", "parity_policy")}
-        return dict(candidate=dict(short, mapping_error=mapping_error), fingerprint=doc["fingerprint"],
+        extra = {}
+        if (data["composition"] or {}).get("bar_policy", {}).get("gradient"):
+            from ..laboratory import gradient_study
+            extra["gradient_cohort"] = gradient_study.options(db, run_id)
+        return dict(candidate=dict(short, mapping_error=mapping_error), fingerprint=doc["fingerprint"], **extra,
                     reimport=candidates.reimport_receipt(db, doc), matches=matches,
                     comparisons=[_short(r) for r in results if r["subject"] == data["subject"]
                                   and r["payload"]["candidate"] == doc["fingerprint"]])

@@ -26,6 +26,14 @@ def _records(payload, clock):
             return iso(value)
         return clock.timestamp(value)
 
+    order = payload.get("order_policy")
+    pending = False
+    if order is not None:
+        from ...composition.gradient_options import normalize
+        from ...composition.ultra_gradients import validate
+        normalize({"entry": order})
+        validate(payload.get("gradient"))
+        pending = order["mode"] != "market_next_open"
     groups = {}
     for raw in payload.get("records", []):
         row = dict(raw)
@@ -47,7 +55,8 @@ def _records(payload, clock):
         volume = _number(row.get("volume_open"))
         if volume is None or volume < 0 or (row["kind"] == "exit" and volume != 0) or (row["kind"] != "exit" and volume == 0):
             raise ValueError("Exposição inválida no registro do ciclo.")
-        if not group and (row["kind"] != "entry" or volume <= 0 or phase != "open"):
+        valid_root = phase == "open" or pending and phase == "intrabar" and end > start
+        if not group and (row["kind"] != "entry" or volume <= 0 or not valid_root):
             raise ValueError("Ciclo sem primeiro preenchimento explícito.")
         if group and (row["kind"] == "entry" or group[-1]["kind"] == "exit"):
             raise ValueError("Ciclo reutilizado depois de encerrado ou com entrada duplicada.")
@@ -105,7 +114,10 @@ def summarize(payload, *, run_id, source, clock, as_of=None, thresholds=()):
             row["limitations"].append("currency_code_unknown")
         if row["valuation"].get("status") != "modeled":
             row["limitations"].append("valuation_not_fully_qualified")
-        if limit < entered:
+        confirmed = group[0]["_end"]
+        if entered != confirmed:
+            row["limitations"].append("entry_within_bar")
+        if limit < confirmed:
             units.append(row)
             continue
         visible = [r for r in group if r["_end"] <= limit]
@@ -116,7 +128,10 @@ def summarize(payload, *, run_id, source, clock, as_of=None, thresholds=()):
         end_max = visible[-1]["_end"]
         if not closed and end_max < limit:
             row["limitations"].append("as_of_between_observations")
-        lower, upper = ((v - entered).total_seconds() / 60 for v in (end_min, end_max))
+        lower = max(0., (end_min - confirmed).total_seconds() / 60)
+        upper = (end_max - entered).total_seconds() / 60
+        if entered != confirmed:
+            row["entry_confirmed_utc"] = confirmed.isoformat()
         row.update(status="observed", start_utc=entered.isoformat(), end_utc=end_max.isoformat(),
                    requested_as_of_utc=limit.isoformat(),
                    age_lower_min=lower, age_upper_min=upper, age_min=lower if lower == upper else None,
@@ -125,7 +140,7 @@ def summarize(payload, *, run_id, source, clock, as_of=None, thresholds=()):
         for item in visible:
             point = {k: v for k, v in item.items() if not k.startswith("_")}
             point.update(start_utc=item["_start"].isoformat(), end_utc=item["_end"].isoformat(),
-                         age_start_min=(item["_start"] - entered).total_seconds() / 60,
+                         age_start_min=max(0., (item["_start"] - confirmed).total_seconds() / 60),
                          age_end_min=(item["_end"] - entered).total_seconds() / 60)
             row["points"].append(point)
         marked = [p for p in row["points"] if p.get("net_pnl") is not None]

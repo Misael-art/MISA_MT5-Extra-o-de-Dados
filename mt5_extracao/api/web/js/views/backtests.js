@@ -3,6 +3,7 @@ import { coverageText, qualityText, revealReview } from "../series.js";
 import { contractControls, entryAudit } from "../contracts.js";
 import { periods, sourceLinks } from "../periods.js";
 import { batchReview, methodDetail, operationalPicker, statusDetail } from "../batch_review.js";
+import { takeGradientDraft } from "../entry_modes.js";
 import { gradientForm } from "../ultra_grid.js";
 import { runIndividual } from "../individual.js";
 // Backtests (§11.7, MP-PAR-04): backtest de estratégia (mt5x backtest), lote robôs × ativos × TFs (diálogo "Iniciar
@@ -357,7 +358,7 @@ export function render(main) {
     for (const field of [resume, strict, vwap]) field.addEventListener("change", update);
     const setAll = (value) => { for (const b of robotBoxes) if (!b.el.disabled) b.el.checked = value; update(); };
     for (const b of [...robotBoxes, ...symbolBoxes, ...tfBoxes]) b.el.addEventListener("change", update);
-    compare = (request, params) => {
+    compare = (request, params, draft = null) => {
       forward.reset();
       const key = "python:" + request.strategy;
       robotBoxes.forEach(b => { b.el.checked = b.robot.key === key; });
@@ -372,7 +373,14 @@ export function render(main) {
       clear(custom, h("p", {}, "Parâmetros individuais de " + names[key] + " · " +
         Object.entries(values).map(([k,v]) => k + "=" + v).join(" · ")),
         h("button", { onclick: () => { resetCustom(); update(); } }, "Restaurar parâmetros padrão do lote"));
-      picker.select(true);
+      picker.select(!draft);
+      if (draft) {
+        const warnings = picker.transfer(draft);
+        custom.append(h("p", {class:"notice"}, "Gradientes do comparador · livro " + draft.run +
+          ". Novo lote desde o sinal nas datas da série. Confira o relógio, o capital e as declarações. " +
+          "O dimensionamento e as entradas podem mudar ao recalcular os ciclos."),
+          ...warnings.map(message=>h("p", {class:"warn"}, message)));
+      }
       update();
       reveal(batchBox, "start");
     };
@@ -403,6 +411,39 @@ export function render(main) {
       note, reviewed, progress, gradients.root, gradients.results);
     let job = null;
     const jump = params();
+    if (jump.get("destino") === "gradientes") {
+      try {
+        const draft = takeGradientDraft(jump.get("rascunho"));
+        if (!draft) throw new Error("Rascunho expirado. Volte ao simulador ou ao livro para preparar o lote novamente.");
+        const {strategy, symbol, timeframe} = draft;
+        if (!symbolBoxes.some(b=>b.value === symbol) || !tfBoxes.some(b=>b.value === timeframe))
+          throw new Error("Série indisponível. Confira os dados locais.");
+        if (draft.origin === "sim") {
+          setAll(false);
+          picker.select(false);
+          symbolBoxes.forEach(b => { b.el.checked = b.value === symbol; });
+          tfBoxes.forEach(b => { b.el.checked = b.value === timeframe; });
+          picker.transfer(draft);
+          const message = h("section", {class:"notice"},
+            h("strong", {}, "Rascunho da mesa SIM · " + symbol + " " + timeframe),
+            h("p", {}, draft.summary),
+            h("p", {}, "Escolha os Experts para testar estas regras desde o sinal."),
+            h("ul", {}, draft.notices.map(text=>h("li", {}, text))));
+          batchBox.prepend(message);
+          reveal(batchBox, "start");
+        } else {
+          if (!robotBoxes.some(b=>b.robot.key === "python:" + strategy))
+            throw new Error("Robô indisponível no catálogo local.");
+          compare({symbol, timeframe, strategy, period_mode:"custom",
+            date_from:draft.start, date_to:draft.end}, draft.params, draft);
+        }
+      } catch (error) {
+        picker.select(false);
+        setAll(false);
+        resetCustom();
+        clear(custom, errorBox(error), h("a", {href:"#/backtests"}, "Reabrir lote em branco"));
+      }
+    }
     if (jump.get("destino") === "metodos") {
       const picked = jump.getAll("asset");
       const selected = options.robots.find(r => r.key === jump.get("robot"));

@@ -73,19 +73,11 @@ def comparison_options(db, run_id, available, *, robot_key=None):
         reason = "Execução sem recibo das regras e custos. Refaça o backtest para comparar modos."
     elif (metrics.get("comparison_context") or {}).get("external_cashflows") is not False:
         reason = "Fluxos externos exigem o ensaio completo. A comparação usa entradas sem aportes."
-    elif rules.get("signal_only_lots") or metrics.get("source_timeframe"):
+    elif rules.get("signal_only_lots") or metrics.get("source_timeframe") and not metrics.get("gradient"):
         reason = "Saída só por sinal ou outra resolução exige o motor da estratégia. Compare as variantes no lote."
-    elif rules.get("move_guard_from_signal_stop"):
-        reason = "Proteção guiada pelo sinal exige os níveis por barra. Compare as variantes no lote."
-    elif rules.get("stepped_trailing"):
-        reason = "O stop em degraus pertence ao ensaio completo. Use o lote para comparar esta saída."
     blocked = {}
     if reason:
         return [], reason, {k:reason for k in available}
-    temporal = rules.get("temporal") or {}
-    if temporal or rules.get("partial_r"):
-        blocked = {k:"Parcial ou prazo operacional exige ciclo sem gradiente." for k,mode in available.items()
-                   if mode.policy(engine.ExitPolicy()).grid_levels}
     return ([k for k in available if k not in blocked],
             "O cálculo exige reprodução do ensaio e da referência sobre as mesmas entradas.", blocked)
 
@@ -99,7 +91,7 @@ def _frozen_inputs(db, record, run_id):
         return None
     from mt5_extracao.experiments import frozen
     trial = frozen.load(db, run_id, expected_subject=frozen.subject(record))
-    if trial.target != trial.source:
+    if trial.target != trial.source and not metrics.get("gradient"):
         raise ValueError("O relógio da estratégia exige o ensaio completo. Use o lote.")
     return trial
 
@@ -171,9 +163,23 @@ def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
         if trades.empty:
             raise ValueError("Sem negociações reproduzidas para comparar.")
         rules = trial.adapter.rules() if trial.adapter else trial.strategy.exit_rules()
-        if rules.signal_only_lots or rules.stepped_trailing:
+        if rules.signal_only_lots:
             raise ValueError("Este método de saída exige o backtest completo da estratégia.")
-        policy = engine.ExitPolicy.from_rules(rules)
+        policy = engine.ExitPolicy.from_rules(rules, signal_context=True)
+        composition = record["metrics"].get("composition") or {}
+        bar = composition.get("bar_policy", {})
+        if "gradient" in bar:
+            # O ledger guarda a exposição máxima. Só o fill confirmado fornece
+            # o lote inicial para substituir a grade sem multiplicá-lo de novo.
+            entries = [r for r in bound.trajectory["records"] if r["kind"] == "entry"]
+            if len(entries) != len(trades) or any(r["cycle_seq"] != i for i, r in enumerate(entries)):
+                raise ValueError("A trajetória não comprova as raízes da grade do livro.")
+            trades["initial_lots"] = [r["fill_volume"] for r in entries]
+            trades["entry_phase"] = [r["phase"] for r in entries]
+            policy = policy.with_(gradient=bar["gradient"], source_grid=True, grid_target=False,
+                                  partial_plan=composition["partial_exit_plan"], order_policy=composition["entry"],
+                                  protection=composition["protection"],
+                                  grid_max_volume=bar["max_lots"] or None)
         bars.attrs["bar_minutes"] = trial.source.minutes
         signals = trial.adapter.signals(bars) if trial.adapter else trial.strategy.gerar_sinais(bars)
         atr = signals["atr"]
@@ -199,7 +205,7 @@ def inputs(db, config, run_id: str, *, freeze_current: bool = False) -> dict:
             "data_provenance_status": "current_data_captured_for_resimulation" if captured_current else
                                       "frozen_reference" if snapshot is not None else "legacy_current_data",
             "data_quality": quality,
-            "cfg": cfg, "base_policy":policy, "binding":binding, "atr": atr,
+            "cfg": cfg, "base_policy":policy, "binding":binding, "atr": atr, "signals":signals if trial else None,
             "expected_net":record["metrics"]["net_profit"] if trial else None,
             "expected_curves":{key:getattr(bound, key) for key in
                                ("account_balance", "floating_equity", "performance_equity")} if trial else {}, "robot_key": first["robot_key"],
@@ -216,7 +222,7 @@ def resimulate(db, config, run_id: str, policy: Optional[engine.ExitPolicy] = No
     if quality is not None and not quality["eligibility"]["eligible"]:
         raise ValueError("Dados incompatíveis com a re-simulação: " + " ".join(quality["eligibility"]["reasons"]))
     result = engine.simulate(data["trades"], data["bars"], data["spec"], data["cfg"], policy, data["atr"],
-                             cashflows=data.get("cashflows"),
+                             cashflows=data.get("cashflows"), signals=data.get("signals"),
                              observation_timeframe=data["timeframe"] if save or (policy.temporal and policy.temporal.enabled) else None,
                              execution_timeframe=data["timeframe"] if data.get("binding") else None)
     result.valuation["cashflow_source"] = data.get("cashflow_source", "unspecified")
@@ -312,6 +318,8 @@ def compare(db, config, run_id: str, modes_wanted=None, params: Optional[dict] =
                                    symbol=data["symbol"], timeframe=data["timeframe"], source=RESIM_PREFIX + key)
             continue
         policy = mode.policy(base, values)
+        if key != "ponto_fixo" and policy.source_grid:
+            policy = policy.with_(source_grid=False)
         result = (base_result if key == "ponto_fixo" and base_result is not None and not save
                   else resimulate(db, config, run_id, policy, key, save=save, data=data))
         if data.get("binding") and (result.skipped or result.approximate or len(result.trades) != len(data["trades"])):

@@ -179,7 +179,7 @@ def compare(config, db, body) -> dict:
     if not isinstance(modes, list) or len(modes) > 20 or not all(isinstance(m, str) for m in modes):
         raise StudyError("parametro_invalido", "modes deve ser uma lista de nomes de modo.", 400)
     return _exclusive(commands.compare_data, db, config, run_id, [m.strip() for m in modes if m.strip()],
-                      _text(body, "preset"))
+                      _text(body, "preset"), parameters=body.get("parameters", {}))
 
 
 def modes() -> dict:

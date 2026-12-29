@@ -37,7 +37,8 @@ WEEKDAYS = {0: "Seg", 1: "Ter", 2: "Qua", 3: "Qui", 4: "Sex", 5: "Sáb", 6: "Dom
 IMPACTS = {0: "Sem evento", 1: "Baixo", 2: "Médio", 3: "Alto"}
 SHORT_MODES = {"ponto_fixo": "Base", "alvo_r": "Alvo R", "break_even": "BE", "trailing_atr": "Trail ATR",
                "trailing_barras": "Trail N", "gradiente_fixo": "Grad. fixo", "gradiente_dinamico": "Grad. ATR",
-               "gradiente_direcional": "Pirâm.", "martingale": "Mart.", "anti_martingale": "Anti-mart."}
+               "gradiente_direcional": "Pirâm.", "gradiente_vetor": "Vetor",
+               "gradiente_reancorado": "Reanc.", "gradiente_reposicao": "Repos.", "martingale": "Mart.", "anti_martingale": "Anti-mart."}
 KPIS = (("n", "Operações", "Quantas operações há no recorte."),
         ("win_rate", "Acerto", "Percentual de operações com resultado positivo."),
         ("profit_factor", "Fator de lucro", "Soma dos ganhos dividida pela soma das perdas. Acima de 1, o robô ganhou "

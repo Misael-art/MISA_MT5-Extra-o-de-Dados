@@ -9,6 +9,10 @@ vira uma política do motor (`engine.ExitPolicy`) e, nos de dimensionamento, uma
 Cada modo é comparado com o modo base ("ponto_fixo") sobre as MESMAS entradas.
 """
 from dataclasses import dataclass, field
+from fractions import Fraction
+import math
+
+from mt5_extracao.composition import ultra_gradients as grids
 from typing import Callable, Dict, Optional
 
 from mt5_extracao.trade_analytics.execution.engine import ExitPolicy
@@ -60,28 +64,73 @@ def exit_modes() -> Dict[str, Mode]:
 
 
 # --- dimensionamento (T16.8) ----------------------------------------------------------------
-# Gradientes: os mesmos conceitos do Gradiente Linear do HADOUKEN (T12.4 fixo, T12.5 dinâmico). Exportáveis só como
-# parâmetros dele, que roda dentro da camada de segurança.
+# Cada comparação substitui a grade inteira da origem. Não empilha duas grades.
+def _scaled(value, scale, field):
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0 or value > 100000:
+        raise ValueError(f"Confira {field} do gradiente.")
+    result = value * scale
+    if not math.isclose(result, round(result), rel_tol=0., abs_tol=1.e-8):
+        raise ValueError(f"Precisão de {field} incompatível com o gradiente.")
+    return round(result)
 
-register(Mode("gradiente_fixo", "Gradiente linear fixo (contra)", SIZING,
-              "Abre novos níveis a cada N pontos contra a posição (preço médio), até o número de níveis e o teto de "
-              "exposição. O stop do conjunto continua o inicial: o risco cresce a cada nível.",
-              {"niveis": 3, "espacamento_pontos": 100, "fator_lote": 1.0, "teto_lotes": 0},
-              lambda base, p: base.with_(grid_levels=int(p["niveis"]), grid_direction="contra",
-                                         grid_spacing_points=p["espacamento_pontos"], grid_lot_factor=p["fator_lote"],
-                                         grid_max_volume=p["teto_lotes"] or None)))
-register(Mode("gradiente_dinamico", "Gradiente dinâmico por ATR (contra)", SIZING,
-              "Como o gradiente fixo, com espaçamento de k × ATR medido antes da entrada (alarga com a volatilidade).",
-              {"niveis": 3, "k_atr": 1.0, "fator_lote": 1.0, "teto_lotes": 0},
-              lambda base, p: base.with_(grid_levels=int(p["niveis"]), grid_direction="contra",
-                                         grid_spacing_atr=p["k_atr"], grid_lot_factor=p["fator_lote"],
-                                         grid_max_volume=p["teto_lotes"] or None)))
-register(Mode("gradiente_direcional", "Gradiente direcional (piramidação)", SIZING,
-              "Aumenta a posição a cada N pontos A FAVOR e sobe o stop do conjunto para a entrada anterior.",
-              {"niveis": 3, "espacamento_pontos": 100, "fator_lote": 1.0, "teto_lotes": 0},
-              lambda base, p: base.with_(grid_levels=int(p["niveis"]), grid_direction="favor", grid_trail_stop=True,
-                                         grid_spacing_points=p["espacamento_pontos"], grid_lot_factor=p["fator_lote"],
-                                         grid_max_volume=p["teto_lotes"] or None)))
+
+def gradient(mode, p):
+    n = p["niveis"]
+    if type(n) is not int or not 1 <= n <= grids.MAX_LEVELS:
+        raise ValueError("Selecione de uma a quatro adições por gradiente.")
+    unit = "k_atr" if mode in grids.ATR else "espacamento_pontos"
+    distance = _scaled(p[unit], 1000 if mode in grids.ATR else 1, unit)
+    cap = p["teto_lotes"]
+    if type(cap) not in (int, float) or not math.isfinite(cap) or not 0 <= cap <= 1.e9:
+        raise ValueError("Teto de lotes do gradiente inválido.")
+    if mode == grids.MODES[3]:
+        weights = [p[f"peso_{i}"] for i in range(n + 1)]
+        target = _scaled(p["alvo_r"], 1000, "alvo_r")
+    else:
+        value = p["fator_lote"]
+        if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= 100:
+            raise ValueError("Fator de lote do gradiente inválido.")
+        ratio = Fraction(str(value))
+        weights = [ratio.denominator] + [ratio.numerator] * n
+        target = _scaled(p["alvo_r"], 1000, "alvo_r") if p.get("alvo_r") else 0
+    trigger, cut = p.get("parcial_r", 0), p.get("parcial_pct", 0)
+    partial = None
+    if trigger or cut:
+        partial = dict(trigger_milli_r=_scaled(trigger, 1000, "parcial_r"),
+                       fraction_bp=_scaled(cut, 100, "parcial_pct"))
+    return grids.plan(mode, n, distance, weights=weights, target_milli_r=target, partial=partial)
+
+
+def _grid(base, p, key):
+    plan = gradient(key, p)
+    return base.with_(gradient=plan, source_grid=False, grid_target=True, grid_levels=p["niveis"], grid_direction="favor" if key in grids.FORWARD else "contra",
+                      grid_trail_stop=key == grids.MODES[2], grid_spacing_points=p.get("espacamento_pontos"),
+                      grid_spacing_atr=p.get("k_atr"), grid_lot_factor=p.get("fator_lote", 1.),
+                      grid_max_volume=p["teto_lotes"] or None)
+
+
+def _register_gradients():
+    explanations = (
+        "Adiciona contra a posição em intervalos fixos, até o stop ou o limite da grade.",
+        "Usa um múltiplo do ATR fechado antes da entrada para espaçar as adições contra a posição.",
+        "Adiciona a favor e protege o conjunto na entrada anterior, sem afrouxar o stop.",
+        "Pondera os lotes de cada nível e desloca o alvo em R pelo preço médio da cesta.",
+        "Move a âncora e o stop em passos de ATR a favor, até a primeira adição.",
+        "Cada adição a favor habilita um único retorno ao nível anterior, a partir da barra seguinte.",
+    )
+    for key, help_text in zip(grids.MODES, explanations):
+        params = {"niveis": 3, "teto_lotes": 0}
+        params.update({"k_atr": 1.0} if key in grids.ATR else {"espacamento_pontos": 100})
+        if key == grids.MODES[3]:
+            params.update(alvo_r=2., peso_0=1, peso_1=1, peso_2=2, peso_3=2, peso_4=3)
+        else:
+            params.update(fator_lote=1., alvo_r=0.)
+        params.update(parcial_r=0., parcial_pct=0.)
+        register(Mode(key, "Gradiente " + grids.LABELS[key][0].lower() + grids.LABELS[key][1:], SIZING, help_text, params,
+                      lambda base, p, key=key: _grid(base, p, key)))
+
+
+_register_gradients()
 # Martingale: transformação da sequência (sizing.apply) sobre o modo base. Só para robô que o suporta (seção 4.4).
 SEQUENCE = {"martingale": False, "anti_martingale": True}       # modo -> anti?
 register(Mode("martingale", "Martingale (só robôs que o suportam)", SIZING,
@@ -98,3 +147,25 @@ def available(robot=None, preset: Optional[str] = None) -> Dict[str, Mode]:
     from mt5_extracao.trade_analytics.execution import sizing
     supported = robot is not None and sizing.martingale_support(robot, preset) is not None
     return {k: m for k, m in MODES.items() if k not in SEQUENCE or supported}
+
+
+def gradient_parameters(selected, options):
+    """O mesmo vocabulário e limites para o livro e a revisão do lote."""
+    if type(options) is not dict or any(k not in selected or k not in grids.MODES for k in options):
+        raise ValueError("Parâmetros sem o Gradiente correspondente.")
+    result = {}
+    for mode in selected:
+        if mode not in grids.MODES:
+            continue
+        p = options.get(mode, {})
+        defaults = MODES[mode].params
+        if type(p) is not dict or set(p) - set(defaults):
+            raise ValueError("Parâmetro desconhecido para o Gradiente.")
+        values = {**defaults, **p}
+        if any(type(v) not in (int, float) or not math.isfinite(v) or
+               key.startswith("peso_") and (type(v) is not int or not 1 <= v <= 100)
+               for key, v in values.items()):
+            raise ValueError("Use valores numéricos válidos e pesos inteiros de 1 a 100.")
+        gradient(mode, values)
+        result[mode] = values
+    return result

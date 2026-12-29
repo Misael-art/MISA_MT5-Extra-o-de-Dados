@@ -14,6 +14,12 @@ def _token(v, size=64):
 
 
 def parse(body, *, native=False):
+    if native and body.get("action")=="ultra_research_tester":
+        from ..laboratory import gradient_demo
+        try:
+            return gradient_demo.parse(body)
+        except (ValueError, TypeError, OverflowError) as error:
+            raise StudyError("parametro_invalido",str(error)) from None
     if native and body.get("action")=="ultra_gradient":
         from . import ultra_gradient
         try:
@@ -103,6 +109,9 @@ def document(db, ident, download):
 
 def execute(ctx, request, *, guard, progress):
     robots = presets._catalog(ctx.config, ctx.db)
+    if request["action"] == "ultra_research_tester":
+        from ..laboratory import gradient_demo
+        return gradient_demo.execute(ctx, robots, request, guard, progress)
     if request["action"] == "ultra_gradient":
         from . import ultra_gradient
         return ultra_gradient.execute(ctx,robots,request,guard,progress)

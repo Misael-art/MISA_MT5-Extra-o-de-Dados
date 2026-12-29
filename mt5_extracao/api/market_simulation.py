@@ -12,6 +12,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from mt5_extracao import timeframes
+from mt5_extracao.composition import ultra_gradients as gradients
 from mt5_extracao.strategies import indicators
 from . import chart_orders, simulation as sim
 
@@ -127,47 +128,46 @@ def _plan(command, grid, quote):
     """Plano congelado antes do primeiro fill. Grades permanecem em re-simulação."""
     if grid is None:
         return [command]
-    from mt5_extracao.trade_analytics.execution.engine import ExitPolicy
-    from mt5_extracao.trade_analytics.execution.modes import MODES
-
     check(quote["source"] in ("base", "terminal"), "Fonte de simulação desconhecida.")
     vector = isinstance(grid, dict) and grid.get("mode") == "gradiente_vetor"
     fields = {"mode", "levels", "distance"} | ({"volumes"} if vector else set())
     check(isinstance(grid, dict) and set(grid) == fields
-          and grid["mode"] in ("gradiente_fixo", "gradiente_dinamico", "gradiente_direcional",
-                               "gradiente_vetor", "gradiente_reancorado", "gradiente_reposicao")
+          and grid["mode"] in gradients.MODES
           and type(grid["levels"]) is int and 1 <= grid["levels"] <= 4
           and type(grid["distance"]) is int and 1 <= grid["distance"] <= 1000,
           "Confira o modo, de uma a quatro adições e o espaçamento da grade.")
-    check(command["action"] == "chart.place" and command["kind"] == "market" and command["method"] == "ponto_fixo"
-          and command["stop"] and command["target"] and "targets" not in command,
-          "A grade exige entrada a mercado, stop e alvo comuns em preço.")
+    check(command["action"] == "chart.place" and type(command["kind"]) is str
+          and command["kind"] in chart_orders.KINDS and type(command["method"]) is str
+          and command["method"] in chart_orders.POLICIES
+          and (command["stop"] or command["method"] == "signal_guard" or "targets" in command),
+          "A grade exige uma entrada de SIM e proteção inicial por preço, sinal ou por parcial.")
+    check(not vector or command["target"] or "targets" in command or command["method"] == "alvo_r",
+          "Vetor precisa de um alvo de preço, de um alvo em R ou de uma agenda de parciais.")
+    basis = chart_orders._price(command["limit_price"] if command["kind"] == "stop_limit" else command["level"])
     volumes = grid.get("volumes", [command["volume"]] * (grid["levels"] + 1))
     check(isinstance(volumes, list) and len(volumes) == grid["levels"] + 1 and
           all(type(v) is int and v > 0 for v in volumes) and volumes[0] == command["volume"],
           "Informe o vetor completo em unidades SIM, começando pelo volume da entrada.")
     replace = grid["mode"] == "gradiente_reposicao"
     check(sum(volumes) + (sum(volumes[1:]) if replace else 0) <= 5, "A grade ultrapassa cinco unidades de SIM.")
-    key = {"gradiente_reposicao": "gradiente_direcional", "gradiente_vetor": "gradiente_fixo", "gradiente_reancorado": "gradiente_dinamico"}
-    mode = MODES[key.get(grid["mode"], grid["mode"])]
-    policy = mode.policy(ExitPolicy(), {"niveis": grid["levels"], "k_atr": grid["distance"],
-                                        "espacamento_pontos": grid["distance"]})
-    distance = int(policy.grid_spacing_points or (policy.grid_spacing_atr * quote["atr"]))
-    check(distance > 0, "ATR anterior insuficiente para armar a grade.")
+    mode = grid["mode"]
+    try:
+        distance = gradients.stride(mode, grid["distance"] * (1000 if mode in gradients.ATR else 1),
+                                    atr=quote.get("atr"), point=1, tick=1)
+    except (ValueError, ArithmeticError):
+        raise sim.SimulationError("ATR anterior insuficiente para armar a grade.") from None
     direction = 1 if command["side"] == "compra" else -1
     mark = quote["bid" if direction > 0 else "ask"]
-    check((mark - command["stop"]) * direction > 0, "O spread já atinge o stop. Confira os preços.")
-    forward = policy.grid_direction == "favor"
-    step = direction * distance * (1 if forward else -1)
-    legs = [command] + [dict(command, level=command["level"] + step * n, volume=volumes[n],
-                             intent_id=str(uuid.uuid4()), request_id=str(uuid.uuid4()),
-                             kind="stop" if forward else "limit")
-                        for n in range(1, policy.grid_levels + 1)]
-    if replace:
-        # Reservar cada retorno na mesma transação. Só o fill da stop habilita a limit.
-        for leg in legs[1:]:
-            legs.append(dict(leg, kind="limit", level=leg["level"] - step, after_fill=leg["intent_id"],
-                             intent_id=str(uuid.uuid4()), request_id=str(uuid.uuid4())))
+    if command["kind"] == "market" and command["stop"]:
+        check((mark - command["stop"]) * direction > 0, "O spread já atinge o stop. Confira os preços.")
+    weights = volumes + volumes[1:] if replace else volumes
+    legs = [command]
+    for i, offset, prior, volume in gradients.layout(mode, grid["levels"], weights)[1:]:
+        returning = i > grid["levels"]
+        kind = "stop" if mode in gradients.FORWARD and not returning else "limit"
+        legs.append(dict(command, level=basis + direction * distance * offset, limit_price=None,
+                         volume=volume, intent_id=str(uuid.uuid4()), request_id=str(uuid.uuid4()), kind=kind,
+                         **({"after_fill": legs[prior]["intent_id"]} if returning else {})))
     return legs
 
 
@@ -181,6 +181,8 @@ def _react(db, events, parent, now, quote):
         if event["intent"]["intent_id"] != gid or not items[gid]["open"]:
             continue
         root = items[gid]
+        if any(i.get("grid_id") == gid and i["filled"] > i["open"] for i in items.values()):
+            continue  # A agenda de saídas já começou, congelar o alvo coletivo.
         group = [i for i in items.values() if i.get("grid_id") == gid and (i["open"] or i["pending"])]
         filled = [i for i in group if i["open"]]
         sign = chart_orders._sign(root)
@@ -188,7 +190,8 @@ def _react(db, events, parent, now, quote):
         mode = event["plan"]["mode"]
 
         def move(item, field, value, reason):
-            if item["protection"][field] == value:
+            prior = item["protection"].get(field)
+            if prior == value or field == "stop" and prior is not None and (value-prior)*sign <= 0:
                 return
             cmd = dict(action="chart.grid", scope=item["scope"], intent_id=item["intent_id"],
                        request_id=str(uuid.uuid4()), expected_seq=len(events), field=field, price=value)
@@ -204,22 +207,31 @@ def _react(db, events, parent, now, quote):
         elif mode == "gradiente_vetor" and len(filled) > 1:
             total = sum(i["open"] for i in filled)
             cost = sum(i["entry_price"] * i["open"] for i in filled)
-            average = (cost + (total - 1 if sign == 1 else 0)) // total
-            target = average + event["command"]["target"] - root["entry_price"]
+            average = gradients.average(sign, cost, total)
+            first_fill = next(e["intent"] for e in events if e.get("intent") and
+                              e["intent"]["intent_id"] == gid and e["intent"]["open"])
+            target = average + first_fill["protection"]["target"] - root["entry_price"]
             for i in group:
                 move(i, "target", target, "Alvo pelo preço médio")
         elif mode == "gradiente_reancorado" and len(filled) == 1 and len(group) > 1:
             # Um passo de ATR congelado a favor desloca as pendências e a proteção.
             # Não recriar níveis cancelados, nem mover a âncora após a primeira adição.
-            delta = root["protection"]["stop"] - event["command"]["stop"]
-            first = next(e["intent"] for e in events if e.get("plan") and
-                         e["intent"]["grid_id"] == gid and e["intent"]["pending"] and e["intent"]["intent_id"] != gid)
-            stride = abs(first["chart"]["level"] - root["entry_price"])
-            advance = (price - root["entry_price"] - delta) * sign
-            if stride and advance >= stride:
-                shift = sign * (advance // stride) * stride
+            first = next((i for i in group if i["pending"]), None)
+            if not first:
+                continue
+            initial = next(e["intent"] for e in events if e.get("plan") and
+                           e["intent"]["grid_id"] == gid and e["intent"]["intent_id"] != gid)
+            origin = root["chart"].get("grid_basis", event["command"]["level"])
+            stride = abs(initial["chart"]["level"] - origin)
+            offset = first["chart"].get("grid_offset", -sign*stride)
+            anchor = first["chart"]["level"] - offset
+            shift = gradients.shift(sign, price, anchor, stride) if stride and (price-anchor)*sign >= stride else 0
+            # A mesma transição de UGShift/UGProtect. Um trailing já ativo só
+            # permite deslocamento se o novo stop continuar aquém da marca.
+            new = root["protection"]["stop"] + shift
+            if shift and (price - new) * sign > 0:
                 for i in group:
-                    move(i, "stop", i["protection"]["stop"] + shift, "Reancoragem por ATR")
+                    move(i, "stop", new, "Reancoragem por ATR")
 
 
 def _settle(db, events, parent, now, quote):
@@ -228,7 +240,8 @@ def _settle(db, events, parent, now, quote):
     # Uma saída do conjunto retira as adições ainda sem fill antes de um eventual salto.
     def retire():
         items, _, _ = sim._snapshot(events)
-        done = {i["grid_id"] for i in items.values() if i.get("grid_id") and i["filled"] and not i["open"]}
+        done = {i["grid_id"] for i in items.values() if i.get("grid_id") and (
+            i["filled"] > i["open"] or (i["intent_id"] == i["grid_id"] and not (i["pending"] or i["open"])))}
         for i in items.values():
             link = i.get("chart", {}).get("after_fill")
             inactive = link and not items[link]["pending"] and not items[link]["open"]
@@ -238,10 +251,15 @@ def _settle(db, events, parent, now, quote):
                 sim._append(db, events, child, now, parent=parent["request_id"], trigger="fim da grade")
     retire()
     chart_orders.advance(db, events, parent, now, price)
+    from .market_basket import synchronize, protect
+    synchronize(db, events, parent, now)
     sim._protect_positions(db, events, parent, now, price)
     retire()
     if parent["action"] == "chart.quote":
         _react(db, events, parent, now, quote)
+        protect(db, events, parent, now, quote)
+        sim._protect_positions(db, events, parent, now, price)
+        retire()
 
 
 def _presets(db):
@@ -262,10 +280,11 @@ def _save_preset(db, p):
     check(p["method"] != "alvo_r" or p["stop"], "Informe o stop para calcular o alvo em R.")
     if p["parts"]:
         parts = _parts(p["parts"])
-        check(p["method"] == "ponto_fixo" and len(parts) <= 5 and sum(t[0] for t in parts) == 100
+        check(len(parts) <= 5 and sum(t[0] for t in parts) == 100
               and all(0 < t[0] <= 100 and 0 < t[1] <= 10**6 and 0 <= t[2] <= 10**6 for t in parts)
               and all(a[1] < b[1] for a, b in zip(parts, parts[1:]))
-              and (all(t[2] for t in parts) or (not any(t[2] for t in parts) and p["stop"])),
+              and (all(t[2] for t in parts) or (not any(t[2] for t in parts) and
+                                                   (p["stop"] or p["method"] == "signal_guard"))),
               "Confira percentuais, alvos crescentes e stop comum ou individual das parciais.")
     versions = [s for s in _presets(db) if (s["scope"], s["name"]) == (p["scope"], p["name"])]
     if p in versions:
@@ -328,6 +347,7 @@ def _apply(db, events, data, quote, now):
     if old and old.get("grid_id") and old["open"]:
         check(command.get("volume") == old["open"], "Confirme todo o volume da perna para fechar o conjunto.")
     plan = _plan(command, data.get("grid"), quote)
+    # Dependências e reservas passam pelo diário mesmo quando a raiz é pendente.
     for n, leg in enumerate(plan):
         if n:
             leg["expected_seq"] = len(events)
@@ -466,6 +486,12 @@ def _session(db, events, data, market):
 
 def market_session(ctx, data):
     check(isinstance(data, dict), "Informe uma ação de SIM.")
+    study = data.get("op") == "study_preview"
+    if study:
+        check(isinstance(data.get("grid"), dict) and isinstance(data.get("command"), dict)
+              and data["command"].get("action") == "chart.place",
+              "Escolha uma nova grade para preparar o rascunho.")
+        data = dict(data, op="preview")
     op = data.get("op")
     check(op in ("sync", "next", "preview", "confirm", "save_exit", "cash_arm", "cash_exit"), "Ação indisponível.")
     fields = {"op", "source", "symbol", "timeframe", "book"}
@@ -504,4 +530,7 @@ def market_session(ctx, data):
             _fresh(result["quote"]["stamp"])
         if op == "preview":
             db.rollback()
+        if study:
+            from .market_study import draft
+            return draft(data, result, ctx.db.get_symbol_spec(data["symbol"]))
         return result

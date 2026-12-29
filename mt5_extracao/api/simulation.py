@@ -422,7 +422,7 @@ def _tightening(leg, sign, price, entry=ENTRY):
         return dict(previous=leg["stop"], stop=entry + best * sign, reason=reason)
 
 
-def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number, events, *, starting=None):
+def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, leg_number, events, *, starting=None, grid=None):
     action = data["action"]
     # O estado de bloqueio é reconhecido também pela versão anterior.
     if action in ("block_delivery", "halt"):
@@ -458,7 +458,7 @@ def _transition(db, data, items, deals, halted, seq, now, mark_event, limits, ru
         return "LIBERADA", None, None
     if action.startswith("chart."):
         from .chart_orders import transition
-        return transition(data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, events)
+        return transition(data, items, deals, halted, seq, now, mark_event, limits, rules, profiles, events, grid=grid)
     owner = None
     if action in ("robot.reserve", "robot.start_reserved"):
         from .simulation_robots import admit, snapshots
@@ -1094,7 +1094,7 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         expired = items.get(command.get("intent_id")) if command["action"] == "expire" else None
         released = _risk([expired])[0] if expired is not None else None
         state, item, deal = _transition(db, command, items, deals, halted, seq, now, _last_mark(events),
-                                       _limits(events), _wallet_rules(events), _profiles(events), leg_number, events)
+                                       _limits(events), _wallet_rules(events), _profiles(events), leg_number, events, grid=grid)
     else:
         state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
         item = deal = None

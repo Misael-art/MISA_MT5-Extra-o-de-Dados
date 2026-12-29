@@ -68,7 +68,8 @@ def expand(defaults, count):
                    origin=ident[:32],run_id=ident[32:],candidate=ident,package=digest([ident,row["inputs"]]))
         if "gradient" in row:
             row["gradient_preset"] = ultra_gradient.freeze(row,row["gradient"],row["gradient_preset"]["risk_bp"],
-                                                           revision=row["gradient_preset"]["revision"])
+                                                           revision=row["gradient_preset"]["revision"],
+                                                           operational=row["gradient_preset"].get("operational"))
         rows.append(row)
     return rows
 
@@ -106,6 +107,18 @@ def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5"
     base = _owners(robots,symbol,period,window,current["digits"],gradients if selected_only else None)
     if gradients is not None:
         base = ultra_gradient.bind(base,gradients,portfolio.MAGIC_BASE)
+    if any("operational" in row.get("gradient_preset", {}) for row in base):
+        if not selected_only or len(base)!=count:
+            raise ValueError("Métodos personalizados exigem a carteira fechada com as mesmas revisões.")
+        if terms["tick_size"]!=terms["point"] or terms["volume_step"]!=terms["volume_min"]:
+            raise ValueError("O diagnóstico exige um tick por ponto e mínimo igual ao passo de volume.")
+        from ..composition.partials import stages
+        for row in base:
+            operations=row.get("gradient_preset",{}).get("operational")
+            if operations:
+                for s in stages(operations["partial_exit_plan"]):
+                    if s["mode"] and Decimal(str(s["quantity"]))%Decimal(str(terms["volume_step"])):
+                        raise ValueError("A parcial em lotes exige um múltiplo do passo de volume.")
     rows = expand(base,count)
     catalogue = digest(rows)
     if selected_only:
@@ -141,6 +154,15 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
         def consume(self, kind, values):
             return False
     rows=audit._records(journal,Records(),[],check)
+    if rows.get("GRIDFAULT"):
+        owner, _, operation = rows["GRIDFAULT"][0]
+        route = next((r for r in plan.get("routes",()) if str(r["magic"])==owner), None)
+        label = "Gradiente" if not route or not route.get("gradient") else route["strategy"]+" · "+route["gradient"]["mode"]
+        cause = {"parcial por etapa":"confirmar a parcial da etapa", "parcial":"reduzir o volume",
+                 "encerramento":"encerrar a cesta", "protecao":"ajustar o stop",
+                 "posse":"confirmar o responsável", "fill":"confirmar o preenchimento"}.get(
+                     operation, "conciliar a operação")
+        raise ValueError(f"{label} · Falha ao {cause}. Confira o diário desta tentativa no Tester.")
     issues=[]
     def verify(ok, name):
         if not ok and name not in issues:
@@ -205,10 +227,16 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
             if all("gradient" in route for route in plan["routes"]):
                 for key in ("native","estimated","stressed"):
                     verify(cycles["totals"]["net" if key=="estimated" else key]==costs[key+"_cents"],"cycle_costs")
-            from . import ultra_screening
+            from . import gradient_native_audit, ultra_screening
+            gradient_native_audit.detail(cycles,plan,grid,rows)
+            if grid["peak"] == int(final[5]):
+                cycles["portfolio_peak"] = grid["peak"]
+                cycles["strategy_peaks"] = grid["peak_by_strategy"]
             extra["cycle_report"]=ultra_screening.screen(cycles)
             extra["gradient_audit"]=grid
             trace["gradient_audit"]=digest(grid)
+            if rows.get("GRIDINTENT"):
+                trace["grid_intent"]=digest(rows["GRIDINTENT"])
         except ValueError as exc:
             verify(False,"grid_audit")
             extra["gradient_error"]=str(exc)[:200]

@@ -36,11 +36,30 @@ def test_compare_book(chrome_plus):
     key = "[...document.querySelectorAll('.run-book details')].find(d=>d.querySelector('summary')?.innerText==='Comparar modos nas mesmas entradas')"
     assert page.js(key+".querySelector('button.primary').disabled")
     page.click("Marcar todos os modos compatíveis")
-    assert page.js(key+".querySelectorAll('input:checked').length") == 8
+    assert page.js(key+".querySelectorAll('input:checked').length") == 11
     assert page.js(key+".querySelectorAll('input:disabled').length") == 2
+    page.click("Ajustar os Gradientes")
+    assert page.js(key + ".querySelectorAll('.gradient-options details').length") == 6
+    assert page.js(key + """.querySelector('input[aria-label="Gradiente vetor · Adições"]').value""") == "3"
+    page.click("Ajustar os Gradientes")
+    page.js(key + """ .querySelector('[aria-label="Gradiente vetor · Peso da adição 3"]').value = 3""")
     page.click("Comparar selecionados")
     page.text("Referência reproduzida")
-    wait_for("oito modos", lambda:page.js(key+".querySelectorAll('tbody tr').length") == 8)
+    wait_for("onze modos", lambda: page.js(key+".querySelectorAll('tbody tr').length") == 11)
+    for label in ("Gradiente vetor", "Gradiente reancorado", "Gradiente reposição", "Pico por ciclo"):
+        page.text(label)
     page.js(key+".querySelector('table').scrollIntoView({block:'center'})")
     page.capture("modos-reproduzidos")
+    page.click("Levar os Gradientes comparados ao lote")
+    page.text("Gradientes do comparador")
+    page.text("6 de 6 selecionados")
+    assert page.js("""document.querySelector('[aria-label="Gradiente vetor · Peso da adição 3"]').value""") == "3"
+    assert page.js("""document.querySelector('[aria-label="Risco por operação no ensaio em porcentagem"]').value""") == "0.5"
+    assert "SERIE" not in page.js("location.hash")
+    assert not page.js("document.querySelector('.batch-review button')")
+    page.click("Revisar lote")
+    page.text("Confirmar execução")
+    page.call("Page.reload", ignoreCache=True)
+    page.text("Rascunho expirado")
+    assert not page.js("document.querySelector('.gradient-picker input:checked')")
     assert not page.errors

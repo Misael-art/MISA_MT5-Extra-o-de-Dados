@@ -1,5 +1,6 @@
 import { connectionPath } from "../destination.js";
-// Controles sobre a série de preço de Operar. Só há um destino, o diário local de SIM.
+import { openGradientDraft } from "../entry_modes.js";
+// Toda execução neste gráfico é de SIM. Rascunhos do lote contêm somente parâmetros de estudo.
 import { api, clear, confirmDialog, errorBox, h } from "../core.js";
 
 const endpoint = "/api/simulation/market";
@@ -158,6 +159,8 @@ export function marketDesk(box, series, at, showBars, restore) {
     const info = h("p", { class: "hint" }), orders = h("div"), audit = h("div");
     const actions = h("fieldset", { class: "market-actions", disabled: true });
     const start = button("Conferir no gráfico", () => guarded(place));
+    const study = button("Levar regras ao backtest", () => guarded(() => place(true)));
+    study.hidden = true;
     const next = button("Próximo fechamento", () => sync("next"));
     const label = h("span");
     const levels = h("div", { class: "market-form" });
@@ -223,16 +226,20 @@ export function marketDesk(box, series, at, showBars, restore) {
       adds.parentNode.hidden = spacing.parentNode.hidden = grid.value === "none";
       vector.parentNode.hidden = grid.value !== "gradiente_vetor";
       start.disabled = busy || frozen || studying();
+      study.hidden = grid.value === "none" || studying();
+      study.disabled = start.disabled;
       if (studying()) {
         clear(info, "Oculte as faixas harmônicas para criar uma nova entrada SIM.");
         return;
       }
       clear(info, grid.value === "none" ? "Shift + clique no preço para criar uma pendente. Arraste as linhas pelo rótulo."
-        : "SIM · mercado, stop e alvo do conjunto. " + ({
+        : "SIM · raiz a mercado ou pendente. As adições aguardam o preenchimento da raiz. " +
+          "As parciais usam o saldo da cesta em unidades inteiras. Frações abaixo de uma unidade ficam no último alvo. " +
+          "A primeira saída retira as adições pendentes. " + ({
           gradiente_fixo: "Adições contra. Distância fixa em ticks.",
           gradiente_dinamico: "Adições contra. ATR anterior congelado em " + q.atr + " ticks.",
           gradiente_direcional: "Adições a favor por stop. A proteção avança à entrada anterior.",
-          gradiente_reposicao: "Até 2 stops a favor. Um retorno por stop, um passo atrás, só após execução. Stop e alvo iniciais fixos.",
+          gradiente_reposicao: "Até 2 stops a favor. Um retorno por stop, um passo atrás, só após execução.",
           gradiente_vetor: "Uma quantidade por nível, incluindo a entrada. Alvo pela média ponderada. Máximo de cinco unidades SIM.",
           gradiente_reancorado: "ATR inicial de " + q.atr + " ticks. A cada passo a favor, desloca limites e stop até a primeira adição."
         })[grid.value]);
@@ -246,7 +253,6 @@ export function marketDesk(box, series, at, showBars, restore) {
       const n = ticks(pt.price), buy = side.value === "compra";
       const here = buy ? snapshot.quote.ask : snapshot.quote.bid;
       if (n === here) { clear(info, "Escolha um preço diferente da cotação."); return; }
-      grid.value = "none";
       kind.value = (n > here) === buy ? (kind.value === "stop_limit" ? "stop_limit" : "stop") : "limit";
       level.value = prices(n);
       update();
@@ -256,7 +262,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       if (busy || frozen || !valid()) return;
       try { fn(); } catch (error) { clear(warning, errorBox(error)); }
     }
-    function place() {
+    function place(prepareStudy = false) {
       for (const el of [volume, parameter, stopTicks, targetTicks, level, limit, adds, spacing]) {
         if (!el.disabled && !el.parentNode.hidden && (!el.value || !el.reportValidity())) throw new Error("Confira os campos da proposta.");
       }
@@ -281,7 +287,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         weekdays: [0, 1, 2, 3, 4, 5, 6], month_days: Array.from({ length: 31 }, (_, i) => i + 1) };
       const plan = grid.value === "none" ? null : { mode: grid.value, levels: adds.valueAsNumber, distance: spacing.valueAsNumber };
       if (plan?.mode === "gradiente_vetor") plan.volumes = vector.value.split(",").map(Number);
-      review(action("chart.place", crypto.randomUUID(), params), plan);
+      review(action("chart.place", crypto.randomUUID(), params), plan, prepareStudy);
     }
     function setBusy(value) {
       if (value) { cycle++; clearTimeout(timer); }
@@ -289,8 +295,9 @@ export function marketDesk(box, series, at, showBars, restore) {
       next.disabled = value || frozen || live || !snapshot?.remaining;
       bandChoice.disabled = value || frozen;
       start.disabled = value || frozen || studying();
+      study.disabled = start.disabled;
     }
-    async function review(command, plan) {
+    async function review(command, plan, prepareStudy = false) {
       if (busy || !valid() || frozen) return;
       setBusy(true);
       const extra = { command, ...(plan ? { grid: plan } : {}) };
@@ -301,6 +308,15 @@ export function marketDesk(box, series, at, showBars, restore) {
       const old = snapshot.intents.find(i => i.intent_id === command.intent_id);
       let sent = false;
       try {
+        if (prepareStudy) {
+          const draft = await call("study_preview", extra);
+          if (!valid() || frozen) return;
+          const title = ["Abrir rascunho de backtest", draft.symbol, draft.timeframe].join(" · ");
+          const details = [draft.summary, ...draft.notices,
+            "Nenhuma ordem ou revisão é criada. O rascunho substitui o formulário do lote."];
+          if (await confirmDialog(title, details) && valid() && !frozen) openGradientDraft(draft);
+          return;
+        }
         const preview = await call("preview", extra);
         if (!valid() || frozen) return;
         const related = preview.intents.filter(i => i.intent_id === command.intent_id || i.grid_id === command.intent_id);
@@ -609,7 +625,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       field("De", windowStart), field("Até", windowEnd), "Horários iguais permitem o dia todo no relógio da fonte."),
         h("details", {}, h("summary", {}, live ? "Grades · SIM ao vivo" : "Grades · pesquisa"),
           grid, field("Adições", adds), field("Espaçamento · ticks ou múltiplo ATR", spacing), field("Unidades por nível · inicial, adições", vector)),
-      ...(live ? [cashView] : [bands]), info, start, orders);
+      ...(live ? [cashView] : [bands]), info, start, study, orders);
     start.className = "primary";
     clear(body, h("p", { class: "hint" }, live ?
       "SIM ao vivo · REAL bloqueada. Bid e ask amostrados com a tela aberta. Saltos entre amostras podem ultrapassar o stop." :

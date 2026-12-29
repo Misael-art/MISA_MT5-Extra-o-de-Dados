@@ -37,11 +37,9 @@ def test_use_bound_settings_instead_of_current_preferences_and_show_both_sides(e
         run = record["run_id"]
         assert record["metrics"]["trades"] > 0
         q = client.get(QUALIFY, params={"run":run}).json()
-        temporal = record["metrics"]["rules"]["temporal"] is not None
-        assert len(q["allowed_modes"]) == (5 if temporal else 8), q
-        if temporal:
-            assert "gradiente_fixo" in q["blocked"]
-            assert client.post(COMPARE, json=dict(run=run,modes=["gradiente_fixo"])).status_code == 400
+        from mt5_extracao.composition.ultra_gradients import MODES
+        assert len(q["allowed_modes"]) == 11 and set(MODES) <= set(q["allowed_modes"]), q
+        assert set(q["blocked"]) == {"martingale", "anti_martingale"}
         answer = client.post(COMPARE, json=dict(run=run,modes=q["allowed_modes"]))
         assert answer.status_code == 200, answer.text
         data = answer.json()
@@ -164,7 +162,7 @@ def test_method_scope_makes_backtest_and_execution_capabilities_explicit(env):
     options = client.get("/api/backtests/options").json()["operational"]
     catalog = {row["component"]:row for row in options["routes"]}
     assert len(options["methods"]) == 13
-    assert catalog["Entrada pendente"]["place"] == "Indisponível"
+    assert catalog["Entrada pendente"]["place"] == "Lote com Gradiente"
     assert "stop-limit" in catalog["Entrada pendente"]["action"]
     assert "Gradiente" in catalog["Adições à posição"]["action"]
     assert catalog["Compra e venda"]["place"] == "Estratégia"
@@ -195,3 +193,20 @@ def test_legacy_coverage_reports_missing_stops_prices_and_approximate_times(env)
     rows[-1] = dict(first,symbol="Y")
     save()
     assert client.post(COMPARE,json=request).status_code == 400
+
+
+def test_parameters_are_reviewable_and_only_apply_to_the_selected_gradient(env):
+    client, ctx = env()
+    robot = catalog.get_robot(catalog.load_catalog(None, ctx.db), "python:donchian")
+    run = backtest.run_python(ctx.db, None, robot, "X", "M5")["run_id"]
+    key = "gradiente_reposicao"
+    body = dict(run=run, modes=[key])
+    for invalid in ({key: {"niveis": True}}, {"gradiente_fixo": {}}, {key: {"extra": 1}},
+                    {key: {"niveis": 12}}, {key: {"fator_lote": False}}, [key]):
+        assert client.post(COMPARE, json=dict(body, parameters=invalid)).status_code == 400
+    data = client.post(COMPARE, json=dict(body, parameters={key: {"niveis": 1, "espacamento_pontos": 10}})).json()
+    row = data["modes"][key]
+    assert row["parameters"]["niveis"] == 1
+    assert row["metrics"]["gradient"]["peak_positions"] <= 3
+    assert row["metrics"]["gradient"]["cycles"] == row["metrics"]["n"]
+    assert row["metrics"]["gradient"]["additions"] == row["additions"]
