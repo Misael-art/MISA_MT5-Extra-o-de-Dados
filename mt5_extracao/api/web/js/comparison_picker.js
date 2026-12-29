@@ -21,7 +21,7 @@ function optionValues(items,key,moments) {
   return {"":"Todos",...(key==="moment"?moments:available)};
 }
 
-export function picker(catalog, existing, apply, cancel) {
+export function picker(catalog, existing, apply, cancel, prepare) {
   const picks=existing.map(r=>({...r})), {items, moments, limit}=catalog;
   const lookup=new Map(items.map(i=>[i.id,i]));
   const list=h("div",{class:"cmp-list"}), chosen=h("div",{class:"cmp-picks"});
@@ -111,7 +111,9 @@ export function picker(catalog, existing, apply, cancel) {
     h("div",{class:"cmp-head"},h("h3",{},"Selecionar execuções"),reset),
     h("div",{class:"cmp-fields"},field("Buscar execução",search),
       Object.entries(axes).map(([k,title])=>field(title,inputs[k])),field("Lado da nova série",side)),
-    h("div",{class:"cmp-actions"},field("Comparar por",compareBy),group,status),
+    h("div",{class:"cmp-actions"},field("Comparar por",compareBy),group,
+      action("Executar pendentes",()=>prepare(Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,k==="moment"?moments[v.value]:v.value])),
+        picks,Number(side.value),alert)),status),
     h("p",{class:"hint"},"Os filtros localizam testes salvos. Escolha o momento e o lado antes de adicionar cada série. Sem registro indica que a ficha original não informa a regra."),
     list,h("div",{class:"cmp-head"},count,action("Retirar todas",()=>{picks.splice(0);render();})),chosen,alert,
     h("div",{class:"cmp-actions"},confirm,action("Cancelar",cancel)));
