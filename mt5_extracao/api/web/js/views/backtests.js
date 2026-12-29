@@ -389,7 +389,7 @@ export function render(main) {
     };
     const checks = (boxes, label) => h("div", { class: "toolbar" }, boxes.map((b) => h("label", { class: "chip" }, b.el, " ", label(b))));
     const contracts = contractControls(() => chosen(symbolBoxes).map(b => b.value), () => update());
-    clear(batchBox,
+    const form = h("div", {class:"batch-form"},
       h("h3", {}, "Robôs locais · " + robotBoxes.length + " disponíveis em Python"),
       h("div", { class: "toolbar" }, h("button", { onclick: () => setAll(true) }, "Selecionar todos os robôs"), h("button", { onclick: () => setAll(false) }, "Limpar seleção")),
       robotBoxes.length ? checks(robotBoxes, (b) => b.robot.name) : h("p", { class: "notice" }, "Nenhum robô no catálogo. Importe um em Robôs."),
@@ -411,8 +411,11 @@ export function render(main) {
       h("div", { class: "toolbar wrap" }, h("label", { class: "chip" }, "VWAP", vwap),
         h("label", { class: "chip" }, strict, " Exigir evidência financeira completa"),
         h("label", { class: "chip" }, resume, " Reusar execuções idênticas"), go, stop),
-      note, reviewed, progress, gradients.root, gradients.results);
+      note, reviewed);
+    clear(batchBox, form, progress, gradients.root, gradients.results);
     let job = null;
+    const pending = comparison.attach({form, resume, forward, go, update, robotBoxes, symbolBoxes, tfBoxes, dates,
+      cancel, busy:()=>sending, invalidate:()=>{ ++receipt; clear(reviewed); }});
     const jump = params();
     if (jump.get("destino") === "gradientes") {
       try {
@@ -483,15 +486,23 @@ export function render(main) {
         const data = await api("/api/backtests/review", { method: "POST", body: {
           robots: chosen(robotBoxes).map(b => b.robot.key), symbols: chosen(symbolBoxes).map(b => b.value),
           timeframes: chosen(tfBoxes).map(b => b.value), ...dates.body(),
-          vwap: vwap.value, strict: strict.checked, resume: resume.checked,
+          vwap: vwap.value, strict: strict.checked, resume: pending.active() || resume.checked,
           strategy_params: customParams, ...picker.body(), ...forward.body() } });
         if (!alive || ticket !== receipt) return;
         const { request, matrix, review_id } = data;
         const confirm = h("button", { class: "primary", disabled: !data.eligible,
-          onclick: () => start(ticket, { ...request, matrix, review_id }, confirm) }, "Confirmar execução");
+          onclick: () => start(ticket, { ...request, matrix, review_id }, confirm) },
+          pending.active() ? "Executar só pendentes" : "Confirmar execução");
         const back = h("button", { onclick: () => { ++receipt; clear(reviewed); go.focus(); } }, "Voltar à seleção");
         clear(reviewed, ...batchReview(data, confirm, back, requests => derive(ticket, requests), contracts));
-        revealReview(reviewed);
+        if (pending.active()) {
+          const prior = data.details.filter(row=>row.eligible && row.tested_before).length;
+          reviewed.prepend(h("p", {class:"cmp-reuse"}, "Só serão calculadas combinações sem resultado idêntico. " +
+            "Com histórico do mesmo robô, ativo e tempo · "+fmt.int(prior)+" de "+fmt.int(data.eligible)+". " +
+            "A fila ainda verifica período, dados, parâmetros, custos e motor."));
+          reviewed.focus({preventScroll:true});
+          reviewed.scrollIntoView({block:"start"});
+        } else revealReview(reviewed);
       } catch (e) {
         if (alive && ticket === receipt) clear(reviewed, errorBox(e));
       } finally {
@@ -553,9 +564,12 @@ export function render(main) {
       clear(reviewed, h("p", { role: "status" }, "Enviando o lote confirmado…"));
       try {
         job = await api(path, { method: "POST", body });
-        if (alive) poll();
+        if (!alive) return;
+        if (pending.active()) pending.accepted(job);
+        poll();
       } catch (e) {
-        clear(progress, errorBox(e));
+        if (pending.active()) pending.failed(errorBox(e));
+        else clear(progress, errorBox(e));
       } finally {
         ++receipt;
         sending = false;
@@ -588,6 +602,7 @@ export function render(main) {
       if (active && alive) timer = setTimeout(poll, 700);
     }
     function drawJob() {
+      comparison.observe(job);
       const activeJob = job;
       const r = job.result;
       clear(progress,

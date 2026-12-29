@@ -121,3 +121,38 @@ dialog.cmp-wide { width:100vw; max-width:100vw; height:100dvh; max-height:100dvh
   .cmp-option { align-items:start; flex-direction:column; }
   .cmp-series > div { flex-basis:100%; }
 }
+
+/* O mesmo formulário do lote é apresentado dentro do comparador durante a revisão. */
+dialog.cmp-plan {
+  width:min(94vw,76rem); max-width:96vw; height:auto; max-height:92dvh;
+  color:var(--ink); text-align:left; padding:0 clamp(.75rem,2vw,1.5rem) 1.25rem;
+  overflow:auto; overscroll-behavior:contain; scroll-padding-top:5.3rem;
+}
+.cmp-plan-title,.cmp-plan-controls,.cmp-progress {
+  display:flex; align-items:center; flex-wrap:wrap; gap:.75rem; margin-bottom:.55rem;
+}
+.cmp-plan-title {
+  position:sticky; top:0; background:var(--surface); z-index:5;
+  justify-content:space-between; border-bottom:1px solid var(--border); padding:.8rem 0;
+}
+.cmp-plan-title h2 { margin:0; font-size:var(--fs-section); }
+.cmp-plan .cmp-field { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }
+.cmp-plan .batch-form { margin-top:1rem; padding-top:.45rem; border-top:1px solid var(--border); }
+.cmp-plan .batch-form > .toolbar { flex-wrap:wrap; }
+.cmp-plan .batch-form > .toolbar .chip { white-space:normal; overflow-wrap:anywhere; }
+.cmp-plan .batch-review { scroll-margin-top:1rem; }
+.cmp-plan [hidden] { display:none!important; }
+.cmp-reuse,.cmp-batch:not(:empty) {
+  margin:.65rem 0 .9rem; padding:.7rem .9rem; background:var(--select);
+  border-left:3px solid var(--accent); border-radius:var(--radius-sm);
+  font-size:var(--fs-small); overflow-wrap:anywhere; color:var(--ink);
+}
+.cmp-progress progress { min-width:6rem; max-width:100%; flex:1; accent-color:var(--accent); }
+.cmp-batch .cmp-actions { margin-top:.35rem; }
+.cmp .cmp-actions > .cmp-start { color:var(--on_accent); background:var(--accent); font-weight:600; border-color:var(--accent); }
+.cmp .cmp-start:hover { filter:brightness(1.08); }
+@media (max-width:38rem) {
+  dialog.cmp-plan { width:100vw; max-width:100vw; max-height:100dvh; border-radius:0; scroll-padding-top:7rem; }
+  .cmp-plan-title { gap:.4rem; }
+  .cmp-plan .toolbar { flex-wrap:wrap; }
+}
