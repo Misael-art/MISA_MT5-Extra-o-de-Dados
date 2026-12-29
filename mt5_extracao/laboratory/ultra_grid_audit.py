@@ -61,7 +61,15 @@ def inspect(plan,rows,deals,folder,check):
     times=[int(r[0]) for r in rates]
     opened,closed={},{}
     remaining={}
-    reductions={}
+    reductions=defaultdict(list)
+    native = None
+    if any("operational" in r["gradient_preset"] for r in owners.values()):
+        from .gradient_native_audit import Book
+        require(tick==float(terms["point"]) and step==Decimal(str(terms["volume_min"])),
+                "contrato dos métodos de diagnóstico")
+        native = Book(owners,rows,data,period,tick,step,check)
+    else:
+        require(not rows.get("GRIDINTENT"),"intenção sem contrato")
     orders={}
     maximum=0
     names={int(r["magic"]):r["strategy"] for r in plan["routes"]}
@@ -82,8 +90,10 @@ def inspect(plan,rows,deals,folder,check):
                     d["owner"]==opened[pos]["owner"] and 0<d["steps"]<=remaining[pos],"saída")
             remaining[pos]-=d["steps"]
             if remaining[pos]>0 and d["owner"] in owners:
-                require(pos not in reductions,"parcial repetida")
-                reductions[pos]=(d["owner"],d["msc"],d["steps"],remaining[pos],d["price"])
+                ops = owners[d["owner"]]["gradient_preset"].get("operational")
+                limit = 2 if ops and ops["partial_exit_plan"]["mode"].startswith("staged_") else 1
+                require(len(reductions[pos])<limit,"parcial repetida")
+                reductions[pos].append((d["owner"],d["msc"],d["steps"],remaining[pos],d["price"]))
             if remaining[pos]==0:
                 closed[pos]=d["msc"]
                 del remaining[pos]
@@ -144,10 +154,10 @@ def inspect(plan,rows,deals,folder,check):
         m,msc,k,cycle,pos,before,taken,left,mark=map(int,row)
         key=m,cycle
         require(key in groups and before==taken+left and
-                reductions.pop(pos,None)==(m,msc,taken,left,mark) and 1<=k<=end[key][1] and
+                reductions.get(pos) and reductions[pos].pop(0)==(m,msc,taken,left,mark) and 1<=k<=end[key][1] and
                 msc==int(data[k-1]["time_msc"]),"comprovante parcial")
         parts[key].append((k,pos,before,taken,left,mark))
-    require(not reductions,"redução não declarada")
+    require(not any(reductions.values()),"redução não declarada")
     for key,fills in groups.items():
         check()
         m,cycle=key
@@ -166,9 +176,12 @@ def inspect(plan,rows,deals,folder,check):
         require(size==root[15]>0,"ATR ou passo")
         minimum=max(float(terms.get(field,0)) for field in ("stops_level","freeze_level"))*float(terms["point"])+tick
         replay(spec,fills,shifts[key],vetoes.get(key),b,data,tick,report,check,minimum,parts[key],
-               max(1,int(Decimal(str(terms.get("volume_min",step)))/step)))
+               max(1,int(Decimal(str(terms.get("volume_min",step)))/step)),
+               native=native.begin(root,spec,b,parts[key],report) if native else None)
+    if native:
+        native.verify_partials(rows["CLOSE"])
     return dict(participants=stats,peak_by_strategy=dict(peaks),cycles=len(groups),fills=len(seen),peak=maximum,
-                coverage=digest({name:rows[name] for name in KINDS}),activation_authorized=False,
+                coverage=digest({name:rows[name] for name in KINDS+(("GRIDINTENT",) if native else ())}),activation_authorized=False,
                 economic_approval=False)
 
 
@@ -177,7 +190,7 @@ def protection_ready(mark, price, side, minimum):
     return price<=mark-minimum if side>0 else price>=mark+minimum
 
 
-def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=None, parts=(), min_steps=1):
+def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=None, parts=(), min_steps=1, *, native=None):
     """Reproduz toques até a saída. Usa a ordem dos ticks mesmo em milissegundos iguais."""
     root=fills[0]
     first,side,origin,stop,gap=root[2],root[8],root[10],root[13],root[15]
@@ -185,7 +198,7 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
     def ready(level):
         return protection_ready(raw,float(Decimal(str(tick))*level),side,tick if minimum is None else minimum)
     require(first<=end and gap>0 and (origin-stop)*side>0,"âncora")
-    offset=(floor(abs(origin-stop)*spec["target_milli_r"]/1000+.5) if spec["target_milli_r"]
+    offset=(floor(abs(origin-stop)*spec["target_milli_r"]/1000+.5) if spec["target_milli_r"] and not (native and native.override)
             else abs(root[14]-origin) if root[14] else 0)
     schedule=grid.legs(spec)
     unit,rest=divmod(root[11],schedule[0][3])
@@ -199,6 +212,9 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
     retired=False
     reduced=False
     partial=spec.get("partial")
+    before_drive = ("trailing","move_guard")
+    if native:
+        before_drive += ("op_partial", "op_protect", "op_be")
     target=0
     for k in range(first,end+1):
         if k%4096==0:
@@ -223,8 +239,10 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
                 reduced=retired=True
                 report["partial_cycles"]=report.get("partial_cycles",0)+1
                 report["partial_tickets"]=report.get("partial_tickets",0)+len(parts)
+        if native and native.observe(k,end,fills[:len(opened)],mark,stop,target,ready,changes[k]):
+            reduced=retired=True
         for new,why in changes[k]:
-            if why in ("trailing","move_guard"):
+            if why in before_drive:
                 require((new-stop)*side>0 and (mark-new)*side>0,"stop do sinal")
                 stop=new
         if not retired and (k<end or k==first):
@@ -262,7 +280,7 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
                 refs=[p for p in list(opened.values())[:-1] if (mark-p)*side>0 and (p-stop)*side>0]
                 if refs and ready(refs[-1]):
                     expected.append((refs[-1],"grid_pyramid"))
-        actual=[(p,w) for p,w in changes[k] if w not in ("trailing","move_guard")]
+        actual=[(p,w) for p,w in changes[k] if w not in before_drive]
         require(actual==expected,"movimentos esperados")
         for new,why in actual:
             require((new-stop)*side>0 and (mark-new)*side>0,"proteção do conjunto")
@@ -275,4 +293,6 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
                 require(why=="grid_pyramid" and spec["mode"]=="gradiente_direcional" and
                         refs and new==refs[-1],"pirâmide")
             stop=new
+    if native:
+        require(not native.parts,"parcial sem confirmação de nível")
     require(len(opened)==len(fills) and reduced==bool(parts) and retired==(veto is not None or reduced),"cobertura de níveis")

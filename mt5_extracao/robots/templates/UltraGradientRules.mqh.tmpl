@@ -1,0 +1,228 @@
+// Contrato mt5x-ultra-gradient-operations/1. Apenas no Tester DEMO com hedge.
+// O sinal arma uma intenção local. A corretora nunca recebe ordens pendentes.
+struct UOPPolicy
+{
+   int e_mode,x_mode,p_mode,opposite,stages,be,p_period,p_trailing_mode;
+   long e_distance_points,e_return_points,x_target_points,x_minutes;
+   long p_stop_points,p_trailing_points,p_trigger_points,p_distance_points,p_step_points,p_offset_points;
+   double x_target_r,x_atr_multiplier,x_minimum_r,x_maximum_r;
+   double p_stop_atr,p_trailing_atr,p_trailing_trigger_r,p_breakeven_trigger_r,p_atr_multiplier;
+   long triggers[2],quantities[2];
+   int lots[2],bases[2];
+   int phase,side,stage;
+   long trigger,back,planned,started,first_bar;
+   double sl,tp;
+};
+UOPPolicy uop[32];
+double uop_bid=0,uop_ask=0;
+
+bool UOPContract(const UOPPolicy &p)
+{
+   if(!MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
+      AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ||
+      MathAbs(SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE)-_Point)>1e-12)return false;
+   double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+   if(step<=0 || step!=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN))return false;
+   long unit=(long)MathRound(step*100000000);
+   if(unit<=0 || p.stages<0 || p.stages>2)return false;
+   for(int j=0;j<p.stages;j++)if(p.lots[j]>0 && p.quantities[j]%unit!=0)return false;
+   return p.e_mode>=0 && p.e_mode<=3 && p.x_mode>=0 && p.x_mode<=8 && p.p_mode>=0 && p.p_mode<=8;
+}
+
+void UOPLog(const UOPPolicy &p,const UGState &s,const string event,const long ref)
+{
+   PrintFormat("%sGRIDINTENT|%I64d|%I64d|%I64d|%I64d|%s|%d|%I64d|%I64d|%I64d",
+               UltraPrefix,s.magic,ultra_msc,ultra_ticks,(long)ultra_bar,event,p.side,ref,p.trigger,p.back);
+}
+
+// 1 = aproxime-se do preço, 2 = disparou e aguarda outra barra, 3 = aguarda o retorno.
+void UOPNext(UOPPolicy &p,const UGState &s)
+{
+   if(p.phase==0)return;
+   if(p.phase==2)
+   {
+      p.phase=3;
+      UOPLog(p,s,"return",0);
+      return;
+   }
+   UOPLog(p,s,"expiry",0);
+   p.phase=0;
+}
+
+bool UOPArm(UOPPolicy &p,const UGState &s,const int side,const double close,const double stop,const double target)
+{
+   if(p.phase!=0 || s.filled>0 || s.closed==ultra_bar || ultra_ticks>=UltraTickCount)return false;
+   double quote=side>0 ? uop_ask : uop_bid;
+   if(quote<=0)quote=close+(side>0 ? iSpread(_Symbol,PERIOD_CURRENT,1)*_Point : 0);
+   long ref=UGPrice(quote);
+   p.sl=stop;p.tp=target;p.phase=1;p.side=side;
+   p.trigger=ref+side*(p.e_mode==1 ? -p.e_distance_points : p.e_distance_points);
+   p.back=p.e_mode==3 ? p.trigger-side*p.e_return_points : 0;
+   UOPLog(p,s,"arm",ref);
+   return true;
+}
+
+bool UOPReady(UOPPolicy &p,UGState &s)
+{
+   if(ultra_failed || s.filled>0 || p.phase==2 || ultra_ticks>=UltraTickCount)return false;
+   long price=UGPrice(SymbolInfoDouble(_Symbol,p.side>0 ? SYMBOL_ASK : SYMBOL_BID));
+   if(p.phase==3 || p.e_mode==1)
+   {
+      p.planned=p.phase==3 ? p.back : p.trigger;
+      if((price-p.planned)*p.side>0)return false;
+   }
+   else if(p.e_mode>0)
+   {
+      if((price-p.trigger)*p.side<0)return false;
+      if(p.e_mode==3)
+      {
+         p.phase=2;
+         UOPLog(p,s,"trigger",price);
+         return false;
+      }
+      p.planned=p.trigger;
+   }
+   else p.planned=price;
+   UOPLog(p,s,"touch",price);
+   p.phase=0;
+   return true;
+}
+
+void UOPLevels(const UOPPolicy &p,const double price,const double atr,double &sl,double &tp,string &reason)
+{
+   int d=p.side;
+   bool needs_atr=p.p_stop_atr>0 || p.x_mode==5;
+   if(needs_atr && (!MathIsValidNumber(atr) || atr<=0)){reason="grade:ATR";return;}
+   if(p.p_stop_atr>0)sl=price-d*atr*p.p_stop_atr;
+   else if(p.p_stop_points>0)sl=price-d*p.p_stop_points*_Point;
+   sl=UGValue(UGPrice(sl));
+   if(p.x_mode==0)return;
+   tp=0;
+   if(p.x_mode==1)tp=price+d*p.x_target_points*_Point;
+   if(p.x_mode>=2 && p.x_mode<=4)
+   {
+      // Trabalhar em ticks. No empate exato de meio tick, arredondar o preço para cima.
+      long base=p.x_mode==3 ? p.planned : UGPrice(price);
+      long distance=(base-UGPrice(sl))*d;
+      if(distance<=0 || distance>100000000){reason="grade:risco";return;}
+      long scale=100000000;
+      long units=(long)MathRound(p.x_target_r*scale);
+      long whole=distance*(units/scale);
+      long fraction=(distance*(units%scale)+(d>0 ? 50000000 : 49999999))/scale;
+      tp=UGValue(base+d*(whole+fraction));
+   }
+   if(p.x_mode==5)
+   {
+      double risk=(price-sl)*d;
+      tp=price+d*MathMax(risk*p.x_minimum_r,MathMin(risk*p.x_maximum_r,atr*p.x_atr_multiplier));
+   }
+   if(p.x_mode<=5)
+   {
+      tp=UGValue(UGPrice(tp));
+      if(tp<=0 || (tp-price)*d<=0)reason="grade:alvo";
+   }
+}
+
+void UOPProtect(const UOPPolicy &p,UGState &s,CHDKSafeExecutor &exec,const double &lows[],const double &highs[],
+                const double atr,const int last)
+{
+   if(s.filled<=0 || ultra_failed || uop_bid<=0 || uop_ask<=0 || p.p_mode<=1)return;
+   int d=s.side;
+   long mark=UGPrice(d>0 ? uop_bid : uop_ask),mean=UGAverage(s),advance=(mark-mean)*d;
+   long level=0;
+   if(p.p_mode==2)
+   {
+      long gain=(mark-s.origin)*d;
+      if(gain<p.p_trigger_points || p.p_step_points<=0)return;
+      long steps=(gain-p.p_trigger_points)/p.p_step_points;
+      level=s.origin+d*(p.p_trigger_points+steps*p.p_step_points-p.p_distance_points);
+   }
+   if(p.p_mode==3)
+   {
+      if(p.p_breakeven_trigger_r>0 && advance>=p.p_breakeven_trigger_r*s.initial_risk)
+         UGProtect(s,exec,UGValue(mean),"op_be");
+      if(p.p_trailing_mode==0 || advance<p.p_trailing_trigger_r*s.initial_risk)return;
+      if(p.p_trailing_mode==1)level=mark-d*p.p_trailing_points;
+      else if(atr>0)level=UGPrice(UGValue(mark)-d*atr*p.p_trailing_atr);
+   }
+   if(p.p_mode==4 && advance>=p.p_trigger_points)level=mean;
+   if(p.p_mode==5)level=UGPrice(d>0 ? lows[last] : highs[last])-d*p.p_offset_points;
+   if(p.p_mode==6)level=mark-d*p.p_distance_points;
+   if(p.p_mode==7 && atr>0)level=UGPrice(UGValue(mark)-d*atr*p.p_atr_multiplier);
+   if(p.p_mode==8)
+   {
+      if(ultra_bars-p.first_bar<p.p_period || last+1<p.p_period)return;
+      int i=d>0 ? ArrayMinimum(lows,last+1-p.p_period,p.p_period) : ArrayMaximum(highs,last+1-p.p_period,p.p_period);
+      if(i<0)return;
+      level=d>0 ? UGPrice(lows[i]) : UGPrice(highs[i]+uop_ask-uop_bid);
+   }
+   if(level>0 && (mark-level)*d>0 && !ultra_failed)
+      UGProtect(s,exec,UGValue(level),p.p_mode==4 ? "op_be" : "op_protect");
+}
+
+// Montar a etapa inteira antes do primeiro fechamento. Cada ticket retém ao menos o mínimo.
+// No perfil aprovado o passo coincide com o mínimo. Lotes absolutos valem para toda a cesta.
+bool UOPVolumes(const UOPPolicy &p,const UGState &s,const int j,const double step,long &takes[])
+{
+   long pending=p.lots[j]>0 ? p.quantities[j]/(long)MathRound(step*100000000) : 0;
+   for(int order=0;order<s.filled;order++)
+   {
+      int i=s.fill_order[order];
+      if(i<0 || i>=s.count || s.ticket[i]==0)return false;
+      takes[i]=0;
+      long remaining=s.units[i];
+      if(p.lots[j]>0)
+      {
+         takes[i]=MathMin(pending,remaining-1);
+         pending-=takes[i];
+      }
+      else
+      {
+         long base=p.bases[j]>0 ? remaining : (long)MathRound(s.unit_lot*s.weight[i]/step);
+         takes[i]=base*p.quantities[j]/1000000;
+         if(takes[i]<1 || takes[i]>=remaining)return false;
+      }
+   }
+   return pending==0;
+}
+
+void UOPManage(UOPPolicy &p,UGState &s,CHDKSafeExecutor &exec,const MqlTick &tick)
+{
+   if(!s.filled || ultra_ticks>=UltraTickCount || ultra_failed)return;
+   if(p.x_mode==7 && ultra_msc-p.started>=p.x_minutes*60000)
+   {
+      UGFinish(s,exec,"op_time");return;
+   }
+   if(p.stage>=p.stages)return;
+   long mark=UGPrice(s.side>0 ? tick.bid : tick.ask),mean=UGAverage(s);
+   double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP);
+   while(p.stage<p.stages)
+   {
+      int j=p.stage;
+      long level=mean+(s.initial_risk*p.triggers[j]+(s.side>0 ? 500000 : 499999))/1000000*s.side;
+      if((level-mean)*s.side<=0 || (mark-level)*s.side<0 ||
+         (s.target>0 && (s.target-level)*s.side<=0))return;
+      long takes[9];
+      if(!UOPVolumes(p,s,j,step,takes))return;
+      // A reserva é idempotente por posição, ação e volume. Duas etapas podem ter
+      // o mesmo lote, inclusive no mesmo tick. Uma repetição da etapa mantém a chave.
+      string action="grid_partial_"+IntegerToString(j+1);
+      s.retired=true;
+      for(int order=0;order<s.filled;order++)
+      {
+         int i=s.fill_order[order];
+         if(takes[i]<=0)continue;
+         long left=s.units[i]-takes[i];
+         if(!UGOwn(s,i) || !UltraClose(exec,s.magic,s.ticket[i],action,NormalizeDouble(takes[i]*step,8)) ||
+            !UGOwn(s,i) || MathAbs(PositionGetDouble(POSITION_VOLUME)-left*step)>1e-8 ||
+            UGPrice(PositionGetDouble(POSITION_SL))!=s.stop)
+         {UGFault(s,"parcial por etapa");return;}
+         PrintFormat("%sGRIDPART|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d|%I64d",
+                     UltraPrefix,s.magic,ultra_msc,ultra_ticks,s.cycle,s.identifier[i],s.units[i],takes[i],left,mark);
+         s.units[i]=left;
+      }
+      p.stage++;
+      if(p.be>0)UGProtect(s,exec,UGValue(mean),"op_partial");
+      if(ultra_failed)return;
+   }
+}

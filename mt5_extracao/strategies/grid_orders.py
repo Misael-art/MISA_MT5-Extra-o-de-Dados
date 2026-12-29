@@ -1,5 +1,6 @@
 """Ordens de pesquisa por barras. Preços em unidades do símbolo, sem canal de envio."""
 from dataclasses import dataclass
+from decimal import Decimal
 import math
 
 from .backtester import _fixed_point_distance, _signal_price
@@ -65,7 +66,9 @@ def dynamic_levels(value, d, fill, stop, target, atr, tick):
     mode, p = profit["mode"], profit["params"]
     if mode in ("planned_r_v1", "postfill_r_v1", "fixed_r"):
         origin = fill.planned if mode == "planned_r_v1" else fill.price
-        target = origin + (origin - stop) * p["target_r"]
+        # Evitar que a subtração de cotações desloque o alvo de meio tick para baixo.
+        base = Decimal(str(origin))
+        target = float(base + (base - Decimal(str(stop))) * Decimal(str(p["target_r"])))
     elif mode == "dynamic_atr_v1":
         risk = d * (fill.price - stop)
         distance = max(risk * p["minimum_r"], min(risk * p["maximum_r"], atr * p["atr_multiplier"]))

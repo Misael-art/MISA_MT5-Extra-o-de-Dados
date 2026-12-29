@@ -43,7 +43,10 @@ def aggregate(plan, rows, deals, data, check):
         by_position[d["position"]].append(d)
     reasons = {(int(r[0]),int(r[1]),int(r[2])):r[3] for r in rows["CLOSE"] if r[7]=="1"}
     ends = {(int(m),int(c)):(int(k),why) for m,_,k,c,_,why in rows["GRIDEND"]}
-    parts = {(int(r[0]),int(r[3]),int(r[4])):int(r[2]) for r in rows.get("GRIDPART",())}
+    parts = defaultdict(list)
+    for r in rows.get("GRIDPART",()):
+        require(len(r)==9, "registro de parcial incompleto")
+        parts[int(r[0]),int(r[3]),int(r[4])].append(tuple(int(r[i]) for i in (2,1,5,6,7)))
     groups = defaultdict(lambda:defaultdict(list))
     for row in rows["GRIDFILL"]:
         r = list(map(int,row))
@@ -54,6 +57,11 @@ def aggregate(plan, rows, deals, data, check):
             continue
         owner = route["magic"]
         spec = route["gradient"]
+        rules = route.get("gradient_preset", {}).get("operational")
+        initial = "Inicial"
+        if rules:
+            from ..composition.gradient_options import LABELS
+            initial += " · "+LABELS["entry"][rules["entry"]["mode"]]
         entries, exits, samples = {}, {}, []
         cash = peak = dd = native = stressed = max_lots = min_lots = 0
         high = low = peak_count = adds = prior = 0
@@ -73,6 +81,8 @@ def aggregate(plan, rows, deals, data, check):
                 require(trades and trades[0]["entry"]=="DEAL_ENTRY_IN", "entrada ausente")
                 incoming = trades[0]
                 basis = remaining = net = 0
+                previous_tick = first
+                confirmed = parts[owner,cycle,pos]
                 for i,d in enumerate(trades):
                     amount = sum(d[key] for key in ("profit","commission","fee","swap"))
                     native += amount
@@ -87,17 +97,27 @@ def aggregate(plan, rows, deals, data, check):
                         change = -d["steps"]
                         require(d["entry"]=="DEAL_ENTRY_OUT" and 0 < -change <= remaining,
                                 "volume da saída")
-                        k = last if remaining==-change else parts[owner,cycle,pos]
+                        if remaining==-change:
+                            k = last
+                        else:
+                            require(confirmed, "parcial sem registro de execução")
+                            k, msc, prior_units, reduction, residual = confirmed.pop(0)
+                            require((msc,prior_units,reduction,residual)==
+                                    (d["msc"],remaining,-change,remaining+change),
+                                    "horário ou volume da parcial")
                         share = _money(Decimal(basis)*(-change)/remaining)
                         basis -= share
                         remaining += change
                         cause = {"DEAL_REASON_SL":"Stop loss","DEAL_REASON_TP":"Take profit"}.get(d["cause"])
                         reason = cause or reasons.get((owner,d["msc"],pos)) or ends[owner,cycle][1]
+                        if rules and reason=="op_time":
+                            reason="Prazo em minutos"
                         _add(exits, "Parcial" if remaining else reason, amount+share)
-                    require(first<=k<=last and d["msc"]==int(data[k-1]["time_msc"]), "tick de execução")
+                    require(previous_tick<=k<=last and d["msc"]==int(data[k-1]["time_msc"]), "tick de execução")
+                    previous_tick = k
                     events[k].append((change, incoming["price"], amount))
                 require(not remaining, "posição em aberto")
-                kind = ("Inicial" if not leg else "Reposição" if leg>spec["levels"] else
+                kind = (initial if not leg else "Reposição" if leg>spec["levels"] else
                         "Adição a favor" if spec["mode"] in FORWARD else "Adição contra")
                 _add(entries, kind+(" · Compra" if side==1 else " · Venda"),net)
             # Amostra a posição antes e depois dos negócios de cada tick, com o lado de liquidação.
@@ -136,6 +156,7 @@ def aggregate(plan, rows, deals, data, check):
             gross_win=sum(winners),gross_loss=sum(losers),net=cash,native=native,stressed=stressed,
             max_buy=float(step*max_lots),max_sell=float(step*min_lots),mfe=high,mae=low,dd=dd,
             entries=entries,exits=exits))
+    require(not any(parts.values()), "registro de parcial sem negócio")
     totals = {key:sum(row[key] for row in result) for key in
               ("cycles","wins","losses","flat","net","adds","native","stressed")}
     totals["peak"] = max((row["peak"] for row in result),default=0)

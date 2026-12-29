@@ -45,6 +45,8 @@ class Rolling(Decisions):
         self.offset = first-1
         self.routes = {str(row["magic"]):row for row in plan["routes"]}
         self.adapters = {}
+        self.custom = {}
+        self.virtual = {}
         self.mismatches = Counter()
         self.checked = Counter()
         times = epochs[self.offset:]
@@ -52,6 +54,15 @@ class Rolling(Decisions):
         rules,keys,groups = {},{},{}
         for magic,route in self.routes.items():
             adapter = self.adapters[magic] = BaseAdapter(ultra_catalog.composition(route))
+            if operations := route.get("gradient_preset",{}).get("operational"):
+                from ..composition import base_composition, gradient_native
+                from ..presets import ultra_gradient
+                ultra_gradient.check(route)
+                data = base_composition(route["strategy"],symbol=route["symbol"],timeframe=route["timeframe"],
+                                        params=route["parameters"],gradient=route["gradient"],
+                                        risk_fraction=route["gradient_preset"]["risk_bp"]/10000).to_dict()
+                data.update({key:operations[key] for key in gradient_native.SLOTS})
+                self.custom[magic] = BaseAdapter(data)
             r = adapter.rules()
             rules[magic] = (r.target_r or 0,r.partial_r or 0,r.partial_fraction if r.partial_r else None,
                             int(r.breakeven_after_partial) if r.partial_r else None,
@@ -71,6 +82,36 @@ class Rolling(Decisions):
             self._fault("warmup_rate",at=stamp)
         super()._rate(row)
 
+    def consume(self,kind,row):
+        if kind=="GRIDINTENT":
+            m,msc,_,_,event,side,*_ = row
+            key = m,msc,int(side=="-1")
+            if m not in self.custom or side not in ("1","-1"):
+                self._fault("unknown_intent",owner=m)
+            elif event=="arm":
+                if key not in self.pending or m in self.virtual:
+                    self._fault("unplanned_intent",owner=m,msc=msc)
+                self.pending.discard(key)
+                self.virtual[m]=(side,"armed")
+            else:
+                stage = self.virtual.get(m)
+                mode = self.routes[m]["gradient_preset"]["operational"]["entry"]["mode"]
+                prior = "returned" if mode=="stop_limit" and event=="touch" else "armed"
+                if event=="trigger" and mode=="stop_limit" and stage==(side,"armed"):
+                    self.virtual[m]=(side,"triggered")
+                elif event=="return" and stage==(side,"triggered"):
+                    self.virtual[m]=(side,"returned")
+                elif event=="expiry" and stage in ((side,"armed"),(side,"returned")):
+                    del self.virtual[m]
+                    self.ignored["Expiração"]+=1
+                elif event=="touch" and stage==(side,prior):
+                    del self.virtual[m]
+                    self.pending.add(key)
+                else:
+                    self._fault("intent_phase",owner=m,msc=msc)
+            return True
+        return super().consume(kind,row)
+
     def _decision(self,row):
         magic = row[0]
         i = self.index.get(int(row[3]))
@@ -81,7 +122,7 @@ class Rolling(Decisions):
             self._fault("rolling_window",owner=magic,bar=row[2])
         self.check()
         bars = self.history.iloc[start:start+LOOKBACK].reset_index(drop=True)
-        adapter = self.adapters[magic]
+        adapter = self.custom.get(magic,self.adapters[magic])
         signals = point_levels(adapter.signals(bars),bars,adapter.rules(),self.spec)
         route = self.routes[magic]
         if magic in self.groups:
@@ -92,7 +133,16 @@ class Rolling(Decisions):
         for pos,side in enumerate(("long","short")):
             if flags[i] & (1<<pos):
                 value = s["target_"+side]
-                levels[i,pos] = float(s["stop_"+side]), float(value) if math.isfinite(value) else 0.
+                stop = float(s["stop_"+side])
+                if magic in self.custom:
+                    operations = route["gradient_preset"]["operational"]
+                    protection = operations["protection"]["params"]
+                    # Níveis calculados no fill são comprovados em gradient_native_audit.
+                    if protection.get("stop_points") or protection.get("stop_atr"):
+                        stop = 0.
+                    if operations["profit_exit"]["mode"]!="strategy_default" or route["gradient"]["target_milli_r"]:
+                        value = 0.
+                levels[i,pos] = stop, float(value) if math.isfinite(value) else 0.
         before = sum(self.reasons.values())
         super()._decision(row)
         self.checked[magic]+=1

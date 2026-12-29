@@ -68,3 +68,22 @@ def test_cycle_and_split_costs_telescope_even_with_partial_close(side):
     deals[-1]["steps"]=1
     with pytest.raises(ValueError):
         read()
+
+    with pytest.raises(ValueError,match="parcial sem registro"):
+        read()
+    data["time_msc"][3] = 3
+    deals.insert(2,dict(deals[1],ticket=4,profit=2))
+    rows["GRIDPART"].append([17,3,4,7,7,2,1,1,100-3*side])
+    graded = read()
+    assert graded["exits"]["Parcial"]["count"]==2 and graded["cycles"]==1
+    rows["GRIDPART"][1][5] = 3
+    with pytest.raises(ValueError,match="volume da parcial"):
+        read()
+    rows["GRIDPART"][1][5] = 2
+    rows["GRIDPART"][0][2],rows["GRIDPART"][1][2] = 4,3
+    with pytest.raises(ValueError,match="tick de execução"):
+        read()
+    rows["GRIDPART"][0][2],rows["GRIDPART"][1][2] = 3,4
+    rows["GRIDPART"].append(rows["GRIDPART"][1][:])
+    with pytest.raises(ValueError,match="parcial sem negócio"):
+        read()

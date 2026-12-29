@@ -34,6 +34,9 @@ function tester({signature, demo, plan}) {
   const day = h("input", {type:"date", "aria-label":"Dia da fita para a carteira salva"});
   const evidence = h("div", {role:"status"});
   return h("section", {}, h("h4", {}, "Conferir a mesma seleção no Strategy Tester DEMO"),
+    demo.operational_contract && h("p", {class:"notice"},
+      "Métodos personalizados no Tester DEMO. Gatilhos de entrada virtuais, proteção e parciais conferidas pelo diagnóstico. " +
+      "A ordem a mercado só pode ser simulada na cotação que satisfaz o gatilho. As fases de stop-limit exigem barras distintas."),
     h("p", {class:"hint"}, "Um dia de ticks local. O passe técnico usa os custos de diagnóstico e capital de 100.000. " +
       "A conferência de revisões e prioridade não comprova equivalência financeira entre ticks e barras."),
     h("div", {class:"toolbar wrap"}, h("label", {class:"method-field"}, "Dia da fita", day),
@@ -42,7 +45,8 @@ function tester({signature, demo, plan}) {
         if (!window.confirm("Iniciar passe isolado no Tester DEMO?\n" + plan.scope.symbol + " " + plan.scope.timeframe +
           " · " + day.value + " · " + plan.routes.length + " revisões · " + clip(signature) +
           "\nA seleção será reproduzida integralmente. Sem ativação de negociação.")) return null;
-        return {action:"ultra_research_tester", signature, day:day.value, acknowledge:true};
+        return {action:"ultra_research_tester", signature, day:day.value, acknowledge:true,
+          ...(demo.operational_contract ? {operational_contract:demo.operational_contract} : {})};
       }, result => {
         const report = result.result?.cycle_report;
         if (!result.research || result.research.signature!==signature) throw new Error("Vínculo com a pesquisa ausente.");

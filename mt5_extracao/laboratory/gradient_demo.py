@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from sqlalchemy import text
 
-from ..composition import base_composition, ultra_gradients as grids
+from ..composition import base_composition, gradient_native, ultra_gradients as grids
 from ..experiments import store
 from ..experiments.schema import encoded, digest
 from ..presets import ultra_gradient
@@ -17,7 +17,12 @@ _DDL = """CREATE TABLE IF NOT EXISTS _gradient_demo_links (
 
 
 def parse(raw):
-    if (set(raw)!={"action","signature","day","acknowledge"} or raw["action"]!="ultra_research_tester"
+    fields = {"action","signature","day","acknowledge"}
+    if "operational_contract" in raw:
+        fields.add("operational_contract")
+        if raw["operational_contract"] != gradient_native.CONTRACT:
+            raise ValueError("Confira a versão dos métodos no Tester DEMO.")
+    if (set(raw)!=fields or raw["action"]!="ultra_research_tester"
             or raw["acknowledge"] is not True or not gradient_study._token(raw["signature"])
             or type(raw["day"]) is not str):
         raise ValueError("Confirme a revisão completa, o dia e a sessão exclusiva no Tester DEMO.")
@@ -37,7 +42,7 @@ def _risk(data):
     return int(pct)
 
 
-def _baseline(route, scope):
+def _baseline(route, scope, *, operational=False):
     data = route["composition"]
     grid = grids.validate(data["bar_policy"]["gradient"])
     if route["strategy"] not in MARKET_NATIVE:
@@ -47,6 +52,9 @@ def _baseline(route, scope):
     _risk(data)
     default = base_composition(route["strategy"],symbol=scope["symbol"],timeframe=scope["timeframe"],
                                risk_fraction=data["sizing"]["params"]["risk_fraction"],gradient=grid).to_dict()
+    if operational:
+        profile = gradient_native.extract(data)
+        default.update({k:profile[k] for k in gradient_native.SLOTS})
     mismatch = [label for key,label in (
         ("strategy","parâmetros da estratégia"),("context","série"),("sizing","dimensionamento"),
         ("orientation","sentido"),("filters","filtros"),("entry","entrada"),
@@ -58,7 +66,7 @@ def _baseline(route, scope):
     return grid
 
 
-def review(plan):
+def review(plan, *, operational=False):
     """Triagem local. A conferência dos binários e da conta é obrigatória no passe."""
     scope, routes = plan["scope"], plan["routes"]
     issues = []
@@ -70,13 +78,23 @@ def review(plan):
         issues.append("Selecione dois ou mais Experts diferentes para o passe conjunto no Tester.")
     for row in routes:
         try:
-            _baseline(row, scope)
+            _baseline(row, scope, operational=operational)
         except ValueError as exc:
             issues.append(f"{row['strategy']} · {row['gradient']} · {exc}")
     return dict(issues=issues, allowed=not issues, activation_authorized=False)
 
 
-def selection(plan, owners):
+def offer(plan):
+    original = review(plan)
+    if original["allowed"]:
+        return original
+    upgraded = review(plan, operational=True)
+    if not upgraded["allowed"]:
+        return upgraded
+    return dict(upgraded, operational_contract=gradient_native.CONTRACT)
+
+
+def selection(plan, owners, *, operational=False):
     """Assina cada extensão sobre o Expert instalado, com o risco e a prioridade originais."""
     baselines = {r["strategy"]:r for r in owners}
     if len(baselines)!=len(owners) or set(baselines)!={r["strategy"] for r in plan["routes"]}:
@@ -85,7 +103,7 @@ def selection(plan, owners):
     for i,route in enumerate(plan["routes"]):
         row = baselines[route["strategy"]]
         data = route["composition"]
-        grid = _baseline(route, plan["scope"])
+        grid = _baseline(route, plan["scope"], operational=operational)
         simple = base_composition(route["strategy"], **data["context"], risk_fraction=.005).to_dict()
         operations = {k:v for k,v in simple.items()
                       if k not in ("composition_schema_version","strategy","context","orientation","sizing")}
@@ -94,7 +112,8 @@ def selection(plan, owners):
                 or row["parameters"]!=data["strategy"]["params"] or row["orientation"]!=data["orientation"]
                 or row["operations"]!=operations):
             raise ValueError("O Expert instalado diverge do sinal, da fonte ou das regras congeladas.")
-        preset = ultra_gradient.freeze(row, grid, _risk(data), revision=route["candidate_revision"])
+        rules = gradient_native.extract(data) if operational else None
+        preset = ultra_gradient.freeze(row, grid, _risk(data), revision=route["candidate_revision"], operational=rules)
         result.setdefault(row["strategy"],[]).append(dict(priority=i, preset=preset))
     return result
 
@@ -141,7 +160,8 @@ def execute(ctx, robots, request, guard, progress):
     parse(request)
     replay = dict(action="ultra_research_verify",signature=request["signature"])
     plan = gradient_study.assemble(ctx.db,replay,guard,progress)["plan"]
-    status = review(plan)
+    operational = "operational_contract" in request
+    status = review(plan, operational=operational)
     if status["issues"]:
         raise ValueError(" ".join(status["issues"]))
     n = len(plan["routes"])
@@ -154,7 +174,7 @@ def execute(ctx, robots, request, guard, progress):
     window = ultra_history.local_window(ctx.db,observed,cell["symbol"],cell["start"],cell["end"],guard.check)
     owners = ultra_diagnostic._owners(robots,cell["symbol"],cell["timeframe"],window,
                                      observed["contract"]["current"]["digits"], {r["strategy"] for r in plan["routes"]})
-    desired = selection(plan,owners)
+    desired = selection(plan, owners, operational=operational)
     guard.check()
     outcome = ultra_market_runner.diagnostic(ctx,robots,window,n,acknowledge=request["acknowledge"],
               guard=guard,progress=progress,gradients=desired,selected_only=True,timeframe=cell["timeframe"])

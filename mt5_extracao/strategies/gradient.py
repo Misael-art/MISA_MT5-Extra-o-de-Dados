@@ -303,7 +303,9 @@ class Gradient:
                 threshold = (abs(ticks)*self.plan["partial"]["trigger_milli_r"] + 999) // 1000
                 level = self.price(self.mean(pos) + self.d*threshold)
             else:
-                level = self.price(_ticks(mean + self.d * pos["risk_px"] * stage["trigger_r"], self.tick))
+                initial = abs(self.origin - _ticks(self.initial_stop, self.tick))
+                exact = _decimal(mean) + self.d * self.tick * initial * _decimal(stage["trigger_r"])
+                level = self.price(_ticks(exact, self.tick))
             if (pos["target"] is not None and (pos["target"] - level) * self.d <= 0 or
                     (level - mean) * self.d <= 0 or (favorable - level) * self.d < 0):
                 return

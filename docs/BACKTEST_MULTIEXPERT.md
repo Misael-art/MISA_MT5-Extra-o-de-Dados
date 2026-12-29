@@ -16,6 +16,7 @@ Exibir somente resultados do mesmo passe. Se faltarem ticks, histórico de aquec
 | Resultado | Acerto, ganho médio, perda média, fator de lucro, valor observado no Tester, líquido estimado e cenário adverso |
 | Duração | Média de todos os ciclos, média dos vencedores e dos perdedores, em hh:mm:ss |
 | Exposição e risco | Pico simultâneo por ciclo, maior compra e venda em lotes com sinal, extremos flutuantes e drawdown máximo |
+| Execução | Intenções, toques, ciclos, expirações, intenções sem desfecho, recusas, parciais confirmadas e mudanças de stop, quando há métodos no recibo |
 | Linha aberta | Dois quadros independentes com tipo de entrada e de saída, quantidade, eventos positivos e negativos e resultado líquido por método |
 
 Cabeçalho e primeira coluna fixos, ordenação numérica, algarismos de largura uniforme. No celular, priorizar as abas e permitir rolagem horizontal dentro da tabela. Usar azul para a seleção, verde e sinal de mais para ganhos, coral e sinal de menos para perdas, âmbar para o maior pico. Cor não indica aprovação. Manter nomes, sinais, rótulos, foco visível e navegação por teclado.
@@ -68,3 +69,31 @@ e das restrições de execução. A soma dos picos dos Experts não indica o
 pico simultâneo da carteira. As barras não comprovam a ordem dos negócios
 dentro de um intervalo. Para conferir a sequência nativa, compare a fita,
 o diário do Tester e os tickets da mesma tentativa.
+
+## Como ler picos e métodos de uma carteira
+
+O **Pico por ciclo** conta a raiz e as adições simultâneas de uma variante.
+O **Pico simultâneo da carteira** considera a sequência de aberturas e fechamentos.
+Abra uma linha para conferir o pico da estratégia sobre o conjunto de suas
+variantes. Os dois últimos valores só aparecem nos recibos que trazem
+essa medição.
+
+A carteira de referência com 12 revisões é um ensaio diferente do exemplo
+de sete linhas. Nos dois passes de EURUSD M5 do dia 24/11/2026 houve
+355 ciclos, 606 adições e 38 posições simultâneas. Donchian e HA HiLo
+atingiram 20 posições cada. Cada Reposição permitiu cinco por ciclo.
+A prioridade, o número de participantes e a composição interferem na
+reserva disponível para a próxima ordem.
+
+Em **Execução**, o número da linha identifica a prioridade original.
+Ao abrir a estratégia, a ficha mostra os quatro métodos configurados.
+As colunas da aba contam o que aconteceu na fita. Uma stop-limit disparada
+que ainda não voltou ao limite não é uma entrada. Um toque que sofreu
+veto do executor não é um ciclo. Uma parcial de três tickets pode ser uma
+única etapa. O detalhamento de saídas mostra o resultado atribuído aos
+negócios, inclusive àqueles de redução.
+
+No resultado por barras, use a [carteira de
+pesquisa](GRADIENTES_OPERACIONAIS_PLUS.md) para comparar as revisões
+com o mesmo manifesto. Ali cada ciclo atribui uma vez o resultado à
+entrada inicial e à saída final. Não some os quadros de entrada e saída.

@@ -347,3 +347,157 @@ A verificação independente refez 3.456 decisões por passe, com 1.500
 barras encerradas por janela, sem diferenças em nenhum participante.
 O navegador abriu o comparativo com as doze linhas, as quatro visões
 e a ficha da estratégia, inclusive em tela estreita.
+
+## Métodos personalizados no Tester DEMO
+
+Na tela da carteira gravada, revise **Conferir a mesma seleção no Strategy
+Tester DEMO**. A versão de métodos só aparece quando há uma regra adicional.
+A confirmação identifica a carteira por assinatura e inclui a versão do
+[contrato operacional](../mt5_extracao/composition/gradient_native.py).
+Sem esse campo a rota antiga continua recusando métodos personalizados.
+O servidor reconstitui a seleção salva antes de escolher as regras. Ele não
+aceita código, ordens ou parâmetros livres na confirmação.
+
+| Família | Como o passe trata a regra |
+| --- | --- |
+| Entrada | Mercado na abertura seguinte, limite, stop e stop-limit. Gatilhos locais por Ask na compra e Bid na venda. Cada fase vale uma barra. O retorno de stop-limit só vale na barra seguinte ao toque. |
+| Saída | Regra da estratégia ou da grade, pontos, R fixo, R planejado sobre a intenção, R após execução, ATR com limites em R, sinal oposto, prazo e fim do dia. Os vetos do executor e as saídas de segurança continuam em vigor. |
+| Proteção | Padrão, pontos, degraus, gestão combinada de stop, break-even e trailing, break-even isolado, guarda do sinal e trailing em pontos, ATR ou barras. A posição executada é a referência do stop inicial em pontos ou ATR. |
+| Parcial | Padrão, desativada, fração em R, até duas etapas por fração ou por lote. Uma agenda por cesta. Em lotes, as posições mais antigas cedem primeiro, preservando saldo em cada uma. O break-even vinculado à parcial exige confirmação de toda a etapa. |
+
+A intenção é virtual. Ao tocar, a ordem simulada a mercado passa pela
+conferência de spread, stop, risco, margem, propriedade, disponibilidade e
+pelo mesmo executor do diagnóstico. Não há fila de negociação na corretora.
+O fim da sessão usa a mudança de dia do servidor ou a liquidação obrigatória
+da fita. O limite de tempo usa o primeiro preenchimento. O alvo do Vetor é
+coletivo e acompanha a média enquanto há adições e um alvo em preço.
+O sinal é compartilhado entre regras iguais. Cada variante gerencia apenas
+os seus tickets e recebe prioridade própria.
+
+A versão atual exige um tick por ponto, mínimo de lote igual ao passo,
+distâncias inteiras em pontos, até 1.500 barras de trailing e lotes
+compatíveis com o contrato. A janela de sessão personalizada, filtros
+extras, alterações de sentido, dimensionamento fixo, prazos condicionais,
+parâmetros do Expert fora do perfil e teto adicional de lotes continuam
+na pesquisa por barras. A mesa permite criar uma ordem manual na cotação
+já observada. Ela não equivale a um sinal disponível antes do fechamento.
+
+A aba **Execução** separa intenções, toques, entradas que abriram ciclos,
+expirações, recusas e intenções ainda sem desfecho no último tick. Os
+ajustes de stop contam mudanças da cesta. A contagem de parciais da tabela é por
+etapa. Abra a linha pelo número de prioridade para conferir o número de
+negócios que reduziram posições, a origem dos ajustes de stop, o perfil da
+revisão e o resultado por tipo de entrada e de saída. Um ajuste da própria
+grade, por exemplo pela reancoragem, fica separado da proteção escolhida. Relatórios antigos sem o
+contrato continuam mostrando somente as visões com dados disponíveis.
+
+### Como verificar o resultado
+
+- Revise cada linha do relatório. **Configurado** significa que a regra
+  consta do preset. **Executado** exige o negócio, alteração ou saída
+  correspondente. Uma condição que não ocorreu na fita não comprova
+  execução.
+- O [auditor de métodos](../mt5_extracao/laboratory/gradient_native_audit.py)
+  refaz o caminho das intenções por índice de tick, inclusive para cotações
+  com horário igual, e confere níveis, volumes, gatilhos e proteções.
+  O [auditor da grade](../mt5_extracao/laboratory/ultra_grid_audit.py)
+  confronta posições, negociações, reservas, acréscimos e fechamento.
+  A [conferência móvel](../mt5_extracao/laboratory/ultra_rolling.py)
+  usa as 1.500 barras anteriores a cada decisão.
+- A [matriz de contratos](../tests/qa_gradient_native_matrix.py) usa os
+  parâmetros do editor, serializa, restaura e indexa presets em pequenos
+  grupos. Execute `python -m tests.qa_gradient_native_matrix` no ambiente
+  do projeto. Essa verificação não abre o terminal. O [teste de
+  integridade](../tests/test_plus_gradient_native_methods.py) inclui
+  disparo, retorno, preço, duplicidade e redução em dois estágios.
+- Os controles de aprovação econômica, ativação e negociação real
+  permanecem desligados no diagnóstico. A comparação por barras usa
+  convenções intrabar. O Tester percorre a sequência de ticks e tem o
+  próprio relógio, capital, custos e validação de assinatura.
+
+### Integridade das reduções
+
+O primeiro ensaio combinado de 24/11/2026 revelou uma colisão no HA HiLo
+Vetor. A posição tinha 0,21 lote. A redução de 0,01 lote às 00h58min53s
+foi confirmada. Às 01h00min23s a segunda redução de 0,01 lote foi recusada
+por coincidência de posição, ação e volume. O passe interrompido foi
+preservado e excluído da comparação.
+
+A identificação da ação agora inclui o número da etapa. Reenviar a mesma
+etapa conserva a chave original. Na repetição, os saldos foram 0,20 e
+0,19 lote. O auditor compara a sequência de fechamento por posição com
+o instante, os lotes anterior, retirado e restante e as duas confirmações
+da ação. Dois negócios no mesmo milissegundo exigem a ordem efetiva na
+fita. Um recibo parcial ausente, excedente ou divergente impede a
+conciliação.
+
+Para um alvo explícito em R ou uma redução por etapa, uma distância de
+meio tick exige cuidado com a venda. Os motores calculam o preço e
+arredondam o empate para o preço superior. A distância da parcial do
+contrato original da grade continua usando o primeiro tick que satisfaz
+o avanço exigido.
+
+### Carteira com métodos diferentes no mesmo M5
+
+O recorte técnico foi EURUSD em 24/11/2026, com a mesma fita da referência.
+No lote de barras de 12 a 24/11, as 12 revisões foram reproduzidas. A
+projeção de carteira admitiu 3.018 ciclos e o pico foi de 17 ciclos, com
+margem desconhecida. A janela de um dia do Tester a seguir usa posições
+e preços de execução do ambiente DEMO. Os dois resultados medem janelas
+e unidades diferentes.
+
+| Estratégia | Gradiente | Entrada | Saída | Ciclos | Adições | Pico no ciclo | Etapas parciais | Ajustes de stop |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Donchian | Fixo | Próxima abertura | Padrão | 8 | 16 | 3 | 0 | 0 |
+| Donchian | Dinâmico ATR | Limite | Pontos | 16 | 30 | 3 | 0 | 0 |
+| Donchian | Direcional | Stop | R fixo | 23 | 23 | 3 | 1 | 24 |
+| Donchian | Vetor | Stop-limit | R planejado | 11 | 13 | 3 | 15 | 16 |
+| Donchian | Reancorado | Próxima abertura | R após execução | 10 | 17 | 3 | 15 | 16 |
+| Donchian | Reposição | Limite | ATR | 15 | 40 | 5 | 0 | 26 |
+| HA HiLo | Fixo | Stop | Sinal oposto | 58 | 83 | 3 | 0 | 99 |
+| HA HiLo | Dinâmico ATR | Stop-limit | Tempo | 44 | 50 | 3 | 27 | 52 |
+| HA HiLo | Direcional | Próxima abertura | Fim do dia | 128 | 142 | 3 | 23 | 174 |
+| HA HiLo | Vetor | Limite | Padrão | 57 | 82 | 3 | 62 | 39 |
+| HA HiLo | Reancorado | Stop | Pontos | 47 | 82 | 3 | 0 | 45 |
+| HA HiLo | Reposição | Stop-limit | R fixo | 41 | 107 | 5 | 0 | 22 |
+
+Os perfis de saída da tabela são os configurados. Por exemplo, as 128
+operações do Direcional de HA HiLo tinham saída de fim de dia. As 270
+posições encerraram por stop. O motivo efetivo de cada saída fica no
+detalhe do participante.
+
+As 579 intenções geraram 477 toques, 101 expirações e uma pendência na
+última cotação. Houve 19 recusas após o toque. Os 458 ciclos aceitos
+tiveram 685 adições. As 1.143 entradas, as 210 reduções e as 1.143 saídas
+finais por posição explicam os 2.496 negócios. As 143 etapas parciais
+levaram a 96 movimentos de break-even. Os outros ajustes foram 200 de
+proteção da revisão, 165 pela entrada anterior e 52 de reancoragem.
+O pico simultâneo da carteira foi de 32 posições. Os picos individuais
+foram 17 para Donchian e 20 para HA HiLo, em momentos que podem diferir.
+
+Houve 103 ciclos vencedores e 355 perdedores sob o custo aproximado.
+O resultado observado no Tester foi de −US$ 486,38. Com a hipótese de
+comissão, foi de −US$ 2.919,31. Com o custo adicional de estresse, foi
+de −US$ 3.667,31. Esta carteira serve para verificação técnica. A
+amostra não a qualifica para operação.
+
+**Verificação em 29/12/2026** · Após 488 testes de regressão e o ensaio
+de 19.440 ciclos em séries sintéticas, 117 testes focados passaram na
+revisão com a identificação das parciais por etapa. O gerador e o leitor
+validaram 9.720 combinações de preset, das quais 1.620 por Gradiente.
+Essa matriz trata da composição e da codificação. Os dois passes nativos
+testaram a seleção de doze revisões acima.
+
+Os passes `9482c84272` e `4fae2b1e78` da seleção `e55f7cdab33e`
+usaram 207.540 ticks cada. Em cada execução, as 3.456 decisões conferiram
+com o recálculo sobre as últimas 1.500 barras fechadas. A sequência de
+ordens e negócios coincidiu. A leitura das cinco visões foi conferida
+no Brave com o recibo da primeira execução.
+
+Os tempos acumulados do Expert foram de 760,433 s e 778,329 s. O diário
+consumiu 674,081 s e 689,688 s. Cada passe ultrapassou os prazos em
+1.011 ticks comuns e 215 aberturas de barra. Nas duas tentativas, as
+cotações conferiram. A reconstrução do bit `0x400` foi necessária em
+207.536 eventos e 131.072 registros do histórico. Por isso, a sequência
+coincidente ainda não atende aos critérios de repetibilidade íntegra
+e de desempenho. Não há autorização de ativação.

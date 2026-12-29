@@ -282,5 +282,5 @@ def assemble(db, request, guard, progress):
                               "VALUES(:s,:a,:p,:t) ON CONFLICT(signature) DO NOTHING"),
                          dict(s=signature,a=anchor,p=encoded(plan),t=store.now()))
         _require(encoded(_read(db,signature))==encoded(plan))
-    from .gradient_demo import review
-    return dict(signature=signature, verified=saved is not None, plan=plan, demo=review(plan))
+    from .gradient_demo import offer
+    return dict(signature=signature, verified=saved is not None, plan=plan, demo=offer(plan))

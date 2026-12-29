@@ -36,14 +36,25 @@ def test_comparison_selection_and_methods_without_launch(chrome_plus):
       const base={symbol:'EURUSD',start:0,currency:'USD',totals:stats,rows:[{...stats,mode:'gradiente_fixo',
         strategy:'donchian',gross_win:120,pf:null,dd:80,entries:{Inicial:{count:1,...stats}},
         exits:{Alvo:{count:1,...stats}},owner:4,preset:'ab',avg_ms:62000,win_ms:62000}]};
-      const panel=cyclePanel([{...base,timeframe:'M5'},{...base,timeframe:'H1'}]);
+      const custom={...base.rows[0],priority:0,armed:3,touched:2,expired:1,refused:1,pending:0,
+        reductions:2,reduced_tickets:3,protection_changes:1,protection_by_reason:{"Entrada anterior":1},
+        methods:{entry:'Limite',profit_exit:'Alvo em pontos',protection:'Stop em degraus',
+        partial_exit_plan:'Etapas em lotes'}};
+      const panel=cyclePanel([{...base,timeframe:'M5',rows:[custom],portfolio_peak:8,strategy_peaks:{donchian:5}},{...base,timeframe:'H1'}]);
       document.querySelector("main").append(panel);
       panel.querySelector(".uc-open").click();
+      if(!panel.innerText.includes('Pico simultâneo da carteira')||
+         !panel.innerText.includes('em todas as variantes · 5 posições'))return false;
       if(!panel.innerText.includes('Inicial')||!panel.innerText.includes('Alvo')||!panel.innerText.includes('∞'))return false;
       panel.querySelector('[aria-pressed]:nth-child(3)').click();
       if(!panel.innerText.includes('00:01:02'))return false;
+      const tab=Array.from(panel.querySelectorAll('[aria-pressed]')).find(b=>b.innerText==='Execução');
+      tab.click();
+      if(!panel.innerText.includes('Stop em degraus')||!panel.innerText.includes('Intenções')||
+         !panel.innerText.includes('Negócios de redução · 3')||!panel.innerText.includes('Entrada anterior (1)')||
+         !panel.innerText.includes('Sem desfecho')||!panel.innerText.includes('Etapas em lotes'))return false;
       const pick=panel.querySelector('select');
       pick.value='1';pick.dispatchEvent(new Event('change'));
-      return !panel.querySelector('.uc-detail') && pick.selectedOptions[0].innerText.includes('H1');
+      return !panel.querySelector('.uc-detail') && !panel.innerText.includes('Intenções') && !panel.innerText.includes('Pico simultâneo') && pick.selectedOptions[0].innerText.includes('H1');
     })()""")
     assert result["result"].get("value") is True, result

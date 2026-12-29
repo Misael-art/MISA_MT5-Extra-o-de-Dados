@@ -8,7 +8,7 @@ from ..experiments.schema import digest, encoded
 SCHEMA = "mt5x-ultra-gradient-preset/1"
 
 
-def freeze(route, method, risk_bp, *, revision=1):
+def freeze(route, method, risk_bp, *, revision=1, operational=None):
     """Identifica sinal, parâmetros, janela operacional, ativo, fonte, teto e método em conjunto."""
     require(type(revision) is int and revision>0 and type(risk_bp) is int and
             1<=risk_bp<=50 and Decimal(risk_bp)<=Decimal(str(route["risk_pct"]))*100)
@@ -16,12 +16,16 @@ def freeze(route, method, risk_bp, *, revision=1):
                 "timeframe","source","units","inputs","robot","source_fingerprint","package","revision","risk_pct")}
     body = dict(schema=SCHEMA,revision=revision,source=digest(identity),method=deepcopy(validate(method)),
                 risk_bp=risk_bp,activation_authorized=False,economic_approval=False)
+    if operational is not None:
+        from ..composition import gradient_native
+        body["operational"] = gradient_native.check(route, body["method"], risk_bp, operational)
     return dict(body,signature=digest(body))
 
 
 def apply(route, preset):
     require(isinstance(preset,dict) and "gradient" not in route and "gradient_preset" not in route)
-    expected = freeze(route,preset.get("method"),preset.get("risk_bp"),revision=preset.get("revision"))
+    expected = freeze(route,preset.get("method"),preset.get("risk_bp"),revision=preset.get("revision"),
+                      operational=preset.get("operational"))
     require(encoded(expected)==encoded(preset),"A revisão do Gradiente diverge da estratégia ou do preset.")
     return dict(route,gradient=deepcopy(expected["method"]),gradient_preset=expected)
 
