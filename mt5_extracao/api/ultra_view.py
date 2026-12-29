@@ -126,7 +126,12 @@ def execute(ctx, request, *, guard, progress):
     if request["action"] in ("ultra_prepare","ultra_tester","ultra_recover"):
         from ..robots import ultra_market_runner
         try:
-            return ultra_market_runner.evaluate(ctx,robots,request,guard=guard,progress=progress)
+            result=ultra_market_runner.evaluate(ctx,robots,request,guard=guard,progress=progress)
+            if request["action"]!="ultra_prepare" and result.get("state")=="verified":
+                from ..laboratory import ultra_screening
+                progress("Conferindo repetição e reserva prospectiva da carteira…")
+                return dict(result,screening=ultra_screening.automatic(ctx.db,ctx.config,result,guard.check))
+            return result
         except (OSError,RuntimeError) as exc:
             from ..robots import budget
             from .validation import Cancelled

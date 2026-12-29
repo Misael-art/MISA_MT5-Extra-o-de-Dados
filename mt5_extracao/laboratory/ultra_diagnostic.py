@@ -205,7 +205,8 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
             if all("gradient" in route for route in plan["routes"]):
                 for key in ("native","estimated","stressed"):
                     verify(cycles["totals"]["net" if key=="estimated" else key]==costs[key+"_cents"],"cycle_costs")
-            extra["cycle_report"]=cycles
+            from . import ultra_screening
+            extra["cycle_report"]=ultra_screening.screen(cycles)
             extra["gradient_audit"]=grid
             trace["gradient_audit"]=digest(grid)
         except ValueError as exc:

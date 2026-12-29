@@ -9,17 +9,18 @@ const numeric = (x, n = 2, signed = false) => x == null ? "—" : x.toLocaleStri
 const amount = x => x == null ? "—" : numeric(x / 100, 2, true);
 const time = x => x == null ? "—" : new Date(Math.round(x/1000)*1000).toISOString().slice(11,19);
 const tone = x => x > 0 ? "up" : x < 0 ? "down" : "";
-const titles = { cycles:"Ciclos", adds:"Adições", peak:"Pico / ciclo", wins:"Vitórias", losses:"Perdas",
+const titles = { screen:"Triagem", cycles:"Ciclos", adds:"Adições", peak:"Pico / ciclo", wins:"Vitórias", losses:"Perdas",
   flat:"Neutras", pf:"Fator de lucro", win_rate:"Acerto", dd:"DD máx.", net:"Líquido", native:"Tester",
   stressed:"Estresse", mfe:"Máx. flutuante", mae:"Mín. flutuante", max_buy:"Compra (lotes)", max_sell:"Venda (lotes)",
   avg_ms:"Tempo médio", win_ms:"Tempo em ganho", loss_ms:"Tempo em perda", gain:"Ganho médio", loss:"Perda média" };
 const groups = {
   "Visão geral":["cycles","adds","peak","wins","losses","flat","net","pf","dd"],
-  "Resultado":["cycles","win_rate","gain","loss","pf","native","net","stressed"],
+  "Resultado":["cycles","win_rate","gain","loss","pf","native","net","stressed","screen"],
   "Duração":["cycles","wins","losses","avg_ms","win_ms","loss_ms"],
   "Exposição e risco":["peak","max_buy","max_sell","mfe","mae","dd"],
 };
 function value(r,k) {
+  if (k==="screen") return r.screen || "—";
   if (!r.cycles && !["cycles","adds","peak","wins","losses","flat"].includes(k)) return "—";
   if (k.endsWith("_ms")) return time(r[k]);
   if (k==="pf") return r.pf==null && r.gross_win>0 ? "∞" : numeric(r.pf);
@@ -60,7 +61,8 @@ export function cyclePanel(reports) {
     clear(tabs,...Object.keys(groups).map(name=>h("button",{type:"button","aria-pressed":String(name===group),
       onclick:()=>{group=name; sort=""; render(); tabs.querySelector('[aria-pressed="true"]').focus();}},name)));
     const cols=groups[group], rows=[...report.rows];
-    if (sort) {
+    if (sort==="screen") rows.sort((a,b)=>sign*String(a.screen).localeCompare(String(b.screen),"pt-BR"));
+    else if (sort) {
       const score=r=>sort==="pf" && r.pf==null && r.gross_win>0 ? Infinity : r[sort];
       rows.sort((a,b)=>score(a)==null ? (score(b)==null ? 0 : 1) : score(b)==null ? -1 : sign*(score(a)-score(b)));
     }
@@ -87,7 +89,9 @@ export function cyclePanel(reports) {
         h("div",{class:"uc-pair"},methods("Entradas",r.entries),methods("Saídas",r.exits)),
         h("p",{},"V e P por evento · Ambos os grupos totalizam ",amount(r.net)," ",report.currency," cada. Preset ",r.preset.slice(0,10)))));
     }
-    clear(body,report.issues?.length ? h("p",{class:"top"},"Pendências do ensaio · "+report.issues.join(", ")) : null,
+    clear(body,group==="Resultado" && report.screening ? h("p",{},"Triagem de um dia · Mínimo de ",
+      report.screening.min_cycles," ciclos e ",report.screening.min_sessions," sessões. Nenhuma variante está qualificada.") : null,
+      report.issues?.length ? h("p",{class:"top"},"Pendências do ensaio · "+report.issues.join(", ")) : null,
       h("p",{class:"uc-hint"},"Abra uma estratégia para ver entradas e saídas. Valores em ",report.currency," · Apenas Gradientes · Custos estimados"),
       h("div",{class:"uc-scroll",tabindex:0},h("table",{},h("thead",{},head),grid)));
   }
