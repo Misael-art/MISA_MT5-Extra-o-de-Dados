@@ -11,15 +11,19 @@ export function takeGradientDraft(key) {
   return value;
 }
 
+export function openGradientDraft(item) {
+  const key = crypto.randomUUID();
+  draft = {...item, key};
+  location.hash = "#/backtests?destino=gradientes&rascunho=" + key;
+}
+
 function copyToBatch(data, values) {
   if (!data.batch_draft || !Object.keys(values).length) return null;
   return h("section", {}, h("p", {class:"hint"},
     "Para testar as regras desde o sinal e gerar presets, abra um novo lote. " +
     "A seleção atual do formulário será substituída. Confira período, custos, fuso e orçamento antes de executar."),
     h("button", {onclick:() => {
-      const key = crypto.randomUUID();
-      draft = {...data.batch_draft, key, values, costs:data.costs, run:data.run_id};
-      location.hash = "#/backtests?destino=gradientes&rascunho=" + key;
+      openGradientDraft({...data.batch_draft, values, costs:data.costs, run:data.run_id});
     }}, "Levar os Gradientes comparados ao lote"));
 }
 

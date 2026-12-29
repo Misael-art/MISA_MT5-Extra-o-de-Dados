@@ -261,9 +261,9 @@ class Cycle:
                 return
             level = origin+d*(trigger+(gain-trigger)//step*step-p["distance_points"])
         elif mode=="managed_v1":
-            if p["breakeven_trigger_r"] and advance>=p["breakeven_trigger_r"]*self.risk:
+            if p["breakeven_trigger_r"] and advance>=Decimal(str(p["breakeven_trigger_r"]))*self.risk:
                 yield mean,"op_be"
-            if not p["trailing_mode"] or advance<p["trailing_trigger_r"]*self.risk:
+            if not p["trailing_mode"] or advance<Decimal(str(p["trailing_trigger_r"]))*self.risk:
                 return
             delta = p["trailing_points"] if p["trailing_mode"]==1 else book.atr(bar)*p["trailing_atr"]
             level = _rounded(mark-d*delta)

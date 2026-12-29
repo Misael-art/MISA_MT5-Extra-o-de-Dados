@@ -85,19 +85,26 @@ def protection_at_close(pos, i, policy, spec, quotes, lows, highs, atr, spread):
         return
     grid, d = pos["grid"], pos["dir"]
     mark = quotes[3] if d > 0 else quotes[7]
-    mean = grid.price(grid.mean(pos))
-    advance = (mark - mean) * d
+    if not math.isfinite(mark):
+        return
+    if mode in ("break_even", "managed_v1"):
+        # Subtrair os preços decimais antes de comparar. Uma diferença em float
+        # pode perder o toque exato, e arredondar o preço anteciparia o spread fracionário.
+        mean_price = grid.tick * grid.mean(pos)
+        mean = float(mean_price)
+        advance = (Decimal(str(mark)) - mean_price) * d
     if mode == "managed_v1":
-        trigger = p["breakeven_trigger_r"]
-        if trigger and advance >= trigger * pos["risk_px"]:
+        risk = (grid.tick * grid.origin - Decimal(str(grid.initial_stop))) * d
+        trigger = Decimal(str(p["breakeven_trigger_r"]))
+        if trigger and advance >= trigger * risk:
             grid.improve(pos, mean, mark, "breakeven")
-        if not p["trailing_mode"] or advance < p["trailing_trigger_r"] * pos["risk_px"]:
+        if not p["trailing_mode"] or advance < Decimal(str(p["trailing_trigger_r"])) * risk:
             return
         distance = (p["trailing_points"] * spec.point if p["trailing_mode"] == 1 else
                     p["trailing_atr"] * atr[i])
         new = mark - d * distance
     elif mode == "break_even":
-        if advance >= p["trigger_points"] * spec.point:
+        if advance >= Decimal(str(p["trigger_points"])) * Decimal(str(spec.point)):
             grid.improve(pos, mean, mark, "breakeven")
         return
     elif mode == "signal_guard":

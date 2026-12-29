@@ -486,6 +486,12 @@ def _session(db, events, data, market):
 
 def market_session(ctx, data):
     check(isinstance(data, dict), "Informe uma ação de SIM.")
+    study = data.get("op") == "study_preview"
+    if study:
+        check(isinstance(data.get("grid"), dict) and isinstance(data.get("command"), dict)
+              and data["command"].get("action") == "chart.place",
+              "Escolha uma nova grade para preparar o rascunho.")
+        data = dict(data, op="preview")
     op = data.get("op")
     check(op in ("sync", "next", "preview", "confirm", "save_exit", "cash_arm", "cash_exit"), "Ação indisponível.")
     fields = {"op", "source", "symbol", "timeframe", "book"}
@@ -524,4 +530,7 @@ def market_session(ctx, data):
             _fresh(result["quote"]["stamp"])
         if op == "preview":
             db.rollback()
+        if study:
+            from .market_study import draft
+            return draft(data, result, ctx.db.get_symbol_spec(data["symbol"]))
         return result

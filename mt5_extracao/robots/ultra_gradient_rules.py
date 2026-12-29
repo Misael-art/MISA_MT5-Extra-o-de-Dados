@@ -37,7 +37,12 @@ def configure(index, rules):
         params = rules[key]["params"]
         for name in fields:
             if name in params:
-                values[_PREFIX[key]+"_"+name] = params[name]
+                field = _PREFIX[key]+"_"+name
+                if name in ("trailing_trigger_r","breakeven_trigger_r"):
+                    # Quantizar uma só vez por preset. O Expert compara o avanço em ticks inteiros.
+                    values[field+"_units"] = int(_number(params[name], 10**8))
+                else:
+                    values[field] = params[name]
     values["opposite"] = int(bool(protect.get("exit_on_opposite")))
     partial = rules["partial_exit_plan"]
     agenda = stages(partial)

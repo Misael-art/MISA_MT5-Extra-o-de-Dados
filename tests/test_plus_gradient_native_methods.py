@@ -1,6 +1,7 @@
 """Contratos do diagnóstico. Não abre terminal, não precisa do repositório de Experts."""
 from copy import deepcopy
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -184,6 +185,60 @@ def test_lots_take_the_oldest_replacement_by_fill_order_even_with_tied_clocks(si
     bad = book.begin(root,spec,8,parts[:2]+[(7,57,10,1,9,mark)],{})
     with pytest.raises(ValueError,match="parcial por etapa"):
         bad.observe(7,8,fills,mark,root[13],root[14],lambda proposed:True,[])
+
+
+@pytest.mark.parametrize("d",(-1,1))
+@pytest.mark.parametrize("mode",("break_even","managed_v1","trailing"))
+@pytest.mark.parametrize("before",(1,.1,0,-1))
+def test_decimal_price_reaches_but_does_not_anticipate_a_stop_trigger(d,mode,before):
+    from mt5_extracao.strategies.gradient import Gradient
+    from mt5_extracao.strategies.grid_orders import protection_at_close
+    step = Decimal("0.00001")
+    origin = Decimal("1.10000")
+    end = float(origin - d * 100 * step)
+    spec = SimpleNamespace(point=float(step),tick=float(step),volume_step=.01,execution_profile={})
+    grid = Gradient(grids.plan(grids.MODES[0],2,10),spec,SimpleNamespace(slippage_points=0),
+                    d,float(origin),end,None,.01)
+    position = dict(grid=grid,dir=d,stop=end,lots=[(float(origin),.01,0)],
+                    risk_px=(float(origin)-end)*d)
+    trigger = (5 if d>0 else 10) if mode=="break_even" else 7
+    mark = float(origin + (trigger - Decimal(str(before))) * d * step)
+    quote = [0]*8
+    quote[3 if d>0 else 7] = mark
+    if mode=="break_even":
+        policy = module("protection",mode,trigger_points=trigger)
+    else:
+        trailing = mode=="trailing"
+        policy = module("protection","managed_v1",trailing_mode=int(trailing),
+                        trailing_points=3 if trailing else 0,trailing_trigger_r=.07 if trailing else 0,
+                        breakeven_trigger_r=0 if trailing else .07)
+    protection_at_close(position,0,policy,spec,quote,[],[],[],0)
+    if before>0:
+        assert position["stop"]==end and "stop_kind" not in position
+    elif mode=="trailing":
+        assert position["stop"]==pytest.approx(mark-3*d*float(step),abs=1e-12)
+        assert position["stop_kind"]=="trailing"
+    else:
+        assert position["stop"]==float(origin) and position["stop_kind"]=="breakeven"
+
+
+@pytest.mark.parametrize("d",(-1,1))
+def test_native_protection_and_audit_compare_exact_decimal_risk(d):
+    owners,_,_,root,_ = _scenario(d)
+    root[13] = root[10]-100*d
+    ops = owners[10]["gradient_preset"]["operational"]
+    ops["protection"] = module("protection","managed_v1",breakeven_trigger_r=.07,
+                               trailing_mode=1,trailing_points=3,trailing_trigger_r=.07)
+    code = native.configure(0,ops)
+    for name in ("trailing","breakeven"):
+        assert f"uop[0].p_{name}_trigger_r_units=7000000;" in code
+        assert f"UOPReached(advance,s.initial_risk,p.p_{name}_trigger_r_units)" in native.TEMPLATE.read_text()
+    for gain in (6,7,8):
+        mark = root[10]+gain*d
+        book = SimpleNamespace(step=Decimal(".01"),bar=lambda k:k,price=lambda k,side:mark)
+        cycle = audit.Cycle(book,root,ops,[],{},None)
+        expected = [] if gain<7 else [(root[10],"op_be"),(mark-3*d,"op_protect")]
+        assert list(cycle._protection(8,root[10]))==expected
 
 
 def test_break_even_uses_the_previous_close_and_requires_a_real_improvement():

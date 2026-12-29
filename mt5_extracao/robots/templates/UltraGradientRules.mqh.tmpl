@@ -6,7 +6,8 @@ struct UOPPolicy
    long e_distance_points,e_return_points,x_target_points,x_minutes;
    long p_stop_points,p_trailing_points,p_trigger_points,p_distance_points,p_step_points,p_offset_points;
    double x_target_r,x_atr_multiplier,x_minimum_r,x_maximum_r;
-   double p_stop_atr,p_trailing_atr,p_trailing_trigger_r,p_breakeven_trigger_r,p_atr_multiplier;
+   double p_stop_atr,p_trailing_atr,p_atr_multiplier;
+   long p_trailing_trigger_r_units,p_breakeven_trigger_r_units;
    long triggers[2],quantities[2];
    int lots[2],bases[2];
    int phase,side,stage;
@@ -123,6 +124,18 @@ void UOPLevels(const UOPPolicy &p,const double price,const double atr,double &sl
    }
 }
 
+// Primeiro tick que efetivamente atinge a razão, inclusive em 0,07 x 100 = 7.
+// Separar os quocientes evita multiplicar por 10^8 um preço ou risco grande.
+bool UOPReached(const long advance,const long risk,const long units)
+{
+   if(advance<0 || risk<=0 || units<0)return false;
+   const long scale=100000000;
+   long whole=units/scale,fraction=units%scale;
+   if(whole>advance/risk)return false;
+   long needed=(risk/scale)*fraction+((risk%scale)*fraction+scale-1)/scale;
+   return advance-risk*whole>=needed;
+}
+
 void UOPProtect(const UOPPolicy &p,UGState &s,CHDKSafeExecutor &exec,const double &lows[],const double &highs[],
                 const double atr,const int last)
 {
@@ -139,9 +152,9 @@ void UOPProtect(const UOPPolicy &p,UGState &s,CHDKSafeExecutor &exec,const doubl
    }
    if(p.p_mode==3)
    {
-      if(p.p_breakeven_trigger_r>0 && advance>=p.p_breakeven_trigger_r*s.initial_risk)
+      if(p.p_breakeven_trigger_r_units>0 && UOPReached(advance,s.initial_risk,p.p_breakeven_trigger_r_units))
          UGProtect(s,exec,UGValue(mean),"op_be");
-      if(p.p_trailing_mode==0 || advance<p.p_trailing_trigger_r*s.initial_risk)return;
+      if(p.p_trailing_mode==0 || !UOPReached(advance,s.initial_risk,p.p_trailing_trigger_r_units))return;
       if(p.p_trailing_mode==1)level=mark-d*p.p_trailing_points;
       else if(atr>0)level=UGPrice(UGValue(mark)-d*atr*p.p_trailing_atr);
    }

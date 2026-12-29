@@ -165,11 +165,17 @@ export function operationalPicker(catalog, changed, clock) {
     return { ...extra, ...grid.body(), ...declaredClock.body(), ...(study_costs ? { study_costs } : {}), ...(limited.checked ? { study_risk_pct:risk.valueAsNumber } : {}), methods: choices.filter(c => c.input.checked).map(c => c.id),
       method_values: Object.fromEntries(used.map(f => [f.key, f.input.valueAsNumber])) };
   }
-  function transfer({values, composition, costs, currency:code}) {
+  function transfer({values, composition, costs, currency:code, origin}) {
     for (const item of gradients) item.input.checked = Object.hasOwn(values, item.key);
     refresh(false);
     tuning.fill(values);
     if (composition) profile.fill(composition);
+    if (origin === "sim") {
+      // A mesa tem unidades próprias, sem moeda, risco por ciclo ou comissão do Expert.
+      refresh(false);
+      body();
+      return [];
+    }
     const fraction = composition?.sizing.params.risk_fraction ?? costs.risk_per_trade;
     const pct = Number((fraction * 100).toPrecision(14));
     if (!(pct > 0)) throw new Error("Risco ausente no ensaio de origem.");

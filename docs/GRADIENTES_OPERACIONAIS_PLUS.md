@@ -1,5 +1,20 @@
 # Gradientes operacionais do MT5 Plus
 
+## Por onde começar
+
+| Quero | Onde fazer | O que vou comparar |
+| --- | --- | --- |
+| Partir de uma ideia da mesa | [Operar → Levar regras ao backtest](#levar-a-configuração-do-simulador-ao-backtest) | A proposta é convertida em parâmetros. Revise o que muda e selecione os Experts. |
+| Saber se outro tipo de entrada melhora o resultado | [Backtests → Revisar lote](#backtest-convencional) | O sinal roda de novo com as regras escolhidas. Confira se a série, o período e os custos são iguais. |
+| Isolar o efeito dos níveis | [Ver livro → Comparar modos nas mesmas entradas](#comparar-entradas-registradas) | A entrada inicial permanece fixa. Cada Gradiente recebe o mesmo ponto de partida. |
+| Combinar estratégias no mesmo período | [Reproduzir e montar a carteira](#preset-e-ultrapreset-de-pesquisa) | Os ciclos disputam a reserva de risco conforme a prioridade. É uma projeção por barras. |
+| Conferir a sequência real de decisões do teste | [Strategy Tester DEMO](#métodos-personalizados-no-tester-demo) | O Expert processa cada tick, aplica as regras de cada revisão e registra os negócios. |
+
+Para interpretar o número de posições, confira o [comparativo por
+timeframe](BACKTEST_MULTIEXPERT.md#como-ler-picos-e-métodos-de-uma-carteira).
+Todos os caminhos desta prévia são de pesquisa. A aprovação econômica e
+a negociação em conta permanecem desabilitadas.
+
 ## Comparar entradas registradas
 
 Em **Backtests → Ver livro → Comparar modos nas mesmas entradas** ou em
@@ -227,9 +242,11 @@ observação e o diário local. Os [testes da mesa](../tests/test_plus_grid_meth
 usam uma fonte fictícia com spread e relógio controlados.
 
 
-### Levar uma ideia da mesa ao lote
+### Configurar a mesma ideia manualmente
 
-Em Backtests, selecione o ativo, o período, os Experts Python e o mesmo
+Se a proposta ainda estiver no formulário, use a [transferência do
+simulador](#levar-a-configuração-do-simulador-ao-backtest).
+Para reconstituir a ideia em Backtests, selecione o ativo, o período, os Experts Python e o mesmo
 Gradiente. Use **Personalizar as regras dos Gradientes** e escolha uma
 regra por família. A referência de comparação deve vir do livro da
 estratégia. Uma ordem manual do simulador não identifica um sinal de
@@ -501,3 +518,67 @@ cotações conferiram. A reconstrução do bit `0x400` foi necessária em
 207.536 eventos e 131.072 registros do histórico. Por isso, a sequência
 coincidente ainda não atende aos critérios de repetibilidade íntegra
 e de desempenho. Não há autorização de ativação.
+
+## Levar a configuração do simulador ao backtest
+
+1. Abra **Operar** e **Simular neste gráfico**. Em **Grades · pesquisa**, escolha um dos seis Gradientes e prepare os campos de entrada e saída.
+2. Clique em **Levar regras ao backtest**. O servidor confere a proposta de SIM e desfaz a prévia. Nenhuma ordem é criada na mesa. Confira o resumo de conversões antes de confirmar a navegação.
+3. Em **Backtests**, confira o ativo e o timeframe, escolha um ou mais Experts, revise a cobertura, os níveis, o perfil, o risco e os custos. A tela usa a cobertura do lote. A cotação que originou a ideia não define a janela de pesquisa.
+4. **Revisar lote** mostra a referência e as variantes elegíveis. A submissão continua separada. Para comparar alternativas no livro, gerar a revisão e reunir a carteira, siga o [roteiro do comparador](#do-comparador-ao-ensaio-completo).
+
+O rascunho permanece na memória da aba e expira ao ser lido ou ao
+recarregar a página. A URL recebe somente um identificador aleatório.
+O rascunho descreve uma hipótese para outro sinal. O resultado de uma
+operação manual, seus preços absolutos, saldo, exposição e risco não
+acompanham os parâmetros.
+
+| Campo da mesa | O que conferir no formulário |
+| --- | --- |
+| Unidade | O passo de preço do gráfico é convertido em pontos pelo contrato local. Distâncias incompatíveis com o ponto ou tick precisam de ajuste. O lote verifica a base e a validade do contrato novamente. |
+| Mercado ou pendente | A próxima abertura usa o sinal fechado do Expert. Limite, stop e stop-limit preservam a distância relativa. A validade é uma barra por fase. A janela manual UTC precisa ser retirada antes da conversão e conferida no relógio da série. |
+| Vetor, ATR e Reposição | O Vetor transporta as proporções dos níveis. A saída do perfil governa a cesta. Um ATR novo é calculado em cada entrada do lote. A Reposição só habilita o retorno após confirmação. |
+| Alvo e prazo | Preços são expressos em pontos desde o preenchimento. O múltiplo de R vem do risco. A saída por sinal, tempo ou fim de dia substitui o alvo adicional da mesa mediante aviso. |
+| Proteção | A gestão combinada reconstrói o stop inicial e o break-even ou trailing por pontos ou ATR. Trailing por barras e guarda do sinal usam o stop inicial do Expert. |
+| Parciais | É possível levar dois gatilhos antes da saída final com um stop comum. Preços viram múltiplos de R com até seis casas. Percentuais incidem sobre o volume inicial de cada entrada. O lote calcula a redução com passo e mínimo por ticket. |
+
+A transferência recusa situações como stops distintos por parcela,
+ausência de referência para o ponto ou tick e mais de dois gatilhos de
+redução. Com saída temporal ou por sinal, a prévia discrimina os cortes
+por fração e pede confirmação para substituir o alvo em preço do saldo.
+Com guarda ou trailing por barras, confira as proporções calculadas sobre
+o risco observado. Quando o stop do Expert é diferente, a distância em
+pontos das parciais muda. Cancele se precisar conservar os preços absolutos.
+
+### Exatidão dos gatilhos
+
+Com ponto de 0,00001, uma compra com preço médio de 1,10000 atinge
+cinco pontos no Bid de 1,10005. A proteção no [motor por
+barras](../mt5_extracao/strategies/grid_orders.py) compara a diferença
+decimal com o limiar. Não arredonda um spread fracionário para antecipar
+o toque. Para a venda, a marca de liquidação é o Ask.
+
+A gestão combinada expressa o gatilho como múltiplo do risco inicial.
+Quando a mesa pede um tick para um stop de seis ticks, a fração 1/6
+precisa caber em oito casas. O rascunho usa 0,16666666 e verifica que
+o primeiro preço admissível continua sendo o mesmo. Uma redução cujo
+gatilho não mantém o tick em seis casas é recusada. Em todos os casos
+a regra de proteção exige que o novo stop melhore o anterior.
+
+O [Expert de diagnóstico](../mt5_extracao/robots/templates/UltraGradientRules.mqh.tmpl)
+recebe os limiares da gestão combinada em unidades de 0,00000001 R.
+O cálculo em inteiros exige o primeiro tick que alcance o valor. Para
+um risco inicial de 100 ticks, 0,07 R dispara no sétimo tick. O auditor
+refaz a comparação pelo valor decimal.
+
+O [teste do rascunho](../tests/test_plus_market_study.py) confere os
+perfis, a ausência de execução, o cancelamento e a revisão no navegador.
+
+**Verificação em 29/12/2026** · Linux e Brave. Passaram 844 testes de
+regressão e, após o ajuste do resumo, 430 testes focados. A matriz de
+conversão cobre 1.200 propostas (seis grades, cinco entradas da mesa,
+dez políticas, dois lados, com e sem reduções). A prévia pela API SIM
+conferiu as dez políticas com parciais, em base isolada. Os exercícios
+sintéticos repetiram 19.440 ciclos por barras e a verificação de 9.720
+combinações de preset. O relatório offline da etapa anterior foi
+conferido em 1.632 e 390 pixels. Contagens de cenários podem se sobrepor.
+Os testes preservam o bloqueio de negociação real.

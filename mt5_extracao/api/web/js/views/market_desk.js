@@ -1,5 +1,6 @@
 import { connectionPath } from "../destination.js";
-// Controles sobre a série de preço de Operar. Só há um destino, o diário local de SIM.
+import { openGradientDraft } from "../entry_modes.js";
+// Toda execução neste gráfico é de SIM. Rascunhos do lote contêm somente parâmetros de estudo.
 import { api, clear, confirmDialog, errorBox, h } from "../core.js";
 
 const endpoint = "/api/simulation/market";
@@ -158,6 +159,8 @@ export function marketDesk(box, series, at, showBars, restore) {
     const info = h("p", { class: "hint" }), orders = h("div"), audit = h("div");
     const actions = h("fieldset", { class: "market-actions", disabled: true });
     const start = button("Conferir no gráfico", () => guarded(place));
+    const study = button("Levar regras ao backtest", () => guarded(() => place(true)));
+    study.hidden = true;
     const next = button("Próximo fechamento", () => sync("next"));
     const label = h("span");
     const levels = h("div", { class: "market-form" });
@@ -223,6 +226,8 @@ export function marketDesk(box, series, at, showBars, restore) {
       adds.parentNode.hidden = spacing.parentNode.hidden = grid.value === "none";
       vector.parentNode.hidden = grid.value !== "gradiente_vetor";
       start.disabled = busy || frozen || studying();
+      study.hidden = grid.value === "none" || studying();
+      study.disabled = start.disabled;
       if (studying()) {
         clear(info, "Oculte as faixas harmônicas para criar uma nova entrada SIM.");
         return;
@@ -257,7 +262,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       if (busy || frozen || !valid()) return;
       try { fn(); } catch (error) { clear(warning, errorBox(error)); }
     }
-    function place() {
+    function place(prepareStudy = false) {
       for (const el of [volume, parameter, stopTicks, targetTicks, level, limit, adds, spacing]) {
         if (!el.disabled && !el.parentNode.hidden && (!el.value || !el.reportValidity())) throw new Error("Confira os campos da proposta.");
       }
@@ -282,7 +287,7 @@ export function marketDesk(box, series, at, showBars, restore) {
         weekdays: [0, 1, 2, 3, 4, 5, 6], month_days: Array.from({ length: 31 }, (_, i) => i + 1) };
       const plan = grid.value === "none" ? null : { mode: grid.value, levels: adds.valueAsNumber, distance: spacing.valueAsNumber };
       if (plan?.mode === "gradiente_vetor") plan.volumes = vector.value.split(",").map(Number);
-      review(action("chart.place", crypto.randomUUID(), params), plan);
+      review(action("chart.place", crypto.randomUUID(), params), plan, prepareStudy);
     }
     function setBusy(value) {
       if (value) { cycle++; clearTimeout(timer); }
@@ -290,8 +295,9 @@ export function marketDesk(box, series, at, showBars, restore) {
       next.disabled = value || frozen || live || !snapshot?.remaining;
       bandChoice.disabled = value || frozen;
       start.disabled = value || frozen || studying();
+      study.disabled = start.disabled;
     }
-    async function review(command, plan) {
+    async function review(command, plan, prepareStudy = false) {
       if (busy || !valid() || frozen) return;
       setBusy(true);
       const extra = { command, ...(plan ? { grid: plan } : {}) };
@@ -302,6 +308,15 @@ export function marketDesk(box, series, at, showBars, restore) {
       const old = snapshot.intents.find(i => i.intent_id === command.intent_id);
       let sent = false;
       try {
+        if (prepareStudy) {
+          const draft = await call("study_preview", extra);
+          if (!valid() || frozen) return;
+          const title = ["Abrir rascunho de backtest", draft.symbol, draft.timeframe].join(" · ");
+          const details = [draft.summary, ...draft.notices,
+            "Nenhuma ordem ou revisão é criada. O rascunho substitui o formulário do lote."];
+          if (await confirmDialog(title, details) && valid() && !frozen) openGradientDraft(draft);
+          return;
+        }
         const preview = await call("preview", extra);
         if (!valid() || frozen) return;
         const related = preview.intents.filter(i => i.intent_id === command.intent_id || i.grid_id === command.intent_id);
@@ -610,7 +625,7 @@ export function marketDesk(box, series, at, showBars, restore) {
       field("De", windowStart), field("Até", windowEnd), "Horários iguais permitem o dia todo no relógio da fonte."),
         h("details", {}, h("summary", {}, live ? "Grades · SIM ao vivo" : "Grades · pesquisa"),
           grid, field("Adições", adds), field("Espaçamento · ticks ou múltiplo ATR", spacing), field("Unidades por nível · inicial, adições", vector)),
-      ...(live ? [cashView] : [bands]), info, start, orders);
+      ...(live ? [cashView] : [bands]), info, start, study, orders);
     start.className = "primary";
     clear(body, h("p", { class: "hint" }, live ?
       "SIM ao vivo · REAL bloqueada. Bid e ask amostrados com a tela aberta. Saltos entre amostras podem ultrapassar o stop." :

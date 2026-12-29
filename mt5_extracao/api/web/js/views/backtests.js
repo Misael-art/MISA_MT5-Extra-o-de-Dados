@@ -414,13 +414,29 @@ export function render(main) {
     if (jump.get("destino") === "gradientes") {
       try {
         const draft = takeGradientDraft(jump.get("rascunho"));
-        if (!draft) throw new Error("Rascunho expirado. Abra o livro e compare os Gradientes novamente.");
+        if (!draft) throw new Error("Rascunho expirado. Volte ao simulador ou ao livro para preparar o lote novamente.");
         const {strategy, symbol, timeframe} = draft;
-        if (!robotBoxes.some(b=>b.robot.key === "python:" + strategy) ||
-            !symbolBoxes.some(b=>b.value === symbol) || !tfBoxes.some(b=>b.value === timeframe))
-          throw new Error("Robô ou série indisponível. Confira os dados locais.");
-        compare({symbol, timeframe, strategy, period_mode:"custom",
-          date_from:draft.start, date_to:draft.end}, draft.params, draft);
+        if (!symbolBoxes.some(b=>b.value === symbol) || !tfBoxes.some(b=>b.value === timeframe))
+          throw new Error("Série indisponível. Confira os dados locais.");
+        if (draft.origin === "sim") {
+          setAll(false);
+          picker.select(false);
+          symbolBoxes.forEach(b => { b.el.checked = b.value === symbol; });
+          tfBoxes.forEach(b => { b.el.checked = b.value === timeframe; });
+          picker.transfer(draft);
+          const message = h("section", {class:"notice"},
+            h("strong", {}, "Rascunho da mesa SIM · " + symbol + " " + timeframe),
+            h("p", {}, draft.summary),
+            h("p", {}, "Escolha os Experts para testar estas regras desde o sinal."),
+            h("ul", {}, draft.notices.map(text=>h("li", {}, text))));
+          batchBox.prepend(message);
+          reveal(batchBox, "start");
+        } else {
+          if (!robotBoxes.some(b=>b.robot.key === "python:" + strategy))
+            throw new Error("Robô indisponível no catálogo local.");
+          compare({symbol, timeframe, strategy, period_mode:"custom",
+            date_from:draft.start, date_to:draft.end}, draft.params, draft);
+        }
       } catch (error) {
         picker.select(false);
         setAll(false);
