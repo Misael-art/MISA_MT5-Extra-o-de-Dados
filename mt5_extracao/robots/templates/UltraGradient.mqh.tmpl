@@ -1,5 +1,5 @@
 // Um ciclo por participante. Todos os níveis usam o mesmo magic, cada fill tem ticket próprio.
-enum UltraGridMode { UG_SIMPLE,UG_FIXED,UG_ATR,UG_PYRAMID,UG_VECTOR,UG_ANCHOR,UG_REPLACE };
+enum UltraGridMode { UG_SIMPLE,UG_FIXED,UG_ATR,UG_PYRAMID,UG_VECTOR,UG_ANCHOR,UG_REPLACE,UG_CONTROL };
 struct UGState
 {
    long magic,initial_risk;
@@ -12,7 +12,7 @@ struct UGState
    double planned[9],margin[9],unit_lot,ceiling;
    long origin,anchor,stop,target,stride,offset,cycle;
    int side,filled;
-   long opened_tick;
+   long opened_tick,opened_msc,duration_ms;
    datetime closed;
    bool retired;
 };
@@ -27,12 +27,20 @@ double UGValue(const long price)
    return NormalizeDouble(price*SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE),_Digits);
 }
 
+bool UGControl(UGState &s,const long magic)
+{
+   if(!MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
+      AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING || magic<=0)return false;
+   s.magic=magic;s.mode=UG_CONTROL;s.count=1;s.weight[0]=1;
+   return true;
+}
+
 bool UGConfigure(UGState &s,const long magic,const UltraGridMode mode,const int levels,
                  const int distance,const int target_r,const string weights)
 {
    if(!MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO ||
       AccountInfoInteger(ACCOUNT_MARGIN_MODE)!=ACCOUNT_MARGIN_MODE_RETAIL_HEDGING ||
-      magic<=0 || mode==UG_SIMPLE || levels<1 || levels>4 || distance<1 || distance>100000 ||
+      magic<=0 || mode==UG_SIMPLE || mode==UG_CONTROL || levels<1 || levels>4 || distance<1 || distance>100000 ||
       target_r<0 || target_r>10000 || (mode==UG_VECTOR && target_r==0))return false;
    s.magic=magic;s.mode=mode;s.levels=levels;s.distance=distance;s.target_r=target_r;
    s.count=1+levels*(mode==UG_REPLACE ? 2 : 1);
@@ -97,7 +105,7 @@ long UGTrailing(const UGState &s,const long mark)
 bool UGPrepare(UGState &s,const ENUM_ORDER_TYPE type,const double price,const double stop,
                const double atr,double &lot,double &target_distance,string &reason)
 {
-   if(s.ticket[0]!=0 || s.closed==ultra_bar || s.count<2)
+   if(s.ticket[0]!=0 || s.closed==ultra_bar || s.count<(s.mode==UG_CONTROL ? 1 : 2))
    {reason="grade:barra_ocupada";return false;}
    double tick=SymbolInfoDouble(_Symbol,SYMBOL_TRADE_TICK_SIZE);
    double step=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_STEP),vmin=SymbolInfoDouble(_Symbol,SYMBOL_VOLUME_MIN);
@@ -105,11 +113,11 @@ bool UGPrepare(UGState &s,const ENUM_ORDER_TYPE type,const double price,const do
    bool relative=s.mode==UG_ATR || s.mode==UG_ANCHOR;
    if(tick<=0 || vmin<=0 || step<=0 || vmax<vmin || (relative && (!MathIsValidNumber(atr) || atr<=0)))
    {reason="ultra:calculo";return false;}
-   s.stride=(long)MathRound(s.distance*(relative ? atr/1000. : _Point)/tick);
+   s.stride=s.mode==UG_CONTROL ? 0 : (long)MathRound(s.distance*(relative ? atr/1000. : _Point)/tick);
    s.side=type==ORDER_TYPE_BUY ? 1 : -1;
    s.origin=UGPrice(price);s.anchor=s.origin;s.stop=UGPrice(stop);
    s.filled=0;s.retired=false;s.initial_risk=(s.origin-s.stop)*s.side;
-   if(s.stride<=0 || (s.origin-s.stop)*s.side<=0){reason="grade:distancia";return false;}
+   if((s.mode!=UG_CONTROL && s.stride<=0) || (s.origin-s.stop)*s.side<=0){reason="grade:distancia";return false;}
    s.offset=s.target_r>0 ? (long)MathRound((s.origin-s.stop)*s.side*s.target_r/1000.) : UGPrice(target_distance);
    if(s.target_r>0 && s.offset<=0){reason="grade:alvo";return false;}
    s.target=s.offset>0 ? s.origin+s.side*s.offset : 0;

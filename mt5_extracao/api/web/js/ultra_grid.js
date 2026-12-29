@@ -39,26 +39,46 @@ function configuration(strategy,mode) {
         {trigger_milli_r:trigger.valueAsNumber,fraction_bp:fraction.valueAsNumber} : null}] : []};
 }
 
+function aoCandidate(){
+  const single=h("input",{type:"checkbox",checked:true}), ladder=h("input",{type:"checkbox",checked:true});
+  const base={strategy:"ao_ac_slope",target_milli_r:0,risk_bp:5,partial:null};
+  return {node:h("div",{},
+    h("p",{},"AC confirma em até 5 velas · stop 2 ATR · 15 min desde o primeiro negócio, sem inversão ou alvo · risco de 0,05% por variante."),
+    h("label",{class:"chip"},single," Entrada única"),
+    h("label",{class:"chip"},ladder," Dinâmico ATR · 2 níveis de 0,25 ATR · pesos iguais")),
+    value:()=>[
+      ...(single.checked?[{...base,mode:"entrada_unica",levels:0,distance:0,weights:[1]}]:[]),
+      ...(ladder.checked?[{...base,mode:"gradiente_dinamico",levels:2,distance:250,weights:[1,1,1]}]:[])]};
+}
+
 export function gradientForm() {
   const form=h("div"), results=h("div"), reports=[], saved=new Map();
   const day=h("input",{type:"date","aria-label":"Dia do diagnóstico DEMO"});
   const cells=h("select",{"aria-label":"Série do diagnóstico DEMO"});
+  const hours=h("select",{"aria-label":"Horário das entradas no Ultra"},
+    h("option",{value:"weekdays_09_17"},"Seg a sex · 09h às 17h do servidor"),
+    h("option",{value:"all"},"Sem filtro de horário"));
+  const tariff=h("select",{"aria-label":"Comissão estimada no Ultra"},
+    h("option",{value:"average"},"Média · US$ 3,25 por lote por lado"),
+    h("option",{value:"raw_3"},"Raw · US$ 3 por lote por lado"));
   const notice=h("p",{class:"hint"});
   let variants=[], previous=null;
   const root=h("details",{hidden:true,class:"ultra-setup"},h("summary",{},"Comparar Experts por timeframe · Gradientes"),
     h("p",{},"Passe separado no Strategy Tester DEMO com os parâmetros nativos padrão e os Gradientes abaixo. A seleção do lote Python não é alterada. Cada passe usa um dia de ticks do servidor."),
-    h("div",{class:"toolbar wrap"},cells,day),notice,
+    h("div",{class:"toolbar wrap"},cells,day,h("label",{},"Entradas ",hours),
+      h("label",{},"Comissão se ausente ",tariff)),notice,
+    h("p",{class:"hint"},"Com o filtro, às 17h cessam novas entradas. Reforços e saídas de ciclos abertos continuam. Todas as variantes compartilham o limite de risco da carteira."),
     h("p",{class:"hint"},"1.000 milésimos de R equivalem ao risco inicial. Uma redução de 5.000 equivale a 50% de cada posição. Após a parcial a grade deixa de adicionar posições."),
     form,assessmentButton("Revisar e testar em DEMO",()=>{
       const [symbol,timeframe]=(cells.value||"").split(" ");
       const selected=variants.flatMap(v=>v.value());
       if(!day.value || !timeframe || new Set(selected.map(r=>r.strategy)).size<2 || selected.length>32)
         throw new Error("Confira o dia, a série e os Gradientes de dois ou mais Experts. Limite de 32 variantes.");
-      const summary=selected.map(v=>v.strategy+" · "+options[v.mode.replace("gradiente_","")]+
-        " · "+v.levels+" níveis"+(v.partial?" · parcial":"")).join("\n");
-      if(!window.confirm("Iniciar um passe isolado no Strategy Tester DEMO?\n"+cells.value+" · "+day.value+
+      const summary=selected.map(v=>(v.strategy==="ao_ac_slope"?"AO/AC · 15 min sem inversão ou alvo":v.strategy)+" · "+(v.mode==="entrada_unica"?"Entrada única":options[v.mode.replace("gradiente_","")]+
+        " · "+v.levels+" níveis"+(v.partial?" · parcial":""))).join("\n");
+      if(!window.confirm("Iniciar um passe isolado no Strategy Tester DEMO?\n"+cells.value+" · "+day.value+"\n"+hours.selectedOptions[0].textContent+"\n"+tariff.selectedOptions[0].textContent+
         "\n"+summary+"\nComissão simulada se ausente. Sem autorização para operar."))return null;
-      return {action:"ultra_gradient",acknowledge:true,symbol,timeframe,day:day.value,variants:selected};
+      return {action:"ultra_gradient",acknowledge:true,symbol,timeframe,day:day.value,tariff:tariff.value,entry_window:hours.value,variants:selected};
     },job=>{
       const m=job.result;
       if(!m?.cycle_report)throw new Error(m?.gradient_error||"O passe não trouxe ciclos conciliados.");
@@ -77,14 +97,25 @@ export function gradientForm() {
     if(key===previous)return;
     previous=key;
     const choices=symbols.filter(s=>["EURUSD","GBPUSD"].includes(s))
-      .flatMap(s=>tfs.filter(t=>["M5","M15","H1"].includes(t)).map(t=>s+" "+t));
+      .flatMap(s=>tfs.filter(t=>["M1","M5","M15","H1"].includes(t)).map(t=>s+" "+t));
     const prev=cells.value;
     clear(cells,...choices.map(s=>h("option",{value:s,selected:s===prev},s)));
+    tariff.disabled=!cells.value.startsWith("EURUSD ");
+    if(tariff.disabled)tariff.value="average";
+    cells.onchange=()=>{previous=null;update(robots,symbols,tfs,start);};
     const omitted=[];
     variants=[];
     clear(form);
     for(const robot of robots) {
       const strategy=robot.key.replace(/^python:/,"");
+      if(strategy==="ao_ac_slope"){
+        if(cells.value!=="EURUSD M1"){omitted.push(robot.name+" (selecione EURUSD M1)");continue;}
+        if(!saved.has(strategy))saved.set(strategy,aoCandidate());
+        const item=saved.get(strategy);
+        variants.push(item);
+        form.append(h("details",{},h("summary",{},robot.name+" · candidato"),item.node));
+        continue;
+      }
       if(!Object.hasOwn(names,strategy)){omitted.push(robot.name);continue;}
       if(!saved.has(strategy))saved.set(strategy,Object.keys(options).map(k=>configuration(strategy,k)));
       const list=saved.get(strategy);
@@ -93,7 +124,7 @@ export function gradientForm() {
         h("button",{type:"button",onclick:()=>list.forEach(v=>v.select(true))},"Marcar seis Gradientes"),
         h("button",{type:"button",onclick:()=>list.forEach(v=>v.select(false))},"Limpar Gradientes"),list.map(v=>v.node)));
     }
-    notice.textContent=(choices.length?"Confira a série e o dia antes de testar. ":"Marque EURUSD ou GBPUSD e M5, M15 ou H1 no lote. ")+
+    notice.textContent=(choices.length?"Confira a série e o dia antes de testar. ":"Marque EURUSD ou GBPUSD e M1, M5, M15 ou H1 no lote. ")+
       (omitted.length?"Sem perfil de Gradiente neste ensaio · "+omitted.join(", "):"");
   }
   return {root,results,update};

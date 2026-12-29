@@ -9,7 +9,7 @@ from ..presets import compiler, STRATEGY_EXPERT, ultra_gradient
 from . import champion_portfolio as portfolio
 from .ultra_catalog import MARKET_NATIVE
 from .ultra_history import DAY
-from . import ultra_demo_costs
+from . import ultra_demo_costs, ultra_ao_ac, ultra_session
 
 PURPOSE = "diagnostic_only"
 
@@ -83,7 +83,8 @@ def verify_current(original,current):
     return supplemental
 
 
-def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5", selected_only=False):
+def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5", selected_only=False,
+              entry_window=ultra_session.ALL, tariff="average"):
     if (window["purpose"] != PURPOSE or window["end"]-window["start"] != DAY or
             window["signature"] != digest({k:v for k,v in window.items() if k!="signature"}) or
             observed["account"] != window["account"] or observed["source"]["mode"] != "demo" or
@@ -99,13 +100,24 @@ def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5"
                          ("stops_level","trade_stops_level"),("freeze_level","trade_freeze_level")):
         terms[attr] = current[field]
     if timeframe not in PERIODS:
-        raise ValueError("Escolha M5, M15 ou H1 no diagnóstico.")
+        raise ValueError("Escolha M1, M5, M15 ou H1 no diagnóstico.")
     symbol, period = window["symbol"],timeframe
     if selected_only and (not gradients or len(gradients)<2):
         raise ValueError("São necessários dois Experts para o comparativo.")
     base = _owners(robots,symbol,period,window,current["digits"],gradients if selected_only else None)
+    filters = ultra_session.filters(entry_window)
+    if filters:
+        for route in base:
+            if route["operations"].get("filters"):
+                raise ValueError("A janela não pode substituir filtros da estratégia.")
+            route["operations"]["filters"] = deepcopy(filters)
+    if selected_only and ultra_ao_ac.KEY in gradients:
+        base.append(ultra_ao_ac.owner(current["digits"], entry_window))
     if gradients is not None:
         base = ultra_gradient.bind(base,gradients,portfolio.MAGIC_BASE)
+    for route in base:
+        if route["strategy"] == ultra_ao_ac.KEY:
+            ultra_ao_ac.validate(symbol,period,route["gradient"],route["gradient_preset"]["risk_bp"])
     rows = expand(base,count)
     catalogue = digest(rows)
     if selected_only:
@@ -118,7 +130,7 @@ def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5"
         routes, links = ultra_groups.group(rows,catalogue,portfolio.MAGIC_BASE)
     if len(links) != count or len(routes) != len(base):
         raise ValueError("O agrupamento perdeu condições ou mudou o número de participantes.")
-    model = ultra_demo_costs.diagnostic_profile(symbol,terms)
+    model = ultra_demo_costs.diagnostic_profile(symbol,terms,tariff)
     policy = dict(demo_costs=model,schema=portfolio.SCHEMA,variant="plus",purpose=PURPOSE,
         diagnostic_origin=window["signature"],current_only=supplemental,symbol=symbol,timeframe=period,routes=routes,
         activation_authorized=False,economic_approval=False,clock="mt5_raw_clock",hours=list(range(24)),
@@ -128,6 +140,11 @@ def benchmark(robots, window, observed, count, *, gradients=None, timeframe="M5"
         index=ultra.index(routes,symbol,period),deadlines_us=dict(bar=100000,tick=10000),
         start_msc=window["start"],end_msc=window["end"],
         shared=dict(owners=len(routes),origins=count,rule="selected_only" if selected_only else ultra_groups.RULE,catalogue=catalogue))
+    if tariff!="average":
+        policy["tariff"]=tariff
+    if filters:
+        policy.update(entry_window=entry_window, hours=list(range(9,17)))
+    ultra_session.verify(policy)
     return dict(policy,plan_sha256=digest(policy))
 
 
@@ -199,7 +216,9 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
         try:
             grid = ultra_grid_audit.inspect(plan,rows,deals,root,check)
             verify(grid["peak"]==int(final[5]),"grid_peak")
-            verify(all(r["peak"]>=2 for r in grid["participants"].values()),"grid_coverage")
+            from ..composition.ultra_gradients import CONTROL
+            verify(all(r["peak"] >= (1 if r["mode"]==CONTROL else 2)
+                       for r in grid["participants"].values()),"grid_coverage")
             from . import ultra_cycle_report
             cycles=ultra_cycle_report.summarize(plan,rows,deals,root,check)
             if all("gradient" in route for route in plan["routes"]):
@@ -207,6 +226,8 @@ def measure(bundle, tape, journal, quality, check, common, root, html):
                     verify(cycles["totals"]["net" if key=="estimated" else key]==costs[key+"_cents"],"cycle_costs")
             from . import ultra_screening
             extra["cycle_report"]=ultra_screening.screen(cycles)
+            extra["cycle_report"]["entry_window"]=plan.get("entry_window",ultra_session.ALL)
+            extra["cycle_report"]["commission_per_lot"]=plan["demo_costs"]["commission_per_lot"]
             extra["gradient_audit"]=grid
             trace["gradient_audit"]=digest(grid)
         except ValueError as exc:
@@ -234,7 +255,7 @@ def gradient_selection():
             "ha_hilo":[variant(mode) for mode in grid.MODES]}
 
 
-PERIODS={"M5":300,"M15":900,"H1":3600}
+PERIODS={"M1":60,"M5":300,"M15":900,"H1":3600}
 
 
 def matrix(symbols, periods, days):

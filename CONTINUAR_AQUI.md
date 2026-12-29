@@ -1,5 +1,7 @@
 # Retomar MT5X em um host limpo
 
+[Horário e candidato AO/AC](docs/INTEGRIDADE_BACKTESTS_PLUS.md#ultra-ao-ac) · Comparar EURUSD M1, 09h–17h do servidor, com e sem gradiente, 900 segundos desde o primeiro negócio. Preservar os gates de pesquisa e o controle sem horário.
+
 ## MT5 Plus · Inclinações do AO e do AC
 
 [Regras, comparação e reprodução](docs/estrategias.md#aoac--inclinações) · Preservar as três entradas no mesmo corte. Estudo de desenvolvimento sem aprovação econômica. Repetir em amostra inédita com contrato histórico e comparar o diário do Tester em ambiente autorizado antes de considerar qualquer uso operacional.

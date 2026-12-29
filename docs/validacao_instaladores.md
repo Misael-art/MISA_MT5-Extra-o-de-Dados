@@ -1,5 +1,7 @@
 # Validação dos instaladores com o MT5 real (T0.3 e T2.6)
 
+- [ ] **Ultra AO/AC no Windows físico** · [Horário e candidato AO/AC](INTEGRIDADE_BACKTESTS_PLUS.md#ultra-ao-ac). Em DEMO autorizada, testar M1 ao lado do Donchian com entrada única e dinâmico. Conferir 08h59, 09h00, 16h59, 17h00, reforço após as 17h, vencimento de 900 s sem inversão, stop, recibo, custos e repetição sem filtro. Contabilizar recusas e comparar os negócios com os ticks do mesmo servidor.
+
 - [ ] **AO/AC no Windows físico** · Conferir [os três modos](estrategias.md#aoac--inclinações), geração em pasta com espaços, compilação com Safety, recusa fora do Tester e horários no diário em sessão de ensaio autorizada.
 
 ### MT5 Plus · integridade do backtest

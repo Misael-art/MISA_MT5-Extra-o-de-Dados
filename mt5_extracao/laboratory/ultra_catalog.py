@@ -10,7 +10,8 @@ def composition(route):
     from ..composition import base_composition
 
     key = route["strategy"]
-    if key not in MARKET_NATIVE or "execution_order" not in route["operations"]:
+    from .ultra_ao_ac import KEY
+    if key not in (*MARKET_NATIVE, KEY) or "execution_order" not in route["operations"]:
         return None
     data = base_composition(key, symbol=route["symbol"], timeframe=route["timeframe"],
                             params=route["parameters"], risk_fraction=float(route["risk_pct"])/100,

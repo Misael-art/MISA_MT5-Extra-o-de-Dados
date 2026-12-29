@@ -10,7 +10,7 @@ import numpy as np
 from ..composition import ultra_gradients as grid
 from ..experiments.schema import digest
 from ..presets import ultra_gradient
-from . import ultra_market
+from . import ultra_market, ultra_session, ultra_ao_ac
 
 KINDS=("GRIDPART","GRIDRISK","GRIDFILL","GRIDMOVE","GRIDORDER","GRIDEND","GRIDVETO","GRIDFAULT")
 
@@ -49,6 +49,7 @@ def budget(row, bp, cap):
 def inspect(plan,rows,deals,folder,check):
     from .ultra_diagnostic import PERIODS
     period=PERIODS[plan.get("timeframe","M5")]
+    session=ultra_session.verify(plan)
     owners={int(r["magic"]):r for r in plan["routes"] if "gradient" in r}
     require(owners and not rows["GRIDFAULT"] and plan["purpose"]=="diagnostic_only","contrato")
     for route in owners.values():
@@ -100,10 +101,12 @@ def inspect(plan,rows,deals,folder,check):
         budget(r,owners[key[0]]["gradient_preset"]["risk_bp"],plan["cap_pct"])
         bills[key]=r
     end={}
+    reasons={}
     for m,msc,k,cycle,n,reason in rows["GRIDEND"]:
         key=int(m),int(cycle)
         require(key not in end and reason and 1<=int(k)<=len(data) and
                 int(data[int(k)-1]["time_msc"])==int(msc),"encerramento")
+        reasons[key]=reason
         end[key]=(int(msc),int(k),int(n))
     shifts=defaultdict(list)
     for m,msc,k,cycle,sl,why in rows["GRIDMOVE"]:
@@ -162,14 +165,35 @@ def inspect(plan,rows,deals,folder,check):
         last,b,n=end[key]
         require(1<=a<=b<=len(data) and root[4]==0 and root[5]==cycle and len(fills)==n and
                 all(closed[r[5]]==last for r in fills),"ciclo")
+        if session:
+            require(session.decide(root[1]//1000,0)["allowed"],"horário da entrada inicial")
+        if owners[m]["strategy"]==ultra_ao_ac.KEY:
+            audit_deadline(root[1],last,b,data,reasons[key])
+            require(not shifts[key] and not parts[key] and root[14]==0,"perfil AO/AC")
+            mark=round(float(data[b-1]["bid" if root[8]>0 else "ask"])/tick)
+            touched=(mark-root[13])*root[8]<=0
+            require(touched==(reasons[key] in ("saida de nivel","stop coletivo")),"stop AO/AC")
         size=stride(spec,tick,float(terms["point"]),rates,times,root[1]//(period*1000)*period)
-        require(size==root[15]>0,"ATR ou passo")
+        if spec["mode"]==grid.CONTROL:
+            require(size==root[15]==0 and n==1 and root[14]==0,"entrada única")
+        else:
+            require(size==root[15]>0,"ATR ou passo")
         minimum=max(float(terms.get(field,0)) for field in ("stops_level","freeze_level"))*float(terms["point"])+tick
         replay(spec,fills,shifts[key],vetoes.get(key),b,data,tick,report,check,minimum,parts[key],
                max(1,int(Decimal(str(terms.get("volume_min",step)))/step)))
     return dict(participants=stats,peak_by_strategy=dict(peaks),cycles=len(groups),fills=len(seen),peak=maximum,
                 coverage=digest({name:rows[name] for name in KINDS}),activation_authorized=False,
                 economic_approval=False)
+
+
+def audit_deadline(opened, closed, index, data, reason):
+    deadline = opened + ultra_ao_ac.DURATION_MS
+    require(index == 1 or int(data[index-2]["time_msc"]) < deadline, "prazo excedido")
+    if reason == "prazo 15 min":
+        require(closed >= deadline, "prazo antecipado")
+    else:
+        require(reason in ("saida de nivel", "stop coletivo") or
+                (reason == "fim da fita" and index == len(data)), "saída fora do perfil AO/AC")
 
 
 def protection_ready(mark, price, side, minimum):
@@ -184,10 +208,11 @@ def replay(spec, fills, moves, veto, end, data, tick, report, check, minimum=Non
     anchor=origin
     def ready(level):
         return protection_ready(raw,float(Decimal(str(tick))*level),side,tick if minimum is None else minimum)
-    require(first<=end and gap>0 and (origin-stop)*side>0,"âncora")
+    control = grid.validate_cycle(spec)["mode"]==grid.CONTROL
+    require(first<=end and (gap==0 if control else gap>0) and (origin-stop)*side>0,"âncora")
     offset=(floor(abs(origin-stop)*spec["target_milli_r"]/1000+.5) if spec["target_milli_r"]
             else abs(root[14]-origin) if root[14] else 0)
-    schedule=grid.legs(spec)
+    schedule=[(0,0,-1,1)] if control else grid.legs(spec)
     unit,rest=divmod(root[11],schedule[0][3])
     require(unit>0 and not rest,"vetor de lotes")
     quantity=weighted=0

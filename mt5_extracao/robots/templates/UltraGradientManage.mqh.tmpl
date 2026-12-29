@@ -29,6 +29,8 @@ bool UGRegister(UGState &s,const int i,const HDKExecutionResultV1 &result)
    {
       if(s.fill[i]!=s.origin){UGFault(s,"ancora");return false;}
       s.cycle=id;s.opened_tick=ultra_ticks;
+      s.opened_msc=PositionGetInteger(POSITION_TIME_MSC);
+      if(s.duration_ms>0 && s.opened_msc!=ultra_msc){UGFault(s,"relogio");return false;}
    }
    s.filled++;
    Print(s.bill);s.bill="";
@@ -119,6 +121,8 @@ void UGSync(UGState &s,CHDKSafeExecutor &exec,const MqlTick &tick)
    long mark=UGPrice(s.side>0 ? tick.bid : tick.ask);
    if(s.target>0 && (mark-s.target)*s.side>=0)UGFinish(s,exec,"alvo coletivo");
    else if((mark-s.stop)*s.side<=0)UGFinish(s,exec,"stop coletivo");
+   else if(s.duration_ms>0 && tick.time_msc-s.opened_msc>=s.duration_ms)
+      UGFinish(s,exec,"prazo 15 min");
    else UGReduce(s,exec,mark);
 }
 

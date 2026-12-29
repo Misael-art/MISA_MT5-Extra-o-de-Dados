@@ -8,7 +8,7 @@ import pandas as pd
 
 from ..composition import BaseAdapter
 from ..experiments.schema import digest
-from . import ultra_catalog, ultra_demo_costs, ultra_market_portfolio_audit as audit
+from . import ultra_ao_ac, ultra_catalog, ultra_demo_costs, ultra_market_portfolio_audit as audit
 from .ultra_diagnostic import PURPOSE, PERIODS
 from .ultra_market_decisions import Decisions, point_levels
 from ..strategies.backtester import SymbolSpec
@@ -35,7 +35,7 @@ def _frame(rates,start,end,seconds=300):
 class Rolling(Decisions):
     def __init__(self,plan,rates,check):
         if plan.get("purpose")!=PURPOSE or "study" in plan or plan["timeframe"] not in PERIODS:
-            raise ValueError("A leitura móvel exige um diagnóstico M5, M15 ou H1.")
+            raise ValueError("A leitura móvel exige um diagnóstico M1, M5, M15 ou H1.")
         self.check = check
         terms = plan["basis"]["terms"]
         self.spec = SymbolSpec(symbol=plan["symbol"],point=terms["point"],tick_size=terms["tick_size"],known=True)
@@ -82,8 +82,11 @@ class Rolling(Decisions):
         self.check()
         bars = self.history.iloc[start:start+LOOKBACK].reset_index(drop=True)
         adapter = self.adapters[magic]
-        signals = point_levels(adapter.signals(bars),bars,adapter.rules(),self.spec)
         route = self.routes[magic]
+        raw = ultra_ao_ac.signals(adapter,bars) if route.get("strategy") == ultra_ao_ac.KEY else adapter.signals(bars)
+        if route.get("strategy") == ultra_ao_ac.KEY and int(row[2])-int(row[3]) != 60:
+            raw.loc[raw.index[-1],["entry_long","entry_short"]] = False
+        signals = point_levels(raw,bars,adapter.rules(),self.spec)
         if magic in self.groups:
             self.groups[magic][0][i] = pooled(route["pool"],route["parameters"],bars,signals,check=self.check)[-1]
         s = signals.iloc[-1]

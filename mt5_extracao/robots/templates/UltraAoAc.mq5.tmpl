@@ -1,0 +1,71 @@
+// Participante de pesquisa, exclusivamente no comparador do Ultra.
+input long InpMagicNumber = 20261229;
+input double InpRiskPct = 0.5;
+input double InpDailyLossPct = 2.0;
+input double InpWeeklyLossPct = 4.0;
+input double InpMaxDrawdownPct = 10.0;
+input int InpDeviationPoints = 20;
+input bool InpExportTrades = false;
+
+#include <Framework/HADOUKEN/Strategies/HDK_StrategyRobot.mqh>
+
+void StrategyRules(HDKExitRules &rules)
+{
+   // O gestor do ciclo mede 900 segundos desde a execução inicial.
+}
+
+double UltraAoMean(const HDKBars &b,const int end,const int length)
+{
+   double sum=0,correction=0;
+   for(int i=end-length+1;i<=end;i++)
+   {
+      double term=(b.high[i]+b.low[i])*0.5-correction;
+      double total=sum+term;
+      correction=(total-sum)-term;
+      sum=total;
+   }
+   return sum/length;
+}
+
+void StrategySignal(const HDKBars &b,HDKSignal &s)
+{
+   int last=b.n-1,prev_ao=0,prev_ac=0,age=-1,run=0;
+   double ao[6]={};
+   s.entry_long=false;s.entry_short=false;
+   s.exit_long=false;s.exit_short=false;
+   s.stop_long=b.close[last]-2*b.atr[last];
+   s.stop_short=b.close[last]+2*b.atr[last];
+   if(ultra_bar-b.time[last]!=60)return;
+   for(int i=0;i<=last;i++)
+   {
+      if(i>0 && b.time[i]-b.time[i-1]!=60)
+      {
+         run=0;prev_ao=0;prev_ac=0;age=-1;
+      }
+      if(++run<34)continue;
+      ao[i%6]=UltraAoMean(b,i,5)-UltraAoMean(b,i,34);
+      if(run<39)continue;
+      double slope=ao[i%6]-ao[(i-1)%6];
+      double dashed=slope-(ao[i%6]-ao[(i-5)%6])/5.0;
+      double eps=32.0*DBL_EPSILON*MathAbs(b.high[i]);
+      int a=slope>eps ? 1 : (slope< -eps ? -1 : 0);
+      int c=dashed>eps ? 1 : (dashed< -eps ? -1 : 0);
+      if(a*prev_ao<0)age=0;
+      else if(age>=0 && ++age<=5 && a==c && c*prev_ac<0)
+      {
+         age=-1;
+         if(i==last){s.entry_long=a>0;s.entry_short=a<0;}
+      }
+      if(a!=0)prev_ao=a;
+      if(c!=0)prev_ac=c;
+   }
+}
+
+int OnInit()
+{
+   if(!MQLInfoInteger(MQL_TESTER) || AccountInfoInteger(ACCOUNT_TRADE_MODE)!=ACCOUNT_TRADE_MODE_DEMO)
+      return INIT_FAILED;
+   return StrategyInit("Ultra_AO_AC");
+}
+void OnTick(){StrategyTick();}
+double OnTester(){return StrategyTester();}

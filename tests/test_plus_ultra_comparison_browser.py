@@ -47,3 +47,27 @@ def test_comparison_selection_and_methods_without_launch(chrome_plus):
       return !panel.querySelector('.uc-detail') && pick.selectedOptions[0].innerText.includes('H1');
     })()""")
     assert result["result"].get("value") is True, result
+
+
+@pytest.mark.parametrize("chrome_plus", ["serie_sintetica_utc"], indirect=True)
+def test_ao_ac_m1_window_and_unfiltered_control_without_launch(chrome_plus):
+    page,ctx=chrome_plus
+    assert ctx.db.save_ohlcv_data("EURUSD","1 minuto",_bars(800,"min"))
+    page.route("backtests")
+    page.text("Selecionar todos os robôs")
+    page.click("Limpar seleção")
+    page.click("Selecionar todos os robôs")
+    page.click("EURUSD")
+    page.click("M1")
+    page.click("Comparar Experts por timeframe")
+    page.text("AO/AC · Inclinações · candidato")
+    page.js("""document.querySelector('[aria-label="Comissão estimada no Ultra"]').value='raw_3'""")
+    page.js("window.confirm=message=>{window.confirmedText=message;return false;}")
+    page.click("Revisar e testar em DEMO")
+    assert page.js("""window.confirmedText.includes("09h às 17h do servidor") &&
+        window.confirmedText.includes("AO/AC · 15 min sem inversão ou alvo") &&
+        window.confirmedText.includes("Entrada única") && window.confirmedText.includes("Raw · US$ 3 por lote")""")
+    page.js("""document.querySelector('[aria-label="Horário das entradas no Ultra"]').value='all'""")
+    page.click("Revisar e testar em DEMO")
+    assert page.js("window.confirmedText.includes('Sem filtro de horário')")
+    assert not page.errors

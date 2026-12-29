@@ -2,16 +2,18 @@
 import re
 from pathlib import Path
 
-from ..composition.ultra_gradients import MODES, validate
+from ..composition.ultra_gradients import CONTROL, MODES, validate_cycle
 
 NATIVE = dict(zip(MODES, ("UG_FIXED","UG_ATR","UG_PYRAMID","UG_VECTOR","UG_ANCHOR","UG_REPLACE")))
 TEMPLATE = Path(__file__).with_name("templates")/"UltraGradient.mqh.tmpl"
 
 
 def configure(index, magic, spec):
-    validate(spec)
+    validate_cycle(spec)
     if type(index) is not int or not 0<=index<32 or type(magic) is not int or not 0<magic<2**53:
         raise ValueError("Participante inválido para o Gradiente.")
+    if spec["mode"] == CONTROL:
+        return f'   if(!UGControl(ug[{index}],{magic}))return INIT_PARAMETERS_INCORRECT;'
     weights = ",".join(map(str,spec["weights"]))
     partial=spec.get("partial")
     settings=(f' ug[{index}].trigger={partial["trigger_milli_r"]}; ug[{index}].fraction={partial["fraction_bp"]};'
@@ -26,13 +28,14 @@ GATE = TEMPLATE.with_name("UltraGradientBudget.mqh.tmpl")
 
 def adapt_engine(source, index, spec, replace):
     """Somente a rota com contrato multiordem pode acumular, até seu limite assinado."""
-    validate(spec)
+    validate_cycle(spec)
     s = f"ug[{index}]"
     limit = str(spec["position_limit"])
     for key in ("max_positions","max_correlated"):
         old, = re.findall(r"cfg\."+key+r" += 1;",source)
         source = replace(source,old,old.replace("= 1;",f"= {limit};"))
-    source = replace(source,"cfg.block_averaging      = true;","cfg.block_averaging      = false;")
+    if spec["mode"] != CONTROL:
+        source = replace(source,"cfg.block_averaging      = true;","cfg.block_averaging      = false;")
     source = replace(source,f"if(UltraFitLot(owner_{index},",
                      f"if(UGPrepare({s},type,price,sent_stop,g_bars.atr[g_bars.n-1],lot,tp_dist,reason) &&\n"
                      f"            UltraFitLot(owner_{index},")

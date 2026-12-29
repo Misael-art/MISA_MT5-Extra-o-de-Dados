@@ -49,11 +49,28 @@ def validate(value):
     return value
 
 
+CONTROL = "entrada_unica"
+
+
+def control():
+    """Controle do comparador. Um ciclo de uma perna sem degraus, alvo ou parcial."""
+    return dict(schema="mt5x-ultra-single/1",mode=CONTROL,levels=0,position_limit=1,
+                distance=0,unit="none",weights=[1],target_milli_r=0,
+                trigger="initial_only",exit="cycle",reentry="next_bar")
+
+
+def validate_cycle(spec):
+    if type(spec) is dict and spec.get("mode")==CONTROL:
+        require(digest(spec)==digest(control()))
+        return spec
+    return validate(spec)
+
+
 def condition(route):
     """Compatibilidade byte a byte para participantes simples."""
     if "gradient" not in route:
         return route["operations"]
-    return dict(signal_policy=route["operations"], gradient=validate(route["gradient"]),
+    return dict(signal_policy=route["operations"], gradient=validate_cycle(route["gradient"]),
                 risk_bp=route.get("gradient_preset",{}).get("risk_bp"))
 
 
