@@ -154,7 +154,7 @@ def link(db, plan, state, receipt, desired, cell):
     return proof
 
 
-def execute(ctx, robots, request, guard, progress):
+def execute(ctx, robots, request, guard, progress, *, only_missing=False):
     from ..robots import ultra_market_runner, ultra_attempts
     from . import ultra_history
     parse(request)
@@ -177,7 +177,7 @@ def execute(ctx, robots, request, guard, progress):
     desired = selection(plan, owners, operational=operational)
     guard.check()
     outcome = ultra_market_runner.diagnostic(ctx,robots,window,n,acknowledge=request["acknowledge"],
-              guard=guard,progress=progress,gradients=desired,selected_only=True,timeframe=cell["timeframe"])
+              guard=guard,progress=progress,gradients=desired,selected_only=True,only_missing=only_missing,timeframe=cell["timeframe"])
     state = ultra_attempts.read(ctx.db,outcome["attempt"])
     receipt = ultra_attempts.evidence(ctx.db,ctx.config,state)
     return dict(outcome, research=link(ctx.db,plan,state,receipt,desired,cell))

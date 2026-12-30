@@ -48,7 +48,7 @@ export function comparisonPanel(open=false) {
     const items=chosen.map(r=>lookup.get(r.id)).filter(Boolean);
     const range=runs.length && start.value && end.value && start.value<=end.value?
       {date_from:start.value,date_to:end.value}:null;
-    return {items,filters,range,rangeEdited,picks:chosen.slice(),fromPicker:!!picks || selectionEdited,side:side??runs[0]?.side??0};
+    return {books:catalog.items,items,filters,range,rangeEdited,picks:chosen.slice(),fromPicker:!!picks || selectionEdited,side:side??runs[0]?.side??0};
   },display,showPanel);
   const head=h("div",{class:"cmp-head"},h("div",{class:"cmp-actions"},edit,batch.open,sideBySide,refresh,full),
     h("span",{class:"hint"}));

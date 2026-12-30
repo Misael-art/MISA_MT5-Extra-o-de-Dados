@@ -114,9 +114,32 @@ def _individual(r):
     yield item, payload["view"]
 
 
-def _ultra(r):
+def portfolio_series(db, config, item):
+    """Reconstituir os encerramentos na ordem dos negócios do recibo, inclusive parciais."""
+    from mt5_extracao.robots import ultra_attempts
+    from mt5_extracao.laboratory import portfolio_attribution, ultra_diagnostic
+    receipt = ultra_attempts.evidence(db, config, item)
+    plan = receipt["preset"]["policy"]
+    require(item["state"] == "verified" and receipt["status"] == "portfolio_matches"
+            and receipt["mode"] == "portfolio" and not receipt["comparison"]["issues"]
+            and item["result"]["currency"] == receipt["account_currency"])
+    rows, _ = portfolio_attribution._native(receipt)
+    cycles = [[r["exit_msc"], r["side"], r["net"]] for r in rows]
+    key = "ultra:" + item["attempt"] + ":portfolio"
+    info = descriptor(key, "Ultra Preset", "Carteira · " + item["plan"][:12], "Ultra Preset",
+                      plan["symbol"], plan["timeframe"], ultra_diagnostic._day(plan["start_msc"]),
+                      ultra_diagnostic._day(plan["end_msc"]-1), len(cycles), receipt["account_currency"],
+                      preset="Ultra · " + item["plan"][:16], net=sum(c[2] for c in cycles)/100,
+                      note="Carteira DEMO · posições encerradas com custos do Tester.")
+    return info, dict(closed_cycles=cycles)
+
+
+def _ultra(r, db=None, config=None):
     from mt5_extracao.robots import ultra_attempts
     attempt = ultra_attempts._decode(r)
+    if attempt.get("state") == "verified" and config is not None:
+        yield portfolio_series(db, config, attempt)
+        return
     report = (attempt.get("result") or {}).get("cycle_report")
     if not report:
         return
@@ -146,7 +169,7 @@ def _local(path):
         yield descriptor(f"{prefix}:{i}", "Pesquisa local", count=len(data), **record["info"]), data
 
 
-def sources(db, config_path, keys=None):
+def sources(db, config_path, keys=None, config=None):
     """Leitura incremental, sem carregar séries de preços nem devolver caminhos da máquina."""
     directory = folder(config_path)
     if directory.is_dir() and not directory.is_symlink():
@@ -158,7 +181,7 @@ def sources(db, config_path, keys=None):
     with db.engine.connect() as conn:
         inspector = inspect(conn)
         for table, prefix, fields, column, order, parse in (
-            ("_plus_ultra_attempts", "ultra", "*", "attempt", "created", _ultra),
+            ("_plus_ultra_attempts", "ultra", "*", "attempt", "created", lambda r: _ultra(r, db, config)),
             ("_robot_runs", "book", "run_id,robot_key,symbol,timeframe,data_start,data_end,source,metrics_json",
              "run_id", "created_at", lambda r: [(_robot(r), None)]),
             ("_plus_individual_results", "one", "id,result_json", "id", "created", _individual),

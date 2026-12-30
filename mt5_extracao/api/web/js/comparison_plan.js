@@ -1,9 +1,10 @@
 // Um único formulário e uma única revisão para o lote comum e o comparador.
+import {nativePicker} from "./comparison_native.js";
 import {clear, h} from "./core.js";
 import {action, field, select, sideNames} from "./comparison_picker.js";
 
 export function comparisonPlan({form, resume, forward, go, update, invalidate, busy,
-                                robotBoxes, symbolBoxes, tfBoxes, dates}, started) {
+                                robotBoxes, symbolBoxes, tfBoxes, dates, tester}, started, runNative) {
   const home=form.parentNode;
   const holder=h("div");
   const note=h("div",{class:"hint",role:"status"});
@@ -11,12 +12,29 @@ export function comparisonPlan({form, resume, forward, go, update, invalidate, b
   const keep=h("input",{type:"checkbox"});
   const side=select("Lado no gráfico",sideNames);
   const back=action("Voltar ao gráfico",close);
+  const modes=h("div",{class:"cmp-engines",role:"group","aria-label":"Motor do backtest"});
+  const local=h("div",{},note,holder,error);
+  const choices=()=>({keep:keep.checked?context.picks:[],side:Number(side.value)});
+  const native=nativePicker({tester,robotBoxes,symbolBoxes,tfBoxes},rows=>{
+    if(busy() || !context)return;
+    const graph=choices();
+    close();
+    runNative(rows,graph);
+  });
+  function switchMode(name){
+    if(busy())return;
+    for(const button of modes.children)button.setAttribute("aria-pressed",String(button.value===name));
+    local.hidden=name!=="python";
+    native.show(name,context);
+  }
+  for(const [value,title] of Object.entries({python:"Lote Python",tester:"Strategy Tester",ultra:"Ultra Presets"}))
+    modes.append(action(title,()=>switchMode(value),{value}));
   const dialog=h("dialog",{class:"cmp-plan","aria-label":"Backtests do comparador"},
     h("div",{class:"cmp-plan-title"},h("h2",{},"Backtests do comparador"),back),
     h("p",{class:"hint"},"Marque as combinações e revise o lote. O Plus confere cada uma antes do cálculo e reaproveita os testes idênticos, inclusive os que tiveram zero operações."),
-    h("div",{class:"cmp-plan-controls"},field("Lado no gráfico",side),
+    modes, h("div",{class:"cmp-plan-controls"},field("Lado no gráfico",side),
       h("label",{class:"check"},keep," Manter séries atuais compatíveis")),
-    note,holder,error);
+    local,native.root);
   const axes=[[robotBoxes,"robot",b=>b.robot.key],[symbolBoxes,"symbol",b=>b.value],[tfBoxes,"timeframe",b=>b.value]];
   let previous, context;
   function sync(rows, filters) {
@@ -68,11 +86,13 @@ export function comparisonPlan({form, resume, forward, go, update, invalidate, b
     update();
     document.body.append(dialog);
     holder.append(form);
+    switchMode("python");
     dialog.showModal();
     dialog.scrollTop=0;
   }
   function restore(){
     if(!context)return;
+    native.dispose();
     context=null;
     home.prepend(form);
     forward.element.hidden=false;
@@ -93,12 +113,12 @@ export function comparisonPlan({form, resume, forward, go, update, invalidate, b
     open,
     active:()=>dialog.open,
     accepted(job){
-      const choices={keep:keep.checked?context.picks:[],side:Number(side.value)};
+      const graph=choices();
       dialog.close();
       restore();
-      started(job,choices);
+      started(job,graph);
     },
     failed(element){clear(error,element);error.scrollIntoView({block:"nearest"});},
-    dispose(){if(dialog.open)dialog.close();dialog.remove();}
+    dispose(){native.dispose();if(dialog.open)dialog.close();dialog.remove();}
   };
 }

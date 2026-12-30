@@ -30,7 +30,7 @@ def parse(body):
     return dict(action=body["action"],cell=cell,selection=selected,acknowledge=True)
 
 
-def execute(ctx, robots, request, guard, progress):
+def execute(ctx, robots, request, guard, progress, *, only_missing=False):
     from ..robots import ultra_market_runner
     cell=request["cell"]
     selection=request["selection"]
@@ -39,4 +39,4 @@ def execute(ctx, robots, request, guard, progress):
     window=ultra_history.local_window(ctx.db,observed,cell["symbol"],cell["start"],cell["end"],guard.check)
     return ultra_market_runner.diagnostic(ctx,robots,window,sum(map(len,selection.values())),
              acknowledge=request["acknowledge"],guard=guard,progress=progress,gradients=selection,
-             selected_only=True,timeframe=cell["timeframe"])
+             selected_only=True,only_missing=only_missing,timeframe=cell["timeframe"])

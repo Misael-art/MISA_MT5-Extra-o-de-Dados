@@ -3,6 +3,7 @@
 import {api, clear, errorBox, fmt, h} from "./core.js";
 import {STATE} from "./batch_results.js";
 import {action} from "./comparison_picker.js";
+import {nativeQueue} from "./comparison_queue.js";
 import {comparisonPlan} from "./comparison_plan.js";
 
 const storage="mt5p.comparison.batch";
@@ -27,6 +28,8 @@ export function comparisonBatch(selection, display, onAccepted) {
   const warning=h("div",{role:"alert"});
   const open=action("Executar pendentes",()=>prepare(),{disabled:true,class:"cmp-start"});
   let plan, cancel, link=saved(), disposed=false, request;
+  let pythonActive=false;
+  const native=nativeQueue(status,warning,display,busy=>{open.disabled=!plan || pythonActive || busy;});
   function prepare(filters={},picks,side,where=warning){
     try{
       if(plan && open.disabled)throw new Error("O lote em andamento precisa terminar antes de iniciar outro.");
@@ -43,13 +46,19 @@ export function comparisonBatch(selection, display, onAccepted) {
       link={...choices,job:job.job_id,batch:job.batch_id};
       save(link);
       observe(job);
+    },(rows,choices)=>{
+      request?.abort();
+      onAccepted();
+      native.run(rows,choices);
     });
-    open.disabled=false;
+    open.disabled=pythonActive || native.busy();
+    native.resume();
     return plan;
   }
   function observe(job){
     if(disposed || !job)return;
-    open.disabled=running(job);
+    pythonActive=running(job);
+    open.disabled=pythonActive || native.busy();
     if(!link || !(job.job_id && job.job_id===link.job || job.batch_id && job.batch_id===link.batch))return;
     if(link.batch!==job.batch_id){
       link.batch=job.batch_id;
@@ -109,5 +118,5 @@ export function comparisonBatch(selection, display, onAccepted) {
     }
   }
   return {status,warning,open,attach,prepare,observe,
-    dispose(){disposed=true;request?.abort();plan?.dispose();}};
+    dispose(){disposed=true;native.dispose();request?.abort();plan?.dispose();}};
 }

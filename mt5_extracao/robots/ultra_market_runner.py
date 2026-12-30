@@ -371,7 +371,7 @@ def evaluate(ctx,robots,request,*,guard,progress):
             raise
 
 
-def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress, gradients=None, timeframe="M5", selected_only=False):
+def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress, gradients=None, timeframe="M5", only_missing=False, selected_only=False):
     """Um único passe técnico com relógio e dados observados. Sem livro econômico."""
     from ..laboratory import ultra_diagnostic
     require(acknowledge is True, "Confirme um passe técnico exclusivo no Tester DEMO.")
@@ -384,6 +384,16 @@ def diagnostic(ctx, robots, window, count, *, acknowledge, guard, progress, grad
     require(plan.get("purpose")==ultra_diagnostic.PURPOSE and "study" not in plan)
     require(not guard.limits.max_jobs or guard.limits.max_jobs >= count+2,
             "Orçamento insuficiente para a grade do ensaio.")
+    if only_missing:
+        # A chave inclui o contrato observado, a origem dos ticks e todos os participantes em ordem.
+        previous = attempts.for_plan(db, plan["plan_sha256"])
+        for item in previous:
+            guard.check()
+            if item["state"] == "insufficient" and (item.get("result") or {}).get("cycle_report"):
+                receipt = attempts.evidence(db, config, item)
+                require(receipt["status"] == ultra_diagnostic.PURPOSE and receipt["comparison"] == item["result"])
+                return dict(attempts.summary(item), reused=True)
+        require(not previous, "Já existe uma tentativa sem ciclos conferidos. Revise ou recupere o passe no livro.")
     ready = prepare(ctx,robots,plan,guard=guard,progress=progress)
     state = attempts.read(db,ready["attempt"])
     root,manifest,bundle = _load(db,config,state,plan,robots,guard)

@@ -414,7 +414,7 @@ export function render(main) {
       note, reviewed);
     clear(batchBox, form, progress, gradients.root, gradients.results);
     let job = null;
-    const pending = comparison.attach({form, resume, forward, go, update, robotBoxes, symbolBoxes, tfBoxes, dates,
+    const pending = comparison.attach({tester:options.tester || [], form, resume, forward, go, update, robotBoxes, symbolBoxes, tfBoxes, dates,
       cancel, busy:()=>sending, invalidate:()=>{ ++receipt; clear(reviewed); }});
     const jump = params();
     if (jump.get("destino") === "gradientes") {
