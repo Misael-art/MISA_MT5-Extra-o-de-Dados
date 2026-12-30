@@ -129,3 +129,13 @@ def evidence(db,config,item):
     require(digest(receipt)==item["receipt"] and receipt["attempt"]==item["attempt"]
             and receipt["manifest_hash"]==item["manifest"] and receipt["preset"]["policy"]["plan_sha256"]==item["plan"])
     return receipt
+
+
+def for_plan(db, plan):
+    """Histórico completo para detectar repetições, inclusive fora da página de recentes."""
+    if not inspect(db.engine).has_table(_TABLE):
+        return []
+    with db.engine.connect() as conn:
+        rows = conn.execute(text("SELECT * FROM _plus_ultra_attempts WHERE plan_sha256=:plan "
+                                 "ORDER BY created DESC,attempt"), dict(plan=plan))
+        return [_decode(row) for row in rows.mappings()]

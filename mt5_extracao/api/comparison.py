@@ -6,10 +6,10 @@ from .comparison_stats import LIMIT, MOMENTS, boundaries, day, require, series
 from .studies import StudyError
 
 
-def catalog(db, config_path):
+def catalog(db, config_path, config=None):
     items = {}
     skipped = 0
-    for item, _ in sources(db, config_path):
+    for item, _ in sources(db, config_path, None, config):
         if item is None:
             skipped += 1
             continue
@@ -28,7 +28,7 @@ def _legacy(item, row, ranges, side):
                 points=[dict(saved, partial=a != b) if a <= day(item["start"]) <= b else None for a,b in ranges])
 
 
-def compare(db, config_path, body):
+def compare(db, config_path, body, config=None):
     require(isinstance(body, dict) and set(body) == {"runs", "start", "end", "interval"},
             "Confira a seleção e o período.")
     runs = body["runs"]
@@ -39,7 +39,7 @@ def compare(db, config_path, body):
     keys = {r["id"] for r in runs}
     require(len({(r["id"], r["side"]) for r in runs}) == len(runs), "A mesma série já está selecionada.")
     try:
-        matches = {item["id"]: (item, raw) for item, raw in sources(db, config_path, keys)
+        matches = {item["id"]: (item, raw) for item, raw in sources(db, config_path, keys, config)
                    if item and item["id"] in keys}
         require(keys == set(matches), "Uma execução mudou ou não está mais disponível. Atualize a lista.")
         currencies = {item["currency"] for item, _ in matches.values()}
@@ -59,7 +59,7 @@ def compare(db, config_path, body):
                 if key not in books:
                     books[key] = events(db, item, raw)
                 result = series(item, books[key], ranges, side)
-                if key.startswith("ultra:") and not side and result["totals"]["count"]:
+                if key.startswith("ultra:") and "dd" in raw and not side and result["totals"]["count"]:
                     result["totals"]["dd"] = raw["dd"]/100
                     result["basis"] = "intraciclo"
                     for point in result["points"]:

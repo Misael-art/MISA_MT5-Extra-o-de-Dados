@@ -39,7 +39,7 @@ function configuration(strategy,mode) {
         {trigger_milli_r:trigger.valueAsNumber,fraction_bp:fraction.valueAsNumber} : null}] : []};
 }
 
-export function gradientForm() {
+export function gradientForm(submit = assessmentButton) {
   const form=h("div"), results=h("div"), reports=[], saved=new Map();
   const day=h("input",{type:"date","aria-label":"Dia do diagnóstico DEMO"});
   const cells=h("select",{"aria-label":"Série do diagnóstico DEMO"});
@@ -49,7 +49,7 @@ export function gradientForm() {
     h("p",{},"Passe separado no Strategy Tester DEMO com os parâmetros nativos padrão e os Gradientes abaixo. A seleção do lote Python não é alterada. Cada passe usa um dia de ticks do servidor."),
     h("div",{class:"toolbar wrap"},cells,day),notice,
     h("p",{class:"hint"},"1.000 milésimos de R equivalem ao risco inicial. Uma redução de 5.000 equivale a 50% de cada posição. Após a parcial a grade deixa de adicionar posições."),
-    form,assessmentButton("Revisar e testar em DEMO",()=>{
+    form,submit("Revisar e testar em DEMO",()=>{
       const [symbol,timeframe]=(cells.value||"").split(" ");
       const selected=variants.flatMap(v=>v.value());
       if(!day.value || !timeframe || new Set(selected.map(r=>r.strategy)).size<2 || selected.length>32)

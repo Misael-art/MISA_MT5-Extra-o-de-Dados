@@ -65,6 +65,9 @@ def execute(ctx, request, *, check, progress):
             return register_strategy(ctx.db, ctx.config, request["individual_id"], check=check)
         guard = budget.Budget(ctx.db, ctx.config, check_cancel=check)
         guard.check()
+        if request["action"] == "comparison_pending":
+            from .comparison_native import execute
+            return execute(ctx, request, guard=guard, progress=progress, check=check)
         if request["action"] == "forward":
             from mt5_extracao.experiments import forward
             progress("Conferindo a seleção e as janelas registradas…")

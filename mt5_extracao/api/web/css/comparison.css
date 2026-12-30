@@ -156,3 +156,24 @@ dialog.cmp-plan {
   .cmp-plan-title { gap:.4rem; }
   .cmp-plan .toolbar { flex-wrap:wrap; }
 }
+
+.cmp-engines { display:flex; flex-wrap:wrap; gap:.35rem; margin:1rem 0; }
+.cmp-engines [aria-pressed=true],.cmp-native-confirm .cmp-start:not(:disabled) {
+  color:var(--on_accent); background:var(--accent); border-color:var(--accent); font-weight:600;
+}
+.cmp-native-list { max-height:37vh; overflow:auto; }
+.cmp-native-row,.cmp-native-confirm { display:flex; align-items:center; flex-wrap:wrap; gap:.7rem; padding:.75rem; }
+.cmp-native-row { border-top:1px solid var(--border); font-size:var(--fs-small); }
+.cmp-native-row label { display:flex; gap:.55rem; min-width:0; flex:1 1 21rem; overflow-wrap:anywhere; }
+.cmp-native-row:has(:checked),.cmp-native-confirm { background:var(--select); border-radius:var(--radius-sm); }
+.cmp-native-row small { display:block; color:var(--muted); }
+.cmp-native-confirm { justify-content:space-between; }
+.cmp-native-confirm .toolbar { width:100%; }
+.cmp-native select { max-width:100%; min-width:0; }
+.cmp-state { color:var(--muted); font-size:var(--fs-small); }
+.cmp-state[data-state=pending] { color:var(--accent); }
+.cmp-state[data-state=saved] { color:var(--key); }
+.cmp-native-row { margin-bottom:.25rem; }
+.cmp-native-confirm { margin-block:.6rem 1rem; border:1px solid var(--border); background:var(--surface); }
+.cmp-state { padding:.2rem .55rem; border-radius:1rem; background:var(--surface); white-space:nowrap; }
+.cmp-state[data-state=saved]::before { content:"✓ "; }
