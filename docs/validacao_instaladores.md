@@ -4,6 +4,15 @@
 
 ### MT5 Plus · integridade do backtest
 
+- [ ] **Mesa no Windows físico** · Em pasta com espaços, seguir o [guia da mesa](MESA_DE_NEGOCIACAO_PLUS.md)
+  em 1280 × 720 e em alta densidade. Conferir o teclado, os desenhos salvos, a revisão de
+  uma ordem e o cancelamento SIM. Destacar o gráfico para um segundo monitor, mover entre
+  escalas de DPI diferentes, desconectar o monitor e verificar o retorno. Confirmar a busca
+  de mais velas ao recuar sem abrir a carteira. Em Treino B3 local, alternar WIN e WDO e confirmar a
+  retomada dos cenários sem conexão. Em DEMO isolada, observar um ativo B3 e um de Forex.
+  Conferir o passo, o fuso, a conta e o cálculo nativo. Registrar os percentis e a perda da
+  fonte. Confirmar que os comandos SIM não criam exposição no MT5.
+
 - [ ] No Windows físico, percorrer o [ciclo Ultra](INTEGRIDADE_BACKTESTS_PLUS.md#ciclo-ultra). Conferir o pacote qualificado, repetir dois passes em perfil privado DEMO e registrar distribuição de latências, duas leituras do patrimônio por tick, ordens simultâneas, divergências e recuperação sem reenvio. Testar falha do terminal e indisponibilidade do histórico. Preservar as restrições da conta.
 
 - [ ] Repetir o [roteiro de integridade](INTEGRIDADE_BACKTESTS_PLUS.md) no Windows físico pelo atalho do Plus. Conferir datas, zoom, fontes, catálogo, troca de conta durante leitura, retomada, reabertura e série reamostrada. Não operar conta real.

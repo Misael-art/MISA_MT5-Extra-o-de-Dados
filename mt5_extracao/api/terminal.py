@@ -105,10 +105,8 @@ class TerminalGateway:
     def _mt5(self):
         if self._provider is not None:
             return self._provider()
-        if not self._backend_reachable():
-            return None
         from mt5_extracao import mt5_backend
-        return mt5_backend.get_mt5(self.config_path)
+        return mt5_backend.available_mt5(self.config_path, self._backend_reachable)
 
     def _backend_reachable(self) -> bool:
         """Confere, sem log, se vale chamar o backend (evita um erro no log por segundo enquanto ele falta):
@@ -261,6 +259,22 @@ class TerminalGateway:
     def symbols(self, visible_only: bool = True):
         if not self.connected():
             return None
+        if visible_only:
+            from mt5_extracao import mt5_backend
+            with self._lock:
+                backend = self._mt5()
+                if isinstance(backend, mt5_backend.RemoteMT5):
+                    try:
+                        rows = backend.visible_symbols()
+                        if rows is None:
+                            return None
+                        if rows is not NotImplemented:
+                            return [dict(name=name, description=_plain(desc), path=_plain(path), digits=_plain(digits))
+                                    for name, desc, path, digits in rows]
+                    except Exception as exc:
+                        log.warning("Consulta do catálogo interrompida (%s).", type(exc).__name__)
+                        self._forget_backend()
+                        return None
         rows, problem = self._call("symbols_get")
         if problem or rows is None:
             return None
@@ -272,12 +286,17 @@ class TerminalGateway:
                         "path": _plain(getattr(row, "path", "")), "digits": _plain(getattr(row, "digits", None))})
         return out
 
-    def rates(self, symbol: str, timeframe_value: int, count: int, *, start_pos: int = 0):
+    def rates(self, symbol: str, timeframe_value: int, count: int, *, start_pos: int = 0, visible_only=False):
         if not self.connected():
             return None
-        selected, problem = self._call("symbol_select", symbol, True)
-        if problem or selected is False:
-            return None
+        if visible_only:
+            info, problem = self._call("symbol_info", symbol)
+            if problem or getattr(info, "name", None) != symbol or not getattr(info, "visible", False):
+                return None
+        else:
+            selected, problem = self._call("symbol_select", symbol, True)
+            if problem or selected is False:
+                return None
         data, problem = self._call("copy_rates_from_pos", symbol, timeframe_value, start_pos, int(count))
         if problem or data is None:
             return None
@@ -300,23 +319,81 @@ class TerminalGateway:
         data, problem = self._call("copy_rates_range", symbol, timeframe_value, first, last)
         return None if problem else data
 
-    def chart_observation(self, symbol, timeframe_value):
-        """Apenas leitura. Nenhuma seleção de ativo ou inicialização implícita."""
+    def read_market(self, symbol, read, *, grouped=None):
+        """Uma passagem pelo backend por amostra. Nunca inicia o MT5 nem seleciona o ativo.
+
+        A sessão e o contrato não vêm da tela. A segunda conferência continua
+        obrigatória mesmo em leituras curtas, sem reutilizar o cache de status.
+        Com read=None, só tentar o agrupamento da ponte. Na ausência desse
+        recurso, o chamador faz cada consulta normal no seu próprio intervalo.
+        """
+        from .simulation import SimulationError
+
+        def identity(mt5):
+            if not getattr(mt5.terminal_info(), "connected", False):
+                return None
+            account = mt5.account_info()
+            if not getattr(account, "login", None) or not getattr(account, "server", None):
+                return None
+            return int(account.login), str(account.server)
+
         with self._lock:
-            before = self.account_identity()
-            if not before:
+            try:
+                from mt5_extracao import mt5_backend
+                mt5 = self._mt5()
+                if grouped is not None and isinstance(mt5, mt5_backend.RemoteMT5):
+                    batch = grouped(mt5)
+                    if batch is not NotImplemented:
+                        return batch
+                if read is None:
+                    return NotImplemented
+                before = identity(mt5) if mt5 is not None else None
+                if not before:
+                    return None
+                info = mt5.symbol_info(symbol)
+                if (getattr(info, "name", None) != symbol or getattr(info, "custom", True)
+                        or not getattr(info, "visible", False)):
+                    return None
+                value = read(mt5, before, info)
+                return value if before == identity(mt5) else None
+            except SimulationError:
+                raise
+            except (AttributeError, IndexError, KeyError, ArithmeticError, TypeError, ValueError):
                 return None
-            info, problem = self._call("symbol_info", symbol)
-            if (problem or getattr(info, "name", None) != symbol or getattr(info, "custom", True)
-                    or not getattr(info, "visible", False)):
+            except Exception as error:
+                # A exceção remota pode incluir dados da instalação e da conta.
+                self.last_error = "Falha na leitura do mercado."
+                log.warning("Leitura do mercado interrompida (%s).", type(error).__name__)
+                self._forget_backend()
                 return None
-            rates, problem = self._call("copy_rates_from_pos", symbol, timeframe_value, 0, 180)
-            if problem or rates is None or len(rates) < 18:
+
+    def release_depth(self, backend, symbol):
+        # Liberar no backend que aceitou a assinatura, jamais no de uma
+        # nova sessão. Não inicializar o terminal na saída da tela.
+        with self._lock:
+            try:
+                if backend.market_book_release(symbol):
+                    return
+            except Exception:
+                pass  # A ponte também pode ter sido encerrada durante a leitura.
+            log.warning("O terminal não confirmou a liberação do livro de ofertas.")
+
+    def chart_observation(self, symbol, timeframe_value, *, count=180):
+        """Leitura completa para o ensaio, curta para a cotação e a vela em formação."""
+        def observe(mt5, owner, info):
+            rates = mt5.copy_rates_from_pos(symbol, timeframe_value, 0, count) if count else ()
+            if rates is None or len(rates) < min(18, count):
                 return None
-            tick, problem = self._call("symbol_info_tick", symbol)
-            if problem or tick is None or before != self.account_identity():
+            tick = mt5.symbol_info_tick(symbol)
+            if tick is None:
                 return None
-            return before, tick, getattr(info, "trade_tick_size", None), rates
+            return owner, tick, getattr(info, "trade_tick_size", None), rates
+
+        def grouped(mt5):
+            if count not in (0, 1, 180):
+                return NotImplemented
+            return mt5.chart_sample(symbol, timeframe_value, count)
+        return self.read_market(symbol, observe, grouped=grouped)
 
     def diagnostic_observation(self, symbol):
         """Lê a identidade atual duas vezes e retorna só os campos públicos do diagnóstico."""

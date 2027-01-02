@@ -54,6 +54,31 @@ def _digest(value) -> str:
     return hashlib.sha1(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def _poll_order(subscriptions, now, clock=time.monotonic):
+    """Uma cotação prioritária por janela, sem concorrer pelo terminal.
+
+    Um lote de históricos ou favoritos pode levar mais de um intervalo.
+    Entre consultas indivisíveis, retomar a cotação vencida. Os demais
+    tópicos preservam a ordem e o instante comum do ciclo (posições e ordens).
+    """
+    names = tuple(subscriptions)
+    price = next((n for n in names if subscriptions[n][0].name == "quote"), None)
+    if price:
+        yield price, now
+        # Se a própria leitura for lenta, evitar outra chamada imediata.
+        resume = clock() + .005
+    for name in names:
+        if name == price:
+            continue
+        yield name, now
+        if price:
+            topic, _, _, checked, _ = subscriptions[price]
+            instant = clock()
+            if instant >= resume and instant - checked >= topic.interval_s:
+                yield price, instant
+                resume = clock() + .005
+
+
 def _browser_ids(record):
     """Preserva o contrato numérico e acrescenta a grafia exata fora da faixa segura de JS."""
     if isinstance(record, list):
@@ -166,15 +191,17 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             body = await request.json()
         except ValueError:
             body = {}
-        if not isinstance(body, dict) or set(body) - {"confirm", "action", "offset"}:
+        if not isinstance(body, dict) or set(body) - {"confirm", "action", "offset", "feed"}:
             return JSONResponse({"error": "Ação inválida."}, status_code=422)
         action = body.get("action", "connect")
+        if "feed" in body and (action != "clock" or not isinstance(body["feed"], str) or not body["feed"]):
+            return JSONResponse({"error": "Referência de conta inválida."}, status_code=422)
         messages = {"connect": CONNECT_CONFIRM,
                     "background": "Iniciar o MT5 em segundo plano para leitura? Sessões existentes serão preservadas. "
                                   "A tela privada não isola arquivos nem permissões. Nenhuma ordem será enviada.",
                     "show": "Mostrar o MT5 neste computador? Dados da conta podem ficar visíveis.",
                     "hide": "Ocultar a visualização sem encerrar o terminal?",
-                    "clock": "Usar o fuso informado apenas nesta sessão SIM e nesta conta? Confira o relógio do servidor."}
+                    "clock": "Aplicar o fuso à leitura e à simulação desta conta até fechar a API? Confira o relógio do servidor."}
         if not isinstance(action, str) or action not in messages or ("offset" in body) != (action == "clock"):
             return JSONResponse({"error": "Modo inválido."}, status_code=422)
         if body.get("confirm") is not True:
@@ -186,6 +213,10 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
             owner = await run_in_threadpool(ctx.gateway.account_identity)
             if not owner:
                 return JSONResponse({"error": "Conecte uma conta antes de declarar o fuso."}, status_code=409)
+            if "feed" in body:
+                from .market_flow import feed_id
+                if feed_id(owner) != body["feed"]:
+                    return JSONResponse({"error": "A conta mudou. Confira a fonte antes de declarar o fuso."}, status_code=409)
             ctx.sim_clock = (owner, int(value*3600000))
             return {"offset": value}
         if action != "connect":
@@ -264,23 +295,133 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
         return ctx.inventory(fresh)
 
     @app.get("/api/chart/catalog")
-    def chart_catalog(fresh: bool = False):
+    def chart_catalog(fresh: bool = False, training: bool = False):
+        if training:
+            from . import b3_training
+            return b3_training.catalog(ctx._chart_indicators())
         return ctx.chart_catalog(fresh=fresh)
 
     @app.get("/api/chart/bars")
     def chart_bars(symbol: str = Query(..., min_length=1, max_length=64),
                    timeframe: str = Query("M5", max_length=4), count: int = Query(1000, ge=10, le=5000),
                    indicators: str = Query("", max_length=2000), source: str = Query("auto"),
+                   closed_only: bool = Query(False), closed_revision: Optional[str] = Query(None, max_length=32),
                    date_from: str = Query("", max_length=10), date_to: str = Query("", max_length=10)):
-        if source not in ("auto", "terminal", "base"):
+        if source not in ("auto", "terminal", "base", "treino"):
             raise HTTPException(400, "Origem inválida.")
         ids = list(dict.fromkeys(item for item in indicators.split(",") if item))
         try:
             from .data_tools import _day
             window = dict(start=_day(date_from), end=_day(date_to, end_of_day=True)) if date_from or date_to else {}
-            return ctx.chart(symbol, timeframe, count, ids, source, **window)
+            if closed_only:
+                window["closed_only"] = True
+                if closed_revision is not None:
+                    window["closed_revision"] = closed_revision
+            chart = ctx.chart(symbol, timeframe, count, ids, source, **window)
+            # Na consulta em fluxo os estudos nativos e as barras já são JSON.
+            # Serializar no worker, sem percorrer milhares de pontos no loop do WebSocket.
+            if "closed_through" in chart:
+                return JSONResponse(chart)
+            return chart
         except (ValueError, LookupError) as error:
             raise HTTPException(404 if isinstance(error, LookupError) else 400, str(error))
+
+    @app.get("/api/chart/book")
+    def recorded_book(symbol: str = Query(..., min_length=1, max_length=64),
+                      before: Optional[int] = Query(None, gt=0, le=8_640_000_000_000)):
+        from . import chart_book
+        from sqlalchemy.exc import SQLAlchemyError
+        if ctx.db is None:
+            raise HTTPException(503, "Base indisponível para o histórico de ofertas.")
+        try:
+            return chart_book.history(ctx.db, symbol, before)
+        except (LookupError, ValueError) as error:
+            raise HTTPException(404 if isinstance(error, LookupError) else 422, str(error))
+        except SQLAlchemyError:
+            raise HTTPException(503, "Falha ao consultar o livro. Confira a conexão com a base.")
+
+    @app.get("/api/chart/drawings")
+    def read_drawings(symbol: str, timeframe: str, source: str):
+        from . import chart_drawings
+        if ctx.db is None:
+            raise HTTPException(503, "Base indisponível para os desenhos.")
+        try:
+            return chart_drawings.load(ctx.db.engine, source, symbol, timeframe)
+        except ValueError as error:
+            raise HTTPException(422, str(error))
+
+    async def chart_input(request, limit):
+        from .ultra_replay import strict_json
+        raw = bytearray()
+        async for part in request.stream():
+            if len(raw) + len(part) > limit:
+                raise HTTPException(413, "A solicitação do gráfico excede o limite.")
+            raw.extend(part)
+        try:
+            return strict_json(raw)
+        except (ValueError, RecursionError):
+            raise HTTPException(422, "Confira os campos da solicitação do gráfico.")
+
+    @app.get("/api/chart/layouts")
+    def read_layouts():
+        from . import chart_layouts
+        if ctx.db is None:
+            raise HTTPException(503, "Base indisponível para consultar as mesas.")
+        try:
+            return chart_layouts.load(ctx.db.engine)
+        except (ValueError, RecursionError):
+            raise HTTPException(422, "Não foi possível validar as mesas salvas.")
+
+    @app.post("/api/chart/layouts")
+    async def save_layout(request: Request):
+        from . import chart_layouts
+        body = await chart_input(request, 32 * 1024)
+        def write():
+            if ctx.db is None:
+                raise HTTPException(503, "Base indisponível para salvar mesas.")
+            return chart_layouts.save(ctx.db.engine, body)
+        try:
+            return await run_in_threadpool(write)
+        except chart_layouts.LayoutConflict as error:
+            raise HTTPException(409, str(error))
+        except ValueError:
+            raise HTTPException(422, "Confira a série, o nome e os painéis da mesa.")
+
+    @app.post("/api/chart/indicators")
+    async def read_chart_indicators(request: Request):
+        import sqlite3
+        from .market_simulation import chart_studies
+        from .simulation import SimulationError
+        body = await chart_input(request, 32 * 1024)
+        try:
+            return await run_in_threadpool(lambda: JSONResponse(chart_studies(ctx, body)))
+        except SimulationError as error:
+            raise HTTPException(422, str(error))
+        except (LookupError, ArithmeticError, ValueError, TypeError, OSError, sqlite3.Error):
+            raise HTTPException(503, "Estudos indisponíveis. Confira a série e a origem dos preços.")
+
+    @app.post("/api/chart/estimate")
+    async def estimate_contract(request: Request):
+        from .market_flow import estimate
+        from .simulation import SimulationError
+        body = await chart_input(request, 4096)
+        try:
+            return await run_in_threadpool(estimate, ctx, body)
+        except SimulationError as error:
+            raise HTTPException(422, str(error))
+
+    @app.post("/api/chart/drawings")
+    async def save_drawings(request: Request, symbol: str, timeframe: str, source: str):
+        from . import chart_drawings
+        if ctx.db is None:
+            raise HTTPException(503, "Base indisponível para os desenhos.")
+        body = await chart_input(request, 256 * 1024)
+        try:
+            return await run_in_threadpool(chart_drawings.save, ctx.db.engine, source, symbol, timeframe, body)
+        except chart_drawings.DrawingConflict as error:
+            raise HTTPException(409, str(error))
+        except ValueError as error:
+            raise HTTPException(422, str(error))
 
     @app.get("/api/robots")
     def robots(fresh: bool = False):
@@ -2526,23 +2667,64 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
 
     # --- WebSocket -------------------------------------------------------------------------------------
 
+    async def release_market(params):
+        if "stream" in params:
+            # A aba pode fechar enquanto o ASGI cancela a tarefa. O book
+            # obtido pela janela deve ser liberado também neste caso.
+            from anyio import CancelScope
+            with CancelScope(shield=True):
+                await run_in_threadpool(params["stream"].close)
+
     @app.websocket("/api/ws")
     async def stream(websocket: WebSocket):
+        from .market_flow import LIMITS
         await websocket.accept()
         hub.enter()
         subscriptions = {}           # nome completo -> (Topic, parâmetros, digest, leitura, sequência)
+
+        async def publish(name, data, now, read_ms=None):
+            topic, params, digest, _, seq = subscriptions[name]
+            new = _digest(data)
+            if new != digest:
+                seq += 1
+                if read_ms is not None:
+                    data["interval_ms"] = round(topic.interval_s * 1000)
+                    data["read_ms"] = read_ms
+                    data["sent_at"] = time.time_ns() // 1_000_000
+                event = {"type": "state", "topic": name, "class": topic.topic_class,
+                         "time": _dt.datetime.now().isoformat(timespec="seconds"),
+                         "seq": seq, "snapshot": seq == 1, "data": data}
+                if "market_id" in params:
+                    event["market_id"] = params["market_id"]
+                await websocket.send_json(event)
+            subscriptions[name] = (topic, params, new, now, seq)
+
         try:
             while True:
+                # Dorme até a próxima coleta. Só a mesa visível pede a
+                # frequência curta e a sessão mantém um único WebSocket.
+                now = time.monotonic()
+                delay = min((checked + topic.interval_s - now
+                             for topic, _, _, checked, _ in subscriptions.values()
+                             if topic.name in LIMITS), default=1.0)
                 try:
-                    message = await asyncio.wait_for(websocket.receive_json(), timeout=1.0)
+                    message = await asyncio.wait_for(websocket.receive_json(), timeout=max(0.005, delay))
                 except asyncio.TimeoutError:
                     message = None
                 if message is not None:
                     await _handle(websocket, message, subscriptions)
                 now = time.monotonic()
                 exposure = None
-                for name, (topic, params, digest, checked, seq) in list(subscriptions.items()):
+                # A inscrição tardia de uma metade não pode manter ordens e
+                # posições em ciclos distintos. As duas saem do mesmo recorte.
+                pair = ("positions:principal", "orders:principal")
+                paired = any(n in subscriptions and now - subscriptions[n][3] >= subscriptions[n][0].interval_s
+                             for n in pair)
+                for name, now in _poll_order(subscriptions, now):
+                    topic, params, digest, checked, seq = subscriptions[name]
                     if topic.topic_class == topics_mod.DURABLE:
+                        if checked and now - checked < topic.interval_s:
+                            continue
                         if topic.name == "intents":
                             from . import simulation
                             import sqlite3
@@ -2565,14 +2747,35 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                         # No canal de intenções, o campo de controle substitui o
                         # digest usado pelos tópicos de estado. O cursor só avança
                         # pelos recibos. Uma janela antiga não pede pontos de controle.
-                        if digest and not items and not gap and (not checked or now - checked >= 3):
+                        if digest and not items and not gap and now - params.get("checkpoint", -3) >= 3:
                             await websocket.send_json({"type": "checkpoint", "topic": name, "seq": last})
-                            checked = now
-                        subscriptions[name] = (topic, params, digest, checked, last)
+                            params["checkpoint"] = now
+                        subscriptions[name] = (topic, params, digest, now, last)
                         continue
-                    if now - checked < topic.interval_s:
+                    if now - checked < topic.interval_s and not (name in pair and paired):
                         continue
-                    if topic.name == "jobs":
+                    if topic.name in LIMITS:
+                        # Não aguardar o livro para começar uma cotação. Se as duas
+                        # leituras já venceram, aproveitar a mesma passagem pela ponte.
+                        depth_name = None
+                        if topic.name == "quote":
+                            depth_name = next((key for key, (t, _, _, last, _) in subscriptions.items()
+                                               if t.name == "depth" and now - last >= t.interval_s), None)
+                        started = time.monotonic()
+                        depth = None
+                        if depth_name:
+                            ladder = subscriptions[depth_name][1]["stream"]
+                            data, depth = await run_in_threadpool(params["stream"].quote_with_depth, ladder)
+                        else:
+                            data = await run_in_threadpool(params["stream"].read)
+                        read_ms = round((time.monotonic() - started) * 1000, 2)
+                        if topic.name == "tape":
+                            data["window_seconds"] = params["stream"].tape.seconds
+                        await publish(name, data, now, read_ms)
+                        if depth is not None:
+                            await publish(depth_name, depth, now, read_ms)
+                        continue
+                    elif topic.name == "jobs":
                         data = await run_in_threadpool(activity_jobs)
                     elif topic.name in ("positions", "orders") and params["instance"] == "principal":
                         if exposure is None:
@@ -2585,21 +2788,18 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                         data = await run_in_threadpool(_topic_state, ctx, hub, topic.name, params)
                     if topic.name == "health" or (topic.name == "equity" and params.get("instance") == "principal"):
                         data["collector"] = app.state.sampler.status()
-                    new = _digest(data)
-                    if new != digest:
-                        seq += 1
-                        await websocket.send_json({"type": "state", "topic": name, "class": topic.topic_class,
-                                                   "time": _dt.datetime.now().isoformat(timespec="seconds"),
-                                                   "seq": seq, "snapshot": seq == 1, "data": data})
-                    subscriptions[name] = (topic, params, new, now, seq)
+                    await publish(name, data, now)
         except WebSocketDisconnect:
             pass
         except Exception as error:      # falha de uma janela não derruba a API
             log.warning("WebSocket encerrado com erro: %s", error)
         finally:
             hub.leave()
+            for _, params, *_ in subscriptions.values():
+                await release_market(params)
 
     async def _handle(websocket, message, subscriptions):
+        from .market_flow import LIMITS, MarketStream, valid
         if not isinstance(message, dict) or message.get("op") not in ("subscribe", "unsubscribe"):
             await websocket.send_json({"type": "error", "message": "Mensagem inválida."})
             return
@@ -2614,7 +2814,9 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                 await websocket.send_json({"type": "error", "topic": str(name)[:120], "message": str(error)})
                 continue
             if message["op"] == "unsubscribe":
-                subscriptions.pop(name, None)
+                previous = subscriptions.pop(name, None)
+                if previous:
+                    await release_market(previous[1])
                 continue
             if name in subscriptions:
                 continue
@@ -2624,6 +2826,29 @@ def create_app(ctx, guard: session_mod.SessionGuard, shutdown=None) -> FastAPI:
                                            "message": f"Tópico previsto para a fase {topic.phase}."})
                 continue
             cursor = 0
+            if topic.name in LIMITS:
+                used = sum(t.name == topic.name for t, *_ in subscriptions.values())
+                try:
+                    topic = topics_mod.market_pace(topic, message.get("market_pace", "standard"))
+                except ValueError as error:
+                    await websocket.send_json({"type": "error", "topic": name, "message": str(error)})
+                    continue
+                # Uma troca rápida de painel pode reassinar o mesmo tópico
+                # com um estado da inscrição anterior ainda em trânsito.
+                if "market_id" in message:
+                    key = message["market_id"]
+                    if type(key) is not int or not 0 < key <= 2**53 - 1:
+                        await websocket.send_json({"type": "error", "topic": name,
+                                                   "message": "Identificador da leitura inválido."})
+                        continue
+                    params["market_id"] = key
+                if topic.name == "tape" and "tape_seconds" in message:
+                    params["window_seconds"] = message["tape_seconds"]
+                if used >= LIMITS[topic.name] or not valid(topic.name, params):
+                    await websocket.send_json({"type": "error", "topic": name,
+                                               "message": "Confira a instância, o ativo, o período e o limite da mesa."})
+                    continue
+                params["stream"] = MarketStream(ctx, topic.name, params)
             if topic.topic_class == topics_mod.DURABLE:
                 cursors = message.get("since", {})
                 cursor = cursors.get(name, 0) if isinstance(cursors, dict) else None
@@ -2657,6 +2882,7 @@ def _topic_state(ctx, hub, name, params):
 
 def _current_exposure(gateway):
     """A origem acompanha posição e ordem e só é publicada se a conta continuou a mesma."""
+    from .market_flow import feed_id
     before = gateway.status(fresh=True).get("account")
     if not before or not before.get("login") or not before.get("server"):
         return {"positions": None, "orders": None, "scope": None, "reason": "conta_indisponivel"}
@@ -2665,9 +2891,20 @@ def _current_exposure(gateway):
     current = after.get("account") or {}
     if (before["login"], before["server"]) != (current.get("login"), current.get("server")):
         return {"positions": None, "orders": None, "scope": None, "reason": "identidade_alterada"}
+    for rows in (positions, orders):
+        for item in rows or ():
+            for field in ("ticket", "magic"):
+                if type(item.get(field)) is int:
+                    item[field + "_text"] = str(item[field])
+    ping = (after.get("terminal") or {}).get("ping_last")  # MT5 expõe microssegundos
     scope = {"instance": "principal", "login": current["login"], "server": current["server"],
+             "feed": feed_id((current["login"], current["server"])),
+             "trade_mode": current.get("trade_mode"), "margin_mode": current.get("margin_mode"),
+             "balance": current.get("balance"), "equity": current.get("equity"),
+             "margin_free": current.get("margin_free"), "profit": current.get("profit"),
+             "ping_ms": ping / 1000 if type(ping) is int and ping > 0 else None,
              "login_text": str(current["login"]), "currency": current.get("currency"),
-             "observed_at_utc": after["checked_at"]}
+             "observed_at_utc": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="microseconds")}
     return {"positions": positions, "orders": orders, "scope": scope, "reason": "leitura_indisponivel"}
 
 

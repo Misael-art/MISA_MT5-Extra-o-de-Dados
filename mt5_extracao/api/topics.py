@@ -13,7 +13,7 @@ os demais aparecem para o cliente como indisponíveis, com a fase que os entrega
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 CONFLATABLE = "estado_conflavel"
 MARKET_SEQUENCE = "sequencia_de_mercado"
@@ -47,10 +47,33 @@ TOPICS = {topic.name: topic for topic in (
     Topic("equity", CONFLATABLE, "Última amostra de patrimônio confirmada na base", ("instance",), available=True, phase="F3"),
     Topic("jobs", CONFLATABLE, "Trabalhos desta sessão e cancelamentos em andamento", available=True, phase="F2"),
     Topic("alerts", DURABLE, "Alertas disparados", phase="F9"),
+    Topic("quote", CONFLATABLE, "Bid, ask e última vela observada", ("instance", "symbol", "timeframe"),
+          available=True, phase="F5", interval_s=0.04),
+    Topic("watch", CONFLATABLE, "Cotação da lista de observação", ("instance", "symbol"),
+          available=True, phase="F5", interval_s=0.5),
+    Topic("chart", CONFLATABLE, "Painel da grade de gráficos do terminal", ("instance", "symbol", "timeframe"),
+          available=True, phase="F5", interval_s=0.5),
+    Topic("depth", CONFLATABLE, "Livro amostrado, relógio local", ("instance", "symbol", "timeframe"),
+          available=True, phase="F5", interval_s=0.2),
+    Topic("tape", CONFLATABLE, "Retrato da fita e totais apurados no servidor", ("instance", "symbol", "timeframe"),
+          available=True, phase="F5", interval_s=0.25),
     Topic("ticks", MARKET_SEQUENCE, "Ticks do símbolo", ("instance", "symbol"), phase="F5"),
     Topic("bars", MARKET_SEQUENCE, "Barra em formação", ("instance", "symbol", "timeframe"), phase="F5"),
     Topic("intents", DURABLE, "Somente intents:simulacao. Executor nativo pendente.", ("instance",), available=True, phase="F6"),
 )}
+
+
+def market_pace(topic, pace):
+    """Presets fechados por inscrição. Nenhum valor livre altera o relógio do serviço."""
+    if pace == "standard":
+        return topic
+    if pace == "fast":
+        intervals = {"quote": .020, "depth": .080, "tape": .100}
+    elif pace == "eco":
+        intervals = {"quote": .100, "depth": .400, "tape": .500}
+    else:
+        raise ValueError("Selecione um ritmo de leitura da mesa.")
+    return replace(topic, interval_s=intervals[topic.name]) if topic.name in intervals else topic
 
 
 class UnknownTopic(ValueError):

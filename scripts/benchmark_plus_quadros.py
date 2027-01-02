@@ -24,9 +24,6 @@ import urllib.request
 
 import websockets
 
-ENTRY, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-BASE = ENTRY.split("/entrar")[0]
-
 
 def _load():
     try:
@@ -58,9 +55,16 @@ class Cdp:
         return r["result"].get("value")
 
 
-FRAMES = """window.__f=[];window.__rec=true;(function loop(t){if(window.__rec){window.__f.push(t);requestAnimationFrame(loop);}})(performance.now());'ok'"""
+# Um callback da gravação anterior ainda pode estar na fila quando começa o
+# próximo gesto. Vinculá-lo à própria amostra impede duas séries intercaladas.
+# Usar só timestamps de RAF, sem misturar o início do script com o quadro.
+FRAMES = """(()=>{const frames=window.__f=[];
+function loop(t){if(window.__f===frames && window.__rec){
+  frames.push(t); requestAnimationFrame(loop);
+}}
+window.__rec=true;requestAnimationFrame(loop);return 'ok';})()"""
 STATS = """(()=>{window.__rec=false;const f=window.__f;const d=[];for(let i=1;i<f.length;i++)d.push(f[i]-f[i-1]);
-d.sort((a,b)=>a-b);const q=(p)=>d.length?+d[Math.min(d.length-1,Math.floor(p*d.length))].toFixed(2):null;
+d.sort((a,b)=>a-b);const q=(p)=>d.length?+d[Math.ceil(p*d.length)-1].toFixed(2):null;
 return {frames:f.length,median_ms:q(.5),p95_ms:q(.95),p99_ms:q(.99),max_ms:d.length?+d[d.length-1].toFixed(2):null,
 dropped_gt_25ms:d.filter(x=>x>25).length,dropped_gt_50ms:d.filter(x=>x>50).length};})()"""
 
@@ -87,7 +91,7 @@ FIRST_OPEN = """(async()=>{const b=[...document.querySelectorAll('button')].find
   return {click_to_painted_ms:painted, rede:net, quadro_mais_longo:loaf[0]||null, segundo_quadro:loaf[1]||null};})()"""
 
 
-async def first_draw(cdp, cold):
+async def first_draw(cdp, cold, base):
     """1º desenho do estudo numa página nova (sem reabertura automática) e o 2º na mesma página (painéis reaproveitados).
     cold=True limpa o cache HTTP antes de carregar; sem diferença consistente, o pico não é de cache."""
     await cdp.js("localStorage.removeItem('mt5p.study.open');1")
@@ -96,7 +100,7 @@ async def first_draw(cdp, cold):
         await cdp.call("Network.clearBrowserCache")
     await cdp.call("Page.navigate", url="about:blank")
     await asyncio.sleep(0.3)
-    await cdp.call("Page.navigate", url=BASE + "/#/laboratorio")
+    await cdp.call("Page.navigate", url=base + "/#/laboratorio")
     await asyncio.sleep(4)
     await cdp.js(LOAF)
     first = await cdp.js(FIRST_OPEN)
@@ -104,17 +108,18 @@ async def first_draw(cdp, cold):
     return {"cache": "limpo" if cold else "quente", "primeiro": first, "segundo_na_mesma_pagina": second}
 
 
-async def main():
-    targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list"))
+async def main(entry, port, destination):
+    base = entry.split("/entrar")[0]
+    targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list"))
     page = next(t for t in targets if t["type"] == "page")
     async with websockets.connect(page["webSocketDebuggerUrl"], max_size=2 ** 26) as ws:
         cdp = Cdp(ws)
         await cdp.call("Page.enable")
         await cdp.call("Runtime.enable")
         await cdp.call("Emulation.setDeviceMetricsOverride", width=1600, height=1000, deviceScaleFactor=1, mobile=False)
-        await cdp.call("Page.navigate", url=ENTRY)
+        await cdp.call("Page.navigate", url=entry)
         await asyncio.sleep(2.5)
-        await cdp.call("Page.navigate", url=BASE + "/#/laboratorio")
+        await cdp.call("Page.navigate", url=base + "/#/laboratorio")
         await asyncio.sleep(4)
         result = {"browser": (await cdp.call("Browser.getVersion"))["product"], "viewport": "1600x1000",
                   "mode": "Chromium headless (--headless=new), perfil temporário, sem GPU dedicada declarada",
@@ -122,8 +127,8 @@ async def main():
                     const e=g.getExtension('WEBGL_debug_renderer_info');return e?g.getParameter(e.UNMASKED_RENDERER_WEBGL):g.getParameter(g.RENDERER)})()"""),
                   "host_load_1min": _load()}
         # 0: primeiro desenho do estudo, com cache limpo e quente (servidor, transferência, script, biblioteca)
-        result["primeiro_desenho"] = [await first_draw(cdp, cold) for cold in (True, False)]
-        await cdp.call("Page.navigate", url=BASE + "/#/laboratorio")
+        result["primeiro_desenho"] = [await first_draw(cdp, cold, base) for cold in (True, False)]
+        await cdp.call("Page.navigate", url=base + "/#/laboratorio")
         await asyncio.sleep(4)
         # Reabre o estudo multi-TF com anotações (estado gravado na base de QA).
         opened = await cdp.js("""(async()=>{const b=[...document.querySelectorAll('button')].find(x=>(x.getAttribute('aria-label')||'').startsWith('Reabrir QA final'));
@@ -169,8 +174,10 @@ async def main():
         long_tasks = await cdp.js("""(()=>performance.getEntriesByType('longtask').map(e=>+e.duration.toFixed(1)))()""")
         result["long_tasks_ms"] = long_tasks
         result["host_load_1min_fim"] = _load()
-        json.dump(result, open(OUT, "w"), ensure_ascii=False, indent=1)
+        with open(destination, "w", encoding="utf-8") as out:
+            json.dump(result, out, ensure_ascii=False, indent=1)
         print(json.dumps(result, ensure_ascii=False, indent=1))
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main(sys.argv[1], int(sys.argv[2]), sys.argv[3]))

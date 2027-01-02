@@ -29,6 +29,78 @@ ALLOWED = frozenset({
     "history_orders_total", "history_orders_get", "history_deals_total", "history_deals_get",
 })
 
+_SAMPLE_READS = frozenset({"account_info", "terminal_info", "symbol_info", "symbol_info_tick"})
+
+
+def _market_sample(mt5, symbol, observe):
+    """Uma travessia, com o mesmo escopo antes e depois da leitura."""
+    if (not isinstance(symbol, str) or not 0 < len(symbol) <= 64 or not symbol.isprintable()
+            or symbol.strip() != symbol):
+        raise ValueError("Símbolo inválido.")
+
+    def identity():
+        if not getattr(mt5.terminal_info(), "connected", False):
+            return None
+        account = mt5.account_info()
+        if getattr(account, "login", None) and getattr(account, "server", None):
+            return int(account.login), str(account.server)
+        return None
+
+    owner = identity()
+    if not owner:
+        return None
+    info = mt5.symbol_info(symbol)
+    if (getattr(info, "name", None) != symbol or getattr(info, "custom", True)
+            or not getattr(info, "visible", False)):
+        return None
+    tick, rows = observe()
+    if tick is None or owner != identity():
+        return None
+    return owner, tick, getattr(info, "trade_tick_size", None), rows
+
+
+def _chart_sample(mt5, payload, *, depth=False):
+    symbol, timeframe, count = json.loads(payload)
+    if (type(timeframe) is not int or not 0 < timeframe <= 65535
+            or type(count) is not int or count not in (0, 1, 180) or (depth and count != 1)):
+        raise ValueError("Parâmetros de cotação inválidos.")
+
+    def observe():
+        bars = mt5.copy_rates_from_pos(symbol, timeframe, 0, count) if count else ()
+        if bars is None or len(bars) < min(18, count):
+            return None, None
+        tick = mt5.symbol_info_tick(symbol)
+        if depth and tick is not None:
+            # A assinatura já pertence ao cliente. Não abrir nem liberar aqui.
+            return tick, (bars, mt5.market_book_get(symbol))
+        return tick, bars
+    return _market_sample(mt5, symbol, observe)
+
+
+def _flow_sample(mt5, payload, allowed):
+    symbol, name, since = json.loads(payload)
+    if name == "depth" and since is None:
+        required = "market_book_get"
+    elif name == "tape" and type(since) is int and 0 < since < 2**35:
+        required = "copy_ticks_from"
+    else:
+        raise ValueError("Parâmetros de fluxo inválidos.")
+    if not _SAMPLE_READS.issubset(allowed) or required not in allowed:
+        raise PermissionError("A sessão não permite as leituras necessárias ao fluxo.")
+
+    def observe():
+        tick = mt5.symbol_info_tick(symbol)
+        if tick is None:
+            return None, None
+        # Esta chamada não altera a assinatura do livro. A fita só lê
+        # o trecho incremental, inclusive o último segundo incompleto.
+        if name == "depth":
+            return tick, mt5.market_book_get(symbol)
+        if 0 <= tick.time_msc // 1000 - since <= 60:
+            return tick, mt5.copy_ticks_from(symbol, since, 4097, mt5.COPY_TICKS_TRADE)
+        return tick, None
+    return _market_sample(mt5, symbol, observe)
+
 
 def encode(v):
     """Converte os resultados do MetaTrader5 em tipos que o JSON carrega (o cliente reconstrói)."""
@@ -45,6 +117,30 @@ def encode(v):
 
 def make_service(rpyc, mt5, allowed=ALLOWED):
     class MT5ReadOnlyService(rpyc.Service):
+        def exposed_visible_symbols(self):
+            """Enviar só a projeção usada no seletor da mesa. Não muda a Observação do Mercado."""
+            if "symbols_get" not in allowed:
+                raise PermissionError("A sessão não permite a leitura de símbolos.")
+            rows = mt5.symbols_get()
+            if rows is None:
+                return "null"
+            return json.dumps([[row.name, getattr(row, "description", ""), getattr(row, "path", ""),
+                                getattr(row, "digits", None)] for row in rows
+                               if getattr(row, "visible", True) is not False], separators=(",", ":"))
+
+        def exposed_chart_sample(self, payload):
+            if not _SAMPLE_READS.issubset(allowed) or "copy_rates_from_pos" not in allowed:
+                raise PermissionError("A sessão não permite as leituras necessárias ao gráfico.")
+            return json.dumps(encode(_chart_sample(mt5, payload)))
+
+        def exposed_quote_depth(self, payload):
+            if not (_SAMPLE_READS | {"copy_rates_from_pos", "market_book_get"}).issubset(allowed):
+                raise PermissionError("A sessão não permite a cotação com livro.")
+            return json.dumps(encode(_chart_sample(mt5, payload, depth=True)))
+
+        def exposed_flow_sample(self, payload):
+            return json.dumps(encode(_flow_sample(mt5, payload, allowed)))
+
         def exposed_info(self):
             return PROTOCOL
 

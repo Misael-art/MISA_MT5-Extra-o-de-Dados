@@ -14,8 +14,9 @@ import os
 import re
 import threading
 import time
+import uuid
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +83,35 @@ def redact(name: str, value: str) -> str:
     return "••• (protegido)" if any(hint in name.lower() for hint in SECRET_HINTS) and value else value
 
 
+def _price_bars(frame, times):
+    volumes = frame.get("tick_volume")
+    if volumes is None:
+        volumes = [float("nan")] * len(frame)
+    return [{"time": t, "open": float(o), "high": float(h), "low": float(l), "close": float(c),
+             "volume": float(v) if v == v else None}
+            for t, o, h, l, c, v in zip(times, frame["open"], frame["high"], frame["low"], frame["close"], volumes)]
+
+
+class _ClosedStudies(NamedTuple):
+    revision: str
+    payload: str
+
+
+def _closed_study_key(frame, symbol, timeframe, wanted):
+    """Somente séries fechadas do terminal. Uma correção antiga também invalida o cálculo."""
+    # A entrada vem do DataFrame criado por bars() a partir do MT5, com índice posicional.
+    # Limitar o volume por entrada mesmo no pedido do catálogo inteiro.
+    if len(frame) * len(wanted) > 20_000 or len(frame.columns) > 12:
+        return None
+    columns = []
+    for name in frame.columns:
+        values = frame[name].to_numpy(copy=False)
+        if values.dtype.kind not in "fiubM" or values.dtype.itemsize > 8:
+            return None
+        columns.append((name, values.dtype.str, values.tobytes()))
+    return symbol, timeframe, json.dumps(wanted, sort_keys=True), tuple(columns)
+
+
 class ApiContext:
     def __init__(self, config_path: str, gateway=None, db=None, log_dir: Optional[Path] = None):
         from mt5_extracao import services
@@ -101,6 +131,7 @@ class ApiContext:
         self.started = time.time()
         self.log_dir = Path(log_dir) if log_dir else None
         self._cache = {}
+        self._closed_studies = collections.OrderedDict()
         self._results_revision = 0
         self.instance_probes = threading.BoundedSemaphore(2)
         self._cache_lock = threading.Lock()
@@ -139,6 +170,11 @@ class ApiContext:
             self._results_revision += 1
             for key in ("robots", "base_extras"):
                 self._cache.pop(key, None)
+
+    def release_market_journal(self):
+        """A última leitura em voo conserva sua própria referência até encerrar a transação."""
+        with self._cache_lock:
+            self._cache.pop("market.follow", None)
 
     def cached(self, key, seconds, producer):
         now = time.monotonic()
@@ -267,8 +303,12 @@ class ApiContext:
         if start and end and start > end:
             raise ValueError("Início posterior ao fim da série.")
         count = max(10, min(int(count), MAX_BARS))
+        if source == "treino":
+            from . import b3_training
+            frame, step = b3_training.series(symbol, tf.name, count)
+            return frame, {"source": source, "clock": "fictício", "timeframe": tf.name, "step": step}
         if source in ("auto", "terminal") and self.gateway.connected():
-            data = self.gateway.rates(symbol, tf.mt5, count)
+            data = self.gateway.rates(symbol, tf.mt5, count, visible_only=True)
             if data is not None and len(data):
                 frame = pd.DataFrame(data)
                 frame["time"] = pd.to_datetime(frame["time"], unit="s")
@@ -286,18 +326,38 @@ class ApiContext:
                               "Confira a cobertura em Dados ou escolha outra série.")
         return frame, {"source": "base", "clock": "servidor", "timeframe": tf.name}
 
-    def chart(self, symbol: str, timeframe: str, count: int, indicator_ids=(), source: str = "auto", **window) -> dict:
+    def chart(self, symbol: str, timeframe: str, count: int, indicator_ids=(), source: str = "auto",
+              *, closed_only=False, closed_revision=None, **window) -> dict:
         frame, origin = self.bars(symbol, timeframe, count, source, **window)
-        times = [int(ts.timestamp()) if ts.tzinfo else int(ts.replace(tzinfo=_dt.timezone.utc).timestamp())
-                 for ts in frame["time"]]
-        bars = [{"time": t, "open": float(o), "high": float(h), "low": float(l), "close": float(c),
-                 "volume": float(v) if v == v else None}
-                for t, o, h, l, c, v in zip(times, frame["open"], frame["high"], frame["low"], frame["close"],
-                                             frame.get("tick_volume", frame["close"] * float("nan")))]
-        return {"symbol": symbol, **origin, "bars": bars, "indicators": self._indicators(
-            frame, times, indicator_ids, symbol=symbol, timeframe=origin["timeframe"], source=origin["source"])}
+        if origin["source"] == "terminal" and not frame["time"].hasnans:
+            # O MT5 entrega segundos inteiros. Preservar o mesmo relógio sem
+            # criar um objeto datetime por vela durante a troca de período.
+            times = frame["time"].to_numpy(dtype="datetime64[s]").astype("int64").tolist()
+        else:
+            times = [int(ts.timestamp()) if ts.tzinfo else int(ts.replace(tzinfo=_dt.timezone.utc).timestamp())
+                     for ts in frame["time"]]
+        prices, stamps = frame, times
+        if closed_only and origin["source"] == "terminal" and indicator_ids:
+            # O preço segue o tick. O registro recebe apenas o trecho fechado,
+            # inclusive para indicadores que deslocam o ponto de exibição.
+            frame, times = frame.iloc[:-1].copy(), times[:-1]
+            origin["closed_through"] = times[-1] if times else None
+        indicators = self._indicators(
+            frame, times, indicator_ids, symbol=symbol, timeframe=origin["timeframe"], source=origin["source"],
+            cache_closed="closed_through" in origin)
+        if isinstance(indicators, _ClosedStudies):
+            # A revisão identifica somente o trecho fechado idêntico. O último
+            # preço e a disponibilidade do terminal sempre vêm da leitura atual.
+            if closed_revision is not None and len(prices) > 1:
+                origin["closed_revision"] = indicators.revision
+                if closed_revision == indicators.revision:
+                    current = _price_bars(prices.iloc[-1:], stamps[-1:])[0]
+                    return {"symbol": symbol, **origin, "count": len(prices), "current_bar": current}
+            indicators = json.loads(indicators.payload)
+        return {"symbol": symbol, **origin, "bars": _price_bars(prices, stamps), "indicators": indicators}
 
-    def _indicators(self, frame, times, indicator_ids, *, symbol, timeframe, source) -> list:
+    def _indicators(self, frame, times, indicator_ids, *, symbol, timeframe, source,
+                    cache_closed=False) -> list | _ClosedStudies:
         if not indicator_ids:
             return []
         from mt5_extracao.analytics import indicator_registry as registry
@@ -312,6 +372,16 @@ class ApiContext:
                 raise ValueError(f"{item['label']}: {item['reason']}")
             wanted.append(item)
         native = [item["id"] for item in wanted if item["id"] not in angular.FEATURES]
+        key = None
+        if cache_closed and source == "terminal" and len(native) == len(wanted):
+            key = _closed_study_key(frame, symbol, timeframe, wanted)
+            if key is not None:
+                with self._cache_lock:
+                    saved = self._closed_studies.get(key)
+                    if saved is not None:
+                        self._closed_studies.move_to_end(key)
+                if saved is not None:
+                    return saved
         records = registry.iter_core(frame, feature_ids=native)
         by_id = {item["id"]: {**item, "points": [], "states": {}} for item in wanted}
         position = {index: pos for pos, index in enumerate(frame.index)}
@@ -332,7 +402,18 @@ class ApiContext:
             db = self.db if source == "base" else None
             by_id.update(angular.chart_series(db, frame, times, pilot, symbol=symbol, timeframe=timeframe,
                 source=source, as_of=_dt.datetime.now(_dt.timezone.utc)))
-        return list(by_id.values())
+        result = list(by_id.values())
+        if key is not None:
+            # Snapshots independentes dos dicts mutáveis devolvidos ao chamador.
+            payload = json.dumps(result, separators=(",", ":"), allow_nan=False)
+            if len(payload) <= 1_500_000:
+                with self._cache_lock:
+                    saved = self._closed_studies.setdefault(key, _ClosedStudies(uuid.uuid4().hex, payload))
+                    self._closed_studies.move_to_end(key)
+                    if len(self._closed_studies) > 4:
+                        self._closed_studies.popitem(last=False)
+                return saved
+        return result
 
     # --- robôs -------------------------------------------------------------------------------------------
 

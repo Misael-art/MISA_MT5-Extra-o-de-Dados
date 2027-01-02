@@ -1713,6 +1713,23 @@ Quatro percursos do Laboratório entram no aceite, com casos de ponta a ponta:
 
 ### 18.2 Registro de implementação
 
+#### Operar · mesa de negociação em 30/12/2026
+
+O [guia da mesa](../MESA_DE_NEGOCIACAO_PLUS.md) descreve a origem dos preços, a ativação e
+os cenários reproduzíveis. As verificações do App ficam em `test_plus_market_flow.py`,
+`test_plus_market_flow_browser.py`, `test_plus_chart_drawings.py`, `test_mt5_plus_api.py`
+e `test_mt5_plus_launcher.py`.
+
+| Recorte | Disponível para conferência | Limite de aceite |
+|---|---|---|
+| F1/F5 · MP-CHT-02, MP-CHT-04, MP-CHT-09, MP-CHT-10, MP-CHT-D, MP-CHT-13 | Histórico adicional sob pedido na borda esquerda, janela destacada de consulta, bid, ask, última barra, dados da cruz, grade de 2/4/6 gráficos vinculáveis, desenhos, perfil de volume e zoom. Até oito configurações em `_mt5p_layouts` com origem e revisão | Até 5.000 velas no gráfico principal. O estado de preço não preserva todos os ticks. Grade de leitura com até 180 velas do terminal por painel. Tamanhos limitados à janela disponível. A aferição de NFR-P1 termina no callback de animação. |
+| MP-FLX-01..03, MP-FLX-05 e MP-WL-01 | Escada com volume por preço ou acumulado, mapa do livro gravado, fita por janela de negócios, totais por preço, lista vinculada e alertas | O livro exige ofertas do provedor. O mapa usa até 60 fotografias por página da base local e 20 níveis por lado. A fita suspende os totais de um recorte truncado. Sem identificação de agentes. |
+| MP-CHT-T, MP-BOL-01..06, 09 e 11 | Boleta rápida, arraste, revisão, recibos, gestão por carteira e inversão no diário SIM | Saldos SIM em ticks. A margem e o risco em moeda são consultas separadas ao terminal. A movimentação da escada e da boleta permanece local. |
+| Treino B3 local | Diários independentes para seis cenários M1 fictícios de WIN e WDO, com revisão, escada e fita | Spread fixo de um tick e liquidação por fechamento. Sem cadastro ou consulta ao terminal. Exercita a interface e o diário. A paridade com dados de bolsa exige validação separada. |
+
+F6–F8, NFR-P4/P5 e T8.8 seguem com seus gates de executor, Safety, modo de conta e ambiente.
+O ensaio de consulta em DEMO não constitui aceite de execução.
+
 #### Experiência do Plus · revisão da auditoria de 20/12/2026
 
 Os recortes abaixo têm [histórico e evidência por revisão](../continuidade.md#experiencia-plus). A paridade de produto conserva os próprios gates.

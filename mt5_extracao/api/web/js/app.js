@@ -76,6 +76,8 @@ function changePeriod(value) {
 
 // Destinos declarativos: abrem preparação ou leitura, jamais confirmam operação.
 const DIRECT = [
+  ["Mesa de negociação", "#/operar?destino=mesa", "Operar"],
+  ["Treino B3 local · WIN e WDO", "#/operar?destino=mesa&treino=b3", "Operar"],
   ["Conexão e instâncias", "#/configuracoes?aba=conexao", "Configurações"],
   ["Recursos e recuperação", "#/configuracoes?aba=recursos", "Configurações"],
   ["Diagnóstico", "#/configuracoes?aba=diagnostico", "Configurações"],
@@ -166,9 +168,41 @@ function openCommands() {
 
 function frozenDossier() { return location.hash.startsWith("#/dossie?") && new URLSearchParams(location.hash.split("?")[1]).has("sim_seq"); }
 
+const inTraining = () => location.hash.startsWith("#/operar?") &&
+  new URLSearchParams(location.hash.split("?")[1]).get("treino") === "b3";
+let terminalView, offTerminal, initialReading;
+
+// Entrar no treino suspende o vínculo desta janela com a instância principal.
+// As outras janelas e seus coletores permanecem independentes.
+function followTerminal() {
+  const enabled = !inTraining();
+  if (terminalView === enabled) return;
+  terminalView = enabled;
+  initialReading?.abort();
+  offTerminal?.();
+  offTerminal = initialReading = null;
+  footerState.checked = null;
+  if (store.terminal) store.set({ terminal: null });
+  renderTopbar();
+  renderFooter();
+  if (!enabled) return;
+  const reader = initialReading = new AbortController();
+  offTerminal = ws.subscribe("terminal", (m) => {
+    if (m.type !== "state") return;
+    reader.abort();
+    store.set({ terminal: m.data });
+    footerState.checked = m.data.checked_at;
+    renderFooter();
+  });
+  api("/api/terminal", { signal: reader.signal }).then((t) => {
+    if (!reader.signal.aborted && footerState.ws) store.set({ terminal: t });
+  }).catch(() => {});
+}
+
 function renderTopbar() {
   const bar = document.getElementById("topbar");
-  const t = store.terminal;
+  const training = inTraining();
+  const t = training ? null : store.terminal;
   const account = t && t.account;
   const state = t ? t.state : "carregando";
   const dotClass = state === "conectado" ? "ok" : state === "carregando" ? "" : "bad";
@@ -179,15 +213,16 @@ function renderTopbar() {
     PERIODS.map(([value, label]) => h("option", { value, selected: value === store.period }, label)));
   clear(bar,
     h("span", { class: "brand" }, "MT5 Plus", h("small", {}, "prévia · sem negociação")),
+    training ? h("span", { class: "chip trade-training" }, h("strong", {}, "Treino B3 local"), "Sem conexão com a corretora") :
     h("span", { class: "chip", title: t ? t.message : "" }, h("span", { class: `dot ${dotClass}`, "aria-hidden": "true" }),
       h("strong", {}, "Instância principal"), stateText, modeBadge),
     account ? h("span", { class: "chip", title: "Conta lida do terminal" },
       h("strong", {}, `${account.login_text ?? account.login}`), `${account.server || ""} · ${account.currency || ""} · ${account.margin_mode || ""}`) : null,
-    h("label", { class: "chip history-period", title: "Período de Performance › Conta e Calendário. SIM usa o diário inteiro." }, "Histórico", period),
+    !training && h("label", { class: "chip history-period", title: "Período de Performance › Conta e Calendário. SIM usa o diário inteiro." }, "Histórico", period),
     h("button", { id: "open-commands", class: "chip", "aria-haspopup": "dialog",
       "aria-keyshortcuts": "Control+K", onclick: openCommands }, "Paleta de comandos", h("kbd", {}, "Ctrl+K")),
     h("span", { class: "spacer" }),
-    h("button", { class: "emergency-sim", "aria-haspopup": "dialog", onclick: openSimulationEmergency,
+    !training && h("button", { class: "emergency-sim", "aria-haspopup": "dialog", onclick: openSimulationEmergency,
       title: "Somente o simulador. A parada do terminal está indisponível no Plus." }, "Emergência SIM"));
 }
 
@@ -216,12 +251,13 @@ function route() {
   const item = NAV.find((n) => n.id === id) || NAV[0];
   const destination = new URLSearchParams(location.hash.split("?")[1] || "").get("destino");
   if (typeof cleanup === "function") cleanup();
+  followTerminal();
   const period = document.querySelector(".history-period select");
   if (period) period.disabled = frozenDossier();
   renderNav(item.id);
   const main = document.getElementById("main");
   clear(main);
-  document.title = `${item.label} · MT5 Plus`;
+  document.title = `${inTraining() ? "Treino B3 local" : item.label} · MT5 Plus`;
   try { cleanup = item.view.render(main, { store }) || null; }
   catch (error) { main.append(h("div", { class: "notice bad" }, `Falha ao abrir a tela: ${error.message}`)); cleanup = null; }
   const target = destinationSelector[item.id + ":" + destination];
@@ -235,7 +271,7 @@ function renderFooter() {
   const now = new Date();
   clear(document.getElementById("footer"),
     h("span", {}, h("span", { class: `dot ${footerState.ws ? "ok" : "warn"}`, style: "display:inline-block;margin-right:6px" }), footerState.ws ? "Serviço local conectado" : "Serviço local · reconectando…"),
-    h("span", {}, `Terminal verificado: ${footerState.checked ? footerState.checked.slice(11, 19) + " UTC" : "—"}`),
+    !inTraining() && h("span", {}, `Terminal verificado: ${footerState.checked ? footerState.checked.slice(11, 19) + " UTC" : "—"}`),
     h("span", {}, `Relógio local: ${now.toLocaleTimeString("pt-BR")}`),
     h("span", {}, `API: ${footerState.rss ? fmt.num(footerState.rss, 0) + " MiB" : "—"}`),
     h("span", { title: footerState.collector?.error || "Abra Performance e escolha Patrimônio para iniciar ou parar a coleta." },
@@ -267,24 +303,16 @@ async function boot() {
   try { store.tokens = await api("/api/tokens"); applyTheme(); } catch { /* tema padrão do CSS */ }
   ws.start();
   startMonitor();
-  let initialTerminalValid = true;
   ws.onStatus((s) => {
     const disconnected = footerState.ws && !s.connected;
     footerState.ws = s.connected;
     if (disconnected) {
       // Descartar também a consulta HTTP iniciada antes do primeiro retrato do canal.
-      initialTerminalValid = false;
+      initialReading?.abort();
       footerState.checked = null;
       footerState.collector = null;
       store.set({ terminal: null });
     }
-    renderFooter();
-  });
-  ws.subscribe("terminal", (m) => {
-    if (m.type !== "state") return;
-    initialTerminalValid = false;
-    store.set({ terminal: m.data });
-    footerState.checked = m.data.checked_at;
     renderFooter();
   });
   ws.subscribe("health", (m) => {
@@ -305,13 +333,10 @@ async function boot() {
       const index = [...document.querySelectorAll("#topbar select, #topbar button")].indexOf(focused);
       renderTopbar();
       if (index >= 0) document.querySelectorAll("#topbar select, #topbar button")[index]?.focus({ preventScroll: true });
-    } else if (keys.includes("period")) {
+    } else if (keys.includes("period") && !inTraining()) {
       document.querySelector(".history-period select").value = state.period;
     }
   });
-  api("/api/terminal").then((t) => {
-    if (initialTerminalValid && footerState.ws) store.set({ terminal: t });
-  }).catch(() => {});
   window.addEventListener("hashchange", route);
   document.addEventListener("keydown", (e) => {
     if (e.defaultPrevented || e.isComposing || e.metaKey || !e.ctrlKey || e.shiftKey || e.altKey) return;

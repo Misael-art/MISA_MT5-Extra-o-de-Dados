@@ -6,6 +6,17 @@
 
 ## MT5 Plus · Fila de retomada
 
+**[Mesa de negociação](docs/MESA_DE_NEGOCIACAO_PLUS.md)** · Em Operar, testar Mesa SIM e Ampliar mesa
+com B3 e Forex. O atalho da mesa pede o ritmo rápido e mantém a boleta fechada. Em Tempos,
+conferir a idade da atualização e a duração da leitura separadamente. Com cotação vencida,
+verificar a retirada dos preços e o aviso de conexão. Conferir o diário e o replay em SIM.
+Em **Ctrl+K → Treino B3 local**, alternar entre WIN e WDO fictícios. Conferir no retorno
+o cursor e a carteira de cada cenário, a ausência de chamadas ao terminal e a volta à consulta.
+Na consulta, verificar a janela destacada, seu retorno ao abrir a boleta e a solicitação de
+mais velas ao recuar sem perder os desenhos nem trocar de fonte.
+Ao repetir o ensaio nativo, reservar um terminal DEMO isolado. Os botões SIM não enviam
+ordens ao MT5. A qualificação de execução depende dos gates F6–F8.
+
 [Estado da prévia, limites e próxima verificação](docs/ESTADO_MT5_PLUS_BACKTESTS.md). A [revisão de documentação #636](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/636) foi seguida pela correção de [igualdade entre preços e níveis](docs/INTEGRIDADE_BACKTESTS_PLUS.md#igualdade-de-preços-e-níveis-em-contratos-observados). Recalcule os resultados de versões anteriores antes de comparar saídas. A validação técnica local não qualifica uma estratégia para operação.
 
 **[Ambiente numérico de uma revisão](docs/INTEGRIDADE_BACKTESTS_PLUS.md#ambiente-numérico-de-uma-revisão)** · Após a [revisão #639](https://github.com/Misael-art/MISA_MT5-Extra-o-de-Dados/pull/639), o ambiente do Python e das bibliotecas numéricas passou a integrar a revisão e a retomada. O aplicativo bloqueia a continuação de uma fila com versões diferentes ou sem registro de ambiente. Refaça a revisão com as versões em uso.
@@ -161,7 +172,7 @@ mantém a decisão sobre a ativação REAL. Consultar os jobs do SHA em avaliaç
 | F2 · Cockpit | Parcial. Navegação e configurações em prévia. Testar contexto de seleção, layout salvo, teclado, leitor de tela e escala nas dimensões do contrato. |
 | F3 · Coletor | Parcial. App sobre 90b454e72c69. A conferência de versões por ticket limita o conjunto de trabalho a 900 observações por bloco na mesma transação. Conferir test_bounded_reconciliation_in_postgresql no CI e o pico na releitura integral. Deals e recibo de leitura gravados por conta; correções de tickets já gravados ficam em revisão até decisão. Completar identidade multi-instância, reconciliação, retenção e restauração. O ensaio de 8 h exige duas instâncias qualificadas. |
 | F4 · Performance e Calendário | Parcial. App sobre cff922ea2f94. Conferir test_performance_visual_curve_preserves_finances_and_last_exit_per_second e medir resposta com 100 mil negócios, separando aquisição e desenho. App sobre c91260778b01. Validar test_export_rejects_changed_rows_beyond_500_and_reloads e o CSV de todas as operações do filtro. Conferir a recusa antes de consultar o histórico de outra conta e a moeda do recibo após desconexão. Testes test_sync_from_explicit_selection_requires_same_terminal_before_any_read e test_order_pagination_preserves_legacy_rows_and_exact_ticket. Conferir login e ticket acima de 2⁵³ e servidor com separador em duas abas, CSV e Calendário. Testes em test_mt5_plus_facts_browser.py. Qualificar localmente e no CI antes da promoção. D16 exposto em Performance e no detalhe diário. Histórico ambíguo exige conta explícita. Operações incompletas têm motivo e valores ausentes ficam distintos de zero. Comparar custos, parciais e sessões com o relatório DEMO após os P0 aplicáveis e a qualificação de F3. |
-| F5 · Gráfico | Parcial. Próximos passos independentes em leitura são presets e vínculos de painéis. Fita, DOM e métricas de agressão exigem a capacidade do feed e a revisão IND-AGGR-01. |
+| F5 · Gráfico | Parcial. A [mesa de negociação](docs/MESA_DE_NEGOCIACAO_PLUS.md) oferece configurações salvas, grade vinculada, escada, fita, perfil e consulta de livro gravado. Ofertas e marcações do agressor dependem do provedor. A revisão IND-AGGR-01 continua pendente. |
 | F6–F8 · Operação | Qualificação depende de F3–F5 e Safety por conta e capacidade. O executor simples precede planos, OCO e implantação de robôs. Qualificar DEMO no Tester e em terminal próprio. |
 | F9 · Pesquisa e dados | Parcial. Fechar os percursos Dados → gráfico → estudo com prova canônica. A ação Qualificar depende das evidências nativas do Pilar Operacional (#429–#435). |
 | F10 · Qualificação final | Juntar orçamento NFR-P1–P11, migração, recuperação, instaladores e teste Windows físico. Aceites de conta REAL e retirada do Tkinter seguem T8.8 e D9. |

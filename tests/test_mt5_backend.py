@@ -117,6 +117,26 @@ def test_get_mt5_bridge_down_returns_none(tmp_path):
     assert mt5_backend.get_mt5(str(cfg)) is None
 
 
+def test_gateway_probes_only_on_connect_and_never_inherits_another_config(bridge, tmp_path, monkeypatch):
+    from mt5_extracao.api.terminal import TerminalGateway
+
+    cfg = tmp_path / "config.ini"
+    cfg.write_text(f"[BRIDGE]\nenabled=true\nport={bridge}\n", encoding="utf-8")
+    probes = []
+    gateway = TerminalGateway(str(cfg))
+    monkeypatch.setattr(gateway, "_backend_reachable", lambda: probes.append(True) or True)
+    first = gateway._mt5()
+    assert isinstance(first, mt5_backend.RemoteMT5)
+    assert gateway._mt5() is first and probes == [True]
+    assert TerminalGateway(str(tmp_path / "outra.ini"))._mt5() is None
+    assert gateway._mt5() is first
+    first._conn.close()
+    mt5_backend.reset()
+    second = gateway._mt5()
+    assert second is not first and probes == [True, True]
+    second._conn.close()
+
+
 # --- T9.3: a ponte é restrita (somente leitura, sem execução de código) ---------------
 
 def test_bridge_refuses_order_functions_and_unknown_names(bridge):

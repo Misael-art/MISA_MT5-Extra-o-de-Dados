@@ -18,7 +18,7 @@ export function positionColumns(currency) {
     { label: "TP", num: true, value: (r) => (r.tp ? fmt.num(r.tp, 5) : "—") },
     { label: `Resultado ${currency || ""}`, num: true, value: (r) => fmt.signed(r.profit), cls: (r) => fmt.signClass(r.profit) },
     { label: "Swap", num: true, value: (r) => fmt.num(r.swap) },
-    { label: "Magic", num: true, value: (r) => (r.magic ? String(r.magic) : "0 · manual") },
+    { label: "Magic", num: true, value: (r) => r.magic === 0 ? "0 · manual" : String(r.magic_text ?? r.magic ?? "—") },
     { label: "Aberta em (servidor)", value: (r) => fmt.serverTime(r.time) },
   ];
 }

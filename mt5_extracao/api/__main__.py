@@ -92,7 +92,10 @@ def main(argv=None) -> int:
     parser.add_argument("--idle-exit", type=int, default=1800,
                         help="segundos sem janela aberta até encerrar (0 = nunca)")
     parser.add_argument("--new", action="store_true", help="sobe outra API mesmo com uma já respondendo")
+    parser.add_argument("--mesa", action="store_true", help="abre Operar ampliado, sem iniciar uma simulação")
+    parser.add_argument("--treino-b3", action="store_true", help="abre a demonstração local com WIN e WDO fictícios")
     args = parser.parse_args(argv)
+    destination = "&treino=b3" if args.treino_b3 else "&mesa=1" if args.mesa else ""
 
     from mt5_extracao.logging_setup import setup_logging
     setup_logging(filename="mt5_plus.log", console_level=logging.WARNING)
@@ -102,7 +105,7 @@ def main(argv=None) -> int:
     if previous and not args.new and _alive(previous):
         url = f"http://127.0.0.1:{int(previous['port'])}/entrar#k={previous['key']}"
         log.info("MT5 Plus já em execução (pid %s); reabrindo a janela.", previous.get("pid"))
-        _open(url, not args.no_browser)
+        _open(url + destination, not args.no_browser)
         return 0
 
     import uvicorn
@@ -130,7 +133,7 @@ def main(argv=None) -> int:
             return
         _write_state(session_file, port, guard.key)
         ctx.events.add("sessão", f"API do MT5 Plus em 127.0.0.1:{port} (sem negociação).")
-        _open(guard.entry_url(), not args.no_browser)
+        _open(guard.entry_url() + destination, not args.no_browser)
 
     def idle_watch():
         while not server.should_exit:
