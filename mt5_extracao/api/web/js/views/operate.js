@@ -16,7 +16,7 @@ import { orderColumns, positionColumns, showAccountExposure } from "./overview.j
 import { indicatorPane, realVolumeStatus } from "./operate_visual.js";
 import { createIndicatorChart, legendText } from "./indicator_chart.js";
 import { createAngularView } from "./angular_view.js";
-import { createIndicatorPicker } from "./indicator_picker.js";
+import { createIndicatorPicker, indicatorAppearance } from "./indicator_picker.js";
 import { chartColors, chartOptions, chartPriceDecimals, fullscreenButton } from "../chart_frame.js";
 
 // Atalho de TF (§11.11): o que se digita com o gráfico em foco, seguido de Enter.
@@ -65,6 +65,7 @@ export function render(main, { store }) {
       h("button", { onclick: () => {
         location.hash = "#/backtests?" + seriesQuery({ symbol: symbol.value, timeframe: timeframe.value }, dates.body());
       } }, "Backtest no período")), sourceLinks(chartSource, "operar"));
+  const appearance = indicatorAppearance(prefs, () => indicatorChart?.restyle(), training);
   const indicatorList = h("div", { class: "ind-list operate-indicator-list", "aria-label": "Indicadores por escala" });
   const positionsBox = h("div");
   const ordersBox = h("div");
@@ -292,7 +293,7 @@ export function render(main, { store }) {
           h("div", { class: "toolbar operate-indicator-controls" }, load, h("label", {}, auto, "Carregar automaticamente")),
           h("div", { class: "operate-indicator-controls" },
             h("label", {}, all, "Carregar todos"), h("label", {}, grouped, "Plotar agrupado")),
-          pilot, selection, volumeNote, indicatorList, stateDetails),
+          pilot, selection, volumeNote, appearance.toggle, appearance.panel, indicatorList, stateDetails),
         !training && soonCard("Boleta do terminal", "Comprar, vender, zerar e pendentes dependem do executor MQL5 sobre a Safety. Execução nativa bloqueada nesta prévia.", "F6")));
   const detachSizes = resizeDesk(layout, chartFrame, flow.dock);
   clear(main, viewHeader(training ? "Treino B3" : "Operar", training
@@ -380,7 +381,7 @@ export function render(main, { store }) {
     chart.subscribeCrosshairMove(inspector.move);
     if (historyReader) chart.timeScale().subscribeVisibleLogicalRangeChange(historyReader.update);
     makeMain();
-    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, angularReadout, angularView, onLayout: endRuler });
+    indicatorChart = createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, angularReadout, angularView, appearance, onLayout: endRuler });
     indicatorChart.setPriceSeries(candles);
   }
 
@@ -985,6 +986,7 @@ export function render(main, { store }) {
     candles.applyOptions(chartType.value === "linha" ? { color: c.ink } : candleColors(c));
     market.theme();
     indicatorChart.theme();
+    appearance.paint();
   };
   document.addEventListener("mt5p:theme", onTheme);
   const offPositions = !training && showAccountExposure(store, "positions", positionsBox, positionColumns, "Nenhuma posição aberta.");

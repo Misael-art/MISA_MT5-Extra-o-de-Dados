@@ -273,6 +273,18 @@ body:has(.trade-expanded) .topbar { gap: .5rem; padding-block: .4rem; }
 .trade-expanded .operate-chart-top > :is(.operate-chart-context, .flow-ribbon, details) { flex-basis: 100%; }
 .trade-expanded .operate-chart-context { padding: .2rem .4rem; }
 .trade-layout .candle-clock { top: .3rem; left: .35rem; font-size: var(--fs-caption); padding: .2rem .4rem; }
+.trade-side .line-preferences:not([hidden]) {
+  display: grid; gap: .4rem; padding: .5rem; min-width: 0;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.line-preferences label { display: grid; grid-template-columns: 5.3em minmax(0, 1fr); align-items: center; }
+.line-preferences select { width: 100%; min-width: 0; }
+.line-preferences .line-example { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.line-preferences canvas { width: 100px; height: 18px; max-width: 100%; }
+.line-preferences small { flex: 1 1 9em; }
+.line-preferences small:empty { display: none; }
+.line-preferences .toolbar { margin: 0; gap: .3rem; }
+.line-preferences button { padding: .35rem .5rem; }
 .trade-expanded .trade-side { max-height: calc(100dvh - var(--topbar-height) - 2rem); overflow-y: auto; }
 @media (min-width: 1060px) {
   body:has(.trade-expanded) .toast-area { right: clamp(20rem, 27vw, 26rem); bottom: 3rem; }

@@ -120,6 +120,18 @@ substitua uma mesa modificada depois. Excluir libera o espaço e preserva os des
    conta ou o passo do contrato, reabra o gráfico. Uma confirmação interrompida exige conferência
    da revisão e dos recibos. Não há reenvio automático.
 
+## Ajustar as linhas dos indicadores
+
+Com um indicador de linha visível, clique em sua legenda ou use **Indicadores → Ajustar linhas**.
+Escolha a linha e confira a cor, a largura e o traçado diretamente no gráfico. **Salvar traço**
+guarda o estilo por indicador neste navegador. **Esc** ou **Desfazer prévia** descartam a edição.
+Para voltar ao estilo original escolha **Padrão da linha** e salve. Trocar o indicador em edição
+também descarta a prévia.
+
+As cores que indicam direção ou limites continuam associadas aos valores. As opções se aplicam
+à aparência das linhas. Os parâmetros de cálculo seguem o indicador cadastrado. Escalas, amostras,
+velas, histórico e recibos são preservados. As escolhas do Treino B3 valem só para a aba do treino.
+
 ## Ler preço, fluxo e exposição
 
 As ferramentas ficam abaixo do gráfico. Clique novamente na aba ativa para recolhê-la.

@@ -8,7 +8,7 @@ import { angularMark, axisRange, candleDirection, createPaneArt, indicatorPane, 
 const PRICE = "Preço";
 const itemKey = ({ key, id }) => key ?? id;
 
-export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout, angularReadout, angularView, onAngularEvent }) {
+export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, jumpControl, onLayout, angularReadout, angularView, onAngularEvent, appearance }) {
   const pricePane = chart.panes()[0];
   let studies = [], paneArt = [], legends = [], jumpTargets = [];
   let layoutKey = "", legendFrame = 0;
@@ -122,6 +122,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
 
   function clearData() {
     reset();
+    appearance?.sync([]);
     sourceIndicators = angularData = [];
     evaluatedLinks = null;
     barIndices = new Map();
@@ -158,6 +159,14 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       pane.axes.set(axis, peak);
     }
     const plan = [...groups.values()];
+    if (appearance) {
+      const items = plan.flatMap(pane => pane.items);
+      appearance.sync(items);
+      for (const item of items) {
+        item.original = { ...item.style };
+        appearance.apply(item);
+      }
+    }
     const key = JSON.stringify([individual, guided, plan.map(({ name, items }) => [
       name, items.map(({ ind, instance, axis, style }) => [instance, ind.label, axis, style.kind, Boolean(ind.pulse)]),
     ])]);
@@ -204,6 +213,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
         if (reuse) series.applyOptions(options);
         series.setData(ind.points);
         item.study = studies[n++];
+        item.study.style = style;
         if (ind.angular_output) item.angularPoints = angularData.find((item) => (item.key ?? item.id) === itemKey(ind))?.angularPoints;
       }
       if (!reuse) {
@@ -230,6 +240,7 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
       updateAxisColors();
       layoutKey = key;
     }
+    if (reuse && appearance) { updateAxisColors(); paintSwatches(); }
     for (const scene of paneArt) if (scene.items.some(({ ind }) => ind.angular_output)) setSceneFocus(scene);
     updateNavigation();
     updateLinks();
@@ -308,7 +319,11 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
         label.addEventListener("pointerleave", () => { if (!label.matches(":focus-visible")) blur(); });
         label.addEventListener("focus", focus);
         label.addEventListener("blur", () => { if (!label.matches(":hover")) blur(); });
-        legends.push({ sample, style });
+        if (appearance?.supports(item)) {
+          label.setAttribute("aria-description", "Ajustar linha do indicador");
+          label.addEventListener("click", () => appearance.open(ind.id));
+        }
+        legends.push({ sample, study });
         return label;
       }), scene.angularReference);
     scene.legend = legend;
@@ -364,7 +379,8 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
 
   function paintSwatches() {
     const palette = visualPalette();
-    for (const { sample, style } of legends) {
+    for (const { sample, study } of legends) {
+      const { style } = study;
       const ctx = sample.getContext("2d");
       ctx.setTransform(2, 0, 0, 2, 0, 0);
       ctx.clearRect(0, 0, 18, 10);
@@ -403,6 +419,12 @@ export function createIndicatorChart({ chart, chartBox, chartScroll, paneJump, j
     updateMarkers() { navigation?.setOptions(angularView.settings()); },
     refreshEventCursor() { navigation?.positionAfterResize(); linkLayer?.schedule(); },
     captureLinks(ctx) { linkLayer?.capture(ctx); },
+    restyle() {
+      if (!appearance) return;
+      for (const scene of paneArt) for (const item of scene.items) appearance.apply(item);
+      updateAxisColors();
+      paintSwatches();
+    },
     theme() { updateAxisColors(); paintSwatches(); navigation?.theme(); linkLayer?.schedule(); },
     dispose() { readAngular(false); navigation?.dispose(); linkLayer?.dispose(); cancelAnimationFrame(legendFrame); paneJump.removeEventListener("change", jump); },
   };

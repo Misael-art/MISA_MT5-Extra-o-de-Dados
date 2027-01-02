@@ -172,10 +172,10 @@ def test_frame_recordings_do_not_share_queued_callbacks(chrome_plus):
     assert not page.errors
 
 
-def _chart_with_three_studies(chrome_plus, count):
+def _chart_with_three_studies(chrome_plus, count, *, running=True):
     page, ctx = chrome_plus
     feed = MarketFeed()
-    feed.running = True
+    feed.running = running
     ctx.gateway = TerminalGateway(ctx.config_path, provider=lambda: feed)
     page.call("Emulation.setDeviceMetricsOverride", width=1600, height=1000, deviceScaleFactor=1, mobile=False)
     page.route("performance")
@@ -190,6 +190,122 @@ def _chart_with_three_studies(chrome_plus, count):
     wait_for("três painéis", lambda: page.js("document.querySelector('.chart-box').dataset.paneCount === '3'"))
     assert count in feed.counts
     return page, feed
+
+
+def test_line_preview_is_local_reversible_and_persistent_without_refreshing_market(chrome_plus):
+    page, ctx = chrome_plus
+    page.js("""localStorage.setItem('mt5p.lineStyles.v1','[{"id":"trend.alligator_jaw_13","tone":"bad","width":"99","pattern":"oops"}]')""")
+    # Manter a mesma vela durante a edição, mesmo na virada do minuto do host.
+    page, feed = _chart_with_three_studies(chrome_plus, 300, running=False)
+    label = '.operate-legend-item[data-indicator="trend.alligator_jaw_13"]'
+    swatch = f"document.querySelector({json.dumps(label)}).querySelector('canvas').toDataURL()"
+    wait_for("legenda da mandíbula", lambda: page.js(f"!!document.querySelector({json.dumps(label)})"))
+    initial = page.js(swatch)
+    reads = len(feed.counts)
+    page.js("performance.clearResourceTimings()")
+    page.js(f"document.querySelector({json.dumps(label)}).click()")
+    assert page.js("document.querySelector('.line-preferences select').value") == "trend.alligator_jaw_13"
+    assert page.js("[...document.querySelectorAll('.line-preferences select')].slice(1).every(e=>!e.value)")
+    preview = "document.querySelector('.line-preferences canvas').toDataURL()"
+    plain = page.js(preview)
+
+    def select(name, value):
+        page.js("""(() => {
+          const el = document.querySelector('[aria-label="' + %s + '"]');
+          el.value = %s; el.dispatchEvent(new Event('change'));
+        })()""" % (json.dumps(name), json.dumps(value)))
+
+    select("Cor da linha", "amber")
+    select("Espessura da linha", "4")
+    select("Padrão da linha", "dot")
+    page.text("Prévia no gráfico")
+    changed = page.js(swatch)
+    assert page.js(preview) != plain
+    assert changed != initial and page.js("localStorage.getItem('mt5p.lineStyles.v1').includes('bad')")
+    page.js("""document.querySelector('.line-preferences select').dispatchEvent(
+        new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))""")
+    assert page.js(swatch) == initial and page.js("document.querySelector('.line-preferences').hidden")
+    page.click("Ajustar linhas")
+    select("Cor da linha", "amber")
+    select("Espessura da linha", "4")
+    select("Padrão da linha", "dot")
+    page.click("Salvar traço")
+    page.text("Traço salvo neste navegador")
+    assert json.loads(page.js("localStorage.getItem('mt5p.lineStyles.v1')")) == [
+        {"id": "trend.alligator_jaw_13", "tone": "amber", "width": "4", "pattern": "dot"}]
+    page.click("Padrão da linha")
+    assert page.js(swatch) == initial
+    page.click("Desfazer prévia")
+    assert page.js(swatch) == changed
+    # A leitura da vela atual continua. O ajuste não volta a carregar a série.
+    feed.bid, feed.ask = 12001, 12003
+    page.text("120.03")
+    assert len(feed.counts) > reads
+    assert all(size == 1 for size in feed.counts[reads:])
+    assert not page.js(r"performance.getEntriesByType('resource').some(e => /\/api\/chart\/(bars|indicators)\b/.test(e.name))")
+    # Um fechamento legítimo renova os dados e preserva o traço escolhido.
+    with ctx.gateway._lock:
+        ctx.sim_clock = ((feed.owner, "Somente Teste"), 60000)
+        feed.stamp += 60000
+        feed.bid, feed.ask = 12002, 12004
+    page.text("120.04")
+    wait_for("indicadores recalculados", lambda: page.js(r"""performance.getEntriesByType('resource')
+        .some(e => e.name.endsWith('/api/chart/indicators'))"""))
+    assert feed.counts[reads:].count(300) == 1 and page.js(swatch) == changed
+    page.route("performance")
+    page.text("Performance")
+    page.route("operar")
+    page.text("indicadores até a vela fechada")
+    wait_for("retomada do traço", lambda: page.js(f"!!document.querySelector({json.dumps(label)}) && {swatch} === {json.dumps(changed)}"))
+    page.js(f"document.querySelector({json.dumps(label)}).click()")
+    page.click("Padrão da linha")
+    page.click("Salvar traço")
+    assert page.js(swatch) == initial and page.js("localStorage.getItem('mt5p.lineStyles.v1')") == "[]"
+    assert not page.errors
+
+
+def test_line_styles_in_b3_preserve_market_settings_and_direction_colors(chrome_plus):
+    page, feed = open_market(chrome_plus)
+    saved = '[{"id":"momentum.cci_20","tone":"sky"}]'
+    page.js("""localStorage.setItem('mt5p.lineStyles.v1',%s);
+        sessionStorage.setItem('treino.mt5p.indicators',JSON.stringify([
+          'momentum.cci_20','price.return_5','volume.ticks']))""" % json.dumps(saved))
+    page.click("Treino B3")
+    page.text("WIN.SIM1 · M1 · Treino B3")
+    page.text("faltam 240")
+    picker = ".line-preferences select"
+    page.click("Ajustar linhas")
+    assert sorted(page.js(f"Array.from(document.querySelector('{picker}').options, x => x.value)")) == [
+        "momentum.cci_20", "price.return_5"]
+
+    def choose(number, value):
+        page.js("""(() => {
+          const el = document.querySelectorAll('.line-preferences select')[%d];
+          el.value = %s; el.dispatchEvent(new Event('change'));
+        })()""" % (number, json.dumps(value)))
+
+    choose(0, "price.return_5")
+    page.text("As cores de alta e baixa são fixas.")
+    assert page.js("document.querySelectorAll('.line-preferences select')[1].disabled")
+    choose(2, "4")
+    choose(0, "momentum.cci_20")
+    assert not page.js("document.querySelectorAll('.line-preferences select')[1].value")
+    choose(1, "violet")
+    choose(3, "dash")
+    preview = "document.querySelector('.line-preferences canvas').toDataURL()"
+    sample = page.js(preview)
+    page.js("""document.documentElement.dataset.theme =
+        document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.dispatchEvent(new Event('mt5p:theme'))""")
+    assert page.js(preview) != sample
+    page.click("Salvar traço")
+    page.text("Traço salvo nesta aba do treino")
+    page.click("Próximo fechamento")
+    page.text("faltam 239")
+    assert json.loads(page.js("sessionStorage.getItem('treino.mt5p.lineStyles.v1')")) == [
+        {"id": "momentum.cci_20", "tone": "violet", "pattern": "dash"}]
+    assert page.js("localStorage.getItem('mt5p.lineStyles.v1')") == saved
+    assert not feed.calls and not page.errors
 
 
 def _measure_periods(chrome_plus, count, repeats):
