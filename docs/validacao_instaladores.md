@@ -10,6 +10,10 @@
   leituras independentes. Na prova separada com ordem de teste autorizada, conferir
   o retorno local, o código da corretora e a reconciliação no [roteiro](sdk/demo_operacional.md).
 
+- [ ] **Estilo de indicadores no Windows físico** · Em Operar, abrir uma linha pela legenda.
+  Testar a prévia e Esc com teclado, alterar a escala de DPI no monitor e confirmar que o
+  traço salvo reaparece depois de reabrir a mesa.
+
 - [ ] **Mesa no Windows físico** · Em pasta com espaços, seguir o [guia da mesa](MESA_DE_NEGOCIACAO_PLUS.md)
   em 1280 × 720 e em alta densidade. Conferir o teclado, os desenhos salvos, a revisão de
   uma ordem e o cancelamento SIM. Destacar o gráfico para um segundo monitor, mover entre

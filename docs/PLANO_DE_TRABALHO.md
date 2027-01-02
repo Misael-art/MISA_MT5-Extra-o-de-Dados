@@ -597,6 +597,11 @@ com mercado e preços válidos. Cronometrar estes percursos separadamente.
 **Boleta** acompanha a altura externa do gráfico durante a abertura da escada. Conferir o salto
 com a ancoragem do navegador desativada, rolagem intencional, unidades e aba ativa.
 
+**02/01/2027 · [Traços no gráfico da mesa](MESA_DE_NEGOCIACAO_PLUS.md#ajustar-as-linhas-dos-indicadores)** ·
+MP-CHT-07 permite conferir o estilo de uma linha no gráfico antes de salvar. A preferência
+é local. O treino B3 usa armazenamento por aba. As opções de cálculo disponíveis continuam
+sendo as do registro. Conferir uso com teclado, agrupamento, temas e manutenção do preço.
+
 **02/01/2027 · [Mesa do Plus](MESA_DE_NEGOCIACAO_PLUS.md)** · Operar reúne gráfico, desenhos,
 indicadores, fluxo, cotações, alertas, gestão e recibos SIM. A ponte agrupa a leitura da cotação.
 O Treino B3 local oferece três cenários de WIN e três de WDO em M1, com livro e fita fictícios.
