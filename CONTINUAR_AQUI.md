@@ -6,6 +6,10 @@
 
 ## MT5 Plus · Fila de retomada
 
+**[Controle da sessão DEMO](docs/sdk/demo_operacional.md)** · Em ambiente isolado,
+comparar o tempo dos recibos do painel e conferir a exposição após o encerramento.
+Usar o ensaio seco para validar comandos. Registrar a prova de negociação separadamente.
+
 **[Mesa de negociação](docs/MESA_DE_NEGOCIACAO_PLUS.md)** · Em Operar, testar Mesa SIM e Ampliar mesa
 com B3 e Forex. O atalho da mesa pede o ritmo rápido e mantém a boleta fechada. Em Tempos,
 conferir a idade da atualização e a duração da leitura separadamente. Com cotação vencida,

@@ -4,6 +4,12 @@
 
 ### MT5 Plus · integridade do backtest
 
+- [ ] **Controle da DEMO no Windows físico** · Com painel manual e sessão isolada
+  autorizada, registrar doze consultas de estado e o ciclo de pausar, retomar e pausar.
+  Confirmar sequência, comando e exposição. Sem posições, encerrar e conferir duas
+  leituras independentes. Na prova separada com ordem de teste autorizada, conferir
+  o retorno local, o código da corretora e a reconciliação no [roteiro](sdk/demo_operacional.md).
+
 - [ ] **Mesa no Windows físico** · Em pasta com espaços, seguir o [guia da mesa](MESA_DE_NEGOCIACAO_PLUS.md)
   em 1280 × 720 e em alta densidade. Conferir o teclado, os desenhos salvos, a revisão de
   uma ordem e o cancelamento SIM. Destacar o gráfico para um segundo monitor, mover entre

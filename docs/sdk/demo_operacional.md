@@ -142,7 +142,24 @@ horário final por critério de interrupção. Nenhum fechamento global é autor
 canal `robots/session_control.py`. A App grava a fila
 `mt5x_session_<uuid>_control.txt` em Common e o próprio Expert responde em
 `..._control_ack.txt` (seq, estado, exposição própria/ambígua/alheia,
-tentativas e cada ação `remove|close:ticket:retcode`). Serviço/SDK:
+tentativas e ações). Uma ação registra `remove:ticket:retcode` ou
+`close:ticket:retcode`. Na DEMO identificada, fora do Tester, o wrapper
+acrescenta `:call_ok:last_error`. O primeiro valor é o retorno booleano de
+[`OrderSend`](https://www.mql5.com/pt/docs/trading/ordersend), codificado como 1 ou 0.
+Se a chamada falhou, o segundo é o [erro local](https://www.mql5.com/pt/docs/check/getlasterror)
+lido logo em seguida. Em caso de sucesso local o segundo valor é zero. A leitura
+aceita os recibos antigos. O retorno local por si só não confirma execução.
+Para confirmar encerramento, conferir exposição e inventários como abaixo.
+
+Em sessão DEMO o Expert verifica a fila no próximo evento disponível após
+o intervalo mínimo de 50 ms. O relógio e os eventos seguem a cargo do Expert.
+Enquanto espera o recibo, a aplicação o consulta a cada 20 ms pelos dois
+primeiros segundos, depois a cada 250 ms. A sessão pode levar mais tempo
+para responder quando há poucos eventos, carga no terminal ou uma operação
+em curso. Cronometrar ida e volta de `STATUS`, `PAUSE` e `RESUME`
+separadamente da chamada de ordem e da confirmação da corretora.
+
+Comandos do serviço e do SDK
 
 | Ação | Chamada | O que faz |
 |---|---|---|
