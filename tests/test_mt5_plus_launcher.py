@@ -41,6 +41,21 @@ def test_session_state_file_is_private(tmp_path, monkeypatch):
     assert launcher._alive({"port": 1, "key": "x"}) is False
 
 
+@pytest.mark.parametrize("flags,suffix", [([], ""), (["--mesa"], "&mesa=1"), (["--treino-b3"], "&treino=b3")])
+def test_desk_shortcut_reuses_session_and_keeps_key_in_fragment(monkeypatch, tmp_path, flags, suffix):
+    from mt5_extracao.api import __main__ as launcher
+    from mt5_extracao import logging_setup
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(logging_setup, "setup_logging", lambda **kwargs: None)
+    monkeypatch.setattr(launcher, "_alive", lambda previous: True)
+    calls = []
+    monkeypatch.setattr(launcher, "_open", lambda *args: calls.append(args))
+    config = str(tmp_path / "qa.ini")
+    launcher._write_state(launcher.state_path(config), 18765, "teste")
+    assert launcher.main(["--config", config, *flags]) == 0
+    assert calls == [("http://127.0.0.1:18765/entrar#k=teste" + suffix, True)]
+
+
 
 def test_launcher_reuses_sessions_only_from_the_same_installation_and_config(tmp_path, monkeypatch):
     from mt5_extracao.api import __main__ as launcher

@@ -15,7 +15,11 @@ def test_palette_search_keyboard_escape_and_period(chrome_plus):
     page.click("Paleta de comandos")
     page.text("Buscar tela ou período")
     assert page.js('document.activeElement.getAttribute("role")') == "combobox"
-    assert page.js('document.querySelectorAll("[role=listbox] [role=option]").length') == 34
+    entries = page.js("""Array.from(document.querySelectorAll('[role=listbox] [role=option]'),
+        el => [el.firstChild.textContent, el.querySelector('small').textContent])""")
+    assert [name for name, group in entries if group == "Operar"] == [
+        "Mesa de negociação", "Treino B3 local · WIN e WDO"]
+    assert len([name for name, group in entries if group != "Operar"]) == 34
     page.call("Input.insertText", text="vender")
     page.text("Nenhum comando encontrado")
     key(page, "Enter", 13)
@@ -37,6 +41,28 @@ def test_palette_search_keyboard_escape_and_period(chrome_plus):
     wait_for("sete dias", lambda: page.js('document.querySelector(\'[aria-label="Período global"]\').value === "7"'))
     assert page.js("location.hash") == "#/calendario"
     assert not page.js('document.querySelector("dialog[open]") !== null')
+
+
+def test_palette_operate_shortcuts_open_consultation_and_local_training_by_keyboard(chrome_plus):
+    page, _ = chrome_plus
+    page.text("Paleta de comandos")
+    for text, destination in (("mesa de negociacao", "#/operar?destino=mesa"),
+                              ("treino b3", "#/operar?destino=mesa&treino=b3")):
+        key(page, "k", 75, ctrl=True)
+        page.text("Buscar tela ou período")
+        page.call("Input.insertText", text=text)
+        assert page.js('document.querySelectorAll("#command-results [role=option]").length') == 1
+        key(page, "Enter", 13)
+        wait_for(destination, lambda: page.js("location.hash") == destination)
+        if text == "mesa de negociacao":
+            page.text("Restaurar painéis")
+            assert page.js("!document.querySelector('.market-desk').open")
+        else:
+            page.text("WIN.SIM1 · M1 · Treino B3")
+            page.text("Ofertas fictícias")
+            page.text("faltam 240")
+            assert page.js("document.querySelector('.market-desk').open")
+    assert not page.errors
 
 
 def test_reading_layout_keeps_identity_in_tab_and_fits_missing_monitor(chrome_plus):

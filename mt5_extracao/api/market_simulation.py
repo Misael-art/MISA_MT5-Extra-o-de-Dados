@@ -5,19 +5,23 @@ import json
 import math
 import re
 import sqlite3
+import threading
 import time
 import uuid
-from contextlib import closing
+import weakref
+from collections import deque
+from contextlib import closing, contextmanager
+from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
 from mt5_extracao import timeframes
 from mt5_extracao.composition import ultra_gradients as gradients
 from mt5_extracao.strategies import indicators
-from . import chart_orders, simulation as sim
+from . import b3_training, chart_orders, simulation as sim
 
 check = chart_orders._check
-ALLOWED = {"chart.place", "chart.move", "chart.resize", "chart.close", "cancel"}
+ALLOWED = {"chart.place", "chart.move", "chart.resize", "chart.close", "cancel", *sim.MARKET_GROUP}
 MAX_AGE_MS = 10_000
 
 
@@ -72,23 +76,82 @@ def _duration(tf, opening):
     return int(end.timestamp()) - opening
 
 
-def _source(ctx, symbol, tf, source):
+def _bar(t, o, h, low, c):
+    o, h, low, c = map(float, (o, h, low, c))
+    check(all(math.isfinite(p) for p in (o, h, low, c)) and 0 < low <= min(o, c) <= max(o, c) <= h,
+          "Barra sem preços consistentes.")
+    return dict(time=int(t), open=o, high=h, low=low, close=c)
+
+
+def _with_tick_volume(bar, ticks):
+    # Dado de exibição, sem mudar a identidade da série, a cotação do
+    # diário ou a interpretação de negócio/volume real na fita.
+    try:
+        n = int(ticks)
+        if n == ticks and 0 <= n < 2**53:
+            return dict(bar, volume=n)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return bar
+
+
+def _display_bars(bars, frame):
+    if "tick_volume" not in frame:
+        return bars
+    return [_with_tick_volume(bar, ticks) for bar, ticks in zip(bars, frame["tick_volume"])]
+
+
+class ClockMismatch(sim.SimulationError):
+    """Diagnóstico do carimbo, sem publicar preços vencidos."""
+    def __init__(self, message, stamp, offset):
+        super().__init__(message)
+        self.server_stamp = stamp + offset
+        self.offset_hours = offset / 3600000
+
+
+def _live_quote(ctx, owner, tick, step):
+    check(type(step) in (int, float) and math.isfinite(step) and step > 0 and
+          Decimal(str(step)).normalize().as_tuple().exponent >= -12, "Tick do contrato indisponível.")
+    offset = _offset_ms(ctx, owner)
+    stamp = int(tick.time_msc) - offset
+    try:
+        _fresh(stamp)
+    except sim.SimulationError as error:
+        # Um mercado fechado também produz ticks antigos. Mostrar os dois
+        # dados verificáveis sem inferir um fuso pelo atraso.
+        try:
+            raw = time.strftime("%d/%m/%Y %H:%M:%S", time.gmtime((stamp + offset) / 1000))
+        except (OverflowError, ValueError, OSError):
+            raise error from None
+        raise ClockMismatch(f"{error} Último carimbo MT5 {raw} · fuso aplicado UTC{offset/3600000:+g} h.",
+                            stamp, offset) from None
+    bid, ask = _ticks(tick.bid, step), _ticks(tick.ask, step)
+    check(bid <= ask, "Bid e ask divergentes.")
+    return bid, ask, stamp, offset
+
+
+def _live_book(owner, symbol, tf, step):
+    return sim._digest([symbol, tf.name, "terminal", step, sim._digest(owner)])
+
+
+def _in_bar(opening, server_stamp, tf):
+    check(opening * 1000 <= server_stamp < (opening + _duration(tf, opening)) * 1000,
+          "Cotação fora da barra do terminal. Recarregue a fonte.")
+
+
+def _source(ctx, symbol, tf, source, *, compact=False, history_count=None):
     import pandas as pd
 
     offset, trade = 0, None
     if source == "terminal":
-        observed = ctx.gateway.chart_observation(symbol, tf.mt5)
+        size = 1 if compact else history_count
+        observed = (ctx.gateway.chart_observation(symbol, tf.mt5, count=size)
+                    if size else ctx.gateway.chart_observation(symbol, tf.mt5))
         check(observed, "Cotação indisponível. Confira o terminal e a identidade da fonte.")
         owner, tick, step, raw = observed
-        check(isinstance(step, (float, int)) and math.isfinite(step) and step > 0, "Tick do contrato indisponível.")
-        frame = pd.DataFrame(raw)
-        server_stamp = int(tick.time_msc)
-        offset = _offset_ms(ctx, owner)
-        stamp = server_stamp - offset
-        _fresh(stamp)
-        bid, ask = _ticks(tick.bid, step), _ticks(tick.ask, step)
-        check(bid <= ask, "Bid e ask divergentes.")
-        revision = sim._digest(owner)
+        bid, ask, stamp, offset = _live_quote(ctx, owner, tick, step)
+        server_stamp = stamp + offset
+        key = _live_book(owner, symbol, tf, step)
         if re.fullmatch("[A-Z]{4}[3456]", symbol) and hasattr(ctx.gateway, "cash_contract"):
             if ctx.gateway.cash_contract(symbol, owner):
                 # LAST e negócio efetivo. Mudança de bid/ask não reaproveita volume anterior.
@@ -97,9 +160,19 @@ def _source(ctx, symbol, tf, source):
                     trade = dict(price=_ticks(tick.last, .01), size=int(tick.volume_real), stamp=server_stamp)
                 else:
                     trade = {}
+        if compact:
+            current = _bar(*(raw[-1][k] for k in ("time", "open", "high", "low", "close")))
+            _in_bar(current["time"], server_stamp, tf)
+            return key, [current], None, step, bid, ask, stamp, offset, trade
+        frame = pd.DataFrame(raw)
         times = [int(t) for t in frame.time]
-        check(times and times[-1] * 1000 <= server_stamp < (times[-1] + _duration(tf, times[-1])) * 1000,
-              "Cotação fora da barra do terminal. Recarregue a fonte.")
+        check(times, "Histórico insuficiente.")
+        _in_bar(times[-1], server_stamp, tf)
+    elif source == "treino":
+        check(b3_training.scenario(symbol) and tf.name == "M1", "Cenário inválido para treino B3.")
+        frame, step = b3_training.series(symbol, tf.name)
+        times = [int(t.value // 10**9) for t in frame.time]
+        bid = ask = stamp = None
     else:
         frame, _ = ctx.bars(symbol, tf.name, 180, "base")
         times = [int(t.value // 10**9) for t in frame.time]
@@ -112,15 +185,12 @@ def _source(ctx, symbol, tf, source):
         if decimals is None:
             raise PrecisionUnavailable(symbol, tf, past, times)
         step = 10.0 ** -decimals
-        bid = ask = stamp = revision = None
-    check(len(times) >= 18 and all(b > a for a, b in zip(times, times[1:])), "Histórico insuficiente ou fora de ordem.")
-    bars = []
-    for t, row in zip(times, frame.itertuples()):
-        o, h, low, c = [float(x) for x in (row.open, row.high, row.low, row.close)]
-        check(all(math.isfinite(p) for p in (o, h, low, c)) and 0 < low <= min(o, c) <= max(o, c) <= h,
-              "Barra sem preços consistentes.")
-        bars.append(dict(time=t, open=o, high=h, low=low, close=c))
-    key = sim._digest([symbol, tf.name, source, step, revision or sim._digest(bars)])
+        bid = ask = stamp = None
+    check(len(times) >= min(18, history_count or 18) and all(b > a for a, b in zip(times, times[1:])),
+          "Histórico insuficiente ou fora de ordem.")
+    bars = [_bar(t, r.open, r.high, r.low, r.close) for t, r in zip(times, frame.itertuples())]
+    if source in ("base", "treino"):
+        key = sim._digest([symbol, tf.name, source, step, sim._digest(bars)])
     return key, bars, frame, step, bid, ask, stamp, offset, trade
 
 
@@ -128,7 +198,7 @@ def _plan(command, grid, quote):
     """Plano congelado antes do primeiro fill. Grades permanecem em re-simulação."""
     if grid is None:
         return [command]
-    check(quote["source"] in ("base", "terminal"), "Fonte de simulação desconhecida.")
+    check(quote["source"] in ("base", "terminal", "treino"), "Fonte de simulação desconhecida.")
     vector = isinstance(grid, dict) and grid.get("mode") == "gradiente_vetor"
     fields = {"mode", "levels", "distance"} | ({"volumes"} if vector else set())
     check(isinstance(grid, dict) and set(grid) == fields
@@ -174,7 +244,7 @@ def _plan(command, grid, quote):
 def _react(db, events, parent, now, quote):
     """Reage só depois dos fills e das saídas deste fechamento, no mesmo commit."""
     items = sim._snapshot(events)[0]
-    for event in list(events):
+    for event in list(sim._account_events(events)):
         if not event.get("plan"):
             continue
         gid = event["intent"]["grid_id"]
@@ -208,7 +278,7 @@ def _react(db, events, parent, now, quote):
             total = sum(i["open"] for i in filled)
             cost = sum(i["entry_price"] * i["open"] for i in filled)
             average = gradients.average(sign, cost, total)
-            first_fill = next(e["intent"] for e in events if e.get("intent") and
+            first_fill = next(e["intent"] for e in sim._account_events(events) if e.get("intent") and
                               e["intent"]["intent_id"] == gid and e["intent"]["open"])
             target = average + first_fill["protection"]["target"] - root["entry_price"]
             for i in group:
@@ -219,7 +289,7 @@ def _react(db, events, parent, now, quote):
             first = next((i for i in group if i["pending"]), None)
             if not first:
                 continue
-            initial = next(e["intent"] for e in events if e.get("plan") and
+            initial = next(e["intent"] for e in sim._account_events(events) if e.get("plan") and
                            e["intent"]["grid_id"] == gid and e["intent"]["intent_id"] != gid)
             origin = root["chart"].get("grid_basis", event["command"]["level"])
             stride = abs(initial["chart"]["level"] - origin)
@@ -327,10 +397,59 @@ def _verify_preset(db, command, ref):
           == (p["method"], p["parameter"], stop, target, targets), "Saídas divergentes da revisão selecionada.")
 
 
+def _manage_wallet(db, events, command, quote, now):
+    """Cancela antes de liquidar. Todas as pernas e o recibo são atômicos."""
+    scope, action = command["scope"], command["action"]
+    state = sim._result(events)
+    check(state["reconciled"], "Confira a execução incerta antes de alterar a carteira.")
+    rows = [i for i in state["intents"] if i["scope"] == scope]
+    pending = [i for i in rows if i["pending"]]
+    opened = [i for i in rows if i["open"]]
+    closing = action != "chart.cancel_all"
+    check(pending or (closing and opened), "Nenhum saldo elegível nesta carteira SIM.")
+
+    def append(operation, uid, **fields):
+        child = dict(request_id=str(uuid.uuid4()), scope=scope, expected_seq=len(events),
+                     action=operation, intent_id=uid, **fields)
+        sim._validate(child)
+        sim._append(db, events, child, now, parent=command["request_id"])
+        return child
+
+    if action == "chart.reverse":
+        check(opened and len({i["side"] for i in opened}) == 1 and not pending and
+              not any(i.get("grid_id") for i in opened),
+              "Para inverter, cancele as pendências e mantenha posições de um único lado sem grade.")
+        stop, target = command["stop_ticks"], command["target_ticks"]
+        check(type(stop) is int and type(target) is int and 0 < stop <= 10**6 and 0 < target <= 10**6
+              and stop > quote["ask"] - quote["bid"], "Confira stop, spread e alvo da inversão.")
+    for item in pending:
+        append("cancel", item["intent_id"])
+    if closing:
+        for item in opened:
+            append("chart.close", item["intent_id"], volume=item["open"])
+    if action == "chart.reverse":
+        sign = -1 if opened[0]["side"] == "compra" else 1
+        price = quote["ask" if sign == 1 else "bid"]
+        volume = sum(i["open"] for i in opened)
+        uid = str(uuid.uuid4())
+        entry = append("chart.place", uid, side="compra" if sign == 1 else "venda", level=price,
+                       kind="market", limit_price=None, validity="gtc", volume=volume,
+                       account_mode=opened[0]["chart"]["account_mode"], method="ponto_fixo", parameter=1,
+                       stop=price-sign*stop, target=price+sign*target)
+        # A inversão não é um tick. Não antecipar expirações ou proteções
+        # de outra carteira ao preencher a entrada recém-criada.
+        chart_orders.advance(db, events, entry, now, price, only_intent=uid)
+        check(sim._snapshot(events)[0][uid]["open"] == volume,
+              "Inversão recusada. A posição anterior foi preservada.")
+    sim._append(db, events, command, now, affected=len(pending)+(len(opened) if closing else 0))
+
+
 def _apply(db, events, data, quote, now):
     command = data["command"]
     sim._validate(command)
     check(command["action"] in ALLOWED, "O gráfico não aceita cotações ou execução informadas pelo cliente.")
+    if command["action"] != "chart.place":
+        check("grid" not in data and "preset" not in data, "O plano só se aplica a uma entrada.")
     if "preset" in data:
         _verify_preset(db, command, data["preset"])
     previous = next((e for e in events if e["command"]["request_id"] == command["request_id"]), None)
@@ -341,6 +460,8 @@ def _apply(db, events, data, quote, now):
         check(same, "Pedido reutilizado.")
         return
     check(command["expected_seq"] == len(events), "O mercado ou a posição mudou. Confira a nova revisão.")
+    if command["action"] in sim.MARKET_GROUP:
+        return _manage_wallet(db, events, command, quote, now)
     old = sim._snapshot(events)[0].get(command["intent_id"])
     check(not old or not old.get("grid_id") or command["action"] in ("cancel", "chart.close"),
           "O plano controla os níveis. Cancele as pendências ou encerre o conjunto.")
@@ -409,37 +530,142 @@ def _cash(db, data, trade):
     return state
 
 
+def _wallets(state):
+    """Um resumo por carteira, com saldo e custo na mesma unidade do diário."""
+    positions = {i["intent_id"]: i for i in state["intents"]}
+    rows = sim._portfolios(positions, state["deals"], state["risk_day"], state["reconciled"])
+    for row in rows:
+        own = [i for i in positions.values() if i["scope"] == row["scope"]]
+        row["pending"] = sum(i["pending"] for i in own)
+        row["open"] = sum(i["open"] for i in own)
+        row["sides"] = []
+        for side in ("compra", "venda"):
+            opened = [i for i in own if i["side"] == side and i["open"]]
+            volume = sum(i["open"] for i in opened)
+            if volume:
+                average = sum(i["entry_price"] * i["open"] for i in opened) / volume
+                row["sides"].append(dict(side=side, volume=volume, average=average))
+    return rows
+
+
+def _prior_quote(events):
+    return next((e["command"]["quote"] for e in reversed(events) if e["state"] == "COTACAO"), None)
+
+
+def chart_studies(ctx, body):
+    """Recalcula no registro de Operar somente barras fechadas no cursor desta mesa."""
+    import pandas as pd
+
+    fields = {"source", "symbol", "timeframe", "book", "cursor", "indicators"}
+    history_count = None
+    if isinstance(body, dict) and "count" in body:
+        history_count = body["count"]
+        check(body.get("source") == "terminal" and type(history_count) is int and 10 <= history_count <= 5000,
+              "A janela de consulta exige o terminal e de 10 a 5.000 barras.")
+        fields.add("count")
+    check(isinstance(body, dict) and set(body) == fields and body["source"] in ("base", "terminal", "treino") and
+          isinstance(body["symbol"], str) and 0 < len(body["symbol"]) <= 64 and body["symbol"].isprintable() and
+          isinstance(body["timeframe"], str) and body["timeframe"] in timeframes.Timeframe.__members__ and
+          isinstance(body["book"], str) and type(body["cursor"]) is int and
+          isinstance(body["indicators"], list) and len(body["indicators"]) <= 256 and
+          (history_count is not None or len(body["indicators"]) > 0) and
+          all(isinstance(k, str) and 0 < len(k) <= 100 for k in body["indicators"]),
+          "Confira a série e os indicadores da mesa.")
+    tf = timeframes.Timeframe[body["timeframe"]]
+    source = body["source"]
+    book, bars, frame, *_ = _source(ctx, body["symbol"], tf, source, history_count=history_count)
+    check(book == body["book"], "Conta ou série alterada. Reabra o gráfico.")
+    if source == "terminal":
+        check(bars[-1]["time"] == body["cursor"], "A vela virou. Aguardando o novo fechamento.")
+        end = len(bars)-1
+        frame["time"] = pd.to_datetime(frame["time"], unit="s")
+    else:
+        # Nunca confiar no cursor enviado pela tela para revelar barras futuras.
+        path = Path(ctx.config_path).resolve().with_name("market-sim-" + book + ".sqlite3")
+        check(path.is_file() and not path.is_symlink(), "Inicie a reprodução para calcular os indicadores.")
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.execute("BEGIN")
+            prior = _prior_quote(sim._read_journal(db))
+        check(prior and prior["book"] == book and prior["bar"]["time"] == body["cursor"],
+              "O ponto da reprodução mudou. Confira os indicadores novamente.")
+        end = prior["index"]+1
+        check(0 < end <= len(bars) and bars[end-1] == prior["bar"], "Fechamento da reprodução divergente.")
+    keys = list(dict.fromkeys(body["indicators"]))
+    catalog = {i["id"]: i for i in ctx._chart_indicators()} if keys else {}
+    check(all(k in catalog and catalog[k]["plot"] and not catalog[k].get("angular_output") for k in keys),
+          "Use indicadores do registro de preço. A investigação de angulação fica na consulta.")
+    times = [b["time"] for b in bars[:end]]
+    studies = ctx._indicators(frame.iloc[:end].copy(), times, keys, symbol=body["symbol"],
+                              timeframe=tf.name, source=source)
+    result = dict(book=book, cursor=body["cursor"], last_open=times[-1], count=end, indicators=studies)
+    if history_count:
+        result["history"] = _display_bars(bars, frame)
+    return result
+
+
+def _recent_executions(events):
+    """Usar a vela da observação que liquidou o negócio, inclusive na virada de fuso."""
+    recent = deque(maxlen=50)
+    bar = None
+    for event in sim._account_events(events):
+        if event["state"] == "COTACAO":
+            bar = event["command"]["quote"]["bar"]["time"]
+        if event["deal"]:
+            recent.append(dict(event["deal"], bar_time=bar))
+    return list(recent)
+
+
 def _session(db, events, data, market):
     book, bars, frame, step, bid, ask, stamp, offset, trade = market
     op, source = data["op"], data["source"]
-    previous = next((e for e in reversed(events) if e["state"] == "COTACAO"), None)
-    prior = previous["command"]["quote"] if previous else None
-    if source == "base":
-        index = prior["index"] if prior else max(15, len(bars) - 31)
+    prior = _prior_quote(events)
+    if source in ("base", "treino"):
+        first = b3_training.HISTORY if source == "treino" else max(16, len(bars) - 30)
+        index = prior["index"] if prior else first-1
         if op == "next":
             check(prior and data.get("seq") == len(events) and index + 1 < len(bars),
                   "Fim da reprodução ou revisão alterada.")
             index += 1
         bid = ask = _ticks(bars[index]["close"], step)
         stamp = bars[index]["time"] * 1000
+        if source == "treino":
+            ask += 1
+            stamp += 59_999
     else:
         _fresh(stamp)
         check(op != "next", "Avanço manual exclusivo da base.")
         index = len(bars) - 1
         if prior:
             check(stamp >= prior["stamp"], "Cotação anterior à última observação.")
-    # O valor do ATR é sempre anterior à barra selecionada.
-    atr = indicators.atr(frame.iloc[:index], 14).iloc[-1]
+    # ATR de barras fechadas. Só a sincronização da mesma vela pode usar o
+    # valor já conferido no diário. Toda ação relê a janela completa.
+    if frame is None:
+        atr_ticks, index = prior["atr"], prior["index"]
+        bar = bars[-1]
+    else:
+        atr = indicators.atr(frame.iloc[:index], 14).iloc[-1]
+        atr_ticks = math.ceil(round(float(atr) / step, 8)) if math.isfinite(atr) else 0
+        bar = bars[index]
     quote = dict(book=book, symbol=data["symbol"], timeframe=data["timeframe"], source=source, index=index,
-                 bar=bars[index], bid=bid, ask=ask, stamp=stamp, step=step,
-                 atr=math.ceil(round(float(atr) / step, 8)) if math.isfinite(atr) else 0)
+                 bar=bar, bid=bid, ask=ask, stamp=stamp, step=step, atr=atr_ticks)
     if source == "terminal":
         tf = timeframes.Timeframe[data["timeframe"]]
         quote["server_stamp"] = stamp + offset
-        quote["duration"] = _duration(tf, bars[index]["time"])
-    changed = not prior or any(quote[k] != prior[k] for k in ("bid", "ask", "bar", "index"))
-    now = stamp if source == "base" else time.time_ns() // 1_000_000
+        quote["duration"] = _duration(tf, bar["time"])
+    changed = not prior or any(quote[k] != prior[k] for k in ("bid", "ask", "bar", "index", "atr"))
+    now = stamp if source in ("base", "treino") else time.time_ns() // 1_000_000
     check(not events or now >= events[-1]["time_msc"], "Relógio anterior ao último registro.")
+    # Uma mesa sem exposição só acompanha preços. Não acrescentar milhares
+    # de marcas ociosas ao diário de quem está preparando uma primeira ordem.
+    # A revisão é uma dica de leitura, nunca autoriza pular uma liquidação.
+    following = (data.get("follow_seq") == len(events) and frame is None and trade is None and
+                 prior is not None and now // sim.DAY_MS == events[-1]["time_msc"] // sim.DAY_MS)
+    if following:
+        items, _, halted = sim._snapshot(events)
+        if not halted and not any(i["open"] or i["pending"] or i["state"] == "INCERTA" for i in items.values()):
+            _cash(db, data, trade)  # também recusa estoque B3 que perdeu a fonte
+            return dict(observation=True, book=book, quote=dict(quote, spread=ask-bid), seq=len(events),
+                        presets=_presets(db))
     if op in ("preview", "confirm"):
         check(prior and not changed, "Cotação alterada. Atualize o gráfico e confira novamente.")
     token = sim.MARKET.set(quote)
@@ -456,35 +682,113 @@ def _session(db, events, data, market):
             _apply(db, events, data, quote, now)
         cash = _cash(db, data, trade) if source == "terminal" else None
         check(op not in ("cash_arm", "cash_exit") or cash, "Harmônico exige ação à vista B3 elegível.")
-        state = sim._result(events)
+        # Na mesma revisão de partida, sem ações nem movimentos de ordem,
+        # a tela fechada de recibos não precisa serializar o dossiê inteiro.
+        passive = following and not cash and len(events) == start + int(changed)
+        state = sim._result(events, defer_digest=passive)
         for i in state["intents"]:
             if i.get("grid_id"):
-                i["plan"] = next(e["plan"] for e in events if e.get("plan") and
+                i["plan"] = next(e["plan"] for e in sim._account_events(events) if e.get("plan") and
                                  e["intent"]["intent_id"] == i["grid_id"])
         risk = state["reserved"] + state["exposure"]
         bands = {}
-        if source == "base":
+        if source in ("base", "treino"):
             from ..analytics.harmonic_bands import preview
             # Usar só o histórico disponível quando a reprodução começou.
-            prices = [_ticks(bar["close"], step) for bar in bars[:max(16, len(bars) - 30)]]
+            prices = [_ticks(bar["close"], step) for bar in bars[:first]]
             for count in (3, 5, 8, 12):
                 try:
                     bands[str(count)] = preview(prices, count)
                 except ValueError:
                     continue  # A precisão observada é insuficiente para separar todos os níveis.
         return dict(book=book, presets=_presets(db), quote=quote, seq=len(events), intents=state["intents"],
+                    spread=ask-bid, wallets=_wallets(state), daily_loss=state["daily_loss"],
+                    risk_limit=sim.LIMIT, risk_pct=risk * 100 / sim.CAPITAL,
                     harmonic=bands, cash=cash,
                     reserved_plan=risk, available=state["remaining"], realized=state["realized"],
                     floating=state["floating"], net=state["performance"]["summary"].get("net"),
-                    deals=state["deals"][-50:], digest=state["digest"], net_position=state.get("net_position"),
-                    history=bars[:index + 1], remaining=len(bars) - index - 1,
+                    deals=_recent_executions(events), digest=state["digest"], net_position=state.get("net_position"),
+                    history=[] if data.get("compact") else _display_bars(bars[:index + 1], frame),
+                    remaining=0 if source == "terminal" else len(bars) - index - 1,
                     events=[dict(seq=e["seq"], state=e["state"], action=e["command"]["action"],
                                  trigger=e.get("trigger")) for e in events[-12:]])
     finally:
         sim.MARKET.reset(token)
 
 
+def _begin(db):
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, request_id TEXT UNIQUE, payload TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS exit_presets(scope TEXT, name TEXT, version INTEGER, "
+               "payload TEXT NOT NULL, PRIMARY KEY(scope, name, version))")
+
+
+def _file_revision(path):
+    check(not path.is_symlink(), "Diário de SIM inválido.")
+    stat = path.stat()
+    return path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+class _Follow:
+    """Uma janela verificada no cache da API. Só para acompanhar, nunca para uma ação."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.db = self.events = self.file = self.version = None
+
+    def discard(self):
+        if self.db is not None:
+            self.close()
+        self.db = self.events = self.file = self.version = None
+
+    @contextmanager
+    def transaction(self, path):
+        # Comparar data_version apenas na MESMA conexão, depois de excluir
+        # escritores. Edição por outra janela invalida a sequência inteira.
+        with self.lock:
+            retain = False
+            try:
+                if self.db is not None and (not path.is_file() or self.file != _file_revision(path)):
+                    self.discard()
+                if self.db is None:
+                    self.db = sqlite3.connect(path, check_same_thread=False)
+                    self.close = weakref.finalize(self, self.db.close)
+                db = self.db
+                with db:
+                    _begin(db)
+                    version = db.execute("PRAGMA data_version").fetchone()
+                    if self.events is None or version is None or version != self.version:
+                        self.events = sim._MarketJournal(sim._read_journal(db, migrate=True))
+                    start, changes = len(self.events), db.total_changes
+                    yield db, self.events
+                    # Cada evento é uma inserção e seu selo. Conferir o que
+                    # realmente entrou antes de reaproveitar o índice.
+                    delta = len(self.events) - start
+                    check(db.total_changes - changes == 2 * delta and
+                          sim._read_journal(db, after=start) == self.events[start:],
+                          "Divergência ao gravar o diário simulado.")
+                self.file, self.version = _file_revision(path), version
+                retain = len(self.events) <= 16384 and self.file[3] <= 24 * 1024**2
+            finally:
+                if not retain:
+                    self.discard()
+
+
+@contextmanager
+def _journal(ctx, path, follow):
+    if follow and hasattr(ctx, "cached"):
+        with ctx.cached("market.follow", 60, _Follow).transaction(path) as pair:
+            yield pair
+    else:
+        with closing(sqlite3.connect(path)) as db, db:
+            _begin(db)
+            yield db, sim._read_journal(db, migrate=True)
+
+
 def market_session(ctx, data):
+    if isinstance(data, dict) and data.get("source") == "treino":
+        check(data.get("op") in ("sync", "next", "preview", "confirm", "save_exit"),
+              "Ação indisponível no treino B3.")
     check(isinstance(data, dict), "Informe uma ação de SIM.")
     study = data.get("op") == "study_preview"
     if study:
@@ -509,23 +813,39 @@ def market_session(ctx, data):
         fields.add("preset")
     if op == "sync" and "book" not in data:
         fields.remove("book")
-    check(set(data) == fields and data["source"] in ("terminal", "base") and
+    elif op == "sync" and data.get("source") == "terminal" and data.get("compact") is True:
+        fields.add("compact")
+        if "follow_seq" in data:
+            check(type(data["follow_seq"]) is int and 0 < data["follow_seq"] <= 2**53-1,
+                  "Revisão inválida para acompanhar a cotação.")
+            fields.add("follow_seq")
+    check(set(data) == fields and data["source"] in ("terminal", "base", "treino") and
           isinstance(data["symbol"], str) and 0 < len(data["symbol"]) <= 64 and
           isinstance(data["timeframe"], str) and data["timeframe"] in timeframes.Timeframe.__members__,
           "Contexto inválido. Preços são obtidos apenas da fonte.")
     tf = timeframes.Timeframe[data["timeframe"]]
-    market = _source(ctx, data["symbol"], tf, data["source"])
+    market = _source(ctx, data["symbol"], tf, data["source"], compact=data.get("compact", False))
     book = market[0]
     check(data.get("book", book) == book, "Conta, contrato ou série alterada. Reabra o gráfico.")
     path = Path(ctx.config_path).resolve().with_name("market-sim-" + book + ".sqlite3")
     check(not path.is_symlink(), "Diário de SIM inválido.")
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
-        db.execute("CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY, request_id TEXT UNIQUE, payload TEXT NOT NULL)")
-        db.execute("CREATE TABLE IF NOT EXISTS exit_presets(scope TEXT, name TEXT, version INTEGER, "
-                   "payload TEXT NOT NULL, PRIMARY KEY(scope, name, version))")
-        events = sim._read_journal(db, migrate=True)
+    # Estoque harmônico tem seu próprio registro de negócios. O índice
+    # incremental atende exclusivamente ao seguidor de cotações do diário.
+    follow = "follow_seq" in data and market[-1] is None
+    with _journal(ctx, path, follow) as (db, events):
+        if data.get("compact"):
+            if not isinstance(events, sim._MarketJournal):
+                events = sim._MarketJournal(events)
+            prior = _prior_quote(events)
+            if not prior or prior["book"] != book or prior["bar"]["time"] != market[1][-1]["time"]:
+                market = _source(ctx, data["symbol"], tf, data["source"])
+                check(market[0] == book, "Conta ou contrato alterado na virada da vela.")
         result = _session(db, events, data, market)
+        if data["source"] == "treino":
+            result["training"] = b3_training.snapshot(result["quote"])
+            b3_training.project_brl(result)
+        if follow:
+            result = deepcopy(result)
         if data["source"] == "terminal" and op != "sync":
             _fresh(result["quote"]["stamp"])
         if op == "preview":

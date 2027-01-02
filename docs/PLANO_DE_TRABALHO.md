@@ -143,11 +143,16 @@ W1 e MN1. A existência de barras depende da fonte. O mês termina na virada do 
 e MN1, com origem Terminal e sem indicadores, a primeira janela operacional é de até 180 barras. A carga maior
 continua disponível sob demanda, com aviso. A ausência de histórico não autoriza trocar a fonte em silêncio.
 
-Com Simular neste gráfico aberto, a consulta automática em primeiro plano mira um início a cada 100 ms,
-aguarda a leitura anterior e desacelera com a aba oculta. A tela mostra o intervalo efetivo e a idade do tick
-ao receber a resposta. Não use esses números como latência de execução. A confirmação exige nova leitura.
-O fluxo é amostrado. As estratégias nativas precisam de validação separada pelo executor. A abertura da tela
-não liga Experts nem altera permissões. Fora da mesa SIM o estudo permanece uma fotografia da consulta.
+Na origem Terminal, a [mesa](MESA_DE_NEGOCIACAO_PLUS.md) consulta o preço por WebSocket em primeiro
+plano. Os ritmos rápido, padrão e econômico miram intervalos de 20, 40 e 100 ms. O atalho da mesa
+seleciona rápido e mantém a boleta fechada. O fluxo é amostrado.
+A vela em formação acompanha o preço. Os indicadores da consulta usam fechamentos e a investigação de
+angulação conserva a fotografia inicial. Com exposição SIM, a mudança de preço solicita nova leitura do
+diário. O acompanhamento aguarda a leitura anterior e também confere o estado após 750 ms sem nova
+solicitação. Ocultar a aba suspende o acompanhamento. Ao voltar, use **Reler mercado SIM**.
+Toda confirmação exige nova leitura. Os tempos de consulta e de atualização do gráfico não medem
+execução. As estratégias nativas precisam de validação separada pelo executor. Abrir a mesa não liga
+Experts nem altera permissões.
 
 **F1 · MT5 em segundo plano.** O Plus inicia sem obrigar a conexão. A opção Segundo plano começa selecionada.
 Conectar exige confirmação. No Linux o processo busca Xvfb com xvfb-run e xauth, ou KWin com Xwayland e D-Bus.
@@ -580,6 +585,22 @@ Comando de testes padrão (use o Python do `.venv`):
 ```
 
 ## Painel de status
+
+**02/01/2027 · [Mesa do Plus](MESA_DE_NEGOCIACAO_PLUS.md)** · Operar reúne gráfico, desenhos,
+indicadores, fluxo, cotações, alertas, gestão e recibos SIM. A ponte agrupa a leitura da cotação.
+O Treino B3 local oferece três cenários de WIN e três de WDO em M1, com livro e fita fictícios.
+Cada cenário mantém um diário por fechamentos e dispensa conexão com o MT5.
+Na prova Linux, conferir a zeragem em 1280 × 720 e após o salto para a boleta em 390 × 844.
+Ao destacar o gráfico, verificar a mesma série e o retorno antes de abrir a boleta. O pedido de
+mais velas na borda esquerda precisa manter o recorte, a conta e os desenhos. Na troca de período
+(NFR-P3), preços novos exigem uma leitura mesmo com estudos reaproveitados.
+O ensaio em navegador com relógio sintético inclui a espera pela consulta na idade do tick.
+Conferir NFR-P2 com 5.000 velas e três indicadores. Os percentis de quadros usam a mesma
+base de tempo em cada gesto, com descarte dos callbacks de capturas anteriores.
+Medir em separado leitura, transporte, idade na tela e ping do terminal. Para MP-FLX, MP-CHT,
+MP-BOL e NFR-P1, repetir o roteiro em fontes B3 e Forex identificadas, com e sem ofertas,
+queda da ponte e verificação do relógio. O acesso à conta e os cálculos de contrato são de
+leitura. F6–F8 e REAL mantêm as condições da especificação.
 
 **Atualização de 03/11/2026:** a composição de desenvolvimento reconciliada é
 App E14 `0993ae7`/PR279, HADOUKEN `d4d389e`/PR84 e Safety `27b8599`/PR11.

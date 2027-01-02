@@ -45,6 +45,10 @@ ENTRY_ACTIONS = {"chart.place", "chart.resize", "reserve", "amend", "accept", "f
                  "robot.reserve", "robot.start_reserved", "robot.start", "robot.resume"}
 PENDING = {"PENDENTE_SIM", "LIMITE_ATIVO", "GRAVADA", "ACEITA", "PARCIAL"}
 GROUP = {"cancel_scope", "exit_scope"}
+# Exclusivos da carteira do gráfico. A boleta de cenários tem outra
+# liquidação e continua exigindo o bloqueio no fluxo de emergência.
+MARKET_GROUP = {"chart.cancel_all": set(), "chart.flatten": set(),
+                "chart.reverse": {"stop_ticks", "target_ticks"}}
 CONTROL = {"wallet_limit", "wallet_rules", "wallet_create", "wallet_archive"} | ACCOUNT_ACTIONS | GROUP
 
 
@@ -69,14 +73,16 @@ def _validate(data):
     if not isinstance(data, dict):
         raise SimulationError("Informe o comando da simulação.", 400)
     action = data.get("action")
-    if not isinstance(action, str) or action not in FIELDS and action not in ACTIONS and action not in chart_fields:
+    group = MARKET_GROUP if MARKET.get() else {}
+    if not isinstance(action, str) or action not in FIELDS and action not in ACTIONS and action not in chart_fields and action not in group:
         raise SimulationError("Ação de simulação desconhecida.", 400)
-    required = {"action", "request_id", "scope", "expected_seq"} | (FIELDS.get(action) if action in FIELDS else chart_fields.get(action, ACTIONS.get(action)))
+    fields = next(mapping[action] for mapping in (FIELDS, chart_fields, ACTIONS, group) if action in mapping)
+    required = {"action", "request_id", "scope", "expected_seq"} | fields
     if action == "chart.place":
         required.update({"calendar", "targets"}.intersection(data))
     if action == "reserve" and ("stop" in data or "target" in data):
         required.update(("stop", "target"))
-    if action not in CONTROL and (action not in ACTIONS or action == "robot.reserve"):
+    if action not in CONTROL and action not in group and (action not in ACTIONS or action == "robot.reserve"):
         required.add("intent_id")
     scopes = (SCOPE, ACCOUNT) if action in ACCOUNT_ACTIONS else PORTFOLIOS
     if set(data) != required or data["scope"] not in scopes or type(data["expected_seq"]) is not int:
@@ -273,18 +279,52 @@ def _last_mark(events):
     return next((e for e in reversed(events) if e["deal"] or e["state"] == "COTACAO"), None)
 
 
+class _MarketJournal(list):
+    """Índices do diário verificado. A lista mantém a sequência completa e todos os preços."""
+    def __init__(self, events):
+        super().__init__(events)
+        self.prices = []
+        self.accounting = []
+        self._quoted = False
+        for event in events:
+            self._index(event)
+
+    def _index(self, event):
+        quoted = event["state"] == "COTACAO"
+        if quoted:
+            self.prices.append(event["command"]["price"])
+        # Entre efeitos no saldo, só a marca final altera o patrimônio
+        # corrente. Manter a marca que precede cada execução e cada comando.
+        pure = (quoted and not event["intent"] and not event["deal"] and
+                event["command"]["action"] == "chart.quote" and event["command"]["scope"] == SCOPE
+                and "deployment" not in event and "plan" not in event)
+        if pure and self._quoted:
+            self.accounting[-1] = event
+        else:
+            self.accounting.append(event)
+        self._quoted = pure
+
+    def append(self, event):
+        super().append(event)
+        self._index(event)
+
+
+def _account_events(events):
+    return events.accounting if isinstance(events, _MarketJournal) else events
+
+
 def _limits(events):
-    return {e["command"]["scope"]: e["command"]["limit"] for e in events
+    return {e["command"]["scope"]: e["command"]["limit"] for e in _account_events(events)
             if e["command"]["action"] == "wallet_limit"}
 
 
 def _wallet_rules(events):
-    return {e["command"]["scope"]: e["command"] for e in events if e["command"]["action"] == "wallet_rules"}
+    return {e["command"]["scope"]: e["command"] for e in _account_events(events) if e["command"]["action"] == "wallet_rules"}
 
 
 def _profiles(events):
     profiles = {}
-    for event in events:
+    for event in _account_events(events):
         data = event["command"]
         if data["action"] == "wallet_create":
             profiles[data["scope"]] = {k: data[k] for k in ("name", "code", "magic", "capital", "color")}
@@ -664,7 +704,7 @@ def _filled(item, deal):
 
 def _snapshot(events):
     items, deals, halted = {}, [], False
-    for event in events:
+    for event in _account_events(events):
         item = event["intent"]
         if item:
             items[item["intent_id"]] = item.copy()
@@ -779,7 +819,7 @@ def _cash_days(deals, calendar, balance):
     return [rows[key] for key in sorted(rows)]
 
 
-def _result(events, *, cut=None):
+def _result(events, *, cut=None, defer_digest=False):
     items, deals, halted = _snapshot(events)
     reserved, exposure = _risk(items.values())
     ops = projection.operations(deals)
@@ -790,7 +830,10 @@ def _result(events, *, cut=None):
             or sum(d["net"] for d in calendar["days"]) != perf["summary"].get("net", 0)):
         raise SimulationError("Divergência na projeção dos negócios simulados.")
     valuation = _valuation(events, list(items.values()), reserved, exposure, realized, perf)
-    curve = _confirmed_curve(events)
+    # Só a resposta interna de marcação consome o patrimônio final sem a
+    # curva. Recibos, cortes e dossiês usam a série original ponto a ponto.
+    passive = defer_digest and MARKET.get() and not cut
+    curve = _confirmed_curve(_account_events(events) if passive else events)
     if (curve[-1]["balance"] != valuation["balance"]
             or valuation["reconciled"] and curve[-1]["equity"] != valuation["equity"]):
         raise SimulationError("Fluxo de caixa divergente dos negócios confirmados.")
@@ -800,9 +843,9 @@ def _result(events, *, cut=None):
                 reserved=reserved, exposure=exposure, risk_limit=LIMIT, unit_risk=UNIT_RISK,
                 **valuation, equity_curve=curve, capital=CAPITAL, entry=ENTRY, commission=COMMISSION,
                 min_price=MIN_PRICE, max_price=MAX_PRICE)
-    if any("deployment" in event for event in events):
+    if any("deployment" in event for event in _account_events(events)):
         from .simulation_robots import snapshots
-        result["deployments"] = list(snapshots(events).values())
+        result["deployments"] = list(snapshots(_account_events(events)).values())
         pending = [r["deployment_id"] for r in result["deployments"] if r["state"] == "RECONCILIANDO"]
         if pending:
             enabled = False
@@ -850,7 +893,7 @@ def _result(events, *, cut=None):
         amendments[uid] = options
     if amendments:
         result["amendments"] = amendments
-    multiple = any(e["command"]["scope"] == PORTFOLIOS[1] for e in events)
+    multiple = any(e["command"]["scope"] == PORTFOLIOS[1] for e in _account_events(events))
     profiles = _profiles(events)
     # O magic não nulo foi reservado exclusivamente para esta boleta manual de SIM.
     by_magic = {profile["magic"]: profile for profile in profiles.values()}
@@ -916,7 +959,9 @@ def _result(events, *, cut=None):
                     stop_distance=abs(plan["stop"] - ENTRY), target_distance=abs(plan["target"] - ENTRY),
                     stop_net=_net_at_price(item, option["volume"], plan["stop"]),
                     target_net=_net_at_price(item, option["volume"], plan["target"]))
-    result["digest"] = _digest(result)
+    # O hash do dossiê completo é sob demanda na marcação passiva do gráfico.
+    # Os selos de cada registro, a reconciliação e os cortes continuam obrigatórios.
+    result["digest"] = None if passive else _digest(result)
     return result
 
 
@@ -1096,7 +1141,9 @@ def _append(db, events, command, now, *, parent=None, affected=None, trigger=Non
         state, item, deal = _transition(db, command, items, deals, halted, seq, now, _last_mark(events),
                                        _limits(events), _wallet_rules(events), _profiles(events), leg_number, events, grid=grid)
     else:
-        state = "PENDENCIAS_CANCELADAS" if command["action"] == "cancel_scope" else "POSICOES_ENCERRADAS"
+        state = {"chart.reverse": "POSICAO_INVERTIDA", "chart.flatten": "CARTEIRA_ZERADA",
+                 "chart.cancel_all": "PENDENCIAS_CANCELADAS", "cancel_scope": "PENDENCIAS_CANCELADAS"
+                 }.get(command["action"], "POSICOES_ENCERRADAS")
         item = deal = None
     event = dict(seq=seq, time_msc=now, command=command, state=state, intent=item, deal=deal)
     if command["action"] == "expire":

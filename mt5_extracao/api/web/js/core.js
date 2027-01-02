@@ -46,27 +46,45 @@ export async function api(path, { method = "GET", body, signal } = {}) {
 }
 
 // Ação que exige confirmação explícita: a API responde 428 com a mensagem; a janela pergunta e repete.
-export async function confirmedPost(path, body = {}) {
-  try { return await api(path, { method: "POST", body }); }
+export async function confirmedPost(path, body = {}, { signal } = {}) {
+  try { return await api(path, { method: "POST", body, signal }); }
   catch (error) {
     if (error.status !== 428) throw error;
-    const ok = await confirmDialog(error.message);
+    const ok = await confirmDialog(error.message, [], { signal });
     if (!ok) return null;
-    return api(path, { method: "POST", body: { ...body, confirm: true } });
+    return api(path, { method: "POST", body: { ...body, confirm: true }, signal });
   }
 }
 
-export function confirmDialog(message, details = []) {
+export function confirmDialog(message, details = [], { signal, className, expired } = {}) {
   return new Promise((resolve) => {
-    const dialog = h("dialog", { "aria-label": "Confirmação" },
+    if (signal?.aborted) { resolve(false); return; }
+    const ok = h("button", { class: "primary", value: "ok", onclick: () => dialog.close("ok") }, "Confirmar");
+    const cancel = h("button", { value: "cancel", onclick: () => dialog.close("cancel") }, "Cancelar");
+    const notice = expired && h("span", { role: "alert", hidden: true });
+    const dialog = h("dialog", { "aria-label": "Confirmação", class: className },
       h("p", { text: message }),
       Array.isArray(details) && details.length > 0 && h("ul", {}, details.map(text => h("li", { text }))),
-      h("div", { class: "toolbar" },
-        h("button", { class: "primary", value: "ok", onclick: () => dialog.close("ok") }, "Confirmar"),
-        h("button", { value: "cancel", onclick: () => dialog.close("cancel") }, "Cancelar")));
-    dialog.addEventListener("close", () => { dialog.remove(); resolve(dialog.returnValue === "ok"); });
+      h("div", { class: "toolbar" }, notice, ok, cancel));
+    const abort = () => dialog.close("cancel");
+    const expire = () => {
+      ok.disabled = true;
+      notice.textContent = expired.reason;
+      notice.hidden = false;
+      cancel.textContent = "Voltar e conferir";
+      cancel.focus();
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    expired?.addEventListener("abort", expire, { once: true });
+    dialog.addEventListener("close", () => {
+      signal?.removeEventListener("abort", abort);
+      expired?.removeEventListener("abort", expire);
+      dialog.remove();
+      resolve(dialog.returnValue === "ok" && !signal?.aborted && !expired?.aborted);
+    });
     document.body.append(dialog);
     dialog.showModal();
+    if (expired?.aborted) expire();
   });
 }
 
@@ -75,6 +93,7 @@ export function toast(message, kind = "") {
   const item = h("div", { class: `toast ${kind}` }, message);
   area.append(item);
   setTimeout(() => item.remove(), 6000);
+  return item;
 }
 
 const numberCache = new Map();
@@ -136,6 +155,7 @@ export function downloadCsv(filename, columns, rows) {
   const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
   const link = h("a", { href: URL.createObjectURL(blob), download: filename });
   document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 export function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim(); }

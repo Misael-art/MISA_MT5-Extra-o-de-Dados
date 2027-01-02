@@ -8,6 +8,21 @@ const status = { connected: false, lastMessage: 0, attempts: 0 };
 const statusListeners = new Set();
 let socket = null;
 let timer = null;
+let tapeSeconds = 60;  // Uma fita por janela, inclusive na retomada da conexão.
+let marketPace = "standard";
+const marketIds = new Map();
+const marketTopic = name => /^(quote|depth|tape|watch|chart):/.test(name);
+let nextMarketId = 0;
+
+function subscribeTopics(topics) {
+  const options = topics.some(name => name.startsWith("tape:")) ? { tape_seconds: tapeSeconds } : {};
+  if (topics.some(marketTopic)) {
+    options.market_pace = marketPace;
+    options.market_id = ++nextMarketId;
+    for (const name of topics.filter(marketTopic)) marketIds.set(name, options.market_id);
+  }
+  send({ op: "subscribe", topics, since: Object.fromEntries(lastSeq), checkpoint: true, ...options });
+}
 
 function notifyStatus() { for (const fn of statusListeners) fn({ ...status }); }
 
@@ -19,7 +34,7 @@ function connect() {
     if (socket !== channel) return;
     lastState.clear();
     status.connected = true; status.attempts = 0; notifyStatus();
-    if (listeners.size) send({ op: "subscribe", topics: [...listeners.keys()], since: Object.fromEntries(lastSeq), checkpoint: true });
+    if (listeners.size) subscribeTopics([...listeners.keys()]);
   });
   function recover() {
     // Assinar novamente no mesmo canal não muda seu cursor no servidor.
@@ -39,6 +54,8 @@ function connect() {
       return;
     }
     if (message.type === "state") {
+      if (marketTopic(message.topic) && message.market_id !== marketIds.get(message.topic)) return;
+      if (message.topic?.startsWith("tape:") && message.data?.window_seconds !== tapeSeconds) return;
       const previous = lastState.get(message.topic) || 0;
       if (!listeners.has(message.topic) || !Number.isSafeInteger(message.seq) || message.seq <= previous) return;
       lastState.set(message.topic, message.seq);
@@ -56,7 +73,9 @@ function connect() {
     }
     const set = listeners.get(message.topic);
     if (set) for (const fn of set) fn(message);
-    notifyStatus();
+    // Uma atualização de preço não altera o estado da conexão. Evitar
+    // reconstruir o rodapé e anunciar seu conteúdo a cada quadro.
+    if (!marketTopic(message.topic)) notifyStatus();
   });
   channel.addEventListener("close", () => {
     if (socket !== channel) return;
@@ -69,9 +88,14 @@ function connect() {
 
 function send(message) { if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); }
 
-export function subscribe(topic, callback) {
+export function subscribe(topic, callback, { seconds = 60, pace = "standard" } = {}) {
   if (!socket) connect();
-  if (!listeners.has(topic)) { listeners.set(topic, new Set()); send({ op: "subscribe", topics: [topic], since: Object.fromEntries(lastSeq), checkpoint: true }); }
+  if (!listeners.has(topic)) {
+    if (topic.startsWith("tape:")) tapeSeconds = seconds;
+    if (topic.startsWith("quote:")) marketPace = pace;
+    listeners.set(topic, new Set());
+    subscribeTopics([topic]);
+  }
   listeners.get(topic).add(callback);
   return () => {
     const set = listeners.get(topic);
@@ -80,6 +104,7 @@ export function subscribe(topic, callback) {
     if (!set.size) {
       listeners.delete(topic);
       lastState.delete(topic);
+      marketIds.delete(topic);
       send({ op: "unsubscribe", topics: [topic] });
     }
   };

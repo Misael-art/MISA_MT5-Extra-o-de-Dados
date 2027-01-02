@@ -185,7 +185,9 @@ def test_routes_are_read_only_except_declared_actions(make_client):
     client, _ = make_client()
     routes = client.app.app.routes
     writes = sorted(r.path for r in routes if getattr(r, "methods", None) and set(r.methods) - {"GET", "HEAD"})
-    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{batch_id}/resume", "/api/backtests/batches/{job_id}", "/api/backtests/monitor", "/api/backtests/review", "/api/backtests/strategy", "/api/backtests/tester", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}", "/api/data/battery", "/api/data/battery-review", "/api/data/battery/{batch_id}/resume", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/contracts", "/api/data/contracts/history", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier",
+    assert writes == ["/api/activity/jobs/{kind}/{job_id}", "/api/backtests/batches", "/api/backtests/batches/{batch_id}/resume", "/api/backtests/batches/{job_id}", "/api/backtests/monitor", "/api/backtests/review", "/api/backtests/strategy", "/api/backtests/tester", "/api/campaigns/preview", "/api/campaigns/runs", "/api/campaigns/runs/{job_id}",
+                      "/api/chart/drawings", "/api/chart/estimate", "/api/chart/indicators", "/api/chart/layouts",
+                      "/api/data/battery", "/api/data/battery-review", "/api/data/battery/{batch_id}/resume", "/api/data/battery/{job_id}", "/api/data/benchmark", "/api/data/contracts", "/api/data/contracts/history", "/api/data/favorites", "/api/data/incremental", "/api/data/resample", "/api/dossier",
                       "/api/equity/collector", "/api/equity/collector/stop", "/api/equity/samples", "/api/experiments", "/api/experiments/protocol-draft", "/api/experiments/requests/{request_id}/evaluate",
                       "/api/experiments/{protocol_id}/access", "/api/experiments/{protocol_id}/requests",
                       "/api/facts/magics", "/api/facts/revisions/{revision_id}/resolve", "/api/facts/sync", "/api/features/materialize", "/api/features/materialize/{job_id}", "/api/instances/registry", "/api/laboratory/ultra-audit", "/api/patterns/attempts/{request_id}/evaluate", "/api/patterns/campaigns",
@@ -203,6 +205,122 @@ def test_routes_are_read_only_except_declared_actions(make_client):
                       "/api/validation/jobs/{job_id}"]
     verbs = ("send", "envi", "kill", "flatten", "zerar", "close", "fechar", "modify", "cancel", "start", "stop_all")
     assert not any(word in r.path for r in routes for word in verbs)
+
+
+@pytest.mark.parametrize("path,limit", [
+    ("drawings?source=base&symbol=QA&timeframe=M1", 256*1024),
+    ("estimate", 4096),
+    ("indicators", 32*1024),
+    ("layouts", 32*1024),
+])
+def test_chart_tools_require_session_and_reject_oversized_and_duplicate_fields(make_client, path, limit):
+    client, guard = make_client()
+    url = "/api/chart/" + path
+    assert client.post(url, json={}).status_code == 403
+    client = authed(client, guard)
+    assert client.post(url, json={}, headers={"Origin": "http://evil.example"}).status_code == 403
+    assert client.post(url, content=b" " * (limit + 1)).status_code == 413
+    assert client.post(url, content=b'{"symbol":"QA","symbol":"AUX"}').status_code == 422
+
+
+def test_recorded_book_requires_session_and_never_probes_the_terminal(make_client):
+    client, guard = make_client()
+    path = "/api/chart/book"
+    assert client.get(path, params={"symbol": "QA"}).status_code == 403
+    authed(client, guard)
+    assert client.get(path, params={"symbol": "QA"}).status_code == 404
+    for bad in (dict(before=-1), dict(before="abc"), dict(symbol="A"*65), dict(symbol="   ")):
+        assert client.get(path, params=dict({"symbol": "QA"}, **bad)).status_code == 422
+
+
+def test_chart_layouts_are_explicit_versioned_and_cannot_arm_the_ticket(make_client):
+    client = authed(*make_client())
+    url = "/api/chart/layouts"
+    items = client.get(url).json()
+    assert len(items) == 8 and not any(s["version"] or s["settings"] for s in items)
+    settings = dict(name="Mesa de índices", source="terminal", symbol="WIN$N", timeframe="M5",
+                    count=300, chart_type="velas", grouped=True, expanded=True, sizes={"side": 350},
+                    indicators=["momentum.rsi_14"], watch=["WIN$N", "EURUSD"], tool="depth", combined=True,
+                    seconds=30, date_from=None, date_to=None)
+    first = dict(slot=2, version=0, settings=settings)
+    for extra in (dict(slot=0), dict(version=True), dict(slot=9), dict(settings=None), dict(account=123)):
+        assert client.post(url, json=dict(first, **extra)).status_code == 422
+    for bad in (dict(source="auto"), dict(one_click=True), dict(account=456), dict(sizes={"side": True}),
+                dict(tool="orders"), dict(tool="watch"), dict(seconds=60.5), dict(count=5001), dict(name=" "),
+                dict(indicators=["x,y"]), dict(watch=["A", "A"]), dict(watch=["MT5:QA"]), dict(watch=[{}]),
+                dict(date_from="2026-02-12"), dict(timeframe="N1"), dict(symbol="T\n")):
+        assert client.post(url, json=dict(first, settings=dict(settings, **bad))).status_code == 422
+    assert client.get(url).json() == items
+    saved = client.post(url, json=first).json()
+    assert saved == dict(first, version=1)
+    assert client.get(url).json()[1] == saved
+    assert client.post(url, json=first).status_code == 409
+    cleared = client.post(url, json=dict(saved, settings=None)).json()
+    assert cleared == dict(slot=2, version=2, settings=None)
+    base = dict(settings, source="base", date_from="2026-03-01", date_to="2026-03-06", tool="", combined=False)
+    assert client.post(url, json=dict(cleared, settings=dict(base, date_to="2026-02-31"))).status_code == 422
+    assert client.post(url, json=dict(cleared, settings=base)).json()["version"] == 3
+    assert client.post(url, json=saved).status_code == 409
+    assert client.get(url).json()[1] == dict(slot=2, version=3, settings=base)
+    reading = dict(levels=5, cumulative=True, profile=True, bid_ask=False, aggressor="sell",
+                   minimum=.5, highlight=20, watch_sort="spread")
+    change = dict(slot=2, version=3)
+    for bad in (dict(one_click=True), dict(levels=True), dict(cumulative=1), dict(minimum=-1),
+                dict(highlight="2"), dict(aggressor="x"), dict(watch_sort="x")):
+        assert client.post(url, json=dict(change, settings=dict(settings, reading=dict(reading, **bad)))).status_code == 422
+    assert client.post(url, json=dict(change, settings=dict(base, reading=reading))).status_code == 422
+    final = dict(settings, reading=reading)
+    assert client.post(url, json=dict(change, settings=final)).json()["version"] == 4
+    assert client.get(url).json()[1] == dict(slot=2, version=4, settings=final)
+
+
+def test_chart_delta_requires_the_same_closed_input_and_a_new_terminal_read(make_client, monkeypatch):
+    from tests.test_plus_market_flow import MarketFeed
+
+    feed = MarketFeed()
+    client = authed(*make_client(feed))
+    url = "/api/chart/bars"
+    params = dict(source="terminal", symbol="QA", timeframe="M1", count=300, closed_only=True,
+                  indicators="momentum.rsi_14,momentum.cci_20")
+
+    def read(**options):
+        response = client.get(url, params=dict(params, **options))
+        assert response.status_code == 200
+        return response.json()
+
+    full = read(closed_revision="")
+    revision = full.pop("closed_revision")
+    assert len(revision) == 32 and read() == full
+    feed.bid += 3
+    delta = read(closed_revision=revision)
+    assert feed.counts == [300] * 3
+    assert "bars" not in delta and "indicators" not in delta and delta["count"] == 300
+    assert delta["current_bar"]["close"] == feed.bid / 100 != full["bars"][-1]["close"]
+    assert delta["closed_through"] == full["bars"][-2]["time"]
+    assert delta["closed_revision"] == revision
+    assert {**full, "bars": full["bars"][:-1] + [delta["current_bar"]]} == read()
+    assert "closed_revision" not in read(closed_revision=revision, closed_only=False)
+    assert "closed_revision" not in read(closed_revision=revision, indicators="")
+    assert "bars" in read(closed_revision="x" * 32)
+    assert client.get(url, params=dict(params, closed_revision="x" * 33)).status_code == 422
+    history = feed.copy_rates_from_pos
+
+    def corrected(*args):
+        result = history(*args)
+        result["close"][-9] += .01
+        return result
+
+    monkeypatch.setattr(feed, "copy_rates_from_pos", corrected)
+    revised = read(closed_revision=revision)
+    assert revised["closed_revision"] != revision and revised["indicators"] != full["indicators"]
+    assert revised["closed_through"] == full["closed_through"]
+    for change in (dict(symbol="AUX"), dict(timeframe="M5"), dict(count=299), dict(indicators="momentum.rsi_14")):
+        assert "bars" in read(**change, closed_revision=revised["closed_revision"])
+    feed.stamp += 60_000
+    assert "bars" in read(closed_revision=revised["closed_revision"])
+    monkeypatch.setattr(feed, "copy_rates_from_pos", lambda *args: None)
+    assert client.get(url, params=dict(params, closed_revision=revision)).status_code == 404
+    assert not feed.calls
 
 
 def test_chart_uses_python_registry_and_the_versioned_cci(make_client):
@@ -1137,7 +1255,32 @@ def test_account_change_during_exposure_discards_both_reads_and_carries_currency
         assert scope == orders["data"]["scope"]
         assert (scope["login_text"], scope["server"], scope["currency"]) == (str(2**53 + 1), "QA2", "USD")
         assert [item["ticket"] for item in current["data"]["items"]] == [2]
+        assert [item["ticket_text"] for item in current["data"]["items"]] == ["2"]
+        assert scope["ping_ms"] == 1.0
         assert orders["data"]["available"] and orders["data"]["items"] == []
+
+
+def test_late_orders_subscription_refreshes_the_pair_in_the_same_read(make_client, monkeypatch):
+    client, guard = make_client(backend=LiveFake())
+    ctx = client.app.app.state.ctx
+    seen = []
+
+    def observe(name, ttl, read):
+        assert name == "current_account_exposure"
+        snapshot = read()
+        seen.append(name)
+        snapshot["scope"]["sample"] = len(seen)
+        return snapshot
+
+    monkeypatch.setattr(ctx, "cached", observe)
+    with client.websocket_connect(f"ws://127.0.0.1:{PORT}/api/ws",
+                                  headers={session_mod.KEY_HEADER: guard.key}) as socket:
+        socket.send_json({"op": "subscribe", "topics": ["positions:principal"]})
+        assert socket.receive_json()["data"]["scope"]["sample"] == 1
+        socket.send_json({"op": "subscribe", "topics": ["orders:principal"]})
+        pair = [socket.receive_json() for _ in range(2)]
+        assert {data["topic"] for data in pair} == {"positions:principal", "orders:principal"}
+        assert [data["data"]["scope"]["sample"] for data in pair] == [2, 2]
 
 
 def test_activity_replays_the_retained_tail_after_a_gap(make_client):
@@ -1997,6 +2140,7 @@ def test_cash_replay_rejects_external_commands_and_unseen_prices(make_client):
 
 def test_plus_window_controls_are_closed_and_session_scoped(make_client, monkeypatch):
     from mt5_extracao.api import backstage
+    from mt5_extracao.api.market_flow import feed_id
     client, guard = make_client(LiveFake())
     path = "/api/terminal/connect"
     assert client.post(path, json={"action": "show", "confirm": True}).status_code == 403
@@ -2010,9 +2154,14 @@ def test_plus_window_controls_are_closed_and_session_scoped(make_client, monkeyp
         assert client.post(path, json=dict(action=action)).status_code == 428
         assert client.post(path, json=dict(action=action, confirm=True)).json()["requested"] == action
     for params in (dict(action="launch"), dict(action="background", command="arbitrary"),
+                   dict(action="show", feed="abc"), dict(action="clock", offset=2, feed=None),
                    dict(action="clock", offset=30), dict(action="clock", offset=True)):
         assert client.post(path, json=dict(params, confirm=True)).status_code == 422
     assert client.post(path, json=dict(action="clock", offset=2, confirm=True)).json() == {"offset": 2}
+    clock = dict(action="clock", offset=-3, feed=feed_id((123456, "Fake-Demo")))
+    assert client.post(path, json=clock).status_code == 428
+    assert client.post(path, json=dict(clock, confirm=True, feed=feed_id((123456, "Outra")))).status_code == 409
+    assert client.post(path, json=dict(clock, confirm=True)).json() == {"offset": -3}
     assert calls == ["show", "hide", "background"]
 
 

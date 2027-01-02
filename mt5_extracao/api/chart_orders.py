@@ -142,6 +142,8 @@ def _allows(chart, now):
 
 
 def _prices(events):
+    if isinstance(events, sim._MarketJournal):
+        return events.prices
     return [e["command"]["price"] for e in events if e["state"] == "COTACAO"]
 
 
@@ -205,7 +207,7 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
         chart = {k: data[k] for k in ("kind", "account_mode", "validity", "method", "parameter", "level", "limit_price")}
         if "after_fill" in data:
             origin = items.get(data["after_fill"])
-            _check(feed and feed["source"] in ("base", "terminal") and origin and origin.get("grid_id")
+            _check(feed and feed["source"] in ("base", "terminal", "treino") and origin and origin.get("grid_id")
                    and origin["chart"]["kind"] == "stop" and origin["side"] == data["side"]
                    and origin["pending"] == data["volume"] and data["kind"] == "limit",
                    "Reposição sem ordem de origem.")
@@ -295,7 +297,7 @@ def transition(data, items, deals, halted, seq, now, mark_event, limits, rules, 
             return "GRADE_RECALCULADA", item, None
         elif action == "chart.grid":
             # Ação interna sem rota de cliente. Mover pendência e proteção atomicamente.
-            _check(feed and feed["source"] in ("base", "terminal") and item.get("grid_id"), "Grade fora da simulação.")
+            _check(feed and feed["source"] in ("base", "terminal", "treino") and item.get("grid_id"), "Grade fora da simulação.")
             old = item["risk_unit"]
             field = data["field"]
             if item["pending"] and item["chart"]["kind"] == "limit" and field == "stop":
@@ -421,14 +423,15 @@ def _moving_stop(item, bars, price):
     return None
 
 
-def advance(db, events, parent, now, price):
+def advance(db, events, parent, now, price, *, only_intent=None):
     """Uma marca de SIM é uma barra de um tick. Nenhum relógio externo é inferido."""
     items, deals, halted = sim._snapshot(events)
-    chart_items = [i for i in items.values() if i.get("chart") and (i["pending"] or i["open"])]
+    chart_items = [i for uid, i in items.items() if i.get("chart") and (i["pending"] or i["open"])
+                   and (only_intent is None or uid == only_intent)]
     if not chart_items:
         return
     from .simulation_robots import snapshots
-    blocked = halted or any(r["state"] == "RECONCILIANDO" for r in snapshots(events).values())
+    blocked = halted or any(r["state"] == "RECONCILIANDO" for r in snapshots(sim._account_events(events)).values())
     bars = _prices(events)
     is_tick = parent["action"] in ("mark", "chart.quote")
     closing = {}
