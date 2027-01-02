@@ -263,7 +263,9 @@ export function render(main, { store }) {
       events.abort();
       releaseJump = null;
     };
-    observer.observe(chartFrame);
+    // A boleta começa depois da borda e do preenchimento, que podem mudar
+    // sem alteração das dimensões internas do gráfico.
+    observer.observe(chartFrame, { box: "border-box" });
     summary.addEventListener("blur", releaseJump, { signal: events.signal });
     for (const event of ["wheel", "pointerdown", "keydown", "touchstart"]) {
       document.addEventListener(event, releaseJump, { capture: true, passive: true, signal: events.signal });

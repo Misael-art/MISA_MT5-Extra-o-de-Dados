@@ -609,7 +609,12 @@ def test_narrow_screen_jumps_keep_order_draft_and_active_tab(chrome_plus):
     jump(1, ".flow-dock")
     tool(page, "Escada")
     page.text("Ofertas MT5")
+    # O browser pode deslocar a página sozinho se a âncora automática estiver ativa.
+    # Verificar o alinhamento pelo aplicativo inclusive quando isso está desativado.
+    page.js("document.documentElement.style.overflowAnchor = 'none'")
     jump(2, ".market-desk")
+    page.js("""requestAnimationFrame(() => requestAnimationFrame(() => window.deskAligned = true))""")
+    wait_for("primeira medição da boleta", lambda: page.js("window.deskAligned"))
     # A escada termina de abrir depois do salto. Uma rolagem intencional libera a âncora.
     page.js("""document.querySelector('.operate-chart-frame').style.paddingBottom = '260px'""")
     wait_for("boleta ancorada após crescer a escada", lambda: page.js("""(() => {

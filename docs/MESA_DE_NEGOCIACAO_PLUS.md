@@ -10,7 +10,8 @@ gráfico**, fechar a janela ou abrir a mesa SIM devolve o gráfico à posição 
 guarda a geometria por endereço. Se a janela não couber mais na tela disponível, ela volta
 ao centro. Em caso de bloqueio de pop-ups, use **Tela cheia**.
 Nas telas estreitas, **Gráfico**, **Fluxo** e **Boleta** levam à área correspondente sem fechar
-a mesa ou interromper a simulação.
+a mesa ou interromper a simulação. Ao tocar em **Boleta**, ela acompanha a abertura da escada
+até você rolar, tocar, digitar ou mover o foco.
 Para ir direto à mesa ampliada, use **Ctrl+K** e procure **Mesa de negociação**.
 O launcher também aceita `./run.sh --plus --mesa`. Esses atalhos abrem a consulta.
 O diário SIM só inicia quando você abre a boleta.
