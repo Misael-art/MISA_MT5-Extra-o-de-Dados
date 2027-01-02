@@ -31,6 +31,60 @@ def test_closed_only_when_flatten_reports_zero_own_and_zero_ambiguous():
     assert not session_control.closure(session_control.parse_ack(ack(1, "PAUSE", "paused")))["closed"]
 
 
+def test_demo_ack_records_local_result_and_broker_code_while_preserving_old_receipts():
+    line = ack(4, "FLATTEN", "exposed", own=(1, 0), attempts=2,
+               actions="remove:5:10009,close:9:0:0:4756,close:9:10018:1:0")
+    result, = session_control.parse_ack(line)
+    assert result["actions"] == [
+        dict(kind="remove", ticket="5", retcode="10009"),
+        dict(kind="close", ticket="9", retcode="0", call_ok=False, last_error=4756),
+        dict(kind="close", ticket="9", retcode="10018", call_ok=True, last_error=0)]
+    assert not session_control.closure([result])["closed"]
+
+
+@pytest.mark.parametrize("bad", ["close:2", "other:1:2", "remove:2:0:0", "close:1:0:2:5",
+                                  "close:1:0:0:x", "close:2:10009,"])
+def test_incomplete_action_never_reports_flat(bad):
+    with pytest.raises(ValueError):
+        session_control.parse_ack(ack(2, "FLATTEN", "flat", actions=bad))
+
+
+@pytest.mark.parametrize("demo, first", [(True, .02), (False, .25), (None, .25)])
+def test_ack_wait_accelerates_only_for_demo_and_honors_deadline(demo, first, tmp_path):
+    channel = session_control.Channel(tmp_path, SID, demo=demo)
+    delays = []
+    assert channel.wait(1, 2.6, clock=lambda: sum(delays), sleep=delays.append) is None
+    assert delays[0] == first and delays[-2] == .25
+    assert 0 < delays[-1] < .25 and sum(delays) == pytest.approx(2.6)
+
+
+def test_demo_wait_stops_on_the_matching_receipt(tmp_path):
+    channel = session_control.Channel(tmp_path, SID, demo=True)
+    target = tmp_path / session_control.filenames(SID)["ack"]
+    channel.send("STATUS")
+    target.write_text(ack(1, "STATUS", "running"))
+    delays = []
+
+    def answer(delay):
+        delays.append(delay)
+        with target.open("a") as output:
+            output.write(ack(2, "PAUSE", "paused"))
+
+    status = channel.wait(channel.send("PAUSE"), 4, clock=lambda: sum(delays), sleep=answer)
+    assert status["command"] == "PAUSE" and status["state"] == "paused" and delays == [.02]
+
+
+def test_wrong_command_and_negative_exposure_do_not_confirm_closure(tmp_path):
+    with pytest.raises(ValueError):
+        session_control.parse_ack(ack(3, "FLATTEN", "flat", own=(-1, 1)))
+    channel = session_control.Channel(tmp_path, SID, demo=True)
+    seq = channel.send("PAUSE")
+    target = tmp_path / session_control.filenames(SID)["ack"]
+    target.write_text(ack(seq, "STATUS", "paused"))
+    with pytest.raises(ValueError, match="outro comando"):
+        channel.wait(seq, 1)
+
+
 def test_incomplete_ack_is_an_error_not_an_empty_state():
     with pytest.raises(ValueError):
         session_control.parse_ack("2;FLATTEN;flat;0;0\n")

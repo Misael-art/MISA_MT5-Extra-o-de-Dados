@@ -586,6 +586,13 @@ Comando de testes padrão (use o Python do `.venv`):
 
 ## Painel de status
 
+**02/01/2027 · [Controle da sessão DEMO](sdk/demo_operacional.md)** ·
+O painel lê a fila a partir do próximo evento elegível e a aplicação verifica
+recibos recentes com intervalo menor. O encerramento registra o resultado local
+e o código do servidor, preserva o limite de tentativas e exige conferência de
+exposição. Ensaio seco no Wine. Faltam Windows físico e ciclo de ordem em DEMO
+com mercado e preços válidos. Cronometrar estes percursos separadamente.
+
 **02/01/2027 · [Mesa do Plus](MESA_DE_NEGOCIACAO_PLUS.md)** · Operar reúne gráfico, desenhos,
 indicadores, fluxo, cotações, alertas, gestão e recibos SIM. A ponte agrupa a leitura da cotação.
 O Treino B3 local oferece três cenários de WIN e três de WDO em M1, com livro e fita fictícios.

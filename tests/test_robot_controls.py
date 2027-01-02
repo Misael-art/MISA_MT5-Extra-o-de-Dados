@@ -124,6 +124,25 @@ def test_telemetry_wraps_existing_events_without_changing_timer_or_orders(robot)
     assert "POSITION_SYMBOL)==_Symbol" in source
 
 
+@pytest.mark.parametrize("mode", ["demo", "tester", "real"])
+def test_control_polling_preserves_the_expert_timer_and_real_and_tester_contracts(robot, mode):
+    with open(robot.path, "a") as handle:
+        handle.write("\nvoid MyTimer(){EventSetMillisecondTimer(500);}\nvoid OnTimer(){}")
+    account = None if mode == "tester" else {"login": 123, "server": "Teste", "demo": mode == "demo"}
+    source = sessions.telemetry_source(robot, "state.txt", account, session_control="b" * 32,
+                                       control_queue_once=mode == "tester")
+    assert "EventSetTimer(" not in source and "EventSetMillisecondTimer(" not in source
+    assert "MT5X_CtlPoll(); MT5X_OnTimer()" in source and "MT5X_CtlPoll(); MT5X_OnTick()" in source
+    assert "MT5X_CtlAttempts<5" in source and "MT5X_CtlOwner(" in source
+    assert source.count("OrderSend(r,res);") == 2
+    if mode == "demo":
+        assert "ACCOUNT_TRADE_MODE_DEMO" in source and "MT5X_CtlLastPoll<50 " in source
+        assert source.count("bool call_ok=OrderSend(r,res);") == 2
+        assert source.count("int last_error=call_ok ? 0 : GetLastError();") == 2
+    else:
+        assert "MT5X_CtlLastPoll<1000 " in source and "bool call_ok=" not in source
+
+
 def test_observer_never_replaces_strategy_timer_cadence(robot):
     with open(robot.path, "a") as handle:
         handle.write("\nvoid MyTimer(){EventSetTimer(15);}\nvoid OnTimer(){}")

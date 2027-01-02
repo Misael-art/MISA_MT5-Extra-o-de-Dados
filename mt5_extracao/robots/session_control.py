@@ -42,6 +42,20 @@ def write_commands(common, session_id, commands):
     return path
 
 
+def _action(text):
+    """O formato anterior preserva os três campos. A DEMO distingue o retorno local."""
+    parts = text.split(":")
+    if (len(parts) not in (3, 5) or parts[0] not in ("close", "remove")
+            or not parts[1].isdigit() or not parts[2].isdigit()):
+        raise ValueError("Recibo de controle incompleto.")
+    result = dict(zip(("kind", "ticket", "retcode"), parts))
+    if len(parts) == 5:
+        if parts[3] not in ("0", "1") or not parts[4].isdigit():
+            raise ValueError("Retorno local de controle inválido.")
+        result.update(call_ok=parts[3] == "1", last_error=int(parts[4]))
+    return result
+
+
 def parse_ack(text):
     """Respostas do wrapper, na ordem. Linhas incompletas são erro, não estado vazio."""
     rows = []
@@ -55,7 +69,9 @@ def parse_ack(text):
         for key in ACK_FIELDS[3:10]:
             row[key] = int(row[key])
         row["seq"] = int(row["seq"])
-        row["actions"] = [dict(zip(("kind", "ticket", "retcode"), a.split(":"))) for a in row["actions"].split(",") if a]
+        if row["seq"] <= 0 or any(row[key] < 0 for key in ACK_FIELDS[3:10]):
+            raise ValueError("Sequência ou contagem inválida no recibo de controle.")
+        row["actions"] = [_action(a) for a in row["actions"].split(",")] if row["actions"] else []
         rows.append(row)
     return rows
 
@@ -138,9 +154,20 @@ bool MT5X_OrderSendAsync(const MqlTradeRequest &request,MqlTradeResult &result) 
 '''
 
 
-def source(session_id, magic_expr, *, tester_queue=False):
+def source(session_id, magic_expr, *, tester_queue=False, demo=False):
     """MQL depois do include (o magic pode ser input do Expert): posse, liquidação, resposta e fila."""
     names = filenames(session_id)
+    prompt_demo = demo is True and not tester_queue
+
+    def send(kind):
+        # Preservar os wrappers congelados de Tester e de outros modos.
+        action = f'MT5X_CtlAct("{kind}",ticket,res.retcode);'
+        if not prompt_demo:
+            return "OrderSend(r,res); " + action
+        return "\n    ".join(("ResetLastError();", "bool call_ok=OrderSend(r,res);",
+                            "int last_error=call_ok ? 0 : GetLastError();", action,
+                            'MT5X_CtlActions+=StringFormat(":%d:%d",call_ok ? 1 : 0,last_error);'))
+
     return f'''
 void MT5X_CtlInit() {{
   int f=FileOpen("{names["start"]}",FILE_READ|FILE_TXT|FILE_ANSI|FILE_COMMON|FILE_SHARE_READ);
@@ -177,7 +204,7 @@ void MT5X_CtlLiquidate() {{
     if(ticket==0 || MT5X_CtlOwner(OrderGetInteger(ORDER_MAGIC),OrderGetString(ORDER_SYMBOL),(datetime)OrderGetInteger(ORDER_TIME_SETUP))!=1) continue;
     MqlTradeRequest r; MqlTradeResult res; ZeroMemory(r); ZeroMemory(res);
     r.action=TRADE_ACTION_REMOVE; r.order=ticket;
-    OrderSend(r,res); MT5X_CtlAct("remove",ticket,res.retcode);
+    {send("remove")}
   }}
   for(int i=PositionsTotal()-1;i>=0;i--) {{
     ulong ticket=PositionGetTicket(i);
@@ -187,7 +214,7 @@ void MT5X_CtlLiquidate() {{
     r.action=TRADE_ACTION_DEAL; r.position=ticket; r.symbol=_Symbol; r.volume=PositionGetDouble(POSITION_VOLUME);
     r.type=buy ? ORDER_TYPE_SELL : ORDER_TYPE_BUY; r.price=buy ? SymbolInfoDouble(_Symbol,SYMBOL_BID) : SymbolInfoDouble(_Symbol,SYMBOL_ASK);
     r.deviation=50; r.magic={magic_expr}; r.type_filling=MT5X_CtlFilling(); r.comment="MT5X flatten";
-    OrderSend(r,res); MT5X_CtlAct("close",ticket,res.retcode);
+    {send("close")}
   }}
   MT5X_CtlInternal=false;
 }}
@@ -228,7 +255,7 @@ void MT5X_CtlLoad() {{
 }}
 
 void MT5X_CtlPoll() {{
-  if(!MQLInfoInteger(MQL_TESTER)) {{ ulong now=GetTickCount64(); if(now-MT5X_CtlLastPoll<1000 && MT5X_CtlState!=2) return; MT5X_CtlLastPoll=now; }}
+  if(!MQLInfoInteger(MQL_TESTER)) {{ ulong now=GetTickCount64(); if(now-MT5X_CtlLastPoll<{50 if prompt_demo else 1000} && MT5X_CtlState!=2) return; MT5X_CtlLastPoll=now; }}
   MT5X_CtlLoad();
   for(int i=0;i<ArraySize(MT5X_CtlQueue);i++) {{
     string parts[]; if(StringSplit(MT5X_CtlQueue[i],';',parts)!=3) continue;
@@ -257,27 +284,35 @@ void MT5X_CtlPoll() {{
 
 class Channel:
     """Fila de comandos de uma sessão ao vivo: cada comando é acrescentado e vale já (não_antes 0)."""
-    def __init__(self, common, session_id):
+    def __init__(self, common, session_id, *, demo=False):
         self.common, self.session_id, self.commands = Path(common), session_id, []
+        self._demo = demo is True
 
     def send(self, command):
         self.commands.append((command, 0))
         write_commands(self.common, self.session_id, self.commands)
         return len(self.commands)
 
-    def wait(self, seq, timeout, *, poll=.25, done=None, clock=None, sleep=None):
+    def wait(self, seq, timeout, *, poll=None, done=None, clock=None, sleep=None):
         """Última resposta de `seq`; `done(row)` decide quando parar. None se o Expert não respondeu no prazo."""
         import time
         clock, sleep = clock or time.monotonic, sleep or time.sleep
-        end, row = clock() + timeout, None
+        start = clock()
+        end, row = start + timeout, None
         while True:
             rows = [r for r in read_ack(self.common, self.session_id) if r["seq"] == seq]
+            if 1 <= seq <= len(self.commands) and any(r["command"] != self.commands[seq-1][0] for r in rows):
+                raise ValueError("O recibo pertence a outro comando da sessão.")
             row = rows[-1] if rows else row
             if row is not None and (done is None or done(row)):
                 return row
-            if clock() >= end:
+            now = clock()
+            if now >= end:
                 return row
-            sleep(poll)
+            # Só acelerar enquanto há um recibo recente em espera. Se o
+            # Expert não responder em dois segundos, voltar à cadência usual.
+            delay = .02 if self._demo and now - start < 2 else .25
+            sleep(min(end - now, delay if poll is None else poll))
 
     def liquidate(self, timeout=60, **kwargs):
         """PAUSE e FLATTEN; devolve o veredito de `closure` sobre as respostas reais do Expert."""

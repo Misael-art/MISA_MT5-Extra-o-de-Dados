@@ -348,7 +348,8 @@ long MT5X_CommonFind(const string filter,string &name,const int flags=0) {{
     if session_control:
         from . import session_control as control
         common_code += control.prelude()
-        control_code = control.source(session_control, magic_expr, tester_queue=control_queue_once)
+        control_code = control.source(session_control, magic_expr, tester_queue=control_queue_once,
+                                      demo=(account or {}).get("demo") is True)
         undefs += "\n#undef OrderSend\n#undef OrderSendAsync\n#undef OrderCheck"
     else:
         control_code = ""

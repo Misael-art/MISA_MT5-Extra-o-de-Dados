@@ -192,7 +192,8 @@ class SessionController:
         if common is None:
             raise ValueError("Pasta comum indisponível para o canal da sessão.")
         if job.id not in self.controls:
-            self.controls[job.id] = session_control.Channel(common, job.id)
+            demo = (getattr(job, "account", None) or {}).get("demo") is True
+            self.controls[job.id] = session_control.Channel(common, job.id, demo=demo)
         return self.controls[job.id]
 
     def pause(self, params):
